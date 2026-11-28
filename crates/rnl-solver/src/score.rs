@@ -333,10 +333,20 @@ pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> u
             if *j == k || host(*j) == Some(k) || host(k) == Some(*j) {
                 continue;
             }
-            count += texts.iter().filter(|t| meet(t, body)).count();
+            count += texts.iter().filter(|t| over(t, body)).count();
         }
     }
     count
+}
+
+/// Whether a text's box lies over a symbol's body, by more than a quarter of a unit on both axes: a
+/// text that only grazes the body, as a label beside a pin does where its box and the lead's end
+/// share a sliver, reads clear of it, and `rnl check` names no text over a symbol.
+fn over(text: &[Q; 4], body: &[Q; 4]) -> bool {
+    let graze = crate::rational::frac(1, 4);
+    let depth =
+        |axis: usize| text[axis + 2].clone().min(body[axis + 2].clone()) - text[axis].clone().max(body[axis].clone());
+    depth(0) > graze && depth(1) > graze
 }
 
 /// Whether two boxes overlap with some area.

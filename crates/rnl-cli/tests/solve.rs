@@ -1344,7 +1344,8 @@ fn labels_on_a_wire_and_a_net_are_left_to_the_viewer_and_one_a_fact_reaches_is_w
     // viewer draws the label of the wire above its middle and that of the
     // net at the start of its wire. A label of the wire whose y an ALIGN gives is the solver's: the
     // record writes it, its x in the middle of the wire, where the viewer puts such a label, not at
-    // the origin
+    // the origin. The resistors stand side by side, so that the wire runs across between them and
+    // its label stands above it
     let body = concat!(
         "* labels\n",
         "* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-spice\", version=\"0.4\")}\n",
@@ -1356,6 +1357,8 @@ fn labels_on_a_wire_and_a_net_are_left_to_the_viewer_and_one_a_fact_reaches_is_w
         "*   &b @TEXT(\"on the net\");\n",
         "*   %l = %w @TEXT(\"aligned\");\n",
         "*   {%l #R2} @ALIGN(\"y\");\n",
+        "*   {#R1 #R2} @ORDER(\"left-to-right\");\n",
+        "*   {#R1 #R2} @ALIGN(\"y\");\n",
         "*   #R1 @PLACE(10, 10)\n",
         "* }\n",
         ".end\n",

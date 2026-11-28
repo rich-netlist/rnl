@@ -1998,7 +1998,12 @@ impl<'a> Tree<'a> {
         let pin = |p: PinKey, axis: usize| s.pin_offset(p.0, p.1, ori[p.0]).map(|o| o[axis].clone());
         let exit = |p: PinKey| s.exit(p.0, p.1, ori[p.0]);
         let clearance = int(CLEARANCE);
-        for d in s.connections.drawn.iter().filter(|d| d.routed) {
+        // the nets a ROUTE draws and the auto wires written, which the solve draws alike: the wire
+        // straightened between neighbours in a list. A routed net leaves each pin by its lead, so
+        // between pins at right angles it is an L, the pin across a clearance above or below the
+        // other; an auto wire is straight when the two pins are on one line.
+        for d in s.connections.drawn.iter().filter(|d| d.routed || d.auto) {
+            let lift = |side: i64| if d.auto { Q::zero() } else { &clearance * int(side) };
             let pins: Vec<PinKey> = d
                 .points
                 .iter()
@@ -2042,9 +2047,9 @@ impl<'a> Tree<'a> {
                             } else if ef.0 == 0 && ef == eg {
                                 straight.push(tie(1, fy, gy, 2));
                             } else if ef == (1, 0) && eg.0 == 0 && open(f.0, Open::Right) {
-                                straight.push(tie(1, fy, gy + &clearance * int(eg.1), 1));
+                                straight.push(tie(1, fy, gy + lift(eg.1), 1));
                             } else if eg == (-1, 0) && ef.0 == 0 && open(g.0, Open::Left) {
-                                straight.push(tie(1, fy + &clearance * int(ef.1), gy, 1));
+                                straight.push(tie(1, fy + lift(ef.1), gy, 1));
                             }
                         }
                         Dir::Column => {
@@ -2053,9 +2058,9 @@ impl<'a> Tree<'a> {
                             } else if ef.1 == 0 && ef == eg {
                                 straight.push(tie(0, fx, gx, 2));
                             } else if ef == (0, -1) && eg.1 == 0 && open(f.0, Open::Down) {
-                                straight.push(tie(0, fx, gx + &clearance * int(eg.0), 1));
+                                straight.push(tie(0, fx, gx + lift(eg.0), 1));
                             } else if eg == (0, 1) && ef.1 == 0 && open(g.0, Open::Up) {
-                                straight.push(tie(0, fx + &clearance * int(ef.0), gx, 1));
+                                straight.push(tie(0, fx + lift(ef.0), gx, 1));
                             }
                         }
                     }
@@ -2682,6 +2687,7 @@ mod tests {
         exact.structure.connections.drawn.push(crate::structure::Drawn {
             net: "fanout".into(),
             routed: true,
+            auto: false,
             points: vec![PointId::Pin(0, 0); 10_000],
         });
         let tree = Tree::new(&p, &exact.structure, &options);

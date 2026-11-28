@@ -203,6 +203,10 @@ pub(crate) struct Drawn {
     pub points: Vec<PointId>,
     /// Whether a ROUTE asks for it (13.7), as opposed to a wire written (13.1).
     pub routed: bool,
+    /// Of a wire written, whether its route is the solver's: an `"auto"` wire of the default
+    /// geometry (13.1), which the solve draws as it draws a ROUTE's, straight where the pins it
+    /// joins let it be.
+    pub auto: bool,
 }
 
 /// The connection graph.
@@ -1904,7 +1908,7 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
             None => {
                 routed.push((route.net.clone(), Vec::new()));
                 route_indexes.push(i);
-                drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true });
+                drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
                 routed.len() - 1
             }
         };
@@ -1947,7 +1951,8 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
         }
         let points: Vec<PointId> =
             model.wire_points.get(i).map_or(Vec::new(), |ps| ps.iter().flatten().copied().collect());
-        drawn.push(Drawn { net: wire.nets.join(","), points, routed: false });
+        let auto = wire.default_auto && wire.mode == "auto";
+        drawn.push(Drawn { net: wire.nets.join(","), points, routed: false, auto });
     }
     // the symbols that usages attach to a net are on it (12.1)
     for usage in &problem.usages {

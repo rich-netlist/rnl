@@ -6,6 +6,14 @@ The tree engine arranges whole groups in nested rows and columns, aligns adjacen
 pins, routes each candidate, then searches list edits, turns and mirrors. It can
 bind straight pin pairs and release a recent binding when the search stalls.
 
+The pins it aligns are those of the wires the solve draws: the nets a ROUTE asks for,
+and the wires written with the default `"auto"` mode (13.1). Between neighbours whose
+pins face each other, or leave the same way, the pins are pulled to one line. Between
+pins at right angles, a routed net is pulled into an L, each pin left by its lead
+across a clearance, and an auto wire to one height or one x, where it is drawn
+straight. These pulls rank below every fact kept, and above the pull that keeps the
+middles of neighbours in a list level.
+
 ![Rows before the change](images/group-tree-before.png)
 ![Group-tree layout](images/group-tree-after.png)
 
