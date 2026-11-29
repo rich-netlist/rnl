@@ -12,6 +12,7 @@ import { append, m, setAttr, setText } from "./i18n.js";
 
 import { form, inform, modal } from "./dialog.js";
 import { shell } from "./shell.js";
+import { CANCELLED } from "./solve.js";
 import { current, doc } from "./state.js";
 import { load, save, span } from "./util.js";
 
@@ -61,15 +62,11 @@ async function readTable() {
   return withViewerDefaults(await shell.solverTable());
 }
 
-/** The solver's table, asked for once; null where the shell has none or it cannot be read. */
+/** The solver's table, asked for once; null where the shell has none; rejects as the shell does when it cannot be read. */
 async function solverTable() {
   if (tableKept) return tableKept;
   if (!shell?.solverTable) return null;
-  try {
-    tableKept = await readTable();
-  } catch {
-    return null;
-  }
+  tableKept = await readTable();
   return tableKept;
 }
 
@@ -152,7 +149,8 @@ export function takenValues(table, values) {
  * `spacing_x=2,beam=8`, empty when none is changed.
  *
  * @returns {Promise<{ config: string, timeall: number | null }>} `timeall`: the seconds that all levels of a time limit
- *   share (`rnl solve --timeall`), null for none.
+ *   share (`rnl solve --timeall`), null for none. Rejects when the settings changed need the table and it cannot be
+ *   read, as when the browser cannot load the solver: the solve fails, and does not go on without them.
  */
 export async function solverSettings() {
   const values = changed();
@@ -868,6 +866,8 @@ export async function settings() {
   try {
     table = tableKept ?? (tableKept = await readTable());
   } catch (e) {
+    // the solver's loading was stopped by a Solve's Cancel: what was cancelled was the solve, and nothing is to be said
+    if ((e instanceof Error ? e.message : String(e)) === CANCELLED) return;
     await inform({ title: m("Solver Settings"), paragraphs: [m`The solver's settings could not be read: ${e instanceof Error ? e.message : String(e)}`] });
     return;
   }

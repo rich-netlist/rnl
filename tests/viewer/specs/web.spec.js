@@ -1964,6 +1964,77 @@ test("a solve in the browser is cancelled by stopping its Worker, and the next S
   expect(await page.evaluate(() => window.__solver.started)).toBe(2);
 });
 
+test("a Solve that joins the solver's loading that Settings began says it downloads, and its Cancel opens no dialog", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium routes the requests of a Worker, which holds the solver's module back here");
+  let held = null;
+  await page.route("**/core/rnl_solver_wasm.wasm", async (route) => {
+    await new Promise((resolve) => (held = resolve));
+    await route.continue().catch(() => {});
+  });
+  await page.goto(`${process.env.RNL_WEB_URL}/?url=samples/cases/04-hierarchy.sp`);
+  await expect(page).toHaveTitle(/^04-hierarchy\.sp/);
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  // Solve › Settings reads the table: the solver begins to load
+  await page.evaluate(() => window.viewer.command("solve-settings"));
+  await expect.poll(() => held !== null).toBe(true);
+  await page.keyboard.press("F9");
+  await expect(page.locator("#solve-progress .solve-progress-stage")).toHaveText("Downloading the solver…");
+  await expect(page.locator("#solve-step")).toHaveText("Downloading the solver…");
+  await page.locator("#solve-cancel").click();
+  await expect(page.locator("#solve-step")).toContainText("canceled");
+  await page.waitForTimeout(300);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+});
+
+test("with settings kept, Cancel stops at once the solver's download that reading them began, and the next Solve downloads again", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium routes the requests of a Worker");
+  await page.addInitScript(() => localStorage.setItem("solve-config", JSON.stringify({ beam: 8 })));
+  let asked = 0;
+  await page.route("**/core/rnl_solver_wasm.wasm", async () => { asked++; await new Promise(() => {}); });
+  await page.goto(`${process.env.RNL_WEB_URL}/?url=samples/cases/04-hierarchy.sp`);
+  await expect(page).toHaveTitle(/^04-hierarchy\.sp/);
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  await page.keyboard.press("F9");
+  await expect.poll(() => asked).toBe(1);
+  await expect(page.locator("#solve-step")).toHaveText("Downloading the solver…");
+  await page.locator("#solve-cancel").click();
+  await expect(page.locator("#solve-step")).toContainText("canceled", { timeout: 3000 });
+  await expect(page.locator("#solve-progress")).toBeHidden();
+  await page.keyboard.press("F9");
+  await expect.poll(() => asked).toBe(2);
+});
+
+test("with settings kept, a solver that cannot be downloaded is asked for once, and says so with no panel behind", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium routes the requests of a Worker");
+  await page.addInitScript(() => localStorage.setItem("solve-config", JSON.stringify({ beam: 8 })));
+  let refused = 0;
+  await page.route("**/core/rnl_solver_wasm.wasm", (route) => { refused++; return route.fulfill({ status: 503, body: "busy" }); });
+  await page.goto(`${process.env.RNL_WEB_URL}/?url=samples/cases/04-hierarchy.sp`);
+  await expect(page).toHaveTitle(/^04-hierarchy\.sp/);
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  await page.keyboard.press("F9");
+  const dialog = page.locator("dialog.dialog");
+  await expect(dialog).toContainText("The netlist could not be solved: the solver could not be downloaded (HTTP 503)");
+  await expect(page.locator("#solve-progress")).toBeHidden();
+  expect(refused).toBe(1);
+  await dialog.getByRole("button").first().click();
+  // the settings kept are kept
+  expect(await page.evaluate(() => localStorage.getItem("solve-config"))).toBe(JSON.stringify({ beam: 8 }));
+});
+
+test("the panel of a solve while the solver downloads says no more bytes come than its size", async ({ page }) => {
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator("#menubar")).toBeVisible();
+  const panel = page.locator("#solve-progress");
+  await page.evaluate(async () => {
+    const p = await import("./solve-progress.js");
+    p.progressBegin("top.sp");
+    p.progressEvent({ event: "load", phase: "download", done: 8200000, total: 7500000 });
+  });
+  await expect(panel.locator(".solve-progress-time")).toHaveText("7.5 of 7.5 MB");
+  await expect(panel.locator(".solve-progress-bar")).toHaveAttribute("aria-valuenow", "100");
+});
+
 /** Note, from the start, the phases of the solver's loading that its Worker tells the page, and what the panel of the solve says. */
 async function watchSolverLoading(page) {
   await page.addInitScript(() => {

@@ -96,10 +96,14 @@ let solving = null; // the AbortController of the solve under way
 let solverWorker = null; // the Worker of the solver in the browser, once a call has started it
 const solverCalls = new Map(); // the calls the Worker has not answered, by id: { resolve, reject, onEvent }
 let solverCallId = 0;
+// how the Worker's first load of the solver goes, while it goes (its last event `load`): a solve that joins a load that
+// another call began, such as Solve › Settings reading the table, is told it first; null when nothing loads
+let solverLoad = null;
 /** Stop the solver's Worker, and with it the calls under way; the next call starts another. */
 function stopSolver(why = "the solver was stopped") {
   solverWorker?.terminate();
   solverWorker = null;
+  solverLoad = null;
   for (const call of solverCalls.values()) call.reject(why);
   solverCalls.clear();
 }
@@ -108,20 +112,26 @@ function stopSolver(why = "the solver was stopped") {
  * the events of a solve go to `onEvent` as they happen; what it gives is the answer of a solve or the table. Each
  * message has the size of the solver's module that `solver.json` says, and how the Worker's first load of it goes is
  * told to the page's handler of the solve's events, as the event `load` (apps/web/solver-worker.js), whichever call
- * made it load.
+ * made it load: a call made while it loads is told how far it is first.
  */
 function callSolver(info, message, onEvent) {
   return new Promise((resolve, reject) => {
     if (!solverWorker) {
       const worker = new Worker(new URL(info.worker, location.href), { type: "module" });
       worker.onmessage = ({ data }) => {
-        if (data.load) return solveProgress?.({ event: "load", ...data.load });
+        if (data.load) {
+          solverLoad = data.load.phase === "ready" ? null : data.load;
+          return solveProgress?.({ event: "load", ...data.load });
+        }
         const call = solverCalls.get(data.id);
         if (!call) return;
         if (data.event) return call.onEvent?.(data.event);
         solverCalls.delete(data.id);
-        if (data.error !== undefined) call.reject(data.error);
-        else call.resolve(data.table ?? data.answer);
+        // (a load that failed is over: the next call loads again, and says so)
+        if (data.error !== undefined) {
+          solverLoad = null;
+          call.reject(data.error);
+        } else call.resolve(data.table ?? data.answer);
       };
       worker.onerror = (e) => stopSolver(`the solver could not be started${e.message ? `: ${e.message}` : ""}`);
       solverWorker = worker;
@@ -129,6 +139,7 @@ function callSolver(info, message, onEvent) {
     const id = ++solverCallId;
     solverCalls.set(id, { resolve, reject, onEvent });
     solverWorker.postMessage({ id, ...message, size: info.bytes });
+    if (solverLoad) solveProgress?.({ event: "load", ...solverLoad });
   });
 }
 let solveProgress = null; // the page's handler of the events of the solve under way
@@ -1436,7 +1447,10 @@ export default {
     /** What the solver’s module says of settings written as named parameters, with no file: its `check(request)`. */
     checkSettings: (config) => callSolver(inBrowser, { check: { solver_config: config } }),
     cancelSolve() {
-      solving?.abort();
+      // the solve under way; or, before it has begun, the solver's loading that it waits for, such as when it reads
+      // the table of the settings kept
+      if (solving) solving.abort();
+      else if (solverCalls.size) stopSolver("the solve was cancelled");
     },
     onSolveProgress(handler) {
       solveProgress = handler;

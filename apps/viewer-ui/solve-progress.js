@@ -59,9 +59,11 @@ function paintLoading(load) {
   setText(parts.of, "");
   setText(parts.stage, LOADING[load.phase] ?? load.phase);
   const known = load.phase === "download" && load.total > 0;
-  const share = known ? Math.min(1, load.done / load.total) : null;
+  // (no more than the size: solver.json may say an older module's, a cached one)
+  const done = known ? Math.min(load.done, load.total) : load.done;
+  const share = known ? done / load.total : null;
   if (load.phase !== "download") setText(parts.time, "");
-  else if (known) setText(parts.time, m`${megabytes(load.done)} of ${megabytes(load.total)} MB`);
+  else if (known) setText(parts.time, m`${megabytes(done)} of ${megabytes(load.total)} MB`);
   else setText(parts.time, m`${megabytes(load.done)} MB`);
   panel.classList.remove("unknown");
   panel.classList.toggle("indeterminate", share === null);

@@ -189,6 +189,8 @@ export async function solve({ all = false, respace = false } = {}) {
     if (message === CANCELLED) status(m("The solve was canceled; the netlist is shown as it was."), false);
     else {
       status("", false);
+      // (the panel goes before the dialog that says why, not after it)
+      progressEnd();
       await inform({ title: m("Solve"), paragraphs: [m`The netlist could not be solved: ${message}`] });
     }
   } finally {
