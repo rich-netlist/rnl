@@ -117,6 +117,25 @@ test("a wire with slanted segments gives skeleton lines only for its horizontal 
   assert.equal(skeletonHit(lines, 60, 90, 2), "wire &x");
 });
 
+test("a wire segment too short to have a direction gives no skeleton line, and a straight one is laid on its axis", () => {
+  const net = { objects: [{ kind: "net", name: "n", level: 0 }] };
+  // across 14 pixels, then a step of under a millionth of a pixel on each axis, then down 14 pixels
+  const step = 8.4e-7;
+  const tiny = { hits: [{ kind: "wire", points: [[0, 0], [14, 0], [14 + step, step], [14 + step, 14]], objects: [0] }] };
+  const { lines } = skeletonLines(tiny, net, { symbols: false, wires: true });
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((l) => Math.abs(l.a[0] - l.b[0]) < 1e-6 || Math.abs(l.a[1] - l.b[1]) < 1e-6));
+  // past the wire, on the 45° line the step would give, nothing is named
+  assert.equal(skeletonHit(lines, 30, 30, 2), null);
+  // a short segment that leans by less than the tolerance lies on the line of the long one it continues, and is counted on it
+  const lean = { hits: [{ kind: "wire", points: [[0, 0], [1000, 0]], objects: [0] }, { kind: "wire", points: [[0, 0], [0.001 + 1e-4, 1e-6]], objects: [0] }] };
+  const merged = skeletonLines(lean, net, { symbols: false, wires: true }).lines;
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].a[1], 0);
+  assert.equal(merged[0].b[1], 0);
+  assert.match(merged[0].owners[0], /2 segments/);
+});
+
 test("skeletonHit reports all owners on hovered lines and falls back to box-edge pin inference when PinObjects are absent", () => {
   const both = skeletonLines(level, doc, { symbols: true, wires: true });
   const tip = skeletonHit(both.lines, -30, 0, 2);

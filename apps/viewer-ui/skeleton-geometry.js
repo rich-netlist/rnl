@@ -1,16 +1,26 @@
 // Pure geometry and hover hit-testing for the Solve skeleton-line overlays (skeleton-lines.js).
 // Computed directly from the level's hits and objects so any placed drawing can show them, with no
 // solver report and no package or definition names hardcoded. A wire gives a skeleton line only for
-// its horizontal and vertical segments: a slanted segment, such as the 45° corner of a crossing,
-// gives none, and is neither named on hover nor counted among a wire's segments.
+// its horizontal and vertical segments, whose lines are exactly horizontal or vertical: a slanted
+// segment, such as the 45° corner of a crossing, gives none, nor does one too short to have a
+// direction, and neither is named on hover nor counted among a wire's segments.
 
 import { attachments } from "./group-tree.js";
 
 const PAD = 24; // SVG pixels the skeleton lines reach beyond the drawing
 const STRAIGHT = 1e-6; // SVG pixels a segment may lean and still be horizontal or vertical
+const SHORTEST = 1e-3; // SVG pixels a segment must run along its axis to have a direction
 
-/** Whether the segment `(dx, dy)` is horizontal or vertical, within STRAIGHT. */
-const straight = (dx, dy) => Math.abs(dx) <= STRAIGHT || Math.abs(dy) <= STRAIGHT;
+/**
+ * The direction of the wire segment `(dx, dy)`: (1, 0) when it is horizontal, (0, 1) when it is vertical,
+ * within STRAIGHT; null when it slants, or runs no more than SHORTEST, too short to say which way it goes.
+ */
+function axis(dx, dy) {
+  const across = Math.min(Math.abs(dx), Math.abs(dy));
+  const along = Math.max(Math.abs(dx), Math.abs(dy));
+  if (along <= SHORTEST || across > STRAIGHT) return null;
+  return Math.abs(dx) >= Math.abs(dy) ? [1, 0] : [0, 1];
+}
 
 function levelExtent(level) {
   let x0 = Infinity;
@@ -182,8 +192,9 @@ export function skeletonLines(level, doc = null, { symbols = true, wires = true 
       for (let i = 1; i < h.points.length; i++) {
         const [ax, ay] = h.points[i - 1];
         const [bx, by] = h.points[i];
-        if (!straight(bx - ax, by - ay)) continue;
-        addLine(ax, ay, bx - ax, by - ay, "wires", label, true);
+        const dir = axis(bx - ax, by - ay);
+        if (!dir) continue;
+        addLine(ax, ay, dir[0], dir[1], "wires", label, true);
       }
     }
   }
