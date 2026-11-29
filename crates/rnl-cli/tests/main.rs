@@ -16,6 +16,7 @@ mod auto_wire04;
 mod auto_wire_fatal;
 mod auxiliary_points04;
 mod behaviour04;
+mod block_symbol_prescan04;
 mod bundle_rules04;
 mod bundle_terminals;
 mod bus_taps04;

@@ -1200,27 +1200,87 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// `# @SET-SYMBOL` in a subcircuit acts on the levels that instantiate it (9.2.6), which are built first.
+    /// `# @SET-SYMBOL` in a subcircuit acts on the levels that instantiate it (9.2.6), which may be
+    /// built first, or alone in a reading of one file ([`Options::only_file`]). Each such statement
+    /// of a subcircuit, in its own records and in those written above it with scope= it (2.6), is
+    /// evaluated before any level is built, so that every level draws the subcircuit's instances
+    /// with its block symbol, whatever the order of the levels. Building the subcircuit evaluates
+    /// it again, as the same member, which gives the block symbol it had.
     fn prescan_blocks(&mut self) {
         for lv in 0..self.doc.levels.len() {
             if self.doc.levels[lv].kind != LevelKind::Subckt || !self.doc.levels[lv].circuit || !self.file_ok(lv) {
                 continue;
             }
             let u = self.level_unit[lv];
-            for m in self.units[u].members.clone() {
-                if m.m.error.is_some() || m.m.segments.len() != 1 {
+            let members: Vec<unit::UnitMember> =
+                self.units[u].members.iter().chain(&self.units[u].scope_members).cloned().collect();
+            for m in members {
+                if m.m.error.is_some() {
                     continue;
                 }
-                let seg = &m.m.segments[0];
-                let Some(call) = &seg.call else { continue };
-                if self.kw(&call.kw, u) != "SET-SYMBOL" {
+                let mut statements = Vec::new();
+                self.block_symbol_statements(&m.m, u, &mut statements);
+                for statement in statements {
+                    let statement = statement.as_ref().unwrap_or(&m.m);
+                    let _ = self.eval_member_at(u, m.rec, m.k, m.embedded, statement, None, m.header.clone(), None, "");
+                }
+            }
+        }
+    }
+
+    /// The statements of the member `member` of the unit `u` that set the block symbol of its level
+    /// (9.2.6), each `#` and a SET-SYMBOL that it reaches through keywords that pass it on, in a set
+    /// as well: None for the member itself when it is `# @SET-SYMBOL …` alone, else each as a
+    /// member of its own, `# @SET-SYMBOL …`, to evaluate without the rest of the member, whose host
+    /// objects no level is built for yet. A definition's body sets none (6.9).
+    fn block_symbol_statements(
+        &self,
+        member: &crate::syntax::Member,
+        u: UnitId,
+        out: &mut Vec<Option<Rc<crate::syntax::Member>>>,
+    ) {
+        use crate::syntax::ObjExpr;
+        let mut level: Option<&crate::syntax::Arg> = None;
+        let alone = member.segments.len() == 1;
+        for segment in &member.segments {
+            if !segment.piped {
+                level = segment.args.first().filter(|a| matches!(&a.obj, ObjExpr::Ref(r) if r.is_bare_level()));
+            }
+            if let Some(call) = &segment.call {
+                let keyword = self.kw(&call.kw, u);
+                if let (Some(at), "SET-SYMBOL") = (level, keyword.as_str()) {
+                    if alone {
+                        out.push(None);
+                    } else {
+                        let mut statement = segment.clone();
+                        if statement.piped {
+                            statement.piped = false;
+                            statement.args.insert(0, at.clone());
+                        }
+                        out.push(Some(Rc::new(crate::syntax::Member {
+                            binds: Vec::new(),
+                            segments: vec![statement],
+                            ..member.clone()
+                        })));
+                    }
+                }
+                if matches!(keyword.as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE") {
                     continue;
                 }
-                let bare = matches!(seg.args.first().map(|a| &a.obj), Some(crate::syntax::ObjExpr::Ref(r)) if r.is_bare_level());
-                if !bare {
-                    continue;
+                if crate::words::words().keyword(&keyword).is_some_and(|signature| signature.output != "pass") {
+                    level = None;
                 }
-                let _ = self.eval_member_at(u, m.rec, m.k, m.embedded, &m.m, None, m.header.clone(), None, "");
+            }
+            for argument in &segment.args {
+                if let ObjExpr::Set(set) = &argument.obj {
+                    for inner in &set.members {
+                        if inner.error.is_none() {
+                            let mut found = Vec::new();
+                            self.block_symbol_statements(inner, u, &mut found);
+                            out.extend(found.into_iter().map(|f| Some(f.unwrap_or_else(|| inner.clone()))));
+                        }
+                    }
+                }
             }
         }
     }
