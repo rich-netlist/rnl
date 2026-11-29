@@ -3733,7 +3733,7 @@
    "number": "RNL7012",
    "name": "text-over-text",
    "severity": "hint",
-   "message": "{level}: {text} lies over {other_text}",
+   "message": "{level}: {text} lies over {other_text}  ||  {level}: {n} texts lie over one another, {pairs} pairs, around {point}: {texts}[ and {more} more]",
    "sections": []
   },
   {

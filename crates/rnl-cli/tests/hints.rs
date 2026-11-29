@@ -221,6 +221,49 @@ fn texts_over_texts_and_wires_over_texts() {
     assert!(has(&hs, Kind::WireOverText, &["the wire of &a", "\"hello\""]), "{hs:#?}");
 }
 
+/// `n` texts written at the point `(x, y)`, named `t1`… `tn` after `prefix`.
+fn texts_at(prefix: &str, n: usize, (x, y): (f64, f64)) -> String {
+    (1..=n).map(|k| format!("({x}, {y}) @TEXT(\"{prefix}{k}\");\n")).collect()
+}
+
+fn over_text(hs: &[Hint]) -> Vec<&Hint> {
+    hs.iter().filter(|h| h.kind == Kind::TextOverText).collect()
+}
+
+#[test]
+fn eight_texts_over_one_another_are_told_pair_by_pair() {
+    let hs = hints("R1 a b 1k\n", &format!("#R1 @PLACE(0, 0);\n{}", texts_at("t", 8, (-20.0, 20.0))));
+    let over = over_text(&hs);
+    assert_eq!(over.len(), 28, "{hs:#?}");
+    assert!(over.iter().all(|h| h.message.contains(" lies over ")), "{hs:#?}");
+}
+
+#[test]
+fn nine_texts_over_one_another_are_one_pile() {
+    let hs = hints("R1 a b 1k\n", &format!("#R1 @PLACE(0, 0);\n{}", texts_at("t", 9, (-20.0, 20.0))));
+    let over = over_text(&hs);
+    assert_eq!(over.len(), 1, "{hs:#?}");
+    let m = &over[0].message;
+    assert!(m.contains("9 texts lie over one another, 36 pairs, around ("), "{m}");
+    assert!(m.contains("\"t1\"") && m.contains("\"t8\"") && m.ends_with(" and 1 more"), "{m}");
+    // at the first text, as a hint of a pair is
+    assert!(over[0].loc.as_ref().is_some_and(|l| l.line > 0), "{:?}", over[0].loc);
+}
+
+#[test]
+fn two_piles_apart_are_two_hints_and_a_text_on_a_pile_joins_it() {
+    let record = format!(
+        "#R1 @PLACE(0, 0);\n{}{}(-60.2, 20) @TEXT(\"joined\");\n",
+        texts_at("a", 10, (-20.0, 20.0)),
+        texts_at("b", 12, (-60.0, 20.0))
+    );
+    let hs = hints("R1 a b 1k\n", &record);
+    let over = over_text(&hs);
+    assert_eq!(over.len(), 2, "{hs:#?}");
+    assert!(over.iter().any(|h| h.message.contains("10 texts lie over one another, 45 pairs")), "{hs:#?}");
+    assert!(over.iter().any(|h| h.message.contains("13 texts lie over one another, 78 pairs")), "{hs:#?}");
+}
+
 #[test]
 fn check_prints_the_hints_and_counts_them_but_does_not_fail() {
     let dir = std::env::temp_dir().join(format!("rnl-hints-{}", std::process::id()));

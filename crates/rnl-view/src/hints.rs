@@ -1782,20 +1782,68 @@ impl<'a> Drawing<'a> {
                 );
             }
         }
+        // the pairs of texts over each other, and the groups they join: a group of more than
+        // [`LIST`] texts is a pile, such as the texts of objects that all stand at one point, and
+        // gives one hint, its pairs being every pair or nearly
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
         for (i, a) in self.texts.iter().enumerate() {
             let near_by: BTreeSet<usize> =
                 cells(a.clear).flat_map(|c| self.text_cells.get(&c).into_iter().flatten().copied()).collect();
-            for j in near_by {
-                let b = &self.texts[j];
-                if j > i && boxes_overlap(a.clear, b.clear, EPS) {
-                    self.hint(
-                        out,
-                        Kind::TextOverText,
-                        Severity::Hint,
-                        a.loc.as_ref().or(b.loc.as_ref()),
-                        format!("{} lies over {}", a.name, b.name),
-                    );
+            pairs.extend(
+                near_by
+                    .into_iter()
+                    .filter(|&j| j > i && boxes_overlap(a.clear, self.texts[j].clear, EPS))
+                    .map(|j| (i, j)),
+            );
+        }
+        let mut up: Vec<usize> = (0..self.texts.len()).collect();
+        for &(i, j) in &pairs {
+            union(&mut up, i, j);
+        }
+        let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for i in 0..self.texts.len() {
+            members.entry(find(&mut up, i)).or_default().push(i);
+        }
+        let mut in_pile: BTreeMap<usize, usize> = BTreeMap::new();
+        for &(i, _) in &pairs {
+            *in_pile.entry(find(&mut up, i)).or_default() += 1;
+        }
+        let mut told = BTreeSet::new();
+        for &(i, j) in &pairs {
+            let group = find(&mut up, i);
+            let texts = &members[&group];
+            let (a, b) = (&self.texts[i], &self.texts[j]);
+            if texts.len() <= LIST {
+                self.hint(
+                    out,
+                    Kind::TextOverText,
+                    Severity::Hint,
+                    a.loc.as_ref().or(b.loc.as_ref()),
+                    format!("{} lies over {}", a.name, b.name),
+                );
+            } else if told.insert(group) {
+                // where its first pair would have been told, at its first text
+                let first = &self.texts[texts[0]];
+                let mut bx = first.clear;
+                for &k in texts {
+                    let c = self.texts[k].clear;
+                    bx = [bx[0].min(c[0]), bx[1].min(c[1]), bx[2].max(c[2]), bx[3].max(c[3])];
                 }
+                let names: Vec<String> = texts.iter().map(|&k| self.texts[k].name.clone()).collect();
+                let loc = texts.iter().find_map(|&k| self.texts[k].loc.as_ref());
+                self.hint(
+                    out,
+                    Kind::TextOverText,
+                    Severity::Hint,
+                    loc,
+                    format!(
+                        "{} texts lie over one another, {} pairs, around {}: {}",
+                        texts.len(),
+                        in_pile[&group],
+                        pt(((bx[0] + bx[2]) / 2.0, (bx[1] + bx[3]) / 2.0)),
+                        list(&names)
+                    ),
+                );
             }
         }
     }
