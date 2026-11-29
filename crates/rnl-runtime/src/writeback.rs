@@ -904,7 +904,8 @@ impl Top {
 /// carried by `marker`, the file's carrier, unless said otherwise: line 2, after a title or a
 /// comment on the first line, which never carries RNL, and after the lines that continue it; the
 /// bare marker first before a statement on the first line of an included file, or of a main
-/// `.scs` file, whose first line is no title (2.2). In a file that is not a `.scs` file, carried by `//`, whose
+/// `.scs` file, whose first line is no title (2.2), unless that statement is its `simulator lang=`,
+/// which the header follows with the lines that continue it. In a file that is not a `.scs` file, carried by `//`, whose
 /// first statement is `simulator lang=spectre`, after that statement and the lines that continue
 /// it, when no record comes before it; otherwise above it, in SPICE mode, where only `*` is a
 /// comment (2.2), carried by `*`. None for a selected library-section reading: a file-wide
@@ -929,10 +930,15 @@ fn top(doc: &HostDocument, file: &str, at: Option<LevelId>, text: &str, marker: 
         }
     }
     let comment = |l: &str| l.starts_with('*') || (spectre && l.starts_with("//"));
-    // the line 1 of a main file is its title, but for a file that starts in Spectre mode, a `.scs`
-    // file, which has none and whose line 1 is a statement (2.2), as an included file's is
-    let titled = main && !(spectre && file.to_lowercase().ends_with(".scs"));
     let first = lines.lines.first().map(|l| Lines::body(l));
+    // the line 1 of a main file is its title, but for a file that starts in Spectre mode, a `.scs`
+    // file, which has none and whose line 1 is a statement (2.2), as an included file's is; the
+    // header goes after that statement only when it is a `simulator lang=`, which opens nothing
+    let switch = first.is_some_and(|l| {
+        let low = l.trim_start().to_lowercase();
+        low.starts_with("simulator") && low.contains("lang")
+    });
+    let titled = main && !(spectre && file.to_lowercase().ends_with(".scs") && !switch);
     let bare = first.is_some_and(|l| !(titled || l.trim().is_empty() || comment(l)));
     if bare {
         return Some(Top { line: 1, marker, bare });
@@ -1510,6 +1516,15 @@ mod tests {
         assert_eq!(
             add_header(&d, "a.scs", net, record),
             "//\n// @RNL(type=\"header\") { @VERSION(\"0.4\"); @DEVICE(m=2)}\nt \\\nmore\nR1 (a b) resistor r=1k\n"
+        );
+        // a main `.scs` file whose line 1 is its `simulator lang=spectre`, which opens nothing: the
+        // header follows it, before the subcircuit after it
+        let net = "simulator lang=spectre\nsubckt cell (a b)\nR1 (a b) resistor r=1k\nends cell\n";
+        let d = doc(net, "a.scs", "//");
+        assert_eq!(
+            add_header(&d, "a.scs", net, record),
+            "simulator lang=spectre\n// @RNL(type=\"header\") { @VERSION(\"0.4\"); @DEVICE(m=2)}\nsubckt cell (a b)\n\
+             R1 (a b) resistor r=1k\nends cell\n"
         );
         // an empty text keeps line 1, which is never read, empty
         let d = doc("", "a.sp", "*");
