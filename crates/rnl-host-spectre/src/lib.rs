@@ -7,8 +7,9 @@
 //! evaluate parameters or interpret analyses.
 //!
 //! Carriers (2.2): in Spectre mode a whole-line comment `//` or `*` in column 1 followed by a
-//! space, or a bare one; in SPICE mode `*` as in the SPICE adapter. The first line of the main
-//! file is a title and is never read as RNL; the first line of any file never carries RNL.
+//! space, or a bare one; in SPICE mode `*` as in the SPICE adapter. The first line of a main file
+//! that starts in SPICE mode is its title; a file that starts in Spectre mode has none, and reads its
+//! first line as a statement, as Spectre does. The first line of any file never carries RNL.
 //!
 //! Names compare by case (3.6). A backslash escapes the next character of a name, so
 //! `D\<3\>` is read as `D<3>` (6.11). Only `0` is ground.
@@ -527,12 +528,14 @@ impl Reader<'_, '_> {
                         rnl_runtime::host::diagnostics::Detail::FirstLine,
                     );
                 }
-                // the main file's first line is a title; an included file has none (S1 p51, p89)
-                // Encryption pragmas are meaningful even on a file's first comment line.
+                // the first line of a main file that starts in SPICE mode is its title; an included file
+                // has none (S1 p51, p89), nor has a file that starts in Spectre mode, whose first line
+                // Spectre reads as a statement (2.2). Encryption pragmas are meaningful even on a file's
+                // first comment line.
                 if raw.trim_start().starts_with("//") {
                     regions.skip(raw, no, false, main, &fname, self.cx.sink);
                 }
-                if main || raw.starts_with('*') || raw.starts_with("//") {
+                if (main && mode == Mode::Spice) || raw.starts_with('*') || raw.starts_with("//") {
                     continue;
                 }
             }
@@ -1683,6 +1686,54 @@ mod tests {
             assert!(sink.all().is_empty(), "{text}: {:?}", sink.all());
             assert_eq!(doc.levels[1].ports, ports, "{text}");
         }
+    }
+
+    #[test]
+    fn a_scs_file_reads_its_first_line_as_a_statement() {
+        // a file that starts in Spectre mode has no title line, as Spectre reads it (2.2): a
+        // subcircuit written on line 1 is built, with its ports, and nothing is said of it
+        let net = "subckt inv (a y)\nR1 (a y) resistor r=1k\nends inv\nX1 (p q) inv\n";
+        let p = MemoryProvider::new().with("t.scs", net);
+        let mut sink = Sink::new();
+        let doc = read("t.scs", &p, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        let inv = doc.levels.iter().find(|l| l.name == "inv").expect("the subcircuit on line 1");
+        assert_eq!(inv.ports, ["a", "y"]);
+        assert_eq!(inv.instances.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["R1"]);
+        assert_eq!(doc.main().instances.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["X1"]);
+    }
+
+    #[test]
+    fn a_comment_on_the_first_line_of_a_scs_file_is_a_comment() {
+        let net = "// an inverter\nR1 (a 0) resistor r=1k\n";
+        let p = MemoryProvider::new().with("t.scs", net);
+        let mut sink = Sink::new();
+        let doc = read("t.scs", &p, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        assert_eq!(doc.main().instances.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["R1"]);
+    }
+
+    #[test]
+    fn rnl_on_the_first_line_of_a_scs_file_is_not_read() {
+        // the first line of any file never carries RNL, a file that starts in Spectre mode too
+        let net = "// @RNL {#R1 @PLACE(0, 0)}\nR1 (a 0) resistor r=1k\n// @RNL {#R1 @PLACE(1, 2)}\n";
+        let p = MemoryProvider::new().with("t.scs", net);
+        let mut sink = Sink::new();
+        let doc = read("t.scs", &p, &mut sink).unwrap();
+        assert_eq!(doc.main().records.iter().map(|r| r.lines.0).collect::<Vec<u32>>(), [3]);
+        let first: Vec<_> = sink.all().iter().filter(|d| d.code == codes::HOST_RNL_ON_FIRST_LINE).collect();
+        assert_eq!(first.len(), 1, "{:?}", sink.all());
+        assert_eq!(first[0].loc.as_ref().map(|l| l.line), Some(1));
+    }
+
+    #[test]
+    fn a_file_that_starts_in_spice_mode_keeps_its_first_line_as_its_title() {
+        // also when it switches to Spectre mode later: the mode it starts in decides (2.2)
+        let net = "R0 a 0 1k\nR1 a 0 1k\nsimulator lang=spectre\nR2 (a 0) resistor r=1k\n";
+        let p = MemoryProvider::new().with("t.sp", net);
+        let mut sink = Sink::new();
+        let doc = read("t.sp", &p, &mut sink).unwrap();
+        assert_eq!(doc.main().instances.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["R1", "R2"]);
     }
 
     #[test]

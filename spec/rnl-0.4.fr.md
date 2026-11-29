@@ -356,7 +356,7 @@ La présente norme ne définit pas comment un solveur choisit parmi les position
 
 **Tests de conformité.** Ils vérifient les erreurs, avec leurs emplacements et la portée de chaque échec, ainsi que la scène résultante. Les avertissements peuvent être vérifiés comme attentes facultatives ; les indications ne sont pas vérifiées (7.6).
 
-<!-- translated from en/ch02.md sha256:e9821c4aa800 -->
+<!-- translated from en/ch02.md sha256:d05e3ab5094a -->
 ## 2 Incorporation dans l’hôte
 
 ### 2.1 Analyse en deux étapes
@@ -395,7 +395,7 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
   - Une ligne de commentaire qui ne satisfait pas à ces conditions (telle que `*#M1 …`, `** …` ou une ligne indentée `* …`) interrompt un enregistrement qui n’est pas encore achevé : l’enregistrement entier échoue (2.4). En dehors d’un enregistrement, `@RNL` dans une telle ligne n’est pas une entrée et produit un avertissement.
   - Une ligne contenant du RNL ne devrait pas se terminer par `\`. Une telle ligne produit un avertissement, et les outils ne doivent pas en écrire. Le RNL est lu normalement et rien n’échoue ; ce qui est menacé est la netlist hôte. Note : WRspice joint la ligne suivante à un tel commentaire, et il peut en être de même pour Spectre exécuté avec `-E` (via le préprocesseur C) et Eldo avec `SLASHCONT` ; une instruction hôte sur la ligne suivante serait alors absorbée dans le commentaire.
 - **Endroits où le RNL n’est pas lu.** `@RNL` à ces endroits produit un avertissement, et les outils ne doivent pas y écrire :
-  - La ligne 1 de chaque fichier hôte, et les autres lignes que l’hôte traite comme des titres (telle que la ligne qui suit `.newjob` dans WRspice). La ligne 1 du fichier principal est son titre, mais ce n’est pas un titre lorsque le fichier est inclus ; elle n’est jamais lue, afin qu’un fichier se lise de la même manière en tant que fichier principal et en tant que fichier inclus. L’enregistrement d’en-tête peut donc être écrit au plus tôt à la ligne 2 (2.8).
+  - La ligne 1 de chaque fichier hôte, et les autres lignes que l’hôte traite comme des titres (telle que la ligne qui suit `.newjob` dans WRspice). La ligne 1 du fichier principal est son titre, sauf si le fichier commence en mode Spectre : alors, comme dans Spectre, il n’a pas de titre et sa ligne 1 est lue comme une instruction. Un fichier inclus n’a pas de titre. Le RNL de la ligne 1 n’est jamais lu, afin qu’un fichier se lise de la même manière en tant que fichier principal et en tant que fichier inclus. L’enregistrement d’en-tête peut donc être écrit au plus tôt à la ligne 2 (2.8).
   - Le texte après le `.end` du fichier principal. Note : après `.end`, ngspice continue la lecture, Xyce s’arrête, et HSPICE et PSpice peuvent prendre le texte pour le circuit suivant.
   - Les régions que l’hôte ne traite pas comme des commentaires de netlist : scripts de contrôle (ngspice exécute les lignes `*#` à l’intérieur de `.control … .endc`), blocs et fichiers d’autres langages (`.verilog` dans WRspice, `reliability{}` dans Spectre ; les fichiers Verilog-A importés avec `ahdl_include` ou `.hdl` ne sont lus que comme l’indique 2.9), texte chiffré, parties supprimées par le prétraitement, et sections `.lib` non sélectionnées. Une région que l’adaptateur ne peut pas classer avec certitude est traitée comme non lue, avec un avertissement.
 - **Endroits lus avec un avertissement :**

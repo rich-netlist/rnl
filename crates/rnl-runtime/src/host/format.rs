@@ -40,7 +40,7 @@ pub struct FileRead<'a> {
     pub path: &'a str,
     pub level: LevelId,
     pub circ: LevelId,
-    /// The main file, whose first line is a title.
+    /// The main file, whose first line is a title when it starts in SPICE mode (2.2).
     pub main: bool,
     pub stack: &'a [String],
     /// Read only this library section of the file.
@@ -117,8 +117,9 @@ pub struct Reading<'a> {
 impl<'a> Reading<'a> {
     /// Read the netlist whose main file is `path`, then `includes` as includes of it at its line 1,
     /// without an include directive (a viewer's automatic includes). `main_file`: the main file's
-    /// first line is a title, as it is when the file is opened, not when it is indexed as a
-    /// library. None when the main file cannot be read.
+    /// first line is a title when it starts in SPICE mode, as it is when the file is opened, not when
+    /// it is indexed as a library; a file that starts in Spectre mode has none (2.2). None when the
+    /// main file cannot be read.
     pub fn read(
         path: &str,
         provider: &'a dyn Provider,
