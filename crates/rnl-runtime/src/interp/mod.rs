@@ -1457,6 +1457,17 @@ fn counting_options(options: &ReadOptions) -> ReadOptions {
     ReadOptions { generated: false, problems: false, ..options.clone() }
 }
 
+/// Whether a reading with `options` takes a count made with `of`: one made as it would make it,
+/// or, for a reading of one file ([`Options::only_file`]), one made of the whole document. Each
+/// level such a reading builds is the one the whole document builds, so it counts the same objects
+/// of the authored records of each level it reads as the whole document does.
+fn takes_count_of(of: &ReadOptions, options: &ReadOptions) -> bool {
+    *of == counting_options(options)
+        || (options.only_file.is_some()
+            && !options.symbols_only
+            && *of == counting_options(&ReadOptions { only_file: None, ..options.clone() }))
+}
+
 /// [`interpret`], the objects of the authored records taken from `counts` and given to it as `how`
 /// says, and the reading again for the records of the solver whose numbers do not hold made when
 /// `recheck`.
@@ -1481,7 +1492,7 @@ fn interpret_counted(
         (Some(given), Counts::Checked) if options.generated => given
             .of
             .as_ref()
-            .filter(|of| of.options == counting_options(options) && key.as_ref() == Some(&of.doc))
+            .filter(|of| takes_count_of(&of.options, options) && key.as_ref() == Some(&of.doc))
             .map(|_| given.clone()),
         _ => None,
     };
@@ -1768,7 +1779,13 @@ fn check_taken(
     let counted = Interp::new_run(doc.clone(), provider, &without, host.clone(), counting.clone())
         .run_settled(|x| Interp::new_run(x.doc, provider, &without, host.clone(), counting.clone()))
         .counted;
-    assert!(*taken == counted, "the objects of the authored records taken are not those of the document read");
+    // a reading of one file may take the count of the whole document: the same for the levels it counts
+    let same = if options.only_file.is_some() {
+        counted.iter().all(|(level, count)| taken.get(level) == Some(count))
+    } else {
+        *taken == counted
+    };
+    assert!(same, "the objects of the authored records taken are not those of the document read");
 }
 
 thread_local! {

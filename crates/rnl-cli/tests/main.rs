@@ -108,6 +108,7 @@ mod modifier_handles;
 mod nested_definitions04;
 mod nets;
 mod no_connect_roles04;
+mod numbering_per_file04;
 mod numbers;
 mod object_diagnostic_details04;
 mod orient_list_readback04;

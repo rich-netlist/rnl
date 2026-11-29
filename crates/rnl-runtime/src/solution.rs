@@ -40,7 +40,7 @@
 //!   a viewer that does not solve draws it there all the same. An object that the record reaches
 //!   has them written all the same, with the record's priority (14.8).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 
 use crate::diag::{codes, Code};
@@ -1124,6 +1124,13 @@ pub fn finish_record(
 /// without its records of the solver (5.9); that reading is the same for every record of the
 /// level, so it is made once, for the first record that uses a number. Every call is given the
 /// same `files`.
+///
+/// When the document has levels in files other than the level's, it is read again for the level's
+/// file alone ([`Options::only_file`]): its levels, the circuits above them and what they read of
+/// the rest, each level built as the whole document builds it, so the check of the level's numbers
+/// is the one a reading of the whole document gives (5.9), without reading the levels of the other
+/// files. Within [`checking_whole`], each record is
+/// finished on the whole document as well, and the two checks are asserted to be the same.
 pub struct LevelFinisher<'a> {
     doc: &'a HostDocument,
     options: Options,
@@ -1135,8 +1142,33 @@ impl<'a> LevelFinisher<'a> {
     /// The finisher of the records of the level of `p`, read from `doc` with `options`, as
     /// [`finish_record`] takes them.
     pub fn new(doc: &'a HostDocument, options: &Options, p: &'a LevelProblem) -> LevelFinisher<'a> {
-        let options = Options { generated: true, problems: false, ..options.clone() };
+        // the level's file alone, when the document has levels in other files: otherwise that file
+        // is the whole document, and it is read as one
+        let file = doc.levels.get(p.level).map(|level| level.file.clone());
+        let file = file.filter(|file| doc.levels.iter().any(|level| level.file != *file));
+        let options = Options {
+            generated: true,
+            problems: false,
+            only_file: file.or(options.only_file.clone()),
+            ..options.clone()
+        };
         LevelFinisher { doc, options, p, counts: RefCell::default() }
+    }
+
+    /// The record with the check of the level's numbers that `read` gives, as it is when it has none.
+    fn checked(&self, read: &crate::Interpretation, record: &str) -> String {
+        match level_check(read, self.p.level) {
+            Some(check) => with_numbering(record, check),
+            None => record.to_string(),
+        }
+    }
+
+    /// Within [`checking_whole`], that a reading of the whole document `doc` gives the record
+    /// `finished` as well: a level's numbers read of its file alone are those of the whole document.
+    fn same_as_whole(&self, doc: HostDocument, files: &dyn Provider, record: &str, finished: &str) {
+        let whole = Options { only_file: None, ..self.options.clone() };
+        let read = interpret_numbering(doc, files, &whole, &mut AuthoredCounts::default(), false);
+        assert_eq!(self.checked(&read, record), finished, "the level's numbers read of its file alone");
     }
 
     /// The level of the records finished.
@@ -1155,11 +1187,13 @@ impl<'a> LevelFinisher<'a> {
         let file = level.file.clone();
         level.records.retain(|r| r.file != file || record_type(r) != "generated");
         level.records.push(placed(record, &file, level.end_line.max(1)));
+        let whole = CHECK_WHOLE.with(Cell::get).then(|| doc.clone());
         let read = interpret_numbering(doc, files, &self.options, &mut self.counts.borrow_mut(), true);
-        match level_check(&read, p.level) {
-            Some(check) => with_numbering(record, check),
-            None => record.to_string(),
+        let finished = self.checked(&read, record);
+        if let Some(whole) = whole {
+            self.same_as_whole(whole, files, record, &finished);
         }
+        finished
     }
 
     /// A record that uses a number ([`record_uses_numbers`]) finished as [`Self::finish`] finishes
@@ -1176,12 +1210,31 @@ impl<'a> LevelFinisher<'a> {
         record: &str,
         counts: &mut AuthoredCounts,
     ) -> String {
+        let whole = CHECK_WHOLE.with(Cell::get).then(|| doc.clone());
         let read = interpret_numbering(doc, files, &self.options, counts, false);
-        match level_check(&read, self.p.level) {
-            Some(check) => with_numbering(record, check),
-            None => record.to_string(),
+        let finished = self.checked(&read, record);
+        if let Some(whole) = whole {
+            self.same_as_whole(whole, files, record, &finished);
         }
+        finished
     }
+}
+
+thread_local! {
+    /// Whether the records finished on this thread are finished on the whole document as well
+    /// ([`checking_whole`]).
+    static CHECK_WHOLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `f`, every record of the solver it finishes ([`LevelFinisher`]) finished on the whole document
+/// as well, the check of the level's numbers asserted to be the same: for the tests that prove a
+/// reading of the level's file alone gives it. Not for use otherwise: it reads the whole document.
+#[doc(hidden)]
+pub fn checking_whole<T>(f: impl FnOnce() -> T) -> T {
+    let before = CHECK_WHOLE.with(|c| c.replace(true));
+    let out = f();
+    CHECK_WHOLE.with(|c| c.set(before));
+    out
 }
 
 /// Whether a record of the solver uses a number (5.9): then it is finished with `numbering`.
