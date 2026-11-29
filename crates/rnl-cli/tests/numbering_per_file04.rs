@@ -9,8 +9,12 @@ use rnl_cli::FsProvider;
 use rnl_runtime::solution::checking_whole;
 use rnl_runtime::source::Provider;
 
+/// No time limit and no safety limit: a level the safety limit stops places its dots within what is
+/// left of that limit, a time on the clock, and a debug build on a slow machine can reach it, the
+/// solve with every record finished twice the sooner. Without it the two solves are the same.
 fn options() -> SolveOptions {
-    SolveOptions { solver: rnl_solver::SolverOptions::without_time_limit(), ..SolveOptions::default() }
+    let solver = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
+    SolveOptions { solver, ..SolveOptions::default() }
 }
 
 /// The files the solve of `entry` writes, solved as usual and solved with every record finished on
