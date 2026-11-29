@@ -346,6 +346,7 @@ pub(crate) fn preview(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
         file: level_file(args, provider)?,
         solver,
         total_seconds: args.solver.timeall,
+        whole_readings: false,
     };
     let opened;
     let mut asked = std::collections::BTreeMap::new();
@@ -501,6 +502,7 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
         file: level_file(args, provider)?,
         solver,
         total_seconds: args.solver.timeall,
+        whole_readings: false,
     };
     let profile_clock = args
         .solver

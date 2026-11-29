@@ -70,13 +70,8 @@ fn same_but_the_record(a: &str, b: &str, lines: (u32, u32), record: &str) -> boo
         && a[last..] == b[last..]
 }
 
-/// The document read with `record`, and the record as it is read: finished with the check of its
-/// numbers, as a record written is.
-fn read(ctx: &Context<'_>, finisher: &Finisher<'_>, record: &str) -> Result<(DocumentReading, String), String> {
-    read_with_text(ctx, finisher, record).map(|(read, numbered, _)| (read, numbered))
-}
-
-/// [`read`], with the text of the level's file it read.
+/// The document read with `record`, the record as it is read: finished with the check of its
+/// numbers, as a record written is; and the text of the level's file it read.
 ///
 /// A record that uses a number is finished on the document with it written, without its
 /// `numbering`; the reading with it written with `numbering` takes the objects of the authored
@@ -153,6 +148,78 @@ fn read_with_text(
     Ok((reading, numbered, text))
 }
 
+/// Within `rnl_runtime::solution::checking_whole`, the document with `text` as the level's file read
+/// whole, when the readings of the check are of the level's file alone; none otherwise.
+fn whole_as_well(ctx: &Context<'_>, text: &str) -> Option<std::rc::Rc<Interpretation>> {
+    if !rnl_runtime::solution::checking_whole_now() || ctx.runtime.only_file.is_none() {
+        return None;
+    }
+    let mut overlay = MemoryProvider::new();
+    overlay.insert(ctx.host_path, text);
+    let layered = Layered { layers: vec![&overlay, ctx.files] };
+    let opts = Options { generated: true, problems: true, only_file: None, ..ctx.runtime.clone() };
+    let mut counts = ctx.original.authored_counts();
+    let read = rnl_view::read_noting_taking(ctx.entry, ctx.dialect, ctx.formats, &layered, &opts, &mut counts);
+    Some(read.expect("the whole document read as well").interpretation)
+}
+
+/// The running numbers of a document in `debug`, the text of a part of a reading: the ids of the
+/// objects without a name (`"@12"`) and of the symbols' views (`SymbolView { id: 3`). A reading of
+/// one file makes fewer objects before a level than one of the whole document, so they differ by
+/// construction; nothing else is left out.
+fn without_running_ids(debug: &str) -> String {
+    const VIEW: &[u8] = b"SymbolView { id: ";
+    let b = debug.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    let digits = |k: usize| k < b.len() && b[k].is_ascii_digit();
+    while i < b.len() {
+        let (skip, mark): (usize, &[u8]) = if b[i..].starts_with(b"\"@") && digits(i + 2) {
+            (2, b"\"@#")
+        } else if b[i..].starts_with(VIEW) && digits(i + VIEW.len()) {
+            (VIEW.len(), b"SymbolView { id: #")
+        } else {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        };
+        out.extend_from_slice(mark);
+        i += skip;
+        while digits(i) {
+            i += 1;
+        }
+    }
+    String::from_utf8(out).expect("the text as it was")
+}
+
+/// Within `checking_whole`, that the level's part of `per_file`, a reading of the level's file
+/// alone, is that of `whole`, the whole document read with the same text: its problem, view,
+/// numbering, the ids and places of the objects of the problem, the statements failed and the
+/// diagnostics in the level's file, the running ids left out ([`without_running_ids`]).
+fn same_level_part(ctx: &Context<'_>, per_file: &Interpretation, whole: &Interpretation) {
+    let level = ctx.problem.level;
+    let file = &ctx.original.doc.levels[level].file;
+    let part = |i: &Interpretation| {
+        let mut diagnostics: Vec<String> = i
+            .diagnostics()
+            .iter()
+            .filter(|d| d.loc.as_ref().is_some_and(|l| l.file == *file))
+            .map(|d| format!("{:?} {} {} {:?}", d.severity, d.code, d.message, d.loc))
+            .collect();
+        diagnostics.sort();
+        without_running_ids(&format!(
+            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{diagnostics:?}",
+            i.problems.iter().find(|p| p.level == level),
+            i.model.levels.iter().find(|l| l.level == level),
+            i.numbering.iter().find(|n| n.level == level),
+            rnl_runtime::previous::document_ids(ctx.problem, i),
+            rnl_runtime::previous::drawn(ctx.problem, i),
+            i.failed.iter().filter(|x| x.start.file == *file).collect::<Vec<_>>(),
+        ))
+    };
+    assert!(part(per_file) == part(whole), "the level read of its file alone is not as the whole document has it");
+}
+
 /// Why a record does not read back when objects of the level are lost in it: an object the solve
 /// placed is not made when the document is read with its record. Nothing the dots do can mend it.
 pub const LOST: &str = "not made when the result is read again: a rule selects by what the solve writes back";
@@ -220,6 +287,9 @@ fn lost(p: &LevelProblem, read: &Interpretation, auxiliary: &[bool]) -> Option<S
 pub fn reads_back(ctx: &Context<'_>, written: &Written) -> Result<ReadBack, String> {
     let finisher = finisher(ctx);
     let (reading, finished, text) = read_with_text(ctx, &finisher, &written.record)?;
+    if let Some(whole) = whole_as_well(ctx, &text) {
+        same_level_part(ctx, &reading.interpretation, &whole);
+    }
     let auxiliary = crate::junction_completion_problem::auxiliary(ctx.problem);
     match lost(ctx.problem, &reading.interpretation, &auxiliary.points) {
         Some(why) => Err(why),
@@ -538,8 +608,12 @@ fn complete_within(
     }
     let record = &written.record;
     let finisher = finisher(ctx);
-    let (before, _) = read(ctx, &finisher, record)?;
+    let (before, _, before_text) = read_with_text(ctx, &finisher, record)?;
     let before = before.interpretation;
+    let whole_before = whole_as_well(ctx, &before_text);
+    if let Some(whole) = &whole_before {
+        same_level_part(ctx, &before, whole);
+    }
     // what only helps the solve, once for every trial below
     let auxiliary = crate::junction_completion_problem::auxiliary(ctx.problem);
     if let Some(why) = lost(ctx.problem, &before, &auxiliary.points) {
@@ -689,6 +763,34 @@ fn complete_within(
             tolerance: ctx.tolerance,
             auxiliary: &auxiliary,
         });
+        if let Some(whole_before) = &whole_before {
+            let whole_after = whole_as_well(ctx, &text).expect("the whole document read as well");
+            same_level_part(ctx, &after, &whole_after);
+            let file = &ctx.original.doc.levels[ctx.problem.level].file;
+            let whole_problem = whole_after.problems.iter().find(|p| p.level == ctx.problem.level);
+            let whole_added = whole_problem
+                .and_then(|wp| added_fact_indices(ctx.problem, wp, file, &line_map, &whole_after, &auxiliary).ok());
+            let whole_valid = match whole_added {
+                Some(added) => validate_interpreted_trial(TrialValidation {
+                    original: ctx.original,
+                    original_problem: ctx.problem,
+                    host_file: file,
+                    line_map: &line_map,
+                    moved: &moved,
+                    kept: ctx.kept,
+                    before: whole_before,
+                    after: &whole_after,
+                    level: ctx.problem.level,
+                    targets: &targets,
+                    added_facts: &added,
+                    tolerance: ctx.tolerance,
+                    auxiliary: &auxiliary,
+                }),
+                None => Err("the facts added, read of the whole document".into()),
+            };
+            // the check of the level's file decides as the check of the whole document does
+            assert_eq!(valid, whole_valid, "the trial's check of the level's file alone");
+        }
         match valid {
             Ok(()) => {
                 let trials = attempt + 1;

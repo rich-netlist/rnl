@@ -114,6 +114,12 @@ pub struct SolveOptions {
     /// spent. A level of a limit of work, or of its seed, is solved as its limit says, its time
     /// counted. A respace does not read it. None by default: each level has its own limit only.
     pub total_seconds: Option<f64>,
+    /// The readings the solve hands on ([`SolveRun::readings`]) are of the whole document, as a
+    /// preview of the whole document draws it ([`crate::preview::preview`] sets it). Otherwise, in a
+    /// document with levels in several files, the record of each level is checked to read back on
+    /// a reading of the level's file alone (`rnl_runtime::solution::level_file_scope`), as its
+    /// numbers are finished: the same check, without reading the levels of the other files.
+    pub whole_readings: bool,
 }
 
 impl Default for SolveOptions {
@@ -127,6 +133,7 @@ impl Default for SolveOptions {
             file: None,
             solver: SolverOptions::default(),
             total_seconds: None,
+            whole_readings: false,
         }
     }
 }
@@ -785,6 +792,11 @@ fn pass(
             None => sig2(p, &solver.for_problem(p).0.canonical()),
         };
         let mut written = write_record(p, &solved.solution, &author, &hash);
+        // the readings that check the record, of the level's file alone where nothing needs the
+        // whole document read with it: the same level, without the levels of the other files
+        let scope =
+            (!options.whole_readings).then(|| rnl_runtime::solution::level_file_scope(&r.doc, p.level)).flatten();
+        let junction_runtime = Options { only_file: runtime.only_file.clone().or(scope), ..runtime.clone() };
         // told only of a level its limit stopped, which the reserve changed
         let stopped = solved.report.budget.is_some_and(|b| matches!(b.reason, StopReason::Time | StopReason::Safety));
         if let Some(r) = reserve.as_ref().filter(|_| stopped) {
@@ -832,7 +844,7 @@ fn pass(
                 dialect: options.dialect.as_deref(),
                 formats: &options.formats,
                 files: &both,
-                runtime: &runtime,
+                runtime: &junction_runtime,
                 original: &r,
                 problem: p,
                 original_text: &original_text,
@@ -889,7 +901,7 @@ fn pass(
                 dialect: options.dialect.as_deref(),
                 formats: &options.formats,
                 files: &both,
-                runtime: &runtime,
+                runtime: &junction_runtime,
                 original: &r,
                 problem: p,
                 original_text: &original_text,

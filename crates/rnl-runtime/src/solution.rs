@@ -1142,14 +1142,10 @@ impl<'a> LevelFinisher<'a> {
     /// The finisher of the records of the level of `p`, read from `doc` with `options`, as
     /// [`finish_record`] takes them.
     pub fn new(doc: &'a HostDocument, options: &Options, p: &'a LevelProblem) -> LevelFinisher<'a> {
-        // the level's file alone, when the document has levels in other files: otherwise that file
-        // is the whole document, and it is read as one
-        let file = doc.levels.get(p.level).map(|level| level.file.clone());
-        let file = file.filter(|file| doc.levels.iter().any(|level| level.file != *file));
         let options = Options {
             generated: true,
             problems: false,
-            only_file: file.or(options.only_file.clone()),
+            only_file: level_file_scope(doc, p.level).or(options.only_file.clone()),
             ..options.clone()
         };
         LevelFinisher { doc, options, p, counts: RefCell::default() }
@@ -1224,6 +1220,20 @@ thread_local! {
     /// Whether the records finished on this thread are finished on the whole document as well
     /// ([`checking_whole`]).
     static CHECK_WHOLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The file a reading for the level `level` of `doc` is of ([`Options::only_file`]): the level's own,
+/// when the document has levels in other files; none when that file is the whole document, which is
+/// then read as one. Each level a reading of one file builds is the one the whole document builds.
+pub fn level_file_scope(doc: &HostDocument, level: usize) -> Option<String> {
+    let file = doc.levels.get(level).map(|l| l.file.clone())?;
+    doc.levels.iter().any(|l| l.file != file).then_some(file)
+}
+
+/// Whether this thread is within [`checking_whole`].
+#[doc(hidden)]
+pub fn checking_whole_now() -> bool {
+    CHECK_WHOLE.with(Cell::get)
 }
 
 /// `f`, every record of the solver it finishes ([`LevelFinisher`]) finished on the whole document

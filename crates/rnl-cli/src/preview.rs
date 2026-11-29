@@ -162,8 +162,15 @@ pub fn preview(
     clock: &dyn Clock,
     watch: &dyn Fn(&Progress) -> bool,
 ) -> Result<Preview, String> {
-    let run = solve_watched(Path::new(entry), files, options, clock, watch)?;
+    let run = solve_watched(Path::new(entry), files, &handing_on(options), clock, watch)?;
     as_solved(entry, run, files, options)
+}
+
+/// The options of a solve whose readings a preview takes: those of the whole document for a
+/// preview of the whole document ([`SolveOptions::whole_readings`]), and of the file shown for one
+/// of a file, as the solve reads it ([`SolveOptions::file`]).
+fn handing_on(options: &SolveOptions) -> SolveOptions {
+    SolveOptions { whole_readings: options.runtime().only_file.is_none(), ..options.clone() }
 }
 
 /// [`preview`], with every step of the solve given to `sink` as a [`crate::progress::Event`], as
@@ -175,7 +182,7 @@ pub fn preview_progress(
     clock: &dyn Clock,
     sink: &dyn Fn(&crate::progress::Event) -> bool,
 ) -> Result<Preview, String> {
-    let run = crate::progress::solve_progress(Path::new(entry), files, options, clock, sink)?;
+    let run = crate::progress::solve_progress(Path::new(entry), files, &handing_on(options), clock, sink)?;
     as_solved(entry, run, files, options)
 }
 
@@ -218,8 +225,12 @@ fn as_solved(entry: &str, mut run: SolveRun, files: &dyn Provider, options: &Sol
     // drawn: the facts are measured there. The last check that a record reads back read the same:
     // the texts it held over the files are those the solve wrote. Else the reading with them is
     // made here, and takes the objects of the authored records that the one without them counted
-    // (5.9)
-    let written = readings.written.filter(|(texts, _)| run.entry == entry && holds_the_files(texts, &run));
+    // (5.9). Only a reading made as this preview reads, of the whole document or of the file shown
+    // ([`Options::only_file`]): one of a level's file alone is not the whole document's
+    let only_file = options.runtime().only_file;
+    let written = readings.written.filter(|(texts, with)| {
+        run.entry == entry && holds_the_files(texts, &run) && with.options.only_file == only_file
+    });
     let read = |runtime: &Options, counts: &mut rnl_runtime::AuthoredCounts| {
         rnl_view::read_noting_taking(entry, options.dialect.as_deref(), &options.formats, &both, runtime, counts)
     };
