@@ -200,6 +200,31 @@ pub struct MovedTail {
 
 /// A diagnostic location of the text before writing, `a`, and one after, `b`, at the same source:
 /// through the line map, or with the text after a record that moved to a line of its own.
+/// Whether two diagnostics, `old` of the reading `old_reading` and `new` of `new_reading`, have the
+/// same upstream cause (7.2): none, or one with the same code and message, from the same place. A
+/// cause is a running id in its reading's diagnostics, which a reading of the level's file alone
+/// and a reading of the whole document number apart.
+fn same_cause(
+    old_reading: &rnl_runtime::Interpretation,
+    old: &rnl_runtime::diag::Diag,
+    new_reading: &rnl_runtime::Interpretation,
+    new: &rnl_runtime::diag::Diag,
+    host_file: &str,
+    line_map: &[Option<u32>],
+    moved: &[MovedTail],
+) -> bool {
+    match (old.cause, new.cause) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            let (a, b) = (old_reading.sink.get(a), new_reading.sink.get(b));
+            a.code == b.code
+                && a.message == b.message
+                && same_diagnostic_source(a.loc.as_ref(), b.loc.as_ref(), host_file, line_map, moved)
+        }
+        _ => false,
+    }
+}
+
 fn same_diagnostic_source(
     a: Option<&rnl_runtime::diag::Loc>,
     b: Option<&rnl_runtime::diag::Loc>,
@@ -720,7 +745,7 @@ pub fn validate_interpreted_trial(input: TrialValidation<'_>) -> Result<(), Stri
                     && old.message == d.message
                     && old.origin == d.origin
                     && old.in_package == d.in_package
-                    && old.cause == d.cause
+                    && same_cause(original, old, after, d, host_file, line_map, moved)
                     && same_diagnostic_source(old.loc.as_ref(), d.loc.as_ref(), host_file, line_map, moved);
                 if same {
                     matched[i] = true;
