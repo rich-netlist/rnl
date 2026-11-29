@@ -237,16 +237,39 @@ class Messages(Repository):
         self.surfaces(self.SURFACE)
         self.write("ui/a.js", 'm`Saved ${n} file${s}`; m("&Open...\\tCtrl+O");\n')
         self.write("ui/commands.json", "{}")
-        self.write("ui/zh-CN.json", json.dumps({"Saved {0} file{1}": "已保存 {0} 个文件",  # a plural's {1} left out: fine
+        self.write("ui/zh-CN.json", json.dumps({"Saved {0} file{1}": "已保存 {0} 个文件{1}",  # in another order: fine
                                                 "&Open...\tCtrl+O": "打开(&O)(&P)...\tCtrl+P"}))
         self.write("i18n/ja/viewer.json", json.dumps({"Saved {0} file{1}": "{2}"}))
         _, s = self.survey()
         errors = " ".join(s["viewer"].errors)
         self.assertIn("shortcut", errors)
         self.assertIn("access key", errors)
-        self.assertIn("a placeholder", errors)
+        self.assertIn("the placeholders", errors)
         self.assertIn("ui/index.html does not exist", errors)
         self.assertEqual(sum("zh-CN.json" in e and "placeholder" in e for e in s["viewer"].errors), 0)
+
+    def test_each_placeholder_as_many_times_as_in_the_english(self):
+        """A placeholder left out or written twice loses what it stands for, such as a link the viewer puts in once."""
+        self.surfaces(self.SURFACE)
+        keys = ["In order {0} {1}.", "Reordered {0} {1}.", "Left out {0} {1}.", "Twice {0} {1}.", "Repeated {0} {1}.",
+                "Added {0} {1}."]
+        self.write("ui/a.js", "".join(f'm("{k}", a, b);\n' for k in keys))
+        self.write("ui/commands.json", "{}")
+        self.write("ui/index.html", "<p></p>")
+        self.write("ui/zh-CN.json", json.dumps({k: k for k in keys}))
+        self.write("i18n/ja/viewer.json", json.dumps({
+            "In order {0} {1}.": "{0}で{1}。",
+            "Reordered {0} {1}.": "{1}を{0}で。",  # another order: fine
+            "Left out {0} {1}.": "{0}で。",  # {1} left out: its link would be lost
+            "Twice {0} {1}.": "{0}で{0}。",  # {0} twice and {1} left out
+            "Repeated {0} {1}.": "{0}で{1}、{1}。",  # {1} twice: the one link would move to the second
+            "Added {0} {1}.": "{0}で{1}、{2}。",  # {2}, which the English does not have
+        }))
+        _, s = self.survey()
+        wrong = sorted(k for k in keys for e in s["viewer"].errors if "ja/viewer.json" in e and repr(k) in e
+                       and "the placeholders" in e)
+        self.assertEqual(wrong, ["Added {0} {1}.", "Left out {0} {1}.", "Repeated {0} {1}.", "Twice {0} {1}."])
+        self.assertFalse([e for e in s["viewer"].errors if "zh-CN.json" in e])
 
 
 class Aliases(Repository):

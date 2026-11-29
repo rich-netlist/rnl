@@ -30,6 +30,7 @@ import subprocess
 import sys
 import urllib.parse
 import urllib.request
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -556,8 +557,11 @@ def message_errors(rel: str, data: dict) -> list[str]:
     for key, value in data.items():
         if not isinstance(value, str):
             continue
-        if not set(NUMBERED.findall(value)) <= set(NUMBERED.findall(key)):  # one may be left out, as a plural's "s"
-            errors.append(f"{rel}: {short(key, 50)!r}: a placeholder {{0}}, {{1}}… that the English does not have")
+        # each placeholder as many times as in the English: one left out or written twice loses what it stands for,
+        # such as a link that the viewer puts in its place once (unplaced-bar.js)
+        if Counter(NUMBERED.findall(value)) != Counter(NUMBERED.findall(key)):
+            errors.append(f"{rel}: {short(key, 50)!r}: the placeholders {{0}}, {{1}}… are not those of the English, "
+                          "each as many times")
         if "\t" in key and value.rpartition("\t")[2] != key.rpartition("\t")[2]:
             errors.append(f"{rel}: {short(key, 50)!r}: the shortcut after the tab is not the English one")
         if len(ACCESS_KEY.findall(value)) > 1:
