@@ -673,9 +673,11 @@ impl<'p> Interp<'p> {
         it.check_host_diagnostics();
         it.check_host_input_diagnostics();
         for lv in 0..it.doc.levels.len() {
+            let u = it.level_unit[lv];
             if it.reads(lv) {
-                let u = it.level_unit[lv];
                 it.read_unit(u);
+            } else {
+                it.read_level_packages(lv);
             }
         }
         it.publish_scope_names();

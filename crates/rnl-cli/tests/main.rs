@@ -116,6 +116,7 @@ mod numbering_per_file04;
 mod numbers;
 mod object_diagnostic_details04;
 mod orient_list_readback04;
+mod package_home_per_file04;
 mod package_languages;
 mod package_versions04;
 mod packages;
