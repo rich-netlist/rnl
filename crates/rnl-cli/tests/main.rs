@@ -155,6 +155,7 @@ mod scene_pin_handles;
 mod scene_pin_nets;
 mod scene_selection_order;
 mod scope;
+mod scs_first_line_header04;
 mod search_paths;
 mod segments;
 mod selection_inputs04;

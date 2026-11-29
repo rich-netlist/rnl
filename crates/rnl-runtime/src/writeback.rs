@@ -903,7 +903,8 @@ impl Top {
 /// Where a file's header record goes at its top ([`with_header`]; 16.3 and 2.2),
 /// carried by `marker`, the file's carrier, unless said otherwise: line 2, after a title or a
 /// comment on the first line, which never carries RNL, and after the lines that continue it; the
-/// bare marker first before a statement on the first line of an included file. In a file that is not a `.scs` file, carried by `//`, whose
+/// bare marker first before a statement on the first line of an included file, or of a main
+/// `.scs` file, whose first line is no title (2.2). In a file that is not a `.scs` file, carried by `//`, whose
 /// first statement is `simulator lang=spectre`, after that statement and the lines that continue
 /// it, when no record comes before it; otherwise above it, in SPICE mode, where only `*` is a
 /// comment (2.2), carried by `*`. None for a selected library-section reading: a file-wide
@@ -928,8 +929,11 @@ fn top(doc: &HostDocument, file: &str, at: Option<LevelId>, text: &str, marker: 
         }
     }
     let comment = |l: &str| l.starts_with('*') || (spectre && l.starts_with("//"));
+    // the line 1 of a main file is its title, but for a file that starts in Spectre mode, a `.scs`
+    // file, which has none and whose line 1 is a statement (2.2), as an included file's is
+    let titled = main && !(spectre && file.to_lowercase().ends_with(".scs"));
     let first = lines.lines.first().map(|l| Lines::body(l));
-    let bare = first.is_some_and(|l| !(main || l.trim().is_empty() || comment(l)));
+    let bare = first.is_some_and(|l| !(titled || l.trim().is_empty() || comment(l)));
     if bare {
         return Some(Top { line: 1, marker, bare });
     }
@@ -1499,11 +1503,13 @@ mod tests {
         let head = "title\n+ more of it\n* @RNL(type=\"header\") { @VERSION(\"0.4\")";
         assert_eq!(add_header(&d, "a.sp", net, record), format!("{head}; @DEVICE(m=1)}}\nR1 a 0 1k\n"));
         assert_eq!(with_header(&d, "a.sp", net, "0.4"), format!("{head}}}\nR1 a 0 1k\n"));
+        // a main `.scs` file has no title: its line 1 is a statement, here one continued with `\`,
+        // and the header goes before it, after the bare marker, as in an included file
         let net = "t \\\nmore\nR1 (a b) resistor r=1k\n";
         let d = doc(net, "a.scs", "//");
         assert_eq!(
             add_header(&d, "a.scs", net, record),
-            "t \\\nmore\n// @RNL(type=\"header\") { @VERSION(\"0.4\"); @DEVICE(m=2)}\nR1 (a b) resistor r=1k\n"
+            "//\n// @RNL(type=\"header\") { @VERSION(\"0.4\"); @DEVICE(m=2)}\nt \\\nmore\nR1 (a b) resistor r=1k\n"
         );
         // an empty text keeps line 1, which is never read, empty
         let d = doc("", "a.sp", "*");
