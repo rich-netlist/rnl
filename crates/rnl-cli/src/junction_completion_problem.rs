@@ -198,8 +198,6 @@ pub struct MovedTail {
     pub to: (u32, u32),
 }
 
-/// A diagnostic location of the text before writing, `a`, and one after, `b`, at the same source:
-/// through the line map, or with the text after a record that moved to a line of its own.
 /// Whether two diagnostics, `old` of the reading `old_reading` and `new` of `new_reading`, have the
 /// same upstream cause (7.2): none, or one with the same code and message, from the same place. A
 /// cause is a running id in its reading's diagnostics, which a reading of the level's file alone
@@ -225,6 +223,8 @@ fn same_cause(
     }
 }
 
+/// A diagnostic location of the text before writing, `a`, and one after, `b`, at the same source:
+/// through the line map, or with the text after a record that moved to a line of its own.
 fn same_diagnostic_source(
     a: Option<&rnl_runtime::diag::Loc>,
     b: Option<&rnl_runtime::diag::Loc>,
