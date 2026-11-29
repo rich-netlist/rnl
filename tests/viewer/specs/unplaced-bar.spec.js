@@ -62,6 +62,24 @@ test("the bar in Chinese names the view as its tab does", async ({ page, viewer 
   await expect(page.locator("#pane-unplaced")).toBeVisible();
 });
 
+test("a wording that repeats or leaves out a link's mark still has every link", async ({ page, viewer }) => {
+  // a catalog of Chinese whose bar names the view twice and the solve not at all, and whose page names neither
+  await page.route("**/locales/zh-CN.json", async (route) => {
+    const catalog = await (await route.fetch()).json();
+    catalog["Some objects have no position yet: see them in {0}, or try {1}."] = "{0}…{0}";
+    catalog["You can see them in {0}, or try {1}."] = "—";
+    await route.fulfill({ json: catalog });
+  });
+  await viewer.open("unplaced", DESKTOP);
+  await page.evaluate(() => window.viewer.command("language-zh"));
+  const view = zh("Not drawn (6)");
+  const solve = zh("Solve (F9)");
+  await expect(bar(page).getByRole("button")).toHaveText([view, view, solve]);
+  await expect(bar(page).locator(".solve-now")).toHaveCount(1);
+  await bar(page).getByRole("button", { name: solve }).click();
+  await expect.poll(() => viewer.calls("solve")).toHaveLength(1);
+});
+
 test("a level whose objects all have a position has no bar", async ({ page, viewer }) => {
   await viewer.open("edit", DESKTOP);
   expect(await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].unplaced.length)).toBe(0);

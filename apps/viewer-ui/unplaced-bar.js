@@ -34,11 +34,18 @@ function fill(span) {
     : m("You can see them in {0}, or try {1}.", VIEW, SOLVE));
   // (panels.js and solve.js draw through the page's modules, which draw this: they are looked up when a link is clicked)
   // the view by the name of its tab and its key, as the tab shows them
-  const view = link(String(m("Not drawn (6)")), "solve-link unplaced-link", () => void import("./panels.js").then((p) => p.showPane("unplaced")));
+  const view = () => link(String(m("Not drawn (6)")), "solve-link unplaced-link", () => void import("./panels.js").then((p) => p.showPane("unplaced")));
   // (solve-now marks the one that solves, for what clicks it from outside, as apps/local/ci/drive.mjs does)
-  const solve = link(String(m("Solve (F9)")), "solve-link solve-now", () => void import("./solve.js").then((s) => s.solve()));
+  const solve = () => link(String(m("Solve (F9)")), "solve-link solve-now", () => void import("./solve.js").then((s) => s.solve()));
+  // a link of its own wherever the sentence has its mark; a link whose mark a language left out follows the sentence,
+  // so that no wording loses one
   const parts = [];
-  for (const piece of text.split(/(\u0001|\u0002)/)) parts.push(piece === VIEW ? view : piece === SOLVE ? solve : piece);
+  const seen = new Set();
+  for (const piece of text.split(/(\u0001|\u0002)/)) {
+    if (piece === VIEW || piece === SOLVE) seen.add(piece);
+    parts.push(piece === VIEW ? view() : piece === SOLVE ? solve() : piece);
+  }
+  for (const [mark, make] of [[VIEW, view], [SOLVE, solve]]) if (!seen.has(mark)) parts.push(" ", make());
   span.replaceChildren(...parts);
 }
 
