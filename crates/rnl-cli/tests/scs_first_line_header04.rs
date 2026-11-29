@@ -67,3 +67,19 @@ fn a_new_header_of_a_file_whose_line_1_continues_goes_before_it_and_its_dots_rea
     assert!(written.contains("$JUNCTION @ATTACH"), "the dot is written\n{written}");
     assert!(errors.is_empty(), "{errors:?}\n{written}");
 }
+
+#[test]
+fn a_new_header_of_a_file_that_switches_to_spice_on_line_1_goes_before_the_switch() {
+    // in SPICE mode after line 1, where `//` is no comment, the header could not be read
+    let text = "simulator lang=spice\n.subckt cell a g\nR1 a b 1k\nR2 b g 1k\nR3 b g 1k\n\
+                * @RNL { #R1 @PLACE(0, 0); {#R1:2 #R2:1 #R3:1} @ROUTE-OBJECT }\n.ends\n\
+                X1 a 0 cell\nR9 a 0 1k\n";
+    let (written, errors) = solved(text, true);
+    let lines = first_lines(&written);
+    // the bare marker that carries the file's records, `*` here, a comment in Spectre mode as well
+    let marker = lines[0];
+    assert!(marker == "*" || marker == "//", "{written}");
+    assert!(lines[1].starts_with(&format!("{marker} @RNL(type=\"header\")")), "{written}");
+    assert_eq!(lines[2], "simulator lang=spice", "{written}");
+    assert!(errors.is_empty(), "{errors:?}\n{written}");
+}
