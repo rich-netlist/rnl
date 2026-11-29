@@ -27,7 +27,8 @@
 //! the difference rounded to whole steps of the grid instead, and the anchor alone, with the texts
 //! written at it, by the rest: the drawing stays on the grid, and only the anchor sits off it when
 //! its coordinate is. That holds only where no other fact reaches the anchor on the axis, as one
-//! that relates it to the rest would then break; there, the coordinate is kept, as two or more are.
+//! that relates it to the rest would then break, and no wire, ROUTE or net passes it, whose segments
+//! would no longer meet it square; there, the coordinate is kept, as two or more are.
 
 use num_traits::Zero;
 use rnl_runtime::problem::{Axis, FactKind, Filler, LevelProblem, ObjectKind, PointRef, Position, Slot};
@@ -114,7 +115,9 @@ fn reaches(kind: &FactKind, k: usize, axis: Axis) -> bool {
 
 /// For the one absolute coordinate `f` on `axis`, of the object `k`: when `k` is a text or a point
 /// that no other fact reaches on the axis, what moves with it by the rest of the difference, `k`
-/// and the texts written at it. None for a symbol, or for an anchor that another fact reaches.
+/// and the texts written at it. None for a symbol, for an anchor that another fact reaches, and for
+/// one that a wire, a ROUTE or a net reaches, on either axis: the segments of a wire that end at
+/// the point would no longer meet it square if it moved alone.
 fn loose(p: &LevelProblem, f: usize, k: usize, axis: Axis) -> Option<Vec<usize>> {
     if !matches!(p.objects[k].kind, ObjectKind::Text | ObjectKind::Point) {
         return None;
@@ -126,7 +129,11 @@ fn loose(p: &LevelProblem, f: usize, k: usize, axis: Axis) -> Option<Vec<usize>>
     };
     let moving: Vec<usize> = std::iter::once(k).chain(texts(k)).collect();
     let tied = (0..p.facts.len()).any(|g| g != f && moving.iter().any(|&m| reaches(&p.facts[g].kind, m, axis)));
-    (!tied).then_some(moving)
+    let named = |refs: &[PointRef]| refs.iter().any(|r| moving.iter().any(|&m| names(r, m)));
+    let wired = p.wires.iter().any(|w| named(&w.anchors))
+        || p.routes.iter().any(|r| named(&r.pins))
+        || p.nets.iter().any(|n| named(&n.pins));
+    (!tied && !wired).then_some(moving)
 }
 
 /// The level in its gauge, and how to move its solution back; None when it has no absolute
@@ -427,6 +434,25 @@ mod tests {
         assert_eq!(r1.0, 0.5);
         assert_eq!(r1.1.fract(), 0.0, "R1 at {r1:?}");
         assert_eq!(at(&s, object(&p, "#C1")).1.fract(), 0.0);
+    }
+
+    #[test]
+    fn a_point_on_a_wire_as_the_one_coordinate_is_kept_as_two_or_more_are() {
+        // the wire of the net b passes the point: it does not move alone, on either axis, and its
+        // coordinate is kept, the level shifted by its value floored to the grid (none here)
+        let p = level(";\n*   %p = (0.5, 0.25);\n*   &b @WIRE {#R1:2 %p #R2:1}");
+        let point = the_point(&p);
+        for axis in [rnl_runtime::problem::Axis::X, rnl_runtime::problem::Axis::Y] {
+            let f = (0..p.facts.len())
+                .find(|&f| matches!(p.facts[f].kind, rnl_runtime::problem::FactKind::PointCoordinate { axis: a, .. } if a == axis))
+                .expect("the coordinate");
+            assert_eq!(super::loose(&p, f, point, axis), None, "{axis:?}");
+        }
+        // kept: nothing is solved without it, and a shift of none leaves the level as it is
+        if let Some((gauged, gauge)) = super::of(&p, &SolverOptions::without_time_limit(), true) {
+            assert!(gauge.anchor.iter().all(Option::is_none) && gauge.loose.iter().all(Option::is_none));
+            assert_eq!(gauged.facts.len(), p.facts.len());
+        }
     }
 
     #[test]

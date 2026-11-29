@@ -60,3 +60,35 @@ fn the_record_when_every_absolute_coordinate_moves_by_steps_of_the_grid_is_the_s
     let moved: BTreeMap<String, (f64, f64)> = first.iter().map(|(k, (x, y))| (k.clone(), (x + 7.0, y - 3.0))).collect();
     assert_eq!(other, moved);
 }
+
+/// A point on a wire as the level's one absolute coordinate, off the grid: moving the point alone
+/// would slant the segments it ends, so the coordinate is kept; the point is where it is written,
+/// and every segment of the drawn wire that ends at it is horizontal or vertical.
+#[test]
+fn a_point_on_a_wire_as_the_one_coordinate_keeps_the_segments_at_it_straight() {
+    let files = MemoryProvider::new().with("t.sp", &level(";\n*   %p = (0.5, 0.25);\n*   &b @WIRE {#R1:2 %p #R2:1}"));
+    let solver = SolverOptions { safety_seconds: None, ..SolverOptions::without_time_limit() };
+    let run = solve(Path::new("t.sp"), &files, &SolveOptions { solver, ..SolveOptions::default() }).unwrap();
+    assert_eq!(run.errors, 0);
+    let solved = &run.files[0].text;
+    let read = rnl_cli::interpret_file(
+        Path::new("t.sp"),
+        None,
+        &MemoryProvider::new().with("t.sp", solved),
+        &rnl_runtime::Options::default(),
+    )
+    .unwrap();
+    let lv = &read.model.levels[0];
+    let point = (0.5, 0.25);
+    let mut ends = 0;
+    for wire in lv.wires.iter().filter(|w| w.nets == ["b"]) {
+        for pair in wire.points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a == point || b == point {
+                ends += 1;
+                assert!(a.0 == b.0 || a.1 == b.1, "a slanted segment {a:?} to {b:?}\n{solved}");
+            }
+        }
+    }
+    assert!(ends > 0, "the wire passes the point\n{solved}");
+}
