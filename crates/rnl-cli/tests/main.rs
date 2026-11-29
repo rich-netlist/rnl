@@ -94,6 +94,7 @@ mod junction_header04;
 mod junction_identity04;
 mod junction_identity_edges04;
 mod junction_implicit_point04;
+mod junction_lib_section_header04;
 mod junction_numbering04;
 mod junction_partial04;
 mod junction_pending04;

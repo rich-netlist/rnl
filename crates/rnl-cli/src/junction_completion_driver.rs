@@ -321,10 +321,13 @@ fn line_mapping(
             .map(|r| r.lines)
             .collect()
     };
+    // the header records of the reading of the level's file that the writer writes into, its file
+    // level: a file read whole and through a library section has one reading of each (2.8)
     let headers = |doc: &rnl_runtime::host::HostDocument| -> Vec<rnl_runtime::host::Record> {
-        doc.levels
-            .iter()
-            .flat_map(|level| &level.records)
+        let file_level = doc.file_level(ctx.problem.level);
+        (0..doc.levels.len())
+            .filter(|&lv| doc.file_level(lv) == file_level)
+            .flat_map(|lv| &doc.levels[lv].records)
             .filter(|r| r.file == old_level.file && rnl_runtime::writeback::record_type(r) == "header")
             .cloned()
             .collect()
