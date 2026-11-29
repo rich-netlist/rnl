@@ -356,6 +356,19 @@ fn line_mapping(
         record,
         &ctx.problem.version,
     );
+    // A file that had no header and whose first line is a statement, such as an included file
+    // that begins with its `.subckt`, gets its new header on line 2, after a line of its comment
+    // marker alone that the writer puts in front: line 1 of a file carries no RNL (2.2). That line
+    // is new, as the header is.
+    let first = |text: &str| text.lines().next().map(|l| l.trim().to_string());
+    let new_first = first(&new_text);
+    if old_headers.is_empty()
+        && new_headers.iter().any(|h| h.lines.0 == 2)
+        && new_first.as_deref().is_some_and(|l| l == "*" || l == "//")
+        && first(ctx.original_text) != new_first
+    {
+        new_ranges.push((1, 1));
+    }
     let kept = |line: u32, ranges: &[(u32, u32)]| !ranges.iter().any(|&(start, end)| start <= line && line <= end);
     let old: Vec<_> = ctx.original_text.lines().enumerate().filter(|(i, _)| kept(*i as u32 + 1, &old_ranges)).collect();
     let new: Vec<_> = new_text.lines().enumerate().filter(|(i, _)| kept(*i as u32 + 1, &new_ranges)).collect();
