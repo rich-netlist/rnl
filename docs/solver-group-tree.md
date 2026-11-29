@@ -52,6 +52,15 @@ rejected as a whole. Exact placement admits list spacing, pin alignment and over
 repair only below the facts. Main's pin identities, nested tables and text geometry
 remain in use.
 
+A free text, one written at a point or at coordinates rather than among an object's
+texts, takes no room in the lists: they pack each leaf with its own texts only, so they
+can put a symbol on it, which only the crowding of the drawing would then count. The
+repair of the placement also puts a symbol, with its texts, clear of a free text its box
+meets, below all retained facts as for two symbols that overlap: a unit clear, else
+touching, on the side it moves least. Only the symbol moves; the text stays where it is,
+as nothing but the pull towards its point holds it. Where the facts hold the symbol, the
+relation is dropped, and the report names it as a symbol clear of a free text.
+
 ## Search, scoring and replay
 
 The shared time/work budget reaches tree construction, candidate enumeration,

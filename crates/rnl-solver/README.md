@@ -146,7 +146,7 @@ The objectives measured per group are measured in the groups only: the component
 | `objectives` | The table of objectives: scope, inputs, structural side, estimate, score; the layers in force and the inert ones | S3 |
 | `structure` | Objects, devices, nets, supply and ground, current depth, the tree of groups (11.5), what is left to decide, rows and precedences, the sources of candidates | S3 |
 | `search` | Candidates, their relations, P0 and the beam search | S3 |
-| `coords` | Taking a candidate in, the lexicographic LP of its coordinates, rounding to the grid (11.7), putting overlapping symbols apart | S3 |
+| `coords` | Taking a candidate in, the lexicographic LP of its coordinates, rounding to the grid (11.7), putting overlapping symbols apart, and in the tree layout a symbol apart from a free text it was put on | S3 |
 | `route` | Rectilinear routing of the ROUTEs by A* on a lattice, branch points and junctions (13.2, 13.7) | S4 |
 | `score` | The wires a candidate is drawn with, the layered score, the order of candidates | S4 |
 | `driver` | The flow of a solve, its limits, the report | S1 stub, S2 placeholder, S3, S4 |

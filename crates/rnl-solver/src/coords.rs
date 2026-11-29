@@ -150,8 +150,15 @@ pub(crate) fn place_tree(
             .take(SEPARATIONS_PER_ROUND)
             .collect();
         let annotation_new = annotation_separations(problem, s, &geometry, &origins, &grid, &annotation_seen);
+        let texts_new: Vec<(usize, usize, [Q; 4], [Q; 4])> = free_texts_met(problem, s, &geometry, &origins)
+            .into_iter()
+            .filter(|(k, t, _, _)| !separated.contains(&(*k, *t)))
+            .collect();
 
-        if (new.is_empty() && annotation_new.is_empty()) || round >= REPAIR_ROUNDS || crate::budget::stopped() {
+        if (new.is_empty() && annotation_new.is_empty() && texts_new.is_empty())
+            || round >= REPAIR_ROUNDS
+            || crate::budget::stopped()
+        {
             let dropped = all.iter().zip(&kept).filter(|(_, k)| !**k).map(|(t, _)| t.kind).collect();
             let overlaps = overlaps
                 .into_iter()
@@ -172,6 +179,10 @@ pub(crate) fn place_tree(
             annotation_seen.insert(key, boxes);
             separations.push(relation);
         }
+        for (k, t, symbol, text) in texts_new {
+            separated.insert((k, t));
+            separations.extend(clear_of_text(s, k, &symbol, &text, &origins, &grid));
+        }
         for (a, b) in new {
             separated.insert((a, b));
             let t = if clashes.contains(&(a, b)) {
@@ -183,6 +194,87 @@ pub(crate) fn place_tree(
         }
         round += 1;
     }
+}
+
+/// The relation that puts symbol `k` clear of a free text where the text is (`text`, placed), on
+/// one of four sides, the side it moves least to first, as two symbols that overlap are put apart
+/// ([`apart`]): a unit clear, else touching. The text stays: a text written at a point has no fact
+/// of its own, only the pull towards its point, and a symbol that the facts hold would otherwise
+/// push it off its point. Where the facts hold the symbol on every side the relation is dropped.
+fn clear_of_text(
+    s: &Structure,
+    k: usize,
+    symbol: &[Q; 4],
+    text: &[Q; 4],
+    origins: &[[Q; 2]],
+    grid: &Option<Q>,
+) -> Option<Tagged> {
+    let pk = s.model.origin_point.get(k).copied().flatten()?;
+    let one = Q::one;
+    let at = &origins[k];
+    // (axis, terms, the bound at no gap, the bound now): `terms ≥ bound` puts the symbol clear
+    let sides: [(usize, Vec<crate::search::Term>, Q, Q); 4] = [
+        (0, vec![(pk, -one())], &symbol[2] - &text[0], -at[0].clone()),
+        (0, vec![(pk, one())], &text[2] - &symbol[0], at[0].clone()),
+        (1, vec![(pk, -one())], &symbol[3] - &text[1], -at[1].clone()),
+        (1, vec![(pk, one())], &text[3] - &symbol[1], at[1].clone()),
+    ];
+    let mut order: Vec<usize> = (0..4).collect();
+    order.sort_by_key(|&i| (&sides[i].2 - &sides[i].3, i));
+    let mut alternatives = Vec::new();
+    for gap in [one(), Q::zero()] {
+        for &i in &order {
+            let (axis, terms, c, _) = &sides[i];
+            alternatives.push(vec![(*axis, terms.clone(), up(c + &gap, grid))]);
+        }
+    }
+    Some(Tagged { kind: RelKind::FreeText, rel: Relation::OneOf(alternatives) })
+}
+
+/// The pairs of a symbol and a free text that the box of the symbol with its texts meets: the
+/// symbol's box about its origin and the text's where it is. A free text is one written at a point
+/// or at coordinates, of a place of its own, not one that an object has among its texts: the lists
+/// of the tree pack their leaves with the texts each has, so they put a symbol beside another as if
+/// such a text were not there, and only the crowding of the drawing, its texts over texts, would
+/// see the symbol's texts on it, as a W/L text written at a point beside a transistor.
+fn free_texts_met(
+    problem: &LevelProblem,
+    s: &Structure,
+    geometry: &Geometry,
+    origins: &[[Q; 2]],
+) -> Vec<(usize, usize, [Q; 4], [Q; 4])> {
+    use rnl_runtime::problem::{Filler, ObjectKind, Position};
+    let placed = |b: &[Q; 4], at: &[Q; 2]| [&at[0] + &b[0], &at[1] + &b[1], &at[0] + &b[2], &at[1] + &b[3]];
+    let at_point = |t: usize| {
+        let o = &problem.objects[t];
+        matches!(o.position, Position::Own { .. })
+            && match o.text.as_ref().map(|x| &x.attach) {
+                Some(Filler::Object(p)) => problem.objects.get(*p).is_some_and(|p| p.kind == ObjectKind::Point),
+                Some(Filler::Other(_)) | None => true,
+                Some(_) => false,
+            }
+    };
+    let mut out = Vec::new();
+    for (t, info) in s.objects.iter().enumerate() {
+        if info.role != Role::Text || !info.own || info.left_free || s.labels.contains_key(&t) || !at_point(t) {
+            continue;
+        }
+        let parts = s.text_offsets(problem, geometry, t);
+        let Some((first, rest)) = parts.split_first() else { continue };
+        let mut text = first.clone();
+        for b in rest {
+            crate::search::union(&mut text, b);
+        }
+        let at = placed(&text, &origins[t]);
+        for k in (0..s.objects.len()).filter(|&k| solid(s, k)) {
+            let Some(symbol) = crate::search::dressed_box(s, k, geometry.orient[k]) else { continue };
+            let b = placed(&symbol, &origins[k]);
+            if at[0] < b[2] && b[0] < at[2] && at[1] < b[3] && b[1] < at[3] {
+                out.push((k, t, symbol, at.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// Why two symbols still overlap.

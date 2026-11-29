@@ -229,6 +229,8 @@ fn fitting(s: &Structure, root: usize, value: Orient) -> Orient {
 pub(crate) enum RelKind {
     Orientation,
     Separation,
+    /// A symbol clear of a free text it was put on (`crate::coords`).
+    FreeText,
     Attachment,
     Row,
     Gap,
@@ -243,6 +245,7 @@ impl RelKind {
         match self {
             RelKind::Orientation => "orientation",
             RelKind::Separation => "separation of overlapping symbols",
+            RelKind::FreeText => "symbol clear of a free text",
             RelKind::Attachment => "port or symbol beside its pin",
             RelKind::Row => "row alignment",
             RelKind::Gap => "gap between neighbours in a row",
@@ -445,7 +448,7 @@ pub(crate) fn empty_box() -> [Q; 4] {
     [Q::zero(), Q::zero(), Q::zero(), Q::zero()]
 }
 
-fn union(a: &mut [Q; 4], b: &[Q; 4]) {
+pub(crate) fn union(a: &mut [Q; 4], b: &[Q; 4]) {
     for i in 0..2 {
         if b[i] < a[i] {
             a[i] = b[i].clone();
