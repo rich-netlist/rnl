@@ -339,14 +339,18 @@ pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> u
     count
 }
 
-/// Whether a text's box lies over a symbol's body, by more than a quarter of a unit on both axes: a
-/// text that only grazes the body, as a label beside a pin does where its box and the lead's end
-/// share a sliver, reads clear of it, and `rnl check` names no text over a symbol.
+/// Whether a text's box lies over a symbol's body: the two meet, and on each axis they overlap by
+/// more than a quarter of a unit, or by all of the narrower of the two. A text that only grazes the
+/// body, as a label beside a pin does where its box and the lead's end share a sliver, reads clear
+/// of it, and `rnl check` names no text over a symbol; a small text inside a body, or a body as thin
+/// as a line, as a net label's, across a text, lies over it.
 fn over(text: &[Q; 4], body: &[Q; 4]) -> bool {
     let graze = crate::rational::frac(1, 4);
     let depth =
         |axis: usize| text[axis + 2].clone().min(body[axis + 2].clone()) - text[axis].clone().max(body[axis].clone());
-    depth(0) > graze && depth(1) > graze
+    let narrower = |axis: usize| (&text[axis + 2] - &text[axis]).min(&body[axis + 2] - &body[axis]);
+    let covers = |axis: usize| depth(axis) > graze || depth(axis) >= narrower(axis);
+    meet(text, body) && covers(0) && covers(1)
 }
 
 /// Whether two boxes overlap with some area.
@@ -756,5 +760,21 @@ mod tests {
         let none = Active::new(&Objectives::none(), &Inputs::default());
         let entries = [entry(0, 0, &[], 3), entry(0, 0, &[], 1), entry(0, 1, &[], 0), entry(0, 0, &[], 2)];
         assert_eq!(order(&none, &entries), vec![1, 3, 0, 2]);
+    }
+
+    #[test]
+    fn a_text_lies_over_a_thin_body_or_a_body_it_is_small_inside_and_not_over_one_it_grazes() {
+        let b = |x0: i64, y0: i64, x1: i64, y1: i64, d: i64| [frac(x0, d), frac(y0, d), frac(x1, d), frac(y1, d)];
+        use crate::rational::frac;
+        // a body as thin as a line, as a net label's, across a text
+        assert!(over(&b(-10, -5, 10, 5, 10), &b(-1, 0, 0, 0, 1)));
+        // a symbol 0.2 high across a text
+        assert!(over(&b(-10, -5, 10, 5, 10), &b(-20, -1, 20, 1, 10)));
+        // a text 0.24 high inside a body
+        assert!(over(&b(-5, -12, 5, 12, 100), &b(-1, -2, 1, 2, 1)));
+        // a text that a body only grazes, by a sliver on one axis, is clear of it
+        assert!(!over(&b(0, 0, 20, 10, 10), &b(-10, -10, 1, 20, 10)));
+        // nor does a text beside a body, touching it
+        assert!(!over(&b(0, 0, 10, 10, 10), &b(-10, 0, 0, 10, 10)));
     }
 }
