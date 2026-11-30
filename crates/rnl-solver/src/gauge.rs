@@ -10,25 +10,25 @@
 //! The solve therefore takes the level in a gauge of its own, axis by axis, and moves the solution
 //! back:
 //!
-//! - **One absolute coordinate on the axis.** It holds wherever the rest is, as every other fact is
-//!   relative, so the level is solved without it, as if it were all relative, and the solution is
-//!   moved so that it holds exactly. The fact is kept, and nothing else changes: the coordinate
-//!   changed, or written at the place the object has without it, gives the same drawing, moved.
-//! - **Two or more.** They hold together only as they are written, so they are kept, all moved by
-//!   the first one's value rounded down to the grid (its value when there is no grid). Moving
-//!   every one of them by a number of steps of the grid gives the same drawing, moved.
+//! - **One absolute coordinate on the axis, of a symbol.** It holds wherever the rest is, as every
+//!   other fact is relative, so the level is solved without it, as if it were all relative, and the
+//!   solution is moved so that it holds exactly. The fact is kept, and nothing else changes: the
+//!   coordinate changed by any amount, or written at the place the symbol has without it, gives the
+//!   same drawing, moved. The moves are exact rationals, so a coordinate that came in as a short
+//!   decimal goes back as one, and when it is off the grid, so is the rest, by as much.
+//! - **Two or more, or one of a text or a point.** They are kept, all moved by the first one's value
+//!   rounded down to the grid (its value when there is no grid), and the solution is moved back by
+//!   as much. Moving every one of them by a number of steps of the grid gives the same drawing,
+//!   moved; moving one by less than a step may give another. A lone text or point is kept so,
+//!   rather than solved without it: the solve puts symbols on the grid, but not texts or points, so
+//!   moving the drawing to such an anchor would take every symbol off the grid, and moving the
+//!   anchor alone would take it from where the solve kept the symbols clear of it. Kept, the solve
+//!   sees it where it is: the symbols stay on the grid, and only the anchor sits off it when its
+//!   coordinate is.
 //!
-//! The moves are exact rationals, so a coordinate that came in as a short decimal goes back as one.
-//! The drawing moves with the coordinate: when it is off the grid, so is the rest, by as much.
-//!
-//! **A text or a point as the one coordinate.** The solve puts symbols on the grid, but not texts
-//! or points, so the place a solve without it gives such an anchor may be off the grid, and moving
-//! the drawing by the whole difference would take every symbol off it. The drawing moves back by
-//! the difference rounded to whole steps of the grid instead, and the anchor alone, with the texts
-//! written at it, by the rest: the drawing stays on the grid, and only the anchor sits off it when
-//! its coordinate is. That holds only where no other fact reaches the anchor on the axis, as one
-//! that relates it to the rest would then break, and no wire, ROUTE or net passes it, whose segments
-//! would no longer meet it square; there, the coordinate is kept, as two or more are.
+//! An axis is not moved when a coordinate on it would not stay a finite float that is exactly its
+//! value moved, as 0.1 less 1e16: it is solved as written, and a drawing moved on it is not the
+//! same drawing, moved.
 //!
 //! **An annotation that shows a coordinate.** A text of an annotation written `${x}` or `${y}` shows
 //! the coordinate of its anchor, and is measured with it: in the gauge it would show another, of
@@ -37,21 +37,18 @@
 
 use num_traits::Zero;
 use rnl_runtime::model::AnnotationTextRef;
-use rnl_runtime::problem::{Axis, FactKind, Filler, LevelProblem, ObjectKind, PointRef, Position, Slot};
+use rnl_runtime::problem::{Axis, FactKind, LevelProblem, ObjectKind, PointRef, Position, Slot};
 use rnl_runtime::solution::{Solution, WirePoint};
 
 use crate::rational::{from_f64, to_f64, Q};
 use crate::{Solved, SolverOptions};
 
 /// How a level was taken: per axis, the amount its absolute coordinates were moved by, and the
-/// object of its one absolute coordinate solved without it, with that coordinate.
+/// symbol of its one absolute coordinate solved without it, with that coordinate.
 #[derive(Debug, Default)]
 pub(crate) struct Gauge {
     shift: [Option<Q>; 2],
     anchor: [Option<(usize, Q)>; 2],
-    /// Per axis, for an anchor that is a text or a point: what moves with it by the rest of the
-    /// difference, the anchor and the texts written at it; with the grid the drawing moves by.
-    loose: [Option<(Vec<usize>, Q)>; 2],
 }
 
 fn on(kind: &FactKind, axis: Axis) -> Option<f64> {
@@ -89,59 +86,6 @@ fn anchored(p: &LevelProblem, f: usize, axis: Axis) -> Option<usize> {
     }
 }
 
-/// Whether `r` names the object `k`, by its origin or one of its pins, or in a set.
-fn names(r: &PointRef, k: usize) -> bool {
-    match r {
-        PointRef::Origin(o) => *o == k,
-        PointRef::Pin { object, .. } | PointRef::SymbolPin { object, .. } | PointRef::PinPosition { object, .. } => {
-            *object == k
-        }
-        PointRef::Centre(members) => members.iter().any(|m| names(m, k)),
-    }
-}
-
-/// Whether the fact `kind` reaches the object `k` on `axis`: names it among the points it relates
-/// there. A table relates its points on both axes; an orientation, on none.
-fn reaches(kind: &FactKind, k: usize, axis: Axis) -> bool {
-    let any = |refs: &[PointRef]| refs.iter().any(|r| names(r, k));
-    match kind {
-        FactKind::Place { at, axis: a, .. } => *a == axis && names(at, k),
-        FactKind::PointCoordinate { point, axis: a, .. } => *a == axis && *point == k,
-        FactKind::Offset { text, from, axis: a, .. } => *a == axis && (*text == k || names(from, k)),
-        FactKind::Align { axis: a, members } | FactKind::Order { axis: a, members, .. } => *a == axis && any(members),
-        FactKind::Distribute { axis: a, members, .. } => *a == axis && any(members),
-        FactKind::Distance { axis: a, from, to, .. } => *a == axis && (any(from) || any(to)),
-        FactKind::Table { rows, .. } => rows.points().into_iter().any(|r| names(r, k)),
-        FactKind::Orient { .. }
-        | FactKind::PinOrient { .. }
-        | FactKind::PinOrientRelation { .. }
-        | FactKind::OrientRelation { .. } => false,
-    }
-}
-
-/// For the one absolute coordinate `f` on `axis`, of the object `k`: when `k` is a text or a point
-/// that no other fact reaches on the axis, what moves with it by the rest of the difference, `k`
-/// and the texts written at it. None for a symbol, for an anchor that another fact reaches, and for
-/// one that a wire, a ROUTE or a net reaches, on either axis: the segments of a wire that end at
-/// the point would no longer meet it square if it moved alone.
-fn loose(p: &LevelProblem, f: usize, k: usize, axis: Axis) -> Option<Vec<usize>> {
-    if !matches!(p.objects[k].kind, ObjectKind::Text | ObjectKind::Point) {
-        return None;
-    }
-    let texts = |k: usize| {
-        (0..p.objects.len()).filter(move |&t| {
-            p.objects[t].text.as_ref().is_some_and(|x| matches!(x.attach, Filler::Object(o) if o == k))
-        })
-    };
-    let moving: Vec<usize> = std::iter::once(k).chain(texts(k)).collect();
-    let tied = (0..p.facts.len()).any(|g| g != f && moving.iter().any(|&m| reaches(&p.facts[g].kind, m, axis)));
-    let named = |refs: &[PointRef]| refs.iter().any(|r| moving.iter().any(|&m| names(r, m)));
-    let wired = p.wires.iter().any(|w| named(&w.anchors))
-        || p.routes.iter().any(|r| named(&r.pins))
-        || p.nets.iter().any(|n| named(&n.pins));
-    (!tied && !wired).then_some(moving)
-}
-
 /// The level in its gauge, and how to move its solution back; None when it has no absolute
 /// coordinate that moves anything. With `single` false, an axis of one absolute coordinate keeps
 /// it, moved as two or more are.
@@ -162,12 +106,9 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
         let Some(&first) = absolute.first() else { continue };
         let Some(value) = on(&problem.facts[first].kind, axis).and_then(from_f64) else { continue };
         if single && absolute.len() == 1 {
-            // a text or a point that another fact reaches on the axis keeps its coordinate
-            let kept = |k: usize| {
-                matches!(problem.objects[k].kind, ObjectKind::Text | ObjectKind::Point)
-                    && loose(problem, first, k, axis).is_none()
-            };
-            if let Some(k) = anchored(problem, first, axis).filter(|&k| !kept(k)) {
+            // a text or a point keeps its coordinate, as two or more do
+            let symbol = |k: usize| !matches!(problem.objects[k].kind, ObjectKind::Text | ObjectKind::Point);
+            if let Some(k) = anchored(problem, first, axis).filter(|&k| symbol(k)) {
                 let p = p.get_or_insert_with(|| problem.clone());
                 // A fact of one member holds wherever it is: it stands in the fact's place, so that
                 // the facts keep their order and their numbers.
@@ -177,9 +118,6 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
                         *slot = Slot::Free;
                     }
                 });
-                if let (Some(moving), Some(g)) = (loose(problem, first, k, axis), &grid) {
-                    gauge.loose[a] = Some((moving, g.clone()));
-                }
                 gauge.anchor[a] = Some((k, value));
                 continue;
             }
@@ -243,26 +181,14 @@ impl Gauge {
     /// it cannot be made to hold: the level is then solved again with the coordinate kept.
     pub(crate) fn restore(&self, solved: &mut Solved) -> bool {
         let mut by: [Option<Q>; 2] = self.shift.clone();
-        // the rest of the difference that a text or point anchor moves by, alone, with what moves with it
-        let mut rest: [Option<(&[usize], Q)>; 2] = [None, None];
         for (a, anchor) in self.anchor.iter().enumerate() {
             let Some((k, value)) = anchor else { continue };
             let at = solved.solution.placements.iter().find(|pl| pl.object == *k).and_then(|pl| [pl.x, pl.y][a]);
             let Some(at) = at.and_then(from_f64) else { return false };
-            let d = value - &at;
-            match &self.loose[a] {
-                Some((moving, grid)) => {
-                    // whole steps of the grid, the nearest, halves up
-                    let steps = (&d / grid + Q::new(1.into(), 2.into())).floor() * grid;
-                    rest[a] = Some((moving, &d - &steps));
-                    by[a] = Some(steps);
-                }
-                None => by[a] = Some(d),
-            }
+            by[a] = Some(value - &at);
         }
         let by = by.map(|d| d.filter(|d| !d.is_zero()));
-        let rest = rest.map(|r| r.filter(|(_, d)| !d.is_zero()));
-        if by.iter().all(Option::is_none) && rest.iter().all(Option::is_none) {
+        if by.iter().all(Option::is_none) {
             return true;
         }
         let moved = |v: &mut f64, a: usize| {
@@ -277,15 +203,6 @@ impl Gauge {
             }
             if let Some(y) = &mut pl.y {
                 moved(y, 1);
-            }
-            for (a, r) in rest.iter().enumerate() {
-                let Some((moving, d)) = r else { continue };
-                let v = if a == 0 { &mut pl.x } else { &mut pl.y };
-                if let (true, Some(v)) = (moving.contains(&pl.object), v.as_mut()) {
-                    if let Some(q) = from_f64(*v) {
-                        *v = to_f64(&(q + d));
-                    }
-                }
             }
         }
         for b in branches {
@@ -417,8 +334,8 @@ mod tests {
 
     #[test]
     fn a_point_off_the_grid_as_the_one_coordinate_leaves_the_drawing_on_the_grid() {
-        // the drawing moves back by whole steps of the grid, the point and its text by the rest:
-        // only they are off the grid
+        // the point is kept where it is written, and the symbols on the grid: only the point and
+        // its text are off it
         let (p, s) = solved(";\n*   (0.5, 0.25) @TEXT(\"a note\")");
         let point = the_point(&p);
         assert_eq!(at(&s, point), (0.5, 0.25));
@@ -436,26 +353,50 @@ mod tests {
     }
 
     #[test]
-    fn nudging_a_point_as_the_one_coordinate_by_a_fraction_keeps_the_drawing() {
-        // solved as if relative, whatever the value: the symbols are the same drawing, moved by
-        // whole steps of the grid at most, as an editor's drag of the point gives
-        let (p, first) = solved(
-            ";
-*   (0.5, 0.25) @TEXT(\"a note\")",
-        );
-        let (_, other) = solved(
-            ";
-*   (0.625, 0.375) @TEXT(\"a note\")",
-        );
-        let symbols = ["#R1", "#R2", "#C1"].map(|l| object(&p, l));
-        let (a, b) = (at(&first, symbols[0]), at(&other, symbols[0]));
-        let by = (b.0 - a.0, b.1 - a.1);
-        assert!(on_the_grid(by), "{by:?}");
-        for k in symbols {
-            let (a, b) = (at(&first, k), at(&other, k));
-            assert_eq!((b.0 - a.0, b.1 - a.1), by, "{}", p.objects[k].label);
-        }
+    fn moving_a_text_as_the_one_coordinate_by_steps_of_the_grid_moves_the_drawing_alone() {
+        let (p, first) = solved(";\n*   %title @PLACE(0.5, 0.25)");
+        let (_, other) = solved(";\n*   %title @PLACE(7.5, -2.75)");
+        let title = p
+            .facts
+            .iter()
+            .find_map(|f| match f.kind {
+                rnl_runtime::problem::FactKind::Place { at: rnl_runtime::problem::PointRef::Origin(k), .. } => Some(k),
+                _ => None,
+            })
+            .expect("the place of the title");
+        assert_eq!(p.objects[title].kind, rnl_runtime::problem::ObjectKind::Text);
+        assert_eq!(at(&first, title), (0.5, 0.25));
+        assert_eq!(other.solution, moved(&first.solution, (7.0, -3.0)));
+        assert_eq!(other.report.kept, first.report.kept);
+    }
+
+    #[test]
+    fn nudging_a_point_as_the_one_coordinate_by_a_fraction_keeps_it_and_the_symbols_on_the_grid() {
+        // a nudge of less than a step of the grid may draw the level otherwise; the point is where it
+        // is written, and the symbols on the grid
+        let (p, other) = solved(";\n*   (0.625, 0.375) @TEXT(\"a note\")");
         assert_eq!(at(&other, the_point(&p)), (0.625, 0.375));
+        for label in ["#R1", "#R2", "#C1"] {
+            assert!(on_the_grid(at(&other, object(&p, label))), "{label} at {:?}", at(&other, object(&p, label)));
+        }
+    }
+
+    #[test]
+    fn a_point_off_the_grid_as_the_one_coordinate_is_kept_clear_of_the_symbols() {
+        // an annotation at a point off the grid of 10, a symbol placed on x only: the solve keeps
+        // the symbol clear of the annotation where the annotation is drawn
+        let text = "* t\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n* @RNL {\n\
+                    * @SOLVER-CONFIG(grid=10);\n\
+                    * $C = @DEFINE-SYMBOL(box=[-8,-3,8,3]) { @RECTANGLE {(-8,-3) (8,3)} };\n\
+                    * $T = @DEFINE-SYMBOL { @RECTANGLE {(-8,-4) (8,4)} };\n\
+                    * #R1 @SET-SYMBOL $C; #R1 @ORIENT(\"R0\"); #R1 @PLACE(x=0);\n\
+                    * %p = (0,3.75); %a = %p @ANNOTATION $T;\n* }\n.end\n";
+        let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", text);
+        let p = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap().problems.remove(0);
+        let s = solve(&p, &SolverOptions::without_time_limit());
+        let (_, y) = at(&s, object(&p, "#R1"));
+        // the annotation spans y -0.25 to 7.75, the symbol 3 either side of its own y
+        assert!(y - 3.0 >= 7.75 || y + 3.0 <= -0.25, "R1 at y {y}");
     }
 
     #[test]
@@ -472,21 +413,16 @@ mod tests {
     }
 
     #[test]
-    fn a_point_on_a_wire_as_the_one_coordinate_is_kept_as_two_or_more_are() {
-        // the wire of the net b passes the point: it does not move alone, on either axis, and its
-        // coordinate is kept, the level shifted by its value floored to the grid (none here)
-        let p = level(";\n*   %p = (0.5, 0.25);\n*   &b @WIRE {#R1:2 %p #R2:1}");
-        let point = the_point(&p);
-        for axis in [rnl_runtime::problem::Axis::X, rnl_runtime::problem::Axis::Y] {
-            let f = (0..p.facts.len())
-                .find(|&f| matches!(p.facts[f].kind, rnl_runtime::problem::FactKind::PointCoordinate { axis: a, .. } if a == axis))
-                .expect("the coordinate");
-            assert_eq!(super::loose(&p, f, point, axis), None, "{axis:?}");
-        }
-        // kept: nothing is solved without it, and a shift of none leaves the level as it is
-        if let Some((gauged, gauge)) = super::of(&p, &SolverOptions::without_time_limit(), true) {
-            assert!(gauge.anchor.iter().all(Option::is_none) && gauge.loose.iter().all(Option::is_none));
-            assert_eq!(gauged.facts.len(), p.facts.len());
+    fn a_point_as_the_one_coordinate_is_kept_as_two_or_more_are() {
+        // with a wire through it or none: nothing is solved without it, and a shift of none, its
+        // value floored to the grid, leaves the level as it is
+        for extra in [";\n*   %p = (0.5, 0.25);\n*   &b @WIRE {#R1:2 %p #R2:1}", ";\n*   (0.5, 0.25) @TEXT(\"a note\")"]
+        {
+            let p = level(extra);
+            if let Some((gauged, gauge)) = super::of(&p, &SolverOptions::without_time_limit(), true) {
+                assert!(gauge.anchor.iter().all(Option::is_none), "{extra}");
+                assert_eq!(gauged.facts.len(), p.facts.len());
+            }
         }
     }
 
