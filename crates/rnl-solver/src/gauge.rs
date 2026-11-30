@@ -29,8 +29,14 @@
 //! its coordinate is. That holds only where no other fact reaches the anchor on the axis, as one
 //! that relates it to the rest would then break, and no wire, ROUTE or net passes it, whose segments
 //! would no longer meet it square; there, the coordinate is kept, as two or more are.
+//!
+//! **An annotation that shows a coordinate.** A text of an annotation written `${x}` or `${y}` shows
+//! the coordinate of its anchor, and is measured with it: in the gauge it would show another, of
+//! another width. An axis whose coordinate a text shows is solved as written, and a drawing moved on
+//! it is not the same drawing, moved.
 
 use num_traits::Zero;
+use rnl_runtime::model::AnnotationTextRef;
 use rnl_runtime::problem::{Axis, FactKind, Filler, LevelProblem, ObjectKind, PointRef, Position, Slot};
 use rnl_runtime::solution::{Solution, WirePoint};
 
@@ -144,6 +150,13 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
     let mut p: Option<LevelProblem> = None;
     let mut gauge = Gauge::default();
     for (a, axis) in [(0usize, Axis::X), (1, Axis::Y)] {
+        // a text of an annotation that shows a coordinate on the axis, `${x}` or `${y}`, is measured
+        // with the value it shows: solved in the gauge, it would show another, of another width,
+        // so the axis keeps its coordinates as they are
+        let shown = if axis == Axis::X { AnnotationTextRef::X } else { AnnotationTextRef::Y };
+        if problem.annotations.iter().any(|a| a.view.graphics.iter().any(|g| g.text_refs.contains(&shown))) {
+            continue;
+        }
         let absolute: Vec<usize> =
             (0..problem.facts.len()).filter(|&f| on(&problem.facts[f].kind, axis).is_some()).collect();
         let Some(&first) = absolute.first() else { continue };
