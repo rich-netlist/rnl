@@ -24,7 +24,7 @@ for(const language of ['zh','en']) for(const theme of ['light','dark']) {
     await expect(downloads.locator('a[href$="-macos-arm64.dmg"]')).toHaveCount(1);
     await expect(downloads.locator('a[href$="-macos-x86_64.dmg"]')).toHaveCount(1);
     await expect(downloads).toContainText('xattr -dr com.apple.quarantine');
-    await expect(downloads).toContainText('Control+Q');
+    await expect(downloads.locator('a[href$="apps/desktop/README.md#macos-downloads-and-installation"]')).toHaveCount(1);
     await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
     expect(await downloads.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     if(process.env.RNL_MACOS_SCREENSHOTS && info.project.name==='chromium') {
