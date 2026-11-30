@@ -178,6 +178,28 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
         if shift.is_zero() {
             continue;
         }
+        // a coordinate that the shift does not keep exactly, as 0.1 less 1e16, or carries past the
+        // range of a float, as 1e308 less -1e308, would be solved somewhere else, and its fact
+        // given up: the axis keeps its coordinates as they are
+        let exact = |v: f64| {
+            from_f64(v).is_some_and(|q| {
+                let d = q - &shift;
+                let moved = to_f64(&d);
+                moved.is_finite() && from_f64(moved).is_some_and(|back| back == d)
+            })
+        };
+        let fixed = problem.objects.iter().filter_map(|o| match &o.position {
+            Position::Own { x, y } => Some(if axis == Axis::X { x } else { y }),
+            Position::InSymbol { replaced: Some((a, slot)), .. } if *a == axis => Some(slot),
+            _ => None,
+        });
+        let slots = fixed.filter_map(|slot| match slot {
+            Slot::Fixed { value, fact } if absolute.contains(fact) => Some(*value),
+            _ => None,
+        });
+        if !absolute.iter().filter_map(|&f| on(&problem.facts[f].kind, axis)).chain(slots).all(exact) {
+            continue;
+        }
         let p = p.get_or_insert_with(|| problem.clone());
         let moved = |v: &mut f64| {
             if let Some(q) = from_f64(*v) {

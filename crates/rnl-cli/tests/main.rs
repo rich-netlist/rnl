@@ -69,6 +69,7 @@ mod formal_standard_collection04;
 mod formats;
 mod fraction_text04;
 mod free_text04;
+mod gauge_shift_exact04;
 mod generated_pin_writeback04;
 mod generation_snapshot;
 mod global_bindings04;
