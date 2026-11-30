@@ -12,9 +12,24 @@ use rnl_runtime::{Interpretation, Options};
 /// `dep` in two major versions, whose `$MARK` gives a text of another key; `shared` names it
 /// `$TAG`, a statement read without a level. `other`, first in the document, uses dep 1.0 with
 /// shared, and `target` uses dep 2.0 with shared: shared's `$TAG` is dep 1.0's `$MARK` in both.
-/// With `comment`, the record of `other` names USE-PACKAGE once more after its statements, in a
-/// comment, where a reading that looks only up to the last USE-PACKAGE of a record cuts it.
-fn files(comment: bool) -> MemoryProvider {
+/// How `other` writes its USE-PACKAGE statements.
+#[derive(Clone, Copy)]
+enum Uses {
+    /// As `target` does.
+    Plain,
+    /// Naming USE-PACKAGE once more after its statements, in a comment, where a reading that looks
+    /// only up to the last USE-PACKAGE of a record cuts it.
+    Comment,
+    /// The one of shared with a keyword alias of its file, after the one of dep so spelled.
+    Aliased,
+    /// In a record of the other language, which brings its packages into effect all the same.
+    OtherLanguage,
+    /// Then shared again, empty, with a body, which drops the file's shared from `other` (16.2):
+    /// its home is `target` then, which uses dep 2.0.
+    Dropped,
+}
+
+fn files(how: Uses) -> MemoryProvider {
     let dep = |version: &str, key: &str| {
         format!(
             "@RNL(type=\"header\") {{ @VERSION(\"0.4\"); @PACKAGE(name=\"dep\", version=\"{version}\") }}\n\
@@ -29,13 +44,21 @@ fn files(comment: bool) -> MemoryProvider {
              @USE-PACKAGE(name=\"shared\", version=\"1.0\", path=\"shared.rnl\") }}\n"
         )
     };
-    let mut used = uses("1.0", "dep_v1.rnl");
-    if comment {
-        used = used.replace(" }\n", " /* not @USE-PACKAGE(name=\"none\") */ }\n");
-    }
-    let other = format!("* other\n.subckt other a b\nR1 a b 1k\n{used}.ends\n");
+    let used = uses("1.0", "dep_v1.rnl");
+    let (header, used) = match how {
+        Uses::Plain => (String::new(), used),
+        Uses::Comment => (String::new(), used.replace(" }\n", " /* not @USE-PACKAGE(name=\"none\"); */ }\n")),
+        Uses::Aliased => (
+            "* @RNL(type=\"header\") { @VERSION(\"0.4\"); @ALIAS(\"@BRING\",\"@USE-PACKAGE\") }\n".to_string(),
+            used.replace("@USE-PACKAGE(name=\"shared\"", "@BRING(name=\"shared\""),
+        ),
+        Uses::OtherLanguage => (String::new(), used.replace("* @RNL {", "* @RNL(language=\"spectre\") {")),
+        Uses::Dropped => (String::new(), used.replace(" }\n", "; @USE-PACKAGE(name=\"shared\") {} }\n")),
+    };
+    let other = format!("* other\n{header}.subckt other a b\nR1 a b 1k\n{used}.ends\n");
     let target = format!(
-        "* target\n.subckt target a b\nR1 a b 1k\n{}* @RNL {{ #R1 @AS $TAG; #R1 @PLACE(0, 0) }}\n.ends\n",
+        "* target\n.subckt target a b\nR1 a c 1k\nR2 c b 1k\nR3 c b 1k\n{}\
+         * @RNL {{ #R1 @AS $TAG; #R1 @PLACE(0, 0); {{#R1:2 #R2:1 #R3:1}} @ROUTE-OBJECT }}\n.ends\n",
         uses("2.0", "dep_v2.rnl")
     );
     let top = "* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n\
@@ -62,26 +85,35 @@ fn keys(r: &Interpretation) -> Vec<String> {
 
 #[test]
 fn a_file_alone_takes_the_package_home_from_a_subcircuit_of_another_file() {
-    for comment in [false, true] {
-        alone_as_whole(&files(comment));
+    for how in [Uses::Plain, Uses::Comment, Uses::Aliased, Uses::OtherLanguage] {
+        let keys = alone_as_whole(&files(how));
+        assert_eq!(keys, vec!["k1".to_string()], "the home of shared is other, which uses dep 1.0");
     }
+    let keys = alone_as_whole(&files(Uses::Dropped));
+    assert_eq!(keys, vec!["k2".to_string()], "shared is not in effect on other: its home is target");
 }
 
-fn alone_as_whole(files: &MemoryProvider) {
+/// The keys that `target` draws in the whole document, which it draws read alone as well.
+fn alone_as_whole(files: &MemoryProvider) -> Vec<String> {
     let whole = read(files, None);
-    assert_eq!(keys(&whole), vec!["k1".to_string()]);
     let file = per_file::files(&whole.doc).into_iter().find(|f| f.ends_with("target.inc")).expect("target.inc");
     let alone = read(files, Some(file.clone()));
-    assert_eq!(keys(&alone), vec!["k1".to_string()]);
+    assert_eq!(keys(&alone), keys(&whole));
     let differences = per_file::differences(&whole, &alone, &file);
     assert!(differences.is_empty(), "{differences:?}");
+    keys(&whole)
 }
 
 #[test]
 fn its_level_is_solved_and_read_back() {
     let solver = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
-    let run = solve(Path::new("/w/top.sp"), &files(false), &SolveOptions { solver, ..SolveOptions::default() })
-        .expect("the level of target.inc is written");
-    assert_eq!(run.errors, 0);
-    assert!(run.files.iter().any(|f| f.path.ends_with("target.inc")), "target.inc written");
+    // with the dot that a ROUTE of three pins at one point gets, whose trials read target.inc alone
+    // and are checked against the whole reading
+    for how in [Uses::Plain, Uses::Dropped] {
+        let options = SolveOptions { solver: solver.clone(), ..SolveOptions::default() };
+        let run = solve(Path::new("/w/top.sp"), &files(how), &options).expect("the level of target.inc is written");
+        assert_eq!(run.errors, 0);
+        let target = &run.files.iter().find(|f| f.path.ends_with("target.inc")).expect("target.inc written").text;
+        assert!(target.contains("$JUNCTION @ATTACH"), "the dot is written\n{target}");
+    }
 }
