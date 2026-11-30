@@ -1782,46 +1782,49 @@ impl<'a> Drawing<'a> {
                 );
             }
         }
-        // the pairs of texts over each other, and the groups they join: a group of more than
-        // [`LIST`] texts is a pile, such as the texts of objects that all stand at one point, and
-        // gives one hint, its pairs being every pair or nearly
-        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        // Each box can occur in several cells. Mark its first visit for this text so each
+        // overlapping pair is counted once, without keeping the edges of a dense pile.
+        let n = self.texts.len();
+        let mut seen = vec![usize::MAX; n];
+        let mut up: Vec<usize> = (0..n).collect();
+        let mut later = vec![0u64; n];
         for (i, a) in self.texts.iter().enumerate() {
-            let near_by: BTreeSet<usize> =
-                cells(a.clear).flat_map(|c| self.text_cells.get(&c).into_iter().flatten().copied()).collect();
-            pairs.extend(
-                near_by
-                    .into_iter()
-                    .filter(|&j| j > i && boxes_overlap(a.clear, self.texts[j].clear, EPS))
-                    .map(|j| (i, j)),
-            );
-        }
-        let mut up: Vec<usize> = (0..self.texts.len()).collect();
-        for &(i, j) in &pairs {
-            union(&mut up, i, j);
+            for c in cells(a.clear) {
+                for &j in self.text_cells.get(&c).into_iter().flatten() {
+                    if j <= i || seen[j] == i {
+                        continue;
+                    }
+                    seen[j] = i;
+                    if boxes_overlap(a.clear, self.texts[j].clear, EPS) {
+                        later[i] += 1;
+                        union(&mut up, i, j);
+                    }
+                }
+            }
         }
         let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for i in 0..self.texts.len() {
+        for i in 0..n {
             members.entry(find(&mut up, i)).or_default().push(i);
         }
-        let mut in_pile: BTreeMap<usize, usize> = BTreeMap::new();
-        for &(i, _) in &pairs {
-            *in_pile.entry(find(&mut up, i)).or_default() += 1;
-        }
-        let mut told = BTreeSet::new();
-        for &(i, j) in &pairs {
-            let group = find(&mut up, i);
-            let texts = &members[&group];
-            let (a, b) = (&self.texts[i], &self.texts[j]);
+        for (i, a) in self.texts.iter().enumerate() {
+            if later[i] == 0 {
+                continue;
+            }
+            let texts = &members[&up[i]];
             if texts.len() <= LIST {
-                self.hint(
-                    out,
-                    Kind::TextOverText,
-                    Severity::Hint,
-                    a.loc.as_ref().or(b.loc.as_ref()),
-                    format!("{} lies over {}", a.name, b.name),
-                );
-            } else if told.insert(group) {
+                for &j in texts.iter().filter(|&&j| j > i) {
+                    let b = &self.texts[j];
+                    if boxes_overlap(a.clear, b.clear, EPS) {
+                        self.hint(
+                            out,
+                            Kind::TextOverText,
+                            Severity::Hint,
+                            a.loc.as_ref().or(b.loc.as_ref()),
+                            format!("{} lies over {}", a.name, b.name),
+                        );
+                    }
+                }
+            } else if i == texts[0] {
                 // where its first pair would have been told, at its first text
                 let first = &self.texts[texts[0]];
                 let mut bx = first.clear;
@@ -1829,7 +1832,8 @@ impl<'a> Drawing<'a> {
                     let c = self.texts[k].clear;
                     bx = [bx[0].min(c[0]), bx[1].min(c[1]), bx[2].max(c[2]), bx[3].max(c[3])];
                 }
-                let names: Vec<String> = texts.iter().map(|&k| self.texts[k].name.clone()).collect();
+                let names =
+                    texts.iter().take(LIST).map(|&k| self.texts[k].name.as_str()).collect::<Vec<_>>().join(", ");
                 let loc = texts.iter().find_map(|&k| self.texts[k].loc.as_ref());
                 self.hint(
                     out,
@@ -1837,11 +1841,12 @@ impl<'a> Drawing<'a> {
                     Severity::Hint,
                     loc,
                     format!(
-                        "{} texts lie over one another, {} pairs, around {}: {}",
+                        "{} texts lie over one another, {} pairs, around {}: {} and {} more",
                         texts.len(),
-                        in_pile[&group],
+                        texts.iter().map(|&k| later[k]).sum::<u64>(),
                         pt(((bx[0] + bx[2]) / 2.0, (bx[1] + bx[3]) / 2.0)),
-                        list(&names)
+                        names,
+                        texts.len() - LIST
                     ),
                 );
             }

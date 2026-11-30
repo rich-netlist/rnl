@@ -251,6 +251,45 @@ fn nine_texts_over_one_another_are_one_pile() {
 }
 
 #[test]
+fn a_large_pile_counts_all_pairs_and_shows_only_eight_names() {
+    let hs = hints("R1 a b 1k\n", &format!("#R1 @PLACE(0, 0);\n{}", texts_at("t", 2004, (-20.0, 20.0))));
+    let over = over_text(&hs);
+    assert_eq!(over.len(), 1);
+    assert!(over[0].message.contains("2004 texts lie over one another, 2007006 pairs"));
+    assert!(over[0].message.ends_with("and 1996 more"));
+}
+
+/// Measure a fresh CLI process so parallel tests and their allocations do not
+/// affect the high-water mark. The old vector of 10,122,750 pairs alone exceeded
+/// this ceiling on 64-bit Linux, before the drawing and interpreter were counted.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[test]
+fn checking_a_dense_pile_uses_bounded_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("dense.sp");
+    let pile = records(&format!("#R1 @PLACE(0, 0);\n{}", texts_at("t", 4500, (-20., 20.))));
+    std::fs::write(&input, format!("* dense\n* @RNL(type=\"header\") {{ {HEADER} }}\nR1 a b 1k\n{pile}.end\n"))
+        .unwrap();
+    let measure = "import resource, subprocess, sys\n\
+        subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, check=True)\n\
+        print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)";
+    let out =
+        Command::new("python3").args(["-c", measure, env!("CARGO_BIN_EXE_rnl"), "check"]).arg(input).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let kib: usize = String::from_utf8(out.stdout).unwrap().trim().parse().unwrap();
+    assert!(kib < 144 * 1024, "peak RSS {kib} KiB");
+}
+
+#[test]
+fn a_chain_counts_only_its_eight_overlaps() {
+    let chain: String = (0..9).map(|i| format!("({}, 20) @TEXT(\"WWWW\");\n", i * 3)).collect();
+    let hs = hints("R1 a b 1k\n", &format!("#R1 @PLACE(0, 0);\n{chain}"));
+    let over = over_text(&hs);
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert!(over[0].message.contains("9 texts lie over one another, 8 pairs"), "{over:?}");
+}
+
+#[test]
 fn two_piles_apart_are_two_hints_and_a_text_on_a_pile_joins_it() {
     let record = format!(
         "#R1 @PLACE(0, 0);\n{}{}(-60.2, 20) @TEXT(\"joined\");\n",
