@@ -150,9 +150,9 @@ pub(crate) fn place_tree(
             .take(SEPARATIONS_PER_ROUND)
             .collect();
         let annotation_new = annotation_separations(problem, s, &geometry, &origins, &grid, &annotation_seen);
-        let texts_new: Vec<(usize, usize, [Q; 4], [Q; 4])> = free_texts_met(problem, s, &geometry, &origins)
+        let texts_new: Vec<FreeTextMet> = free_texts_met(problem, s, &geometry, &origins)
             .into_iter()
-            .filter(|(k, t, _, _)| !separated.contains(&(*k, *t)))
+            .filter(|met| !separated.contains(&(met.symbol, met.text)))
             .collect();
 
         if (new.is_empty() && annotation_new.is_empty() && texts_new.is_empty())
@@ -179,9 +179,9 @@ pub(crate) fn place_tree(
             annotation_seen.insert(key, boxes);
             separations.push(relation);
         }
-        for (k, t, symbol, text) in texts_new {
-            separated.insert((k, t));
-            separations.extend(clear_of_text(s, k, &symbol, &text, &origins, &grid));
+        for met in texts_new {
+            separated.insert((met.symbol, met.text));
+            separations.extend(clear_of_text(s, &met, &origins, &grid));
         }
         for (a, b) in new {
             separated.insert((a, b));
@@ -196,28 +196,53 @@ pub(crate) fn place_tree(
     }
 }
 
-/// The relation that puts symbol `k` clear of a free text where the text is (`text`, placed), on
-/// one of four sides, the side it moves least to first, as two symbols that overlap are put apart
-/// ([`apart`]): a unit clear, else touching. The text stays: a text written at a point has no fact
-/// of its own, only the pull towards its point, and a symbol that the facts hold would otherwise
-/// push it off its point. Where the facts hold the symbol on every side the relation is dropped.
-fn clear_of_text(
-    s: &Structure,
-    k: usize,
-    symbol: &[Q; 4],
-    text: &[Q; 4],
-    origins: &[[Q; 2]],
-    grid: &Option<Q>,
-) -> Option<Tagged> {
-    let pk = s.model.origin_point.get(k).copied().flatten()?;
+/// A symbol whose box, with its texts, meets a free text ([`free_texts_met`]).
+struct FreeTextMet {
+    symbol: usize,
+    /// The symbol's box about its origin.
+    symbol_box: [Q; 4],
+    text: usize,
+    /// The text's box where it is.
+    text_box: [Q; 4],
+    /// The point the text is written at, when it is written at one.
+    point: Option<usize>,
+}
+
+/// The relation that puts the symbol clear of the free text of `met`, on one of four sides, the
+/// side it moves least to first, as two symbols that overlap are put apart ([`apart`]): a unit
+/// clear, else touching. The text stays at its point: a text written at a point has no fact of its
+/// own, only the pull towards its point, and a symbol that the facts hold would otherwise push it
+/// off its point. So the relation is between the symbol and the point, the text's box taken about
+/// the point, and holds wherever the facts move the point with the symbol, as a symbol and a point
+/// aligned on an axis are: put apart on that axis, they would move together and still meet, so the
+/// symbol is put clear of it on the other. A text at no point stays where it is. Where the facts
+/// hold the symbol on every side the relation is dropped.
+fn clear_of_text(s: &Structure, met: &FreeTextMet, origins: &[[Q; 2]], grid: &Option<Q>) -> Option<Tagged> {
+    let (symbol, text) = (&met.symbol_box, &met.text_box);
+    let pk = s.model.origin_point.get(met.symbol).copied().flatten()?;
     let one = Q::one;
-    let at = &origins[k];
+    let at = &origins[met.symbol];
+    // the text's box and the symbol's origin about the point, which a variable places
+    let point = met.point.and_then(|p| Some((p, s.model.origin_point.get(p).copied().flatten()?)));
+    let about = |v: &Q, axis: usize| match point {
+        Some((p, _)) => v - &origins[p][axis],
+        None => v.clone(),
+    };
+    let text = [about(&text[0], 0), about(&text[1], 1), about(&text[2], 0), about(&text[3], 1)];
+    let now = [about(&at[0], 0), about(&at[1], 1)];
+    let terms = |sign: Q| -> Vec<crate::search::Term> {
+        let mut terms = vec![(pk, sign.clone())];
+        if let Some((_, pp)) = point {
+            terms.push((pp, -sign));
+        }
+        terms
+    };
     // (axis, terms, the bound at no gap, the bound now): `terms ≥ bound` puts the symbol clear
     let sides: [(usize, Vec<crate::search::Term>, Q, Q); 4] = [
-        (0, vec![(pk, -one())], &symbol[2] - &text[0], -at[0].clone()),
-        (0, vec![(pk, one())], &text[2] - &symbol[0], at[0].clone()),
-        (1, vec![(pk, -one())], &symbol[3] - &text[1], -at[1].clone()),
-        (1, vec![(pk, one())], &text[3] - &symbol[1], at[1].clone()),
+        (0, terms(-one()), &symbol[2] - &text[0], -now[0].clone()),
+        (0, terms(one()), &text[2] - &symbol[0], now[0].clone()),
+        (1, terms(-one()), &symbol[3] - &text[1], -now[1].clone()),
+        (1, terms(one()), &text[3] - &symbol[1], now[1].clone()),
     ];
     let mut order: Vec<usize> = (0..4).collect();
     order.sort_by_key(|&i| (&sides[i].2 - &sides[i].3, i));
@@ -237,28 +262,30 @@ fn clear_of_text(
 /// of the tree pack their leaves with the texts each has, so they put a symbol beside another as if
 /// such a text were not there, and only the crowding of the drawing, its texts over texts, would
 /// see the symbol's texts on it, as a W/L text written at a point beside a transistor.
-fn free_texts_met(
-    problem: &LevelProblem,
-    s: &Structure,
-    geometry: &Geometry,
-    origins: &[[Q; 2]],
-) -> Vec<(usize, usize, [Q; 4], [Q; 4])> {
+fn free_texts_met(problem: &LevelProblem, s: &Structure, geometry: &Geometry, origins: &[[Q; 2]]) -> Vec<FreeTextMet> {
     use rnl_runtime::problem::{Filler, ObjectKind, Position};
     let placed = |b: &[Q; 4], at: &[Q; 2]| [&at[0] + &b[0], &at[1] + &b[1], &at[0] + &b[2], &at[1] + &b[3]];
-    let at_point = |t: usize| {
+    // a text of a place of its own, written at a point (`Some`), or at nothing (`None`); not one
+    // written at a position or a pin of an object, `#R1::position @TEXT`, which is the object's
+    let free = |t: usize| -> Option<Option<usize>> {
         let o = &problem.objects[t];
-        matches!(o.position, Position::Own { .. })
-            && match o.text.as_ref().map(|x| &x.attach) {
-                Some(Filler::Object(p)) => problem.objects.get(*p).is_some_and(|p| p.kind == ObjectKind::Point),
-                Some(Filler::Other(_)) | None => true,
-                Some(_) => false,
+        if !matches!(o.position, Position::Own { .. }) {
+            return None;
+        }
+        match o.text.as_ref().map(|x| &x.attach) {
+            Some(Filler::Object(p)) => {
+                problem.objects.get(*p).is_some_and(|q| q.kind == ObjectKind::Point).then_some(Some(*p))
             }
+            None => Some(None),
+            Some(_) => None,
+        }
     };
     let mut out = Vec::new();
     for (t, info) in s.objects.iter().enumerate() {
-        if info.role != Role::Text || !info.own || info.left_free || s.labels.contains_key(&t) || !at_point(t) {
+        if info.role != Role::Text || !info.own || info.left_free {
             continue;
         }
+        let Some(point) = free(t) else { continue };
         let parts = s.text_offsets(problem, geometry, t);
         let Some((first, rest)) = parts.split_first() else { continue };
         let mut text = first.clone();
@@ -270,7 +297,7 @@ fn free_texts_met(
             let Some(symbol) = crate::search::dressed_box(s, k, geometry.orient[k]) else { continue };
             let b = placed(&symbol, &origins[k]);
             if at[0] < b[2] && b[0] < at[2] && at[1] < b[3] && b[1] < at[3] {
-                out.push((k, t, symbol, at.clone()));
+                out.push(FreeTextMet { symbol: k, symbol_box: symbol, text: t, text_box: at.clone(), point });
             }
         }
     }
