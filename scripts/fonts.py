@@ -371,6 +371,27 @@ def png(check):
             extra = io.BytesIO()
             font.save(extra)
             outputs.append((PNG_TEST_FONT, extra.getvalue()))
+        if weight == 700:
+            # Two faces with the same outlines. The larger also covers ordinary held
+            # text and keeps its fi ligature, so PNG tests can detect a whole-run fallback.
+            for suffix, sample in [("wide", "AfiR1 10k电Жかな龘"), ("missing", "Жかな龘")]:
+                opt = subset.Options()
+                opt.layout_features = ["liga"]
+                opt.notdef_outline = True
+                opt.name_IDs = ["*"]
+                face = subset.load_font(str(path), opt)
+                sub = subset.Subsetter(opt)
+                sub.populate(text=sample)
+                sub.subset(face)
+                face["OS/2"].usWidthClass = 3
+                face["OS/2"].fsSelection |= 1
+                face["head"].macStyle |= 2
+                for record in face["name"].names:
+                    if record.nameID in (1, 16):
+                        record.string = "RNL PNG Fixture".encode(record.getEncoding())
+                buf = io.BytesIO()
+                face.save(buf)
+                outputs.append((PNG_TEST_FONT.with_name("fallback-" + suffix + ".otf"), buf.getvalue()))
         for out, data in outputs:
             if check:
                 if not out.exists() or out.read_bytes() != data:

@@ -10,6 +10,8 @@
 //! names, and every generic one, is drawn in them. A character they do not map is drawn in a font
 //! given with `--font` that maps it, and otherwise as an empty box; [`Image::missing`] names those.
 
+use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -65,19 +67,79 @@ impl Fonts {
         Ok(Fonts { db: Arc::new(db) })
     }
 
-    /// Whether a face of these fonts maps `c`.
-    fn map_all(&self, chars: &[char]) -> Vec<bool> {
-        let mut mapped = vec![false; chars.len()];
-        for face in self.db.faces() {
-            self.db.with_face_data(face.id, |data, index| {
-                let Ok(f) = ttf_parser::Face::parse(data, index) else { return };
-                for (m, c) in mapped.iter_mut().zip(chars) {
-                    *m = *m || f.glyph_index(*c).is_some();
+    /// First face that can actually draw each character. Face order is load order
+    /// (held regular and bold, then each file and its collection faces).
+    fn coverage(&self, chars: impl Iterator<Item = char>) -> BTreeMap<char, Option<usize>> {
+        let mut found: BTreeMap<char, Option<usize>> = chars.map(|c| (c, None)).collect();
+        for (index, face) in self.db.faces().enumerate() {
+            self.db.with_face_data(face.id, |data, n| {
+                let Ok(f) = ttf_parser::Face::parse(data, n) else { return };
+                for (&c, slot) in &mut found {
+                    if slot.is_none() && f.glyph_index(c).is_some_and(|g| g.0 != 0) {
+                        *slot = Some(index);
+                    }
                 }
             });
         }
-        mapped
+        found
     }
+}
+
+/// usvg normally shapes the entire text chunk again in each fallback font. That
+/// lets a missing first glyph or an unrelated ligature change other characters.
+/// Give each run its chosen primary face and turn off that whole-chunk fallback.
+fn font_runs(
+    svg: &str,
+    doc: &usvg::roxmltree::Document<'_>,
+    coverage: &BTreeMap<char, Option<usize>>,
+    prefix: &str,
+) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut end = 0;
+    for node in doc.descendants().filter(|n| n.is_text() && n.ancestors().any(|p| p.has_tag_name("text"))) {
+        let value = node.text().unwrap_or_default();
+        let face = |c: char| coverage[&c].filter(|&i| i >= 2);
+        if !value.chars().any(|c| face(c).is_some()) {
+            continue;
+        }
+        let range = node.range();
+        out.push_str(&svg[end..range.start]);
+        end = range.end;
+        let parent = node.parent_element().unwrap();
+        let length = parent.attribute("textLength").and_then(|v| v.parse::<f64>().ok());
+        let weight = parent.ancestors().find_map(|n| n.attribute("font-weight"));
+        let metrics =
+            rnl_render::Face::of(weight.is_some_and(|w| w == "bold" || w.parse::<u16>().is_ok_and(|n| n > 500)));
+        let width = metrics.width(value);
+        let mut rest = value;
+        while let Some(first) = rest.chars().next() {
+            let selected = face(first);
+            let n = rest.find(|c| face(c) != selected).unwrap_or(rest.len());
+            let (run, tail) = rest.split_at(n);
+            rest = tail;
+            out.push_str("<tspan");
+            if let Some(i) = selected {
+                write!(out, " font-family=\"{prefix}{i}\"").unwrap();
+            }
+            // The renderer assigns the original text one fitted width. Give every span
+            // its share using the very same character advances.
+            if let Some(length) = length.filter(|_| width > 0.) {
+                write!(out, " textLength=\"{}\"", length * metrics.width(run) / width).unwrap();
+            }
+            out.push('>');
+            for c in run.chars() {
+                match c {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    _ => out.push(c),
+                }
+            }
+            out.push_str("</tspan>");
+        }
+    }
+    out.push_str(&svg[end..]);
+    out
 }
 
 /// A PNG image, and the characters of its texts that no font of it maps, each once, in the order
@@ -92,17 +154,24 @@ pub fn png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
     draw(svg, scale, &Fonts::held()).map(|image| image.png)
 }
 
-/// The characters of the texts of a tree, each once, in order; white space and controls, which
+/// The characters actually shaped as glyph zero, each once, in source order; white space and controls, which
 /// draw nothing, left out.
-fn characters(tree: &usvg::Tree) -> Vec<char> {
+fn missing_characters(tree: &usvg::Tree) -> Vec<char> {
     fn walk(group: &usvg::Group, out: &mut Vec<char>, seen: &mut std::collections::HashSet<char>) {
         for node in group.children() {
             match node {
                 usvg::Node::Group(g) => walk(g, out, seen),
                 usvg::Node::Text(text) => {
+                    let missing: std::collections::HashSet<char> = text
+                        .layouted()
+                        .iter()
+                        .flat_map(|span| &span.positioned_glyphs)
+                        .filter(|g| g.id.0 == 0)
+                        .flat_map(|g| g.text.chars())
+                        .collect();
                     for chunk in text.chunks() {
                         for c in chunk.text().chars() {
-                            if !c.is_whitespace() && !c.is_control() && seen.insert(c) {
+                            if missing.contains(&c) && !c.is_whitespace() && !c.is_control() && seen.insert(c) {
                                 out.push(c);
                             }
                         }
@@ -117,14 +186,51 @@ fn characters(tree: &usvg::Tree) -> Vec<char> {
     out
 }
 
+fn text_tree(svg: &str, fonts: &Fonts) -> Result<usvg::Tree, String> {
+    let doc = usvg::roxmltree::Document::parse(svg).map_err(|e| e.to_string())?;
+    let coverage = fonts.coverage(
+        doc.descendants()
+            .filter(|n| n.is_text() && n.ancestors().any(|p| p.has_tag_name("text")))
+            .flat_map(|n| n.text().unwrap_or_default().chars()),
+    );
+    let faces: Vec<_> = fonts.db.faces().map(|f| f.id).collect();
+    let mut prefix = "rnl-png-face-".to_string();
+    while doc
+        .descendants()
+        .any(|n| n.attributes().any(|a| a.value().contains(&prefix)) || n.text().is_some_and(|s| s.contains(&prefix)))
+    {
+        prefix.push('-');
+    }
+    let resolver = usvg::FontResolver {
+        select_font: Box::new(|font, _| {
+            if let Some(usvg::FontFamily::Named(name)) = font.families().first() {
+                if let Some(i) = name.strip_prefix(&prefix).and_then(|n| n.parse::<usize>().ok()) {
+                    return faces.get(i).copied();
+                }
+            }
+            Some(faces[usize::from(font.weight() > 500)])
+        }),
+        select_fallback: Box::new(|_, _, _| None),
+    };
+    let options = usvg::Options {
+        font_family: FAMILY.to_string(),
+        fontdb: fonts.db.clone(),
+        font_resolver: resolver,
+        ..usvg::Options::default()
+    };
+    if coverage.values().any(|v| v.is_some_and(|i| i >= 2)) {
+        usvg::Tree::from_str(&font_runs(svg, &doc, &coverage, &prefix), &options)
+    } else {
+        usvg::Tree::from_xmltree(&doc, &options)
+    }
+    .map_err(|e| e.to_string())
+}
+
 /// The PNG image of an SVG drawn with `fonts`, `scale` pixels for a unit of it, on white, and the
 /// characters no font of them maps.
 pub fn draw(svg: &str, scale: f32, fonts: &Fonts) -> Result<Image, String> {
-    let options =
-        usvg::Options { font_family: FAMILY.to_string(), fontdb: fonts.db.clone(), ..usvg::Options::default() };
-    let tree = usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
-    let chars = characters(&tree);
-    let missing = chars.iter().zip(fonts.map_all(&chars)).filter(|(_, m)| !m).map(|(c, _)| *c).collect();
+    let tree = text_tree(svg, fonts)?;
+    let missing = missing_characters(&tree);
     let size = tree.size();
     let (w, h) = ((size.width() * scale).ceil(), (size.height() * scale).ceil());
     let too_big = || format!("an image of {w} by {h} pixels is too big; give a smaller --scale");
@@ -202,6 +308,61 @@ mod tests {
         let boxed = draw(&text("serif", "龘"), 2.0, &Fonts::held()).unwrap().png;
         let drawn = draw(&text("serif", "龘"), 2.0, &fonts).unwrap().png;
         assert_ne!(boxed, drawn);
+    }
+
+    const WIDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/fallback-wide.otf");
+    const SUBSET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts/fallback-missing.otf");
+
+    #[test]
+    fn a_missing_first_character_does_not_hide_a_later_mapping() {
+        let svg = text("serif", "龗龘");
+        let plain = draw(&svg, 2., &Fonts::held()).unwrap();
+        let extra = draw(&svg, 2., &Fonts::with_files(&[EXTRA]).unwrap()).unwrap();
+        assert_eq!(extra.missing, ['龗']);
+        assert_ne!(plain.png, extra.png);
+    }
+
+    #[test]
+    fn mappings_win_in_command_order_regardless_of_family_style_or_ligatures() {
+        let draw_with = |s: &str, files: &[&str]| {
+            let image = draw(&text("RNL PNG Fixture", s), 2., &Fonts::with_files(files).unwrap()).unwrap();
+            assert!(image.missing.is_empty(), "{:?}", image.missing);
+            image.png
+        };
+        // The fallback is bold, condensed and italic. Every style axis differs.
+        let fallback = Fonts::with_files(&[SUBSET]).unwrap();
+        assert_ne!(draw(&text("serif", "Ж"), 2., &fallback).unwrap().png, png(&text("serif", "Ж"), 2.).unwrap());
+        assert_eq!(draw_with("AЖ", &[WIDE]), draw_with("AЖ", &[SUBSET]));
+        assert_eq!(draw_with("R1 10k", &[WIDE]), draw_with("R1 10k", &[]));
+        assert_eq!(draw_with("fi 电 かな", &[WIDE]), draw_with("fi 电 かな", &[SUBSET]));
+        assert_eq!(draw_with("Жfi", &[WIDE]), draw_with("Жfi", &[SUBSET]));
+        assert_ne!(draw_with("R1 龘 か", &[EXTRA, WIDE]), draw_with("R1 龘 か", &[WIDE]));
+        assert_eq!(draw_with("龘", &[EXTRA, WIDE]), draw_with("龘", &[EXTRA]));
+    }
+
+    #[test]
+    fn the_shaped_glyphs_use_the_selected_faces() {
+        let fonts = Fonts::with_files(&[EXTRA, WIDE]).unwrap();
+        let faces: Vec<_> = fonts.db.faces().map(|f| f.id).collect();
+        let tree = text_tree(&text("RNL PNG Fixture", "龗龘fiかA"), &fonts).unwrap();
+        let usvg::Node::Text(t) = &tree.root().children()[0] else { panic!("text") };
+        let glyphs: Vec<_> = t
+            .layouted()
+            .iter()
+            .flat_map(|s| &s.positioned_glyphs)
+            .map(|g| (g.text.as_str(), g.font, g.id.0 == 0))
+            .collect();
+        assert_eq!(
+            glyphs,
+            [
+                ("龗", faces[0], true),
+                ("龘", faces[2], false),
+                ("f", faces[0], false),
+                ("i", faces[0], false),
+                ("か", faces[3], false),
+                ("A", faces[0], false)
+            ]
+        );
     }
 
     #[test]
