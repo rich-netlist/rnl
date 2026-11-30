@@ -76,7 +76,7 @@ fn solving_preserves_a_pin_position_and_its_owner_transform() {
     "#;
     let r = interpret(&source("0.4", body, ""));
     let p = &r.problems[0];
-    let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(p, &crate::untimed());
     assert!(solved.report.failed.is_empty() && solved.report.discarded.is_empty(), "{:?}", solved.report);
     let written = write_record(p, &solved.solution, "test", "");
     assert!(written.unsolved.is_empty(), "{:?}", written.unsolved);

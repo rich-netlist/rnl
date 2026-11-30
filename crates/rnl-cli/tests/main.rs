@@ -236,3 +236,8 @@ fn every_file_of_the_directory_is_a_module() {
     }
     assert!(missing.is_empty(), "files of tests/ that tests/main.rs does not declare: {missing:?}");
 }
+
+/// A deterministic solve, including on slow debug runners.
+fn untimed() -> rnl_solver::SolverOptions {
+    rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() }
+}

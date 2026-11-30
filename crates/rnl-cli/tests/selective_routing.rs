@@ -401,7 +401,7 @@ fn independent_trees_solve_and_write_back_without_cross_tree_wires() {
     use rnl_runtime::solution::WirePoint;
     let r = valid("{#R1 #R2} @ROUTE-OBJECT; {#R3 #R4} @ROUTE-OBJECT");
     let p = &r.problems[0];
-    let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(p, &crate::untimed());
     assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
     assert!(solved.report.unrouted.is_empty(), "{:?}", solved.report.unrouted);
     assert!(

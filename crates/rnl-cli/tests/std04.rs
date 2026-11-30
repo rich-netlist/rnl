@@ -1161,8 +1161,7 @@ MN2 c b vss vss nch
 /// [`complementary_pairs`]; the solve reports no error.
 fn solved_pairs(extra: &str) -> String {
     let files = MemoryProvider::new().with("t.sp", &complementary_pairs(extra));
-    let mut options =
-        rnl_cli::solve::SolveOptions { solver: rnl_solver::SolverOptions::without_time_limit(), ..Default::default() };
+    let mut options = rnl_cli::solve::SolveOptions { solver: crate::untimed(), ..Default::default() };
     options.solver.run_limit = Some(rnl_solver::RunLimit::Work(100_000_000));
     options.solver.safety_seconds = None;
     let run = rnl_cli::solve::solve(Path::new("t.sp"), &files, &options).unwrap();

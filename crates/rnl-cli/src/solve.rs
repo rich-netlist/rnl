@@ -556,7 +556,7 @@ impl Reserve {
         solver: &SolverOptions,
         p: &LevelProblem,
         clock: &dyn Clock,
-        reading: f64,
+        reading: impl FnOnce() -> Result<f64, String>,
     ) -> Result<Option<Reserve>, String> {
         if !clock.advances() {
             return Ok(None);
@@ -573,7 +573,7 @@ impl Reserve {
             return Ok(None);
         }
         // whole milliseconds, which the text of the options writes as they are: kept rounded down
-        let kept = ((RESERVED_READINGS * reading).min(RESERVED_SHARE * limit) * 1000.).floor() / 1000.;
+        let kept = ((RESERVED_READINGS * reading()?).min(RESERVED_SHARE * limit) * 1000.).floor() / 1000.;
         let left = ((limit - kept) * 1000.).round() / 1000.;
         let options = if kept > 0. && left < limit {
             let text = format!("{key}={}", rnl_runtime::geom::fmt_num(left));
@@ -632,7 +632,7 @@ fn pass(
     let mut memory = MemoryProvider::new();
     // each reading gives the objects of the authored records it counts, for the readings of the
     // level with its record of the solver written to take (5.9)
-    let read = |memory: &MemoryProvider| -> Result<Interpretation, String> {
+    let read = |memory: &MemoryProvider, runtime: &Options| -> Result<Interpretation, String> {
         let both = Layered { layers: vec![memory, &files] };
         let mut counts = rnl_runtime::AuthoredCounts::default();
         rnl_view::interpret_with_taking(
@@ -640,13 +640,13 @@ fn pass(
             options.dialect.as_deref(),
             &options.formats,
             &both,
-            &runtime,
+            runtime,
             &mut counts,
         )
     };
     // the time of a reading of the document, on the clock the limits are read on
     let reading = clock.elapsed();
-    let mut first = Rc::new(read(&memory)?);
+    let mut first = Rc::new(read(&memory, &runtime)?);
     let mut read_seconds = clock.elapsed() - reading;
     // the files as they are, which a caller may take ([`Readings::before`])
     let before = Rc::clone(&first);
@@ -700,7 +700,7 @@ fn pass(
             return Err(format!("cannot write the standard-package reference into the header of {} (16.3)", main.file));
         }
         memory.insert(&path, &out);
-        first = Rc::new(read(&memory)?);
+        first = Rc::new(read(&memory, &runtime)?);
     }
     // a header that the record of a level would come before moves before any level of its file is
     // written (2.8; 16.3 and 2.2), so that every record written into the file
@@ -748,7 +748,7 @@ fn pass(
             Some(r) => r,
             None => {
                 let reading = clock.elapsed();
-                let r = Rc::new(read(&memory)?);
+                let r = Rc::new(read(&memory, &runtime)?);
                 read_seconds = clock.elapsed() - reading;
                 r
             }
@@ -764,8 +764,21 @@ fn pass(
             None => None,
         };
         let solver = shared.as_ref().unwrap_or(&options.solver);
+        // Junction trials can read just the level's file. The solver still takes its problem
+        // from the reading above, in the caller's scope.
+        let scope =
+            (!options.whole_readings).then(|| rnl_runtime::solution::level_file_scope(&r.doc, p.level)).flatten();
+        let junction_runtime = Options { only_file: runtime.only_file.clone().or(scope), ..runtime.clone() };
         // the level's limit of time, or of safety, less what junction placement and the write take
-        let reserve = Reserve::of(solver, p, clock, read_seconds)?;
+        let reserve = Reserve::of(solver, p, clock, || {
+            if runtime.only_file == junction_runtime.only_file {
+                return Ok(read_seconds);
+            }
+            // Only a finite budget needs the timing of a separate reading in the trial scope.
+            let start = clock.elapsed();
+            read(&memory, &junction_runtime)?;
+            Ok(clock.elapsed() - start)
+        })?;
         // the level is told of its own limit; the reserve is the tool's, which a note tells of
         watch(Mark::Problem(&solver.for_problem(p).0));
         let solver = reserve.as_ref().and_then(|r| r.options.as_ref()).unwrap_or(solver);
@@ -780,11 +793,7 @@ fn pass(
             .as_ref()
             .and_then(|r| r.safety)
             .filter(|_| solved.report.budget.is_some_and(|b| b.reason == StopReason::Safety));
-        let deadline = deadline.map(|limit| {
-            crate::junction_completion_driver::Deadline::after(Duration::from_secs_f64(
-                (limit - (clock.elapsed() - begun)).max(0.),
-            ))
-        });
+        let deadline = deadline.map(|limit| crate::junction_completion_driver::Deadline::at(clock, begun + limit));
         // without the solver's own text of the options, theirs as the level takes them: a level
         // before 0.4 has no layout to name
         let hash = match solved.report.canonical_options.as_deref() {
@@ -792,11 +801,6 @@ fn pass(
             None => sig2(p, &solver.for_problem(p).0.canonical()),
         };
         let mut written = write_record(p, &solved.solution, &author, &hash);
-        // the readings that check the record, of the level's file alone where nothing needs the
-        // whole document read with it: the same level, without the levels of the other files
-        let scope =
-            (!options.whole_readings).then(|| rnl_runtime::solution::level_file_scope(&r.doc, p.level)).flatten();
-        let junction_runtime = Options { only_file: runtime.only_file.clone().or(scope), ..runtime.clone() };
         // told only of a level its limit stopped, which the reserve changed
         let stopped = solved.report.budget.is_some_and(|b| matches!(b.reason, StopReason::Time | StopReason::Safety));
         if let Some(r) = reserve.as_ref().filter(|_| stopped) {

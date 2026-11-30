@@ -157,7 +157,7 @@ fn a_relation_list_keeps_later_choices_and_expands_a_set_member_by_member() {
     ));
     let p = &r.problems[0];
     assert_eq!(p.facts.iter().filter(|f| matches!(f.kind, FactKind::PinOrientRelation { .. })).count(), 2);
-    let result = resolve(p, &SolverOptions::without_time_limit());
+    let result = resolve(p, &crate::untimed());
     assert!(result.failed.is_empty() && result.discarded.is_empty(), "{result:?}");
 }
 
@@ -173,7 +173,7 @@ fn solving_and_writing_back_preserves_pin_directions() {
     );
     let r = checked(&body);
     let p = &r.problems[0];
-    let result = rnl_solver::solve(p, &SolverOptions::without_time_limit());
+    let result = rnl_solver::solve(p, &crate::untimed());
     assert!(result.report.failed.is_empty() && result.report.discarded.is_empty(), "{:?}", result.report);
     let written = rnl_runtime::solution::write_record(p, &result.solution, "test", "");
     assert!(written.unsolved.is_empty(), "{:?}", written.unsolved);

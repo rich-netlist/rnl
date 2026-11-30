@@ -11,7 +11,7 @@ use rnl_cli::FsProvider;
 use rnl_solver::SolverOptions;
 
 fn unlimited() -> SolveOptions {
-    SolveOptions { solver: SolverOptions::without_time_limit(), ..SolveOptions::default() }
+    SolveOptions { solver: crate::untimed(), ..SolveOptions::default() }
 }
 
 #[test]
@@ -58,7 +58,7 @@ R1 a b 1k
 .end
 "#;
     std::fs::write(&file, text).unwrap();
-    let solver = SolverOptions::without_time_limit().with_config("spacing_x=2").unwrap();
+    let solver = crate::untimed().with_config("spacing_x=2").unwrap();
     let options = SolveOptions { solver, ..SolveOptions::default() };
     let shown = preview(&path(&file), &FsProvider::new(&[]), &options, &WallClock::new(), &|_| true).unwrap();
     let level = &shown.report.levels[0];

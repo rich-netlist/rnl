@@ -4,11 +4,10 @@ use rnl_runtime::{
     diag::{codes, Severity},
     source::MemoryProvider,
 };
-use rnl_solver::SolverOptions;
 use std::path::Path;
 
 fn options() -> SolveOptions {
-    SolveOptions { std: false, solver: SolverOptions::without_time_limit(), ..Default::default() }
+    SolveOptions { std: false, solver: crate::untimed(), ..Default::default() }
 }
 fn header(version: &str) -> String {
     format!("* source\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\n")

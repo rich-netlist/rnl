@@ -167,7 +167,7 @@ fn solver_keeps_or_discards_the_entire_table() {
         clean(&r);
         let p = &r.problems[0];
         let k = p.facts.iter().position(|f| matches!(f.kind, FactKind::Table { .. })).unwrap();
-        let result = rnl_solver::resolve(p, &rnl_solver::SolverOptions::without_time_limit());
+        let result = rnl_solver::resolve(p, &crate::untimed());
         assert!(result.failed.is_empty(), "{:?}", result.failed);
         if priority == "low" {
             assert_eq!(result.discarded.iter().map(|d| d.fact).collect::<Vec<_>>(), [k]);
@@ -192,7 +192,7 @@ fn solver_satisfies_both_axes_in_nested_tables() {
     let r = read("@TABLE {{#R1 #R2} {#R3 #R4}}");
     clean(&r);
     let p = &r.problems[0];
-    let result = rnl_solver::resolve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let result = rnl_solver::resolve(p, &crate::untimed());
     assert!(result.failed.is_empty() && result.discarded.is_empty());
     let FactKind::Table { axis, rows } = tables(p)[0] else { unreachable!() };
     for (axis, a, b) in rows.orders(*axis) {
@@ -307,7 +307,7 @@ fn solved_table_writes_back_and_reads_as_one_satisfied_fact() {
     let r = read(body);
     clean(&r);
     let p = &r.problems[0];
-    let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(p, &crate::untimed());
     assert!(solved.report.failed.is_empty() && solved.report.discarded.is_empty());
     let written = rnl_runtime::solution::write_record(
         p,

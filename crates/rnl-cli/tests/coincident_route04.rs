@@ -6,7 +6,7 @@ use rnl_runtime::{
     source::MemoryProvider,
     Options,
 };
-use rnl_solver::{solve, SolverOptions};
+use rnl_solver::solve;
 use std::{collections::BTreeSet, path::Path};
 
 const SOURCE: &str = r#"* coincident distinct pins
@@ -44,7 +44,7 @@ fn exercise(astar_expansions: u64, expect_forced: bool) {
     assert_eq!(keys.len(), 2, "coordinates must not merge the pin identities");
 
     // the rows layout's router, whose join through obstacles this is about
-    let mut options = SolverOptions::without_time_limit();
+    let mut options = crate::untimed();
     options.settings.layout = rnl_solver::Layout::Rows;
     options.budget.astar_expansions = astar_expansions;
     let solved = solve(p, &options);

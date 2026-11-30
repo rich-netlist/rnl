@@ -43,7 +43,7 @@ fn literal_and_follow_have_one_real_non_electrical_anchor() {
     let mut invalid = encoded;
     invalid["annotations"][0]["anchor"] = serde_json::json!([1.0, 0.0]);
     assert!(rnl_solver_io::decode_problem(&invalid).is_err());
-    let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(p, &crate::untimed());
     assert!(solved.solution.placements.iter().all(|pl| pl.object != a && pl.object != b));
 }
 
@@ -119,9 +119,7 @@ R2 n b 1k
     for layout in ["rows", "tree", "lines"] {
         let solved = rnl_solver::solve(
             p,
-            &rnl_solver::SolverOptions::without_time_limit()
-                .with_config(&format!("layout=\"{layout}\",limit=\"seed\""))
-                .unwrap(),
+            &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
         );
         assert_eq!(solved.report.fatal_annotation, None, "{:?}", solved.report.errors);
         assert!(!solved.solution.wires.is_empty());
@@ -145,7 +143,7 @@ fn literal_anchor_is_the_only_free_point_and_has_one_writable_identity() {
         "a literal must not allocate an orphan point"
     );
     assert_eq!(p.objects[*point].reference, Reference::Name("%a::position".into()));
-    let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(p, &crate::untimed());
     assert_eq!(solved.solution.placements.iter().filter(|pl| pl.object == *point).count(), 1);
     let written = write_record(p, &solved.solution, "test", "hash");
     assert!(written.unsolved.is_empty(), "{:?}", written.unsolved);
@@ -166,9 +164,9 @@ fn named_point_follower_does_not_make_a_second_point() {
 fn literal_anchor_write_reread_resolve_replaces_record_without_orphans() {
     use rnl_cli::solve::{solve_with_clock, SolveOptions};
     use rnl_runtime::problem::input_digest;
-    use rnl_solver::{SolverOptions, StoppedClock};
+    use rnl_solver::StoppedClock;
     let text = "* roundtrip\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n* @RNL { $S = @DEFINE-SYMBOL { @RECTANGLE {(0,0) (2,1)} }; %a = (_,_) @ANNOTATION $S }\n.end\n";
-    let options = SolveOptions { std: false, solver: SolverOptions::without_time_limit(), ..Default::default() };
+    let options = SolveOptions { std: false, solver: crate::untimed(), ..Default::default() };
     let first_files = MemoryProvider::new().with("test.sp", text);
     let first = solve_with_clock(Path::new("test.sp"), &first_files, &options, &StoppedClock).unwrap();
     assert_eq!(first.errors, 0);
@@ -196,10 +194,10 @@ fn literal_anchor_write_reread_resolve_replaces_record_without_orphans() {
 #[test]
 fn anonymous_literal_anchor_roundtrip_preserves_numbering() {
     use rnl_cli::solve::{solve_with_clock, SolveOptions};
-    use rnl_solver::{SolverOptions, StoppedClock};
+    use rnl_solver::StoppedClock;
     let text="* anonymous annotation\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n* @RNL { $S = @DEFINE-SYMBOL { @RECTANGLE {(0,0) (2,1)} }; (_,_) @ANNOTATION $S }\n.end\n";
     let files = MemoryProvider::new().with("test.sp", text);
-    let options = SolveOptions { std: false, solver: SolverOptions::without_time_limit(), ..Default::default() };
+    let options = SolveOptions { std: false, solver: crate::untimed(), ..Default::default() };
     let first = solve_with_clock(Path::new("test.sp"), &files, &options, &StoppedClock).unwrap();
     assert_eq!(first.errors, 0);
     assert!(first.levels.iter().all(|l| l.written.unsolved.is_empty()), "{:?}", first.levels);
@@ -251,9 +249,7 @@ fn unmapped_annotation_is_fatal_not_a_zero_or_invisible_box() {
     for layout in ["rows", "tree", "lines"] {
         let solved = rnl_solver::solve(
             &p,
-            &rnl_solver::SolverOptions::without_time_limit()
-                .with_config(&format!("layout=\"{layout}\",limit=\"seed\""))
-                .unwrap(),
+            &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
         );
         assert_eq!(solved.report.fatal_annotation, Some(0));
         assert!(
@@ -321,9 +317,7 @@ R1 a b 1k
     for layout in ["rows", "tree", "lines"] {
         let solved = rnl_solver::solve(
             p,
-            &rnl_solver::SolverOptions::without_time_limit()
-                .with_config(&format!("layout=\"{layout}\",limit=\"seed\""))
-                .unwrap(),
+            &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
         );
         assert_eq!(solved.report.fatal_annotation, None, "{:?}", solved.report.errors);
         let placed =
@@ -362,9 +356,7 @@ R2 n b 1k
                 .unwrap();
             let solved = rnl_solver::solve(
                 &r.problems[0],
-                &rnl_solver::SolverOptions::without_time_limit()
-                    .with_config(&format!("layout=\"{layout}\",limit=\"seed\""))
-                    .unwrap(),
+                &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
             );
             assert_eq!(solved.report.fatal_annotation, None, "{:?}", solved.report.errors);
             assert!(solved.report.unrouted.is_empty(), "{:?}", solved.report.unrouted);
@@ -397,7 +389,7 @@ R2 n b 1k
         let files = MemoryProvider::new().with("test.sp", &text);
         let r =
             interpret_file(Path::new("test.sp"), None, &files, &Options { std: false, ..Options::solver() }).unwrap();
-        let solved = rnl_solver::solve(&r.problems[0], &rnl_solver::SolverOptions::without_time_limit());
+        let solved = rnl_solver::solve(&r.problems[0], &crate::untimed());
         assert_eq!(solved.report.fatal_annotation, None, "{:?}", solved.report.errors);
         assert!(
             solved.report.notes.iter().any(|n| n.contains("joined through obstacles")),
@@ -438,7 +430,7 @@ fn line_annotation_geometry_and_description_replay_at_time_cutoffs() {
     );
     let p = &r.problems[0];
     for seconds in [0., 100., 2000., 20000.] {
-        let mut options = SolverOptions::without_time_limit().with_config("layout=\"lines\"").unwrap();
+        let mut options = crate::untimed().with_config("layout=\"lines\"").unwrap();
         options.run_limit = Some(RunLimit::Time(seconds));
         options.safety_seconds = None;
         let timed = rnl_solver::solve_with_clock(p, &options, &Ticks(Cell::new(0)));

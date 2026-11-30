@@ -127,7 +127,7 @@ fn solver_geometry_uses_the_pin_index_and_writeback_never_substitutes_a_later_pi
     fact.kind = FactKind::Place { at: early.clone(), axis: rnl_runtime::problem::Axis::X, value: -3.0 };
     fact.label = "earlier pin at x=-3".into();
     p.facts.push(fact);
-    let solved = rnl_solver::solve(&p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(&p, &crate::untimed());
     assert!(solved.report.failed.is_empty(), "{:?}", solved.report);
     assert!(solved.report.discarded.is_empty(), "{:?}", solved.report);
     let solution = Solution {

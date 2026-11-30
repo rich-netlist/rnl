@@ -763,7 +763,7 @@ fn four_dots_by(
 #[test]
 fn dots_not_tried_before_the_deadline_are_left_out_for_the_time() {
     use rnl_cli::junction_completion_driver::{Deadline, RAN_OUT};
-    let passed = Deadline::after(std::time::Duration::ZERO);
+    let passed = Deadline::at(&rnl_solver::StoppedClock, 0.);
     let (result, bare, readings) = four_dots_by(Some(&passed));
     let partial = result.expect("the record without the dots reads back");
     assert_eq!(partial.trials, 0);
@@ -784,7 +784,7 @@ fn without_a_deadline_the_dots_are_placed_as_before() {
     assert!(none.dropped.is_empty());
     assert_eq!((none.trials, readings), (1, 2));
     assert_eq!(none.record.matches("@ATTACH").count(), 4);
-    let far = Deadline::after(std::time::Duration::from_secs(3600));
+    let far = Deadline::at(&rnl_solver::StoppedClock, 3600.);
     let (late, _, _) = four_dots_by(Some(&far));
     let late = late.expect("placed");
     assert_eq!((late.record, late.trials, late.dropped.len()), (none.record, none.trials, 0));

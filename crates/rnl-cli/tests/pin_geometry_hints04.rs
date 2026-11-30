@@ -125,7 +125,7 @@ fn expanded_usage_pin_connections_survive_solver_writeback() {
     let r = read("R1 a b 1k", body, "");
     assert!(hints(&r, Kind::SilentOpen).is_empty(), "{:?}", hints(&r, Kind::SilentOpen));
     let p = &r.problems[0];
-    let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(p, &crate::untimed());
     assert!(solved.report.failed.is_empty() && solved.report.discarded.is_empty(), "{:?}", solved.report);
     let written = rnl_runtime::solution::write_record(p, &solved.solution, "test", "");
     assert!(written.unsolved.is_empty(), "{:?}", written.unsolved);

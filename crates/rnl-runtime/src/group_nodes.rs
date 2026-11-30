@@ -186,6 +186,34 @@ pub fn crowded(lv: &LevelView) -> Vec<(Option<usize>, usize)> {
     out
 }
 
+/// Where a crowded-node diagnostic points: the level, or the application or statement
+/// that made the group.
+pub fn crowded_location(
+    lv: &LevelView,
+    group: Option<usize>,
+    doc: &crate::host::HostDocument,
+    package_sources: &[(String, String)],
+) -> Loc {
+    let level = || Loc::line(lv.file.clone(), lv.line.max(1));
+    let Some(k) = group else { return level() };
+    let source = applied_at(lv, k, &|file| doc.source(file).is_some()).or(lv.groups[k].source.as_ref());
+    let Some((start, end)) = source else { return level() };
+    let text = doc
+        .source(&start.file)
+        .or_else(|| package_sources.iter().find(|(file, _)| *file == start.file).map(|(_, text)| text.as_str()));
+    text.map_or_else(|| start.clone(), |text| statement_at(text, start, end))
+}
+
+/// The diagnostic for a node returned by [`crowded`].
+pub fn crowded_message(lv: &LevelView, group: Option<usize>, devices: usize) -> String {
+    let place = group.map_or_else(|| "this level".to_string(), |k| format!("the group {}", group_name(lv, k)));
+    format!(
+        "{}: {devices} devices directly in {place}, in no group under it; consider grouping its functional blocks \
+         with GROUP (more than {CROWDED} devices in one node of the tree of groups, 11.5)",
+        lv.title
+    )
+}
+
 /// Where a statement from `start` to `end` of the file `text` begins as written: its first character after the
 /// blanks, the `;` before it and the comment markers of the lines it is written on, which its
 /// span takes in from the end of the statement before it.

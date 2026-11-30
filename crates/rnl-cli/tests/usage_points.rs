@@ -159,7 +159,7 @@ fn positional_conflicts_keep_both_axes_independent_and_name_the_whole_cause() {
         .collect();
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(d[0].contains("the x of %u = 10") && d[0].contains("the x of #R1 = the x of %u + -2"), "{d:?}");
-    let solved = rnl_solver::solve(&r.problems[0], &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(&r.problems[0], &crate::untimed());
     assert!(solved.report.failed.is_empty());
     assert_eq!(solved.report.discarded.len(), 1);
 }
@@ -190,7 +190,7 @@ fn solver_places_usage_points_and_writes_absolute_coordinates_that_read_back() {
     let body = format!("{SYMBOL} $D = @DEFINE(roles=[\"a\"]) {{ ?a @PLACE(-2,3) }}; %u = #R1 @AS $D; #R1 @PLACE(8,23); #R2 @PLACE(40,20)");
     let r = read("0.4", &body);
     let p = &r.problems[0];
-    let options = rnl_solver::SolverOptions::without_time_limit();
+    let options = crate::untimed();
     let solved = rnl_solver::solve(p, &options);
     assert!(solved.report.failed.is_empty() && solved.report.discarded.is_empty());
     let u = p.objects.iter().position(|o| o.label == "%u").unwrap();
@@ -246,7 +246,7 @@ fn body_place_replaces_symbol_text_coordinates_and_later_text_offsets_replace_it
         let p = &r.problems[0];
         let text = p.objects.iter().position(|o| o.kind == ObjectKind::Text).unwrap();
         assert!(matches!(p.objects[text].position, Position::Own { .. }));
-        let solved = rnl_solver::solve(p, &rnl_solver::SolverOptions::without_time_limit());
+        let solved = rnl_solver::solve(p, &crate::untimed());
         assert!(solved.report.discarded.is_empty(), "{:?}", solved.report.discarded);
         assert_eq!(solved.solution.placements.iter().find(|p| p.object == text).unwrap().at(), Some(expected));
         assert_eq!(r.diagnostics().iter().filter(|d| d.code == codes::USAGE_POINT_IDLE_04).count(), idle);

@@ -163,59 +163,201 @@ fn whole_as_well(ctx: &Context<'_>, text: &str) -> Option<std::rc::Rc<Interpreta
     Some(read.expect("the whole document read as well").interpretation)
 }
 
-/// The running numbers of a document in `debug`, the text of a part of a reading: the ids of the
-/// objects without a name (`"@12"`) and of the symbols' views (`SymbolView { id: 3`). A reading of
-/// one file makes fewer objects before a level than one of the whole document, so they differ by
-/// construction; nothing else is left out.
-fn without_running_ids(debug: &str) -> String {
-    const VIEW: &[u8] = b"SymbolView { id: ";
-    let b = debug.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = 0;
-    let digits = |k: usize| k < b.len() && b[k].is_ascii_digit();
-    while i < b.len() {
-        let (skip, mark): (usize, &[u8]) = if b[i..].starts_with(b"\"@") && digits(i + 2) {
-            (2, b"\"@#")
-        } else if b[i..].starts_with(VIEW) && digits(i + VIEW.len()) {
-            (VIEW.len(), b"SymbolView { id: #")
-        } else {
-            out.push(b[i]);
-            i += 1;
-            continue;
-        };
-        out.extend_from_slice(mark);
-        i += skip;
-        while digits(i) {
-            i += 1;
+/// Canonicalize identities in the identity fields of the comparison copies. An arbitrary
+/// string (including a label that looks exactly like an id) keeps its original spelling.
+#[derive(Default)]
+struct RunningIds {
+    objects: BTreeMap<String, usize>,
+    symbols: BTreeMap<u32, u32>,
+}
+
+impl RunningIds {
+    fn object(&mut self, id: &mut String) {
+        let Some(n) = id.strip_prefix('@') else { return };
+        if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+            let next = self.objects.len();
+            let canonical = self.objects.entry(id.clone()).or_insert(next);
+            *id = format!("@{canonical}");
         }
     }
-    String::from_utf8(out).expect("the text as it was")
+
+    fn optional(&mut self, id: &mut Option<String>) {
+        if let Some(id) = id {
+            self.object(id);
+        }
+    }
+
+    fn symbol(&mut self, s: &mut rnl_runtime::model::SymbolView) {
+        let next = self.symbols.len() as u32;
+        s.id = *self.symbols.entry(s.id).or_insert(next);
+    }
+
+    fn attachment(&mut self, a: &mut rnl_runtime::model::Attach) {
+        use rnl_runtime::model::Attach;
+        match a {
+            Attach::Object(id) => self.object(id),
+            Attach::Set(members) => members.iter_mut().for_each(|m| self.attachment(m)),
+            Attach::At(_) => {}
+        }
+    }
+
+    fn annotation(&mut self, a: &mut rnl_runtime::model::AnnotationView) {
+        self.object(&mut a.object_id);
+        self.optional(&mut a.anchor_object);
+    }
+
+    fn level(&mut self, v: &mut rnl_runtime::model::LevelView) {
+        use rnl_runtime::model::Vertex;
+        for s in v.symbols.iter_mut().chain(&mut v.unplaced_symbols) {
+            self.symbol(s);
+        }
+        if let Some(b) = &mut v.block_symbol {
+            self.symbol(&mut b.view);
+            for s in &mut b.symbols {
+                self.symbol(s);
+            }
+        }
+        for item in v.items.iter_mut().chain(&mut v.unplaced_items) {
+            self.object(&mut item.id);
+            self.object(&mut item.object_id);
+        }
+        for w in &mut v.wires {
+            self.object(&mut w.id);
+            self.object(&mut w.object_id);
+            for vertex in &mut w.via {
+                match vertex {
+                    Vertex::Terminal(id)
+                    | Vertex::Point(id)
+                    | Vertex::Usage { usage: id, .. }
+                    | Vertex::Pin { owner: id, .. } => self.object(id),
+                    Vertex::At(_) => {}
+                }
+            }
+        }
+        for a in &mut v.annotations {
+            self.annotation(a);
+        }
+        for s in &mut v.shapes {
+            self.object(&mut s.object_id);
+        }
+        for t in &mut v.texts {
+            self.object(&mut t.id);
+            self.object(&mut t.object_id);
+            self.optional(&mut t.attach);
+        }
+        for p in &mut v.points {
+            self.object(&mut p.id);
+        }
+        for o in &mut v.objects {
+            self.object(&mut o.id);
+            self.optional(&mut o.parent);
+            self.optional(&mut o.pin_of);
+            for (_, a) in &mut o.attach {
+                self.attachment(a);
+            }
+            for pin in &mut o.pins {
+                if let Some(identity) = &mut pin.identity {
+                    self.object(&mut identity.id);
+                }
+            }
+        }
+        for u in &mut v.failed_usages {
+            self.optional(&mut u.id);
+            for (_, a) in &mut u.roles {
+                self.attachment(a);
+            }
+        }
+        for g in &mut v.groups {
+            self.object(&mut g.id);
+            self.optional(&mut g.parent);
+            for a in &mut g.members {
+                self.attachment(a);
+            }
+        }
+    }
+}
+
+/// Compare each file's diagnostics with their original text. The crowded-group hint
+/// names objects from the drawing, so render that hint also with the drawing's normalized IDs.
+fn comparison_diagnostics(read: &Interpretation, file: &str) -> Vec<String> {
+    use rnl_runtime::{diag::codes::CROWDED_NODE, group_nodes};
+
+    let diagnostics: Vec<_> =
+        read.diagnostics().into_iter().filter(|d| d.loc.as_ref().is_some_and(|l| l.file == file)).collect();
+    let mut crowded: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+    if diagnostics.iter().any(|d| d.code == CROWDED_NODE) {
+        for view in &read.model.levels {
+            let nodes = group_nodes::crowded(view);
+            if !nodes.iter().any(|(group, _)| group.is_some()) {
+                continue;
+            }
+            let mut normalized = view.clone();
+            RunningIds::default().level(&mut normalized);
+            for (group, count) in nodes.into_iter().filter(|(group, _)| group.is_some()) {
+                let loc = group_nodes::crowded_location(view, group, &read.doc, &read.sources);
+                if loc.file != file {
+                    continue;
+                }
+                let message = group_nodes::crowded_message(view, group, count);
+                let canonical = group_nodes::crowded_message(&normalized, group, count);
+                if canonical != message {
+                    crowded.entry(loc).or_default().insert(message, canonical);
+                }
+            }
+        }
+    }
+    let mut compared: Vec<_> = diagnostics
+        .into_iter()
+        .map(|d| {
+            let mut message = &d.message;
+            if d.code == CROWDED_NODE {
+                message = d
+                    .loc
+                    .as_ref()
+                    .and_then(|loc| crowded.get(loc))
+                    .and_then(|hints| hints.get(message))
+                    .unwrap_or(message);
+            }
+            format!("{:?} {} {} {:?}", d.severity, d.code, message, d.loc)
+        })
+        .collect();
+    compared.sort();
+    compared
 }
 
 /// Within `checking_whole`, that the level's part of `per_file`, a reading of the level's file
 /// alone, is that of `whole`, the whole document read with the same text: its problem, view,
 /// numbering, the ids and places of the objects of the problem, the statements failed and the
-/// diagnostics in the level's file, the running ids left out ([`without_running_ids`]).
+/// diagnostics in the level's file, the running ids renumbered by first appearance.
 fn same_level_part(ctx: &Context<'_>, per_file: &Interpretation, whole: &Interpretation) {
     let level = ctx.problem.level;
     let file = &ctx.original.doc.levels[level].file;
     let part = |i: &Interpretation| {
-        let mut diagnostics: Vec<String> = i
-            .diagnostics()
-            .iter()
-            .filter(|d| d.loc.as_ref().is_some_and(|l| l.file == *file))
-            .map(|d| format!("{:?} {} {} {:?}", d.severity, d.code, d.message, d.loc))
-            .collect();
-        diagnostics.sort();
-        without_running_ids(&format!(
-            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{diagnostics:?}",
-            i.problems.iter().find(|p| p.level == level),
-            i.model.levels.iter().find(|l| l.level == level),
+        let diagnostics = comparison_diagnostics(i, file);
+        let mut ids = RunningIds::default();
+        let mut problem = i.problems.iter().find(|p| p.level == level).cloned();
+        if let Some(p) = &mut problem {
+            for id in p.ids.objects.iter_mut().chain(&mut p.ids.usages) {
+                ids.object(id);
+            }
+            for a in &mut p.annotations {
+                ids.annotation(&mut a.view);
+            }
+        }
+        let mut view = i.model.levels.iter().find(|l| l.level == level).cloned();
+        if let Some(v) = &mut view {
+            ids.level(v);
+        }
+        let mut document = rnl_runtime::previous::document_ids(ctx.problem, i);
+        for id in document.objects.iter_mut().chain(&mut document.usages) {
+            ids.optional(id);
+        }
+        format!(
+            "{problem:?}\n{view:?}\n{:?}\n{document:?}\n{:?}\n{:?}\n{diagnostics:?}",
             i.numbering.iter().find(|n| n.level == level),
-            rnl_runtime::previous::document_ids(ctx.problem, i),
             rnl_runtime::previous::drawn(ctx.problem, i),
             i.failed.iter().filter(|x| x.start.file == *file).collect::<Vec<_>>(),
-        ))
+        )
     };
     assert!(part(per_file) == part(whole), "the level read of its file alone is not as the whole document has it");
 }
@@ -586,22 +728,20 @@ const MAX_TRIALS: usize = 64;
 /// has no place: the time, not the dot.
 pub const RAN_OUT: &str = "the time of the level ran out before the dot was tried";
 
-/// When the time of a level runs out for the completion: `after` from the moment it is made. It is
-/// read before each trial, so that no trial begins once it has passed; a trial begun before may end
-/// after it. Where there is no clock (WebAssembly), only a deadline of no time has passed.
-pub struct Deadline {
-    since: crate::solve::Stopwatch,
-    after: std::time::Duration,
+/// The absolute end of a safety budget, on the clock that measured the solve.
+pub struct Deadline<'a> {
+    clock: &'a dyn rnl_solver::Clock,
+    at: f64,
 }
 
-impl Deadline {
-    /// The deadline `after` from now.
-    pub fn after(after: std::time::Duration) -> Deadline {
-        Deadline { since: crate::solve::Stopwatch::start(), after }
+impl<'a> Deadline<'a> {
+    /// The deadline at the absolute reading `at` of the clock that measured the solve.
+    pub fn at(clock: &'a dyn rnl_solver::Clock, at: f64) -> Self {
+        Self { clock, at }
     }
 
     fn passed(&self) -> bool {
-        self.after.is_zero() || self.since.elapsed() >= self.after
+        self.clock.elapsed() >= self.at
     }
 }
 
@@ -957,4 +1097,41 @@ pub fn only(written: &Written, keep: &[usize]) -> Written {
         out.junctions.push(moved);
     }
     out
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn repeated_ids_and_literal_strings_keep_their_meaning() {
+        let canonical = |a: &str, b: &str| {
+            let mut ids = RunningIds::default();
+            let mut pair = [a.to_owned(), b.to_owned()];
+            for id in &mut pair {
+                ids.object(id);
+            }
+            pair
+        };
+        assert_ne!(canonical("@12", "@12"), canonical("@7", "@8"));
+        assert_eq!(canonical("@12", "@15"), canonical("@7", "@8"));
+        assert_ne!(canonical("@123 alpha", ""), canonical("@456 alpha", ""));
+        assert_ne!(canonical("@01-a.sp:10:1", ""), canonical("@02-a.sp:10:1", ""));
+    }
+
+    #[test]
+    fn safety_deadline_tracks_the_callers_clock() {
+        struct Steps(Cell<f64>);
+        impl rnl_solver::Clock for Steps {
+            fn elapsed(&self) -> f64 {
+                self.0.get()
+            }
+        }
+        let clock = Steps(Cell::new(40.));
+        let deadline = Deadline::at(&clock, 41.);
+        assert!(!deadline.passed());
+        clock.0.set(41.);
+        assert!(deadline.passed());
+    }
 }

@@ -27,7 +27,7 @@ use rnl_solver::SolverOptions;
 /// The options of `rnl solve` without a time limit: the resolution of 8.5 exactly, the same on every
 /// run, as the snapshots are written (the draft 0.3, 8.5).
 fn unlimited() -> SolveOptions {
-    SolveOptions { solver: SolverOptions::without_time_limit(), ..SolveOptions::default() }
+    SolveOptions { solver: crate::untimed(), ..SolveOptions::default() }
 }
 
 /// The work a level of 0.4 of a case written for the solver is solved within: its lines layout
@@ -608,7 +608,8 @@ fn in_a_file_of_the_draft_the_record_reaches_every_object() {
         let text = text.replace("@VERSION(\"0.2\")", header).replace("%tc = #M1", "#M1");
         let mem = MemoryProvider::new().with(&path_str(&f), &text);
         let both = Layered { layers: vec![&mem, &fs] };
-        let run = solve(&f, &both, &unlimited()).unwrap();
+        // Give this migrated 0.4 example the same deterministic work limit as the corpus.
+        let run = solve(&f, &both, &for_case(&f)).unwrap();
         for level in &run.levels {
             assert!(level.written.unsolved.is_empty(), "{name}: {:?}", level.written.unsolved);
         }
@@ -839,8 +840,16 @@ fn a_write_that_fails_says_what_it_wrote_before() {
     // the command says so before it fails
     let dir = scratch("failing-command");
     std::fs::create_dir_all(dir.join("04-hierarchy-lib.inc")).unwrap();
-    let (code, stdout, stderr) =
-        rnl(&["solve", &path_str(&f), "-o", &path_str(&dir), "--solver-options", "time_limit=none"]);
+    let (code, stdout, stderr) = rnl(&[
+        "solve",
+        &path_str(&f),
+        "-o",
+        &path_str(&dir),
+        "--solver-options",
+        "time_limit=none",
+        "--solver-config",
+        "safety_seconds=3600",
+    ]);
     assert_eq!(code, 2, "{stdout}{stderr}");
     assert!(stdout.ends_with(&format!("wrote {}\n", path_str(&dir.join("04-hierarchy.sp")))), "{stdout}");
     // an error of the library that writes, without its kind for now
@@ -859,7 +868,8 @@ fn the_command_writes_where_it_is_told_and_reports_each_level() {
     let dir = scratch("command");
     let out = path_str(&dir.join("out"));
     // where to write is not optional, and what does not read is an error
-    let (code, _, err) = rnl(&["solve", &f, "--solver-options", "time_limit=none"]);
+    let (code, _, err) =
+        rnl(&["solve", &f, "--solver-options", "time_limit=none", "--solver-config", "safety_seconds=3600"]);
     assert_eq!(code, 2);
     assert!(err.contains("solve needs -o DIR"), "{err}");
     assert_eq!(rnl(&["solve", &f, "-o", &out, "--in-place", "--solver-options", "time_limit=none"]).0, 2);
@@ -903,8 +913,16 @@ fn the_command_writes_where_it_is_told_and_reports_each_level() {
     // a file whose RNL is not interpreted: said, and nothing written; its version is an error of
     // the netlist (16.1), so the command exits with 1
     let unsupported = path_str(&corpus("13-unsupported-version.sp"));
-    let (code, stdout, stderr) =
-        rnl(&["solve", &unsupported, "-o", &path_str(&dir.join("none")), "--solver-options", "time_limit=none"]);
+    let (code, stdout, stderr) = rnl(&[
+        "solve",
+        &unsupported,
+        "-o",
+        &path_str(&dir.join("none")),
+        "--solver-options",
+        "time_limit=none",
+        "--solver-config",
+        "safety_seconds=3600",
+    ]);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(stderr.contains(" errors in "), "{stderr}");
     assert!(stdout.contains("): not solved, and nothing is written for it: "), "{stdout}");
@@ -1788,7 +1806,7 @@ fn within_its_tolerance_the_record_writes_the_constants_of_the_facts_that_rank_f
          {#R1 #R2} @ALIGN(\"x\", priority=\"high\") }\n.end\n",
     );
     let entry = Path::new("/w/tol.sp");
-    let solver = SolverOptions { tolerance: 0.5, ..SolverOptions::without_time_limit() };
+    let solver = SolverOptions { tolerance: 0.5, ..crate::untimed() };
     let run = solve(entry, &files, &SolveOptions { solver, ..unlimited() }).unwrap();
     let level = &run.levels[0];
     let p = &level.problem;
@@ -2058,16 +2076,32 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
     let file = dir.join("self.sp");
     std::fs::write(&file, with_statements(failing)).unwrap();
     let out = dir.join("out");
-    let (code, stdout, stderr) =
-        rnl(&["solve", &path_str(&file), "-o", &path_str(&out), "--solver-options", "time_limit=none"]);
+    let (code, stdout, stderr) = rnl(&[
+        "solve",
+        &path_str(&file),
+        "-o",
+        &path_str(&out),
+        "--solver-options",
+        "time_limit=none",
+        "--solver-config",
+        "safety_seconds=3600",
+    ]);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert_eq!(stdout.matches("\n  error: the fact [").count(), 4, "{stdout}");
     assert!(stdout.ends_with(&format!("wrote {}\n", path_str(&out.join("self.sp")))), "{stdout}");
     assert!(out.join("self.sp").exists());
     // and without them, 0
     std::fs::write(&file, with_statements("")).unwrap();
-    let (code, stdout, _) =
-        rnl(&["solve", &path_str(&file), "-o", &path_str(&out), "--solver-options", "time_limit=none"]);
+    let (code, stdout, _) = rnl(&[
+        "solve",
+        &path_str(&file),
+        "-o",
+        &path_str(&out),
+        "--solver-options",
+        "time_limit=none",
+        "--solver-config",
+        "safety_seconds=3600",
+    ]);
     assert_eq!(code, 0, "{stdout}");
     assert!(!stdout.contains("error: "), "{stdout}");
 }
@@ -2099,8 +2133,16 @@ fn a_fact_that_the_runtime_sees_contradict_itself_never_reaches_the_solver() {
     let file = dir.join("self.sp");
     std::fs::write(&file, with_statements(failing)).unwrap();
     let out = dir.join("out");
-    let (code, stdout, stderr) =
-        rnl(&["solve", &path_str(&file), "-o", &path_str(&out), "--solver-options", "time_limit=none"]);
+    let (code, stdout, stderr) = rnl(&[
+        "solve",
+        &path_str(&file),
+        "-o",
+        &path_str(&out),
+        "--solver-options",
+        "time_limit=none",
+        "--solver-config",
+        "safety_seconds=3600",
+    ]);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(stderr.contains("2 errors in "), "{stderr}");
     assert!(!stdout.contains("error: "), "{stdout}");
@@ -2121,8 +2163,16 @@ fn the_command_exits_with_1_on_the_errors_of_the_netlist() {
         let (code, _, _) = rnl(&["check", &path_str(&f), "--no-generated"]);
         assert_eq!(code, 1, "{name}");
         let out = scratch(&format!("errors-{name}"));
-        let (code, stdout, stderr) =
-            rnl(&["solve", &path_str(&f), "-o", &path_str(&out), "--solver-options", "time_limit=none"]);
+        let (code, stdout, stderr) = rnl(&[
+            "solve",
+            &path_str(&f),
+            "-o",
+            &path_str(&out),
+            "--solver-options",
+            "time_limit=none",
+            "--solver-config",
+            "safety_seconds=3600",
+        ]);
         assert_eq!(code, 1, "{name}: {stdout}{stderr}");
         assert!(stderr.contains(&format!("{errors} errors in ")), "{name}: {stderr}");
         assert!(stderr.contains("; run `rnl check --no-generated` to see them"), "{name}: {stderr}");

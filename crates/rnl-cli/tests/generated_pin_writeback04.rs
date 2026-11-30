@@ -6,7 +6,7 @@ use rnl_cli::{
     solve::{solve, SolveOptions},
 };
 use rnl_runtime::{diag::Severity, previous::drawn, source::MemoryProvider, Options};
-use rnl_solver::{problem_fact_holds_as_drawn, SolverOptions};
+use rnl_solver::problem_fact_holds_as_drawn;
 
 fn source(pins: &str) -> String {
     format!(
@@ -32,7 +32,7 @@ fn selected_pin_roles_write_out_and_keep_their_facts_after_reopening() {
         ("%\"left pin\"=(-2,0) @PIN(terminal=1); %right=(2,0) @PIN(terminal=2)", ["#R1::\"left pin\"", "#R1::right"]),
     ] {
         let files = MemoryProvider::new().with("pins.sp", &source(pins));
-        let options = SolveOptions { std: false, solver: SolverOptions::without_time_limit(), ..Default::default() };
+        let options = SolveOptions { std: false, solver: crate::untimed(), ..Default::default() };
         let run = solve(Path::new("pins.sp"), &files, &options).unwrap();
         assert_eq!(run.errors, 0);
         let level = &run.levels[0];

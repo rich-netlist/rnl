@@ -16,7 +16,6 @@ use rnl_runtime::interp::obj::Priority;
 use rnl_runtime::problem::LevelProblem;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
-use rnl_solver::SolverOptions;
 
 /// `$PAIR` groups its two roles and aligns them; `$OUTER` applies `$PAIR` as `%in`, with what
 /// `inner` adds to that statement, followed by the statements of `body`.
@@ -422,7 +421,7 @@ fn a_usage_that_a_rule_makes_keeps_the_priorities_of_its_body_through_a_solve() 
         let files = MemoryProvider::new().with("/w/t.sp", &text);
         let p = &interpret_file(Path::new("/w/t.sp"), None, &files, &Options::solver()).unwrap().problems[0];
         assert!(p.usages.iter().any(|u| u.definition == "$MARK" && u.rule_made), "{:?}", p.usages);
-        let options = SolveOptions { solver: SolverOptions::without_time_limit(), ..SolveOptions::default() };
+        let options = SolveOptions { solver: crate::untimed(), ..SolveOptions::default() };
         let run = solve_file(Path::new("/w/t.sp"), &files, &options).unwrap();
         let written = &run.files[0].text;
         assert!(written.contains(written_as), "{written}");

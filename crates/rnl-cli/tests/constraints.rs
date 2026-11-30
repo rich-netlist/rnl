@@ -244,7 +244,7 @@ fn a_preview_has_the_positions_of_the_drawing_as_solved() {
     assert!(objects.iter().any(|o| o.kind == "usage"), "{objects:?}");
     assert!(objects.iter().all(|o| o.pins.is_empty()), "{objects:?}");
     assert!(unsolved.levels[0].hits.iter().all(|h| h.origin.is_none()));
-    let options = SolveOptions { solver: SolverOptions::without_time_limit(), ..SolveOptions::default() };
+    let options = SolveOptions { solver: crate::untimed(), ..SolveOptions::default() };
     let shown = preview("/w/a.sp", &files, &options, &rnl_cli::solve::WallClock::new(), &|_| true).unwrap();
     let level = &shown.document.levels[0];
     let c = level.constraints.as_ref().unwrap();
