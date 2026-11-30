@@ -2825,6 +2825,12 @@ mod tests {
         // none, or one that does not end
         assert_eq!(package_prefix("@RNL { #R1 @PLACE(0, 0) }"), None);
         assert_eq!(package_prefix("@RNL { @USE-PACKAGE(name=\"p\" }"), None);
+        // the last one in a comment: the cut leaves the comment open, its prefix does not parse,
+        // and the whole record is parsed in its stead
+        let text = "@RNL { @USE-PACKAGE(name=\"p\"); /* not @USE-PACKAGE(name=\"q\") */ #R1 @PLACE(0, 0) }";
+        let prefix = package_prefix(text).expect("a prefix");
+        assert!(syntax::parse_record_language(&prefix, true, true).error.is_some(), "{prefix}");
+        assert!(syntax::parse_record_language(text, true, true).error.is_none());
     }
 
     #[test]

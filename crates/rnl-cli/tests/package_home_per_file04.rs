@@ -12,7 +12,9 @@ use rnl_runtime::{Interpretation, Options};
 /// `dep` in two major versions, whose `$MARK` gives a text of another key; `shared` names it
 /// `$TAG`, a statement read without a level. `other`, first in the document, uses dep 1.0 with
 /// shared, and `target` uses dep 2.0 with shared: shared's `$TAG` is dep 1.0's `$MARK` in both.
-fn files() -> MemoryProvider {
+/// With `comment`, the record of `other` names USE-PACKAGE once more after its statements, in a
+/// comment, where a reading that looks only up to the last USE-PACKAGE of a record cuts it.
+fn files(comment: bool) -> MemoryProvider {
     let dep = |version: &str, key: &str| {
         format!(
             "@RNL(type=\"header\") {{ @VERSION(\"0.4\"); @PACKAGE(name=\"dep\", version=\"{version}\") }}\n\
@@ -27,7 +29,11 @@ fn files() -> MemoryProvider {
              @USE-PACKAGE(name=\"shared\", version=\"1.0\", path=\"shared.rnl\") }}\n"
         )
     };
-    let other = format!("* other\n.subckt other a b\nR1 a b 1k\n{}.ends\n", uses("1.0", "dep_v1.rnl"));
+    let mut used = uses("1.0", "dep_v1.rnl");
+    if comment {
+        used = used.replace(" }\n", " /* not @USE-PACKAGE(name=\"none\") */ }\n");
+    }
+    let other = format!("* other\n.subckt other a b\nR1 a b 1k\n{used}.ends\n");
     let target = format!(
         "* target\n.subckt target a b\nR1 a b 1k\n{}* @RNL {{ #R1 @AS $TAG; #R1 @PLACE(0, 0) }}\n.ends\n",
         uses("2.0", "dep_v2.rnl")
@@ -56,11 +62,16 @@ fn keys(r: &Interpretation) -> Vec<String> {
 
 #[test]
 fn a_file_alone_takes_the_package_home_from_a_subcircuit_of_another_file() {
-    let files = files();
-    let whole = read(&files, None);
+    for comment in [false, true] {
+        alone_as_whole(&files(comment));
+    }
+}
+
+fn alone_as_whole(files: &MemoryProvider) {
+    let whole = read(files, None);
     assert_eq!(keys(&whole), vec!["k1".to_string()]);
     let file = per_file::files(&whole.doc).into_iter().find(|f| f.ends_with("target.inc")).expect("target.inc");
-    let alone = read(&files, Some(file.clone()));
+    let alone = read(files, Some(file.clone()));
     assert_eq!(keys(&alone), vec!["k1".to_string()]);
     let differences = per_file::differences(&whole, &alone, &file);
     assert!(differences.is_empty(), "{differences:?}");
@@ -69,7 +80,7 @@ fn a_file_alone_takes_the_package_home_from_a_subcircuit_of_another_file() {
 #[test]
 fn its_level_is_solved_and_read_back() {
     let solver = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
-    let run = solve(Path::new("/w/top.sp"), &files(), &SolveOptions { solver, ..SolveOptions::default() })
+    let run = solve(Path::new("/w/top.sp"), &files(false), &SolveOptions { solver, ..SolveOptions::default() })
         .expect("the level of target.inc is written");
     assert_eq!(run.errors, 0);
     assert!(run.files.iter().any(|f| f.path.ends_with("target.inc")), "target.inc written");
