@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
 use rnl_runtime::geom::Orient;
-use rnl_runtime::problem::LevelProblem;
+use rnl_runtime::problem::{LevelProblem, PointRef};
 
 use crate::coords::solid;
 use crate::objectives::{Active, Drawing, Routed, View};
@@ -91,12 +91,13 @@ pub(crate) fn layers(s: &Structure, origins: &[[Q; 2]], g: &Geometry, routed: Op
 /// - two segments of different nets on one line that share a stretch of it, or an end;
 /// - two segments of different nets, not on one line, that meet at an end or a bend of one of
 ///   them (where they meet inside both, they cross: that is the objective `crossings`);
-/// - a pin on a segment of a net it is not on, of the nets the level draws: the net of a pin is
-///   known from its ROUTE, a wire written on that one net that ends at it, or a usage that attaches
-///   its symbol to the net (12.1, `Connections::nets_of`). The problem holds no connections of the
-///   netlist, so a pin of a net that nothing draws, or one that only the wire of a bus reaches, is
-///   on no net known, and a wire over it is not counted; nor is a pin of a symbol that the
-///   solution leaves free, which is not drawn (`crate::structure::ObjectInfo::left_free`);
+/// - a pin on a segment of a net it is not on: the net of a pin is known from its ROUTE, a wire
+///   written on that one net that ends at it, or a usage that attaches its symbol to the net (12.1,
+///   `Connections::nets_of`), and in 0.4 from the netlist, which the problem holds
+///   ([`LevelProblem::nets`]), so that a wire over a pin of a net that nothing draws counts too.
+///   Before 0.4 the problem holds no connections of the netlist, and such a pin, or one that only
+///   the wire of a bus reaches, is on no net known. A pin of a symbol that the solution leaves free,
+///   which is not drawn, is not counted (`crate::structure::ObjectInfo::left_free`);
 /// - a segment through the inside of a symbol's box over some length, but one that ends at a pin
 ///   of that symbol inside its box, which has no other way to the pin.
 ///
@@ -135,14 +136,27 @@ pub(crate) fn misleading(
             }
         }
     }
-    for (&(k, pin), on) in s.connections.nets_of.iter().filter(|((k, _), _)| !s.objects[*k].left_free) {
-        let names: BTreeSet<&str> =
-            on.iter().filter_map(|&i| s.connections.nets.get(i)).map(|net| net.name.as_str()).collect();
+    // the nets of each pin: those the level draws, and every net of the netlist the pin is on,
+    // drawn or not, which a problem of 0.4 holds (and an earlier one does not)
+    let mut pins: BTreeMap<(usize, usize), BTreeSet<&str>> = BTreeMap::new();
+    for (&pin, on) in &s.connections.nets_of {
+        pins.entry(pin)
+            .or_default()
+            .extend(on.iter().filter_map(|&i| s.connections.nets.get(i)).map(|n| n.name.as_str()));
+    }
+    for net in &problem.nets {
+        for r in &net.pins {
+            if let PointRef::Pin { object, pin, .. } | PointRef::SymbolPin { object, pin, .. } = r {
+                pins.entry((*object, *pin)).or_default().insert(net.name.as_str());
+            }
+        }
+    }
+    for (&(k, pin), names) in pins.iter().filter(|((k, _), _)| s.objects.get(*k).is_some_and(|o| !o.left_free)) {
         if names.is_empty() {
             continue;
         }
         let Some(p) = s.pin_at(origins, &g.orient, k, pin) else { continue };
-        count += segments.iter().filter(|(i, a, b)| nets[*i].is_disjoint(&names) && on_segment(&p, a, b)).count();
+        count += segments.iter().filter(|(i, a, b)| nets[*i].is_disjoint(names) && on_segment(&p, a, b)).count();
     }
     if !s.language04 {
         count += wire_over_symbol(problem, s, origins, g, routed);

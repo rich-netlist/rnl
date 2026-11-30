@@ -13,6 +13,7 @@ mod argument_diagnostics;
 mod assertions;
 mod auto_geometry_limit04;
 mod auto_wire04;
+mod auto_wire_false_joins04;
 mod auto_wire_fatal;
 mod auxiliary_points04;
 mod behaviour04;
