@@ -71,8 +71,7 @@ jobs:
       - name: Install musl
         if: runner.os == 'Linux'
         run: |
-          # Use Ubuntu's primary archive for hosted runner dependencies.
-          printf '%s\n' 'https://archive.ubuntu.com/ubuntu' | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          # Keep the runner's mirror list so APT can fail over.
           sudo apt-get update
           sudo apt-get install -y musl-tools
       - name: Link the Windows C runtime statically
