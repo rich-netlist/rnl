@@ -532,10 +532,10 @@ impl Reader<'_, '_> {
                 // has none (S1 p51, p89), nor has a file that starts in Spectre mode, whose first line
                 // Spectre reads as a statement (2.2). Encryption pragmas are meaningful even on a file's
                 // first comment line.
-                if raw.trim_start().starts_with("//") {
-                    regions.skip(raw, no, false, main, &fname, self.cx.sink);
-                }
                 if (main && mode == Mode::Spice) || raw.starts_with('*') || raw.starts_with("//") {
+                    if raw.trim_start().starts_with("//") {
+                        regions.skip(raw, no, false, main, &fname, self.cx.sink);
+                    }
                     continue;
                 }
             }
@@ -660,7 +660,7 @@ impl Reader<'_, '_> {
             if stripped.is_empty() {
                 continue;
             }
-            if raw.contains("@RNL") {
+            if no != 1 && raw.contains("@RNL") {
                 self.cx.sink.warning(
                     codes::HOST_RNL_IN_HOST_STATEMENT,
                     "@RNL in an end-of-line comment or a host statement is host text (2.2)",
@@ -1724,6 +1724,31 @@ mod tests {
         let first: Vec<_> = sink.all().iter().filter(|d| d.code == codes::HOST_RNL_ON_FIRST_LINE).collect();
         assert_eq!(first.len(), 1, "{:?}", sink.all());
         assert_eq!(first[0].loc.as_ref().map(|l| l.line), Some(1));
+    }
+
+    #[test]
+    fn first_line_rnl_is_reported_once_and_the_spectre_statement_is_read() {
+        for (first, instances) in
+            [("  // @RNL {#R1 @PLACE(0, 0)}", 0), ("R1 (a 0) resistor r=1k // @RNL {#R1 @PLACE(0, 0)}", 1)]
+        {
+            let files = MemoryProvider::new().with("t.scs", first);
+            let mut sink = Sink::new();
+            let doc = read("t.scs", &files, &mut sink).unwrap();
+            assert_eq!(doc.main().instances.len(), instances);
+            let codes: Vec<_> = sink.all().iter().map(|d| d.code).collect();
+            assert_eq!(codes, [codes::HOST_RNL_ON_FIRST_LINE]);
+        }
+    }
+
+    #[test]
+    fn indented_protection_pragma_on_line_one_opens_one_region() {
+        let net = "  // pragma protect begin_protected\nR0 (a 0) resistor r=1k\n\
+                   // pragma protect end_protected\nR1 (a 0) resistor r=1k\n";
+        let files = MemoryProvider::new().with("t.scs", net);
+        let mut sink = Sink::new();
+        let doc = read("t.scs", &files, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        assert_eq!(doc.main().instances.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["R1"]);
     }
 
     #[test]
