@@ -16,6 +16,8 @@
 //!   coordinate changed by any amount, or written at the place the symbol has without it, gives the
 //!   same drawing, moved. The moves are exact rationals, so a coordinate that came in as a short
 //!   decimal goes back as one, and when it is off the grid, so is the rest, by as much.
+//!   A level whose facts as written fix every object and orientation is kept as two or more are: it
+//!   is not searched, and solved without its coordinate it would be.
 //! - **Two or more, or one of a text or a point.** They are kept, all moved by the first one's value
 //!   rounded down to the grid (its value when there is no grid), and the solution is moved back by
 //!   as much. Moving every one of them by a number of steps of the grid gives the same drawing,
@@ -37,7 +39,7 @@
 
 use num_traits::Zero;
 use rnl_runtime::model::AnnotationTextRef;
-use rnl_runtime::problem::{Axis, FactKind, LevelProblem, ObjectKind, PointRef, Position, Slot};
+use rnl_runtime::problem::{Axis, FactKind, LevelProblem, ObjectKind, OrientSlot, PointRef, Position, Slot};
 use rnl_runtime::solution::{Solution, WirePoint};
 
 use crate::rational::{from_f64, to_f64, Q};
@@ -93,6 +95,15 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
     let grid = options.for_problem(problem).0.grid.and_then(from_f64).filter(|g| *g > Q::zero());
     let mut p: Option<LevelProblem> = None;
     let mut gauge = Gauge::default();
+    // a level whose facts as written fix the position of everything placed of its own and every
+    // orientation is not searched (`crate::fixed`); solved without its one coordinate it would be
+    let fixed = problem.objects.iter().all(|o| {
+        let placed = match &o.position {
+            Position::Own { x, y } => matches!(x, Slot::Fixed { .. }) && matches!(y, Slot::Fixed { .. }),
+            _ => true,
+        };
+        placed && !matches!(o.orient, Some(OrientSlot::Free))
+    });
     for (a, axis) in [(0usize, Axis::X), (1, Axis::Y)] {
         // a text of an annotation that shows a coordinate on the axis, `${x}` or `${y}`, is measured
         // with the value it shows: solved in the gauge, it would show another, of another width,
@@ -105,7 +116,7 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
             (0..problem.facts.len()).filter(|&f| on(&problem.facts[f].kind, axis).is_some()).collect();
         let Some(&first) = absolute.first() else { continue };
         let Some(value) = on(&problem.facts[first].kind, axis).and_then(from_f64) else { continue };
-        if single && absolute.len() == 1 {
+        if single && absolute.len() == 1 && !fixed {
             // a text or a point keeps its coordinate, as two or more do
             let symbol = |k: usize| !matches!(problem.objects[k].kind, ObjectKind::Text | ObjectKind::Point);
             if let Some(k) = anchored(problem, first, axis).filter(|&k| symbol(k)) {
@@ -432,5 +443,75 @@ mod tests {
         let (_, other) = solved(";\n*   #R1 @PLACE(10, -2);\n*   #C1 @PLACE(24, -1)");
         assert_eq!(other.solution, moved(&first.solution, (7.0, -3.0)));
         assert_eq!(other.report.kept, first.report.kept);
+    }
+
+    /// A clock that each reading moves on by a second.
+    struct Ticks(std::cell::Cell<u64>);
+    impl crate::Clock for Ticks {
+        fn elapsed(&self) -> f64 {
+            let n = self.0.get();
+            self.0.set(n + 1);
+            n as f64
+        }
+    }
+
+    #[test]
+    fn a_level_solved_without_its_coordinate_and_stopped_by_the_clock_is_replayed_alike() {
+        // one absolute coordinate, a symbol's: solved without it, however early the clock stops the
+        // solve, as the symbol is placed first; the replay by its options gives the same drawing
+        let p = level(";\n*   #R1 @PLACE(3, 1)");
+        for seconds in 0..40 {
+            let options =
+                SolverOptions { run_limit: Some(crate::RunLimit::Time(seconds as f64)), ..SolverOptions::default() };
+            let timed = crate::solve_with_clock(&p, &options, &Ticks(std::cell::Cell::new(0)));
+            let canonical = timed.report.canonical_options.clone().expect("canonical options");
+            let replay = SolverOptions::parse(&canonical).expect("the canonical options parse");
+            let again = crate::solve_with_clock(&p, &replay, &crate::StoppedClock);
+            assert_eq!(timed.solution, again.solution, "{seconds} s");
+            assert_eq!(again.report.canonical_options.as_deref(), Some(canonical.as_str()), "{seconds} s");
+        }
+    }
+
+    #[test]
+    fn a_level_its_facts_fix_as_written_is_not_searched() {
+        let text = "* t\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n\
+                    * @RNL { #R1 @PLACE(10, 20) => @ORIENT(\"R0\") }\n.end\n";
+        let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", text);
+        let p = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap().problems.remove(0);
+        let mut options = SolverOptions::without_time_limit();
+        options.settings.layout = crate::Layout::Tree;
+        let s = solve(&p, &options);
+        assert!(s.report.notes.iter().any(|n| n == crate::tree::FIXED_NOTE), "{:?}", s.report.notes);
+        assert_eq!(at(&s, object(&p, "#R1")), (10.0, 20.0));
+    }
+
+    /// A clock that counts its readings, which stand still.
+    struct Counted(std::cell::Cell<u64>);
+    impl crate::Clock for Counted {
+        fn elapsed(&self) -> f64 {
+            self.0.set(self.0.get() + 1);
+            0.0
+        }
+    }
+
+    #[test]
+    fn a_fatal_error_in_the_gauge_is_given_without_solving_again() {
+        // an annotation whose anchor the runtime could not map is fatal to the level, in the gauge
+        // or not: the solve that finds it is the only one, which reads the clock as often as the
+        // solve of the same level with no absolute coordinate, which is not gauged
+        let readings = |extra: &str| {
+            let mut p = level(&format!(
+                ";\n*   $T = @DEFINE-SYMBOL {{ @RECTANGLE {{(0,0) (1,1)}} }};\n*   %q = (_, _);\n\
+                 *   %a = %q @ANNOTATION $T{extra}"
+            ));
+            assert_eq!(p.annotations.len(), 1);
+            p.annotations[0].object = None;
+            let clock = Counted(std::cell::Cell::new(0));
+            let s = crate::solve_with_clock(&p, &SolverOptions::without_time_limit(), &clock);
+            assert!(s.report.fatal_annotation.is_some(), "{extra}");
+            clock.0.get()
+        };
+        let (gauged, once) = (readings(";\n*   #R1 @PLACE(0, 0)"), readings(""));
+        assert!(gauged * 2 < once * 3, "{gauged} readings of the clock, against {once} for one solve");
     }
 }

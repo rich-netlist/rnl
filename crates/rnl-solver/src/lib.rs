@@ -385,6 +385,19 @@ pub fn solve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: 
         if gauge.restore(&mut solved) {
             return solved;
         }
+        // a fatal error is the level's, in the gauge or not: solved again, it would be again
+        if solved.report.fatal_written_wire.is_some() || solved.report.fatal_annotation.is_some() {
+            return solved;
+        }
+        // Not reached: a solve is moved back unless it leaves the object of a coordinate solved
+        // without it unplaced, and that object is a symbol that its PLACE touches (`gauge::of`), which
+        // the solve never leaves free (`structure::left_free`) and always places first, whatever its
+        // budget. Should it be reached, the level is solved again with the coordinate kept.
+        debug_assert!(
+            !single,
+            "a level solved without its one absolute coordinate left the symbol of it unplaced, which a \
+             symbol that a fact touches never is (structure::left_free)"
+        );
     }
     budget::without(|| solve_isolated(problem, None, options, clock, true, driver::solve))
 }
