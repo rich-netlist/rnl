@@ -1679,6 +1679,50 @@ mod tests {
         assert_eq!(counted, 0);
     }
 
+    /// The included level has a numbered usage and a dot trial. Its finish and the
+    /// trial reading should share one count, even across a header written for the first time.
+    fn counted_trial(whole: bool) -> usize {
+        let head =
+            "* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n";
+        let devices = "R1 a b 1k\nR2 b g 1k\nR3 b g 1k\nR4 a g 1k\nC2 a g 1p\n\
+            * @RNL { #R1 @PLACE(0, 0); {#R4 #C2} @AS $PARALLEL_HORIZONTAL; {#R1:2 #R2:1 #R3:1} @ROUTE-OBJECT }\n";
+        let (main, other, level) = if whole {
+            (
+                format!("* main\n{head}.include other.inc\nX1 a 0 cell\n.end\n"),
+                format!(".subckt cell a g\n{devices}.ends\n"),
+                "cell",
+            )
+        } else {
+            (format!("* main\n{head}.subckt other p n\nR1 p n 1k\n\
+              * @RNL {{ @USE-PACKAGE(name=\"extra\", version=\"1.0\", path=\"extra.rnl\") }}\n.ends\n.include other.inc\nX1 a 0 cell\n.end\n"),
+             format!("* included\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n.subckt cell a g\n{devices}.ends\n"), "cell")
+        };
+        let files = MemoryProvider::new().with("/w/top.sp", &main).with("/w/other.inc", &other).with(
+            "/w/extra.rnl",
+            "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"extra\", version=\"1.0\") }\n",
+        );
+        let options = SolveOptions {
+            whole_readings: whole,
+            level: Some(level.into()),
+            solver: SolverOptions { safety_seconds: None, ..SolverOptions::without_time_limit() },
+            ..Default::default()
+        };
+        let before = rnl_runtime::countings();
+        let run = solve(Path::new("/w/top.sp"), &files, &options).unwrap();
+        assert!(run.files.iter().any(|f| f.text.contains("$JUNCTION") && f.text.contains("numbering=")));
+        rnl_runtime::countings() - before
+    }
+
+    #[test]
+    fn counted_trial_of_one_file_reuses_whole_count() {
+        assert_eq!(counted_trial(false), 0);
+    }
+
+    #[test]
+    fn counted_trial_of_whole_document_counts_a_new_header_once() {
+        assert_eq!(counted_trial(true), 1);
+    }
+
     /// A level whose authored records the record of the solver comes after, nothing after it: the
     /// document as the problem was read from it, without records of the solver.
     const ALONE: &str = "* alone\n\

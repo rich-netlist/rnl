@@ -196,10 +196,20 @@ pub fn respace(
     clock: &dyn Clock,
     sink: &dyn Fn(&crate::progress::Event) -> bool,
 ) -> Result<Preview, String> {
-    let run = crate::respace::respace_progress(Path::new(entry), files, options, clock, sink)?;
+    let run = respace_run(entry, files, options, clock, sink)?;
     let mut shown = as_solved(entry, run, files, options)?;
     shown.report.mode = "respace";
     Ok(shown)
+}
+
+fn respace_run(
+    entry: &str,
+    files: &dyn Provider,
+    options: &SolveOptions,
+    clock: &dyn Clock,
+    sink: &dyn Fn(&crate::progress::Event) -> bool,
+) -> Result<SolveRun, String> {
+    crate::respace::respace_progress(Path::new(entry), files, &handing_on(options), clock, sink)
 }
 
 /// The run drawn as solved, as [`preview`] gives it. What the solve read already, the same texts
@@ -747,6 +757,16 @@ mod tests {
             )
         };
         assert_eq!(lines(&shown), lines(&full));
+    }
+
+    #[test]
+    fn counted_trial_respace_hands_on_a_whole_reading() {
+        let entry = "/w/04-hierarchy.sp";
+        let files = MemoryProvider::new()
+            .with(entry, include_str!("../../../site/examples/cases/04-hierarchy.sp"))
+            .with("/w/04-hierarchy-lib.inc", include_str!("../../../site/examples/cases/04-hierarchy-lib.inc"));
+        let run = respace_run(entry, &files, &SolveOptions::default(), &rnl_solver::StoppedClock, &|_| true).unwrap();
+        assert_eq!(run.readings.written.unwrap().1.options.only_file, None);
     }
 
     /// Texts held over the files are those of a run only when they are its files, each with its
