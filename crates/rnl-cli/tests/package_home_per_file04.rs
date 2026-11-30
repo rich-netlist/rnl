@@ -9,9 +9,6 @@ use rnl_runtime::per_file;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
 
-/// `dep` in two major versions, whose `$MARK` gives a text of another key; `shared` names it
-/// `$TAG`, a statement read without a level. `other`, first in the document, uses dep 1.0 with
-/// shared, and `target` uses dep 2.0 with shared: shared's `$TAG` is dep 1.0's `$MARK` in both.
 /// How `other` writes its USE-PACKAGE statements.
 #[derive(Clone, Copy)]
 enum Uses {
@@ -29,6 +26,10 @@ enum Uses {
     Dropped,
 }
 
+/// `dep` in two major versions, whose `$MARK` gives a text of another key; `shared` names it
+/// `$TAG`, a statement read without a level. `other`, first in the document, uses dep 1.0 with
+/// shared, and `target` uses dep 2.0 with shared: shared's `$TAG` is dep 1.0's `$MARK` in both,
+/// `k1`, but with [`Uses::Dropped`], where shared is not in effect on `other`: dep 2.0's, `k2`.
 fn files(how: Uses) -> MemoryProvider {
     let dep = |version: &str, key: &str| {
         format!(
