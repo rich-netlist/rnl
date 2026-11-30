@@ -121,11 +121,11 @@
   <div class="wrap">
     <header class="sheet-head">
       <p class="sheet-no"><en>01 · Viewers</en></p>
-      <h2><en>Open a netlist, see the schematic. <span class="mk">Nothing is written until you save</span></en></h2>
+      <h2><en>Open a netlist, see the schematic <span class="mk">Nothing is written until you save</span></en></h2>
       <p class="lead"><en>Both viewers share one interface and one Rust core, drawing each circuit level beside the netlist text, diagnostics and hierarchy. Every panel, overlay and shortcut is documented in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md">viewer UI README</a>.</en></p>
     </header>
 
-    <div class="facts tools-facts">
+    <div class="facts tools-facts four">
       <div class="fact">
         <h3><svg class="ico"><use href="#i-eye"/></svg><en>Inspect every level</en></h3>
         <p><en>Pan and zoom each schematic level, step into subcircuits and back, and browse the instance tree or subcircuit index.</en></p>
@@ -138,6 +138,25 @@
         <h3><svg class="ico"><use href="#i-pencil"/></svg><en>Edit, apply, save</en></h3>
         <p><en>Edit netlist text in place with <code>Ctrl+Q</code>, apply to redraw with <code>Ctrl+Enter</code>, and save with <code>Ctrl+S</code>: back to disk on desktop, or as a download on the web.</en></p>
       </div>
+      <div class="fact" id="solve">
+        <h3><svg class="ico"><use href="#i-solver"/></svg><en>Solve</en></h3>
+        <p><en>Press <code>F9</code> to place the components that have no position yet and route their nets, as a preview that leaves your files unchanged; the desktop viewer can also save a solved copy. Settings are in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs.</en></p>
+      </div>
+    </div>
+    <div class="panel keys">
+      <div class="ph"><svg class="ico"><use href="#i-list"/></svg><span class="ph-title"><en>Keys in every viewer</en></span></div>
+      <dl class="key-list">
+        <div><dt><kbd>1</kbd> – <kbd>7</kbd></dt><dd><en>Side panel views: Library, Netlist, Hierarchy, Symbol, Usage, Not drawn, Solve</en></dd></div>
+        <div><dt><kbd>Ctrl+R</kbd></dt><dd><en>Show usages: the frames of structures such as differential pairs and current mirrors</en></dd></div>
+        <div><dt><kbd>Shift+R</kbd></dt><dd><en>Show current directions</en></dd></div>
+        <div><dt><kbd>L</kbd></dt><dd><en>Show flylines: the connections not yet wired</en></dd></div>
+        <div><dt><kbd>N</kbd></dt><dd><en>Show net names</en></dd></div>
+        <div><dt><kbd>G</kbd></dt><dd><en>Show the grid</en></dd></div>
+        <div><dt><kbd>E</kbd> / <kbd>Enter</kbd></dt><dd><en>Open the selected subcircuit; <kbd>Backspace</kbd> goes back up</en></dd></div>
+        <div><dt><kbd>F</kbd> / <kbd>0</kbd></dt><dd><en>Fit to window</en></dd></div>
+        <div><dt><kbd>Ctrl+F</kbd></dt><dd><en>Find in the netlist</en></dd></div>
+      </dl>
+      <p class="keys-note"><en>On macOS, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is written; Edit Text (<kbd>Ctrl+Q</kbd>) takes the Control key itself.</en></p>
     </div>
   </div>
 </section>
@@ -287,8 +306,6 @@
     </div>
 <!--/no-release-->
 
-    <h3 class="sub-h" id="solve"><en>Solving</en></h3>
-    <p><en>Press <code>F9</code> in either viewer to place unpositioned components and route nets as a preview without modifying your files. On the desktop, <b>Solve › Save Solved Copy As</b> writes the result to a new file or folder; see the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs for solver settings.</en></p>
   </div>
 </section>
 
