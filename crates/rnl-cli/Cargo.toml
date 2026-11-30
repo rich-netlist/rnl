@@ -12,6 +12,11 @@ publish.workspace = true
 # the integration tests are one test program, tests/main.rs, not one for each file
 autotests = false
 
+[features]
+# Keep the installed command complete. Library-only consumers opt out of the rasterizer.
+default = ["png"]
+png = ["dep:resvg", "dep:ttf-parser"]
+
 [lib]
 name = "rnl_cli"
 path = "src/lib.rs"
@@ -19,10 +24,12 @@ path = "src/lib.rs"
 [[bin]]
 name = "rnl"
 path = "src/main.rs"
+required-features = ["png"]
 
 [[test]]
 name = "cli"
 path = "tests/main.rs"
+required-features = ["png"]
 
 [dependencies]
 rnl-runtime.workspace = true
@@ -35,9 +42,9 @@ serde.workspace = true
 serde_json.workspace = true
 # PNG images of the drawings (rnl render --png): the SVG rasterized in Rust, with the fonts the command
 # holds, fonts/ (OFL-1.1), and no font of the computer
-resvg = { version = "0.45.1", default-features = false, features = ["text"] }
+resvg = { optional = true, version = "0.45.1", default-features = false, features = ["text"] }
 # which characters of a PNG image's texts its fonts map, for the warning about those drawn as boxes
-ttf-parser = { version = "0.25.1", default-features = false }
+ttf-parser = { optional = true, version = "0.25.1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tempfile = "3"

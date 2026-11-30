@@ -11,6 +11,7 @@ pub mod groups;
 pub mod junction_completion;
 pub mod junction_completion_driver;
 pub mod junction_completion_problem;
+#[cfg(feature = "png")]
 pub mod png;
 pub mod preview;
 pub mod problem;

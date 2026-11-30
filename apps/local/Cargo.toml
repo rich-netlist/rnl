@@ -12,7 +12,7 @@ build = "build.rs"
 [workspace]
 
 [dependencies]
-rnl-cli = { path = "../../crates/rnl-cli" }
+rnl-cli = { default-features = false, path = "../../crates/rnl-cli" }
 rnl-runtime = { path = "../../crates/rnl-runtime" }
 rnl-solver = { path = "../../crates/rnl-solver" }
 rnl-view = { path = "../../crates/rnl-view" }

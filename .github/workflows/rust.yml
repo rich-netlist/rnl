@@ -141,6 +141,17 @@ jobs:
       - name: Formatting
         if: matrix.os == 'ubuntu-24.04'
         run: cargo fmt --all --check
+      - name: Viewer builds omit the CLI rasterizer
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          for consumer in apps/local apps/desktop; do
+            deps=$(cargo tree --locked --manifest-path "$consumer/Cargo.toml" -p rnl-cli -e normal --prefix none)
+            if grep -E '^(resvg|ttf-parser) ' <<< "$deps"; then
+              echo "$consumer enables the CLI PNG dependencies"
+              exit 1
+            fi
+          done
       - name: Lints
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests

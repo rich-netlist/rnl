@@ -13,7 +13,7 @@ name = "rnl_solver_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rnl-cli = { path = "../../crates/rnl-cli" }
+rnl-cli = { default-features = false, path = "../../crates/rnl-cli" }
 rnl-view = { path = "../../crates/rnl-view" }
 rnl-runtime.workspace = true
 rnl-solver.workspace = true
