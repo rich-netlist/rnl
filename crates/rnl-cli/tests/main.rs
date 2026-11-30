@@ -87,6 +87,7 @@ mod host_regions;
 mod hosts;
 mod include_versions;
 mod included_dots04;
+mod indented_first_comment04;
 mod junction04;
 mod junction_completion_real;
 mod junction_dedup04;

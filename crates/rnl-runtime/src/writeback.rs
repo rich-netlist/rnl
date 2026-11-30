@@ -929,7 +929,11 @@ fn top(doc: &HostDocument, file: &str, at: Option<LevelId>, text: &str, marker: 
             _ => marker = "*",
         }
     }
-    let comment = |l: &str| l.starts_with('*') || (spectre && l.starts_with("//"));
+    // a comment indented as well, as the check of a written file reads it
+    let comment = |l: &str| {
+        let l = l.trim_start();
+        l.starts_with('*') || (spectre && l.starts_with("//"))
+    };
     let first = lines.lines.first().map(|l| Lines::body(l));
     // the line 1 of a main file is its title, but for a file that starts in Spectre mode, a `.scs`
     // file, which has none and whose line 1 is a statement (2.2), as an included file's is; the
