@@ -1639,6 +1639,8 @@ html[lang="zh-CN"] .tour-h1 { font-family: var(--f-body); font-weight: 900; lett
 .dl-soon p { display: flex; gap: 10px; align-items: flex-start; padding: 16px 18px; font-size: 15px; color: var(--ink-2); }
 .dl-soon .ico { color: var(--signal); margin-top: 3px; }
 .dl-notes { margin-top: 18px; }
+/* each system's downloads a block of its own */
+.panel.dl + .panel.dl { margin-top: 28px; }
 @media (max-width: 760px) { .dl-list li { grid-template-columns: 1fr; } }
 
 /* ---------- The example of 01: a five-transistor OTA, reviewed by what it says ---------- */

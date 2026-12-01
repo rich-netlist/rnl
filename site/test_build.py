@@ -147,7 +147,7 @@ class ReleaseDownloads(unittest.TestCase):
                         self.assertNotIn("{{viewer-", html)
                         if macos:
                             self.assertIn("xattr -dr com.apple.quarantine", html)
-                            self.assertIn("Library/Application Support/", html)
+                            self.assertIn("apps/desktop/README.md#macos-downloads-and-installation", html)
 
     def test_macos_blocks_obey_the_release_markup_rules(self):
         self.assertEqual(build.check_release("<!--macos-release-->{{viewer-tag}}<!--/macos-release-->", "test"), [])

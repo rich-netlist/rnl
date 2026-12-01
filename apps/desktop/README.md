@@ -53,7 +53,7 @@ All viewer settings (including Solve › Settings, grid, hover names, sidebar st
 
 ## Running
 
-Download the files from a [viewer release](https://github.com/rich-netlist/rnl/releases?q=viewer-v), or the [tools page](https://rich-netlist.github.io/rnl/en/tools.html#desktop). Windows x64 has the NSIS installer, MSI and portable executable described below; run the installer or the portable `.exe`. Windows 10 and 11 normally include WebView2. The files are unsigned: if SmartScreen warns, choose **More info › Run anyway**.
+Download the files from a [viewer release](https://github.com/rich-netlist/rnl/releases?q=viewer-v), or the [tools page](https://rich-netlist.github.io/rnl/en/tools.html#desktop). Windows x64 has the NSIS installer, MSI and portable executable described below; run the installer or the portable `.exe`, and verify downloads against `SHA256SUMS.txt` with `Get-FileHash FILE` in PowerShell. Windows 10 and 11 normally include WebView2; where it is missing for the portable executable, download the runtime from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/). The files are unsigned: if SmartScreen warns, choose **More info › Run anyway**.
 
 Linux x86_64 packages start with 0.1.2. They are built and tested on Ubuntu 22.04, the minimum supported Ubuntu; newer Ubuntu versions are supported too. Other distributions need compatible glibc and WebKitGTK 4.1. AppImage bundles most dependencies but cannot make an older glibc compatible. Replace `X.Y.Z` below with the downloaded version:
 

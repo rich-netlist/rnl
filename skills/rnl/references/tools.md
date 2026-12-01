@@ -182,15 +182,17 @@ The solver's settings go in `--solver-config` as named parameters, such as `--so
 
 ### Moving a file of 0.3 to 0.4
 
-The core reads only the language 0.4 from 0.6.0 on. A file of 0.3 (its header record says `@VERSION("0.3")`, or it has none and was written for 0.3) is moved once, with `rnl upgrade` of the last core release 0.5.x, which is kept for this; download it from the [releases](https://github.com/rich-netlist/rnl/releases) by its tag `core-v0.5.x`.
+The core reads only the language 0.4 from 0.6.0 on. A file of 0.3 (its header record says `@VERSION("0.3")`, or it has none and was written for 0.3, such as an export from `rnl-virtuoso` 0.9.6 or earlier; `rnl-virtuoso` 0.10.0 and later export 0.4) can be opened as it is in the frozen 0.5-series web viewer at <https://rich-netlist.github.io/rnl/viewer-0.3/>, or moved once with `rnl upgrade` of core 0.5.7, the last 0.5.x core release, downloaded from [its release page](https://github.com/rich-netlist/rnl/releases/tag/core-v0.5.7) (the npm package `@rich-netlist/runtime` has no `rnl` command). Do not convert a 0.3 file to 0.4 by hand.
 
 ```sh
-rnl upgrade old.sp                              # preview: what it would change, nothing written
-rnl upgrade old.sp -o upgraded --report up.json # write the file of 0.4 under upgraded/, with a report
-rnl upgrade old.sp --approximate -o upgraded    # also make the choices that need a guess, such as _N or _P
+rnl upgrade old.sp                              # preview: one-line summary, nothing written
+rnl upgrade old.sp -o upgraded --report up.json # write the file of 0.4 under upgraded/, with a JSON report
+rnl upgrade old.sp --in-place --report up.json  # rewrite old.sp in place when the upgrade succeeds
+rnl upgrade old.sp --approximate -o upgraded    # also make choices that may change meaning, such as _N or _P, reporting each with its risk
 ```
 
-- It writes the header record of 0.4 with `@USE-PACKAGE(name="rnl-std-all", version="0.4")`, renames what the series renamed, and writes rules that keep the fill of 0.3 where 0.4 fills differently.
+- It writes the header record of 0.4 with `@USE-PACKAGE(name="rnl-std-all", version="0.4")`, renames what the series renamed, and writes rules that keep the fill of 0.3 where 0.4 fills differently. By default it drops `type="generated"` solver records so the upgraded file gets a fresh solve; `--keep-generated` upgrades those records and keeps their placements instead.
+- `--report` lists differences only where meaning or geometry changed; differences that come solely from the 0.4 standard package's default look (such as label positions and styles) appear separately under `default_look_changes` and do not fail the upgrade.
 - What it cannot decide alone, it leaves as it was, with a `/* rnl upgrade: … */` comment before the statement, such as `$DIFFERENTIAL_PAIR`, which 0.4 splits into `$DIFFERENTIAL_PAIR_N` and `$DIFFERENTIAL_PAIR_P` with the roles `left`, `right` and `tail`. Rewrite those statements by hand with [packages.md](packages.md), then delete the comments.
 - The compatibility rules it writes are long. When a person or an agent maintains the file, it is often clearer to write the header record and the structures again in 0.4 and drop those rules; check the drawing after either way.
 - Check the result with a current core, until it has no errors, violations or warnings. The renames of the series are listed in `libraries/standard/README.md` of the repository.
