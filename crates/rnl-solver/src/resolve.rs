@@ -366,6 +366,10 @@ struct Search {
     limit: u64,
     /// The values of the literals at the solution found.
     solution: Option<Vec<u32>>,
+    /// Index of each `LitBody::Class` literal by its class root for O(log L) lookup.
+    lit_of_root: BTreeMap<usize, usize>,
+    /// Class roots currently referenced by any orientation predicate in `predicate_units`.
+    predicate_roots: BTreeSet<usize>,
 }
 
 /// Values of literals that cannot hold together while the units of `facts` are in.
@@ -394,15 +398,17 @@ enum Held {
 
 /// What a tentative unit changes, to undo.
 struct Saved {
-    classes: OrientClasses,
-    touched: [BTreeSet<PointId>; 2],
-    centres_on: [BTreeSet<usize>; 2],
+    classes: usize,
+    touched: usize,
+    centres_on: usize,
     choices: usize,
     predicate_units: usize,
     nogoods: usize,
-    held: BTreeMap<Held, u32>,
+    held: usize,
     kept: usize,
     checkpoint: [usize; 2],
+    fixed_kept: usize,
+    fixed_cp: [usize; 2],
 }
 
 /// The resolution of 8.5 in progress: units are taken in one by one ([`Resolver::add`]).
@@ -415,12 +421,20 @@ pub(crate) struct Resolver<'a> {
     geometry: Geometry,
     /// The points that the units kept constrain, by axis (plan 5.1).
     touched: [BTreeSet<PointId>; 2],
+    touched_trail: Vec<(usize, PointId)>,
+    /// Per-object count of non-origin linked points currently in `touched[axis]`, and the set of
+    /// oriented objects with count > 0 so [`Self::links`] is O(|linked|) instead of O(n).
+    linked_touched_count: [Vec<usize>; 2],
+    linked_candidates: [BTreeSet<usize>; 2],
     /// The centres of three or more points that the units kept constrain, by axis.
     centres_on: [BTreeSet<usize>; 2],
+    centres_trail: Vec<(usize, usize)>,
     /// The choices of the units kept, by unit and index.
     choices: Vec<(usize, usize)>,
     /// Orientation predicates, including lists of codes and directed-pin facts.
     predicate_units: Vec<usize>,
+    /// Number of active `predicate_units` referencing each object.
+    predicate_object_count: Vec<usize>,
     nogoods: Vec<Nogood>,
     /// The units kept, in order.
     kept: Vec<usize>,
@@ -428,8 +442,19 @@ pub(crate) struct Resolver<'a> {
     /// value the witness gives it. A search that must change one asserts the literals node by
     /// node instead, from the bounds of the units kept, and holds them again after.
     held: BTreeMap<Held, u32>,
-    /// The checkpoint after the definitions of the centres, from which the bounds are rebuilt.
-    base: [usize; 2],
+    held_trail: Vec<(Held, Option<u32>)>,
+    /// Whether `geometry` matches `sx` on all previously touched points, so `update_geometry_quick`
+    /// only needs to inspect simplex variables dirtied since the last sync.
+    geometry_synced: bool,
+    /// Active only during [`Self::alone`]: records indices mutated in `geometry` so they can be
+    /// reset in O(Δ) instead of reallocating `Geometry::new(n)` per fact.
+    track_geom: bool,
+    geom_origin_changed: Vec<usize>,
+    geom_orient_changed: Vec<usize>,
+    /// Prefix of `kept` whose `fixed` bounds sit below `fixed_cp` with no `held` bounds beneath
+    /// them, so [`Self::rebuild`] never needs to tear down and re-assert already-fixed facts.
+    fixed_kept: usize,
+    fixed_cp: [usize; 2],
     /// The nodes searched.
     pub(crate) nodes: u64,
 }
@@ -464,13 +489,24 @@ impl<'a> Resolver<'a> {
             classes: OrientClasses::new(n_objects),
             geometry: Geometry::new(n_objects),
             touched: [BTreeSet::new(), BTreeSet::new()],
+            touched_trail: Vec::new(),
+            linked_touched_count: [vec![0; n_objects], vec![0; n_objects]],
+            linked_candidates: [BTreeSet::new(), BTreeSet::new()],
             centres_on: [BTreeSet::new(), BTreeSet::new()],
+            centres_trail: Vec::new(),
             choices: Vec::new(),
             predicate_units: Vec::new(),
+            predicate_object_count: vec![0; n_objects],
             nogoods: Vec::new(),
             kept: Vec::new(),
             held: BTreeMap::new(),
-            base,
+            held_trail: Vec::new(),
+            geometry_synced: true,
+            track_geom: false,
+            geom_origin_changed: Vec::new(),
+            geom_orient_changed: Vec::new(),
+            fixed_kept: 0,
+            fixed_cp: base,
             nodes: 0,
         }
     }
@@ -481,6 +517,7 @@ impl<'a> Resolver<'a> {
     pub(crate) fn seed(&mut self, geometry: Geometry) {
         debug_assert!(self.kept.is_empty() && geometry.orient.len() == self.geometry.orient.len());
         self.geometry = geometry;
+        self.geometry_synced = false;
     }
 
     /// The simplex of an axis, with the bounds of the units kept and of the literals held: the
@@ -540,7 +577,14 @@ impl<'a> Resolver<'a> {
         if self.holds(u) {
             let saved = self.save();
             if self.commit(u).is_ok() && self.hold_new(u).is_ok() {
+                for &(axis, p) in &self.touched_trail[saved.touched..] {
+                    self.sx[axis].mark_dirty(self.model.var(p));
+                }
                 self.kept.push(u);
+                if self.held.is_empty() {
+                    self.fixed_kept = self.kept.len();
+                    self.fixed_cp = self.checkpoint();
+                }
                 return Outcome::Kept;
             }
             self.restore(saved);
@@ -558,9 +602,19 @@ impl<'a> Resolver<'a> {
         crate::profile::checkpoint();
         debug_assert!(self.kept.is_empty() && self.held.is_empty());
         let saved = self.save();
+        self.track_geom = true;
         let outcome = self.add(u);
+        self.track_geom = false;
         self.restore(saved);
-        self.geometry = Geometry::new(self.geometry.orient.len());
+        for k in self.geom_origin_changed.drain(..) {
+            self.geometry.origin[k] = [Q::zero(), Q::zero()];
+        }
+        for k in self.geom_orient_changed.drain(..) {
+            self.geometry.orient[k] = Orient::R0;
+        }
+        self.sx[0].drain_dirty();
+        self.sx[1].drain_dirty();
+        self.geometry_synced = true;
         outcome
     }
 
@@ -585,15 +639,17 @@ impl<'a> Resolver<'a> {
 
     fn save(&self) -> Saved {
         Saved {
-            classes: self.classes.clone(),
-            touched: self.touched.clone(),
-            centres_on: self.centres_on.clone(),
+            classes: self.classes.mark(),
+            touched: self.touched_trail.len(),
+            centres_on: self.centres_trail.len(),
             choices: self.choices.len(),
             predicate_units: self.predicate_units.len(),
             nogoods: self.nogoods.len(),
-            held: self.held.clone(),
+            held: self.held_trail.len(),
             kept: self.kept.len(),
             checkpoint: self.checkpoint(),
+            fixed_kept: self.fixed_kept,
+            fixed_cp: self.fixed_cp,
         }
     }
 
@@ -601,28 +657,90 @@ impl<'a> Resolver<'a> {
     /// again ([`Self::rebuild`]).
     fn restore(&mut self, saved: Saved) {
         self.backtrack(saved.checkpoint);
-        self.classes = saved.classes;
-        self.touched = saved.touched;
-        self.centres_on = saved.centres_on;
+        self.classes.rollback(saved.classes);
+        while self.touched_trail.len() > saved.touched {
+            let (axis, p) = self.touched_trail.pop().expect("touched trail");
+            self.touched[axis].remove(&p);
+            let info = &self.model.points[&p];
+            if let Some(k) = info.object {
+                if self.model.oriented[k]
+                    && self.model.origin_point[k].is_some_and(|origin| origin != p)
+                    && info.linked(axis)
+                {
+                    let c = &mut self.linked_touched_count[axis][k];
+                    *c -= 1;
+                    if *c == 0 {
+                        self.linked_candidates[axis].remove(&k);
+                    }
+                }
+            }
+        }
+        while self.centres_trail.len() > saved.centres_on {
+            let (axis, c) = self.centres_trail.pop().expect("centres trail");
+            self.centres_on[axis].remove(&c);
+        }
         self.choices.truncate(saved.choices);
-        self.predicate_units.truncate(saved.predicate_units);
+        while self.predicate_units.len() > saved.predicate_units {
+            let unit = self.predicate_units.pop().expect("predicate unit");
+            for object in self.model.units[unit].orient.predicate_objects() {
+                if let Some(c) = self.predicate_object_count.get_mut(object) {
+                    *c -= 1;
+                }
+            }
+        }
         self.nogoods.truncate(saved.nogoods);
-        self.held = saved.held;
+        while self.held_trail.len() > saved.held {
+            let (h, old) = self.held_trail.pop().expect("held trail");
+            match old {
+                Some(v) => {
+                    self.held.insert(h, v);
+                }
+                None => {
+                    self.held.remove(&h);
+                }
+            }
+        }
         self.kept.truncate(saved.kept);
+        self.fixed_kept = saved.fixed_kept;
+        self.fixed_cp = saved.fixed_cp;
+        self.geometry_synced = false;
+    }
+
+    fn insert_held(&mut self, h: Held, v: u32) {
+        let old = self.held.insert(h, v);
+        self.held_trail.push((h, old));
+    }
+
+    fn replace_held(&mut self, next: BTreeMap<Held, u32>) {
+        let removed: Vec<(Held, u32)> =
+            self.held.iter().filter(|(h, _)| !next.contains_key(h)).map(|(&h, &v)| (h, v)).collect();
+        for (h, old) in removed {
+            self.held.remove(&h);
+            self.held_trail.push((h, Some(old)));
+        }
+        for (h, v) in next {
+            if self.held.get(&h) != Some(&v) {
+                self.insert_held(h, v);
+            }
+        }
     }
 
     /// The bounds in the simplex made again from the units kept, then those of `extra`, and, with
     /// `held`, those of the literals held. The bounds of `extra` may contradict those of the units
     /// kept at once: that conflict is given.
     fn rebuild(&mut self, extra: Option<usize>, held: bool) -> Result<(), Vec<Tag>> {
-        self.backtrack(self.base);
+        self.backtrack(self.fixed_cp);
         let model = self.model;
-        for i in 0..self.kept.len() {
+        for i in self.fixed_kept..self.kept.len() {
             let u = self.kept[i];
             for b in &model.units[u].fixed {
                 let r = assert_bound(&mut self.sx[b.axis], b, Tag::Fact(u));
                 debug_assert!(r.is_ok(), "the units kept hold together");
             }
+        }
+        if extra.is_none() {
+            self.fixed_kept = self.kept.len();
+            self.fixed_cp = self.checkpoint();
         }
         if let Some(u) = extra {
             for b in &model.units[u].fixed {
@@ -707,7 +825,7 @@ impl<'a> Resolver<'a> {
             for (b, tag) in self.held_bounds(h, v) {
                 assert_bound(&mut self.sx[b.axis], &b, tag)?;
             }
-            self.held.insert(h, v);
+            self.insert_held(h, v);
         }
         Ok(())
     }
@@ -753,7 +871,11 @@ impl<'a> Resolver<'a> {
             for &p in &unit.touched[axis] {
                 self.touch(p, axis);
             }
-            self.centres_on[axis].extend(unit.centres[axis].iter().copied());
+            for &c in &unit.centres[axis] {
+                if self.centres_on[axis].insert(c) {
+                    self.centres_trail.push((axis, c));
+                }
+            }
         }
         self.choices.extend((0..unit.choices.len()).map(|c| (u, c)));
         for b in &unit.fixed {
@@ -769,6 +891,11 @@ impl<'a> Resolver<'a> {
             OrientEffect::None => Ok(()),
             OrientEffect::Pins { .. } | OrientEffect::FixOneOf { .. } | OrientEffect::RelateOneOf { .. } => {
                 self.predicate_units.push(u);
+                for object in self.model.units[u].orient.predicate_objects() {
+                    if let Some(c) = self.predicate_object_count.get_mut(object) {
+                        *c += 1;
+                    }
+                }
                 Ok(())
             }
             OrientEffect::Fix { object, code } if *object < n => self.classes.fix(*object, *code, u),
@@ -795,7 +922,21 @@ impl<'a> Resolver<'a> {
         if !self.touched[axis].insert(p) {
             return;
         }
-        if let Some(k) = self.model.points[&p].object_on(axis) {
+        self.touched_trail.push((axis, p));
+        let info = &self.model.points[&p];
+        if let Some(k) = info.object {
+            if self.model.oriented[k]
+                && self.model.origin_point[k].is_some_and(|origin| origin != p)
+                && info.linked(axis)
+            {
+                let c = &mut self.linked_touched_count[axis][k];
+                if *c == 0 {
+                    self.linked_candidates[axis].insert(k);
+                }
+                *c += 1;
+            }
+        }
+        if let Some(k) = info.object_on(axis) {
             if let Some(o) = self.model.origin_point[k] {
                 if o != p && !self.model.own[k] {
                     self.touch(o, axis);
@@ -814,8 +955,26 @@ impl<'a> Resolver<'a> {
             return Outcome::Undecided;
         }
         let saved = self.save();
-        // a unit that changes the classes may change orientations the links hold: it searches
-        let mut quickly = matches!(self.model.units[u].orient, OrientEffect::None);
+        // a unit that changes the classes may change orientations the links hold: it searches,
+        // unless it only fixes a singleton class that has neither active links nor predicates
+        let mut quick_orient: Option<(usize, Orient)> = None;
+        let mut quickly = match &self.model.units[u].orient {
+            OrientEffect::None => true,
+            OrientEffect::Fix { object, code }
+                if *object < self.geometry.orient.len()
+                    && self.limits.nodes() > 0
+                    && self.model.units[u].fixed.is_empty()
+                    && self.model.units[u].choices.is_empty()
+                    && self.classes.is_singleton(*object)
+                    && self.predicate_object_count[*object] == 0
+                    && self.object_links(*object, 0).is_empty()
+                    && self.object_links(*object, 1).is_empty() =>
+            {
+                quick_orient = Some((*object, *code));
+                true
+            }
+            _ => false,
+        };
         match self.commit(u) {
             Ok(()) => {}
             // its bounds contradict a literal held: the search may change the literal
@@ -826,6 +985,10 @@ impl<'a> Resolver<'a> {
             }
         }
         if quickly {
+            if quick_orient.is_some() && self.limits.out_of_time() {
+                self.restore(saved);
+                return Outcome::Undecided;
+            }
             self.nodes += 1;
             crate::profile::add("resolve_nodes", 1);
             let quick = match self.hold_new(u) {
@@ -834,8 +997,21 @@ impl<'a> Resolver<'a> {
             };
             match quick {
                 Ok(()) => {
-                    self.update_geometry(&[], &[]);
+                    if let Some((object, code)) = quick_orient {
+                        if self.geometry_synced {
+                            self.set_orient(object, code);
+                            self.update_dirty_origins(saved.touched, &[object]);
+                        } else {
+                            self.update_geometry(&[], &[], saved.touched);
+                        }
+                    } else {
+                        self.update_geometry_quick(saved.touched);
+                    }
                     self.kept.push(u);
+                    if self.held.is_empty() {
+                        self.fixed_kept = self.kept.len();
+                        self.fixed_cp = self.checkpoint();
+                    }
                     return Outcome::Kept;
                 }
                 Err(Failure::Conflict(tags)) if !names_literal(&tags) => {
@@ -856,15 +1032,29 @@ impl<'a> Resolver<'a> {
         }
         let cp = self.checkpoint();
         let lits = self.literals(u);
-        let mut search = Search { nodes: 0, limit: self.limits.nodes(), solution: None };
+        let lit_of_root: BTreeMap<usize, usize> = lits
+            .iter()
+            .enumerate()
+            .filter_map(|(i, lit)| match lit.body {
+                LitBody::Class { root, .. } => Some((root, i)),
+                _ => None,
+            })
+            .collect();
+        let mut predicate_roots = BTreeSet::new();
+        for &unit in &self.predicate_units {
+            for object in self.model.units[unit].orient.predicate_objects() {
+                predicate_roots.insert(self.classes.find(object).0);
+            }
+        }
+        let mut search = Search { nodes: 0, limit: self.limits.nodes(), solution: None, lit_of_root, predicate_roots };
         let result = self.node(&lits, &mut Vec::new(), &mut search);
         self.nodes += search.nodes;
         match result {
             Node::Sat => {
                 let values = search.solution.take().unwrap_or_default();
-                self.update_geometry(&lits, &values);
+                self.update_geometry(&lits, &values, saved.touched);
                 self.backtrack(cp);
-                self.held = held_from(&lits, &values);
+                self.replace_held(held_from(&lits, &values));
                 self.kept.push(u);
                 let _ = self.rebuild(None, true);
                 Outcome::Kept
@@ -1002,7 +1192,7 @@ impl<'a> Resolver<'a> {
     /// The values of a literal to try, its default first. For an orientation, the values its class
     /// allows, one of each group that gives every link of the class the same constants: those
     /// make the same bounds.
-    fn values(&self, lit: &Lit) -> Vec<u32> {
+    fn values(&self, lit: &Lit, search: &Search) -> Vec<u32> {
         let LitBody::Class { root, links } = &lit.body else {
             return first(lit.default as usize, lit.count);
         };
@@ -1018,13 +1208,7 @@ impl<'a> Resolver<'a> {
         }
         // Coordinate-equivalent values can have different pin directions. Keep each value
         // when an orientation predicate reaches this class, even if it has no coordinate links.
-        if self.predicate_units.iter().any(|unit| {
-            self.model.units[*unit]
-                .orient
-                .predicate_objects()
-                .iter()
-                .any(|object| self.classes.find(*object).0 == *root)
-        }) {
+        if search.predicate_roots.contains(root) {
             return ordered;
         }
         let mut values = Vec::new();
@@ -1083,8 +1267,11 @@ impl<'a> Resolver<'a> {
                 out.entry(self.classes.find(object).0).or_default();
             }
         }
-        for k in 0..model.oriented.len() {
+        for &k in self.linked_candidates[0].union(&self.linked_candidates[1]) {
             for axis in 0..2 {
+                if !self.linked_candidates[axis].contains(&k) {
+                    continue;
+                }
                 let points = self.object_links(k, axis);
                 let (Some(origin), false) = (model.origin_point[k], points.is_empty()) else { continue };
                 let base = model.var(origin);
@@ -1171,7 +1358,7 @@ impl<'a> Resolver<'a> {
         crate::profile::add("resolve_nodes", 1);
         crate::profile::checkpoint();
         let cp = self.checkpoint();
-        let mut conflict = self.orientation_conflict(lits, decided);
+        let mut conflict = self.orientation_conflict(lits, decided, search);
         'assert: for (i, lit) in lits.iter().enumerate() {
             if conflict.is_some() {
                 break;
@@ -1215,7 +1402,7 @@ impl<'a> Resolver<'a> {
         let lit = &lits[i];
         let mut union: BTreeSet<Tag> = BTreeSet::new();
         let mut involved: BTreeSet<usize> = BTreeSet::new();
-        for v in self.values(lit) {
+        for v in self.values(lit, search) {
             crate::profile::add("branch_attempts", 1);
             let result = if let Some(n) = self.pruned(lits, decided, (i, v)) {
                 Node::Conflict(self.nogoods[n].lits.iter().chain(&self.nogoods[n].facts).copied().collect())
@@ -1278,17 +1465,13 @@ impl<'a> Resolver<'a> {
     }
 
     /// Rejects an orientation assignment when an orientation predicate does not hold.
-    fn orientation_conflict(&self, lits: &[Lit], decided: &[(usize, u32)]) -> Option<Vec<Tag>> {
+    fn orientation_conflict(&self, lits: &[Lit], decided: &[(usize, u32)], search: &Search) -> Option<Vec<Tag>> {
         let orientation = |object: usize| {
             let (root, label) = self.classes.find(object);
-            let value = lits
-                .iter()
-                .enumerate()
-                .find_map(|(i, lit)| {
-                    matches!(lit.body, LitBody::Class { root: r, .. } if r == root).then(|| {
-                        from_index(decided.iter().find(|(j, _)| *j == i).map_or(lit.default, |(_, v)| *v) as u8)
-                    })
-                })
+            let value = search
+                .lit_of_root
+                .get(&root)
+                .map(|&i| from_index(decided.iter().find(|(j, _)| *j == i).map_or(lits[i].default, |(_, v)| *v) as u8))
                 .or_else(|| self.classes.fixed(root).map(|fixed| fixed.value))
                 .unwrap_or(self.geometry.orient[root]);
             value.then(label)
@@ -1344,11 +1527,104 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    fn set_origin(&mut self, k: usize, axis: usize, value: Q) {
+        self.geometry.origin[k][axis] = value;
+        if self.track_geom {
+            self.geom_origin_changed.push(k);
+        }
+    }
+
+    fn set_orient(&mut self, k: usize, value: Orient) {
+        if self.geometry.orient[k] != value {
+            self.geometry.orient[k] = value;
+            if self.track_geom {
+                self.geom_orient_changed.push(k);
+            }
+        }
+    }
+
+    /// Incremental witness sync for the quick path where orientations are unchanged and `geometry`
+    /// already matched `sx` on previously touched points.
+    fn update_geometry_quick(&mut self, touched_from: usize) {
+        if !self.geometry_synced {
+            self.update_geometry(&[], &[], touched_from);
+            return;
+        }
+        self.update_dirty_origins(touched_from, &[]);
+    }
+
+    /// Updates `geometry.origin` only for objects whose simplex variables changed, whose points
+    /// were newly touched since `touched_from`, or whose orientations changed (`orient_changed`).
+    fn update_dirty_origins(&mut self, touched_from: usize, orient_changed: &[usize]) {
+        let model = self.model;
+        let mut dirty_objects: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for &k in orient_changed {
+            if model.own[k] {
+                dirty_objects.insert((k, 0));
+                dirty_objects.insert((k, 1));
+            }
+        }
+        for axis in 0..2 {
+            let dirty = self.sx[axis].drain_dirty();
+            for v in dirty {
+                let Some(&VarKind::Point(p)) = model.vars.get(v) else { continue };
+                match (p, model.points[&p].object_on(axis)) {
+                    (PointId::Text(t), None) if self.touched[axis].contains(&p) => {
+                        let val = self.sx[axis].value(v).clone();
+                        self.set_origin(t, axis, val);
+                    }
+                    (_, Some(k)) if model.own[k] => {
+                        dirty_objects.insert((k, axis));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for i in touched_from..self.touched_trail.len() {
+            let (axis, p) = self.touched_trail[i];
+            match (p, model.points[&p].object_on(axis)) {
+                (PointId::Text(t), None) => {
+                    let val = self.sx[axis].value(model.var(p)).clone();
+                    self.set_origin(t, axis, val);
+                }
+                (_, Some(k)) if model.own[k] => {
+                    dirty_objects.insert((k, axis));
+                }
+                _ => {}
+            }
+        }
+        for (k, axis) in dirty_objects {
+            let mut count = 0usize;
+            let mut has_origin = false;
+            let mut first = None;
+            let origin = PointId::Origin(k);
+            for &p in &model.object_points[k] {
+                if self.touched[axis].contains(&p) && model.points[&p].object_on(axis) == Some(k) {
+                    count += 1;
+                    if p == origin {
+                        has_origin = true;
+                    }
+                    if first.is_none() {
+                        first = Some(p);
+                    }
+                }
+            }
+            let Some(p) = first else { continue };
+            let value = if has_origin || count >= 2 {
+                self.sx[axis].value(model.var(origin)).clone()
+            } else {
+                let local = model.points[&p].local_for(self.geometry.orient[k]).cloned().unwrap_or_default();
+                self.sx[axis].value(model.var(p)) - turned(self.geometry.orient[k], &local, axis)
+            };
+            self.set_origin(k, axis, value);
+        }
+    }
+
     /// The witness from the solution of a search: the orientations of the classes as the literals
     /// say, of a class whose orientation does not matter its fixed value or the one it had; each
     /// coordinate reached by the simplex's value, or from the one pin or text reached on that axis
     /// turned back to the origin; the others as they were.
-    fn update_geometry(&mut self, lits: &[Lit], values: &[u32]) {
+    fn update_geometry(&mut self, lits: &[Lit], values: &[u32], touched_from: usize) {
         let model = self.model;
         let mut root_value: BTreeMap<usize, Orient> = BTreeMap::new();
         for (lit, &v) in lits.iter().zip(values) {
@@ -1356,21 +1632,51 @@ impl<'a> Resolver<'a> {
                 root_value.insert(root, from_index(v as u8));
             }
         }
-        let old = self.geometry.orient.clone();
-        for (k, ori) in self.geometry.orient.iter_mut().enumerate() {
-            if model.oriented[k] {
-                let (r, g) = self.classes.find(k);
-                let value = root_value.get(&r).copied().or_else(|| self.classes.fixed(r).map(|f| f.value));
-                *ori = value.unwrap_or(old[r]).then(g);
+        let n = self.geometry.orient.len();
+        let mut orient_changed: Vec<usize> = Vec::new();
+        if self.classes.mark() + root_value.len() < n / 4 {
+            let mut candidates: BTreeSet<usize> = self.classes.modified_nodes().collect();
+            candidates.extend(root_value.keys().copied());
+            let old: BTreeMap<usize, Orient> = candidates.iter().map(|&k| (k, self.geometry.orient[k])).collect();
+            for k in candidates {
+                if model.oriented[k] {
+                    let (r, g) = self.classes.find(k);
+                    let value = root_value.get(&r).copied().or_else(|| self.classes.fixed(r).map(|f| f.value));
+                    let base = value.unwrap_or_else(|| old.get(&r).copied().unwrap_or(self.geometry.orient[r]));
+                    let next = base.then(g);
+                    if self.geometry.orient[k] != next {
+                        orient_changed.push(k);
+                        self.set_orient(k, next);
+                    }
+                }
             }
+        } else {
+            let old = self.geometry.orient.clone();
+            for k in 0..n {
+                if model.oriented[k] {
+                    let (r, g) = self.classes.find(k);
+                    let value = root_value.get(&r).copied().or_else(|| self.classes.fixed(r).map(|f| f.value));
+                    let next = value.unwrap_or(old[r]).then(g);
+                    if self.geometry.orient[k] != next {
+                        orient_changed.push(k);
+                        self.set_orient(k, next);
+                    }
+                }
+            }
+        }
+        if self.geometry_synced {
+            self.update_dirty_origins(touched_from, &orient_changed);
+            return;
         }
         let mut of: BTreeMap<(usize, usize), Vec<PointId>> = BTreeMap::new();
         for axis in 0..2 {
-            for &p in &self.touched[axis] {
+            let touched: Vec<PointId> = self.touched[axis].iter().copied().collect();
+            for p in touched {
                 match (p, model.points[&p].object_on(axis)) {
                     // a text on the axis that the scene gives it: its own coordinate (13.3)
                     (PointId::Text(t), None) => {
-                        self.geometry.origin[t][axis] = self.sx[axis].value(model.var(p)).clone()
+                        let val = self.sx[axis].value(model.var(p)).clone();
+                        self.set_origin(t, axis, val);
                     }
                     (_, Some(k)) => of.entry((k, axis)).or_default().push(p),
                     _ => {}
@@ -1389,8 +1695,11 @@ impl<'a> Resolver<'a> {
                 let local = model.points[&p].local_for(self.geometry.orient[k]).cloned().unwrap_or_default();
                 self.sx[axis].value(model.var(p)) - turned(self.geometry.orient[k], &local, axis)
             };
-            self.geometry.origin[k][axis] = value;
+            self.set_origin(k, axis, value);
         }
+        self.sx[0].drain_dirty();
+        self.sx[1].drain_dirty();
+        self.geometry_synced = true;
     }
 }
 

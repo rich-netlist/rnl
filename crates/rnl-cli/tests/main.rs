@@ -107,6 +107,7 @@ mod junction_pending04;
 mod junction_reified_point04;
 mod junction_retained04;
 mod junction_trial_cause04;
+mod large_level_budget04;
 mod layer_diagnostics04;
 mod local_bindings04;
 mod markup_diagnostic_locations04;

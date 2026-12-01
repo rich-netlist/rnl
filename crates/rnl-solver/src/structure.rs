@@ -212,16 +212,20 @@ pub(crate) struct Drawn {
 /// The connection graph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Connections {
-    pub circuit: BTreeMap<PinKey, Vec<PinKey>>,
+    /// Netlist nets for 0.4, stored per net rather than as all pin pairs.
+    circuit_nets: Vec<Vec<PinKey>>,
+    pin_circuit_nets: BTreeMap<PinKey, Vec<usize>>,
     /// The nets, by name.
     pub nets: Vec<Net>,
     /// The nets of each pin.
     pub nets_of: BTreeMap<PinKey, Vec<usize>>,
     /// Resolved routing trees (legacy requests grouped by net), then written wires.
     pub drawn: Vec<Drawn>,
-    /// For each pin, the pins of other objects it is drawn to: those of its ROUTE's net, and its
-    /// neighbours along the wires written.
-    pub targets: BTreeMap<PinKey, Vec<PinKey>>,
+    /// Sorted unique pins of each routed tree, and which routed trees each pin belongs to.
+    routed_pins: Vec<Vec<PinKey>>,
+    pin_routed: BTreeMap<PinKey, Vec<usize>>,
+    /// Sorted unique neighbour pins along written wires for each pin.
+    pub(crate) written_targets: BTreeMap<PinKey, Vec<PinKey>>,
     /// The net a ROUTE asks to draw that each pin is on, by its index in `drawn`: two pins with
     /// one are joined by the router, which leaves each by its lead (13.7).
     pub route_of: BTreeMap<PinKey, usize>,
@@ -234,6 +238,42 @@ impl Connections {
     /// Whether the router joins two pins: a ROUTE asks for the net they are both on.
     pub(crate) fn routed(&self, a: PinKey, b: PinKey) -> bool {
         self.route_of.get(&a).is_some_and(|n| self.route_of.get(&b) == Some(n))
+    }
+
+    /// The pins of other objects drawn to `pin`: those of its ROUTE's net, and its neighbours
+    /// along the wires written, sorted without repeats.
+    pub(crate) fn targets_of(&self, pin: PinKey) -> Vec<PinKey> {
+        let routed = self.pin_routed.get(&pin);
+        let written = self.written_targets.get(&pin);
+        match (routed, written) {
+            (None, None) => Vec::new(),
+            (None, Some(w)) => w.clone(),
+            (Some(rs), None) if rs.len() == 1 => {
+                self.routed_pins[rs[0]].iter().copied().filter(|q| q.0 != pin.0).collect()
+            }
+            _ => {
+                let mut set = BTreeSet::new();
+                if let Some(rs) = routed {
+                    for &r in rs {
+                        set.extend(self.routed_pins[r].iter().copied().filter(|q| q.0 != pin.0));
+                    }
+                }
+                if let Some(w) = written {
+                    set.extend(w.iter().copied());
+                }
+                set.into_iter().collect()
+            }
+        }
+    }
+
+    /// The pins of other objects on the same 0.4 netlist net(s) as `pin`.
+    pub(crate) fn circuit_of(&self, pin: PinKey) -> Vec<PinKey> {
+        let Some(nets) = self.pin_circuit_nets.get(&pin) else { return Vec::new() };
+        let mut out = Vec::new();
+        for &i in nets {
+            out.extend(self.circuit_nets[i].iter().copied().filter(|q| q.0 != pin.0));
+        }
+        out
     }
 }
 
@@ -321,6 +361,31 @@ fn first_point(points: &[PointRef]) -> Option<(usize, Option<usize>)> {
 fn anchors(problem: &LevelProblem, connections: &Connections, objects: &[ObjectInfo]) -> BTreeMap<usize, Anchor> {
     let mut out = BTreeMap::new();
     let zero = || [Q::zero(), Q::zero()];
+    let has_net_text = problem.objects.iter().any(|o| {
+        matches!(
+            (o.kind, &o.position, &o.text),
+            (ObjectKind::Text, Position::Own { .. }, Some(t)) if matches!(t.attach, Filler::Net(_))
+        )
+    });
+    let mut wire_by_net: BTreeMap<&str, (usize, Option<usize>)> = BTreeMap::new();
+    let mut route_by_net: BTreeMap<&str, (usize, Option<usize>)> = BTreeMap::new();
+    let mut net_by_name: BTreeMap<&str, usize> = BTreeMap::new();
+    if has_net_text {
+        for w in &problem.wires {
+            let Some(pt) = first_point(&w.anchors) else { continue };
+            for net in &w.nets {
+                wire_by_net.entry(net.as_str()).or_insert(pt);
+            }
+        }
+        for r in &problem.routes {
+            if let Some(pt) = first_point(&r.pins) {
+                route_by_net.entry(r.net.as_str()).or_insert(pt);
+            }
+        }
+        for (i, n) in connections.nets.iter().enumerate() {
+            net_by_name.entry(n.name.as_str()).or_insert(i);
+        }
+    }
     for (k, o) in problem.objects.iter().enumerate() {
         let (ObjectKind::Text, Position::Own { .. }, Some(t)) = (o.kind, &o.position, &o.text) else {
             continue;
@@ -348,11 +413,15 @@ fn anchors(problem: &LevelProblem, connections: &Connections, objects: &[ObjectI
                 Anchor { from: points[m - 1..=m].to_vec(), offset: [Q::zero(), frac(3, 5)], point: false }
             }
             Filler::Net(name) => {
-                let wire = problem.wires.iter().filter(|w| w.nets.contains(name)).find_map(|w| first_point(&w.anchors));
-                let route = || problem.routes.iter().filter(|r| r.net == *name).find_map(|r| first_point(&r.pins));
+                let wire = wire_by_net.get(name.as_str()).copied();
+                let route = || route_by_net.get(name.as_str()).copied();
                 let pin = || {
-                    let net = connections.nets.iter().find(|n| n.name == *name)?;
-                    net.pins.iter().find(|p| !objects[p.0].left_free).map(|&(object, pin)| (object, Some(pin)))
+                    let &i = net_by_name.get(name.as_str())?;
+                    connections.nets[i]
+                        .pins
+                        .iter()
+                        .find(|p| !objects[p.0].left_free)
+                        .map(|&(object, pin)| (object, Some(pin)))
                 };
                 let Some(point) = wire.or_else(route).or_else(pin) else {
                     continue;
@@ -426,7 +495,7 @@ fn left_free(
 /// The pins of elements that a port or a supply or ground symbol `k` goes beside
 /// ([`Structure::attach_pins`]).
 fn attach_pins(objects: &[ObjectInfo], connections: &Connections, k: usize) -> Vec<PinKey> {
-    let mut pins: Vec<PinKey> = connections.targets.get(&(k, 0)).cloned().unwrap_or_default();
+    let mut pins: Vec<PinKey> = connections.targets_of((k, 0));
     if pins.is_empty() {
         for &i in connections.nets_of.get(&(k, 0)).map_or(&[][..], |v| v) {
             pins.extend(connections.nets[i].pins.iter().copied().filter(|p| p.0 != k));
@@ -434,11 +503,13 @@ fn attach_pins(objects: &[ObjectInfo], connections: &Connections, k: usize) -> V
     }
     let element = |p: &PinKey| objects[p.0].role == Role::Element;
     if !pins.iter().any(element) && matches!(objects[k].role, Role::Supply | Role::Ground | Role::Port) {
-        let mut netlist: Vec<PinKey> = connections.circuit.get(&(k, 0)).cloned().unwrap_or_default();
+        let mut netlist: Vec<PinKey> = connections.circuit_of((k, 0));
         netlist.retain(element);
-        netlist.sort_by_key(|&p| (objects.iter().any(|o| o.stub.as_ref().is_some_and(|st| st.host == p)), p));
-        netlist.dedup();
         if !netlist.is_empty() {
+            let stub_hosts: BTreeSet<PinKey> =
+                objects.iter().filter_map(|o| o.stub.as_ref().map(|st| st.host)).collect();
+            netlist.sort_by_key(|&p| (stub_hosts.contains(&p), p));
+            netlist.dedup();
             return netlist;
         }
     }
@@ -564,10 +635,25 @@ pub(crate) struct Open {
     pub search_classes: bool,
     pub ways: Vec<crate::search_choices::Way>,
     pub classes: Vec<FreeClass>,
+    /// Index from object id to its class in `classes`, for O(1) lookup.
+    pub(crate) class_of: Vec<Option<usize>>,
     /// The ORDERs given only an axis, by fact: which way they run.
     pub orders: Vec<usize>,
     /// The DISTANCEs given only an axis, by fact: which side.
     pub sides: Vec<usize>,
+}
+
+impl Open {
+    pub(crate) fn rebuild_class_index(&mut self, n_objects: usize) {
+        self.class_of = vec![None; n_objects];
+        for (c, class) in self.classes.iter().enumerate() {
+            for &(m, _) in &class.members {
+                if let Some(slot) = self.class_of.get_mut(m) {
+                    *slot = Some(c);
+                }
+            }
+        }
+    }
 }
 
 /// Facts kept on x whose direction or side the facts leave open ([`Open::orders`],
@@ -895,6 +981,9 @@ impl Structure {
 
     /// The free class an object is in, by the index in [`Open::classes`].
     pub(crate) fn class_of(&self, k: usize) -> Option<usize> {
+        if let Some(&c) = self.open.class_of.get(k) {
+            return c;
+        }
         self.open.classes.iter().position(|c| c.members.iter().any(|(m, _)| *m == k))
     }
 
@@ -926,6 +1015,7 @@ pub(crate) fn analyse(
     let witness = resolved.witness.geometry.clone();
     let kept = resolved.kept.clone();
     let mut objects = object_infos(problem, &model, &kept);
+    let pin_facts = PinFactIndex::new(problem, &kept);
     // of a level of 0.4: the symbols of usages that the facts kept put with a pin on another
     // object's pin on both axes go with that pin ([`Role::Pinned`]), not as elements of their own
     let mut pinned = BTreeMap::new();
@@ -935,21 +1025,23 @@ pub(crate) fn analyse(
             if o.role != Role::Element || o.symbol.is_none() || !usage {
                 continue;
             }
-            if let Some(host) = crate::beside::on_pin(problem, &kept, k) {
+            if let Some(host) = pin_facts.on_pin(k) {
                 o.role = Role::Pinned;
                 pinned.insert(k, host);
-            } else if let Some(stub) = exact_stub(problem, &kept, k).filter(|_| o.own) {
+            } else if let Some(stub) = pin_facts.exact_stub(k).filter(|_| o.own) {
                 // a pin the facts put exactly above or below another's: it hangs from that pin
                 o.role = Role::Pinned;
                 o.stub = Some(stub);
             }
         }
     }
-    let power = power(problem, &kept, &mut objects);
+    let power = power(problem, &pin_facts, &mut objects);
     let mut connections = connections(problem, &model);
     if problem.version == "0.4" {
+        let net_index: BTreeMap<&str, usize> =
+            connections.nets.iter().enumerate().map(|(i, n)| (n.name.as_str(), i)).collect();
         for k in 0..objects.len() {
-            objects[k].attach_host = attach_host(problem, &kept, &objects, &connections, k);
+            objects[k].attach_host = attach_host(problem, &pin_facts, &objects, &connections, &net_index, k);
         }
         // the symbols attached to an element that the facts keep above or below a pin of it hang
         // from that pin, within the group they make with the element
@@ -963,7 +1055,7 @@ pub(crate) fn analyse(
             if !objects[k].own {
                 continue;
             }
-            if let Some(stub) = bounded_stub(problem, &kept, k, host) {
+            if let Some(stub) = pin_facts.bounded_stub(k, host) {
                 objects[k].role = Role::Pinned;
                 objects[k].stub = Some(stub);
             }
@@ -1569,137 +1661,248 @@ pub(crate) fn hang(problem: &LevelProblem, k: usize) -> Option<Hang> {
     }
 }
 
-/// Of a level of 0.4: where the facts kept put the pin of `k` from another object's pin, when
-/// they put it exactly: an ALIGN on x of the two pins, and DISTANCEs on y between them whose
-/// least and most are one ([`Stub`]; such as a supply or ground stub of the standard package
-/// with its gap as both, though no name is read).
-fn exact_stub(problem: &LevelProblem, kept: &[usize], k: usize) -> Option<Stub> {
-    let facts = || kept.iter().filter_map(|&f| problem.facts.get(f)).map(|f| &f.kind);
-    let pins = |refs: &[PointRef]| refs.iter().map(|r| r.pin_key()).collect::<Option<Vec<_>>>();
-    facts().find_map(|kind| {
-        let FactKind::Align { axis: Axis::X, members } = kind else { return None };
-        let [a, b] = pins(members)?.try_into().ok()?;
-        let (own, host) = if a.0 == k && b.0 != k {
-            (a, b)
-        } else if b.0 == k && a.0 != k {
-            (b, a)
-        } else {
-            return None;
-        };
-        let (Some(lo), Some(hi)) = rise_bounds(problem, kept, own, host) else { return None };
-        (lo == hi && own.1 == 0).then_some(Stub { host, rise: lo, run: Q::zero() })
-    })
+/// Pre-indexed kept pin facts so per-object stub/attach queries run in O(1) instead of scanning
+/// every kept fact per object.
+type DistYEntry = (Sense, Option<f64>, Option<f64>, bool);
+
+struct PinFactIndex {
+    /// Kept 2-pin ALIGN on x (matching `Pin | SymbolPin | PinPosition`), per object: `(own, host)`.
+    on_pin_x: BTreeMap<usize, Vec<(PinKey, PinKey)>>,
+    /// Kept 2-pin ALIGN on y (matching `Pin | SymbolPin | PinPosition`), per object: `(own, host)`.
+    on_pin_y: BTreeMap<usize, BTreeSet<(PinKey, PinKey)>>,
+    /// Kept 2-pin ALIGN on x (matching `PointRef::pin_key()`), per object: `(own, host)`.
+    align_x: BTreeMap<usize, Vec<(PinKey, PinKey)>>,
+    /// Kept 2-pin DISTANCE on y (matching `PointRef::pin_key()`): `(own, host)` -> `(sense, min, max, host_is_from)`.
+    dist_y: BTreeMap<(PinKey, PinKey), Vec<DistYEntry>>,
+    /// Objects touched on x by a kept `Place`, `Distance`, or non-2-pin `Align`.
+    x_blocked: BTreeSet<usize>,
+    /// Kept 2-pin ALIGN on x per object (using `PointRef::pin_key()` on both members) for `bounded_stub`.
+    x_align_pairs: BTreeMap<usize, Vec<(PinKey, PinKey)>>,
+    /// Kept `Align`/`Distance` fact indices mentioning a pin (`Pin | SymbolPin | PinPosition`) of object `k`.
+    pin_facts_by_obj: BTreeMap<usize, Vec<usize>>,
 }
 
-/// How far the pin `own` rises over the pin `host` by the DISTANCEs on y between them that the
-/// facts kept hold, with a direction: at least the first, at most the second; none for a side no
-/// such fact bounds.
-fn rise_bounds(problem: &LevelProblem, kept: &[usize], own: PinKey, host: PinKey) -> (Option<Q>, Option<Q>) {
-    let pins = |refs: &[PointRef]| refs.iter().map(|r| r.pin_key()).collect::<Option<Vec<_>>>();
-    let (mut lo, mut hi): (Option<Q>, Option<Q>) = (None, None);
-    for kind in kept.iter().filter_map(|&f| problem.facts.get(f)).map(|f| &f.kind) {
-        let FactKind::Distance { axis: Axis::Y, sense, min, max, from, to } = kind else { continue };
-        let (Some(&[f]), Some(&[t])) = (pins(from).as_deref(), pins(to).as_deref()) else {
-            continue;
-        };
-        let sign = match (sense, (f, t) == (host, own), (f, t) == (own, host)) {
-            (Sense::Increasing, true, _) | (Sense::Decreasing, _, true) => 1,
-            (Sense::Decreasing, true, _) | (Sense::Increasing, _, true) => -1,
-            _ => continue,
-        };
-        let (least, most) = (min.and_then(from_f64), max.and_then(from_f64));
-        let (low, high) = if sign > 0 { (least, most) } else { (most.map(|m| -m), least.map(|m| -m)) };
-        if let Some(v) = low {
-            lo = Some(lo.map_or(v.clone(), |l| if v > l { v.clone() } else { l }));
+fn pin_or_pos_key(r: &PointRef) -> Option<PinKey> {
+    match r {
+        PointRef::Pin { object, pin, .. }
+        | PointRef::SymbolPin { object, pin, .. }
+        | PointRef::PinPosition { object, pin, .. } => Some((*object, *pin)),
+        _ => None,
+    }
+}
+
+fn collect_x_objects(r: &PointRef, out: &mut Vec<usize>) {
+    match r {
+        PointRef::Origin(o) => out.push(*o),
+        PointRef::Centre(rs) => {
+            for r in rs {
+                if let Some((o, _)) = r.pin_key() {
+                    out.push(o);
+                } else if let PointRef::Origin(o) = r {
+                    out.push(*o);
+                }
+            }
         }
-        if let Some(v) = high {
-            hi = Some(hi.map_or(v.clone(), |h| if v < h { v.clone() } else { h }));
+        _ => {
+            if let Some((o, _)) = r.pin_key() {
+                out.push(o);
+            }
         }
     }
-    (lo, hi)
 }
 
-/// Of a level of 0.4: a symbol attached to an element ([`attached_element`]) at the pin `host` of
-/// that element, which the facts kept keep on one side of the pin's height, above or below, with
-/// a bound on how far: it hangs from that pin `ATTACH_GAP` that way, or as near as the bounds
-/// allow, and `ATTACH_GAP` beyond the pin when the pin leaves sideways; as the symbols attached to
-/// an element are laid out within the group they make with it, on the side their facts put them.
-fn bounded_stub(problem: &LevelProblem, kept: &[usize], k: usize, host: PinKey) -> Option<Stub> {
-    let (lo, hi) = rise_bounds(problem, kept, (k, 0), host);
-    let gap = int(crate::search::ATTACH_GAP);
-    let rise = match (lo, hi) {
-        (Some(lo), hi) if !lo.is_negative() => {
-            let up = hi.map_or(gap.clone(), |h| if gap > h { h } else { gap.clone() });
-            if up < lo {
-                lo
-            } else {
-                up
+impl PinFactIndex {
+    fn new(problem: &LevelProblem, kept: &[usize]) -> Self {
+        let mut idx = Self {
+            on_pin_x: BTreeMap::new(),
+            on_pin_y: BTreeMap::new(),
+            align_x: BTreeMap::new(),
+            dist_y: BTreeMap::new(),
+            x_blocked: BTreeSet::new(),
+            x_align_pairs: BTreeMap::new(),
+            pin_facts_by_obj: BTreeMap::new(),
+        };
+        let mut objs_buf = Vec::new();
+        for &f in kept {
+            let Some(kind) = problem.facts.get(f).map(|x| &x.kind) else { continue };
+            match kind {
+                FactKind::Align { axis, members } => {
+                    // Index for attach_host (`pin_facts_by_obj`)
+                    let mut seen_objs = BTreeSet::new();
+                    for r in members {
+                        if let Some((o, _)) = pin_or_pos_key(r) {
+                            if seen_objs.insert(o) {
+                                idx.pin_facts_by_obj.entry(o).or_default().push(f);
+                            }
+                        }
+                    }
+                    if let [r1, r2] = members.as_slice() {
+                        if let (Some(a), Some(b)) = (pin_or_pos_key(r1), pin_or_pos_key(r2)) {
+                            if a.0 != b.0 {
+                                match axis {
+                                    Axis::X => {
+                                        idx.on_pin_x.entry(a.0).or_default().push((a, b));
+                                        idx.on_pin_x.entry(b.0).or_default().push((b, a));
+                                    }
+                                    Axis::Y => {
+                                        idx.on_pin_y.entry(a.0).or_default().insert((a, b));
+                                        idx.on_pin_y.entry(b.0).or_default().insert((b, a));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if *axis == Axis::X {
+                        if let [r1, r2] = members.as_slice() {
+                            if let (Some(a), Some(b)) = (r1.pin_key(), r2.pin_key()) {
+                                if a.0 != b.0 {
+                                    idx.align_x.entry(a.0).or_default().push((a, b));
+                                    idx.align_x.entry(b.0).or_default().push((b, a));
+                                }
+                                idx.x_align_pairs.entry(a.0).or_default().push((a, b));
+                                if b.0 != a.0 {
+                                    idx.x_align_pairs.entry(b.0).or_default().push((b, a));
+                                }
+                                continue;
+                            }
+                        }
+                        objs_buf.clear();
+                        for r in members {
+                            collect_x_objects(r, &mut objs_buf);
+                        }
+                        idx.x_blocked.extend(objs_buf.drain(..));
+                    }
+                }
+                FactKind::Distance { axis, sense, min, max, from, to } => {
+                    let mut seen_objs = BTreeSet::new();
+                    for r in from.iter().chain(to) {
+                        if let Some((o, _)) = pin_or_pos_key(r) {
+                            if seen_objs.insert(o) {
+                                idx.pin_facts_by_obj.entry(o).or_default().push(f);
+                            }
+                        }
+                    }
+                    match axis {
+                        Axis::Y => {
+                            if let ([rf], [rt]) = (from.as_slice(), to.as_slice()) {
+                                if let (Some(pf), Some(pt)) = (rf.pin_key(), rt.pin_key()) {
+                                    idx.dist_y.entry((pt, pf)).or_default().push((*sense, *min, *max, true));
+                                    if pf != pt {
+                                        idx.dist_y.entry((pf, pt)).or_default().push((*sense, *min, *max, false));
+                                    }
+                                }
+                            }
+                        }
+                        Axis::X => {
+                            objs_buf.clear();
+                            for r in from.iter().chain(to) {
+                                collect_x_objects(r, &mut objs_buf);
+                            }
+                            idx.x_blocked.extend(objs_buf.drain(..));
+                        }
+                    }
+                }
+                FactKind::Place { at, axis: Axis::X, .. } => {
+                    objs_buf.clear();
+                    collect_x_objects(at, &mut objs_buf);
+                    idx.x_blocked.extend(objs_buf.drain(..));
+                }
+                _ => {}
             }
         }
-        (lo, Some(hi)) if !hi.is_positive() => {
-            let down = lo.map_or(-gap.clone(), |l| if -gap.clone() < l { l } else { -gap.clone() });
-            if down > hi {
-                hi
-            } else {
-                down
+        idx
+    }
+
+    fn on_pin(&self, k: usize) -> Option<(PinKey, usize)> {
+        let xs = self.on_pin_x.get(&k)?;
+        let ys = self.on_pin_y.get(&k)?;
+        xs.iter().find(|pair| ys.contains(pair)).map(|&(own, host)| (host, own.1))
+    }
+
+    fn rise_bounds(&self, own: PinKey, host: PinKey) -> (Option<Q>, Option<Q>) {
+        let Some(entries) = self.dist_y.get(&(own, host)) else { return (None, None) };
+        let (mut lo, mut hi): (Option<Q>, Option<Q>) = (None, None);
+        for &(sense, min, max, host_is_from) in entries {
+            let sign = match (sense, host_is_from) {
+                (Sense::Increasing, true) | (Sense::Decreasing, false) => 1,
+                (Sense::Decreasing, true) | (Sense::Increasing, false) => -1,
+                _ => continue,
+            };
+            let (least, most) = (min.and_then(from_f64), max.and_then(from_f64));
+            let (low, high) = if sign > 0 { (least, most) } else { (most.map(|m| -m), least.map(|m| -m)) };
+            if let Some(v) = low {
+                lo = Some(lo.map_or(v.clone(), |l| if v > l { v.clone() } else { l }));
+            }
+            if let Some(v) = high {
+                hi = Some(hi.map_or(v.clone(), |h| if v < h { v.clone() } else { h }));
             }
         }
-        _ => return None,
-    };
-    // the facts kept on x: an ALIGN of the two pins keeps the symbol right above or below the
-    // pin; any other fact that reaches the symbol on x is left to hold, as it would not here
-    let on_x = |r: &PointRef| match r {
-        PointRef::Origin(o) => *o == k,
-        PointRef::Centre(rs) => {
-            rs.iter().any(|r| r.pin_key().is_some_and(|p| p.0 == k) || matches!(r, PointRef::Origin(o) if *o == k))
+        (lo, hi)
+    }
+
+    fn exact_stub(&self, k: usize) -> Option<Stub> {
+        let xs = self.align_x.get(&k)?;
+        xs.iter().find_map(|&(own, host)| {
+            let (Some(lo), Some(hi)) = self.rise_bounds(own, host) else { return None };
+            (lo == hi && own.1 == 0).then_some(Stub { host, rise: lo, run: Q::zero() })
+        })
+    }
+
+    fn bounded_stub(&self, k: usize, host: PinKey) -> Option<Stub> {
+        let (lo, hi) = self.rise_bounds((k, 0), host);
+        let gap = int(crate::search::ATTACH_GAP);
+        let rise = match (lo, hi) {
+            (Some(lo), hi) if !lo.is_negative() => {
+                let up = hi.map_or(gap.clone(), |h| if gap > h { h } else { gap.clone() });
+                if up < lo {
+                    lo
+                } else {
+                    up
+                }
+            }
+            (lo, Some(hi)) if !hi.is_positive() => {
+                let down = lo.map_or(-gap.clone(), |l| if -gap.clone() < l { l } else { -gap.clone() });
+                if down > hi {
+                    hi
+                } else {
+                    down
+                }
+            }
+            _ => return None,
+        };
+        if self.x_blocked.contains(&k) {
+            return None;
         }
-        _ => r.pin_key().is_some_and(|p| p.0 == k),
-    };
-    let mut aligned = false;
-    for kind in kept.iter().filter_map(|&f| problem.facts.get(f)).map(|f| &f.kind) {
-        match kind {
-            FactKind::Align { axis: Axis::X, members } if members.iter().any(on_x) => {
-                let pins: Vec<Option<PinKey>> = members.iter().map(|r| r.pin_key()).collect();
-                if pins.len() == 2 && pins.contains(&Some((k, 0))) && pins.contains(&Some(host)) {
+        let mut aligned = false;
+        if let Some(pairs) = self.x_align_pairs.get(&k) {
+            for &(own, other) in pairs {
+                if own == (k, 0) && other == host {
                     aligned = true;
                 } else {
                     return None;
                 }
             }
-            FactKind::Distance { axis: Axis::X, from, to, .. } if from.iter().chain(to).any(on_x) => return None,
-            FactKind::Place { at, axis: Axis::X, .. } if on_x(at) => return None,
-            _ => {}
         }
+        let run = if aligned { Q::zero() } else { gap };
+        (!rise.is_zero()).then_some(Stub { host, rise, run })
     }
-    let run = if aligned { Q::zero() } else { gap };
-    (!rise.is_zero()).then_some(Stub { host, rise, run })
-}
 
-/// How far above the pin `host` the pin of stub `k` is, as a fact kept says: a DISTANCE on y
-/// between the two pins with a direction and a least gap (14.5), such as the one the stubs of the
-/// standard package hold themselves by; none without such a fact.
-fn stub_rise(problem: &LevelProblem, kept: &[usize], k: usize, host: PinKey) -> Option<Q> {
-    let is = |refs: &[PointRef], key: PinKey| matches!(refs, [r] if r.pin_key() == Some(key));
-    kept.iter().find_map(|&f| {
-        let FactKind::Distance { axis: Axis::Y, sense, min: Some(min), from, to, .. } = &problem.facts.get(f)?.kind
-        else {
-            return None;
-        };
-        let gap = from_f64(*min)?;
-        // `to` is above `from` when the sense increases
-        let up = match sense {
-            Sense::Increasing => true,
-            Sense::Decreasing => false,
-            Sense::Either => return None,
-        };
-        if is(from, host) && is(to, (k, 0)) {
-            Some(if up { gap } else { -gap })
-        } else if is(from, (k, 0)) && is(to, host) {
-            Some(if up { -gap } else { gap })
-        } else {
-            None
-        }
-    })
+    fn stub_rise(&self, k: usize, host: PinKey) -> Option<Q> {
+        let entries = self.dist_y.get(&((k, 0), host))?;
+        entries.iter().find_map(|&(sense, min, _, host_is_from)| {
+            let gap = from_f64(min?)?;
+            let up = match sense {
+                Sense::Increasing => true,
+                Sense::Decreasing => false,
+                Sense::Either => return None,
+            };
+            if host_is_from {
+                Some(if up { gap } else { -gap })
+            } else {
+                Some(if up { -gap } else { gap })
+            }
+        })
+    }
 }
 
 /// The pin that an object a usage of one role makes, attached (12.1) to a terminal or a net,
@@ -1742,9 +1945,10 @@ pub(crate) fn attached_element(problem: &LevelProblem, objects: &[ObjectInfo], k
 
 fn attach_host(
     problem: &LevelProblem,
-    kept: &[usize],
+    pin_facts: &PinFactIndex,
     objects: &[ObjectInfo],
     connections: &Connections,
+    net_index: &BTreeMap<&str, usize>,
     k: usize,
 ) -> Option<PinKey> {
     let o = &objects[k];
@@ -1764,28 +1968,29 @@ fn attach_host(
             Some((*object, *pin)).filter(of_netlist)
         }
         Filler::Net(n) => {
-            let mut pins: Vec<PinKey> =
-                connections.nets.iter().find(|x| x.name == *n)?.pins.iter().copied().filter(of_netlist).collect();
+            let &ni = net_index.get(n.as_str())?;
+            let mut pins: Vec<PinKey> = connections.nets[ni].pins.iter().copied().filter(of_netlist).collect();
             pins.sort_unstable();
             // the pin of the net that a fact kept ties a pin of the object to, else the first
-            let pin_of = |r: &PointRef| match r {
-                PointRef::Pin { object, pin, .. }
-                | PointRef::SymbolPin { object, pin, .. }
-                | PointRef::PinPosition { object, pin, .. } => Some((*object, *pin)),
-                _ => None,
-            };
-            let tied = |p: &PinKey| {
-                kept.iter().any(|&f| {
-                    let refs: Vec<&PointRef> = match problem.facts.get(f).map(|x| &x.kind) {
-                        Some(FactKind::Align { members, .. }) => members.iter().collect(),
-                        Some(FactKind::Distance { from, to, .. }) => from.iter().chain(to).collect(),
-                        _ => return false,
-                    };
-                    refs.iter().any(|r| pin_of(r) == Some(*p))
-                        && refs.iter().any(|r| pin_of(r).is_some_and(|q| q.0 == k))
-                })
-            };
-            pins.iter().copied().find(|p| tied(p)).or_else(|| pins.first().copied())
+            let facts = pin_facts.pin_facts_by_obj.get(&k).map_or(&[][..], |v| v.as_slice());
+            if !facts.is_empty() {
+                let mut tied_pins: BTreeSet<PinKey> = BTreeSet::new();
+                for &f in facts {
+                    match problem.facts.get(f).map(|x| &x.kind) {
+                        Some(FactKind::Align { members, .. }) => {
+                            tied_pins.extend(members.iter().filter_map(pin_or_pos_key));
+                        }
+                        Some(FactKind::Distance { from, to, .. }) => {
+                            tied_pins.extend(from.iter().chain(to).filter_map(pin_or_pos_key));
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(hit) = pins.iter().copied().find(|p| tied_pins.contains(p)) {
+                    return Some(hit);
+                }
+            }
+            pins.first().copied()
         }
         _ => None,
     }
@@ -1795,8 +2000,8 @@ fn attach_host(
 /// below their pins, [`hang`]), the nets they attach to, the terminals they are drawn on, and the
 /// stubs with the pins they hang from: a supply or ground symbol made in a usage that attaches
 /// to a terminal, such as `$SUPPLY_STUB` or `$GROUND_STUB` of the standard package, hangs from that
-/// terminal as far above or below it as a fact kept says ([`stub_rise`]), else `ATTACH_GAP`.
-fn power(problem: &LevelProblem, kept: &[usize], objects: &mut [ObjectInfo]) -> Power {
+/// terminal as far above or below it as a fact kept says ([`PinFactIndex::stub_rise`]), else `ATTACH_GAP`.
+fn power(problem: &LevelProblem, pin_facts: &PinFactIndex, objects: &mut [ObjectInfo]) -> Power {
     let mut p = Power::default();
     for usage in &problem.usages {
         let Some(k) = usage.object else { continue };
@@ -1842,7 +2047,7 @@ fn power(problem: &LevelProblem, kept: &[usize], objects: &mut [ObjectInfo]) -> 
             continue;
         };
         let gap = int(crate::search::ATTACH_GAP);
-        let rise = stub_rise(problem, kept, k, host).unwrap_or_else(|| if supply { gap } else { -gap });
+        let rise = pin_facts.stub_rise(k, host).unwrap_or_else(|| if supply { gap } else { -gap });
         let rises = rise.is_positive();
         if let Some(o) = objects.get_mut(k) {
             o.stub = Some(Stub { host, rise, run: Q::zero() });
@@ -1891,49 +2096,57 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
         _ => None,
     };
     let mut drawn: Vec<Drawn> = Vec::new();
-    let mut targets: BTreeMap<PinKey, BTreeSet<PinKey>> = BTreeMap::new();
+    let mut drawn_seen: Vec<BTreeSet<PointId>> = Vec::new();
     // Legacy requests on the same net combine their members. Resolved 0.4 trees stay
     // separate: matching net names do not imply shared drawing connectivity.
-    let mut routed: Vec<(String, Vec<PinKey>)> = Vec::new();
+    let mut routed: Vec<(String, BTreeSet<PinKey>)> = Vec::new();
     let mut route_indexes: Vec<usize> = Vec::new();
+    let mut legacy_route_by_net: BTreeMap<String, usize> = BTreeMap::new();
     for (i, route) in problem.routes.iter().enumerate() {
         let pins: Vec<PinKey> = route.pins.iter().filter_map(pin_of).collect();
         nets.entry(route.net.clone()).or_default().extend(pins.iter().copied());
         let points: Vec<PointId> =
             model.route_points.get(i).map_or(Vec::new(), |ps| ps.iter().flatten().copied().collect());
-        let at = match routed.iter().enumerate().position(|(at, (net, _))| {
-            problem.version != "0.4" && !route.tree && !problem.routes[route_indexes[at]].tree && *net == route.net
-        }) {
-            Some(at) => at,
-            None => {
-                routed.push((route.net.clone(), Vec::new()));
-                route_indexes.push(i);
-                drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
-                routed.len() - 1
+        let at = if problem.version != "0.4" && !route.tree {
+            match legacy_route_by_net.get(&route.net).copied() {
+                Some(at) => at,
+                None => {
+                    let at = routed.len();
+                    legacy_route_by_net.insert(route.net.clone(), at);
+                    routed.push((route.net.clone(), BTreeSet::new()));
+                    route_indexes.push(i);
+                    drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
+                    drawn_seen.push(BTreeSet::new());
+                    at
+                }
             }
+        } else {
+            let at = routed.len();
+            routed.push((route.net.clone(), BTreeSet::new()));
+            route_indexes.push(i);
+            drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
+            drawn_seen.push(BTreeSet::new());
+            at
         };
-        for p in pins {
-            if !routed[at].1.contains(&p) {
-                routed[at].1.push(p);
-            }
-        }
+        routed[at].1.extend(pins);
         for p in points {
-            if !drawn[at].points.contains(&p) {
+            if drawn_seen[at].insert(p) {
                 drawn[at].points.push(p);
             }
         }
     }
     let mut route_of: BTreeMap<PinKey, usize> = BTreeMap::new();
-    for (i, (_, pins)) in routed.iter().enumerate() {
-        for a in pins {
-            route_of.insert(*a, i);
-            for b in pins {
-                if a.0 != b.0 {
-                    targets.entry(*a).or_default().insert(*b);
-                }
-            }
+    let mut routed_pins: Vec<Vec<PinKey>> = Vec::with_capacity(routed.len());
+    let mut pin_routed: BTreeMap<PinKey, Vec<usize>> = BTreeMap::new();
+    for (i, (_, pins)) in routed.into_iter().enumerate() {
+        let sorted_pins: Vec<PinKey> = pins.into_iter().collect();
+        for &a in &sorted_pins {
+            route_of.insert(a, i);
+            pin_routed.entry(a).or_default().push(i);
         }
+        routed_pins.push(sorted_pins);
     }
+    let mut written_sets: BTreeMap<PinKey, BTreeSet<PinKey>> = BTreeMap::new();
     let mut written: BTreeMap<(PinKey, PinKey), Vec<String>> = BTreeMap::new();
     for (i, wire) in problem.wires.iter().enumerate() {
         let pins: Vec<PinKey> = wire.anchors.iter().filter_map(pin_of).collect();
@@ -1943,8 +2156,8 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
         for w in wire.anchors.windows(2) {
             if let (Some(a), Some(b)) = (pin_of(&w[0]), pin_of(&w[1])) {
                 if a.0 != b.0 {
-                    targets.entry(a).or_default().insert(b);
-                    targets.entry(b).or_default().insert(a);
+                    written_sets.entry(a).or_default().insert(b);
+                    written_sets.entry(b).or_default().insert(a);
                     written.entry((a, b)).or_default().push(wire.mode.clone());
                 }
             }
@@ -1968,17 +2181,34 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
             }
         }
     }
-    let mut circuit: BTreeMap<PinKey, Vec<PinKey>> = BTreeMap::new();
+    let mut circuit_nets: Vec<Vec<PinKey>> = Vec::new();
+    let mut pin_circuit_nets: BTreeMap<PinKey, Vec<usize>> = BTreeMap::new();
     if problem.version == "0.4" {
         for net in &problem.nets {
             let pins: Vec<PinKey> = net.pins.iter().filter_map(pin_of).collect();
-            for p in &pins {
-                circuit.entry(*p).or_default().extend(pins.iter().filter(|q| q.0 != p.0).copied());
+            if pins.is_empty() {
+                continue;
             }
+            let idx = circuit_nets.len();
+            for &p in &pins {
+                pin_circuit_nets.entry(p).or_default().push(idx);
+            }
+            circuit_nets.push(pins);
         }
     }
+    let written_targets = written_sets.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
     // Routing trees are first in `drawn`, in the order of `routed`.
-    let mut out = Connections { drawn, route_of, written, circuit, ..Connections::default() };
+    let mut out = Connections {
+        circuit_nets,
+        pin_circuit_nets,
+        drawn,
+        routed_pins,
+        pin_routed,
+        written_targets,
+        route_of,
+        written,
+        ..Connections::default()
+    };
     for (name, pins) in nets {
         let i = out.nets.len();
         for p in &pins {
@@ -1986,7 +2216,6 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
         }
         out.nets.push(Net { supply: false, ground: false, name, pins: pins.into_iter().collect() });
     }
-    out.targets = targets.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
     out
 }
 
@@ -2103,6 +2332,7 @@ fn open(problem: &LevelProblem, resolved: &Resolved) -> Open {
     }
     out.orders.dedup();
     out.sides.dedup();
+    out.rebuild_class_index(problem.objects.len());
     out
 }
 
@@ -2333,28 +2563,39 @@ fn even_sets(problem: &LevelProblem, s: &Structure) -> Vec<Vec<usize>> {
     }
     out.extend(by_root.into_values());
     // one kind and one role, in the same node of the tree of groups
-    let net_role = |i: usize| {
-        let net = &s.connections.nets[i];
-        if net.supply {
-            return NetRole::Supply;
+    let net_roles: Vec<NetRole> = s
+        .connections
+        .nets
+        .iter()
+        .map(|net| {
+            if net.supply {
+                return NetRole::Supply;
+            }
+            if net.ground {
+                return NetRole::Ground;
+            }
+            let ends = net
+                .pins
+                .iter()
+                .filter(|(k, _)| {
+                    s.objects.get(*k).is_some_and(|o| matches!(o.role, Role::Element | Role::Port | Role::Pinned))
+                })
+                .count();
+            if ends >= 3 {
+                NetRole::Node
+            } else {
+                NetRole::Link
+            }
+        })
+        .collect();
+    let mut node_of_obj = vec![0usize; s.objects.len()];
+    for (ni, node) in s.tree.nodes.iter().enumerate() {
+        for &k in &node.own {
+            if let Some(slot) = node_of_obj.get_mut(k) {
+                *slot = ni;
+            }
         }
-        if net.ground {
-            return NetRole::Ground;
-        }
-        let ends = net
-            .pins
-            .iter()
-            .filter(|(k, _)| {
-                s.objects.get(*k).is_some_and(|o| matches!(o.role, Role::Element | Role::Port | Role::Pinned))
-            })
-            .count();
-        if ends >= 3 {
-            NetRole::Node
-        } else {
-            NetRole::Link
-        }
-    };
-    let node_of = |k: usize| s.tree.nodes.iter().position(|n| n.own.contains(&k)).unwrap_or(0);
+    }
     let mut by_role: BTreeMap<(usize, Option<usize>, Vec<NetRole>), Vec<usize>> = BTreeMap::new();
     for &k in &s.elements {
         let mut roles: Vec<NetRole> = (0..s.pins(k).len())
@@ -2368,7 +2609,7 @@ fn even_sets(problem: &LevelProblem, s: &Structure) -> Vec<Vec<usize>> {
                         .nets_of
                         .get(&(k, pin))
                         .and_then(|nets| nets.first())
-                        .map_or(NetRole::Unknown, |&i| net_role(i))
+                        .map_or(NetRole::Unknown, |&i| net_roles[i])
                 }
             })
             .collect();
@@ -2377,7 +2618,7 @@ fn even_sets(problem: &LevelProblem, s: &Structure) -> Vec<Vec<usize>> {
             continue;
         }
         roles.sort_unstable();
-        by_role.entry((node_of(k), s.objects[k].symbol, roles)).or_default().push(k);
+        by_role.entry((node_of_obj[k], s.objects[k].symbol, roles)).or_default().push(k);
     }
     out.extend(by_role.into_values());
     out.into_iter()
@@ -2787,34 +3028,58 @@ fn rows(problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize
     }
     // an ALIGN on x kept is a column: the classes it reaches go in rows of their own, one under
     // the other, the highest at the witness on top
-    let mut apart: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut apart_adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for &f in &s.kept {
         if matches!(kind(f), FactKind::Align { axis: Axis::X, .. }) {
-            let roots: BTreeSet<usize> = touched_elements(s, f, 0).into_iter().map(|k| joined.find(k)).collect();
-            for &a in &roots {
-                apart.extend(roots.iter().filter(|&&b| a < b).map(|&b| (a, b)));
+            let roots: Vec<usize> = touched_elements(s, f, 0)
+                .into_iter()
+                .map(|k| joined.find(k))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            for (i, &a) in roots.iter().enumerate() {
+                for &b in &roots[i + 1..] {
+                    apart_adj.entry(a).or_default().push(b);
+                    apart_adj.entry(b).or_default().push(a);
+                }
             }
         }
     }
-    let mut levels: Vec<Q> = key.values().cloned().collect::<BTreeSet<Q>>().into_iter().collect();
-    levels.reverse();
+    let mut members_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &k in &s.elements {
+        members_of.entry(joined.find(k)).or_default().push(k);
+    }
+    let mut by_level: BTreeMap<Q, Vec<usize>> = BTreeMap::new();
+    for (r, q) in key {
+        by_level.entry(q).or_default().push(r);
+    }
     let mut rows = Vec::new();
-    for level in levels {
-        let mut classes: Vec<usize> = key.iter().filter(|(_, q)| **q == level).map(|(r, _)| *r).collect();
+    for (_, mut classes) in by_level.into_iter().rev() {
         classes.sort_by(|a, b| s.witness.origin[*b][1].cmp(&s.witness.origin[*a][1]).then(a.cmp(b)));
         // each class in the first row of its level that holds no class of a column with it
         let mut sub: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut grouped: Vec<Vec<usize>> = Vec::new();
         for &r in &classes {
-            let taken: BTreeSet<usize> =
-                sub.iter().filter(|(q, _)| apart.contains(&((**q).min(r), (**q).max(r)))).map(|(_, c)| *c).collect();
+            let mut taken: BTreeSet<usize> = BTreeSet::new();
+            if let Some(adj) = apart_adj.get(&r) {
+                for &q in adj {
+                    if let Some(&c) = sub.get(&q) {
+                        taken.insert(c);
+                    }
+                }
+            }
             let c = (0..classes.len()).find(|c| !taken.contains(c)).unwrap_or(0);
             sub.insert(r, c);
+            if grouped.len() <= c {
+                grouped.resize_with(c + 1, Vec::new);
+            }
+            if let Some(ms) = members_of.get(&r) {
+                grouped[c].extend(ms.iter().copied());
+            }
         }
-        let count = sub.values().max().map_or(0, |c| c + 1);
-        for c in 0..count {
-            let row: Vec<usize> =
-                s.elements.iter().copied().filter(|&k| sub.get(&joined.find(k)) == Some(&c)).collect();
+        for mut row in grouped {
             if !row.is_empty() {
+                row.sort_unstable();
                 rows.push(row);
             }
         }
@@ -2822,43 +3087,97 @@ fn rows(problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize
     rows
 }
 
-/// The elements that share a net with an element, supply and ground nets left out, sorted.
-fn neighbours(s: &Structure, k: usize) -> Vec<usize> {
-    let c = &s.connections;
-    let mut out = BTreeSet::new();
-    for pin in 0..s.pins(k).len() {
-        for &i in c.nets_of.get(&(k, pin)).map_or(&[][..], |v| v) {
-            if c.nets[i].supply || c.nets[i].ground {
-                continue;
-            }
-            out.extend(c.nets[i].pins.iter().map(|q| q.0).filter(|&j| j != k && s.objects[j].role == Role::Element));
-        }
-    }
-    out.into_iter().collect()
-}
-
 /// The row keys of the classes without one: the key of the first element their elements are
 /// connected to whose class has one, round after round; then, for those connected to none, the key
 /// that most elements have, the highest of equals; 0 when no element has one.
 fn spread(s: &Structure, joined: &Joined, key: &mut BTreeMap<usize, Q>) {
-    let roots: Vec<usize> = s.elements.iter().copied().filter(|&k| joined.find(k) == k).collect();
-    loop {
-        let found: Vec<(usize, Q)> = roots
-            .iter()
-            .filter(|r| !key.contains_key(r))
-            .filter_map(|&r| {
-                s.elements
-                    .iter()
-                    .filter(|&&k| joined.find(k) == r)
-                    .flat_map(|&k| neighbours(s, k))
-                    .find_map(|j| key.get(&joined.find(j)).cloned())
-                    .map(|q| (r, q))
-            })
-            .collect();
+    let mut roots: Vec<usize> = Vec::new();
+    let mut members_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &k in &s.elements {
+        let r = joined.find(k);
+        if r == k {
+            roots.push(r);
+        }
+        members_of.entry(r).or_default().push(k);
+    }
+    let c = &s.connections;
+    let mut net_elements: Vec<Vec<usize>> = vec![Vec::new(); c.nets.len()];
+    let mut elem_nets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (ni, net) in c.nets.iter().enumerate() {
+        if net.supply || net.ground {
+            continue;
+        }
+        let mut seen = BTreeSet::new();
+        for &(j, _) in &net.pins {
+            if s.objects.get(j).is_some_and(|o| o.role == Role::Element) && seen.insert(j) {
+                net_elements[ni].push(j);
+                elem_nets.entry(j).or_default().push(ni);
+            }
+        }
+    }
+    let mut net_min_keyed: Vec<Option<usize>> = vec![None; c.nets.len()];
+    let mut frontier: BTreeSet<usize> = BTreeSet::new();
+    for (ni, elems) in net_elements.iter().enumerate() {
+        let mut min_j: Option<usize> = None;
+        for &j in elems {
+            if key.contains_key(&joined.find(j)) {
+                min_j = Some(min_j.map_or(j, |old| old.min(j)));
+            }
+        }
+        if min_j.is_some() {
+            net_min_keyed[ni] = min_j;
+            for &j in elems {
+                let r = joined.find(j);
+                if !key.contains_key(&r) {
+                    frontier.insert(r);
+                }
+            }
+        }
+    }
+    while !frontier.is_empty() {
+        let mut found: Vec<(usize, Q)> = Vec::new();
+        for &r in &frontier {
+            if key.contains_key(&r) {
+                continue;
+            }
+            let Some(ms) = members_of.get(&r) else { continue };
+            let pick = ms.iter().find_map(|&k| {
+                let nets = elem_nets.get(&k)?;
+                let j = nets.iter().filter_map(|&ni| net_min_keyed[ni]).min()?;
+                key.get(&joined.find(j)).cloned()
+            });
+            if let Some(q) = pick {
+                found.push((r, q));
+            }
+        }
         if found.is_empty() {
             break;
         }
-        key.extend(found);
+        let mut next_frontier = BTreeSet::new();
+        for (r, q) in &found {
+            key.insert(*r, q.clone());
+        }
+        for (r, _) in found {
+            if let Some(ms) = members_of.get(&r) {
+                for &j in ms {
+                    if let Some(nets) = elem_nets.get(&j) {
+                        for &ni in nets {
+                            let was_none = net_min_keyed[ni].is_none();
+                            net_min_keyed[ni] = Some(net_min_keyed[ni].map_or(j, |old| old.min(j)));
+                            if was_none {
+                                for &u in &net_elements[ni] {
+                                    let ur = joined.find(u);
+                                    if !key.contains_key(&ur) {
+                                        next_frontier.insert(ur);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        frontier = next_frontier;
     }
     let mut counts: BTreeMap<Q, usize> = BTreeMap::new();
     for &k in &s.elements {
@@ -3613,8 +3932,8 @@ pub(crate) mod tests {
         assert_eq!(drawn.len(), 1, "{drawn:?}");
         assert_eq!(drawn[0].points, vec![PointId::Pin(0, 1), PointId::Pin(1, 1), PointId::Pin(2, 0)]);
         // every pin of the net drawn to the others
-        assert_eq!(s.connections.targets[&(0, 1)], vec![(1, 1), (2, 0)]);
-        assert_eq!(s.connections.targets[&(2, 0)], vec![(0, 1), (1, 1)]);
+        assert_eq!(s.connections.targets_of((0, 1)), vec![(1, 1), (2, 0)]);
+        assert_eq!(s.connections.targets_of((2, 0)), vec![(0, 1), (1, 1)]);
     }
 
     #[test]
@@ -3632,8 +3951,8 @@ pub(crate) mod tests {
         p.routes = vec![route(0, 1), route(2, 3)];
         let structure = structure_of(&p);
         assert_eq!(structure.connections.drawn.len(), 2);
-        assert_eq!(structure.connections.targets[&(0, 1)], vec![(1, 1)]);
-        assert_eq!(structure.connections.targets[&(2, 1)], vec![(3, 1)]);
+        assert_eq!(structure.connections.targets_of((0, 1)), vec![(1, 1)]);
+        assert_eq!(structure.connections.targets_of((2, 1)), vec![(3, 1)]);
     }
 
     #[test]

@@ -524,19 +524,24 @@ pub(crate) fn solid(s: &Structure, k: usize) -> bool {
 
 /// The pairs of symbols whose boxes overlap with some area, the earlier first.
 pub(crate) fn overlapping(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> Vec<(usize, usize)> {
-    let boxes: Vec<(usize, [Q; 4])> =
-        (0..s.objects.len()).filter(|&k| solid(s, k)).filter_map(|k| Some((k, s.box_at(origins, ori, k)?))).collect();
+    let mut boxes: Vec<(usize, [Q; 4])> = (0..s.objects.len())
+        .filter(|&k| solid(s, k))
+        .filter_map(|k| s.box_at(origins, ori, k).filter(|b| b[0] < b[2] && b[1] < b[3]).map(|b| (k, b)))
+        .collect();
+    boxes.sort_by(|a, b| a.1[0].cmp(&b.1[0]).then(a.0.cmp(&b.0)));
     let mut out = Vec::new();
     for i in 0..boxes.len() {
-        for j in i + 1..boxes.len() {
-            let (a, b) = (&boxes[i].1, &boxes[j].1);
-            let x = a[0].clone().max(b[0].clone()) < a[2].clone().min(b[2].clone());
-            let y = a[1].clone().max(b[1].clone()) < a[3].clone().min(b[3].clone());
-            if x && y {
-                out.push((boxes[i].0, boxes[j].0));
+        let (p, a) = &boxes[i];
+        for (q, b) in &boxes[i + 1..] {
+            if b[0] >= a[2] {
+                break;
+            }
+            if a[1] < b[3] && b[1] < a[3] {
+                out.push((*p.min(q), *p.max(q)));
             }
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -548,21 +553,29 @@ pub(crate) fn port_clashes(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) ->
         let b = crate::search::dressed_box(s, k, ori[k])?;
         Some([&origins[k][0] + &b[0], &origins[k][1] + &b[1], &origins[k][0] + &b[2], &origins[k][1] + &b[3]])
     };
-    let boxes: Vec<(usize, [Q; 4])> =
-        (0..s.objects.len()).filter(|&k| solid(s, k)).filter_map(|k| Some((k, placed(k)?))).collect();
-    let bodies = overlapping(s, origins, ori);
+    let mut boxes: Vec<(usize, [Q; 4])> = (0..s.objects.len())
+        .filter(|&k| solid(s, k))
+        .filter_map(|k| placed(k).filter(|b| b[0] < b[2] && b[1] < b[3]).map(|b| (k, b)))
+        .collect();
+    boxes.sort_by(|a, b| a.1[0].cmp(&b.1[0]).then(a.0.cmp(&b.0)));
+    let bodies: BTreeSet<(usize, usize)> = overlapping(s, origins, ori).into_iter().collect();
     let mut out = Vec::new();
     for i in 0..boxes.len() {
-        for j in i + 1..boxes.len() {
-            let ((p, a), (q, b)) = (&boxes[i], &boxes[j]);
+        let (p, a) = &boxes[i];
+        for (q, b) in &boxes[i + 1..] {
+            if b[0] >= a[2] {
+                break;
+            }
             let port = s.objects[*p].role == Role::Port || s.objects[*q].role == Role::Port;
-            let x = a[0].clone().max(b[0].clone()) < a[2].clone().min(b[2].clone());
-            let y = a[1].clone().max(b[1].clone()) < a[3].clone().min(b[3].clone());
-            if port && x && y && !bodies.contains(&(*p, *q)) {
-                out.push((*p, *q));
+            if port && a[1] < b[3] && b[1] < a[3] {
+                let pair = (*p.min(q), *p.max(q));
+                if !bodies.contains(&pair) {
+                    out.push(pair);
+                }
             }
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -836,6 +849,9 @@ fn layers(
     for ties in pull.map_or(&[][..], |p| p.layers.as_slice()) {
         let mut objective = LinExpr::default();
         for t in ties.iter().filter(|t| t.axis == axis) {
+            if sx.at_term_limit() {
+                return Err(());
+            }
             let (Some(va), Some(vb)) = (origin_var(t.a), origin_var(t.b)) else { continue };
             if va == vb {
                 continue;
@@ -855,6 +871,9 @@ fn layers(
     // 1. the wire length: a pin of a net routed by the end of its lead
     let mut objective = LinExpr::default();
     for d in &s.connections.drawn {
+        if sx.at_term_limit() {
+            return Err(());
+        }
         let ends: BTreeSet<(Var, Q)> =
             d.points.iter().filter_map(|p| Some((model.points.get(p)?.var, lead(s, ori, d, *p, axis)))).collect();
         if ends.iter().map(|(v, _)| v).collect::<BTreeSet<_>>().len() < 2 {
@@ -917,6 +936,9 @@ fn layers(
         }
     }
     for ((_, v), t) in own.iter().zip(targets) {
+        if sx.at_term_limit() {
+            return Err(());
+        }
         // An isolated point already at its target contributes exactly zero.
         // Do not create auxiliary rows that every later check would scan. A
         // target added later may still couple it to another point or text.
@@ -1125,6 +1147,7 @@ fn optimise(
         if sx.check().is_err() {
             return (fallback, false);
         }
+        sx.profile_tableau();
         for (k, v) in &own {
             out.origin[*k][axis] = sx.value(*v).clone();
         }

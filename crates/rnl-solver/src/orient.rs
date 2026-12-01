@@ -43,8 +43,15 @@ pub(crate) struct Fixed {
     pub fact: usize,
 }
 
+/// A recorded mutation to [`OrientClasses`] for O(1) rollback without cloning the whole forest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OrientUndo {
+    Fixed { node: usize, old: Option<Fixed> },
+    Node { node: usize, parent: usize, label: Orient, edge: Option<usize>, size: usize },
+}
+
 /// The orientation classes of the objects of a problem, by object index.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct OrientClasses {
     parent: Vec<usize>,
     /// `ori(node) = ori(parent).then(label)`; R0 for a root.
@@ -54,6 +61,7 @@ pub(crate) struct OrientClasses {
     size: Vec<usize>,
     /// For a root: the value an ORIENT gives its class.
     fixed: Vec<Option<Fixed>>,
+    undo: Vec<OrientUndo>,
 }
 
 impl OrientClasses {
@@ -65,7 +73,51 @@ impl OrientClasses {
             edge: vec![None; n],
             size: vec![1; n],
             fixed: vec![None; n],
+            undo: Vec::new(),
         }
+    }
+
+    /// A checkpoint for [`Self::rollback`].
+    pub(crate) fn mark(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Nodes whose tree link or fixed value was modified since creation. Any node absent from
+    /// this iterator is guaranteed to be an unfixed singleton root (`parent[k] == k`, `fixed[k] == None`).
+    pub(crate) fn modified_nodes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.undo.iter().map(|u| match *u {
+            OrientUndo::Fixed { node, .. } | OrientUndo::Node { node, .. } => node,
+        })
+    }
+
+    /// Undoes all mutations made since `mark`.
+    pub(crate) fn rollback(&mut self, mark: usize) {
+        while self.undo.len() > mark {
+            match self.undo.pop().expect("non-empty undo") {
+                OrientUndo::Fixed { node, old } => self.fixed[node] = old,
+                OrientUndo::Node { node, parent, label, edge, size } => {
+                    self.parent[node] = parent;
+                    self.label[node] = label;
+                    self.edge[node] = edge;
+                    self.size[node] = size;
+                }
+            }
+        }
+    }
+
+    fn save_node(&mut self, node: usize) {
+        self.undo.push(OrientUndo::Node {
+            node,
+            parent: self.parent[node],
+            label: self.label[node],
+            edge: self.edge[node],
+            size: self.size[node],
+        });
+    }
+
+    fn set_fixed(&mut self, node: usize, new: Option<Fixed>) {
+        let old = std::mem::replace(&mut self.fixed[node], new);
+        self.undo.push(OrientUndo::Fixed { node, old });
     }
 
     /// The root of the class of `k`, and the label of `k` from it: `ori(k) = ori(root).then(label)`.
@@ -88,6 +140,11 @@ impl OrientClasses {
     /// The value an ORIENT gives the class rooted at `root`.
     pub(crate) fn fixed(&self, root: usize) -> Option<Fixed> {
         self.fixed[root]
+    }
+
+    /// Whether `k` is alone in its own orientation class.
+    pub(crate) fn is_singleton(&self, k: usize) -> bool {
+        self.parent[k] == k && self.size[k] == 1
     }
 
     /// The orientation of `k` when its class is fixed. For tests.
@@ -160,7 +217,7 @@ impl OrientClasses {
             Some(f) if f.value != value => Err(self.fixed_reason(k)),
             Some(_) => Ok(()),
             None => {
-                self.fixed[r] = Some(Fixed { value, node: k, fact });
+                self.set_fixed(r, Some(Fixed { value, node: k, fact }));
                 Ok(())
             }
         }
@@ -192,14 +249,17 @@ impl OrientClasses {
         let (ry, gy) = self.find(y);
         self.reroot(x);
         // ori(x) = ori(y).then(label)
+        self.save_node(x);
+        self.save_node(ry);
         self.parent[x] = y;
         self.label[x] = label;
         self.edge[x] = Some(fact);
         self.size[ry] += self.size[x];
-        if let Some(f) = self.fixed[x].take() {
+        if let Some(f) = self.fixed[x] {
+            self.set_fixed(x, None);
             if self.fixed[ry].is_none() {
                 // ori(x) = ori(ry).then(gy).then(label) = f.value
-                self.fixed[ry] = Some(Fixed { value: f.value.then(inverse(label)).then(inverse(gy)), ..f });
+                self.set_fixed(ry, Some(Fixed { value: f.value.then(inverse(label)).then(inverse(gy)), ..f }));
             }
         }
         Ok(())
@@ -209,6 +269,9 @@ impl OrientClasses {
     /// the value of the class expressed for it.
     fn reroot(&mut self, x: usize) {
         let (r, gx) = self.find(x);
+        if x == r {
+            return;
+        }
         let mut path = vec![x];
         while let Some(&n) = path.last() {
             if self.parent[n] == n {
@@ -217,6 +280,9 @@ impl OrientClasses {
             path.push(self.parent[n]);
         }
         let old: Vec<(Orient, Option<usize>)> = path.iter().map(|&n| (self.label[n], self.edge[n])).collect();
+        for &n in &path {
+            self.save_node(n);
+        }
         // child → parent with ori(child) = ori(parent).then(g) becomes parent → child with the inverse
         for i in 0..path.len() - 1 {
             let (child, parent) = (path[i], path[i + 1]);
@@ -229,7 +295,10 @@ impl OrientClasses {
         self.edge[x] = None;
         self.size[x] = self.size[r];
         // ori(x) = ori(r).then(gx)
-        self.fixed[x] = self.fixed[r].take().map(|f| Fixed { value: f.value.then(gx), ..f });
+        if let Some(f) = self.fixed[r] {
+            self.set_fixed(r, None);
+            self.set_fixed(x, Some(Fixed { value: f.value.then(gx), ..f }));
+        }
     }
 
     /// For each object, in order, the root of its class and its label from it ([`Self::find`]).
@@ -237,6 +306,16 @@ impl OrientClasses {
     #[cfg(test)]
     pub(crate) fn roots(&self) -> Vec<(usize, Orient)> {
         (0..self.parent.len()).map(|k| self.find(k)).collect()
+    }
+}
+
+impl PartialEq for OrientClasses {
+    fn eq(&self, other: &Self) -> bool {
+        self.parent == other.parent
+            && self.label == other.label
+            && self.edge == other.edge
+            && self.size == other.size
+            && self.fixed == other.fixed
     }
 }
 

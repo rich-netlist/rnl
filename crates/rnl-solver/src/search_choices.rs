@@ -173,6 +173,7 @@ pub(crate) fn for_layout(s: &Structure, work: &mut crate::Work) -> Structure {
             Some(FreeClass { root, members, allowed: values })
         })
         .collect();
+    out.open.rebuild_class_index(out.objects.len());
     out.open.ways = s
         .kept
         .iter()

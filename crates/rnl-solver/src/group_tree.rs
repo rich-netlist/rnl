@@ -113,10 +113,15 @@ pub(crate) fn analyse(
         }
     }
     let mut sets = unique;
+    let group_count = sets.len();
     for (e, symbols) in attached {
+        if crate::budget::stopped() {
+            return fallback();
+        }
         let set: BTreeSet<usize> =
             std::iter::once(*e).chain(symbols.iter().copied()).filter(|k| all.contains(k)).collect();
-        if set.len() >= 2 && !sets.iter().any(|(_, t)| *t == set || crosses(&set, t)) {
+        // Attached sets for distinct elements are pairwise disjoint, so only check existing groups.
+        if set.len() >= 2 && !sets[..group_count].iter().any(|(_, t)| *t == set || crosses(&set, t)) {
             sets.push((NodeKind::Attached(*e), set));
         }
     }

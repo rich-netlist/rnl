@@ -927,35 +927,69 @@ impl<'a> Tree<'a> {
 
     fn order_row(&self, arr: &Arrangement, items: Vec<Item>, key: &dyn Fn(&Item) -> Q) -> Vec<Item> {
         let before = self.left_of(&arr.flipped);
-        let sets: Vec<BTreeSet<usize>> =
-            items.iter().map(|it| self.item_leaves(arr, it).into_iter().collect()).collect();
-        let precedes = |a: usize, b: usize| {
-            before.contains(&(a, b))
-                || (!before.contains(&(b, a))
-                    && self
-                        .pairs
-                        .iter()
-                        .any(|p| (p.a == a && (p.b == b || p.axis == Some(b))) || (p.axis == Some(a) && p.b == b)))
-        };
         let n = items.len();
-        let mut first: BTreeSet<(usize, usize)> = BTreeSet::new();
-        for i in 0..n {
-            for j in 0..n {
-                if i != j && sets[i].iter().any(|&a| sets[j].iter().any(|&b| precedes(a, b))) {
-                    first.insert((i, j));
+        let mut first_leaf = vec![0usize; n];
+        let mut leaf_to_item: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, it) in items.iter().enumerate() {
+            let mut min_leaf: Option<usize> = None;
+            for leaf in self.item_leaves(arr, it) {
+                leaf_to_item.insert(leaf, i);
+                min_leaf = Some(min_leaf.map_or(leaf, |m| m.min(leaf)));
+            }
+            first_leaf[i] = min_leaf.unwrap_or(0);
+        }
+        let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut add_edge = |a: usize, b: usize| {
+            if let (Some(&i), Some(&j)) = (leaf_to_item.get(&a), leaf_to_item.get(&b)) {
+                if i != j {
+                    edges.insert((i, j));
                 }
             }
+        };
+        for &(a, b) in &before {
+            add_edge(a, b);
         }
-        let rank = |i: usize| (key(&items[i]), sets[i].iter().next().copied().unwrap_or(0));
+        for p in &self.pairs {
+            let mut check = |a: usize, b: usize| {
+                if !before.contains(&(b, a)) {
+                    add_edge(a, b);
+                }
+            };
+            check(p.a, p.b);
+            if let Some(ax) = p.axis {
+                check(p.a, ax);
+                check(ax, p.b);
+            }
+        }
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut indeg = vec![0usize; n];
+        for (i, j) in edges {
+            adj[i].push(j);
+            indeg[j] += 1;
+        }
+        let ranks: Vec<(Q, usize)> = (0..n).map(|i| (key(&items[i]), first_leaf[i])).collect();
+        let mut ready: BTreeSet<(Q, usize, usize)> = BTreeSet::new();
+        for i in 0..n {
+            if indeg[i] == 0 {
+                ready.insert((ranks[i].0.clone(), ranks[i].1, i));
+            }
+        }
         let mut done = vec![false; n];
         let mut out = Vec::with_capacity(n);
         while out.len() < n {
-            let free = |j: usize| !done[j] && (0..n).all(|i| done[i] || i == j || !first.contains(&(i, j)));
-            let pick = (0..n).filter(|&j| free(j)).min_by(|&a, &b| rank(a).cmp(&rank(b)));
-            let pick = pick.or_else(|| (0..n).filter(|&j| !done[j]).min_by(|&a, &b| rank(a).cmp(&rank(b))));
+            let pick = ready
+                .pop_first()
+                .map(|(_, _, j)| j)
+                .or_else(|| (0..n).filter(|&j| !done[j]).min_by(|&a, &b| ranks[a].cmp(&ranks[b]).then(a.cmp(&b))));
             let Some(j) = pick else { break };
             done[j] = true;
             out.push(j);
+            for &nxt in &adj[j] {
+                indeg[nxt] -= 1;
+                if indeg[nxt] == 0 && !done[nxt] {
+                    ready.insert((ranks[nxt].0.clone(), ranks[nxt].1, nxt));
+                }
+            }
         }
         let mut slots: Vec<Option<Item>> = items.into_iter().map(Some).collect();
         out.into_iter().filter_map(|j| slots[j].take()).collect()
@@ -1000,15 +1034,13 @@ impl<'a> Tree<'a> {
         let spans: Vec<(i64, i64)> = items.iter().map(|it| self.span(arr, it)).collect();
         let (top, bottom) =
             (spans.iter().map(|s| s.0).min().unwrap_or(0), spans.iter().map(|s| s.1).max().unwrap_or(0));
-        let spanning: Vec<bool> = spans.iter().map(|&(t, b)| t == top && b == bottom).collect();
-        let tagged: Vec<(Item, bool)> = items.into_iter().zip(spanning).collect();
-        let order = self.order_row(arr, tagged.iter().map(|(it, _)| it.clone()).collect(), key);
+        let order = self.order_row(arr, items, key);
         let order = self.keep_columns(arr, order);
         let sorted: Vec<(Item, bool)> = order
             .into_iter()
             .map(|it| {
-                let span = tagged.iter().find(|(x, _)| *x == it).is_some_and(|(_, s)| *s);
-                (it, span)
+                let (t, b) = self.span(arr, &it);
+                (it, t == top && b == bottom)
             })
             .collect();
         if top == bottom || sorted.iter().all(|(_, s)| !*s) || sorted.iter().all(|(_, s)| *s) {
@@ -1039,9 +1071,13 @@ impl<'a> Tree<'a> {
         if self.rules.same_x.is_empty() {
             return order;
         }
-        let sets: Vec<BTreeSet<usize>> =
-            order.iter().map(|it| self.item_leaves(arr, it).into_iter().collect()).collect();
         let n = order.len();
+        let mut leaf_to_item: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, it) in order.iter().enumerate() {
+            for leaf in self.item_leaves(arr, it) {
+                leaf_to_item.insert(leaf, i);
+            }
+        }
         let mut class: Vec<usize> = (0..n).collect();
         fn find(class: &[usize], mut i: usize) -> usize {
             while class[i] != i {
@@ -1050,9 +1086,7 @@ impl<'a> Tree<'a> {
             i
         }
         for &(a, b) in &self.rules.same_x {
-            let (Some(i), Some(j)) =
-                (sets.iter().position(|x| x.contains(&a)), sets.iter().position(|x| x.contains(&b)))
-            else {
+            let (Some(&i), Some(&j)) = (leaf_to_item.get(&a), leaf_to_item.get(&b)) else {
                 continue;
             };
             let (ri, rj) = (find(&class, i), find(&class, j));
@@ -1060,22 +1094,30 @@ impl<'a> Tree<'a> {
                 class[ri.max(rj)] = ri.min(rj);
             }
         }
-        let roots: Vec<usize> = (0..n).map(|i| find(&class, i)).collect();
-        let mut done = vec![false; n];
-        let mut out_index = Vec::with_capacity(n);
+        let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut root_order: Vec<usize> = Vec::new();
         for i in 0..n {
-            if done[i] {
-                continue;
-            }
-            for j in i..n {
-                if !done[j] && roots[j] == roots[i] {
-                    done[j] = true;
-                    out_index.push(j);
+            let r = find(&class, i);
+            by_root
+                .entry(r)
+                .or_insert_with(|| {
+                    root_order.push(r);
+                    Vec::new()
+                })
+                .push(i);
+        }
+        let mut slots: Vec<Option<Item>> = order.into_iter().map(Some).collect();
+        let mut out = Vec::with_capacity(n);
+        for r in root_order {
+            if let Some(group) = by_root.remove(&r) {
+                for j in group {
+                    if let Some(it) = slots[j].take() {
+                        out.push(it);
+                    }
                 }
             }
         }
-        let mut slots: Vec<Option<Item>> = order.into_iter().map(Some).collect();
-        out_index.into_iter().filter_map(|j| slots[j].take()).collect()
+        out
     }
 
     fn barycentre(&self, arr: &Arrangement, item: &Item, at: &[[Q; 2]], ori: &[Orient], axis: usize) -> Q {
@@ -1086,7 +1128,7 @@ impl<'a> Tree<'a> {
         let mut count = 0i64;
         for &m in &members {
             for pin in 0..s.pins(m).len() {
-                for &t in s.connections.targets.get(&(m, pin)).map_or(&[][..], |v| v) {
+                for t in s.connections.targets_of((m, pin)) {
                     if inside.contains(&t.0) || !self.node_of.contains_key(&t.0) {
                         continue;
                     }
@@ -1235,7 +1277,7 @@ impl<'a> Tree<'a> {
         let mut vote = 0i64;
         for &a in &la {
             for pin in 0..s.pins(a).len() {
-                for &t in s.connections.targets.get(&(a, pin)).map_or(&[][..], |v| v) {
+                for t in s.connections.targets_of((a, pin)) {
                     if !lb.contains(&t.0) || !s.connections.routed((a, pin), t) {
                         continue;
                     }
@@ -2070,17 +2112,38 @@ impl<'a> Tree<'a> {
         let middle = |k: usize, axis: usize| -> Q {
             s.box_offset(k, ori[k]).map_or_else(Q::zero, |b| (&b[axis] + &b[axis + 2]) / int(2))
         };
-        let nets = |k: usize| -> BTreeSet<usize> {
-            let mut out = BTreeSet::new();
+        // Precompute non-rail signal nets per leaf once; global high-fanout nets (e.g. an
+        // untagged ground/supply bus across hundreds of devices in 0.4) would otherwise generate
+        // O(N^2) cross-row alignment ties between unrelated elements.
+        const MAX_ALIGN_NET_PINS: usize = 64;
+        let mut leaf_nets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &k in &self.leaves {
+            let mut ns = Vec::new();
             for pin in 0..s.pins(k).len() {
                 for &i in s.connections.nets_of.get(&(k, pin)).map_or(&[][..], |v| v) {
                     let net = &s.connections.nets[i];
-                    if !(net.supply || net.ground) {
-                        out.insert(i);
+                    if !(net.supply || net.ground) && net.pins.len() <= MAX_ALIGN_NET_PINS {
+                        ns.push(i);
                     }
                 }
             }
-            out
+            ns.sort_unstable();
+            ns.dedup();
+            if !ns.is_empty() {
+                leaf_nets.insert(k, ns);
+            }
+        }
+        let shares_net = |a: usize, b: usize| -> bool {
+            let (Some(na), Some(nb)) = (leaf_nets.get(&a), leaf_nets.get(&b)) else { return false };
+            let (mut i, mut j) = (0, 0);
+            while i < na.len() && j < nb.len() {
+                match na[i].cmp(&nb[j]) {
+                    std::cmp::Ordering::Equal => return true,
+                    std::cmp::Ordering::Less => i += 1,
+                    std::cmp::Ordering::Greater => j += 1,
+                }
+            }
+            false
         };
         let mut align: Vec<Tie> = Vec::new();
         for (dir, items) in &walk.lists {
@@ -2107,10 +2170,13 @@ impl<'a> Tree<'a> {
                         if !crate::budget::permit(crate::budget::Step::Structure, 1) {
                             return Pull { layers: vec![straight, align] };
                         }
+                        if !shares_net(a, b) {
+                            continue;
+                        }
                         let Some((depth, ..)) = lca(&walk, a, b) else { continue };
                         let open = exposed(&walk.chains[&a], depth + 1, to_next)
                             && exposed(&walk.chains[&b], depth + 1, to_previous);
-                        if open && !nets(a).is_disjoint(&nets(b)) {
+                        if open {
                             align.push(Tie {
                                 axis,
                                 a,

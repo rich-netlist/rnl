@@ -26,6 +26,7 @@ pub(super) fn defaults(
 ) -> bool {
     let _span = crate::profile::span(if final_output { "output" } else { "lines" }, "auto-defaults");
     if problem.version != "0.4"
+        || problem.routes.is_empty()
         || routing.written_path_error.is_some()
         || routing.annotation_error.is_some()
         || !final_output && crate::budget::stopped()
@@ -275,6 +276,16 @@ pub(crate) fn finish(
             routing.drawn.insert(j + 1, d);
         }
     }
+    let mut routes_of_wire: Vec<Vec<usize>> = vec![Vec::new(); problem.wires.len()];
+    for (r, route) in problem.routes.iter().enumerate() {
+        for &w in &route.wires {
+            if let Some(slot) = routes_of_wire.get_mut(w) {
+                if !slot.contains(&r) {
+                    slot.push(r);
+                }
+            }
+        }
+    }
     let mut written: Vec<WrittenPath> = Vec::new();
     for (w, wire) in problem.wires.iter().enumerate() {
         let auto = wire.mode == "auto" && wire.default_auto;
@@ -288,9 +299,9 @@ pub(crate) fn finish(
             }
         };
         let mut rewrite = auto && points.iter().any(|p| matches!(p.0, WirePoint::Bend(_)));
-        if !wire.bus && problem.routes.iter().any(|r| r.wires.contains(&w)) {
+        if !wire.bus && !routes_of_wire[w].is_empty() {
             for (v, path) in routing.wires.iter().zip(&routing.paths) {
-                if problem.routes.get(v.route).is_none_or(|r| !r.wires.contains(&w)) {
+                if !routes_of_wire[w].contains(&v.route) {
                     continue;
                 }
                 for (end, at) in [(v.points.first(), path.first()), (v.points.last(), path.last())] {
@@ -311,11 +322,25 @@ pub(crate) fn finish(
     }
     type Segment = ([Q; 2], [Q; 2]);
     type Tree = (usize, usize);
-    let mut segs: BTreeMap<Tree, Vec<Segment>> = BTreeMap::new();
+    #[derive(Default)]
+    struct TreeSegs {
+        horiz: BTreeMap<Q, Vec<Segment>>,
+        vert: BTreeMap<Q, Vec<Segment>>,
+        oblique: Vec<Segment>,
+    }
+    let mut segs: BTreeMap<Tree, TreeSegs> = BTreeMap::new();
     let mut at_place: BTreeMap<(Tree, [Q; 2]), Vec<WirePoint>> = BTreeMap::new();
     let mut count = |tree: Tree, points: &[(WirePoint, [Q; 2])], places: bool| {
         for s in points.windows(2).filter(|s| s[0].1 != s[1].1) {
-            segs.entry(tree).or_default().push((s[0].1.clone(), s[1].1.clone()));
+            let entry = segs.entry(tree).or_default();
+            let seg = (s[0].1.clone(), s[1].1.clone());
+            if seg.0[1] == seg.1[1] {
+                entry.horiz.entry(seg.0[1].clone()).or_default().push(seg);
+            } else if seg.0[0] == seg.1[0] {
+                entry.vert.entry(seg.0[0].clone()).or_default().push(seg);
+            } else {
+                entry.oblique.push(seg);
+            }
         }
         for p in points.iter().filter(|_| places) {
             at_place.entry((tree, p.1.clone())).or_default().push(p.0.clone());
@@ -331,14 +356,13 @@ pub(crate) fn finish(
     }
     for (w, points, _) in &written {
         let wire = &problem.wires[*w];
-        let trees: Vec<usize> =
-            problem.routes.iter().enumerate().filter(|(_, r)| r.wires.contains(w)).map(|(r, _)| r).collect();
+        let trees = &routes_of_wire[*w];
         if trees.is_empty() {
             for n in 0..wire.nets.len().max(1) {
                 count((problem.routes.len() + w, n), points, n == 0 || !wire.bus);
             }
         } else {
-            for tree in trees {
+            for &tree in trees {
                 let places = !wire.bus || wire.nets.first().is_some_and(|net| problem.routes[tree].net == *net);
                 count((tree, 0), points, places);
             }
@@ -387,12 +411,21 @@ pub(crate) fn finish(
     let mut bends: Vec<(usize, [Q; 2])> = Vec::new();
     for ((net, at), there) in &at_place {
         let mut ways: BTreeSet<(i64, i64)> = BTreeSet::new();
-        for (a, b) in segs.get(net).into_iter().flatten() {
-            if a == at || within(at, a, b) {
-                ways.insert((sign(&b[0] - &a[0]), sign(&b[1] - &a[1])));
-            }
-            if b == at || within(at, a, b) {
-                ways.insert((sign(&a[0] - &b[0]), sign(&a[1] - &b[1])));
+        if let Some(tree_segs) = segs.get(net) {
+            let candidates = tree_segs
+                .horiz
+                .get(&at[1])
+                .into_iter()
+                .flatten()
+                .chain(tree_segs.vert.get(&at[0]).into_iter().flatten())
+                .chain(tree_segs.oblique.iter());
+            for (a, b) in candidates {
+                if a == at || within(at, a, b) {
+                    ways.insert((sign(&b[0] - &a[0]), sign(&b[1] - &a[1])));
+                }
+                if b == at || within(at, a, b) {
+                    ways.insert((sign(&a[0] - &b[0]), sign(&a[1] - &b[1])));
+                }
             }
         }
         if ways.is_empty() {

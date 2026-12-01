@@ -64,7 +64,11 @@ pub(crate) struct Entry {
 pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing: &Routing) -> Result<Routed, usize> {
     let drawn = &s.connections.drawn;
     // a net by the first entry drawn with its name
-    let net = |d: usize| drawn.iter().position(|e| drawn.get(d).is_some_and(|x| x.net == e.net)).unwrap_or(d);
+    let mut first_by_name: BTreeMap<&str, usize> = BTreeMap::new();
+    for (idx, e) in drawn.iter().enumerate() {
+        first_by_name.entry(e.net.as_str()).or_insert(idx);
+    }
+    let net = |d: usize| drawn.get(d).and_then(|x| first_by_name.get(x.net.as_str()).copied()).unwrap_or(d);
     let mut paths: Vec<(usize, Vec<[Q; 2]>)> =
         routing.drawn.iter().zip(&routing.paths).map(|(d, path)| (net(*d), path.clone())).collect();
     let first_written = drawn.len().saturating_sub(problem.wires.len());
@@ -128,10 +132,111 @@ pub(crate) fn misleading(
         .flat_map(|(i, (_, path))| path.windows(2).map(move |w| (i, &w[0], &w[1])))
         .filter(|(_, a, b)| a != b)
         .collect();
+    let mut h_by_y: BTreeMap<&Q, Vec<(&Q, &Q, usize)>> = BTreeMap::new();
+    let mut v_by_x: BTreeMap<&Q, Vec<(&Q, &Q, usize)>> = BTreeMap::new();
+    let mut oblique: Vec<usize> = Vec::new();
+    for (idx, &(i, a, b)) in segments.iter().enumerate() {
+        if a[1] == b[1] {
+            let (lo, hi) = span(a, b, 0);
+            h_by_y.entry(&a[1]).or_default().push((lo, hi, i));
+        } else if a[0] == b[0] {
+            let (lo, hi) = span(a, b, 1);
+            v_by_x.entry(&a[0]).or_default().push((lo, hi, i));
+        } else {
+            oblique.push(idx);
+        }
+    }
+    let mut h_max_len: BTreeMap<&Q, Q> = BTreeMap::new();
     let mut count = 0;
-    for (n, (i, a, b)) in segments.iter().enumerate() {
-        for (j, c, d) in &segments[n + 1..] {
-            if nets[*i].is_disjoint(&nets[*j]) && touch(a, b, c, d) {
+    for (&y, list) in &mut h_by_y {
+        list.sort_by(|a, b| a.0.cmp(b.0));
+        let mut ml = Q::zero();
+        for &(lo, hi, _) in list.iter() {
+            let len = hi - lo;
+            if len > ml {
+                ml = len;
+            }
+        }
+        h_max_len.insert(y, ml);
+        for (m, &(_, hi_a, i)) in list.iter().enumerate() {
+            for &(lo_c, _, j) in &list[m + 1..] {
+                if lo_c > hi_a {
+                    break;
+                }
+                if nets[i].is_disjoint(&nets[j]) {
+                    count += 1;
+                }
+            }
+        }
+    }
+    let mut v_max_len: BTreeMap<&Q, Q> = BTreeMap::new();
+    for (&x, list) in &mut v_by_x {
+        list.sort_by(|a, b| a.0.cmp(b.0));
+        let mut ml = Q::zero();
+        for &(lo, hi, _) in list.iter() {
+            let len = hi - lo;
+            if len > ml {
+                ml = len;
+            }
+        }
+        v_max_len.insert(x, ml);
+        for (m, &(_, hi_a, i)) in list.iter().enumerate() {
+            for &(lo_c, _, j) in &list[m + 1..] {
+                if lo_c > hi_a {
+                    break;
+                }
+                if nets[i].is_disjoint(&nets[j]) {
+                    count += 1;
+                }
+            }
+        }
+    }
+    // H-V touches: Pass 1 checks H endpoints (hx0, y) and (hx1, y) against V segments at x == hx.
+    for (&y, list) in &h_by_y {
+        for &(hx0, hx1, i) in list {
+            for hx in [hx0, hx1] {
+                if let Some(vs) = v_by_x.get(hx) {
+                    let cutoff = y - &v_max_len[hx];
+                    let start = vs.partition_point(|&(vy0, _, _)| vy0 < &cutoff);
+                    for &(vy0, vy1, j) in &vs[start..] {
+                        if vy0 > y {
+                            break;
+                        }
+                        if y <= vy1 && nets[i].is_disjoint(&nets[j]) {
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Pass 2 checks V endpoints (x, vy0) and (x, vy1) strictly inside H segments (hx0 < x < hx1)
+    // so corners (x == hx0 or x == hx1) counted in Pass 1 are never double-counted.
+    for (&x, list) in &v_by_x {
+        for &(vy0, vy1, j) in list {
+            for vy in [vy0, vy1] {
+                if let Some(hs) = h_by_y.get(vy) {
+                    let cutoff = x - &h_max_len[vy];
+                    let start = hs.partition_point(|&(hx0, _, _)| hx0 < &cutoff);
+                    for &(hx0, hx1, i) in &hs[start..] {
+                        if hx0 >= x {
+                            break;
+                        }
+                        if x < hx1 && nets[i].is_disjoint(&nets[j]) {
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (pos, &idx) in oblique.iter().enumerate() {
+        let (i, a, b) = segments[idx];
+        for (other, &(j, c, d)) in segments.iter().enumerate() {
+            if other == idx || (c[0] != d[0] && c[1] != d[1] && oblique[..pos].contains(&other)) {
+                continue;
+            }
+            if nets[i].is_disjoint(&nets[j]) && touch(a, b, c, d) {
                 count += 1;
             }
         }
@@ -151,12 +256,60 @@ pub(crate) fn misleading(
             }
         }
     }
+    let mut pin_pts: Vec<([Q; 2], &BTreeSet<&str>)> = Vec::new();
     for (&(k, pin), names) in pins.iter().filter(|((k, _), _)| s.objects.get(*k).is_some_and(|o| !o.left_free)) {
         if names.is_empty() {
             continue;
         }
-        let Some(p) = s.pin_at(origins, &g.orient, k, pin) else { continue };
-        count += segments.iter().filter(|(i, a, b)| nets[*i].is_disjoint(names) && on_segment(&p, a, b)).count();
+        if let Some(p) = s.pin_at(origins, &g.orient, k, pin) {
+            pin_pts.push((p, names));
+        }
+    }
+    pin_pts.sort_by(|a, b| a.0[0].cmp(&b.0[0]).then_with(|| a.0[1].cmp(&b.0[1])));
+    let mut pins_by_y: BTreeMap<&Q, Vec<(&Q, &BTreeSet<&str>)>> = BTreeMap::new();
+    let mut pins_by_x: BTreeMap<&Q, Vec<(&Q, &BTreeSet<&str>)>> = BTreeMap::new();
+    for (p, names) in &pin_pts {
+        pins_by_y.entry(&p[1]).or_default().push((&p[0], *names));
+        pins_by_x.entry(&p[0]).or_default().push((&p[1], *names));
+    }
+    for &(i, a, b) in &segments {
+        let (lo_x, hi_x) = span(a, b, 0);
+        if a[1] == b[1] {
+            if let Some(row) = pins_by_y.get(&a[1]) {
+                let start = row.partition_point(|&(px, _)| px < lo_x);
+                for &(px, names) in &row[start..] {
+                    if px > hi_x {
+                        break;
+                    }
+                    if nets[i].is_disjoint(names) {
+                        count += 1;
+                    }
+                }
+            }
+        } else if a[0] == b[0] {
+            if let Some(col) = pins_by_x.get(&a[0]) {
+                let (lo_y, hi_y) = span(a, b, 1);
+                let start = col.partition_point(|&(py, _)| py < lo_y);
+                for &(py, names) in &col[start..] {
+                    if py > hi_y {
+                        break;
+                    }
+                    if nets[i].is_disjoint(names) {
+                        count += 1;
+                    }
+                }
+            }
+        } else {
+            let start = pin_pts.partition_point(|(p, _)| &p[0] < lo_x);
+            for (p, names) in &pin_pts[start..] {
+                if &p[0] > hi_x {
+                    break;
+                }
+                if nets[i].is_disjoint(names) && on_segment(p, a, b) {
+                    count += 1;
+                }
+            }
+        }
     }
     if !s.language04 {
         count += wire_over_symbol(problem, s, origins, g, routed);
@@ -197,17 +350,34 @@ pub(crate) fn wire_over_symbol(
         }
     };
     let nets: Vec<BTreeSet<&str>> = routed.paths.iter().map(|(d, _)| nets_of(*d)).collect();
-    let segments: Vec<(usize, &[Q; 2], &[Q; 2])> = routed
+    let segments: Vec<(&Q, &Q, &[Q; 2], &[Q; 2])> = routed
         .paths
         .iter()
         .enumerate()
         .filter(|(i, _)| !nets[*i].is_empty())
-        .flat_map(|(i, (_, path))| path.windows(2).map(move |w| (i, &w[0], &w[1])))
-        .filter(|(_, a, b)| a != b)
+        .flat_map(|(_, (_, path))| path.windows(2).map(|w| (&w[0], &w[1])))
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| {
+            let (lo, hi) = span(a, b, 0);
+            (lo, hi, a, b)
+        })
         .collect();
-    let mut count = 0;
+    if segments.is_empty() {
+        return 0;
+    }
+    let mut bodies: Vec<([Q; 4], Vec<[Q; 2]>)> = Vec::new();
+    let mut max_w = Q::zero();
+    let mut max_h = Q::zero();
     for k in (0..s.objects.len()).filter(|&k| solid(s, k)) {
         let Some(b) = s.box_at(origins, &g.orient, k) else { continue };
+        let w = &b[2] - &b[0];
+        if w > max_w {
+            max_w = w;
+        }
+        let h = &b[3] - &b[1];
+        if h > max_h {
+            max_h = h;
+        }
         let inner: Vec<[Q; 2]> = s
             .connections
             .nets_of
@@ -215,8 +385,51 @@ pub(crate) fn wire_over_symbol(
             .filter_map(|(&(_, pin), _)| s.pin_at(origins, &g.orient, k, pin))
             .filter(|p| b[0] < p[0] && p[0] < b[2] && b[1] < p[1] && p[1] < b[3])
             .collect();
-        count +=
-            segments.iter().filter(|(_, p, q)| through(&b, p, q) && !inner.iter().any(|x| x == *p || x == *q)).count();
+        bodies.push((b, inner));
+    }
+    bodies.sort_by(|a, b| a.0[0].cmp(&b.0[0]));
+    let mut by_y: Vec<usize> = (0..bodies.len()).collect();
+    by_y.sort_by(|&a, &b| bodies[a].0[1].cmp(&bodies[b].0[1]));
+    let mut count = 0;
+    for &(lo_x, hi_x, p, q) in &segments {
+        if p[1] == q[1] {
+            let y = &p[1];
+            let cutoff = y - &max_h;
+            let start = by_y.partition_point(|&idx| bodies[idx].0[1] <= cutoff);
+            for &idx in &by_y[start..] {
+                let (b, inner) = &bodies[idx];
+                if &b[1] >= y {
+                    break;
+                }
+                if y < &b[3] && lo_x < &b[2] && &b[0] < hi_x && !inner.iter().any(|x| x == p || x == q) {
+                    count += 1;
+                }
+            }
+        } else if p[0] == q[0] {
+            let x = &p[0];
+            let (lo_y, hi_y) = span(p, q, 1);
+            let cutoff = x - &max_w;
+            let start = bodies.partition_point(|(b, _)| b[0] <= cutoff);
+            for (b, inner) in &bodies[start..] {
+                if &b[0] >= x {
+                    break;
+                }
+                if x < &b[2] && lo_y < &b[3] && &b[1] < hi_y && !inner.iter().any(|pt| pt == p || pt == q) {
+                    count += 1;
+                }
+            }
+        } else {
+            let cutoff = lo_x - &max_w;
+            let start = bodies.partition_point(|(b, _)| b[0] <= cutoff);
+            for (b, inner) in &bodies[start..] {
+                if &b[0] >= hi_x {
+                    break;
+                }
+                if through(b, p, q) && !inner.iter().any(|x| x == p || x == q) {
+                    count += 1;
+                }
+            }
+        }
     }
     count
 }
@@ -329,8 +542,19 @@ pub(crate) fn texts_on_texts(problem: &LevelProblem, s: &Structure, geometry: &G
 /// as the `vdd` of a `$SUPPLY_STUB` turned MX, are not counted, as the pair of the stub and its
 /// host is left out whole (review of the fix of phase 2: 5 of 20 levels of a transistor sweep).
 pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> usize {
-    let bodies: Vec<(usize, [Q; 4])> =
+    let mut bodies: Vec<(usize, [Q; 4])> =
         (0..s.objects.len()).filter(|&k| solid(s, k)).filter_map(|k| Some((k, s.box_at(origins, ori, k)?))).collect();
+    if bodies.is_empty() {
+        return 0;
+    }
+    let mut max_w = Q::zero();
+    for (_, b) in &bodies {
+        let w = &b[2] - &b[0];
+        if w > max_w {
+            max_w = w;
+        }
+    }
+    bodies.sort_by(|a, b| a.1[0].cmp(&b.1[0]));
     let host = |k: usize| s.objects[k].stub.as_ref().map(|stub| stub.host.0);
     let owners: BTreeSet<usize> = s.labels.keys().chain(s.offset_labels.keys()).copied().collect();
     let mut count = 0;
@@ -343,11 +567,21 @@ pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> u
             .chain(s.offset_labels.get(&k).into_iter().flatten().cloned())
             .map(|b| placed(&b))
             .collect();
-        for (j, body) in &bodies {
-            if *j == k || host(*j) == Some(k) || host(k) == Some(*j) {
-                continue;
+        let hk = host(k);
+        for t in &texts {
+            let cutoff = &t[0] - &max_w;
+            let start = bodies.partition_point(|(_, b)| b[0] <= cutoff);
+            for (j, body) in &bodies[start..] {
+                if body[0] >= t[2] {
+                    break;
+                }
+                if *j == k || host(*j) == Some(k) || hk == Some(*j) {
+                    continue;
+                }
+                if over(t, body) {
+                    count += 1;
+                }
             }
-            count += texts.iter().filter(|t| over(t, body)).count();
         }
     }
     count

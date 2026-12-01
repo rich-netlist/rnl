@@ -52,14 +52,18 @@ pub(crate) fn near_pins(
             .or_default()
             .extend(path.windows(2).filter(|p| p[0] != p[1]).map(|p| (p[0].clone(), p[1].clone())));
     }
+    let mut routes_of_wire: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, r) in problem.routes.iter().enumerate() {
+        for &w in &r.wires {
+            routes_of_wire.entry(w).or_default().push(i);
+        }
+    }
     for (w, wire) in problem.wires.iter().enumerate() {
         let Ok(Some(path)) = crate::route::written_path(problem, g, w) else { continue };
-        let mut trees: Vec<usize> =
-            problem.routes.iter().enumerate().filter(|(_, r)| r.wires.contains(&w)).map(|(i, _)| i).collect();
-        if trees.is_empty() {
-            trees.push(problem.routes.len() + w);
-        }
-        for tree in trees {
+        let trees: &[usize] = routes_of_wire.get(&w).map_or(&[], Vec::as_slice);
+        let fallback = [problem.routes.len() + w];
+        let trees = if trees.is_empty() { &fallback[..] } else { trees };
+        for &tree in trees {
             add_pins(tree, &wire.anchors);
             segs.entry(tree)
                 .or_default()

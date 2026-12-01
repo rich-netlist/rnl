@@ -113,18 +113,19 @@ fn overlap(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     }
 }
 fn valid(pts: &[Pt]) -> bool {
-    let segments: Vec<_> = pts.windows(2).map(|p| (p[0], p[1])).collect();
+    let n = pts.len().saturating_sub(1);
     let mut last: Option<Dir> = None;
-    for (i, &(a, b)) in segments.iter().enumerate() {
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[i + 1]);
         let d = direction(a, b);
         if d == (0, 0) || d.0 != 0 && d.1 != 0 || last.is_some_and(|v| v == d || opposite(v, d)) {
             return false;
         }
-        if (i > 0 && on(pts[0], a, b)) || (i + 1 < segments.len() && on(*pts.last().unwrap(), a, b)) {
+        if (i > 0 && on(pts[0], a, b)) || (i + 1 < n && on(pts[n], a, b)) {
             return false;
         }
-        for &(c, e) in segments.iter().take(i.saturating_sub(1)) {
-            if overlap(a, b, c, e) {
+        for j in 0..i.saturating_sub(1) {
+            if overlap(a, b, pts[j], pts[j + 1]) {
                 return false;
             }
         }
@@ -149,133 +150,168 @@ fn scaled_delta(a: f64, b: f64, scale: f64) -> f64 {
         a / scale - b / scale
     }
 }
-fn coords(a: f64, b: f64) -> Vec<f64> {
-    let mut v = vec![a, b, a + 1.0, a - 1.0, b + 1.0, b - 1.0, midpoint(a, b)];
-    v.retain(|v| v.is_finite());
-    v.sort_by(f64::total_cmp);
-    v.dedup_by(|a, b| *a == *b);
-    v
+fn coords(a: f64, b: f64) -> ([f64; 7], usize) {
+    let raw = [a, b, a + 1.0, a - 1.0, b + 1.0, b - 1.0, midpoint(a, b)];
+    let mut buf = [0.0_f64; 7];
+    let mut len = 0;
+    for v in raw {
+        if v.is_finite() {
+            buf[len] = v;
+            len += 1;
+        }
+    }
+    buf[..len].sort_by(f64::total_cmp);
+    let mut unique = 0;
+    for i in 0..len {
+        if unique == 0 || buf[i] != buf[unique - 1] {
+            buf[unique] = buf[i];
+            unique += 1;
+        }
+    }
+    (buf, unique)
+}
+struct EvalCtx<'a> {
+    a: Pt,
+    da: Option<Direction>,
+    b: Pt,
+    db: Option<Direction>,
+    xs: &'a [f64],
+    ys: &'a [f64],
+    mid: Pt,
+    ccw: Option<Dir>,
+    scale: f64,
+    best: Vec<Candidate>,
+    round_min_bends: Option<usize>,
+}
+impl EvalCtx<'_> {
+    fn visit(&mut self, bends: usize, first_h: bool, k: usize, pts: &mut [Pt; 6], x: f64, y: f64) {
+        if k == bends {
+            let last_h = (bends % 2 == 0) == first_h;
+            if (last_h && y != self.b.1) || (!last_h && x != self.b.0) {
+                return;
+            }
+            pts[bends + 1] = self.b;
+            let slice = &pts[..bends + 2];
+            if !valid(slice) {
+                return;
+            }
+            let first = direction(slice[0], slice[1]);
+            let last = direction(slice[bends], self.b);
+            let turn_a = match self.da {
+                Some(d) if d.vector() == first => 0u8,
+                Some(d) if opposite(d.vector(), first) => return,
+                Some(_) => 1,
+                None => 0,
+            };
+            let turn_b = match self.db {
+                Some(d) if opposite(d.vector(), last) => 0u8,
+                Some(d) if d.vector() == last => return,
+                Some(_) => 1,
+                None => 0,
+            };
+            let mut length = 0.0;
+            for i in 0..bends + 1 {
+                length += scaled_delta(slice[i + 1].0, slice[i].0, self.scale).abs()
+                    + scaled_delta(slice[i + 1].1, slice[i].1, self.scale).abs();
+            }
+            let inner = &slice[1..bends + 1];
+            let mut deviation = 0.0;
+            for q in inner {
+                deviation += scaled_delta(q.0, self.mid.0, self.scale)
+                    .abs()
+                    .min(scaled_delta(q.1, self.mid.1, self.scale).abs());
+            }
+            let side = self.ccw.map_or(0.0, |d| {
+                -inner
+                    .iter()
+                    .map(|q| (q.0 / self.scale) * f64::from(d.0) + (q.1 / self.scale) * f64::from(d.1))
+                    .sum::<f64>()
+            });
+            if !length.is_finite() || !deviation.is_finite() || !side.is_finite() {
+                return;
+            }
+            let total_bends = bends + usize::from(turn_a + turn_b);
+            self.round_min_bends = Some(self.round_min_bends.map_or(total_bends, |m| m.min(total_bends)));
+            let cand = Candidate {
+                points: Vec::new(),
+                first,
+                last,
+                bends: total_bends,
+                turns: turn_a + turn_b,
+                turn_first: turn_a,
+                length,
+                deviation,
+                horizontal: u8::from(first.1 != 0),
+                side,
+            };
+            if let Some(i) = self.best.iter().position(|p| p.first == cand.first && p.last == cand.last) {
+                if cand.cmp_key(&self.best[i]) == Ordering::Less {
+                    self.best[i] = Candidate { points: slice.to_vec(), ..cand };
+                }
+            } else {
+                self.best.push(Candidate { points: slice.to_vec(), ..cand });
+            }
+            return;
+        }
+        let horiz = (k % 2 == 0) == first_h;
+        if k + 1 == bends {
+            let v = if horiz { self.b.0 } else { self.b.1 };
+            let (nx, ny) = if horiz { (v, y) } else { (x, v) };
+            pts[k + 1] = (nx, ny);
+            self.visit(bends, first_h, k + 1, pts, nx, ny);
+        } else if horiz {
+            for i in 0..self.xs.len() {
+                let v = self.xs[i];
+                pts[k + 1] = (v, y);
+                self.visit(bends, first_h, k + 1, pts, v, y);
+            }
+        } else {
+            for i in 0..self.ys.len() {
+                let v = self.ys[i];
+                pts[k + 1] = (x, v);
+                self.visit(bends, first_h, k + 1, pts, x, v);
+            }
+        }
+    }
 }
 fn candidates(a: Pt, da: Option<Direction>, b: Pt, db: Option<Direction>, single: bool, scale: f64) -> Vec<Candidate> {
-    let xs = coords(a.0, b.0);
-    let ys = coords(a.1, b.1);
+    let (xs_buf, xs_len) = coords(a.0, b.0);
+    let (ys_buf, ys_len) = coords(a.1, b.1);
     let mid = (midpoint(a.0, b.0), midpoint(a.1, b.1));
     let ccw = da.or(db).map(|d| {
         let v = d.vector();
         (-v.1, v.0)
     });
-    let mut all = Vec::new();
+    let mut ctx = EvalCtx {
+        a,
+        da,
+        b,
+        db,
+        xs: &xs_buf[..xs_len],
+        ys: &ys_buf[..ys_len],
+        mid,
+        ccw,
+        scale,
+        best: Vec::new(),
+        round_min_bends: None,
+    };
     let mut min_bends = None;
+    let mut pts = [a; 6];
     for bends in 0..=4 {
-        let start_len = all.len();
+        ctx.round_min_bends = None;
         for first_h in [true, false] {
-            let mut combos = vec![Vec::<f64>::new()];
-            for k in 0..bends {
-                // The final bend must share the unchanged axis with B. Enumerating all other
-                // values only to discard them afterward multiplies the hot path by up to seven.
-                let fixed = [if (k % 2 == 0) == first_h { b.0 } else { b.1 }];
-                let vals: &[f64] = if k + 1 == bends {
-                    &fixed
-                } else if (k % 2 == 0) == first_h {
-                    &xs
-                } else {
-                    &ys
-                };
-                let mut next = Vec::with_capacity(combos.len() * vals.len());
-                for c in &combos {
-                    for &v in vals {
-                        let mut c = c.clone();
-                        c.push(v);
-                        next.push(c);
-                    }
-                }
-                combos = next;
-            }
-            for combo in combos {
-                let mut x = a.0;
-                let mut y = a.1;
-                let mut pts = vec![a];
-                for (k, &v) in combo.iter().enumerate() {
-                    if (k % 2 == 0) == first_h {
-                        x = v
-                    } else {
-                        y = v
-                    };
-                    pts.push((x, y));
-                }
-                let last_h = (bends % 2 == 0) == first_h;
-                if (last_h && y != b.1) || (!last_h && x != b.0) {
-                    continue;
-                }
-                pts.push(b);
-                if !valid(&pts) {
-                    continue;
-                }
-                let first = direction(pts[0], pts[1]);
-                let last = direction(pts[pts.len() - 2], b);
-                // a directed end is left along its direction and reached against it, or at a right
-                // angle, which counts as a bend; never backwards
-                let turn_a = match da {
-                    Some(d) if d.vector() == first => 0u8,
-                    Some(d) if opposite(d.vector(), first) => continue,
-                    Some(_) => 1,
-                    None => 0,
-                };
-                let turn_b = match db {
-                    Some(d) if opposite(d.vector(), last) => 0u8,
-                    Some(d) if d.vector() == last => continue,
-                    Some(_) => 1,
-                    None => 0,
-                };
-                let length = pts
-                    .windows(2)
-                    .map(|v| scaled_delta(v[1].0, v[0].0, scale).abs() + scaled_delta(v[1].1, v[0].1, scale).abs())
-                    .sum::<f64>();
-                let inner = &pts[1..pts.len() - 1];
-                let deviation = inner
-                    .iter()
-                    .map(|q| scaled_delta(q.0, mid.0, scale).abs().min(scaled_delta(q.1, mid.1, scale).abs()))
-                    .sum::<f64>();
-                let side = ccw.map_or(0.0, |d| {
-                    -inner.iter().map(|q| (q.0 / scale) * f64::from(d.0) + (q.1 / scale) * f64::from(d.1)).sum::<f64>()
-                });
-                if !length.is_finite() || !deviation.is_finite() || !side.is_finite() {
-                    continue;
-                }
-                all.push(Candidate {
-                    points: pts,
-                    first,
-                    last,
-                    bends: bends + usize::from(turn_a + turn_b),
-                    turns: turn_a + turn_b,
-                    turn_first: turn_a,
-                    length,
-                    deviation,
-                    horizontal: u8::from(first.1 != 0),
-                    side,
-                });
-            }
+            pts[0] = ctx.a;
+            ctx.visit(bends, first_h, 0, &mut pts, ctx.a.0, ctx.a.1);
         }
         // the fewest bends found, end turns counted: a later round has more bends of its own
-        if let Some(n) = all[start_len..].iter().map(|c| c.bends).min() {
+        if let Some(n) = ctx.round_min_bends {
             min_bends = Some(min_bends.map_or(n, |m: usize| m.min(n)));
         }
         if single && min_bends.is_some_and(|n| bends >= n) || min_bends.is_some_and(|n| bends >= n + 2) {
             break;
         }
     }
-    // Only the best path per pair of end directions can improve a global solution.
-    let mut best: Vec<Candidate> = Vec::new();
-    for c in all {
-        if let Some(i) = best.iter().position(|p| p.first == c.first && p.last == c.last) {
-            if c.cmp_key(&best[i]) == Ordering::Less {
-                best[i] = c;
-            }
-        } else {
-            best.push(c);
-        }
-    }
-    best
+    ctx.best
 }
 #[derive(Clone)]
 struct State {

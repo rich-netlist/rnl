@@ -216,3 +216,137 @@ C1 1 3 1p
         }
     }
 }
+
+struct InstantClock(std::time::Instant);
+impl rnl_solver::Clock for InstantClock {
+    fn check_every(&self) -> u64 {
+        rnl_solver::WALL_CLOCK_CHECK_EVERY
+    }
+    fn elapsed(&self) -> f64 {
+        self.0.elapsed().as_secs_f64()
+    }
+}
+
+fn placed_grid_netlist(n: usize, unplaced_every: usize, conflicts: usize) -> String {
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let mut lines = vec![
+        format!("* Grid of {n} resistors"),
+        r#"* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }"#.to_string(),
+    ];
+    for i in 0..n {
+        lines.push(format!("R{i} n{i} n{} 1k", (i + 1) % n));
+    }
+    lines.push("* @RNL {".to_string());
+    let mut stmts = Vec::new();
+    for i in 0..n {
+        if unplaced_every > 0 && i % unplaced_every == 0 {
+            continue;
+        }
+        let row = i / cols;
+        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        stmts.push(format!(r#"#R{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 12, row * 10));
+    }
+    for i in 0..conflicts {
+        let a = i % n;
+        let b = (i + 7) % n;
+        if i % 2 == 0 {
+            stmts.push(format!(r#"{{#R{a} #R{b}}} @ALIGN("y")"#));
+        } else {
+            stmts.push(format!(r#"#R{a} #R{b} @DISTANCE("x", min=20)"#));
+        }
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        stmts.push(format!("&n{j} @WIRE {{#R{i}::n #R{j}::p}}"));
+    }
+    let last = stmts.len().saturating_sub(1);
+    for (idx, s) in stmts.into_iter().enumerate() {
+        let sep = if idx < last { ";" } else { "" };
+        lines.push(format!("*   {s}{sep}"));
+    }
+    lines.push("* }".to_string());
+    lines.push(".end".to_string());
+    lines.join("\n") + "\n"
+}
+
+fn shared_net_mos_netlist(n: usize, unplaced_every: usize) -> String {
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let mut lines = vec![
+        format!("* Grid of {n} MOSFETs sharing ground net 0"),
+        r#"* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }"#.to_string(),
+        ".model nch nmos level=1 vto=0.5".to_string(),
+    ];
+    for i in 0..n {
+        lines.push(format!("M{i} n{} n{i} 0 0 nch W=2u L=0.5u", (i + 1) % n));
+    }
+    lines.push("* @RNL {".to_string());
+    let mut stmts = Vec::new();
+    for i in 0..n {
+        if unplaced_every > 0 && i % unplaced_every == 0 {
+            continue;
+        }
+        let row = i / cols;
+        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        stmts.push(format!(r#"#M{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 14, row * 12));
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        stmts.push(format!("&n{j} @WIRE {{#M{i}::d #M{j}::g}}"));
+    }
+    let last = stmts.len().saturating_sub(1);
+    for (idx, s) in stmts.into_iter().enumerate() {
+        let sep = if idx < last { ";" } else { "" };
+        lines.push(format!("*   {s}{sep}"));
+    }
+    lines.push("* }".to_string());
+    lines.push(".end".to_string());
+    lines.join("\n") + "\n"
+}
+
+/// Regression test for #1024: a large placed 0.4 level finishes within its time limit without
+/// quadratic blowup in `resolve`, `structure`, or `tree`.
+#[test]
+fn large_placed_grid_solves_within_time_limit() {
+    let n = 800;
+    let text = placed_grid_netlist(n, 0, 0);
+    let files = MemoryProvider::new().with("/w/grid800.sp", &text);
+    let p = problems("/w/grid800.sp", &files).into_iter().next().unwrap();
+    let options = SolverOptions::default().with_config(r#"limit="time",seconds=10"#).unwrap();
+    let started = std::time::Instant::now();
+    let solved = rnl_solver::solve_with_clock(&p, &options, &InstantClock(started));
+    let elapsed = started.elapsed().as_secs_f64();
+    assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
+    assert_eq!(solved.report.kept.len(), p.facts.len());
+    assert_eq!(solved.report.budget.unwrap().reason, rnl_solver::StopReason::Complete);
+    let ceiling = if cfg!(debug_assertions) { 10.0 } else { 3.0 };
+    assert!(elapsed < ceiling, "large placed grid took {elapsed:.2}s (ceiling {ceiling:.1}s)");
+}
+
+/// Regression test for #1024: a large partially placed level with conflicting constraints and a
+/// large shared-net MOSFET level both respect a short time limit across resolve/structure/tree.
+#[test]
+fn large_partially_placed_and_shared_net_levels_respect_short_time_limit() {
+    let text = placed_grid_netlist(600, 10, 200);
+    let files = MemoryProvider::new().with("/w/partial600.sp", &text);
+    let p = problems("/w/partial600.sp", &files).into_iter().next().unwrap();
+    let options = SolverOptions::default().with_config(r#"limit="time",seconds=1"#).unwrap();
+    let started = std::time::Instant::now();
+    let solved = rnl_solver::solve_with_clock(&p, &options, &InstantClock(started));
+    let elapsed = started.elapsed().as_secs_f64();
+    assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
+    assert!(!solved.solution.placements.is_empty());
+    let ceiling = if cfg!(debug_assertions) { 12.0 } else { 4.0 };
+    assert!(elapsed < ceiling, "partially placed constrained level took {elapsed:.2}s (ceiling {ceiling:.1}s)");
+
+    let mos = shared_net_mos_netlist(400, 10);
+    let files = MemoryProvider::new().with("/w/mos400.sp", &mos);
+    let p = problems("/w/mos400.sp", &files).into_iter().next().unwrap();
+    let options = SolverOptions::default().with_config(r#"limit="time",seconds=2"#).unwrap();
+    let started = std::time::Instant::now();
+    let solved = rnl_solver::solve_with_clock(&p, &options, &InstantClock(started));
+    let elapsed = started.elapsed().as_secs_f64();
+    assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
+    assert!(!solved.solution.placements.is_empty());
+    let mos_ceiling = if cfg!(debug_assertions) { 15.0 } else { 5.0 };
+    assert!(elapsed < mos_ceiling, "shared-net MOSFET level took {elapsed:.2}s (ceiling {mos_ceiling:.1}s)");
+}
