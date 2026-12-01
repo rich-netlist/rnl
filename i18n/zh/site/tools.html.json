@@ -30,7 +30,6 @@
   "01 · Viewers": "01 · 查看器",
   "Both viewers share one interface and one Rust core, drawing each circuit level beside the netlist text, diagnostics and hierarchy. Every panel, overlay and shortcut is documented in the <a href=\"https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md\">viewer UI README</a>.": "两款查看器共用同一套界面与同一个 Rust 核心，在绘制各个电路层级的同时，于侧边栏展示网表文本、诊断信息与层级结构。各个面板、叠加层与快捷键详见<a href=\"https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md\">查看器界面 README</a>。",
   "Inspect every level": "逐层查看",
-  "Pan and zoom each schematic level, step into subcircuits and back, and browse the instance tree or subcircuit index.": "平移与缩放各层原理图，进入子电路或返回上一层，并浏览元件树与子电路索引。",
   "Drawing and text, linked": "原理图与文本联动",
   "Click a device or net in the schematic to mark it in the netlist, or click a diagnostic or unplaced item to jump to its line.": "点击原理图中的器件或网络即可在网表中标出对应位置，点击诊断项或未绘制对象即可跳至所在行。",
   "Edit, apply, save": "编辑、应用、保存",
@@ -157,6 +156,7 @@
   "<code>Shift+R</code> draws the directions of current that the RNL records give as arrows on the drawing. They are off to begin with, and the viewer remembers the choice.": "<code>Shift+R</code> 把 RNL 记录给出的电流方向以箭头画在图上。默认关闭，查看器会记住你的选择。",
   "Check the wiring": "检查连线",
   "<code>L</code> shows the flylines: thin dashed lines between the parts of a net that no wire joins yet. <code>N</code> writes each net’s name on the drawing, and the pointer at rest on an instance or a net shows its name.": "<code>L</code> 显示飞线：在同一网络尚未用导线连起来的各部分之间画细虚线。<code>N</code> 把每个网络的名字写在图上；指针停在实例或网络上时会显示它的名字。",
-  "Seven views, one key each": "七个视图，各有一键",
-  "The keys <code>1</code> to <code>7</code> open the side panel’s views: the Library, the netlist, the hierarchy, a symbol’s preview, the usages, the objects not drawn and the solve. A key also opens a collapsed side panel.": "按 <code>1</code> 到 <code>7</code> 打开侧栏的各个视图：资源库、网表、层级、符号预览、用例、未绘制对象和求解。侧栏收起时，按键也会把它展开。"
+  "Pan and zoom each schematic level, open the selected subcircuit with <code>E</code> and go up to the parent level with <code>Ctrl+E</code>, and browse the instance tree or subcircuit index.": "平移与缩放各层原理图，按 <code>E</code> 进入所选子电路，按 <code>Ctrl+E</code> 返回上一层，并浏览元件树与子电路索引。",
+  "Seven side panels, one key each": "七种侧栏，各有一键",
+  "The keys <code>1</code> to <code>7</code> open the seven side panels: the Library, the netlist, the hierarchy, a symbol’s preview, the usages, the objects not drawn and the solve. A key also opens the side bar when it is collapsed.": "按 <code>1</code> 到 <code>7</code> 打开七种侧栏：资源库、网表、层级、符号预览、用例、未绘制对象和求解。侧栏收起时，按键也会把它展开。"
 }
