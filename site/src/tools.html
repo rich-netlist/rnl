@@ -128,35 +128,35 @@
     <div class="facts tools-facts four">
       <div class="fact">
         <h3><svg class="ico"><use href="#i-eye"/></svg><en>Inspect every level</en></h3>
-        <p><en>Pan and zoom each schematic level, open the selected subcircuit with <code>E</code> and go up to the parent level with <code>Ctrl+E</code>, and browse the instance tree or subcircuit index.</en></p>
+        <p><en>Pan and zoom each schematic level. Press <code>E</code> to open the selected subcircuit and <code>Ctrl+E</code> to go up to the parent level. Jump to any level directly from the instance tree or subcircuit index.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-link"/></svg><en>Drawing and text, linked</en></h3>
-        <p><en>Click a device or net in the schematic to mark it in the netlist, or click a diagnostic or unplaced item to jump to its line.</en></p>
+        <p><en>Click a device or net in the schematic to mark it in the netlist. Click a name or statement in the netlist to select it in the drawing. Diagnostics in Problems and items in Not drawn jump straight to their lines.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-pencil"/></svg><en>Edit, apply, save</en></h3>
-        <p><en>Edit netlist text in place with <code>Ctrl+Q</code>, apply to redraw with <code>Ctrl+Enter</code>, and save with <code>Ctrl+S</code>: back to disk on desktop, or as a download on the web.</en></p>
+        <p><en>Press <code>Ctrl+Q</code> to edit the netlist in place. Press <code>Ctrl+Enter</code> to apply your changes and redraw the schematic. Save with <code>Ctrl+S</code>: the desktop viewer writes back to disk, and the web viewer downloads the file.</en></p>
       </div>
       <div class="fact" id="solve">
         <h3><svg class="ico"><use href="#i-solver"/></svg><en>Solve</en></h3>
-        <p><en>Press <code>F9</code> to place the components that have no position yet and route their nets, as a preview that leaves your files unchanged; the desktop viewer can also save a solved copy. Settings are in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs.</en></p>
+        <p><en>Press <code>F9</code> to place components that have no position yet and route their nets. The result appears as a preview without changing your files, and either viewer can save a solved copy. Settings are in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-layers"/></svg><en>Structures at a glance</en></h3>
-        <p><en>The frames of the structures the netlist names, such as a differential pair or a current mirror, are drawn over the schematic with their roles; <code>Ctrl+R</code> shows or hides them. The Usage view (<code>5</code>) lists them by definition, each with its colour and a check to hide it.</en></p>
+        <p><en>Press <code>Ctrl+R</code> to show or hide frames for declared structures, such as a differential pair or current mirror, with their roles labeled. The Usage panel (<code>5</code>) groups them by definition, giving each usage its own color and visibility checkbox.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-arrow"/></svg><en>Current directions</en></h3>
-        <p><en><code>Shift+R</code> draws the directions of current that the RNL records give as arrows on the drawing. They are off to begin with, and the viewer remembers the choice.</en></p>
+        <p><en>Press <code>Shift+R</code> to draw arrows for the current directions declared in RNL records. They are off by default and toggle independently of usage frames. The viewer remembers your choice.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-check"/></svg><en>Check the wiring</en></h3>
-        <p><en><code>L</code> shows the flylines: thin dashed lines between the parts of a net that no wire joins yet. <code>N</code> writes each net’s name on the drawing, and the pointer at rest on an instance or a net shows its name.</en></p>
+        <p><en>Press <code>L</code> to show flylines: thin dashed lines linking parts of a net not yet joined by a wire. Press <code>N</code> to show each net’s name on the drawing. Hover over any instance or net to see its name.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-list"/></svg><en>Seven side panels, one key each</en></h3>
-        <p><en>The keys <code>1</code> to <code>7</code> open the seven side panels: the Library, the netlist, the hierarchy, a symbol’s preview, the usages, the objects not drawn and the solve. A key also opens the side bar when it is collapsed.</en></p>
+        <p><en>Press <code>1</code> to <code>7</code> to open the seven side panels: Library, Netlist, Hierarchy, Symbol, Usage, Not drawn and Solve. Any of these keys also expands the side panel if it is collapsed.</en></p>
       </div>
     </div>
   </div>
