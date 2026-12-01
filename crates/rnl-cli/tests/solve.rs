@@ -2320,7 +2320,7 @@ R1 a b 1k
     // the entry by its path in the request; a bare include from a search path; the Library's subcircuit with Auto Include
     assert_eq!(read(false), ("/w/top.sp".to_string(), false, true));
     assert_eq!(read(true), ("/w/top.sp".to_string(), true, true));
-    // --request is preview's alone, and a request that is not one says so
+    // `solve` does not take `--request`, and a request that is not JSON says so
     let (code, _, stderr) = rnl(&["solve", "x.json", "--request", "-o", &path_str(&dir)]);
     assert_ne!(code, 0, "{stderr}");
     let bad = dir.join("bad.json");

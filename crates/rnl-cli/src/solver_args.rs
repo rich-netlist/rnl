@@ -306,7 +306,7 @@ pub(crate) fn problem(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
 
 /// `--file` of `solve` and `preview`: the name in the document of the file that the level is
 /// written in. In a request, the file is named as the document names it, and taken as it is.
-fn level_file(args: &Args, provider: &FsProvider) -> Result<Option<String>, Said> {
+fn level_file(args: &Args, provider: &dyn rnl_runtime::source::Provider) -> Result<Option<String>, Said> {
     match &args.only_file {
         Some(given) if !args.request => {
             Ok(Some(rnl_cli::dump::file_in(&args.file, args.dialect.as_deref(), &args.formats, provider, given)?))
@@ -315,61 +315,38 @@ fn level_file(args: &Args, provider: &FsProvider) -> Result<Option<String>, Said
     }
 }
 
-/// What `rnl preview --request` reads: a solve request as the WebAssembly solver takes it, the files
-/// in it ([`rnl_view::RequestFiles`]).
-#[derive(serde::Deserialize)]
-struct SolveRequest {
-    entry: String,
-    dialect: Option<String>,
-    #[serde(default)]
-    formats: std::collections::BTreeMap<String, String>,
-    /// With `--level`, the file of the document the level is written in, as `--file` gives it.
-    #[serde(default)]
-    file: Option<String>,
-    #[serde(flatten)]
-    workspace: rnl_view::RequestFiles,
-}
-
 /// `rnl preview`: as `rnl solve` solves, and nothing written: the Document of the files as solved
 /// and the report, which the desktop viewer shows (decision 0010), and the texts the solve would write
 /// by their paths (`files`), which a viewer draws the preview again from. With `--request`, FILE is a
 /// solve request and the files are its own, read as every viewer reads them, none from disk; `files`
 /// names them by the request's paths.
-pub(crate) fn preview(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said> {
+pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<ExitCode, Said> {
     let solver = configured(args)?;
-    let mut options = SolveOptions {
-        dialect: args.dialect.clone(),
-        formats: args.formats.clone(),
+    let provider = input.provider();
+    let file = match &input.request_file {
+        Some(file) => Some(file.clone()),
+        None => level_file(args, provider)?,
+    };
+    let options = SolveOptions {
+        dialect: input.dialect.clone(),
+        formats: input.formats.clone(),
         std: args.std,
         include_std: args.include_std,
         level: args.level.clone(),
-        file: level_file(args, provider)?,
+        file,
         solver,
         total_seconds: args.solver.timeall,
         whole_readings: false,
     };
-    let opened;
-    let mut asked = std::collections::BTreeMap::new();
-    let (entry, provider): (String, &dyn rnl_runtime::source::Provider) = if args.request {
-        let cannot = |e: String| Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", args.file.display()));
-        let text = std::fs::read_to_string(&args.file).map_err(|e| cannot(e.to_string()))?;
-        let request: SolveRequest = serde_json::from_str(&text).map_err(|e| cannot(e.to_string()))?;
-        options.formats.extend(request.formats);
-        options.dialect = request.dialect.or(options.dialect);
-        options.file = request.file.or(options.file);
-        asked = rnl_cli::preview::request_paths(request.workspace.files.keys()).map_err(cannot)?;
-        opened = request.workspace.open(&options.formats);
-        (request.entry, &opened)
-    } else {
-        (rnl_cli::path_str(&args.file), provider)
-    };
+    let entry = if args.request { input.entry.clone() } else { rnl_cli::path_str(&args.file) };
+    let asked = &input.asked;
     if !args.solver.progress_json {
         let shown = if args.solver.respace {
             rnl_cli::preview::respace(&entry, provider, &options, &WallClock::new(), &|_| true)?
         } else {
             rnl_cli::preview::preview(&entry, provider, &options, &WallClock::new(), &|_| true)?
         };
-        let out = serde_json::json!({ "document": shown.shown(), "report": shown.report, "files": shown.copy.written_by(&asked) });
+        let out = serde_json::json!({ "document": shown.shown(), "report": shown.report, "files": shown.copy.written_by(asked) });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return Ok(ExitCode::SUCCESS);
     }
@@ -393,7 +370,7 @@ pub(crate) fn preview(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
     };
     match shown {
         Ok(shown) => {
-            let out = serde_json::json!({ "document": shown.shown(), "report": shown.report, "files": shown.copy.written_by(&asked) });
+            let out = serde_json::json!({ "document": shown.shown(), "report": shown.report, "files": shown.copy.written_by(asked) });
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
             emit(done(0));
             Ok(ExitCode::SUCCESS)

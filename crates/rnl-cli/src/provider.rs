@@ -57,6 +57,7 @@ impl Provider for FsProvider {
         for d in &self.dirs {
             out.extend(directory_packages(d));
         }
+        out.retain(|p| self.readable(p));
         out
     }
 
@@ -69,6 +70,7 @@ impl Provider for FsProvider {
             files.sort_by_key(|p| p != &direct);
             out.extend(files);
         }
+        out.retain(|p| self.readable(p));
         out
     }
 
@@ -135,6 +137,20 @@ mod tests {
         assert_eq!(p.read(&path_str(&dir.join("in/../out.inc"))), None, "a path that climbs out of it");
         // without --confine, as before
         assert!(FsProvider::new(&[]).read(&path_str(&dir.join("out.inc"))).is_some());
+        // package directories outside the confined folder offer no packages
+        std::fs::write(
+            dir.join("outside.rnl"),
+            "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"outside\", version=\"1.0\") }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("in/inside.rnl"),
+            "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"inside\", version=\"1.0\") }\n",
+        )
+        .unwrap();
+        let pkg = FsProvider::new(&[dir.clone(), dir.join("in")]).confined_to(&dir.join("in")).unwrap();
+        assert_eq!(pkg.package_files(), [path_str(&dir.join("in/inside.rnl"))]);
+        assert_eq!(pkg.package_candidates("outside"), [path_str(&dir.join("in/inside.rnl"))]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

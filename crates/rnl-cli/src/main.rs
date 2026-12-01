@@ -1,7 +1,7 @@
 //! `rnl`: check, draw and solve Rich Netlist documents.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rnl_cli::codec::{decode, encode, OutputEncoding};
@@ -50,10 +50,10 @@ A file whose suffix marks a hardware description language (.va, .vams, .v, .vh, 
 options:
   --path DIR          search packages and bare include filenames here; repeatable
   --confine DIR       read files only within the folder DIR: one outside it, as an include by an absolute
-                      path, or one a link leads out to, is not found (preview only)
+                      path, or one a link leads out to, is not found (check, dump, view and preview)
   --request           FILE is a solve request, JSON, as the WebAssembly solver takes it, and nothing is
                       read from disk: its entry, files, pool, package_dirs, search_paths, auto_include and
-                      formats, read as every viewer reads them (preview only; a server's solve)
+                      formats, read as every viewer reads them (check, dump, view and preview)
   --package-dir DIR   look for packages in DIR as well (16.2), its .rnl files; repeatable
   --no-std            do not use the standard package at the root (16.3)
   --include-std       add the standard package to a main file that has no USE-PACKAGE of it (off
@@ -200,7 +200,7 @@ struct Args {
     /// `--package`: the names `catalog` lists; every name when there are none.
     packages: Vec<String>,
     all_versions: bool,
-    /// `preview --request`: FILE is a solve request, JSON.
+    /// `--request`: FILE is a solve request, JSON.
     request: bool,
     encoding: OutputEncoding,
     /// `explain`'s REF, and `--json`.
@@ -472,7 +472,7 @@ fn parse_args() -> Result<Args, Said> {
             "--in-place" => &["solve", "replace-records"],
             "--solver-options" | "--solver-config" => &["problem", "solve", "preview"],
             "--progress=json" | "--respace" | "--timeall" => &["solve", "preview"],
-            "--confine" | "--request" => &["preview"],
+            "--confine" | "--request" => &["check", "dump", "view", "preview"],
             "--progress" | "--check" | "--external-solver" | "--external-arg" | "--external-timeout" => &["solve"],
             "--previous" | "--solver-input" => &["problem"],
             "--png" | "--scale" | "--font" | "--net-names" => &["render"],
@@ -555,7 +555,11 @@ fn parse_args() -> Result<Args, Said> {
         }
         (_, file) => file.ok_or_else(|| Said::new(codes::CLI_USAGE, USAGE))?,
     };
-    let formats = formats.into_iter().map(|(path, name)| (format_path(&path, &file), name)).collect();
+    let formats = if request {
+        formats
+    } else {
+        formats.into_iter().map(|(path, name)| (format_path(&path, &file), name)).collect()
+    };
     Ok(Args {
         overlays,
         command,
@@ -657,29 +661,98 @@ fn format_path(path: &str, file: &std::path::Path) -> String {
     rnl_cli::path_str(&p)
 }
 
+/// What `--request` reads: a solve request as the WebAssembly solver takes it, the files in it
+/// ([`rnl_view::RequestFiles`]).
+#[derive(serde::Deserialize)]
+struct SolveRequest {
+    entry: String,
+    dialect: Option<String>,
+    #[serde(default)]
+    formats: BTreeMap<String, String>,
+    /// With `--level`, the file of the document the level is written in, as `--file` gives it.
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(flatten)]
+    workspace: rnl_view::RequestFiles,
+}
+
+/// The entry and files a command reads: from disk through [`FsProvider`], or from a JSON solve
+/// request (`--request`) with nothing read from disk.
+pub(crate) struct OpenedInput<'a> {
+    pub entry: String,
+    pub dialect: Option<String>,
+    pub formats: BTreeMap<String, String>,
+    /// `file` from the request JSON (used by `preview` with `--level`).
+    pub request_file: Option<String>,
+    /// The request's file paths by normalized path (for `preview`'s `files` output).
+    pub asked: BTreeMap<String, String>,
+    provider: InputProvider<'a>,
+}
+
+enum InputProvider<'a> {
+    Fs(&'a FsProvider),
+    Request(Box<rnl_view::Opened>),
+}
+
+impl OpenedInput<'_> {
+    pub(crate) fn provider(&self) -> &dyn Provider {
+        match &self.provider {
+            InputProvider::Fs(p) => *p,
+            InputProvider::Request(p) => p.as_ref(),
+        }
+    }
+}
+
+/// Open the workspace a command reads: from disk (`fs`), or from the JSON solve request at
+/// `args.file` (`--request`) with nothing else read from disk. Shared by `check`, `dump`, `view`
+/// and `preview`.
+fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Said> {
+    if !args.request {
+        return Ok(OpenedInput {
+            entry: args.file.to_string_lossy().into_owned(),
+            dialect: args.dialect.clone(),
+            formats: args.formats.clone(),
+            request_file: None,
+            asked: BTreeMap::new(),
+            provider: InputProvider::Fs(fs),
+        });
+    }
+    let cannot = |e: String| Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", args.file.display()));
+    let text = std::fs::read_to_string(&args.file).map_err(|e| cannot(e.to_string()))?;
+    let request: SolveRequest = serde_json::from_str(&text).map_err(|e| cannot(e.to_string()))?;
+    let mut formats = args.formats.clone();
+    formats.extend(request.formats);
+    let dialect = request.dialect.or_else(|| args.dialect.clone());
+    let asked = rnl_cli::preview::request_paths(request.workspace.files.keys()).map_err(cannot)?;
+    let opened = request.workspace.open(&formats);
+    Ok(OpenedInput {
+        entry: request.entry,
+        dialect,
+        formats,
+        request_file: request.file,
+        asked,
+        provider: InputProvider::Request(Box::new(opened)),
+    })
+}
+
 /// Check the `--format`s before a command reads FILE: an unknown format name is an error, and each
 /// path that FILE's netlist does not read is warned of, as it sets nothing, but for one set to `rnl`,
 /// a package that USE-PACKAGE finds by name. A package file FILE reads no other file.
-fn check_formats(args: &Args, provider: &FsProvider) -> Result<(), Said> {
+fn check_formats(args: &Args, input: &OpenedInput<'_>) -> Result<(), Said> {
     if args.formats.is_empty() || matches!(args.command.as_str(), "catalog" | "formats" | "write") {
         return Ok(());
     }
+    let provider = input.provider();
     for (path, name) in &args.formats {
         rnl_view::validate_format(name, path).map_err(|message| Said::new(codes::VIEW_FORMAT_UNKNOWN, message))?;
     }
-    let format =
-        rnl_view::entry_format(&args.file.to_string_lossy(), args.dialect.as_deref(), &args.formats, provider)?;
+    let format = rnl_view::entry_format(&input.entry, input.dialect.as_deref(), &input.formats, provider)?;
     let read: Vec<String> = if format == rnl_runtime::host::package::NAME {
         Vec::new()
     } else {
         let mut sink = Sink::new();
-        let doc = rnl_view::read_host_with(
-            &args.file.to_string_lossy(),
-            args.dialect.as_deref(),
-            &args.formats,
-            provider,
-            &mut sink,
-        )?;
+        let doc =
+            rnl_view::read_host_with(&input.entry, input.dialect.as_deref(), &input.formats, provider, &mut sink)?;
         doc.levels
             .iter()
             .filter(|l| l.kind == rnl_runtime::host::LevelKind::File)
@@ -690,7 +763,7 @@ fn check_formats(args: &Args, provider: &FsProvider) -> Result<(), Said> {
         let key = provider.path_key(&rnl_runtime::source::normalize(path));
         if !read.contains(&key) {
             let code = codes::CLI_FORMAT_PATH_UNUSED;
-            eprintln!("warning: {code}: --format {path}={name}: {} reads no such file", args.file.display());
+            eprintln!("warning: {code}: --format {path}={name}: {} reads no such file", input.entry);
         }
     }
     Ok(())
@@ -744,7 +817,8 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             .map_err(|e| Said::new(codes::CLI_CANNOT_RESOLVE_PATH, format!("--confine {}: {e}", dir.display())))?,
         None => provider,
     };
-    check_formats(args, &provider)?;
+    let input = open_input(args, &provider)?;
+    check_formats(args, &input)?;
     match args.command.as_str() {
         "solver-defaults" => {
             let layout = args.layout.as_deref();
@@ -760,7 +834,13 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             // read with the problems too, for the lines of the records that place the objects the
             // geometry hints name
             let read = Options { problems: true, ..options(args) };
-            let r = rnl_cli::interpret_file_with(&args.file, args.dialect.as_deref(), &args.formats, &provider, &read)?;
+            let r = rnl_view::interpret_with(
+                &input.entry,
+                input.dialect.as_deref(),
+                &input.formats,
+                input.provider(),
+                &read,
+            )?;
             let shown = r.diagnostics();
             for d in &shown {
                 println!("{}", r.sink.render(d));
@@ -785,8 +865,13 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             Ok(if e > 0 || v > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
         "dump" if args.each_file => {
-            let report =
-                dump::each_file(&args.file, args.dialect.as_deref(), &args.formats, &provider, &options(args))?;
+            let report = dump::each_file(
+                Path::new(&input.entry),
+                input.dialect.as_deref(),
+                &input.formats,
+                input.provider(),
+                &options(args),
+            )?;
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
             let differences = report["differences"].as_u64().unwrap_or(0);
             Ok(if differences == 0 { ExitCode::SUCCESS } else { ExitCode::from(1) })
@@ -794,19 +879,30 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
         "dump" => {
             let mut options = options(args);
             if let Some(f) = &args.only_file {
-                let file = dump::file_in(&args.file, args.dialect.as_deref(), &args.formats, &provider, f)?;
+                let file = dump::file_in(
+                    Path::new(&input.entry),
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    f,
+                )?;
                 options.only_file = Some(file);
             }
-            let r =
-                rnl_cli::interpret_file_with(&args.file, args.dialect.as_deref(), &args.formats, &provider, &options)?;
+            let r = rnl_view::interpret_with(
+                &input.entry,
+                input.dialect.as_deref(),
+                &input.formats,
+                input.provider(),
+                &options,
+            )?;
             println!("{}", serde_json::to_string_pretty(&dump::interpretation(&r)).unwrap());
             Ok(ExitCode::SUCCESS)
         }
         "problem" => solver_args::problem(args, &provider),
         "view" => {
             let options = BuildOptions {
-                dialect: args.dialect.clone(),
-                formats: args.formats.clone(),
+                dialect: input.dialect.clone(),
+                formats: input.formats.clone(),
                 runtime: options(args),
                 svg: args.svg,
                 primitives: args.primitives,
@@ -816,14 +912,19 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 constraints: args.constraints,
                 bind: args.bind.clone(),
             };
-            let entry = args.file.to_string_lossy();
             if let Some(f) = &args.only_file {
-                let file = dump::file_in(&args.file, args.dialect.as_deref(), &args.formats, &provider, f)?;
-                let result = rnl_view::build_file(&entry, &file, &provider, &options)?;
+                let file = dump::file_in(
+                    Path::new(&input.entry),
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    f,
+                )?;
+                let result = rnl_view::build_file(&input.entry, &file, input.provider(), &options)?;
                 println!("{}", serde_json::to_string_pretty(&result).unwrap());
                 return Ok(ExitCode::SUCCESS);
             }
-            let doc = rnl_view::build(&entry, &provider, &options)?;
+            let doc = rnl_view::build(&input.entry, input.provider(), &options)?;
             println!("{}", serde_json::to_string_pretty(&doc).unwrap());
             Ok(ExitCode::SUCCESS)
         }
@@ -990,7 +1091,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             Ok(ExitCode::SUCCESS)
         }
         "solve" => solver_args::solve(args, &provider),
-        "preview" => solver_args::preview(args, &provider),
+        "preview" => solver_args::preview(args, &input),
         "replace-records" => replace_records(args, &provider),
         "strip-generated" => {
             let out =
