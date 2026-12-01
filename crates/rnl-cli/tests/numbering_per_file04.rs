@@ -30,13 +30,13 @@ fn same_with_the_whole_document(entry: &Path, files: &dyn Provider) {
 
 #[test]
 fn a_hierarchy_whose_levels_are_in_two_files_is_numbered_as_the_whole_document_numbers_it() {
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/examples/cases/04-hierarchy.sp");
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/04-hierarchy.sp");
     same_with_the_whole_document(&entry, &FsProvider::new(&[]));
 }
 
 #[test]
 fn a_level_whose_dots_are_placed_by_trials_is_numbered_as_the_whole_document_numbers_it() {
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/examples/cases/15-chinese.sp");
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/15-chinese.sp");
     same_with_the_whole_document(&entry, &FsProvider::new(&[]));
 }
 

@@ -18,6 +18,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *     ? @TEXT("${name}", key="name", halign="middle", valign="bottom") => @PLACE(0, 0.2);
 *     ? @TEXT("${model}", key="sub", size=0.75, bold=false, halign="middle", valign="top") => @PLACE(0, -0.2)
 *   };
+*   /* # refers to this subcircuit level */
 *   # @SET-SYMBOL %bias_sym;
 *   &vdd @ADD-TO $SUPPLY_NET_SET;
 *   &vss @ADD-TO $GROUND_NET_SET;

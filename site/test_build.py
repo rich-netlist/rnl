@@ -324,6 +324,11 @@ class SiteExamples(unittest.TestCase):
             )
             self.assertIn(f'href="../viewer/?url=samples/site/ota5t.sp" target="_blank" rel="noopener">{label}</a>', pages[f"{lang}/language.html"])
             self.assertIn(f'href="../viewer/?url=samples/site/ota5t_tb.sp"', pages[f"{lang}/language.html"])
+        for lang in build.I18N.published:
+            tour = build.viewer_tour(lang)
+            self.assertIn(f'href="../viewer/?url=samples/site/cases/{tour}" target="_blank" rel="noopener"', pages[f"{lang}/tools.html"])
+            self.assertIn(f'href="{build.SITE_URL}viewer/?url=samples/site/cases/{tour}" target="_blank" rel="noopener"', pages[f"{lang}/rnl-tools-standalone.html"])
+            self.assertNotIn("{{viewer-tour}}", pages[f"{lang}/tools.html"])
 
     def test_check_examples_detects_drift_between_scenes_and_examples(self):
         files = build.sources()

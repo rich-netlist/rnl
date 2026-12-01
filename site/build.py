@@ -367,12 +367,16 @@ def check_release(text, name):
     for m in RELEASE_MARK.finditer(outside):
         errors.append("%s:%d: %s is not part of a release block" % (name, line_of(outside, m.start()), m.group(0)))
     for m in FIELD.finditer(text):
+        if m.group(1) == "viewer-tour":
+            continue
         if m.group(1) not in FIELDS:
             errors.append("%s:%d: {{%s}} is not a field; the fields are %s"
                           % (name, line_of(text, m.start()), m.group(1), ", ".join("{{%s}}" % f for f in FIELDS)))
     kept = RELEASE.sub(lambda m: blank(m) if m.group(1) in ("release", "linux-release", "macos-release", "packages-release",
                                                              "local-release", "local-packages-release") else m.group(0), text)
     for m in FIELD.finditer(kept):
+        if m.group(1) == "viewer-tour":
+            continue
         errors.append("%s:%d: {{%s}} outside a <!--release--> block" % (name, line_of(kept, m.start()), m.group(1)))
     return errors
 
@@ -613,10 +617,15 @@ SAMPLES_SITE = re.compile(r"(?:samples/site/|')(ota5t[\w.-]*\.sp)")
 COUNTS = re.compile(r"(\d+) errors?, (\d+) violations?, (\d+) warnings?, (\d+) hints?")
 
 
+def viewer_tour(code):
+    """The viewer tour sample filename for locale `code`: viewer-tour.sp for English, viewer-tour.<code>.sp for others."""
+    return "viewer-tour.sp" if code == I18N.default else f"viewer-tour.{code}.sp"
+
+
 def check_examples(files, ex):
     """Check that every samples/site/<name>.sp referenced in src/ exists in site/examples/ (and every
-    samples/site/cases/<name> in site/examples/cases/), and that the 5T OTA netlist excerpts in src/assets/scenes.js,
-    and the example's in src/assets/ota.js, stay in step with them."""
+    samples/site/cases/<name> in site/examples/cases/, expanding {{viewer-tour}} for every locale), and that the
+    5T OTA netlist excerpts in src/assets/scenes.js, and the example's in src/assets/ota.js, stay in step with them."""
     errors = []
     linked = {m.group(1) for text in files.values() for m in SAMPLES_SITE.finditer(text)}
     linked |= set(re.findall(r'"file": "(ota5t[\w.-]*\.sp)"', files.get("assets/ota-looks.js", "")))
@@ -625,7 +634,14 @@ def check_examples(files, ex):
         errors.append("src/: references samples/site/%s, which is not in site/examples/" % name)
     for name in sorted(have - linked):
         errors.append("examples/%s: not referenced in src/" % name)
-    cases = {m.group(1) for text in files.values() for m in re.finditer(r"samples/site/cases/([\w.-]+\.sp)", text)}
+    cases = set()
+    for text in files.values():
+        for m in re.finditer(r"samples/site/cases/(\{\{viewer-tour\}\}|[\w.-]+\.sp)", text):
+            name = m.group(1)
+            if name == "{{viewer-tour}}":
+                cases.update(viewer_tour(code) for code in CODES)
+            else:
+                cases.add(name)
     for name in sorted(cases):
         if not (EXAMPLES / "cases" / name).is_file():
             errors.append("src/: references samples/site/cases/%s, which is not in site/examples/cases/" % name)
@@ -936,6 +952,7 @@ def build_language(files, index, version, linux=False, macos=False, packages=Fal
                   "spec-root": "spec/" if I18N.standard(code) == code else "../" + I18N.standard(code) + "/spec/",
                   "translation-notice": I18N.notice(code, *counts[page]),
                   "ai-translation-notice": I18N.ai_notice(code, page),
+                  "viewer-tour": viewer_tour(code),
                   "glossary": glossary_html(code) if page == "glossary.html" else ""}
         tokens.update({"nav-" + key: escape(I18N.message(code, key))
                        for key in ("intro", "tour", "spec", "packages", "gallery", "tools", "agents", "pages", "translation")})

@@ -763,8 +763,8 @@ mod tests {
     fn counted_trial_respace_hands_on_a_whole_reading() {
         let entry = "/w/04-hierarchy.sp";
         let files = MemoryProvider::new()
-            .with(entry, include_str!("../../../site/examples/cases/04-hierarchy.sp"))
-            .with("/w/04-hierarchy-lib.inc", include_str!("../../../site/examples/cases/04-hierarchy-lib.inc"));
+            .with(entry, include_str!("../tests/data/04-hierarchy.sp"))
+            .with("/w/04-hierarchy-lib.inc", include_str!("../tests/data/04-hierarchy-lib.inc"));
         let run = respace_run(entry, &files, &SolveOptions::default(), &rnl_solver::StoppedClock, &|_| true).unwrap();
         assert_eq!(run.readings.written.unwrap().1.options.only_file, None);
     }
