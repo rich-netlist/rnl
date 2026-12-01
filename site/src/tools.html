@@ -142,21 +142,22 @@
         <h3><svg class="ico"><use href="#i-solver"/></svg><en>Solve</en></h3>
         <p><en>Press <code>F9</code> to place the components that have no position yet and route their nets, as a preview that leaves your files unchanged; the desktop viewer can also save a solved copy. Settings are in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs.</en></p>
       </div>
-    </div>
-    <div class="panel keys">
-      <div class="ph"><svg class="ico"><use href="#i-list"/></svg><span class="ph-title"><en>Keys in every viewer</en></span></div>
-      <dl class="key-list">
-        <div><dt><kbd>1</kbd> – <kbd>7</kbd></dt><dd><en>Side panel views: Library, Netlist, Hierarchy, Symbol, Usage, Not drawn, Solve</en></dd></div>
-        <div><dt><kbd>Ctrl+R</kbd></dt><dd><en>Show usages: the frames of structures such as differential pairs and current mirrors</en></dd></div>
-        <div><dt><kbd>Shift+R</kbd></dt><dd><en>Show current directions</en></dd></div>
-        <div><dt><kbd>L</kbd></dt><dd><en>Show flylines: the connections not yet wired</en></dd></div>
-        <div><dt><kbd>N</kbd></dt><dd><en>Show net names</en></dd></div>
-        <div><dt><kbd>G</kbd></dt><dd><en>Show the grid</en></dd></div>
-        <div><dt><kbd>E</kbd> / <kbd>Enter</kbd></dt><dd><en>Open the selected subcircuit; <kbd>Backspace</kbd> goes back up</en></dd></div>
-        <div><dt><kbd>F</kbd> / <kbd>0</kbd></dt><dd><en>Fit to window</en></dd></div>
-        <div><dt><kbd>Ctrl+F</kbd></dt><dd><en>Find in the netlist</en></dd></div>
-      </dl>
-      <p class="keys-note"><en>On macOS, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is written; Edit Text (<kbd>Ctrl+Q</kbd>) takes the Control key itself.</en></p>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-layers"/></svg><en>Structures at a glance</en></h3>
+        <p><en>The frames of the structures the netlist names, such as a differential pair or a current mirror, are drawn over the schematic with their roles; <code>Ctrl+R</code> shows or hides them. The Usage view (<code>5</code>) lists them by definition, each with its colour and a check to hide it.</en></p>
+      </div>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-arrow"/></svg><en>Current directions</en></h3>
+        <p><en><code>Shift+R</code> draws the directions of current that the RNL records give as arrows on the drawing. They are off to begin with, and the viewer remembers the choice.</en></p>
+      </div>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-check"/></svg><en>Check the wiring</en></h3>
+        <p><en><code>L</code> shows the flylines: thin dashed lines between the parts of a net that no wire joins yet. <code>N</code> writes each net’s name on the drawing, and the pointer at rest on an instance or a net shows its name.</en></p>
+      </div>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-list"/></svg><en>Seven views, one key each</en></h3>
+        <p><en>The keys <code>1</code> to <code>7</code> open the side panel’s views: the Library, the netlist, the hierarchy, a symbol’s preview, the usages, the objects not drawn and the solve. A key also opens a collapsed side panel.</en></p>
+      </div>
     </div>
   </div>
 </section>

@@ -151,15 +151,12 @@
   "Open a netlist, see the schematic <span class=\"mk\">Nothing is written until you save</span>": "打开网表，立即查看原理图<span class=\"mk\">保存前不会写入任何内容</span>",
   "Solve": "求解",
   "Press <code>F9</code> to place the components that have no position yet and route their nets, as a preview that leaves your files unchanged; the desktop viewer can also save a solved copy. Settings are in the <a href=\"https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md\">desktop</a> and <a href=\"https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser\">web</a> READMEs.": "按 <code>F9</code> 为尚无位置的元件定位并为其网络布线，结果是预览，不改动你的文件；桌面版查看器还可以另存求解后的副本。设置说明见<a href=\"https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md\">桌面版</a>与<a href=\"https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser\">网页版</a> README。",
-  "On macOS, <kbd>Cmd</kbd> works wherever <kbd>Ctrl</kbd> is written; Edit Text (<kbd>Ctrl+Q</kbd>) takes the Control key itself.": "在 macOS 上，写作 <kbd>Ctrl</kbd> 的地方也可以用 <kbd>Cmd</kbd>；编辑文本（<kbd>Ctrl+Q</kbd>）只认 Control 键。",
-  "Keys in every viewer": "各查看器通用的快捷键",
-  "Side panel views: Library, Netlist, Hierarchy, Symbol, Usage, Not drawn, Solve": "侧栏各视图：资源库、网表、层级、符号、用例、未绘制、求解",
-  "Show usages: the frames of structures such as differential pairs and current mirrors": "显示用例：差分对、电流镜等结构的框",
-  "Show current directions": "显示电流方向",
-  "Show flylines: the connections not yet wired": "显示飞线：尚未连线的连接",
-  "Show net names": "显示网络名",
-  "Show the grid": "显示网格",
-  "Open the selected subcircuit; <kbd>Backspace</kbd> goes back up": "进入所选子电路；<kbd>Backspace</kbd> 返回上一层",
-  "Fit to window": "适应窗口",
-  "Find in the netlist": "在网表中查找"
+  "Structures at a glance": "结构一目了然",
+  "The frames of the structures the netlist names, such as a differential pair or a current mirror, are drawn over the schematic with their roles; <code>Ctrl+R</code> shows or hides them. The Usage view (<code>5</code>) lists them by definition, each with its colour and a check to hide it.": "网表命名的结构（如差分对、电流镜）以框的形式画在原理图上，并标出各自的角色；<code>Ctrl+R</code> 显示或隐藏这些框。用例视图（<code>5</code>）按定义列出它们，每个都有颜色和用于隐藏的勾选框。",
+  "Current directions": "电流方向",
+  "<code>Shift+R</code> draws the directions of current that the RNL records give as arrows on the drawing. They are off to begin with, and the viewer remembers the choice.": "<code>Shift+R</code> 把 RNL 记录给出的电流方向以箭头画在图上。默认关闭，查看器会记住你的选择。",
+  "Check the wiring": "检查连线",
+  "<code>L</code> shows the flylines: thin dashed lines between the parts of a net that no wire joins yet. <code>N</code> writes each net’s name on the drawing, and the pointer at rest on an instance or a net shows its name.": "<code>L</code> 显示飞线：在同一网络尚未用导线连起来的各部分之间画细虚线。<code>N</code> 把每个网络的名字写在图上；指针停在实例或网络上时会显示它的名字。",
+  "Seven views, one key each": "七个视图，各有一键",
+  "The keys <code>1</code> to <code>7</code> open the side panel’s views: the Library, the netlist, the hierarchy, a symbol’s preview, the usages, the objects not drawn and the solve. A key also opens a collapsed side panel.": "按 <code>1</code> 到 <code>7</code> 打开侧栏的各个视图：资源库、网表、层级、符号预览、用例、未绘制对象和求解。侧栏收起时，按键也会把它展开。"
 }

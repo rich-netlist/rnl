@@ -1641,15 +1641,7 @@ html[lang="zh-CN"] .tour-h1 { font-family: var(--f-body); font-weight: 900; lett
 .dl-notes { margin-top: 18px; }
 /* each system's downloads a block of its own */
 .panel.dl + .panel.dl { margin-top: 28px; }
-/* the keys of 01 */
-.keys { margin-top: 18px; }
-.key-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 8px 0; }
-.key-list > div { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 8px 18px; }
-.key-list dt { margin: 0; white-space: nowrap; }
-.key-list dd { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--ink-2); }
-.keys kbd { font-size: 12.5px; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); color: var(--ink); }
-.keys-note { margin: 0; padding: 12px 18px 14px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
-@media (max-width: 760px) { .dl-list li { grid-template-columns: 1fr; } .key-list { grid-template-columns: 1fr; } .key-list > div { grid-template-columns: 7.5em minmax(0, 1fr); } }
+@media (max-width: 760px) { .dl-list li { grid-template-columns: 1fr; } }
 
 /* ---------- The example of 01: a five-transistor OTA, reviewed by what it says ---------- */
 /* the links to the example land below the top bar, on its heading (the lead is 40px under it) */
