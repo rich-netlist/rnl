@@ -269,6 +269,23 @@
       "tags": [
         "spec-0.4-r1"
       ]
+    },
+    {
+      "id": "standard-0.4-r2",
+      "date": "2026-12-01T09:52:57Z",
+      "title": {
+        "en": "Language standard 0.4, revision 2"
+      },
+      "description": {
+        "en": "Line 1 of a file that starts in the Spectre mode is read as a statement, as Spectre does. The <a href=\"spec/0.4/\">formal standard</a> now comes as downloads in seven translations as well as in English."
+      },
+      "url": "spec/0.4/",
+      "link_label": {
+        "en": "Learn more"
+      },
+      "tags": [
+        "spec-0.4-r2"
+      ]
     }
   ],
   "next": []
