@@ -1616,7 +1616,8 @@ html[lang="zh-CN"] .tour-h1 { font-family: var(--f-body); font-weight: 900; lett
 .tools-facts { margin-top: 0; }
 .tool-cta { margin-top: 0; }
 .tool-cta .tour-cta-body .mono { font-size: 13.5px; overflow-wrap: anywhere; }
-.samples { margin-top: 0; }
+.samples { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.samples-more { margin: 12px 0 0; font-size: 14.5px; color: var(--ink-2); }
 .note code { font-size: .88em; overflow-wrap: anywhere; }
 .dl { overflow: hidden; }
 .macos-notes { padding: 18px; border-top: 1px solid var(--line); }

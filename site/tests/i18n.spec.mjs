@@ -184,7 +184,7 @@ test('unsupported browser languages fall back to English, including with blocked
 });
 
 // RNL written with the Chinese alias package is shown on the pages of Simplified Chinese only: the other
-// languages' pages have no Chinese writing style, no Chinese example and no Chinese sample.
+// languages' pages have no Chinese writing style and no Chinese example; each language's Tools page links its own tour.
 const chinese = registry.languages.find(entry => (entry.html_lang || entry.code) === 'zh-CN').code;
 const han = /[\u3400-\u9fff\uf900-\ufaff]/;
 for (const language of registry.languages.filter(entry => entry.code === registry.default || entry.status === 'published').map(entry => entry.code)) {
@@ -228,7 +228,9 @@ for (const language of registry.languages.filter(entry => entry.code === registr
     }
 
     await page.goto(`/${language}/tools.html`);
-    await expect(page.locator('a[href*="samples/site/cases/15-chinese.sp"]')).toHaveCount(examples ? 1 : 0);
+    const tour = language === registry.default ? 'viewer-tour.sp' : `viewer-tour.${language}.sp`;
+    await expect(page.locator(`a[href="../viewer/?url=samples/site/cases/${tour}"]`)).toHaveCount(1);
+    await expect(page.locator('a[href*="samples/site/cases/"]')).toHaveCount(1);
     expect(errors).toEqual([]);
   });
 }
