@@ -108,6 +108,10 @@ jobs:
     permissions:
       contents: read
       pages: read
+    # the commit built and the site's address, for the deploy job's check of their order
+    outputs:
+      commit: ${{ steps.built.outputs.commit }}
+      site: ${{ steps.pages.outputs.base_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,6 +119,9 @@ jobs:
           # newest release, whose files the page of the tools links to
           fetch-depth: 0
           ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
+
+      - id: built
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Writes site/dist/: the Chinese pages under zh/ and the English pages under en/, index.html, which
       # leads to either by the browser's language, and the old addresses of the Chinese pages, which lead
@@ -288,6 +295,7 @@ jobs:
         run: node site/gallery/build.mjs
 
       - if: github.event_name != 'pull_request'
+        id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - if: github.event_name != 'pull_request'
@@ -300,6 +308,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       pages: write
       id-token: write
     concurrency:
@@ -309,5 +318,31 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The runs build at the same time and wait here in the order they finish, not in the order of their
+      # commits: a build of an older main that ends later would put the older site back over the newer one.
+      # The live site names the commit it was built from (skill/manifest.json). A build of a commit behind it,
+      # one that the live commit contains, is not deployed. A build of the same commit (as after a release,
+      # which rebuilds main with its new tag), of a newer one or of an unrelated one, or one with no live site
+      # to read (the first deploy), is deployed as before.
+      - id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT: ${{ needs.build.outputs.commit }}
+          SITE: ${{ needs.build.outputs.site }}
+        run: |
+          live=$(curl -fsSL --retry 3 "${SITE%/}/skill/manifest.json" | jq -r '.commit // empty' || true)
+          status=""
+          if [ -n "$live" ] && [ -n "$BUILT" ] && [ "$live" != "$BUILT" ]; then
+            status=$(gh api "repos/${{ github.repository }}/compare/$live...$BUILT" --jq .status || true)
+          fi
+          echo "live ${live:-unknown}, built ${BUILT:-unknown}: ${status:-not compared}"
+          if [ "$status" = behind ]; then
+            echo "::notice::Not deployed: the site already has $live, which is newer than $BUILT"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - id: deployment
+        if: steps.order.outputs.deploy == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
