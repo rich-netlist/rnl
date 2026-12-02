@@ -51,7 +51,7 @@ RL out 0 10k
 *   %supply_distance = #VDD #VSIG @DISTANCE("left-to-right", min=4);
 *   %supply_row = {#VDD #VSIG} @ALIGN("y")
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9cb590bda7db1851.23495878c6676c0c", numbering="39b187f3dc28d4ea") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9cb590bda7db1851.4e777df3bc14c750", numbering="39b187f3dc28d4ea") {
 *   %ground_stub_VDD_n = $GROUND_STUB @ATTACH(gap=3) #VDD::n;
 *   %ground_stub_VSIG_n = $GROUND_STUB @ATTACH(gap=3) #VSIG::n;
 *   %ground_stub_RG2_n = $GROUND_STUB @ATTACH(gap=3) #RG2::n;
