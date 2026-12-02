@@ -472,14 +472,16 @@ impl<'a> Resolver<'a> {
             }
         }
         // the centres are defined from the start: the definitions restrict no point
-        for c in 0..model.centres.len() {
-            for (axis, s) in sx.iter_mut().enumerate() {
-                for b in model.centre_definition(c, axis) {
-                    // a definition alone always has a solution
-                    let _ = assert_bound(s, &b, Tag::Def);
+        crate::budget::without(|| {
+            for c in 0..model.centres.len() {
+                for (axis, s) in sx.iter_mut().enumerate() {
+                    for b in model.centre_definition(c, axis) {
+                        // a definition alone always has a solution
+                        let _ = assert_bound(s, &b, Tag::Def);
+                    }
                 }
             }
-        }
+        });
         let base = [sx[0].checkpoint(), sx[1].checkpoint()];
         Resolver {
             trying: None,
@@ -728,16 +730,18 @@ impl<'a> Resolver<'a> {
     /// The bounds in the simplex made again from the units kept, then those of `extra`, and, with
     /// `held`, those of the literals held. The bounds of `extra` may contradict those of the units
     /// kept at once: that conflict is given.
-    fn rebuild(&mut self, extra: Option<usize>, held: bool) -> Result<(), Vec<Tag>> {
+    fn rebuild(&mut self, extra: Option<usize>, held: bool) -> Result<(), Failure<Tag>> {
         self.backtrack(self.fixed_cp);
         let model = self.model;
-        for i in self.fixed_kept..self.kept.len() {
-            let u = self.kept[i];
-            for b in &model.units[u].fixed {
-                let r = assert_bound(&mut self.sx[b.axis], b, Tag::Fact(u));
-                debug_assert!(r.is_ok(), "the units kept hold together");
+        crate::budget::without(|| {
+            for i in self.fixed_kept..self.kept.len() {
+                let u = self.kept[i];
+                for b in &model.units[u].fixed {
+                    let r = assert_bound(&mut self.sx[b.axis], b, Tag::Fact(u));
+                    debug_assert!(r.is_ok(), "the units kept hold together");
+                }
             }
-        }
+        });
         if extra.is_none() {
             self.fixed_kept = self.kept.len();
             self.fixed_cp = self.checkpoint();
@@ -749,12 +753,14 @@ impl<'a> Resolver<'a> {
         }
         if held {
             let entries: Vec<(Held, u32)> = self.held.iter().map(|(h, v)| (*h, *v)).collect();
-            for (h, v) in entries {
-                for (b, tag) in self.held_bounds(h, v) {
-                    let r = assert_bound(&mut self.sx[b.axis], &b, tag);
-                    debug_assert!(r.is_ok(), "the literals held hold with the units kept");
+            crate::budget::without(|| {
+                for (h, v) in entries {
+                    for (b, tag) in self.held_bounds(h, v) {
+                        let r = assert_bound(&mut self.sx[b.axis], &b, tag);
+                        debug_assert!(r.is_ok(), "the literals held hold with the units kept");
+                    }
                 }
-            }
+            });
         }
         Ok(())
     }
@@ -787,7 +793,7 @@ impl<'a> Resolver<'a> {
     /// Holds the literals that a unit just put in opens: its choices, the extremes of the centres
     /// it constrains, the links of the objects whose orientation now matters; each at the value
     /// the witness gives it.
-    fn hold_new(&mut self, u: usize) -> Result<(), Vec<Tag>> {
+    fn hold_new(&mut self, u: usize) -> Result<(), Failure<Tag>> {
         let model = self.model;
         let unit = &model.units[u];
         let mut new: Vec<(Held, u32)> = Vec::new();
@@ -863,10 +869,11 @@ impl<'a> Resolver<'a> {
     /// choices among the literals, and last its bounds into the simplex. A conflict found on the
     /// way gives the tags of what it involves: the facts of a cycle of orientations, or the bounds
     /// that the unit's contradict at once, which may be those of a literal held.
-    fn commit(&mut self, u: usize) -> Result<(), Vec<Tag>> {
+    fn commit(&mut self, u: usize) -> Result<(), Failure<Tag>> {
         let model = self.model;
         let unit = &model.units[u];
-        self.apply_orient(u).map_err(|facts| facts.into_iter().map(Tag::Fact).collect::<Vec<_>>())?;
+        self.apply_orient(u)
+            .map_err(|facts| Failure::Conflict(facts.into_iter().map(Tag::Fact).collect::<Vec<_>>()))?;
         for axis in 0..2 {
             for &p in &unit.touched[axis] {
                 self.touch(p, axis);
@@ -978,10 +985,14 @@ impl<'a> Resolver<'a> {
         match self.commit(u) {
             Ok(()) => {}
             // its bounds contradict a literal held: the search may change the literal
-            Err(tags) if names_literal(&tags) => quickly = false,
-            Err(tags) => {
+            Err(Failure::Conflict(tags)) if names_literal(&tags) => quickly = false,
+            Err(Failure::Conflict(tags)) => {
                 self.restore(saved);
                 return Outcome::Conflict(facts_of(&tags, u));
+            }
+            Err(_) => {
+                self.restore(saved);
+                return Outcome::Undecided;
             }
         }
         if quickly {
@@ -993,7 +1004,7 @@ impl<'a> Resolver<'a> {
             crate::profile::add("resolve_nodes", 1);
             let quick = match self.hold_new(u) {
                 Ok(()) => self.check(),
-                Err(tags) => Err(Failure::Conflict(tags)),
+                Err(err) => Err(err),
             };
             match quick {
                 Ok(()) => {
@@ -1025,10 +1036,18 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        if let Err(tags) = self.rebuild(Some(u), false) {
-            self.restore(saved);
-            let _ = self.rebuild(None, true);
-            return Outcome::Conflict(facts_of(&tags, u));
+        match self.rebuild(Some(u), false) {
+            Ok(()) => {}
+            Err(Failure::Conflict(tags)) => {
+                self.restore(saved);
+                let _ = self.rebuild(None, true);
+                return Outcome::Conflict(facts_of(&tags, u));
+            }
+            Err(_) => {
+                self.restore(saved);
+                let _ = self.rebuild(None, true);
+                return Outcome::Undecided;
+            }
         }
         let cp = self.checkpoint();
         let lits = self.literals(u);
@@ -1367,9 +1386,16 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             for (b, tag) in &lit.defaults {
-                if let Err(tags) = assert_bound(&mut self.sx[b.axis], b, *tag) {
-                    conflict = Some(tags);
-                    break 'assert;
+                match assert_bound(&mut self.sx[b.axis], b, *tag) {
+                    Ok(()) => {}
+                    Err(Failure::Conflict(tags)) => {
+                        conflict = Some(tags);
+                        break 'assert;
+                    }
+                    Err(_) => {
+                        self.backtrack(cp);
+                        return Node::Stopped;
+                    }
                 }
             }
         }
@@ -1410,9 +1436,16 @@ impl<'a> Resolver<'a> {
                 let cp = self.checkpoint();
                 let mut result = None;
                 for (b, tag) in self.lit_bounds(lit, v) {
-                    if let Err(tags) = assert_bound(&mut self.sx[b.axis], &b, tag) {
-                        result = Some(Node::Conflict(tags.into_iter().filter(|t| *t != Tag::Def).collect()));
-                        break;
+                    match assert_bound(&mut self.sx[b.axis], &b, tag) {
+                        Ok(()) => {}
+                        Err(Failure::Conflict(tags)) => {
+                            result = Some(Node::Conflict(tags.into_iter().filter(|t| *t != Tag::Def).collect()));
+                            break;
+                        }
+                        Err(_) => {
+                            result = Some(Node::Stopped);
+                            break;
+                        }
                     }
                 }
                 let result = result.unwrap_or_else(|| {
@@ -1770,25 +1803,20 @@ fn facts_of(tags: &[Tag], u: usize) -> Vec<usize> {
     set.into_iter().collect()
 }
 
-/// Asserts a bound with a tag; a conflict found at once gives its tags.
-fn assert_bound(s: &mut Simplex<Tag>, b: &Bound, tag: Tag) -> Result<(), Vec<Tag>> {
-    let result = match (&b.lo, &b.hi) {
+/// Asserts a bound with a tag; a conflict or budget stop is returned as [`Failure`].
+fn assert_bound(s: &mut Simplex<Tag>, b: &Bound, tag: Tag) -> Result<(), Failure<Tag>> {
+    match (&b.lo, &b.hi) {
         (Some(lo), Some(hi)) if lo == hi => s.assert(&b.expr, Rel::Eq, lo, tag),
         (lo, hi) => {
-            let r = match lo {
-                Some(lo) => s.assert(&b.expr, Rel::Ge, lo, tag),
-                None => Ok(()),
-            };
-            match (r, hi) {
-                (Ok(()), Some(hi)) => s.assert(&b.expr, Rel::Le, hi, tag),
-                (r, _) => r,
+            if let Some(lo) = lo {
+                s.assert(&b.expr, Rel::Ge, lo, tag)?;
             }
+            if let Some(hi) = hi {
+                s.assert(&b.expr, Rel::Le, hi, tag)?;
+            }
+            Ok(())
         }
-    };
-    result.map_err(|f| match f {
-        Failure::Conflict(tags) => tags,
-        Failure::Unbounded | Failure::Budget | Failure::Time => vec![tag],
-    })
+    }
 }
 
 /// The witness of the resolution: a value for every variable of the model on each axis, and an

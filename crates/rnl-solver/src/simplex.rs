@@ -400,16 +400,12 @@ pub(crate) struct Simplex<T> {
     dirty_mark: Vec<bool>,
     /// Total nonzero terms currently stored across all rows of the tableau.
     total_terms: usize,
-    term_limit: Option<usize>,
     pivots: u64,
     pivot_limit: Option<u64>,
     /// [`Simplex::check`] chooses by Bland's rule once variables have left the basis again this
     /// many times within one check ([`BLAND_AFTER`]).
     bland_after: u64,
 }
-
-/// Default cap on stored nonzero tableau terms to prevent dense fill-in from exhausting memory.
-const MAX_TABLEAU_TERMS: usize = 1_500_000;
 
 /// How many times variables may leave the basis again within one [`Simplex::check`] before it
 /// chooses by Bland's rule. Every pivot makes one variable leave the basis, so a check that has
@@ -440,7 +436,6 @@ impl<T: Clone + Ord> Simplex<T> {
             dirty: Vec::new(),
             dirty_mark: Vec::new(),
             total_terms: 0,
-            term_limit: Some(MAX_TABLEAU_TERMS),
             pivots: 0,
             pivot_limit: None,
             bland_after: BLAND_AFTER,
@@ -493,11 +488,6 @@ impl<T: Clone + Ord> Simplex<T> {
         self.rows.len()
     }
 
-    /// Whether stored tableau terms have reached the configured cap.
-    pub(crate) fn at_term_limit(&self) -> bool {
-        self.term_limit.is_some_and(|limit| self.total_terms >= limit)
-    }
-
     /// How many pivots have been made, a move of a nonbasic variable from one bound to the other
     /// in [`Simplex::minimize`] counting as one.
     pub(crate) fn pivots(&self) -> u64 {
@@ -547,15 +537,37 @@ impl<T: Clone + Ord> Simplex<T> {
     /// The variable equal to the form's terms, its constant left out: the variable itself for a
     /// single term with coefficient 1, otherwise the slack variable of a row, made the first
     /// time the form is seen.
+    #[cfg(test)]
     pub(crate) fn add_row(&mut self, e: &LinExpr) -> Var {
+        match self.add_row_inner(e, false) {
+            Ok(v) => v,
+            Err(_) => unreachable!("unchecked row addition"),
+        }
+    }
+
+    /// Like [`Self::add_row`], charging the tableau growth of a new row to the shared work budget.
+    fn try_add_row(&mut self, e: &LinExpr) -> Result<Var, Failure<T>> {
+        self.add_row_inner(e, true)
+    }
+
+    fn add_row_inner(&mut self, e: &LinExpr, metered: bool) -> Result<Var, Failure<T>> {
         let terms = &e.terms;
         if let [(v, a)] = terms.as_slice() {
             if a.is_one() {
-                return *v;
+                return Ok(*v);
             }
         }
         if let Some(&s) = self.forms.get(terms) {
-            return s;
+            return Ok(s);
+        }
+        if metered {
+            let growth: u64 = terms
+                .iter()
+                .map(|(v, _)| self.vars[*v].row.map_or(1u64, |r| self.rows[r].terms.len().max(1) as u64))
+                .fold(0u64, u64::saturating_add);
+            if !crate::budget::permit_size(crate::budget::Step::Pivot, growth.max(1)) {
+                return Err(Failure::Budget);
+            }
         }
         // the row over the nonbasic variables: the basic ones replaced by their rows
         let row: Vec<(Var, Q)> = if terms.len() <= 8 {
@@ -620,7 +632,7 @@ impl<T: Clone + Ord> Simplex<T> {
         self.total_terms += row.len();
         self.rows.push(Row { basic: s, terms: Terms::from_sorted(row) });
         self.forms.insert(terms.clone(), s);
-        s
+        Ok(s)
     }
 
     /// Asserts `e rel c` with the tag `tag`: a bound on the form's variable. The form is first
@@ -647,7 +659,7 @@ impl<T: Clone + Ord> Simplex<T> {
             Rel::Ge if lead.is_negative() => Rel::Le,
             r => r,
         };
-        let v = self.add_row(&form);
+        let v = self.try_add_row(&form)?;
         match rel {
             Rel::Le => self.assert_bounds(v, None, Some(bound), tag),
             Rel::Ge => self.assert_bounds(v, Some(bound), None, tag),
@@ -826,7 +838,7 @@ impl<T: Clone + Ord> Simplex<T> {
         let form =
             LinExpr { terms: objective.terms.iter().map(|(v, a)| (*v, a / &lead)).collect(), constant: Q::zero() };
         // the objective is `lead · s` and a constant
-        let s = self.add_row(&form);
+        let s = self.try_add_row(&form)?;
         self.profile_tableau_light();
         let flip = lead.is_negative();
         // For large objective rows, track improving nonbasic variables incrementally so Bland
@@ -955,7 +967,7 @@ impl<T: Clone + Ord> Simplex<T> {
         let lead = lead.clone();
         let form =
             LinExpr { terms: objective.terms.iter().map(|(v, a)| (*v, a / &lead)).collect(), constant: Q::zero() };
-        let s = self.add_row(&form);
+        let s = self.try_add_row(&form)?;
         let fixed: Vec<Var> = match self.vars[s].row {
             Some(r) => self.rows[r].terms.vars(),
             None => vec![s],
@@ -969,7 +981,6 @@ impl<T: Clone + Ord> Simplex<T> {
 
     fn out_of_budget(&self, cost: u64) -> bool {
         self.pivot_limit.is_some_and(|limit| self.pivots >= limit)
-            || self.term_limit.is_some_and(|limit| self.total_terms >= limit)
             || !crate::budget::permit_size(crate::budget::Step::Pivot, cost)
     }
 

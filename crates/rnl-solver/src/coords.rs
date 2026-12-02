@@ -130,6 +130,7 @@ pub(crate) fn place_tree(
     let mut separations: Vec<Tagged> = Vec::new();
     let mut separated: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut annotation_seen: BTreeMap<AnnotationPair, AnnotationBoxes> = BTreeMap::new();
+    let mut last_optimised: Option<Placed> = None;
     let mut round = 0;
     loop {
         let mut all = orient.to_vec();
@@ -139,6 +140,11 @@ pub(crate) fn place_tree(
             let (g, optimised) = optimise(r, model, s, options, Some(pull));
             (g, t.kept.clone(), t.undecided, optimised)
         });
+        if !optimised && crate::budget::stopped() {
+            if let Some(prev) = last_optimised {
+                return prev;
+            }
+        }
         let origins = s.origins(problem, &geometry);
         let overlaps = overlapping(s, &origins, &geometry.orient);
         let clashes = port_clashes(s, &origins, &geometry.orient);
@@ -191,6 +197,11 @@ pub(crate) fn place_tree(
                 separation(s, &origins, &geometry.orient, a, b, &grid)
             };
             separations.extend(t);
+        }
+        if optimised {
+            let dropped = all.iter().zip(&kept).filter(|(_, k)| !**k).map(|(t, _)| t.kind).collect();
+            let overlaps = overlaps.into_iter().map(|(a, b)| Overlap { a, b, cause: Cause::Budget }).collect();
+            last_optimised = Some(Placed { geometry, origins, dropped, overlaps, optimised: true, undecided });
         }
         round += 1;
     }
@@ -849,9 +860,6 @@ fn layers(
     for ties in pull.map_or(&[][..], |p| p.layers.as_slice()) {
         let mut objective = LinExpr::default();
         for t in ties.iter().filter(|t| t.axis == axis) {
-            if sx.at_term_limit() {
-                return Err(());
-            }
             let (Some(va), Some(vb)) = (origin_var(t.a), origin_var(t.b)) else { continue };
             if va == vb {
                 continue;
@@ -871,9 +879,6 @@ fn layers(
     // 1. the wire length: a pin of a net routed by the end of its lead
     let mut objective = LinExpr::default();
     for d in &s.connections.drawn {
-        if sx.at_term_limit() {
-            return Err(());
-        }
         let ends: BTreeSet<(Var, Q)> =
             d.points.iter().filter_map(|p| Some((model.points.get(p)?.var, lead(s, ori, d, *p, axis)))).collect();
         if ends.iter().map(|(v, _)| v).collect::<BTreeSet<_>>().len() < 2 {
@@ -936,9 +941,6 @@ fn layers(
         }
     }
     for ((_, v), t) in own.iter().zip(targets) {
-        if sx.at_term_limit() {
-            return Err(());
-        }
         // An isolated point already at its target contributes exactly zero.
         // Do not create auxiliary rows that every later check would scan. A
         // target added later may still couple it to another point or text.
@@ -1134,6 +1136,9 @@ fn optimise(
             sx.backtrack(cp);
             if !solved && sx.check().is_err() {
                 return (fallback, false);
+            }
+            if !solved && crate::budget::stopped() {
+                break;
             }
             let Some(g) = &grid else { break };
             let kept: BTreeSet<usize> = moved.iter().map(|(k, _)| *k).collect();

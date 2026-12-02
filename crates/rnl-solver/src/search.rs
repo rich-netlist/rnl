@@ -388,10 +388,12 @@ pub(crate) fn with_relations<R>(
         // predicates are replayed unchanged, including when the budget has expired.
         let mut trial = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
         trial.seed(s.witness.clone());
-        for &f in &s.kept {
-            let kept = trial.add_at_witness(f);
-            debug_assert_eq!(kept, Outcome::Kept);
-        }
+        crate::budget::without(|| {
+            for &f in &s.kept {
+                let kept = trial.add_at_witness(f);
+                debug_assert_eq!(kept, Outcome::Kept);
+            }
+        });
         let fit = ways.iter().all(|i| {
             let outcome = trial.add(base + i);
             way_undecided |= outcome == Outcome::Undecided;
@@ -423,10 +425,12 @@ pub(crate) fn with_relations<R>(
     }
     let mut r = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
     r.seed(s.witness.clone());
-    for &f in &s.kept {
-        let kept = r.add_at_witness(f);
-        debug_assert_eq!(kept, Outcome::Kept, "the facts kept hold at the witness");
-    }
+    crate::budget::without(|| {
+        for &f in &s.kept {
+            let kept = r.add_at_witness(f);
+            debug_assert_eq!(kept, Outcome::Kept, "the facts kept hold at the witness");
+        }
+    });
     let outcomes: Vec<Outcome> = (0..relations.len()).map(|i| r.add(base + i)).collect();
     let taken = Taken {
         kept: outcomes.iter().map(|o| *o == Outcome::Kept).collect(),

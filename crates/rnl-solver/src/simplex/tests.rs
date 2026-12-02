@@ -377,6 +377,42 @@ fn the_budget_stops_the_pivots() {
     assert_eq!(sx.minimize(&LinExpr::term(v[2], int(-1))), Ok(int(-30)));
 }
 
+#[test]
+fn tableau_row_growth_is_charged_to_work_budget() {
+    let (mut sx, v) = simplex(32);
+    // Repeatedly adding distinct rows charges Step::Pivot work and stops with Failure::Budget
+    // once the shared work budget is exhausted, with no fixed row/term cap.
+    let (added, report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(20), None, || {
+        let mut count = 0usize;
+        for i in 0..31 {
+            match sx.assert(&LinExpr::diff(v[i + 1], v[i]), Rel::Ge, &int(1), i) {
+                Ok(()) => count += 1,
+                Err(Failure::Budget) => break,
+                Err(other) => panic!("unexpected failure: {other:?}"),
+            }
+        }
+        count
+    });
+    assert_eq!(report.reason, crate::StopReason::Work);
+    assert!(report.work <= 20);
+    assert!(added > 0 && added < 31, "expected partial row additions before budget stop, got {added}");
+    sx.assert_invariants();
+
+    // Without a work limit, the remaining rows and cached forms all succeed.
+    let ((), unlimited) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, || {
+        // Re-asserting an already-cached form does not allocate a duplicate row.
+        let rows_before = sx.row_count();
+        assert_eq!(sx.assert(&LinExpr::diff(v[1], v[0]), Rel::Ge, &int(1), 0), Ok(()));
+        assert_eq!(sx.row_count(), rows_before);
+        for i in added..31 {
+            assert_eq!(sx.assert(&LinExpr::diff(v[i + 1], v[i]), Rel::Ge, &int(1), i), Ok(()));
+        }
+        assert_eq!(sx.check(), Ok(()));
+    });
+    assert_eq!(unlimited.reason, crate::StopReason::Complete);
+    sx.assert_invariants();
+}
+
 /// A chain `xᵢ₊₁ − xᵢ ≥ 1` of 60 variables, all at 0: its check pivots once for each link or more.
 fn chain_of_links() -> Simplex<usize> {
     let n = 60;
