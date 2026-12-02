@@ -2044,6 +2044,8 @@ impl<'a> Tree<'a> {
         // straightened between neighbours in a list. A routed net leaves each pin by its lead, so
         // between pins at right angles it is an L, the pin across a clearance above or below the
         // other; an auto wire is straight when the two pins are on one line.
+        // Group each net's pins by (list, depth, item index) along the tree chains so a net of n
+        // pins only pairs pins across adjacent items of a list, in O(n * depth) instead of O(n^2).
         for d in s.connections.drawn.iter().filter(|d| d.routed || d.auto) {
             let lift = |side: i64| if d.auto { Q::zero() } else { &clearance * int(side) };
             let pins: Vec<PinKey> = d
@@ -2054,75 +2056,115 @@ impl<'a> Tree<'a> {
                     _ => None,
                 })
                 .collect();
+            if pins.len() < 2 {
+                continue;
+            }
+            type BucketKey = (usize, usize, Dir);
+            let mut buckets: BTreeMap<BucketKey, BTreeMap<usize, Vec<(usize, PinKey)>>> = BTreeMap::new();
             for (i, &p) in pins.iter().enumerate() {
-                for &q in &pins[i + 1..] {
-                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
-                        return Pull { layers: vec![straight, Vec::new()] };
+                let Some(chain) = walk.chains.get(&p.0) else { continue };
+                if !crate::budget::permit(crate::budget::Step::Structure, chain.len().max(1)) {
+                    return Pull { layers: vec![straight, Vec::new()] };
+                }
+                for (depth, step) in chain.iter().enumerate() {
+                    buckets
+                        .entry((step.list, depth, step.dir))
+                        .or_default()
+                        .entry(step.index)
+                        .or_default()
+                        .push((i, p));
+                }
+            }
+            let mut net_ties: Vec<((usize, usize), Tie)> = Vec::new();
+            let sub_order = |k: usize, depth: usize| -> Vec<usize> {
+                walk.chains.get(&k).map_or_else(Vec::new, |c| c.iter().skip(depth + 1).map(|st| st.index).collect())
+            };
+            for ((_, depth, dir), by_index) in buckets {
+                for (&idx, left) in &by_index {
+                    let Some(right) = by_index.get(&(idx + 1)) else { continue };
+                    let mut left_ord = left.clone();
+                    let mut right_ord = right.clone();
+                    if left_ord.len() > 1 && right_ord.len() > 1 {
+                        left_ord.sort_by_key(|&(i, p)| (sub_order(p.0, depth), i));
+                        right_ord.sort_by_key(|&(j, q)| (sub_order(q.0, depth), j));
                     }
-                    if p.0 == q.0 {
-                        continue;
-                    }
-                    let Some((depth, dir, ip, iq)) = lca(&walk, p.0, q.0) else { continue };
-                    if ip.abs_diff(iq) != 1 {
-                        continue;
-                    }
-                    let (f, g) = if ip < iq { (p, q) } else { (q, p) };
-                    let (ef, eg) = (exit(f), exit(g));
-                    let open = |k: usize, side: Open| exposed(&walk.chains[&k], depth + 1, side);
-                    let (Some(ef), Some(eg)) = (ef, eg) else { continue };
-                    let tie = |axis: usize, cf: Q, cg: Q, weight: i64| Tie {
-                        axis,
-                        a: f.0,
-                        ca: cf,
-                        b: g.0,
-                        cb: cg,
-                        weight,
-                        pins: Some((f.1, g.1)),
-                    };
-                    let (Some(fx), Some(fy), Some(gx), Some(gy)) = (pin(f, 0), pin(f, 1), pin(g, 0), pin(g, 1)) else {
-                        continue;
-                    };
-                    match dir {
-                        Dir::Row => {
-                            if ef == (1, 0) && eg == (-1, 0) && open(f.0, Open::Right) && open(g.0, Open::Left) {
-                                straight.push(tie(1, fy, gy, 4));
-                            } else if ef.0 == 0 && ef == eg {
-                                straight.push(tie(1, fy, gy, 2));
-                            } else if ef == (1, 0) && eg.0 == 0 && open(f.0, Open::Right) {
-                                straight.push(tie(1, fy, gy + lift(eg.1), 1));
-                            } else if eg == (-1, 0) && ef.0 == 0 && open(g.0, Open::Left) {
-                                straight.push(tie(1, fy + lift(ef.1), gy, 1));
-                            }
+                    let (p_len, q_len) = (left_ord.len(), right_ord.len());
+                    for t in 0..p_len.max(q_len) {
+                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                            net_ties.sort_by_key(|(k, _)| *k);
+                            straight.extend(net_ties.into_iter().map(|(_, tie)| tie));
+                            return Pull { layers: vec![straight, Vec::new()] };
                         }
-                        Dir::Column => {
-                            if ef == (0, -1) && eg == (0, 1) && open(f.0, Open::Down) && open(g.0, Open::Up) {
-                                straight.push(tie(0, fx, gx, 4));
-                            } else if ef.1 == 0 && ef == eg {
-                                straight.push(tie(0, fx, gx, 2));
-                            } else if ef == (0, -1) && eg.1 == 0 && open(f.0, Open::Down) {
-                                straight.push(tie(0, fx, gx + lift(eg.0), 1));
-                            } else if eg == (0, 1) && ef.1 == 0 && open(g.0, Open::Up) {
-                                straight.push(tie(0, fx + lift(ef.0), gx, 1));
+                        let (i, f) = left_ord[t.min(p_len - 1)];
+                        let (j, g) = right_ord[t.min(q_len - 1)];
+                        if f.0 == g.0 {
+                            continue;
+                        }
+                        let (Some(ef), Some(eg)) = (exit(f), exit(g)) else { continue };
+                        let open = |k: usize, side: Open| exposed(&walk.chains[&k], depth + 1, side);
+                        let tie = |axis: usize, cf: Q, cg: Q, weight: i64| Tie {
+                            axis,
+                            a: f.0,
+                            ca: cf,
+                            b: g.0,
+                            cb: cg,
+                            weight,
+                            pins: Some((f.1, g.1)),
+                        };
+                        let (Some(fx), Some(fy), Some(gx), Some(gy)) = (pin(f, 0), pin(f, 1), pin(g, 0), pin(g, 1))
+                        else {
+                            continue;
+                        };
+                        let found = match dir {
+                            Dir::Row => {
+                                if ef == (1, 0) && eg == (-1, 0) && open(f.0, Open::Right) && open(g.0, Open::Left) {
+                                    Some(tie(1, fy, gy, 4))
+                                } else if ef.0 == 0 && ef == eg {
+                                    Some(tie(1, fy, gy, 2))
+                                } else if ef == (1, 0) && eg.0 == 0 && open(f.0, Open::Right) {
+                                    Some(tie(1, fy, gy + lift(eg.1), 1))
+                                } else if eg == (-1, 0) && ef.0 == 0 && open(g.0, Open::Left) {
+                                    Some(tie(1, fy + lift(ef.1), gy, 1))
+                                } else {
+                                    None
+                                }
                             }
+                            Dir::Column => {
+                                if ef == (0, -1) && eg == (0, 1) && open(f.0, Open::Down) && open(g.0, Open::Up) {
+                                    Some(tie(0, fx, gx, 4))
+                                } else if ef.1 == 0 && ef == eg {
+                                    Some(tie(0, fx, gx, 2))
+                                } else if ef == (0, -1) && eg.1 == 0 && open(f.0, Open::Down) {
+                                    Some(tie(0, fx, gx + lift(eg.0), 1))
+                                } else if eg == (0, 1) && ef.1 == 0 && open(g.0, Open::Up) {
+                                    Some(tie(0, fx + lift(ef.0), gx, 1))
+                                } else {
+                                    None
+                                }
+                            }
+                        };
+                        if let Some(tie) = found {
+                            net_ties.push(((i.min(j), i.max(j)), tie));
                         }
                     }
                 }
             }
+            net_ties.sort_by_key(|(k, _)| *k);
+            straight.extend(net_ties.into_iter().map(|(_, tie)| tie));
         }
         let middle = |k: usize, axis: usize| -> Q {
             s.box_offset(k, ori[k]).map_or_else(Q::zero, |b| (&b[axis] + &b[axis + 2]) / int(2))
         };
-        // Precompute non-rail signal nets per leaf once; global high-fanout nets (e.g. an
-        // untagged ground/supply bus across hundreds of devices in 0.4) would otherwise generate
-        // O(N^2) cross-row alignment ties between unrelated elements.
-        const MAX_ALIGN_NET_PINS: usize = 64;
+        // Precompute non-rail signal nets per leaf once; for each adjacent pair of items in a
+        // list, group exposed leaves by shared net and pair them in tree order (O(n) ties per net
+        // instead of an O(n^2) clique across high-fanout nets).
         let mut leaf_nets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for &k in &self.leaves {
             let mut ns = Vec::new();
             for pin in 0..s.pins(k).len() {
                 for &i in s.connections.nets_of.get(&(k, pin)).map_or(&[][..], |v| v) {
                     let net = &s.connections.nets[i];
-                    if !(net.supply || net.ground) && net.pins.len() <= MAX_ALIGN_NET_PINS {
+                    if !(net.supply || net.ground) {
                         ns.push(i);
                     }
                 }
@@ -2133,18 +2175,6 @@ impl<'a> Tree<'a> {
                 leaf_nets.insert(k, ns);
             }
         }
-        let shares_net = |a: usize, b: usize| -> bool {
-            let (Some(na), Some(nb)) = (leaf_nets.get(&a), leaf_nets.get(&b)) else { return false };
-            let (mut i, mut j) = (0, 0);
-            while i < na.len() && j < nb.len() {
-                match na[i].cmp(&nb[j]) {
-                    std::cmp::Ordering::Equal => return true,
-                    std::cmp::Ordering::Less => i += 1,
-                    std::cmp::Ordering::Greater => j += 1,
-                }
-            }
-            false
-        };
         let mut align: Vec<Tie> = Vec::new();
         for (dir, items) in &walk.lists {
             let axis = if *dir == Dir::Row { 1 } else { 0 };
@@ -2161,33 +2191,68 @@ impl<'a> Tree<'a> {
                     });
                     continue;
                 }
+                let (Some(&a0), Some(&b0)) = (w[0].first(), w[1].first()) else { continue };
+                let Some((depth, ..)) = lca(&walk, a0, b0) else { continue };
                 let (to_next, to_previous) = match dir {
                     Dir::Row => (Open::Right, Open::Left),
                     Dir::Column => (Open::Down, Open::Up),
                 };
-                for &a in &w[0] {
-                    for &b in &w[1] {
-                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
-                            return Pull { layers: vec![straight, align] };
-                        }
-                        if !shares_net(a, b) {
-                            continue;
-                        }
-                        let Some((depth, ..)) = lca(&walk, a, b) else { continue };
-                        let open = exposed(&walk.chains[&a], depth + 1, to_next)
-                            && exposed(&walk.chains[&b], depth + 1, to_previous);
-                        if open {
-                            align.push(Tie {
-                                axis,
-                                a,
-                                ca: middle(a, axis),
-                                b,
-                                cb: middle(b, axis),
-                                weight: 1,
-                                pins: None,
-                            });
+                if !crate::budget::permit(crate::budget::Step::Structure, w[0].len().saturating_add(w[1].len())) {
+                    return Pull { layers: vec![straight, align] };
+                }
+                let mut left_by_net: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+                for (ia, &a) in w[0].iter().enumerate() {
+                    if !exposed(&walk.chains[&a], depth + 1, to_next) {
+                        continue;
+                    }
+                    if let Some(ns) = leaf_nets.get(&a) {
+                        for &net in ns {
+                            left_by_net.entry(net).or_default().push(ia);
                         }
                     }
+                }
+                if left_by_net.is_empty() {
+                    continue;
+                }
+                let mut right_by_net: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+                for (ib, &b) in w[1].iter().enumerate() {
+                    if !exposed(&walk.chains[&b], depth + 1, to_previous) {
+                        continue;
+                    }
+                    if let Some(ns) = leaf_nets.get(&b) {
+                        for &net in ns {
+                            if left_by_net.contains_key(&net) {
+                                right_by_net.entry(net).or_default().push(ib);
+                            }
+                        }
+                    }
+                }
+                let mut pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+                for (net, right_idxs) in right_by_net {
+                    let left_idxs = &left_by_net[&net];
+                    let (p_len, q_len) = (left_idxs.len(), right_idxs.len());
+                    for t in 0..p_len.max(q_len) {
+                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                            for (ia, ib) in pairs {
+                                let (a, b) = (w[0][ia], w[1][ib]);
+                                align.push(Tie {
+                                    axis,
+                                    a,
+                                    ca: middle(a, axis),
+                                    b,
+                                    cb: middle(b, axis),
+                                    weight: 1,
+                                    pins: None,
+                                });
+                            }
+                            return Pull { layers: vec![straight, align] };
+                        }
+                        pairs.insert((left_idxs[t.min(p_len - 1)], right_idxs[t.min(q_len - 1)]));
+                    }
+                }
+                for (ia, ib) in pairs {
+                    let (a, b) = (w[0][ia], w[1][ib]);
+                    align.push(Tie { axis, a, ca: middle(a, axis), b, cb: middle(b, axis), weight: 1, pins: None });
                 }
             }
         }
@@ -2942,6 +3007,67 @@ mod tests {
             break;
         }
         assert!(caught, "must interrupt A* after it starts evaluating the bound challenger");
+    }
+
+    #[test]
+    fn high_fanout_net_alignment_ties_scale_linearly_and_stop_on_budget() {
+        use rnl_runtime::problem::{Axis, FactKind, PointRef, RouteIntent};
+        let row_len = 70usize;
+        let total = row_len * 2;
+        let mut facts = Vec::new();
+        for i in 0..total {
+            let row = i / row_len;
+            let col = i % row_len;
+            facts.push(fact(FactKind::Place { at: PointRef::Origin(i), axis: Axis::X, value: (col * 12) as f64 }));
+            facts.push(fact(FactKind::Place { at: PointRef::Origin(i), axis: Axis::Y, value: (row * 12) as f64 }));
+            facts.push(fact(FactKind::Orient { object: i, code: Orient::R0 }));
+        }
+        let mut p = problem_of(vec![instance(); total], facts);
+        p.version = "0.4".into();
+        let bus_pins: Vec<PointRef> =
+            (0..total).map(|k| PointRef::Pin { object: k, pin: 0, terminal: "g".into() }).collect();
+        p.routes.push(RouteIntent {
+            tree: true,
+            net: "bus".into(),
+            mode: "auto".into(),
+            style: Vec::new(),
+            wires: Vec::new(),
+            pins: bus_pins,
+        });
+        let options = options();
+        let resolved = crate::resolve::resolve(&p, &options, &crate::StoppedClock);
+        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let tree = Tree::new(&p, &s, &options);
+        let arr = tree.first(&mut Work::default());
+        let (full, full_report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, || {
+            tree.ties(&arr, &s.witness.orient)
+        });
+        let straight = &full.layers[0];
+        let align = &full.layers[1];
+        // A 140-pin bus across two 70-element rows still generates cross-row alignment ties (no
+        // fixed pin-count cap), but scales O(n) rather than emitting a 70x70 = 4,900-tie clique.
+        let cross_row_align = align.iter().filter(|t| t.axis == 0).count();
+        assert!(cross_row_align >= row_len, "expected O(n) cross-row ties for 140-pin bus, got {cross_row_align}");
+        assert!(
+            cross_row_align <= row_len * 2,
+            "expected O(n) cross-row ties rather than quadratic clique, got {cross_row_align}"
+        );
+        assert!(
+            straight.len() <= total * 4,
+            "expected O(n) straight ties on 140-pin routed bus, got {}",
+            straight.len()
+        );
+        // A tighter work budget stops partway through ties() and keeps what it produced so far.
+        let cutoff = full_report.work.saturating_sub(100);
+        let (partial, part_report) =
+            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(cutoff), None, || {
+                tree.ties(&arr, &s.witness.orient)
+            });
+        assert_eq!(part_report.reason, crate::StopReason::Work);
+        assert!(part_report.work <= cutoff);
+        let full_count = full.layers[0].len() + full.layers[1].len();
+        let part_count = partial.layers[0].len() + partial.layers[1].len();
+        assert!(part_count > 0 && part_count < full_count, "partial={part_count}, full={full_count}");
     }
 }
 
