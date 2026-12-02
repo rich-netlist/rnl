@@ -1,5 +1,5 @@
 // Canvas-only web viewer. The desktop and the normal web page never start this controller.
-import { setBackground } from "./background.js";
+import { isDark, setBackground } from "./background.js";
 import { startCommands } from "./commands.js";
 import { clearDrawing, fit, zoomCenter } from "./drawing.js";
 import { resetBuffers } from "./edits.js";
@@ -170,6 +170,8 @@ function controls() {
     ["fit", m("Fit to window"), "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", fit],
     ["zoom-in", m("Zoom in"), "M3 8h10M8 3v10", () => zoomCenter(1.25)],
     ["zoom-out", m("Zoom out"), "M3 8h10", () => zoomCenter(0.8)],
+    // a circle cut in half: the page's own background setting, flipped (as the `background` parameter and message set it)
+    ["background", m("Switch between white and black background"), "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2zM8 2v12", () => setBackground(isDark() ? "light" : "dark", { persist: false })],
   ];
   for (const [id, label, drawing, action] of buttons) {
     const button = document.createElement("button");
@@ -184,6 +186,11 @@ function controls() {
     button.addEventListener("click", action);
     toolbar.append(button);
   }
+  // the background button is pressed while the background is black, whoever set it (the button, the URL, a message)
+  const background = toolbar.querySelector("#embed-background");
+  const pressed = () => background.setAttribute("aria-pressed", String(isDark()));
+  globalThis.addEventListener("background-colors", pressed);
+  pressed();
   crumbs = document.createElement("nav");
   crumbs.id = "embed-path";
   crumbs.hidden = true;

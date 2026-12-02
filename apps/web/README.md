@@ -171,7 +171,7 @@ The page keeps the browser baseline of decision 0008: Chromium 109, the last Chr
 Embed the canvas with `viewer/?embed=1`. Pan, zoom, double-click a subcircuit to enter it, and use
 Backspace or the floating hierarchy path to return. Keys act only while the iframe has focus.
 The canvas fills the iframe and preserves its centre when resized. A floating toolbar fits,
-zooms in and zooms out; labels follow the browser's language when the project offers it, else English. Errors appear
+zooms in, zooms out and switches the background between white and black (the `background` setting, kept in memory only); labels follow the browser's language when the project offers it, else English. Errors appear
 on the canvas rather than in a dialog. Embedded preferences neither read nor write localStorage
 or native settings. The ordinary web viewer and desktop viewer keep their usual behaviour.
 

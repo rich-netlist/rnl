@@ -104,6 +104,7 @@
   "Fit to window": "适应窗口",
   "Zoom in": "放大",
   "Zoom out": "缩小",
+  "Switch between white and black background": "切换白色/黑色背景",
   "Hierarchy path": "层级路径",
   "Open in RNL Viewer ↗": "在 RNL Viewer 中打开 ↗",
   "Waiting for a netlist.": "正在等待网表。",
