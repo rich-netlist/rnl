@@ -62,21 +62,61 @@ impl Rank {
         objectives: Vec<Q>,
         code: &[u32],
     ) -> Entry {
+        self.entry_with_joins(problem, s, options, placed, routing, objectives, None, code)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn entry_with_joins(
+        &self,
+        problem: &LevelProblem,
+        s: &Structure,
+        options: &SolverOptions,
+        placed: &Placed,
+        routing: &Routing,
+        objectives: Vec<Q>,
+        precomputed_joins: Option<usize>,
+        code: &[u32],
+    ) -> Entry {
+        let interrupted_entry = || {
+            let n = 4 + 2 * usize::from(self.annotations) + self.rules.len() + self.ranking.layers.len();
+            Entry {
+                written_path_error: routing.written_path_error,
+                annotation_error: routing.annotation_error,
+                overlaps: 0,
+                crowding: 0,
+                misleading: 0,
+                joins_left: 0,
+                layers: vec![int(i64::MAX); n],
+                code: code.to_vec(),
+            }
+        };
+        if crate::budget::stopped() {
+            return interrupted_entry();
+        }
         let g = &placed.geometry;
         let tol = crate::rational::from_f64(options.tolerance).unwrap_or_else(Q::zero);
         let at = |m: &PointRef, axis: Axis| point_value(problem, g, m, usize::from(axis == Axis::Y), 0);
         let ori = |k: usize| g.orient.get(k).copied();
-        let broken: Vec<usize> = s
-            .kept
-            .iter()
-            .copied()
-            .filter(|&f| crate::holds::check_problem(problem, f, &at, &ori, &tol, &tol) != Some(true))
-            .collect();
+        let mut broken: Vec<usize> = Vec::new();
+        for &f in &s.kept {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return interrupted_entry();
+            }
+            if crate::holds::check_problem(problem, f, &at, &ori, &tol, &tol) != Some(true) {
+                broken.push(f);
+            }
+        }
         let low = broken.iter().filter(|&&f| problem.facts[f].priority == Priority::Low).count();
         // a drawing that reads as connected where it is not is wrong: it ranks after the facts that
         // must hold and before those of low priority, which a fill writes as a preference
-        let joins = crate::score::drawn(problem, s, g, routing)
-            .map_or(0, |wires| crate::score::false_joins(problem, s, &placed.origins, g, &wires));
+        let joins = match precomputed_joins {
+            Some(j) => j,
+            None => crate::score::drawn(problem, s, g, routing)
+                .map_or(0, |wires| crate::score::false_joins(problem, s, &placed.origins, g, &wires)),
+        };
+        if crate::budget::stopped() {
+            return interrupted_entry();
+        }
         let mut layers: Vec<Q> = vec![int((broken.len() - low) as i64), int(joins as i64), int(low as i64)];
         layers.push(int(routing.joins_left() as i64));
         if self.annotations {

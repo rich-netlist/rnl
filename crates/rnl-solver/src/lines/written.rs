@@ -248,13 +248,21 @@ pub(crate) fn finish(
     let _span = crate::profile::span("output", "materialize");
     let tree_of = |w: &RoutedWire| w.route;
     loop {
+        let mut by_tree: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (idx, w) in routing.wires.iter().enumerate() {
+            by_tree.entry(tree_of(w)).or_default().push(idx);
+        }
         let mut cut: Option<(usize, usize, WirePoint, [Q; 2])> = None;
         'find: for (i, w) in routing.wires.iter().enumerate() {
+            let Some(peers) = by_tree.get(&tree_of(w)) else { continue };
+            if peers.len() < 2 {
+                continue;
+            }
             let path = &routing.paths[i];
             for (end, at) in [(w.points.first(), path.first()), (w.points.last(), path.last())] {
                 let (Some(end), Some(at)) = (end, at) else { continue };
-                for (j, v) in routing.wires.iter().enumerate() {
-                    if j == i || tree_of(v) != tree_of(w) {
+                for &j in peers {
+                    if j == i {
                         continue;
                     }
                     if let Some(s) = routing.paths[j].windows(2).position(|s| inside(at, &s[0], &s[1])) {

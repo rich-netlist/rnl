@@ -326,7 +326,18 @@ impl Active {
             Objective::WireOverSymbol => drawing.wire_over_symbol.into_q(),
             _ => score(o, view, routed),
         };
-        self.layers.iter().map(|l| l.items.iter().map(|(o, w)| value(*o) * int(i64::from(*w))).sum()).collect()
+        let mut out = Vec::with_capacity(self.layers.len());
+        for l in &self.layers {
+            if view.s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return vec![int(i64::MAX); self.layers.len()];
+            }
+            let sum = l.items.iter().map(|(o, w)| value(*o) * int(i64::from(*w))).sum();
+            if view.s.language04 && crate::budget::stopped() {
+                return vec![int(i64::MAX); self.layers.len()];
+            }
+            out.push(sum);
+        }
+        out
     }
 
     /// The order of some candidates, best first, from the value of each layer and the canonical
@@ -867,6 +878,9 @@ fn count_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q
     };
     let mut total = 0usize;
     for (_, kind, idx) in events {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            break;
+        }
         match kind {
             0 => {
                 let yi = ys.binary_search(&horizontal[idx].1).expect("y indexed");

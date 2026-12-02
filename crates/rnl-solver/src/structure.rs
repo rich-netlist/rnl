@@ -1114,14 +1114,21 @@ pub(crate) fn analyse(
     }
     let mut labels: BTreeMap<usize, Vec<[Q; 4]>> = BTreeMap::new();
     let mut symbol_texts: BTreeMap<usize, Vec<Vec<[Q; 4]>>> = BTreeMap::new();
+    let mut text_cache: BTreeMap<String, Option<[Q; 4]>> = BTreeMap::new();
     for o in &problem.objects {
         // the texts that move with their owner on both axes; one that the scene places on an axis
         // does not (13.3)
         let (Position::InSymbol { owner, local, replaced: None }, Some(t)) = (&o.position, &o.text) else {
             continue;
         };
+        if language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            break;
+        }
         let local = (number(local.0), number(local.1));
-        let Some(boxes) = Orient::ALL.into_iter().map(|turn| text_box(t, &local, turn)).collect::<Option<Vec<_>>>()
+        let Some(boxes) = Orient::ALL
+            .into_iter()
+            .map(|turn| text_box_cached(t, &local, turn, &mut text_cache))
+            .collect::<Option<Vec<_>>>()
         else {
             continue;
         };
@@ -1149,6 +1156,9 @@ pub(crate) fn analyse(
         }
     }
     for (text, [x, y]) in offsets {
+        if language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            break;
+        }
         let (Some((owner, dx)), Some((other, dy)), Some(t)) =
             (x, y, problem.objects.get(text).and_then(|o| o.text.as_ref()))
         else {
@@ -1157,7 +1167,7 @@ pub(crate) fn analyse(
         if owner != other || !matches!(problem.objects[text].position, Position::Own { .. }) {
             continue;
         }
-        if let Some(b) = text_box(t, &(dx, dy), Orient::R0) {
+        if let Some(b) = text_box_cached(t, &(dx, dy), Orient::R0, &mut text_cache) {
             offset_labels.entry(owner).or_default().push(b);
         }
     }
@@ -1177,10 +1187,13 @@ pub(crate) fn analyse(
     }
     let mut pin_pairs = Vec::new();
     let mut pin_texts: BTreeMap<PinKey, Vec<[Q; 4]>> = BTreeMap::new();
-    if language04 {
+    if language04 && !crate::budget::stopped() {
         for &f in &kept {
             let effect = &model.units[f].orient;
             if let crate::model::OrientEffect::Pins { from, to: Some(to), .. } = effect {
+                if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                    break;
+                }
                 let mut pairs = Vec::new();
                 for a in Orient::ALL {
                     for b in Orient::ALL {
@@ -1204,10 +1217,15 @@ pub(crate) fn analyse(
             if objects[k].left_free || objects[k].fact_axes.iter().any(|f| *f) {
                 continue;
             }
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                break;
+            }
             let Some(t) = problem.objects[k].text.as_ref() else {
                 continue;
             };
-            if let Some(b) = text_box(t, &(a.offset[0].clone(), a.offset[1].clone()), Orient::R0) {
+            if let Some(b) =
+                text_box_cached(t, &(a.offset[0].clone(), a.offset[1].clone()), Orient::R0, &mut text_cache)
+            {
                 pin_texts.entry((*object, *pin)).or_default().push(b);
             }
         }
@@ -1254,26 +1272,34 @@ pub(crate) fn analyse(
         kept,
         caps,
     };
-    if s.has(Source::DepthRows) {
-        s.depth = if language04 {
-            Some(current_depths(&s)).filter(|d| d.iter().any(Option::is_some))
-        } else {
-            Some(depths(&s))
-        };
-    }
-    if language04 {
-        let (fitting, stopped) = fitting_values(&s, work);
-        s.fitting = fitting;
-        if stopped {
-            s.notes.push(
-                "current-direction orientation checks reached their work limit; unchecked values remain available"
-                    .into(),
-            );
+    if !language04 || !crate::budget::stopped() {
+        if s.has(Source::DepthRows) {
+            s.depth = if language04 {
+                Some(current_depths(&s)).filter(|d| d.iter().any(Option::is_some))
+            } else {
+                Some(depths(&s))
+            };
+        }
+        if language04 {
+            let (fitting, stopped) = fitting_values(&s, work);
+            s.fitting = fitting;
+            if stopped {
+                s.notes.push(
+                    "current-direction orientation checks reached their work limit; unchecked values remain available"
+                        .into(),
+                );
+            }
+        }
+        if !language04 || !crate::budget::stopped() {
+            s.rows = rows(problem, &s, work);
+        }
+        if !language04 || !crate::budget::stopped() {
+            (s.precedence, s.reversible) = precedence(problem, &s);
+        }
+        if !language04 || !crate::budget::stopped() {
+            s.even_sets = even_sets(problem, &s);
         }
     }
-    s.rows = rows(problem, &s, work);
-    (s.precedence, s.reversible) = precedence(problem, &s);
-    s.even_sets = even_sets(problem, &s);
     s
 }
 
@@ -1388,8 +1414,39 @@ const TEXT_MARGIN: (i64, i64) = (1, 10);
 /// baseline). The solver keeps the symbols' texts clear of their neighbours by it. None for a
 /// text without characters.
 pub(crate) fn text_box(t: &TextInfo, at: &(Q, Q), turn: Orient) -> Option<[Q; 4]> {
+    let base = text_box_origin(t, turn)?;
     let alternate = t.column_position.filter(|_| turn.reverses_text_column()).map(|(x, y)| (number(x), number(y)));
     let at = alternate.as_ref().unwrap_or(at);
+    let a = [turned(turn, at, 0), turned(turn, at, 1)];
+    Some([&base[0] + &a[0], &base[1] + &a[1], &base[2] + &a[0], &base[3] + &a[1]])
+}
+
+fn text_box_cached(
+    t: &TextInfo,
+    at: &(Q, Q),
+    turn: Orient,
+    cache: &mut BTreeMap<String, Option<[Q; 4]>>,
+) -> Option<[Q; 4]> {
+    let key = format!(
+        "{:?}|{:?}|{}|{}|{:x}|{}|{}|{}|{:?}",
+        t.lines,
+        t.style,
+        t.halign,
+        t.valign,
+        t.rotate.to_bits(),
+        t.fix_rotate,
+        t.upright,
+        t.baseline_mirrors,
+        turn
+    );
+    let base = cache.entry(key).or_insert_with(|| text_box_origin(t, turn)).as_ref()?;
+    let alternate = t.column_position.filter(|_| turn.reverses_text_column()).map(|(x, y)| (number(x), number(y)));
+    let at = alternate.as_ref().unwrap_or(at);
+    let a = [turned(turn, at, 0), turned(turn, at, 1)];
+    Some([&base[0] + &a[0], &base[1] + &a[1], &base[2] + &a[0], &base[3] + &a[1]])
+}
+
+fn text_box_origin(t: &TextInfo, turn: Orient) -> Option<[Q; 4]> {
     let style = |name: &str| t.style.iter().find(|(n, _)| n == name).map(|(_, v)| v);
     if style("textvisible").and_then(|v| v.boolean()) == Some(false) {
         return None;
@@ -1424,12 +1481,11 @@ pub(crate) fn text_box(t: &TextInfo, at: &(Q, Q), turn: Orient) -> Option<[Q; 4]
             let x = if up { exact + pad } else { exact - pad } * int(100);
             Some(if up { x.ceil() } else { x.floor() } / int(100))
         };
-        let a = [turned(turn, at, 0), turned(turn, at, 1)];
         return Some([
-            q(b[0], &pad[0], false)? + &a[0],
-            q(b[1], &pad[1], false)? + &a[1],
-            q(b[2], &pad[0], true)? + &a[0],
-            q(b[3], &pad[1], true)? + &a[1],
+            q(b[0], &pad[0], false)?,
+            q(b[1], &pad[1], false)?,
+            q(b[2], &pad[0], true)?,
+            q(b[3], &pad[1], true)?,
         ]);
     }
     // 0, 90, 180 or 270 (9.2.5), read exactly
@@ -1499,9 +1555,11 @@ pub(crate) fn text_box(t: &TextInfo, at: &(Q, Q), turn: Orient) -> Option<[Q; 4]
     };
     let b = [hundredths(x1, false), hundredths(y1, false), hundredths(x2, true), hundredths(y2, true)];
     // a text that reads up has the tops of its glyphs to the left
-    let b = if vertical { turned_box(&b, Orient::R90)? } else { b };
-    let at = [turned(turn, at, 0), turned(turn, at, 1)];
-    Some([&b[0] + &at[0], &b[1] + &at[1], &b[2] + &at[0], &b[3] + &at[1]])
+    if vertical {
+        turned_box(&b, Orient::R90)
+    } else {
+        Some(b)
+    }
 }
 
 fn number(v: f64) -> Q {

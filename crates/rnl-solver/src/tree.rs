@@ -17,7 +17,7 @@ use crate::orient::inverse;
 use crate::rational::{int, Q};
 use crate::resolve::point_value;
 use crate::route::{route, Routing, CLEARANCE};
-use crate::score::{drawn, measured_layers, Entry};
+use crate::score::{drawn, Entry};
 use crate::search::{
     attach_offset, attachments, effective_box, empty_box, grid_of, orientation_relations,
     orientations_with as orientations, ranked_values, up, with_relations, Attach, Candidate, RelKind, Relation, Side,
@@ -239,14 +239,14 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     // straightened, bounded by the caps of those steps alone, its work left out of the work
     // reported; otherwise its objects would be left where the resolution put them, on top of one
     // another.
-    let (best, taken) = if !best.placed.optimised && crate::budget::stopped() {
-        let ((best, taken), past, safety) = crate::budget::past_limit(|| tree.evaluate_rounds(&first, rounds, work));
+    let (best, taken) = if !best.placed.optimised && crate::budget::stopped() && !best.placed.overlaps.is_empty() {
+        let (best, past, safety) = crate::budget::past_limit(|| tree.evaluate_fallback(&first, work));
         notes.push(format!(
             "tree: the first arrangement placed past the limit, {past} work units more, which the work reported \
              leaves out{}",
             if safety { "; the safety limit stopped it" } else { "" }
         ));
-        (best, taken)
+        (best, 0)
     } else {
         (best, taken)
     };
@@ -1346,7 +1346,7 @@ impl<'a> Tree<'a> {
         let netlist = |a: &Arrangement, it: &Item| int(self.item_leaves(a, it).into_iter().min().unwrap_or(0) as i64);
         let zero = |_: &Arrangement, _: &Item| Q::zero();
         if crate::budget::stopped() {
-            arr.lists[0] = Some(Item::List(Dir::Row, self.leaves.iter().map(|k| Item::Leaf(*k)).collect()));
+            arr.lists[0] = self.witness_list();
             arr.values = s.open.classes.iter().map(|c| s.witness.orient[c.root]).collect();
             return arr;
         }
@@ -1374,6 +1374,52 @@ impl<'a> Tree<'a> {
             seen.push(now);
         }
         arr
+    }
+
+    /// Builds a fallback arrangement consistent with the witness coordinates so placed elements
+    /// keep their row/column ordering without introducing contradictory order relations.
+    fn witness_list(&self) -> Option<Item> {
+        use std::cmp::Reverse;
+        let mut placed_rows: BTreeMap<Reverse<&Q>, Vec<(&Q, usize)>> = BTreeMap::new();
+        let mut fixed_x_cols: BTreeMap<&Q, Vec<usize>> = BTreeMap::new();
+        let mut unplaced: Vec<usize> = Vec::new();
+        for &k in &self.leaves {
+            let axes = self.s.objects[k].fact_axes;
+            let at = &self.s.witness.origin[k];
+            if axes[1] {
+                placed_rows.entry(Reverse(&at[1])).or_default().push((&at[0], k));
+            } else if axes[0] {
+                fixed_x_cols.entry(&at[0]).or_default().push(k);
+            } else {
+                unplaced.push(k);
+            }
+        }
+        let mut rows: Vec<Item> = Vec::new();
+        for (_, mut row) in placed_rows {
+            row.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(&b.1)));
+            rows.push(Item::List(Dir::Row, row.into_iter().map(|(_, k)| Item::Leaf(k)).collect()));
+        }
+        if !fixed_x_cols.is_empty() {
+            let mut cols: Vec<Item> = fixed_x_cols
+                .into_values()
+                .map(|col| {
+                    if col.len() == 1 {
+                        Item::Leaf(col[0])
+                    } else {
+                        Item::List(Dir::Column, col.into_iter().map(Item::Leaf).collect())
+                    }
+                })
+                .collect();
+            rows.push(if cols.len() == 1 { cols.pop().unwrap() } else { Item::List(Dir::Row, cols) });
+        }
+        if !unplaced.is_empty() {
+            rows.push(Item::List(Dir::Row, unplaced.into_iter().map(Item::Leaf).collect()));
+        }
+        match rows.len() {
+            0 => None,
+            1 => rows.pop(),
+            _ => Some(Item::List(Dir::Column, rows)),
+        }
     }
 
     fn turn_open_facts(&self, arr: &mut Arrangement, key: &dyn Fn(&Arrangement, &Item) -> Q) {
@@ -2389,6 +2435,27 @@ impl<'a> Tree<'a> {
         self.evaluate_rounds(arr, rounds, work).0
     }
 
+    /// Places and routes the first arrangement once without soft alignment ties or straightening
+    /// rounds when the budget ran out before the initial placement separated overlapping symbols.
+    fn evaluate_fallback(&self, arr: &Arrangement, work: &mut Work) -> Evaluated {
+        let s = self.s;
+        let candidate = Candidate {
+            values: arr.values.clone(),
+            ways: arr.ways.clone(),
+            rows: Vec::new(),
+            apart: Vec::new(),
+            even: false,
+            columns: false,
+            origin: "tree",
+        };
+        let orient = orientation_relations(s, &candidate);
+        let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
+        let rels = self.relations(arr, &actual);
+        let pull = Pull::default();
+        let code = self.code(arr);
+        self.place_route_score(arr, &orient, &rels, &pull, &code, work)
+    }
+
     pub(crate) fn evaluate_rounds(&self, arr: &Arrangement, rounds: usize, work: &mut Work) -> (Evaluated, usize) {
         let (problem, s) = (self.problem, self.s);
         let candidate = Candidate {
@@ -2455,12 +2522,29 @@ impl<'a> Tree<'a> {
         let phase = crate::profile::span("tree", "route");
         let routing = route(problem, s, &placed.geometry, &placed.origins, self.options, work);
         drop(phase);
+        if crate::budget::stopped() {
+            let entry = Entry {
+                written_path_error: routing.written_path_error,
+                annotation_error: routing.annotation_error,
+                overlaps: placed.overlaps.len(),
+                crowding: 0,
+                misleading: 0,
+                joins_left: routing.joins_left(),
+                layers: vec![int(i64::MAX); self.active().layers.len()],
+                code: code.to_vec(),
+            };
+            return Evaluated { placed, routing, entry };
+        }
         let _phase = crate::profile::span("tree", "score");
-        let objectives = match (drawn(problem, s, &placed.geometry, &routing), routing.annotation_error) {
-            (Ok(wires), None) => measured_layers(problem, s, &placed, Some(&wires)),
-            _ => Vec::new(),
+        let drawn_wires = drawn(problem, s, &placed.geometry, &routing);
+        let (objectives, joins) = match (&drawn_wires, routing.annotation_error) {
+            (Ok(wires), None) => {
+                let (objs, joins) = crate::score::measured_layers_with_joins(problem, s, &placed, Some(wires));
+                (objs, s.language04.then_some(joins))
+            }
+            _ => (Vec::new(), None),
         };
-        let entry = self.entry(&placed, &routing, objectives, code);
+        let entry = self.entry_with_joins(&placed, &routing, objectives, drawn_wires.as_ref().ok(), joins, code);
         Evaluated { placed, routing, entry }
     }
 
@@ -2469,20 +2553,36 @@ impl<'a> Tree<'a> {
         self
     }
 
-    fn entry(&self, placed: &Placed, routing: &Routing, objectives: Vec<Q>, code: &[u32]) -> Entry {
+    fn entry_with_joins(
+        &self,
+        placed: &Placed,
+        routing: &Routing,
+        objectives: Vec<Q>,
+        wires: Option<&crate::objectives::Routed>,
+        joins: Option<usize>,
+        code: &[u32],
+    ) -> Entry {
         if let Some(rank) = &self.line_rank {
             if routing.annotation_error.is_some()
-                || drawn(self.problem, self.s, &placed.geometry, routing).is_err()
+                || wires.is_none()
                 || crate::annotation::bounds(self.problem, &placed.geometry).is_err()
             {
-                return self.objective_entry(placed, routing, objectives, code);
+                return self.objective_entry(placed, routing, objectives, wires, joins, code);
             }
-            return rank.entry(self.problem, self.s, self.options, placed, routing, objectives, code);
+            return rank.entry_with_joins(self.problem, self.s, self.options, placed, routing, objectives, joins, code);
         }
-        self.objective_entry(placed, routing, objectives, code)
+        self.objective_entry(placed, routing, objectives, wires, joins, code)
     }
 
-    fn objective_entry(&self, placed: &Placed, routing: &Routing, objectives: Vec<Q>, code: &[u32]) -> Entry {
+    fn objective_entry(
+        &self,
+        placed: &Placed,
+        routing: &Routing,
+        objectives: Vec<Q>,
+        precomputed_wires: Option<&crate::objectives::Routed>,
+        precomputed_joins: Option<usize>,
+        code: &[u32],
+    ) -> Entry {
         if let Some(index) =
             routing.annotation_error.or_else(|| crate::annotation::bounds(self.problem, &placed.geometry).err())
         {
@@ -2497,21 +2597,31 @@ impl<'a> Tree<'a> {
                 code: code.to_vec(),
             };
         }
-        let wires = match drawn(self.problem, self.s, &placed.geometry, routing) {
-            Ok(wires) => wires,
-            Err(wire) => {
-                return Entry {
-                    written_path_error: Some(wire),
-                    annotation_error: None,
-                    overlaps: 0,
-                    crowding: 0,
-                    misleading: 0,
-                    joins_left: 0,
-                    layers: Vec::new(),
-                    code: code.to_vec(),
+        let owned;
+        let wires = match precomputed_wires {
+            Some(wires) => wires,
+            None => match drawn(self.problem, self.s, &placed.geometry, routing) {
+                Ok(wires) => {
+                    owned = wires;
+                    &owned
                 }
-            }
+                Err(wire) => {
+                    return Entry {
+                        written_path_error: Some(wire),
+                        annotation_error: None,
+                        overlaps: 0,
+                        crowding: 0,
+                        misleading: 0,
+                        joins_left: 0,
+                        layers: Vec::new(),
+                        code: code.to_vec(),
+                    }
+                }
+            },
         };
+        let misleading = precomputed_joins.unwrap_or_else(|| {
+            crate::score::false_joins(self.problem, self.s, &placed.origins, &placed.geometry, wires)
+        });
         Entry {
             written_path_error: None,
             annotation_error: None,
@@ -2519,25 +2629,37 @@ impl<'a> Tree<'a> {
                 + crate::annotation::overlaps(self.problem, self.s, &placed.geometry, &placed.origins)
                     .expect("validated annotation bounds"),
             crowding: crate::score::crowding(self.s, &placed.origins, &placed.geometry.orient, &placed.dropped),
-            misleading: crate::score::false_joins(self.problem, self.s, &placed.origins, &placed.geometry, &wires),
+            misleading,
             joins_left: routing.joins_left(),
             layers: objectives,
             code: code.to_vec(),
         }
     }
     pub(crate) fn given(&self, mut ev: Evaluated) -> Evaluated {
-        if self.line_rank.is_some() {
-            let objectives = match (
-                drawn(self.problem, self.s, &ev.placed.geometry, &ev.routing),
+        if self.line_rank.is_some() && !crate::budget::stopped() {
+            let drawn_wires = drawn(self.problem, self.s, &ev.placed.geometry, &ev.routing);
+            let (objectives, joins) = match (
+                &drawn_wires,
                 crate::annotation::bounds(self.problem, &ev.placed.geometry),
                 ev.routing.annotation_error,
             ) {
                 (Ok(wires), Ok(_), None) => {
-                    crate::score::measured_layers(self.problem, self.s, &ev.placed, Some(&wires))
+                    let (objs, joins) =
+                        crate::score::measured_layers_with_joins(self.problem, self.s, &ev.placed, Some(wires));
+                    (objs, self.s.language04.then_some(joins))
                 }
-                _ => Vec::new(),
+                _ => (Vec::new(), None),
             };
-            ev.entry = self.objective_entry(&ev.placed, &ev.routing, objectives, &ev.entry.code);
+            if !crate::budget::stopped() {
+                ev.entry = self.objective_entry(
+                    &ev.placed,
+                    &ev.routing,
+                    objectives,
+                    drawn_wires.as_ref().ok(),
+                    joins,
+                    &ev.entry.code,
+                );
+            }
         }
         ev
     }

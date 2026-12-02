@@ -264,6 +264,9 @@ pub(super) fn lab_order(
         let objectives = crate::score::drawn(problem, s, &placed.geometry, routing)
             .map(|w| crate::score::measured_layers(problem, s, placed, Some(&w)))
             .unwrap_or_default();
+        if crate::budget::stopped() {
+            return LabOrder::interrupted(ranking.weights);
+        }
         l.rules =
             super::rank::rule_layers(s).iter().map(|&i| objectives.get(i).cloned().unwrap_or_else(Q::zero)).collect();
     }
@@ -324,6 +327,9 @@ pub(super) fn lab_measure(
     let reads = |k: usize| within.is_none_or(|w| w.contains(&k));
     let mut written: Vec<PathEnds<Vec<[Q; 2]>>> = Vec::new();
     for (w, wire) in problem.wires.iter().enumerate() {
+        if !permit(Step::Structure, 1) {
+            return LabOrder::interrupted(weights);
+        }
         if !wire.anchors.iter().all(|r| reads::reads_reference(r, &reads)) {
             continue;
         }

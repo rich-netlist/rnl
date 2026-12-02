@@ -73,6 +73,9 @@ pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing
         routing.drawn.iter().zip(&routing.paths).map(|(d, path)| (net(*d), path.clone())).collect();
     let first_written = drawn.len().saturating_sub(problem.wires.len());
     for w in 0..problem.wires.len() {
+        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            break;
+        }
         if let Some(path) = written_path(problem, g, w).map_err(|error| error.wire)? {
             paths.push((net(first_written + w), path));
         }
@@ -159,6 +162,9 @@ pub(crate) fn misleading(
         }
         h_max_len.insert(y, ml);
         for (m, &(_, hi_a, i)) in list.iter().enumerate() {
+            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return count;
+            }
             for &(lo_c, _, j) in &list[m + 1..] {
                 if lo_c > hi_a {
                     break;
@@ -181,6 +187,9 @@ pub(crate) fn misleading(
         }
         v_max_len.insert(x, ml);
         for (m, &(_, hi_a, i)) in list.iter().enumerate() {
+            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return count;
+            }
             for &(lo_c, _, j) in &list[m + 1..] {
                 if lo_c > hi_a {
                     break;
@@ -194,6 +203,9 @@ pub(crate) fn misleading(
     // H-V touches: Pass 1 checks H endpoints (hx0, y) and (hx1, y) against V segments at x == hx.
     for (&y, list) in &h_by_y {
         for &(hx0, hx1, i) in list {
+            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return count;
+            }
             for hx in [hx0, hx1] {
                 if let Some(vs) = v_by_x.get(hx) {
                     let cutoff = y - &v_max_len[hx];
@@ -214,6 +226,9 @@ pub(crate) fn misleading(
     // so corners (x == hx0 or x == hx1) counted in Pass 1 are never double-counted.
     for (&x, list) in &v_by_x {
         for &(vy0, vy1, j) in list {
+            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return count;
+            }
             for vy in [vy0, vy1] {
                 if let Some(hs) = h_by_y.get(vy) {
                     let cutoff = x - &h_max_len[vy];
@@ -231,6 +246,9 @@ pub(crate) fn misleading(
         }
     }
     for (pos, &idx) in oblique.iter().enumerate() {
+        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, segments.len()) {
+            return count;
+        }
         let (i, a, b) = segments[idx];
         for (other, &(j, c, d)) in segments.iter().enumerate() {
             if other == idx || (c[0] != d[0] && c[1] != d[1] && oblique[..pos].contains(&other)) {
@@ -273,6 +291,9 @@ pub(crate) fn misleading(
         pins_by_x.entry(&p[0]).or_default().push((&p[1], *names));
     }
     for &(i, a, b) in &segments {
+        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            return count;
+        }
         let (lo_x, hi_x) = span(a, b, 0);
         if a[1] == b[1] {
             if let Some(row) = pins_by_y.get(&a[1]) {
@@ -392,6 +413,9 @@ pub(crate) fn wire_over_symbol(
     by_y.sort_by(|&a, &b| bodies[a].0[1].cmp(&bodies[b].0[1]));
     let mut count = 0;
     for &(lo_x, hi_x, p, q) in &segments {
+        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            return count;
+        }
         if p[1] == q[1] {
             let y = &p[1];
             let cutoff = y - &max_h;
@@ -441,8 +465,22 @@ pub(crate) fn measured_layers(
     placed: &crate::coords::Placed,
     routed: Option<&Routed>,
 ) -> Vec<Q> {
+    measured_layers_with_joins(problem, s, placed, routed).0
+}
+
+/// Score the placed drawing and return the total false-join count (`misleading + wire_over_symbol`)
+/// computed during measurement so callers do not recompute both sweeps.
+pub(crate) fn measured_layers_with_joins(
+    problem: &LevelProblem,
+    s: &Structure,
+    placed: &crate::coords::Placed,
+    routed: Option<&Routed>,
+) -> (Vec<Q>, usize) {
     if !s.language04 {
-        return layers(s, &placed.origins, &placed.geometry, routed);
+        return (layers(s, &placed.origins, &placed.geometry, routed), 0);
+    }
+    if crate::budget::stopped() {
+        return (vec![int(i64::MAX); s.active.layers.len()], 0);
     }
     let written;
     let wires = match routed {
@@ -456,15 +494,27 @@ pub(crate) fn measured_layers(
     };
     let annotation_overlaps = crate::annotation::overlaps(problem, s, &placed.geometry, &placed.origins)
         .expect("candidate annotation bounds validated");
+    let crowding_count = crowding(s, &placed.origins, &placed.geometry.orient, &placed.dropped)
+        + if crate::budget::stopped() { 0 } else { texts_on_texts(problem, s, &placed.geometry, &placed.origins) };
+    let misleading_count =
+        if crate::budget::stopped() { 0 } else { misleading(problem, s, &placed.origins, &placed.geometry, wires) };
+    let over_symbol_count = if crate::budget::stopped() {
+        0
+    } else {
+        wire_over_symbol(problem, s, &placed.origins, &placed.geometry, wires)
+    };
     let drawing = Drawing {
         overlaps: placed.overlaps.len() + annotation_overlaps,
-        crowding: crowding(s, &placed.origins, &placed.geometry.orient, &placed.dropped)
-            + if s.language04 { texts_on_texts(problem, s, &placed.geometry, &placed.origins) } else { 0 },
-        misleading: misleading(problem, s, &placed.origins, &placed.geometry, wires),
-        wire_over_symbol: wire_over_symbol(problem, s, &placed.origins, &placed.geometry, wires),
+        crowding: crowding_count,
+        misleading: misleading_count,
+        wire_over_symbol: over_symbol_count,
     };
+    let joins = misleading_count + over_symbol_count;
+    if crate::budget::stopped() {
+        return (vec![int(i64::MAX); s.active.layers.len()], joins);
+    }
     let view = View { s, at: &placed.origins, orient: &placed.geometry.orient };
-    s.active.score_drawing(&view, routed, &drawing)
+    (s.active.score_drawing(&view, routed, &drawing), joins)
 }
 
 /// What crowds a placed candidate, in the order of candidates after the symbols that overlap and
@@ -523,6 +573,9 @@ pub(crate) fn texts_on_texts(problem: &LevelProblem, s: &Structure, geometry: &G
     texts.sort_by(|a, b| a.2[0].cmp(&b.2[0]));
     let mut count = 0;
     for (i, (a, note_a, ta)) in texts.iter().enumerate() {
+        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            return count;
+        }
         count += texts[i + 1..]
             .iter()
             .take_while(|(_, _, tb)| tb[0] < ta[2])
@@ -559,6 +612,9 @@ pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> u
     let owners: BTreeSet<usize> = s.labels.keys().chain(s.offset_labels.keys()).copied().collect();
     let mut count = 0;
     for k in owners.into_iter().filter(|&k| !s.objects[k].left_free) {
+        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            return count;
+        }
         let (Some(at), Some(&o)) = (origins.get(k), ori.get(k)) else { continue };
         let placed = |b: &[Q; 4]| [&at[0] + &b[0], &at[1] + &b[1], &at[0] + &b[2], &at[1] + &b[3]];
         let texts: Vec<[Q; 4]> = s

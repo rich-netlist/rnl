@@ -1013,6 +1013,9 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
     let mut held: Vec<(usize, Var, Q)> = Vec::new();
     let mut moved: BTreeMap<usize, Q> = BTreeMap::new();
     for &(k, v, symbol) in order {
+        if crate::budget::stopped() {
+            break;
+        }
         if kept.contains(&k) {
             continue;
         }
@@ -1024,6 +1027,9 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
             }
             held.push((k, v, r.clone()));
             continue;
+        }
+        if crate::budget::stopped() {
+            break;
         }
         if !symbol || held.is_empty() {
             continue;

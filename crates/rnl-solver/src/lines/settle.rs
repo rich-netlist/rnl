@@ -1389,6 +1389,9 @@ impl Search<'_, '_> {
         }
         all.sort_unstable();
         let group = GroupSettled { name: lv.name(n), own: own.iter().copied().filter(drawn).collect(), all };
+        if crate::budget::stopped() || score.4.interrupted {
+            return Ok(Came::Same);
+        }
         if first {
             let key = (n, combo_values.iter().map(|&o| code(o)).collect(), combo_ways.clone());
             let better = self.learned.get(&key).is_none_or(|b| score < *b);
@@ -1400,9 +1403,6 @@ impl Search<'_, '_> {
         let inner = kids.iter().filter_map(|k| state.blocks.get(k)).map(|b| &self.outcomes[b.1].score.4);
         let (cb, lines) = inner.fold((0, 0), |(c, l), x| (c + x.cb, l + x.lines));
         let own = (score.4.cb.saturating_sub(cb), score.4.lines.saturating_sub(lines));
-        if crate::budget::stopped() || score.4.interrupted {
-            return Ok(Came::Same);
-        }
         self.outcomes.push(Outcome {
             core: c,
             choice,

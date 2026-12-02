@@ -45,6 +45,9 @@ pub(crate) fn near_pins(
         }
     };
     for (tree, route) in problem.routes.iter().enumerate() {
+        if !permit(Step::Structure, 1) {
+            return 0;
+        }
         add_pins(tree, &route.pins);
     }
     for (wire, path) in routing.wires.iter().zip(&routing.paths) {
@@ -59,6 +62,9 @@ pub(crate) fn near_pins(
         }
     }
     for (w, wire) in problem.wires.iter().enumerate() {
+        if !permit(Step::Structure, 1) {
+            return 0;
+        }
         let Ok(Some(path)) = crate::route::written_path(problem, g, w) else { continue };
         let trees: &[usize] = routes_of_wire.get(&w).map_or(&[], Vec::as_slice);
         let fallback = [problem.routes.len() + w];
