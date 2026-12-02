@@ -170,10 +170,11 @@ function controls() {
     ["fit", m("Fit to window"), "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", fit],
     ["zoom-in", m("Zoom in"), "M3 8h10M8 3v10", () => zoomCenter(1.25)],
     ["zoom-out", m("Zoom out"), "M3 8h10", () => zoomCenter(0.8)],
-    // a circle cut in half: the page's own background setting, flipped (as the `background` parameter and message set it)
-    ["background", m("Switch between white and black background"), "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2zM8 2v12", () => setBackground(isDark() ? "light" : "dark", { persist: false })],
+    // the page's own background setting, flipped (as the `background` parameter and message set it): the contrast
+    // icon, a circle whose left half is solid, in the colour of the text, which is right on either background
+    ["background", m("Switch between white and black background"), "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z", () => setBackground(isDark() ? "light" : "dark", { persist: false }), "M8 2a6 6 0 0 0 0 12z"],
   ];
-  for (const [id, label, drawing, action] of buttons) {
+  for (const [id, label, drawing, action, solid] of buttons) {
     const button = document.createElement("button");
     button.type = "button";
     button.id = `embed-${id}`;
@@ -182,6 +183,7 @@ function controls() {
     const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
     icon.append(svgElement("path", { d: drawing, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
       "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    if (solid) icon.append(svgElement("path", { d: solid, fill: "currentColor" }));
     button.append(icon);
     button.addEventListener("click", action);
     toolbar.append(button);

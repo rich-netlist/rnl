@@ -194,6 +194,9 @@ test("the background button flips the background, as the setting does, and keeps
   await expect(button).toHaveAttribute("title", "Switch between white and black background");
   await expect(button).toHaveAttribute("aria-label", "Switch between white and black background");
   await expect(button).toHaveAttribute("aria-pressed", "false");
+  // the contrast icon: the circle's outline, and a solid half in the colour of the text
+  await expect(button.locator("path")).toHaveCount(2);
+  await expect(button.locator("path").nth(1)).toHaveAttribute("fill", "currentColor");
   await expect(frame.locator("body")).toHaveAttribute("data-background", "light");
   await button.click();
   await expect(frame.locator("body")).toHaveAttribute("data-background", "dark");
