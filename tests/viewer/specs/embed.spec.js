@@ -130,7 +130,7 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
   await expect(frame.locator("#canvas > svg")).toBeVisible();
   await expect(frame.locator("#embed-path")).toBeHidden();
   expect(await frame.locator("#canvas").boundingBox()).toMatchObject({ width: 900, height: 600 });
-  await expect(frame.locator(".embed-toolbar button")).toHaveCount(3);
+  await expect(frame.locator(".embed-toolbar button")).toHaveCount(4);
   const fitted = await width(frame);
   await frame.locator("#embed-zoom-in").click();
   expect(await width(frame)).toBeLessThan(fitted);
@@ -186,6 +186,27 @@ test("URL preferences are isolated from existing storage and the OS theme", asyn
   await expect(frame.locator("body")).toHaveAttribute("data-background", "light");
   expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) === window.storedBefore)).toBe(true);
+});
+
+test("the background button flips the background, as the setting does, and keeps nothing", async ({ page }) => {
+  const frame = await start(page);
+  const button = frame.locator("#embed-background");
+  await expect(button).toHaveAttribute("title", "Switch between white and black background");
+  await expect(button).toHaveAttribute("aria-label", "Switch between white and black background");
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await expect(frame.locator("body")).toHaveAttribute("data-background", "light");
+  await button.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-background", "dark");
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  expect(await frame.locator("#embed-fit").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(35, 35, 39)");
+  // a background set from outside is followed, and the button flips from there
+  await send(page, { type: "background", value: "light" });
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-background", "dark");
+  await button.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-background", "light");
+  expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
 });
 
 test("omitted preferences use embed defaults, dots and names=1 are supported", async ({ page }) => {
@@ -426,6 +447,7 @@ test("Chinese browser language labels controls", async ({ browser }) => {
   await expect(frame.locator("#embed-fit")).toHaveAttribute("aria-label", zh("Fit to window"));
   await expect(frame.locator("#embed-zoom-in")).toHaveAttribute("title", zh("Zoom in"));
   await expect(frame.locator("#embed-zoom-out")).toHaveAttribute("title", zh("Zoom out"));
+  await expect(frame.locator("#embed-background")).toHaveAttribute("title", zh("Switch between white and black background"));
   await context.close();
 });
 
