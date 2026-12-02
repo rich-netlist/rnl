@@ -326,7 +326,18 @@ impl Active {
             Objective::WireOverSymbol => drawing.wire_over_symbol.into_q(),
             _ => score(o, view, routed),
         };
-        self.layers.iter().map(|l| l.items.iter().map(|(o, w)| value(*o) * int(i64::from(*w))).sum()).collect()
+        let mut out = Vec::with_capacity(self.layers.len());
+        for l in &self.layers {
+            if view.s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return vec![int(i64::MAX); self.layers.len()];
+            }
+            let sum = l.items.iter().map(|(o, w)| value(*o) * int(i64::from(*w))).sum();
+            if view.s.language04 && crate::budget::stopped() {
+                return vec![int(i64::MAX); self.layers.len()];
+            }
+            out.push(sum);
+        }
+        out
     }
 
     /// The order of some candidates, best first, from the value of each layer and the canonical
@@ -801,12 +812,18 @@ fn crossings(segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
             other.push(i);
         }
     }
-    let mut count = 0usize;
-    for (nh, y, x1, x2) in &horizontal {
-        for (nv, x, y1, y2) in &vertical {
-            if nh != nv && *x1 < *x && *x < *x2 && *y1 < *y && *y < *y2 {
-                count += 1;
-            }
+    let mut count = count_hv_crossings(&horizontal, &vertical);
+    let mut h_by_net: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> = std::collections::BTreeMap::new();
+    let mut v_by_net: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> = std::collections::BTreeMap::new();
+    for &h in &horizontal {
+        h_by_net.entry(h.0).or_default().push(h);
+    }
+    for &v in &vertical {
+        v_by_net.entry(v.0).or_default().push(v);
+    }
+    for (net, hs) in &h_by_net {
+        if let Some(vs) = v_by_net.get(net) {
+            count -= count_hv_crossings(hs, vs);
         }
     }
     for (n, &i) in other.iter().enumerate() {
@@ -820,6 +837,70 @@ fn crossings(segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
         }
     }
     count.into_q()
+}
+
+/// Counts pairs `(h, v)` with `x1 < x < x2` and `y1 < y < y2` in O((H + V) log(H + V)) using a
+/// coordinate-compressed Fenwick tree sweep along x.
+fn count_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q, &Q, &Q)]) -> usize {
+    if horizontal.is_empty() || vertical.is_empty() {
+        return 0;
+    }
+    let mut ys: Vec<&Q> = horizontal.iter().map(|&(_, y, _, _)| y).collect();
+    ys.sort();
+    ys.dedup();
+    // Event kind ordering at equal x: 0 = remove (at x2), 1 = query (at x), 2 = add (at x1),
+    // enforcing strict `x1 < x < x2`.
+    let mut events: Vec<(&Q, u8, usize)> = Vec::with_capacity(horizontal.len() * 2 + vertical.len());
+    for (idx, &(_, _, x1, x2)) in horizontal.iter().enumerate() {
+        events.push((x1, 2, idx));
+        events.push((x2, 0, idx));
+    }
+    for (idx, &(_, x, _, _)) in vertical.iter().enumerate() {
+        events.push((x, 1, idx));
+    }
+    events.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(&b.1)));
+    let m = ys.len();
+    let mut bit = vec![0i64; m + 1];
+    let add = |bit: &mut [i64], mut i: usize, delta: i64| {
+        i += 1;
+        while i < bit.len() {
+            bit[i] += delta;
+            i += i & i.wrapping_neg();
+        }
+    };
+    let prefix = |bit: &[i64], mut i: usize| -> i64 {
+        let mut s = 0i64;
+        while i > 0 {
+            s += bit[i];
+            i -= i & i.wrapping_neg();
+        }
+        s
+    };
+    let mut total = 0usize;
+    for (_, kind, idx) in events {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            break;
+        }
+        match kind {
+            0 => {
+                let yi = ys.binary_search(&horizontal[idx].1).expect("y indexed");
+                add(&mut bit, yi, -1);
+            }
+            2 => {
+                let yi = ys.binary_search(&horizontal[idx].1).expect("y indexed");
+                add(&mut bit, yi, 1);
+            }
+            _ => {
+                let (_, _, y1, y2) = vertical[idx];
+                let lo = ys.partition_point(|&yv| yv <= y1);
+                let hi = ys.partition_point(|&yv| yv < y2);
+                if lo < hi {
+                    total += (prefix(&bit, hi) - prefix(&bit, lo)) as usize;
+                }
+            }
+        }
+    }
+    total
 }
 
 /// Whether segments `ab` and `cd` cross at a point inside both, exactly.

@@ -17,7 +17,7 @@ use crate::orient::inverse;
 use crate::rational::{int, Q};
 use crate::resolve::point_value;
 use crate::route::{route, Routing, CLEARANCE};
-use crate::score::{drawn, measured_layers, Entry};
+use crate::score::{drawn, Entry};
 use crate::search::{
     attach_offset, attachments, effective_box, empty_box, grid_of, orientation_relations,
     orientations_with as orientations, ranked_values, up, with_relations, Attach, Candidate, RelKind, Relation, Side,
@@ -239,14 +239,14 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     // straightened, bounded by the caps of those steps alone, its work left out of the work
     // reported; otherwise its objects would be left where the resolution put them, on top of one
     // another.
-    let (best, taken) = if !best.placed.optimised && crate::budget::stopped() {
-        let ((best, taken), past, safety) = crate::budget::past_limit(|| tree.evaluate_rounds(&first, rounds, work));
+    let (best, taken) = if !best.placed.optimised && crate::budget::stopped() && !best.placed.overlaps.is_empty() {
+        let (best, past, safety) = crate::budget::past_limit(|| tree.evaluate_fallback(&first, work));
         notes.push(format!(
             "tree: the first arrangement placed past the limit, {past} work units more, which the work reported \
              leaves out{}",
             if safety { "; the safety limit stopped it" } else { "" }
         ));
-        (best, taken)
+        (best, 0)
     } else {
         (best, taken)
     };
@@ -927,35 +927,69 @@ impl<'a> Tree<'a> {
 
     fn order_row(&self, arr: &Arrangement, items: Vec<Item>, key: &dyn Fn(&Item) -> Q) -> Vec<Item> {
         let before = self.left_of(&arr.flipped);
-        let sets: Vec<BTreeSet<usize>> =
-            items.iter().map(|it| self.item_leaves(arr, it).into_iter().collect()).collect();
-        let precedes = |a: usize, b: usize| {
-            before.contains(&(a, b))
-                || (!before.contains(&(b, a))
-                    && self
-                        .pairs
-                        .iter()
-                        .any(|p| (p.a == a && (p.b == b || p.axis == Some(b))) || (p.axis == Some(a) && p.b == b)))
-        };
         let n = items.len();
-        let mut first: BTreeSet<(usize, usize)> = BTreeSet::new();
-        for i in 0..n {
-            for j in 0..n {
-                if i != j && sets[i].iter().any(|&a| sets[j].iter().any(|&b| precedes(a, b))) {
-                    first.insert((i, j));
+        let mut first_leaf = vec![0usize; n];
+        let mut leaf_to_item: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, it) in items.iter().enumerate() {
+            let mut min_leaf: Option<usize> = None;
+            for leaf in self.item_leaves(arr, it) {
+                leaf_to_item.insert(leaf, i);
+                min_leaf = Some(min_leaf.map_or(leaf, |m| m.min(leaf)));
+            }
+            first_leaf[i] = min_leaf.unwrap_or(0);
+        }
+        let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut add_edge = |a: usize, b: usize| {
+            if let (Some(&i), Some(&j)) = (leaf_to_item.get(&a), leaf_to_item.get(&b)) {
+                if i != j {
+                    edges.insert((i, j));
                 }
             }
+        };
+        for &(a, b) in &before {
+            add_edge(a, b);
         }
-        let rank = |i: usize| (key(&items[i]), sets[i].iter().next().copied().unwrap_or(0));
+        for p in &self.pairs {
+            let mut check = |a: usize, b: usize| {
+                if !before.contains(&(b, a)) {
+                    add_edge(a, b);
+                }
+            };
+            check(p.a, p.b);
+            if let Some(ax) = p.axis {
+                check(p.a, ax);
+                check(ax, p.b);
+            }
+        }
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut indeg = vec![0usize; n];
+        for (i, j) in edges {
+            adj[i].push(j);
+            indeg[j] += 1;
+        }
+        let ranks: Vec<(Q, usize)> = (0..n).map(|i| (key(&items[i]), first_leaf[i])).collect();
+        let mut ready: BTreeSet<(Q, usize, usize)> = BTreeSet::new();
+        for i in 0..n {
+            if indeg[i] == 0 {
+                ready.insert((ranks[i].0.clone(), ranks[i].1, i));
+            }
+        }
         let mut done = vec![false; n];
         let mut out = Vec::with_capacity(n);
         while out.len() < n {
-            let free = |j: usize| !done[j] && (0..n).all(|i| done[i] || i == j || !first.contains(&(i, j)));
-            let pick = (0..n).filter(|&j| free(j)).min_by(|&a, &b| rank(a).cmp(&rank(b)));
-            let pick = pick.or_else(|| (0..n).filter(|&j| !done[j]).min_by(|&a, &b| rank(a).cmp(&rank(b))));
+            let pick = ready
+                .pop_first()
+                .map(|(_, _, j)| j)
+                .or_else(|| (0..n).filter(|&j| !done[j]).min_by(|&a, &b| ranks[a].cmp(&ranks[b]).then(a.cmp(&b))));
             let Some(j) = pick else { break };
             done[j] = true;
             out.push(j);
+            for &nxt in &adj[j] {
+                indeg[nxt] -= 1;
+                if indeg[nxt] == 0 && !done[nxt] {
+                    ready.insert((ranks[nxt].0.clone(), ranks[nxt].1, nxt));
+                }
+            }
         }
         let mut slots: Vec<Option<Item>> = items.into_iter().map(Some).collect();
         out.into_iter().filter_map(|j| slots[j].take()).collect()
@@ -1000,15 +1034,13 @@ impl<'a> Tree<'a> {
         let spans: Vec<(i64, i64)> = items.iter().map(|it| self.span(arr, it)).collect();
         let (top, bottom) =
             (spans.iter().map(|s| s.0).min().unwrap_or(0), spans.iter().map(|s| s.1).max().unwrap_or(0));
-        let spanning: Vec<bool> = spans.iter().map(|&(t, b)| t == top && b == bottom).collect();
-        let tagged: Vec<(Item, bool)> = items.into_iter().zip(spanning).collect();
-        let order = self.order_row(arr, tagged.iter().map(|(it, _)| it.clone()).collect(), key);
+        let order = self.order_row(arr, items, key);
         let order = self.keep_columns(arr, order);
         let sorted: Vec<(Item, bool)> = order
             .into_iter()
             .map(|it| {
-                let span = tagged.iter().find(|(x, _)| *x == it).is_some_and(|(_, s)| *s);
-                (it, span)
+                let (t, b) = self.span(arr, &it);
+                (it, t == top && b == bottom)
             })
             .collect();
         if top == bottom || sorted.iter().all(|(_, s)| !*s) || sorted.iter().all(|(_, s)| *s) {
@@ -1039,9 +1071,13 @@ impl<'a> Tree<'a> {
         if self.rules.same_x.is_empty() {
             return order;
         }
-        let sets: Vec<BTreeSet<usize>> =
-            order.iter().map(|it| self.item_leaves(arr, it).into_iter().collect()).collect();
         let n = order.len();
+        let mut leaf_to_item: BTreeMap<usize, usize> = BTreeMap::new();
+        for (i, it) in order.iter().enumerate() {
+            for leaf in self.item_leaves(arr, it) {
+                leaf_to_item.insert(leaf, i);
+            }
+        }
         let mut class: Vec<usize> = (0..n).collect();
         fn find(class: &[usize], mut i: usize) -> usize {
             while class[i] != i {
@@ -1050,9 +1086,7 @@ impl<'a> Tree<'a> {
             i
         }
         for &(a, b) in &self.rules.same_x {
-            let (Some(i), Some(j)) =
-                (sets.iter().position(|x| x.contains(&a)), sets.iter().position(|x| x.contains(&b)))
-            else {
+            let (Some(&i), Some(&j)) = (leaf_to_item.get(&a), leaf_to_item.get(&b)) else {
                 continue;
             };
             let (ri, rj) = (find(&class, i), find(&class, j));
@@ -1060,22 +1094,30 @@ impl<'a> Tree<'a> {
                 class[ri.max(rj)] = ri.min(rj);
             }
         }
-        let roots: Vec<usize> = (0..n).map(|i| find(&class, i)).collect();
-        let mut done = vec![false; n];
-        let mut out_index = Vec::with_capacity(n);
+        let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut root_order: Vec<usize> = Vec::new();
         for i in 0..n {
-            if done[i] {
-                continue;
-            }
-            for j in i..n {
-                if !done[j] && roots[j] == roots[i] {
-                    done[j] = true;
-                    out_index.push(j);
+            let r = find(&class, i);
+            by_root
+                .entry(r)
+                .or_insert_with(|| {
+                    root_order.push(r);
+                    Vec::new()
+                })
+                .push(i);
+        }
+        let mut slots: Vec<Option<Item>> = order.into_iter().map(Some).collect();
+        let mut out = Vec::with_capacity(n);
+        for r in root_order {
+            if let Some(group) = by_root.remove(&r) {
+                for j in group {
+                    if let Some(it) = slots[j].take() {
+                        out.push(it);
+                    }
                 }
             }
         }
-        let mut slots: Vec<Option<Item>> = order.into_iter().map(Some).collect();
-        out_index.into_iter().filter_map(|j| slots[j].take()).collect()
+        out
     }
 
     fn barycentre(&self, arr: &Arrangement, item: &Item, at: &[[Q; 2]], ori: &[Orient], axis: usize) -> Q {
@@ -1086,7 +1128,7 @@ impl<'a> Tree<'a> {
         let mut count = 0i64;
         for &m in &members {
             for pin in 0..s.pins(m).len() {
-                for &t in s.connections.targets.get(&(m, pin)).map_or(&[][..], |v| v) {
+                for t in s.connections.targets_of((m, pin)) {
                     if inside.contains(&t.0) || !self.node_of.contains_key(&t.0) {
                         continue;
                     }
@@ -1235,7 +1277,7 @@ impl<'a> Tree<'a> {
         let mut vote = 0i64;
         for &a in &la {
             for pin in 0..s.pins(a).len() {
-                for &t in s.connections.targets.get(&(a, pin)).map_or(&[][..], |v| v) {
+                for t in s.connections.targets_of((a, pin)) {
                     if !lb.contains(&t.0) || !s.connections.routed((a, pin), t) {
                         continue;
                     }
@@ -1304,7 +1346,7 @@ impl<'a> Tree<'a> {
         let netlist = |a: &Arrangement, it: &Item| int(self.item_leaves(a, it).into_iter().min().unwrap_or(0) as i64);
         let zero = |_: &Arrangement, _: &Item| Q::zero();
         if crate::budget::stopped() {
-            arr.lists[0] = Some(Item::List(Dir::Row, self.leaves.iter().map(|k| Item::Leaf(*k)).collect()));
+            arr.lists[0] = self.witness_list();
             arr.values = s.open.classes.iter().map(|c| s.witness.orient[c.root]).collect();
             return arr;
         }
@@ -1332,6 +1374,52 @@ impl<'a> Tree<'a> {
             seen.push(now);
         }
         arr
+    }
+
+    /// Builds a fallback arrangement consistent with the witness coordinates so placed elements
+    /// keep their row/column ordering without introducing contradictory order relations.
+    fn witness_list(&self) -> Option<Item> {
+        use std::cmp::Reverse;
+        let mut placed_rows: BTreeMap<Reverse<&Q>, Vec<(&Q, usize)>> = BTreeMap::new();
+        let mut fixed_x_cols: BTreeMap<&Q, Vec<usize>> = BTreeMap::new();
+        let mut unplaced: Vec<usize> = Vec::new();
+        for &k in &self.leaves {
+            let axes = self.s.objects[k].fact_axes;
+            let at = &self.s.witness.origin[k];
+            if axes[1] {
+                placed_rows.entry(Reverse(&at[1])).or_default().push((&at[0], k));
+            } else if axes[0] {
+                fixed_x_cols.entry(&at[0]).or_default().push(k);
+            } else {
+                unplaced.push(k);
+            }
+        }
+        let mut rows: Vec<Item> = Vec::new();
+        for (_, mut row) in placed_rows {
+            row.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(&b.1)));
+            rows.push(Item::List(Dir::Row, row.into_iter().map(|(_, k)| Item::Leaf(k)).collect()));
+        }
+        if !fixed_x_cols.is_empty() {
+            let mut cols: Vec<Item> = fixed_x_cols
+                .into_values()
+                .map(|col| {
+                    if col.len() == 1 {
+                        Item::Leaf(col[0])
+                    } else {
+                        Item::List(Dir::Column, col.into_iter().map(Item::Leaf).collect())
+                    }
+                })
+                .collect();
+            rows.push(if cols.len() == 1 { cols.pop().unwrap() } else { Item::List(Dir::Row, cols) });
+        }
+        if !unplaced.is_empty() {
+            rows.push(Item::List(Dir::Row, unplaced.into_iter().map(Item::Leaf).collect()));
+        }
+        match rows.len() {
+            0 => None,
+            1 => rows.pop(),
+            _ => Some(Item::List(Dir::Column, rows)),
+        }
     }
 
     fn turn_open_facts(&self, arr: &mut Arrangement, key: &dyn Fn(&Arrangement, &Item) -> Q) {
@@ -2002,6 +2090,8 @@ impl<'a> Tree<'a> {
         // straightened between neighbours in a list. A routed net leaves each pin by its lead, so
         // between pins at right angles it is an L, the pin across a clearance above or below the
         // other; an auto wire is straight when the two pins are on one line.
+        // Group each net's pins by (list, depth, item index) along the tree chains so a net of n
+        // pins only pairs pins across adjacent items of a list, in O(n * depth) instead of O(n^2).
         for d in s.connections.drawn.iter().filter(|d| d.routed || d.auto) {
             let lift = |side: i64| if d.auto { Q::zero() } else { &clearance * int(side) };
             let pins: Vec<PinKey> = d
@@ -2012,76 +2102,125 @@ impl<'a> Tree<'a> {
                     _ => None,
                 })
                 .collect();
+            if pins.len() < 2 {
+                continue;
+            }
+            type BucketKey = (usize, usize, Dir);
+            let mut buckets: BTreeMap<BucketKey, BTreeMap<usize, Vec<(usize, PinKey)>>> = BTreeMap::new();
             for (i, &p) in pins.iter().enumerate() {
-                for &q in &pins[i + 1..] {
-                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
-                        return Pull { layers: vec![straight, Vec::new()] };
+                let Some(chain) = walk.chains.get(&p.0) else { continue };
+                if !crate::budget::permit(crate::budget::Step::Structure, chain.len().max(1)) {
+                    return Pull { layers: vec![straight, Vec::new()] };
+                }
+                for (depth, step) in chain.iter().enumerate() {
+                    buckets
+                        .entry((step.list, depth, step.dir))
+                        .or_default()
+                        .entry(step.index)
+                        .or_default()
+                        .push((i, p));
+                }
+            }
+            let mut net_ties: Vec<((usize, usize), Tie)> = Vec::new();
+            let sub_order = |k: usize, depth: usize| -> Vec<usize> {
+                walk.chains.get(&k).map_or_else(Vec::new, |c| c.iter().skip(depth + 1).map(|st| st.index).collect())
+            };
+            for ((_, depth, dir), by_index) in buckets {
+                for (&idx, left) in &by_index {
+                    let Some(right) = by_index.get(&(idx + 1)) else { continue };
+                    let mut left_ord = left.clone();
+                    let mut right_ord = right.clone();
+                    if left_ord.len() > 1 && right_ord.len() > 1 {
+                        left_ord.sort_by_key(|&(i, p)| (sub_order(p.0, depth), i));
+                        right_ord.sort_by_key(|&(j, q)| (sub_order(q.0, depth), j));
                     }
-                    if p.0 == q.0 {
-                        continue;
-                    }
-                    let Some((depth, dir, ip, iq)) = lca(&walk, p.0, q.0) else { continue };
-                    if ip.abs_diff(iq) != 1 {
-                        continue;
-                    }
-                    let (f, g) = if ip < iq { (p, q) } else { (q, p) };
-                    let (ef, eg) = (exit(f), exit(g));
-                    let open = |k: usize, side: Open| exposed(&walk.chains[&k], depth + 1, side);
-                    let (Some(ef), Some(eg)) = (ef, eg) else { continue };
-                    let tie = |axis: usize, cf: Q, cg: Q, weight: i64| Tie {
-                        axis,
-                        a: f.0,
-                        ca: cf,
-                        b: g.0,
-                        cb: cg,
-                        weight,
-                        pins: Some((f.1, g.1)),
-                    };
-                    let (Some(fx), Some(fy), Some(gx), Some(gy)) = (pin(f, 0), pin(f, 1), pin(g, 0), pin(g, 1)) else {
-                        continue;
-                    };
-                    match dir {
-                        Dir::Row => {
-                            if ef == (1, 0) && eg == (-1, 0) && open(f.0, Open::Right) && open(g.0, Open::Left) {
-                                straight.push(tie(1, fy, gy, 4));
-                            } else if ef.0 == 0 && ef == eg {
-                                straight.push(tie(1, fy, gy, 2));
-                            } else if ef == (1, 0) && eg.0 == 0 && open(f.0, Open::Right) {
-                                straight.push(tie(1, fy, gy + lift(eg.1), 1));
-                            } else if eg == (-1, 0) && ef.0 == 0 && open(g.0, Open::Left) {
-                                straight.push(tie(1, fy + lift(ef.1), gy, 1));
-                            }
+                    let (p_len, q_len) = (left_ord.len(), right_ord.len());
+                    for t in 0..p_len.max(q_len) {
+                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                            net_ties.sort_by_key(|(k, _)| *k);
+                            straight.extend(net_ties.into_iter().map(|(_, tie)| tie));
+                            return Pull { layers: vec![straight, Vec::new()] };
                         }
-                        Dir::Column => {
-                            if ef == (0, -1) && eg == (0, 1) && open(f.0, Open::Down) && open(g.0, Open::Up) {
-                                straight.push(tie(0, fx, gx, 4));
-                            } else if ef.1 == 0 && ef == eg {
-                                straight.push(tie(0, fx, gx, 2));
-                            } else if ef == (0, -1) && eg.1 == 0 && open(f.0, Open::Down) {
-                                straight.push(tie(0, fx, gx + lift(eg.0), 1));
-                            } else if eg == (0, 1) && ef.1 == 0 && open(g.0, Open::Up) {
-                                straight.push(tie(0, fx + lift(ef.0), gx, 1));
+                        let (i, f) = left_ord[t.min(p_len - 1)];
+                        let (j, g) = right_ord[t.min(q_len - 1)];
+                        if f.0 == g.0 {
+                            continue;
+                        }
+                        let (Some(ef), Some(eg)) = (exit(f), exit(g)) else { continue };
+                        let open = |k: usize, side: Open| exposed(&walk.chains[&k], depth + 1, side);
+                        let tie = |axis: usize, cf: Q, cg: Q, weight: i64| Tie {
+                            axis,
+                            a: f.0,
+                            ca: cf,
+                            b: g.0,
+                            cb: cg,
+                            weight,
+                            pins: Some((f.1, g.1)),
+                        };
+                        let (Some(fx), Some(fy), Some(gx), Some(gy)) = (pin(f, 0), pin(f, 1), pin(g, 0), pin(g, 1))
+                        else {
+                            continue;
+                        };
+                        let found = match dir {
+                            Dir::Row => {
+                                if ef == (1, 0) && eg == (-1, 0) && open(f.0, Open::Right) && open(g.0, Open::Left) {
+                                    Some(tie(1, fy, gy, 4))
+                                } else if ef.0 == 0 && ef == eg {
+                                    Some(tie(1, fy, gy, 2))
+                                } else if ef == (1, 0) && eg.0 == 0 && open(f.0, Open::Right) {
+                                    Some(tie(1, fy, gy + lift(eg.1), 1))
+                                } else if eg == (-1, 0) && ef.0 == 0 && open(g.0, Open::Left) {
+                                    Some(tie(1, fy + lift(ef.1), gy, 1))
+                                } else {
+                                    None
+                                }
                             }
+                            Dir::Column => {
+                                if ef == (0, -1) && eg == (0, 1) && open(f.0, Open::Down) && open(g.0, Open::Up) {
+                                    Some(tie(0, fx, gx, 4))
+                                } else if ef.1 == 0 && ef == eg {
+                                    Some(tie(0, fx, gx, 2))
+                                } else if ef == (0, -1) && eg.1 == 0 && open(f.0, Open::Down) {
+                                    Some(tie(0, fx, gx + lift(eg.0), 1))
+                                } else if eg == (0, 1) && ef.1 == 0 && open(g.0, Open::Up) {
+                                    Some(tie(0, fx + lift(ef.0), gx, 1))
+                                } else {
+                                    None
+                                }
+                            }
+                        };
+                        if let Some(tie) = found {
+                            net_ties.push(((i.min(j), i.max(j)), tie));
                         }
                     }
                 }
             }
+            net_ties.sort_by_key(|(k, _)| *k);
+            straight.extend(net_ties.into_iter().map(|(_, tie)| tie));
         }
         let middle = |k: usize, axis: usize| -> Q {
             s.box_offset(k, ori[k]).map_or_else(Q::zero, |b| (&b[axis] + &b[axis + 2]) / int(2))
         };
-        let nets = |k: usize| -> BTreeSet<usize> {
-            let mut out = BTreeSet::new();
+        // Precompute non-rail signal nets per leaf once; for each adjacent pair of items in a
+        // list, group exposed leaves by shared net and pair them in tree order (O(n) ties per net
+        // instead of an O(n^2) clique across high-fanout nets).
+        let mut leaf_nets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &k in &self.leaves {
+            let mut ns = Vec::new();
             for pin in 0..s.pins(k).len() {
                 for &i in s.connections.nets_of.get(&(k, pin)).map_or(&[][..], |v| v) {
                     let net = &s.connections.nets[i];
                     if !(net.supply || net.ground) {
-                        out.insert(i);
+                        ns.push(i);
                     }
                 }
             }
-            out
-        };
+            ns.sort_unstable();
+            ns.dedup();
+            if !ns.is_empty() {
+                leaf_nets.insert(k, ns);
+            }
+        }
         let mut align: Vec<Tie> = Vec::new();
         for (dir, items) in &walk.lists {
             let axis = if *dir == Dir::Row { 1 } else { 0 };
@@ -2098,30 +2237,68 @@ impl<'a> Tree<'a> {
                     });
                     continue;
                 }
+                let (Some(&a0), Some(&b0)) = (w[0].first(), w[1].first()) else { continue };
+                let Some((depth, ..)) = lca(&walk, a0, b0) else { continue };
                 let (to_next, to_previous) = match dir {
                     Dir::Row => (Open::Right, Open::Left),
                     Dir::Column => (Open::Down, Open::Up),
                 };
-                for &a in &w[0] {
-                    for &b in &w[1] {
-                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
-                            return Pull { layers: vec![straight, align] };
-                        }
-                        let Some((depth, ..)) = lca(&walk, a, b) else { continue };
-                        let open = exposed(&walk.chains[&a], depth + 1, to_next)
-                            && exposed(&walk.chains[&b], depth + 1, to_previous);
-                        if open && !nets(a).is_disjoint(&nets(b)) {
-                            align.push(Tie {
-                                axis,
-                                a,
-                                ca: middle(a, axis),
-                                b,
-                                cb: middle(b, axis),
-                                weight: 1,
-                                pins: None,
-                            });
+                if !crate::budget::permit(crate::budget::Step::Structure, w[0].len().saturating_add(w[1].len())) {
+                    return Pull { layers: vec![straight, align] };
+                }
+                let mut left_by_net: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+                for (ia, &a) in w[0].iter().enumerate() {
+                    if !exposed(&walk.chains[&a], depth + 1, to_next) {
+                        continue;
+                    }
+                    if let Some(ns) = leaf_nets.get(&a) {
+                        for &net in ns {
+                            left_by_net.entry(net).or_default().push(ia);
                         }
                     }
+                }
+                if left_by_net.is_empty() {
+                    continue;
+                }
+                let mut right_by_net: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+                for (ib, &b) in w[1].iter().enumerate() {
+                    if !exposed(&walk.chains[&b], depth + 1, to_previous) {
+                        continue;
+                    }
+                    if let Some(ns) = leaf_nets.get(&b) {
+                        for &net in ns {
+                            if left_by_net.contains_key(&net) {
+                                right_by_net.entry(net).or_default().push(ib);
+                            }
+                        }
+                    }
+                }
+                let mut pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+                for (net, right_idxs) in right_by_net {
+                    let left_idxs = &left_by_net[&net];
+                    let (p_len, q_len) = (left_idxs.len(), right_idxs.len());
+                    for t in 0..p_len.max(q_len) {
+                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                            for (ia, ib) in pairs {
+                                let (a, b) = (w[0][ia], w[1][ib]);
+                                align.push(Tie {
+                                    axis,
+                                    a,
+                                    ca: middle(a, axis),
+                                    b,
+                                    cb: middle(b, axis),
+                                    weight: 1,
+                                    pins: None,
+                                });
+                            }
+                            return Pull { layers: vec![straight, align] };
+                        }
+                        pairs.insert((left_idxs[t.min(p_len - 1)], right_idxs[t.min(q_len - 1)]));
+                    }
+                }
+                for (ia, ib) in pairs {
+                    let (a, b) = (w[0][ia], w[1][ib]);
+                    align.push(Tie { axis, a, ca: middle(a, axis), b, cb: middle(b, axis), weight: 1, pins: None });
                 }
             }
         }
@@ -2258,6 +2435,27 @@ impl<'a> Tree<'a> {
         self.evaluate_rounds(arr, rounds, work).0
     }
 
+    /// Places and routes the first arrangement once without soft alignment ties or straightening
+    /// rounds when the budget ran out before the initial placement separated overlapping symbols.
+    fn evaluate_fallback(&self, arr: &Arrangement, work: &mut Work) -> Evaluated {
+        let s = self.s;
+        let candidate = Candidate {
+            values: arr.values.clone(),
+            ways: arr.ways.clone(),
+            rows: Vec::new(),
+            apart: Vec::new(),
+            even: false,
+            columns: false,
+            origin: "tree",
+        };
+        let orient = orientation_relations(s, &candidate);
+        let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
+        let rels = self.relations(arr, &actual);
+        let pull = Pull::default();
+        let code = self.code(arr);
+        self.place_route_score(arr, &orient, &rels, &pull, &code, work)
+    }
+
     pub(crate) fn evaluate_rounds(&self, arr: &Arrangement, rounds: usize, work: &mut Work) -> (Evaluated, usize) {
         let (problem, s) = (self.problem, self.s);
         let candidate = Candidate {
@@ -2324,12 +2522,29 @@ impl<'a> Tree<'a> {
         let phase = crate::profile::span("tree", "route");
         let routing = route(problem, s, &placed.geometry, &placed.origins, self.options, work);
         drop(phase);
+        if crate::budget::stopped() {
+            let entry = Entry {
+                written_path_error: routing.written_path_error,
+                annotation_error: routing.annotation_error,
+                overlaps: placed.overlaps.len(),
+                crowding: 0,
+                misleading: 0,
+                joins_left: routing.joins_left(),
+                layers: vec![int(i64::MAX); self.active().layers.len()],
+                code: code.to_vec(),
+            };
+            return Evaluated { placed, routing, entry };
+        }
         let _phase = crate::profile::span("tree", "score");
-        let objectives = match (drawn(problem, s, &placed.geometry, &routing), routing.annotation_error) {
-            (Ok(wires), None) => measured_layers(problem, s, &placed, Some(&wires)),
-            _ => Vec::new(),
+        let drawn_wires = drawn(problem, s, &placed.geometry, &routing);
+        let (objectives, joins) = match (&drawn_wires, routing.annotation_error) {
+            (Ok(wires), None) => {
+                let (objs, joins) = crate::score::measured_layers_with_joins(problem, s, &placed, Some(wires));
+                (objs, s.language04.then_some(joins))
+            }
+            _ => (Vec::new(), None),
         };
-        let entry = self.entry(&placed, &routing, objectives, code);
+        let entry = self.entry_with_joins(&placed, &routing, objectives, drawn_wires.as_ref().ok(), joins, code);
         Evaluated { placed, routing, entry }
     }
 
@@ -2338,20 +2553,36 @@ impl<'a> Tree<'a> {
         self
     }
 
-    fn entry(&self, placed: &Placed, routing: &Routing, objectives: Vec<Q>, code: &[u32]) -> Entry {
+    fn entry_with_joins(
+        &self,
+        placed: &Placed,
+        routing: &Routing,
+        objectives: Vec<Q>,
+        wires: Option<&crate::objectives::Routed>,
+        joins: Option<usize>,
+        code: &[u32],
+    ) -> Entry {
         if let Some(rank) = &self.line_rank {
             if routing.annotation_error.is_some()
-                || drawn(self.problem, self.s, &placed.geometry, routing).is_err()
+                || wires.is_none()
                 || crate::annotation::bounds(self.problem, &placed.geometry).is_err()
             {
-                return self.objective_entry(placed, routing, objectives, code);
+                return self.objective_entry(placed, routing, objectives, wires, joins, code);
             }
-            return rank.entry(self.problem, self.s, self.options, placed, routing, objectives, code);
+            return rank.entry_with_joins(self.problem, self.s, self.options, placed, routing, objectives, joins, code);
         }
-        self.objective_entry(placed, routing, objectives, code)
+        self.objective_entry(placed, routing, objectives, wires, joins, code)
     }
 
-    fn objective_entry(&self, placed: &Placed, routing: &Routing, objectives: Vec<Q>, code: &[u32]) -> Entry {
+    fn objective_entry(
+        &self,
+        placed: &Placed,
+        routing: &Routing,
+        objectives: Vec<Q>,
+        precomputed_wires: Option<&crate::objectives::Routed>,
+        precomputed_joins: Option<usize>,
+        code: &[u32],
+    ) -> Entry {
         if let Some(index) =
             routing.annotation_error.or_else(|| crate::annotation::bounds(self.problem, &placed.geometry).err())
         {
@@ -2366,21 +2597,31 @@ impl<'a> Tree<'a> {
                 code: code.to_vec(),
             };
         }
-        let wires = match drawn(self.problem, self.s, &placed.geometry, routing) {
-            Ok(wires) => wires,
-            Err(wire) => {
-                return Entry {
-                    written_path_error: Some(wire),
-                    annotation_error: None,
-                    overlaps: 0,
-                    crowding: 0,
-                    misleading: 0,
-                    joins_left: 0,
-                    layers: Vec::new(),
-                    code: code.to_vec(),
+        let owned;
+        let wires = match precomputed_wires {
+            Some(wires) => wires,
+            None => match drawn(self.problem, self.s, &placed.geometry, routing) {
+                Ok(wires) => {
+                    owned = wires;
+                    &owned
                 }
-            }
+                Err(wire) => {
+                    return Entry {
+                        written_path_error: Some(wire),
+                        annotation_error: None,
+                        overlaps: 0,
+                        crowding: 0,
+                        misleading: 0,
+                        joins_left: 0,
+                        layers: Vec::new(),
+                        code: code.to_vec(),
+                    }
+                }
+            },
         };
+        let misleading = precomputed_joins.unwrap_or_else(|| {
+            crate::score::false_joins(self.problem, self.s, &placed.origins, &placed.geometry, wires)
+        });
         Entry {
             written_path_error: None,
             annotation_error: None,
@@ -2388,25 +2629,37 @@ impl<'a> Tree<'a> {
                 + crate::annotation::overlaps(self.problem, self.s, &placed.geometry, &placed.origins)
                     .expect("validated annotation bounds"),
             crowding: crate::score::crowding(self.s, &placed.origins, &placed.geometry.orient, &placed.dropped),
-            misleading: crate::score::false_joins(self.problem, self.s, &placed.origins, &placed.geometry, &wires),
+            misleading,
             joins_left: routing.joins_left(),
             layers: objectives,
             code: code.to_vec(),
         }
     }
     pub(crate) fn given(&self, mut ev: Evaluated) -> Evaluated {
-        if self.line_rank.is_some() {
-            let objectives = match (
-                drawn(self.problem, self.s, &ev.placed.geometry, &ev.routing),
+        if self.line_rank.is_some() && !crate::budget::stopped() {
+            let drawn_wires = drawn(self.problem, self.s, &ev.placed.geometry, &ev.routing);
+            let (objectives, joins) = match (
+                &drawn_wires,
                 crate::annotation::bounds(self.problem, &ev.placed.geometry),
                 ev.routing.annotation_error,
             ) {
                 (Ok(wires), Ok(_), None) => {
-                    crate::score::measured_layers(self.problem, self.s, &ev.placed, Some(&wires))
+                    let (objs, joins) =
+                        crate::score::measured_layers_with_joins(self.problem, self.s, &ev.placed, Some(wires));
+                    (objs, self.s.language04.then_some(joins))
                 }
-                _ => Vec::new(),
+                _ => (Vec::new(), None),
             };
-            ev.entry = self.objective_entry(&ev.placed, &ev.routing, objectives, &ev.entry.code);
+            if !crate::budget::stopped() {
+                ev.entry = self.objective_entry(
+                    &ev.placed,
+                    &ev.routing,
+                    objectives,
+                    drawn_wires.as_ref().ok(),
+                    joins,
+                    &ev.entry.code,
+                );
+            }
         }
         ev
     }
@@ -2876,6 +3129,67 @@ mod tests {
             break;
         }
         assert!(caught, "must interrupt A* after it starts evaluating the bound challenger");
+    }
+
+    #[test]
+    fn high_fanout_net_alignment_ties_scale_linearly_and_stop_on_budget() {
+        use rnl_runtime::problem::{Axis, FactKind, PointRef, RouteIntent};
+        let row_len = 70usize;
+        let total = row_len * 2;
+        let mut facts = Vec::new();
+        for i in 0..total {
+            let row = i / row_len;
+            let col = i % row_len;
+            facts.push(fact(FactKind::Place { at: PointRef::Origin(i), axis: Axis::X, value: (col * 12) as f64 }));
+            facts.push(fact(FactKind::Place { at: PointRef::Origin(i), axis: Axis::Y, value: (row * 12) as f64 }));
+            facts.push(fact(FactKind::Orient { object: i, code: Orient::R0 }));
+        }
+        let mut p = problem_of(vec![instance(); total], facts);
+        p.version = "0.4".into();
+        let bus_pins: Vec<PointRef> =
+            (0..total).map(|k| PointRef::Pin { object: k, pin: 0, terminal: "g".into() }).collect();
+        p.routes.push(RouteIntent {
+            tree: true,
+            net: "bus".into(),
+            mode: "auto".into(),
+            style: Vec::new(),
+            wires: Vec::new(),
+            pins: bus_pins,
+        });
+        let options = options();
+        let resolved = crate::resolve::resolve(&p, &options, &crate::StoppedClock);
+        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let tree = Tree::new(&p, &s, &options);
+        let arr = tree.first(&mut Work::default());
+        let (full, full_report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, || {
+            tree.ties(&arr, &s.witness.orient)
+        });
+        let straight = &full.layers[0];
+        let align = &full.layers[1];
+        // A 140-pin bus across two 70-element rows still generates cross-row alignment ties (no
+        // fixed pin-count cap), but scales O(n) rather than emitting a 70x70 = 4,900-tie clique.
+        let cross_row_align = align.iter().filter(|t| t.axis == 0).count();
+        assert!(cross_row_align >= row_len, "expected O(n) cross-row ties for 140-pin bus, got {cross_row_align}");
+        assert!(
+            cross_row_align <= row_len * 2,
+            "expected O(n) cross-row ties rather than quadratic clique, got {cross_row_align}"
+        );
+        assert!(
+            straight.len() <= total * 4,
+            "expected O(n) straight ties on 140-pin routed bus, got {}",
+            straight.len()
+        );
+        // A tighter work budget stops partway through ties() and keeps what it produced so far.
+        let cutoff = full_report.work.saturating_sub(100);
+        let (partial, part_report) =
+            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(cutoff), None, || {
+                tree.ties(&arr, &s.witness.orient)
+            });
+        assert_eq!(part_report.reason, crate::StopReason::Work);
+        assert!(part_report.work <= cutoff);
+        let full_count = full.layers[0].len() + full.layers[1].len();
+        let part_count = partial.layers[0].len() + partial.layers[1].len();
+        assert!(part_count > 0 && part_count < full_count, "partial={part_count}, full={full_count}");
     }
 }
 

@@ -130,6 +130,7 @@ pub(crate) fn place_tree(
     let mut separations: Vec<Tagged> = Vec::new();
     let mut separated: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut annotation_seen: BTreeMap<AnnotationPair, AnnotationBoxes> = BTreeMap::new();
+    let mut last_optimised: Option<Placed> = None;
     let mut round = 0;
     loop {
         let mut all = orient.to_vec();
@@ -139,6 +140,11 @@ pub(crate) fn place_tree(
             let (g, optimised) = optimise(r, model, s, options, Some(pull));
             (g, t.kept.clone(), t.undecided, optimised)
         });
+        if !optimised && crate::budget::stopped() {
+            if let Some(prev) = last_optimised {
+                return prev;
+            }
+        }
         let origins = s.origins(problem, &geometry);
         let overlaps = overlapping(s, &origins, &geometry.orient);
         let clashes = port_clashes(s, &origins, &geometry.orient);
@@ -191,6 +197,11 @@ pub(crate) fn place_tree(
                 separation(s, &origins, &geometry.orient, a, b, &grid)
             };
             separations.extend(t);
+        }
+        if optimised {
+            let dropped = all.iter().zip(&kept).filter(|(_, k)| !**k).map(|(t, _)| t.kind).collect();
+            let overlaps = overlaps.into_iter().map(|(a, b)| Overlap { a, b, cause: Cause::Budget }).collect();
+            last_optimised = Some(Placed { geometry, origins, dropped, overlaps, optimised: true, undecided });
         }
         round += 1;
     }
@@ -524,19 +535,24 @@ pub(crate) fn solid(s: &Structure, k: usize) -> bool {
 
 /// The pairs of symbols whose boxes overlap with some area, the earlier first.
 pub(crate) fn overlapping(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> Vec<(usize, usize)> {
-    let boxes: Vec<(usize, [Q; 4])> =
-        (0..s.objects.len()).filter(|&k| solid(s, k)).filter_map(|k| Some((k, s.box_at(origins, ori, k)?))).collect();
+    let mut boxes: Vec<(usize, [Q; 4])> = (0..s.objects.len())
+        .filter(|&k| solid(s, k))
+        .filter_map(|k| s.box_at(origins, ori, k).filter(|b| b[0] < b[2] && b[1] < b[3]).map(|b| (k, b)))
+        .collect();
+    boxes.sort_by(|a, b| a.1[0].cmp(&b.1[0]).then(a.0.cmp(&b.0)));
     let mut out = Vec::new();
     for i in 0..boxes.len() {
-        for j in i + 1..boxes.len() {
-            let (a, b) = (&boxes[i].1, &boxes[j].1);
-            let x = a[0].clone().max(b[0].clone()) < a[2].clone().min(b[2].clone());
-            let y = a[1].clone().max(b[1].clone()) < a[3].clone().min(b[3].clone());
-            if x && y {
-                out.push((boxes[i].0, boxes[j].0));
+        let (p, a) = &boxes[i];
+        for (q, b) in &boxes[i + 1..] {
+            if b[0] >= a[2] {
+                break;
+            }
+            if a[1] < b[3] && b[1] < a[3] {
+                out.push((*p.min(q), *p.max(q)));
             }
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -548,21 +564,29 @@ pub(crate) fn port_clashes(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) ->
         let b = crate::search::dressed_box(s, k, ori[k])?;
         Some([&origins[k][0] + &b[0], &origins[k][1] + &b[1], &origins[k][0] + &b[2], &origins[k][1] + &b[3]])
     };
-    let boxes: Vec<(usize, [Q; 4])> =
-        (0..s.objects.len()).filter(|&k| solid(s, k)).filter_map(|k| Some((k, placed(k)?))).collect();
-    let bodies = overlapping(s, origins, ori);
+    let mut boxes: Vec<(usize, [Q; 4])> = (0..s.objects.len())
+        .filter(|&k| solid(s, k))
+        .filter_map(|k| placed(k).filter(|b| b[0] < b[2] && b[1] < b[3]).map(|b| (k, b)))
+        .collect();
+    boxes.sort_by(|a, b| a.1[0].cmp(&b.1[0]).then(a.0.cmp(&b.0)));
+    let bodies: BTreeSet<(usize, usize)> = overlapping(s, origins, ori).into_iter().collect();
     let mut out = Vec::new();
     for i in 0..boxes.len() {
-        for j in i + 1..boxes.len() {
-            let ((p, a), (q, b)) = (&boxes[i], &boxes[j]);
+        let (p, a) = &boxes[i];
+        for (q, b) in &boxes[i + 1..] {
+            if b[0] >= a[2] {
+                break;
+            }
             let port = s.objects[*p].role == Role::Port || s.objects[*q].role == Role::Port;
-            let x = a[0].clone().max(b[0].clone()) < a[2].clone().min(b[2].clone());
-            let y = a[1].clone().max(b[1].clone()) < a[3].clone().min(b[3].clone());
-            if port && x && y && !bodies.contains(&(*p, *q)) {
-                out.push((*p, *q));
+            if port && a[1] < b[3] && b[1] < a[3] {
+                let pair = (*p.min(q), *p.max(q));
+                if !bodies.contains(&pair) {
+                    out.push(pair);
+                }
             }
         }
     }
+    out.sort_unstable();
     out
 }
 
@@ -989,6 +1013,9 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
     let mut held: Vec<(usize, Var, Q)> = Vec::new();
     let mut moved: BTreeMap<usize, Q> = BTreeMap::new();
     for &(k, v, symbol) in order {
+        if crate::budget::stopped() {
+            break;
+        }
         if kept.contains(&k) {
             continue;
         }
@@ -1000,6 +1027,9 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
             }
             held.push((k, v, r.clone()));
             continue;
+        }
+        if crate::budget::stopped() {
+            break;
         }
         if !symbol || held.is_empty() {
             continue;
@@ -1113,6 +1143,9 @@ fn optimise(
             if !solved && sx.check().is_err() {
                 return (fallback, false);
             }
+            if !solved && crate::budget::stopped() {
+                break;
+            }
             let Some(g) = &grid else { break };
             let kept: BTreeSet<usize> = moved.iter().map(|(k, _)| *k).collect();
             let now = round_to_grid(sx, &order, g, &kept);
@@ -1125,6 +1158,7 @@ fn optimise(
         if sx.check().is_err() {
             return (fallback, false);
         }
+        sx.profile_tableau();
         for (k, v) in &own {
             out.origin[*k][axis] = sx.value(*v).clone();
         }

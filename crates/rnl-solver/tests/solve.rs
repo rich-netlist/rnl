@@ -130,14 +130,14 @@ R11 g0c1r1 g1c0r1 1k
     let p = problems("/w/bands.sp", &files).into_iter().find(|p| p.title == "bands").unwrap();
     // inside the first trial of the group dissolved, before it placed anything: another solver moves
     // the window, and it is found again from the work at which the level first tries both (here
-    // about 118000000) to the last at which it has a batch of each half only (about
-    // 130000000); this is its middle, so that a small change of the work before it keeps the stop inside. The group-tree
+    // about 127000000) to the last at which it has a batch of each half only (about
+    // 141000000); this is its middle, so that a small change of the work before it keeps the stop inside. The group-tree
     // start of the lines layout refines as it did when the window was first found, before its
     // allowance was a share of the limit. The window was found with the line layout's order of then,
     // which it is given
     let mut options = SolverOptions::default()
         .with_config(
-            r#"limit="work", work=124000000, tree_work=false, lines_order="current,crossings_and_bends,mirror_pairs,dots_near_pins,length,symbol_lines+wire_lines,area""#,
+            r#"limit="work", work=134000000, tree_work=false, lines_order="current,crossings_and_bends,mirror_pairs,dots_near_pins,length,symbol_lines+wire_lines,area""#,
         )
         .unwrap();
     // the objectives the window was found with: crowding, the last default layer, ranks the
@@ -215,4 +215,214 @@ C1 1 3 1p
             assert_eq!(at(place("#C1")), Some((6.0, 8.0)));
         }
     }
+}
+
+struct StepClock {
+    step: f64,
+    limit: f64,
+    reads: std::cell::Cell<u64>,
+    reads_after_limit: std::cell::Cell<u64>,
+}
+
+impl StepClock {
+    fn new(step: f64, limit: f64) -> Self {
+        Self { step, limit, reads: std::cell::Cell::new(0), reads_after_limit: std::cell::Cell::new(0) }
+    }
+
+    fn reads(&self) -> u64 {
+        self.reads.get()
+    }
+
+    fn reads_after_limit(&self) -> u64 {
+        self.reads_after_limit.get()
+    }
+}
+
+impl rnl_solver::Clock for StepClock {
+    fn elapsed(&self) -> f64 {
+        let n = self.reads.get();
+        let now = n as f64 * self.step;
+        self.reads.set(n + 1);
+        if now >= self.limit {
+            self.reads_after_limit.set(self.reads_after_limit.get() + 1);
+        }
+        now
+    }
+}
+
+fn assert_kept_facts_hold(p: &LevelProblem, solved: &rnl_solver::Solved) {
+    let mut drawn = vec![rnl_runtime::previous::Drawn { at: [None, None], orient: None }; p.objects.len()];
+    for placed in &solved.solution.placements {
+        drawn[placed.object] = rnl_runtime::previous::Drawn { at: [placed.x, placed.y], orient: placed.orient };
+    }
+    for &f in &solved.report.kept {
+        assert_eq!(
+            rnl_solver::problem_fact_holds_as_drawn(p, &drawn, f, 1.00001e-6),
+            Some(true),
+            "kept fact {f} failed on drawn solution"
+        );
+    }
+}
+
+fn placed_grid_netlist(n: usize, unplaced_every: usize, conflicts: usize) -> String {
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let mut lines = vec![
+        format!("* Grid of {n} resistors"),
+        r#"* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }"#.to_string(),
+    ];
+    for i in 0..n {
+        lines.push(format!("R{i} n{i} n{} 1k", (i + 1) % n));
+    }
+    lines.push("* @RNL {".to_string());
+    let mut stmts = Vec::new();
+    for i in 0..n {
+        if unplaced_every > 0 && i % unplaced_every == 0 {
+            continue;
+        }
+        let row = i / cols;
+        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        stmts.push(format!(r#"#R{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 12, row * 10));
+    }
+    for i in 0..conflicts {
+        let a = i % n;
+        let b = (i + 7) % n;
+        if i % 2 == 0 {
+            stmts.push(format!(r#"{{#R{a} #R{b}}} @ALIGN("y")"#));
+        } else {
+            stmts.push(format!(r#"#R{a} #R{b} @DISTANCE("x", min=20)"#));
+        }
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        stmts.push(format!("&n{j} @WIRE {{#R{i}::n #R{j}::p}}"));
+    }
+    let last = stmts.len().saturating_sub(1);
+    for (idx, s) in stmts.into_iter().enumerate() {
+        let sep = if idx < last { ";" } else { "" };
+        lines.push(format!("*   {s}{sep}"));
+    }
+    lines.push("* }".to_string());
+    lines.push(".end".to_string());
+    lines.join("\n") + "\n"
+}
+
+fn shared_net_mos_netlist(n: usize, unplaced_every: usize) -> String {
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let mut lines = vec![
+        format!("* Grid of {n} MOSFETs sharing ground net 0"),
+        r#"* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }"#.to_string(),
+        ".model nch nmos level=1 vto=0.5".to_string(),
+    ];
+    for i in 0..n {
+        lines.push(format!("M{i} n{} n{i} 0 0 nch W=2u L=0.5u", (i + 1) % n));
+    }
+    lines.push("* @RNL {".to_string());
+    let mut stmts = Vec::new();
+    for i in 0..n {
+        if unplaced_every > 0 && i % unplaced_every == 0 {
+            continue;
+        }
+        let row = i / cols;
+        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        stmts.push(format!(r#"#M{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 14, row * 12));
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        stmts.push(format!("&n{j} @WIRE {{#M{i}::d #M{j}::g}}"));
+    }
+    let last = stmts.len().saturating_sub(1);
+    for (idx, s) in stmts.into_iter().enumerate() {
+        let sep = if idx < last { ";" } else { "" };
+        lines.push(format!("*   {s}{sep}"));
+    }
+    lines.push("* }".to_string());
+    lines.push(".end".to_string());
+    lines.join("\n") + "\n"
+}
+
+/// Regression test for #1024: a large placed 0.4 level stops deterministically on both a
+/// stepping clock (in `structure` and in `tree`) and a matching work budget, keeping valid
+/// placements, every kept fact, and reading the clock only a bounded number of times after limit.
+#[test]
+fn large_placed_grid_stops_on_time_and_work_limits() {
+    let n = 800;
+    let text = placed_grid_netlist(n, 0, 0);
+    let files = MemoryProvider::new().with("/w/grid800.sp", &text);
+    let p = problems("/w/grid800.sp", &files).into_iter().next().unwrap();
+    let options = SolverOptions::default().with_config(r#"limit="time",seconds=10"#).unwrap();
+    // Stop inside `structure` (~7_100 readings) and inside `tree` (~18_000 readings).
+    for step in [10.0 / 7_100.0, 10.0 / 18_000.0] {
+        let clock = StepClock::new(step, 10.0);
+        let solved = rnl_solver::solve_with_clock(&p, &options, &clock);
+        assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
+        assert_eq!(solved.report.kept.len(), p.facts.len());
+        let budget = solved.report.budget.unwrap();
+        assert_eq!(budget.reason, rnl_solver::StopReason::Time, "{:?}", solved.report.notes);
+        assert!(!solved.solution.placements.is_empty());
+        assert_kept_facts_hold(&p, &solved);
+        assert!(
+            clock.reads_after_limit() <= 16,
+            "step={step}: clock read {} times after limit (total {})",
+            clock.reads_after_limit(),
+            clock.reads()
+        );
+
+        let work_cfg = format!(r#"limit="work",work={}"#, budget.work);
+        let work_opts = SolverOptions::default().with_config(&work_cfg).unwrap();
+        let replayed = rnl_solver::solve(&p, &work_opts);
+        assert!(replayed.report.errors.is_empty(), "{:?}", replayed.report.errors);
+        let rep_budget = replayed.report.budget.unwrap();
+        assert_eq!(rep_budget.reason, rnl_solver::StopReason::Work);
+        assert!(rep_budget.work <= budget.work);
+        assert_eq!(replayed.solution.placements, solved.solution.placements);
+        assert_kept_facts_hold(&p, &replayed);
+    }
+}
+
+/// Regression test for #1024: a large partially placed level with conflicting constraints and a
+/// large shared-net MOSFET level both stop deterministically on a stepping clock and on a work
+/// budget, preserving valid placements and every kept fact.
+#[test]
+fn large_partially_placed_and_shared_net_levels_stop_on_time_and_work_limits() {
+    let text = placed_grid_netlist(600, 10, 200);
+    let files = MemoryProvider::new().with("/w/partial600.sp", &text);
+    let p = problems("/w/partial600.sp", &files).into_iter().next().unwrap();
+    let options = SolverOptions::default().with_config(r#"limit="time",seconds=1"#).unwrap();
+    let clock = StepClock::new(1.0 / 12_000.0, 1.0);
+    let solved = rnl_solver::solve_with_clock(&p, &options, &clock);
+    assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
+    let budget = solved.report.budget.unwrap();
+    assert_eq!(budget.reason, rnl_solver::StopReason::Time, "{:?}", solved.report.notes);
+    assert!(!solved.solution.placements.is_empty());
+    assert!(!solved.report.kept.is_empty());
+    assert_kept_facts_hold(&p, &solved);
+    assert!(clock.reads_after_limit() <= 16, "clock read {} times after limit", clock.reads_after_limit());
+
+    let work_opts = SolverOptions::default().with_config(&format!(r#"limit="work",work={}"#, budget.work)).unwrap();
+    let replayed = rnl_solver::solve(&p, &work_opts);
+    assert!(replayed.report.errors.is_empty(), "{:?}", replayed.report.errors);
+    assert_eq!(replayed.report.budget.unwrap().reason, rnl_solver::StopReason::Work);
+    assert!(!replayed.solution.placements.is_empty());
+    assert_kept_facts_hold(&p, &replayed);
+
+    let mos = shared_net_mos_netlist(400, 10);
+    let files = MemoryProvider::new().with("/w/mos400.sp", &mos);
+    let p = problems("/w/mos400.sp", &files).into_iter().next().unwrap();
+    let options = SolverOptions::default().with_config(r#"limit="time",seconds=2"#).unwrap();
+    let clock = StepClock::new(2.0 / 10_000.0, 2.0);
+    let solved = rnl_solver::solve_with_clock(&p, &options, &clock);
+    assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
+    let budget = solved.report.budget.unwrap();
+    assert_eq!(budget.reason, rnl_solver::StopReason::Time, "{:?}", solved.report.notes);
+    assert!(!solved.solution.placements.is_empty());
+    assert!(!solved.report.kept.is_empty());
+    assert_kept_facts_hold(&p, &solved);
+    assert!(clock.reads_after_limit() <= 16, "clock read {} times after limit", clock.reads_after_limit());
+
+    let work_opts = SolverOptions::default().with_config(&format!(r#"limit="work",work={}"#, budget.work)).unwrap();
+    let replayed = rnl_solver::solve(&p, &work_opts);
+    assert!(replayed.report.errors.is_empty(), "{:?}", replayed.report.errors);
+    assert_eq!(replayed.report.budget.unwrap().reason, rnl_solver::StopReason::Work);
+    assert!(!replayed.solution.placements.is_empty());
+    assert_kept_facts_hold(&p, &replayed);
 }

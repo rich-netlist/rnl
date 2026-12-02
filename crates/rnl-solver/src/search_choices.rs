@@ -122,6 +122,9 @@ pub(crate) fn consistent_ways(s: &Structure, ways: &[usize]) -> Vec<usize> {
 /// A private view for layout search. The model and its verified witness are unchanged.
 pub(crate) fn for_layout(s: &Structure, work: &mut crate::Work) -> Structure {
     let mut out = s.clone();
+    if crate::budget::stopped() {
+        return out;
+    }
     out.open.search_classes = true;
     let Some(classes) = classes(s, &[], &[]) else { return out };
     let mut by_root: BTreeMap<usize, Vec<(usize, Orient)>> = BTreeMap::new();
@@ -173,6 +176,7 @@ pub(crate) fn for_layout(s: &Structure, work: &mut crate::Work) -> Structure {
             Some(FreeClass { root, members, allowed: values })
         })
         .collect();
+    out.open.rebuild_class_index(out.objects.len());
     out.open.ways = s
         .kept
         .iter()

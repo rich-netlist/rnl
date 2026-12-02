@@ -325,12 +325,31 @@ fn report(
         // the same level of the texts written, whose facts are those solved, in the same order
         let q = problems.iter().find(|q| q.level == p.level && q.title == p.title && q.facts.len() == p.facts.len());
         let fact_at = |k: usize| q.unwrap_or(p).facts.get(k).and_then(|f| f.source.as_ref()).and_then(at);
-        let facts = (0..p.facts.len())
+        let n_facts = p.facts.len();
+        let mut is_kept = vec![false; n_facts];
+        for &k in &r.kept {
+            if let Some(slot) = is_kept.get_mut(k) {
+                *slot = true;
+            }
+        }
+        let mut is_failed = vec![false; n_facts];
+        for &k in &r.failed {
+            if let Some(slot) = is_failed.get_mut(k) {
+                *slot = true;
+            }
+        }
+        let mut discarded_idx = vec![None; n_facts];
+        for (idx, d) in r.discarded.iter().enumerate() {
+            if let Some(slot) = discarded_idx.get_mut(d.fact) {
+                *slot = Some(idx);
+            }
+        }
+        let facts = (0..n_facts)
             .map(|k| {
-                let d = r.discarded.iter().find(|d| d.fact == k);
-                let status = if r.kept.contains(&k) {
+                let d = discarded_idx[k].map(|idx| &r.discarded[idx]);
+                let status = if is_kept[k] {
                     "kept"
-                } else if r.failed.contains(&k) {
+                } else if is_failed[k] {
                     "failed"
                 } else if d.is_some_and(|d| d.undecided) {
                     "undecided"

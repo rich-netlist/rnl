@@ -270,6 +270,10 @@ fn solve_exact_mode(
                     code: c.code(&structure),
                 },
             };
+            if crate::budget::stopped() && !all.is_empty() {
+                drop(phase);
+                break;
+            }
             all.push(Placing { candidate: c, placed, entry });
             drop(phase);
         }
@@ -318,6 +322,10 @@ fn solve_exact_mode(
                 layers: score,
                 ..p.entry.clone()
             };
+            if crate::budget::stopped() && !finals.is_empty() {
+                drop(phase);
+                break;
+            }
             if best_so_far
                 .as_ref()
                 .is_none_or(|b: &Entry| order(&structure.active, &[b.clone(), entry.clone()])[0] == 1)
@@ -418,6 +426,9 @@ fn solve_exact_mode(
                             misleading: crate::score::false_joins(problem, &structure, &p.origins, &p.geometry, &wires),
                             joins_left: r.joins_left(),
                         };
+                        if crate::budget::stopped() {
+                            break 'search;
+                        }
                         refined += 1;
                         if order(&structure.active, &[entry.clone(), next.clone()])[0] == 1 {
                             (candidate, placed, routing, entry) = (c, p, r, next);

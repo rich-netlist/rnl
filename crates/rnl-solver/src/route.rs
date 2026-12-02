@@ -2211,6 +2211,17 @@ pub(crate) fn route(
         Err(error) => return Routing { annotation_error: Some(error), ..Routing::default() },
     };
     let jobs = jobs(problem);
+    if jobs.is_empty() {
+        for w in 0..problem.wires.len() {
+            if problem.version == "0.4" && !crate::budget::permit(crate::budget::Step::Route, 1) {
+                break;
+            }
+            if let Err(error) = written_path(problem, g, w) {
+                return Routing { written_path_error: Some(error.wire), ..Routing::default() };
+            }
+        }
+        return Routing::default();
+    }
     let mut layout = Layout { modern: problem.version == "0.4", ..Layout::default() };
     layout.boxes.extend(
         annotation_boxes
@@ -2233,9 +2244,6 @@ pub(crate) fn route(
             Ok(path) => layout.written.extend(path),
             Err(error) => return Routing { written_path_error: Some(error.wire), ..Routing::default() },
         }
-    }
-    if jobs.is_empty() {
-        return Routing::default();
     }
     if layout.modern {
         layout.texts = text_boxes(problem, s, origins, &g.orient);

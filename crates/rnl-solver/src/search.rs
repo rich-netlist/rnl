@@ -388,10 +388,12 @@ pub(crate) fn with_relations<R>(
         // predicates are replayed unchanged, including when the budget has expired.
         let mut trial = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
         trial.seed(s.witness.clone());
-        for &f in &s.kept {
-            let kept = trial.add_at_witness(f);
-            debug_assert_eq!(kept, Outcome::Kept);
-        }
+        crate::budget::without(|| {
+            for &f in &s.kept {
+                let kept = trial.add_at_witness(f);
+                debug_assert_eq!(kept, Outcome::Kept);
+            }
+        });
         let fit = ways.iter().all(|i| {
             let outcome = trial.add(base + i);
             way_undecided |= outcome == Outcome::Undecided;
@@ -423,10 +425,12 @@ pub(crate) fn with_relations<R>(
     }
     let mut r = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
     r.seed(s.witness.clone());
-    for &f in &s.kept {
-        let kept = r.add_at_witness(f);
-        debug_assert_eq!(kept, Outcome::Kept, "the facts kept hold at the witness");
-    }
+    crate::budget::without(|| {
+        for &f in &s.kept {
+            let kept = r.add_at_witness(f);
+            debug_assert_eq!(kept, Outcome::Kept, "the facts kept hold at the witness");
+        }
+    });
     let outcomes: Vec<Outcome> = (0..relations.len()).map(|i| r.add(base + i)).collect();
     let taken = Taken {
         kept: outcomes.iter().map(|o| *o == Outcome::Kept).collect(),
@@ -696,7 +700,7 @@ fn wire_parts(
     for (&b, &rb) in &row_of {
         for q in 0..s.pins(b).len() {
             let (Some((ex, ey)), Some(qo)) = (s.exit(b, q, ori[b]), s.pin_offset(b, q, ori[b])) else { continue };
-            for &t in s.connections.targets.get(&(b, q)).map_or(&[][..], |v| v) {
+            for t in s.connections.targets_of((b, q)) {
                 let Some(&rt) = row_of.get(&t.0) else { continue };
                 if rt == rb || !s.connections.routed((b, q), t) {
                     continue;
@@ -757,7 +761,7 @@ fn corridors(s: &Structure, c: &Candidate, ori: &[Orient], origins: &[[Q; 2]]) -
             };
             let xb = &origins[b][0] + &qo[0];
             pins.entry(net).or_default().push((rb, xb.clone()));
-            for &t in s.connections.targets.get(&(b, q)).map_or(&[][..], |v| v) {
+            for t in s.connections.targets_of((b, q)) {
                 // each two pins once, from the upper; the rows are listed from the top down
                 let Some(&rt) = row_of.get(&t.0) else { continue };
                 if rt <= rb || !s.connections.routed((b, q), t) {
@@ -1200,7 +1204,7 @@ fn row_link(s: &Structure, a: usize, b: usize, ori: &[Orient], grid: &Option<Q>)
     let sideways = |e: Option<(i64, i64)>| e.is_some_and(|(_, y)| y == 0);
     let mut best: Option<((u8, usize, usize), RowLink)> = None;
     for p in 0..s.pins(a).len() {
-        for &t in s.connections.targets.get(&(a, p)).map_or(&[][..], |v| v) {
+        for t in s.connections.targets_of((a, p)) {
             if t.0 != b {
                 continue;
             }
@@ -1279,7 +1283,7 @@ fn columns(s: &Structure, rows: &[Vec<usize>], ori: &[Orient]) -> Vec<Tagged> {
             // (whether not both pins carry the current, the rank above, the pins), the pins
             let mut best: Option<(ColumnKey, PinKey, PinKey)> = None;
             for q in 0..s.pins(b).len() {
-                for &t in s.connections.targets.get(&(b, q)).map_or(&[][..], |v| v) {
+                for t in s.connections.targets_of((b, q)) {
                     let Some(rank) = above.iter().position(|&a| a == t.0) else { continue };
                     if taken.contains(&t.0) {
                         continue;
@@ -1560,7 +1564,7 @@ fn facing(s: &Structure, at: &[[Q; 2]], ori: &[Orient], class: &FreeClass, value
         for pin in 0..s.pins(m).len() {
             let (Some(e), Some(off)) = (s.exit(m, pin, o), s.pin_offset(m, pin, o)) else { continue };
             let p = [&at[m][0] + &off[0], &at[m][1] + &off[1]];
-            for &t in s.connections.targets.get(&(m, pin)).map_or(&[][..], |v| v) {
+            for t in s.connections.targets_of((m, pin)) {
                 let info = &s.objects[t.0];
                 if info.role == Role::Port {
                     continue;
@@ -1605,7 +1609,7 @@ fn texts_inwards(
             continue;
         }
         for pin in 0..s.pins(m).len() {
-            for &t in s.connections.targets.get(&(m, pin)).map_or(&[][..], |v| v) {
+            for t in s.connections.targets_of((m, pin)) {
                 if s.objects[t.0].role != Role::Element || t.0 == m || row_of(t.0) != Some(row) {
                     continue;
                 }
@@ -2274,7 +2278,7 @@ impl Search<'_> {
             let mut flow = 0i64;
             for &m in &members {
                 for pin in 0..s.pins(m).len() {
-                    for &t in s.connections.targets.get(&(m, pin)).map_or(&[][..], |v| v) {
+                    for t in s.connections.targets_of((m, pin)) {
                         if inside.contains(&t.0) {
                             continue;
                         }
@@ -2478,7 +2482,7 @@ mod tests {
         let mut s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         s.objects[0].role = Role::Supply;
         s.objects[1].role = Role::Element;
-        s.connections.targets.insert((0, 0), vec![(1, 0)]);
+        s.connections.written_targets.insert((0, 0), vec![(1, 0)]);
         s.power.supply_up.insert((1, 0));
         s.sources = vec![Source::GroundsDown];
         let class = s.open.classes.iter().find(|c| c.members.iter().any(|m| m.0 == 0)).unwrap();

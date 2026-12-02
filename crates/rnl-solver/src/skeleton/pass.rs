@@ -784,20 +784,29 @@ pub(super) fn finish(
     let low = drawn.iter().map(|f| value(sx, &f.lo[axis])).min().unwrap_or_default();
     let high = drawn.iter().map(|f| value(sx, &f.hi[axis])).max().unwrap_or_default();
     let (vl, vh) = (seeded(sx, &low), seeded(sx, &high));
+    let mut ok = true;
     for f in &drawn {
         let (l, h) = (&f.lo[axis], &f.hi[axis]);
-        let _ = sx.assert(
-            &LinExpr::from_terms([(l.var, Q::one()), (vl, -Q::one())], l.off.clone()),
-            Rel::Ge,
-            &Q::zero(),
-            Why::Finish,
-        );
-        let _ = sx.assert(
-            &LinExpr::from_terms([(vh, Q::one()), (h.var, -Q::one())], -h.off.clone()),
-            Rel::Ge,
-            &Q::zero(),
-            Why::Finish,
-        );
+        if sx
+            .assert(
+                &LinExpr::from_terms([(l.var, Q::one()), (vl, -Q::one())], l.off.clone()),
+                Rel::Ge,
+                &Q::zero(),
+                Why::Finish,
+            )
+            .is_err()
+            || sx
+                .assert(
+                    &LinExpr::from_terms([(vh, Q::one()), (h.var, -Q::one())], -h.off.clone()),
+                    Rel::Ge,
+                    &Q::zero(),
+                    Why::Finish,
+                )
+                .is_err()
+        {
+            ok = false;
+            break;
+        }
     }
     let extent = LinExpr::from_terms([(vh, Q::one()), (vl, -Q::one())], Q::zero());
     let mut moved = LinExpr::default();
@@ -808,22 +817,37 @@ pub(super) fn finish(
         .collect::<BTreeSet<usize>>()
         .into_iter()
         .collect();
-    for &v in &symbols {
-        let was = sk.value[axis][v].clone();
-        let now = sx.value(v).clone();
-        let t = seeded(sx, &(&now - &was).abs());
-        let _ = sx.assert(
-            &LinExpr::from_terms([(t, Q::one()), (v, -Q::one())], was.clone()),
-            Rel::Ge,
-            &Q::zero(),
-            Why::Finish,
-        );
-        let _ = sx.assert(&LinExpr::from_terms([(t, Q::one()), (v, Q::one())], -was), Rel::Ge, &Q::zero(), Why::Finish);
-        moved.add_term(t, &Q::one());
+    if ok {
+        for &v in &symbols {
+            let was = sk.value[axis][v].clone();
+            let now = sx.value(v).clone();
+            let t = seeded(sx, &(&now - &was).abs());
+            if sx
+                .assert(
+                    &LinExpr::from_terms([(t, Q::one()), (v, -Q::one())], was.clone()),
+                    Rel::Ge,
+                    &Q::zero(),
+                    Why::Finish,
+                )
+                .is_err()
+                || sx
+                    .assert(
+                        &LinExpr::from_terms([(t, Q::one()), (v, Q::one())], -was),
+                        Rel::Ge,
+                        &Q::zero(),
+                        Why::Finish,
+                    )
+                    .is_err()
+            {
+                ok = false;
+                break;
+            }
+            moved.add_term(t, &Q::one());
+        }
     }
     let before = sx.pivots();
     sx.set_pivot_limit(Some(before + cap));
-    let mut ok = sx.check().is_ok();
+    ok = ok && sx.check().is_ok();
     let extent = if drawn.is_empty() { LinExpr::default() } else { extent };
     for objective in [&length, &extent, &moved] {
         if !ok {

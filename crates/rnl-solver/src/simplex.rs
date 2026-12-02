@@ -44,7 +44,7 @@
 // Used by `resolve`; what only the coordinate LP uses (minimisation) waits for stage S3.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
 
@@ -89,16 +89,44 @@ impl LinExpr {
 
     /// The sum of the terms, in any order and with repeats, and a constant.
     pub(crate) fn from_terms(terms: impl IntoIterator<Item = (Var, Q)>, constant: Q) -> LinExpr {
-        let mut e = LinExpr::constant(constant);
-        for (v, a) in terms {
-            e.add_term(v, &a);
+        let mut raw: Vec<(Var, Q)> = terms.into_iter().filter(|(_, a)| !a.is_zero()).collect();
+        raw.sort_by_key(|(v, _)| *v);
+        let mut out: Vec<(Var, Q)> = Vec::with_capacity(raw.len());
+        for (v, a) in raw {
+            if let Some((last_v, last_a)) = out.last_mut() {
+                if *last_v == v {
+                    *last_a += a;
+                    if last_a.is_zero() {
+                        out.pop();
+                    }
+                    continue;
+                }
+            }
+            out.push((v, a));
         }
-        e
+        LinExpr { terms: out, constant }
     }
 
     /// Adds `a v`.
     pub(crate) fn add_term(&mut self, v: Var, a: &Q) {
-        axpy(&mut self.terms, &[(v, Q::one())], a);
+        if a.is_zero() {
+            return;
+        }
+        if self.terms.last().is_none_or(|(last, _)| *last < v) {
+            self.terms.push((v, a.clone()));
+            return;
+        }
+        match self.terms.binary_search_by_key(&v, |(u, _)| *u) {
+            Ok(i) => {
+                self.terms[i].1 += a;
+                if self.terms[i].1.is_zero() {
+                    self.terms.remove(i);
+                }
+            }
+            Err(i) => {
+                self.terms.insert(i, (v, a.clone()));
+            }
+        }
     }
 
     /// Adds `factor` times `other`, its constant included.
@@ -202,11 +230,142 @@ impl<T> VarState<T> {
     }
 }
 
+/// Terms of a tableau row in ascending variable order, none zero.
+/// Small rows stay compact in a sorted `Vec`; dense rows (such as large objective rows) switch to
+/// a `BTreeMap` so sparse updates run in O(|def| log |row|) without shifting or cloning the row.
+#[derive(Clone, Debug)]
+enum Terms {
+    Small(Vec<(Var, Q)>),
+    Large(BTreeMap<Var, Q>),
+}
+
+const LARGE_ROW_THRESHOLD: usize = 64;
+
+impl Terms {
+    fn from_sorted(v: Vec<(Var, Q)>) -> Self {
+        if v.len() > LARGE_ROW_THRESHOLD {
+            Self::Large(v.into_iter().collect())
+        } else {
+            Self::Small(v)
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Small(v) => v.len(),
+            Self::Large(m) => m.len(),
+        }
+    }
+
+    fn get(&self, v: Var) -> Option<&Q> {
+        match self {
+            Self::Small(terms) => coefficient(terms, v),
+            Self::Large(map) => map.get(&v),
+        }
+    }
+
+    fn remove(&mut self, v: Var) -> Option<Q> {
+        match self {
+            Self::Small(terms) => terms.binary_search_by_key(&v, |(w, _)| *w).ok().map(|i| terms.remove(i).1),
+            Self::Large(map) => map.remove(&v),
+        }
+    }
+
+    fn for_each(&self, mut f: impl FnMut(Var, &Q)) {
+        match self {
+            Self::Small(terms) => {
+                for (v, q) in terms {
+                    f(*v, q);
+                }
+            }
+            Self::Large(map) => {
+                for (v, q) in map {
+                    f(*v, q);
+                }
+            }
+        }
+    }
+
+    fn first_matching(&self, mut pred: impl FnMut(Var, &Q) -> bool) -> Option<(Var, bool)> {
+        match self {
+            Self::Small(terms) => terms.iter().find(|(v, d)| pred(*v, d)).map(|(v, d)| (*v, d.is_negative())),
+            Self::Large(map) => map.iter().find(|(v, d)| pred(**v, d)).map(|(v, d)| (*v, d.is_negative())),
+        }
+    }
+
+    fn vars(&self) -> Vec<Var> {
+        match self {
+            Self::Small(terms) => terms.iter().map(|(v, _)| *v).collect(),
+            Self::Large(map) => map.keys().copied().collect(),
+        }
+    }
+
+    /// `self += a * x`, updating `cols[v]` for row `r` only where a variable enters or leaves
+    /// this row.
+    fn axpy_with_cols(&mut self, x: &[(Var, Q)], a: &Q, cols: &mut [BTreeSet<usize>], r: usize) {
+        if a.is_zero() || x.is_empty() {
+            return;
+        }
+        match self {
+            Self::Small(acc) => {
+                let old = std::mem::take(acc);
+                acc.reserve(old.len() + x.len());
+                let mut old = old.into_iter().peekable();
+                let mut x = x.iter().peekable();
+                loop {
+                    match (old.peek(), x.peek()) {
+                        (Some((u, _)), Some((v, _))) if u < v => acc.extend(old.next()),
+                        (Some((u, _)), Some((v, _))) if u == v => {
+                            let (u, c) = old.next().expect("peeked");
+                            let (_, d) = x.next().expect("peeked");
+                            let sum = c + a * d;
+                            if sum.is_zero() {
+                                cols[u].remove(&r);
+                            } else {
+                                acc.push((u, sum));
+                            }
+                        }
+                        (_, Some(_)) => {
+                            let (v, d) = x.next().expect("peeked");
+                            cols[*v].insert(r);
+                            acc.push((*v, a * d));
+                        }
+                        (Some(_), None) => acc.extend(old.next()),
+                        (None, None) => break,
+                    }
+                }
+                if acc.len() > LARGE_ROW_THRESHOLD {
+                    let map: BTreeMap<Var, Q> = std::mem::take(acc).into_iter().collect();
+                    *self = Self::Large(map);
+                }
+            }
+            Self::Large(map) => {
+                for (v, d) in x {
+                    let delta = a * d;
+                    match map.entry(*v) {
+                        std::collections::btree_map::Entry::Occupied(mut e) => {
+                            *e.get_mut() += delta;
+                            if e.get().is_zero() {
+                                e.remove();
+                                cols[*v].remove(&r);
+                            }
+                        }
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            e.insert(delta);
+                            cols[*v].insert(r);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A row of the tableau: `basic = Σ aⱼ xⱼ` over nonbasic variables, sorted, none zero.
 #[derive(Clone, Debug)]
 struct Row {
     basic: Var,
-    terms: Vec<(Var, Q)>,
+    terms: Terms,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,9 +390,16 @@ pub(crate) struct Simplex<T> {
     /// The slack variable of each form a row was made for, so one form makes one row.
     forms: BTreeMap<Vec<(Var, Q)>, Var>,
     trail: Vec<Undo<T>>,
-    /// How many rows each variable occurs in, the basic variables of the rows not counted: what
-    /// a pivot on it costs, which [`Simplex::check`] weighs.
-    occurrences: Vec<u32>,
+    /// The rows each nonbasic variable occurs in: `cols[v].len()` is what a pivot on `v` costs
+    /// and avoids scanning the whole tableau on updates, ratio tests and pivots.
+    cols: Vec<BTreeSet<usize>>,
+    /// Basic variables currently outside their bounds, in variable order for Bland's rule.
+    violated: BTreeSet<Var>,
+    /// Variables whose values changed since the last [`Self::drain_dirty`].
+    dirty: Vec<Var>,
+    dirty_mark: Vec<bool>,
+    /// Total nonzero terms currently stored across all rows of the tableau.
+    total_terms: usize,
     pivots: u64,
     pivot_limit: Option<u64>,
     /// [`Simplex::check`] chooses by Bland's rule once variables have left the basis again this
@@ -265,7 +431,11 @@ impl<T: Clone + Ord> Simplex<T> {
             rows: Vec::new(),
             forms: BTreeMap::new(),
             trail: Vec::new(),
-            occurrences: Vec::new(),
+            cols: Vec::new(),
+            violated: BTreeSet::new(),
+            dirty: Vec::new(),
+            dirty_mark: Vec::new(),
+            total_terms: 0,
             pivots: 0,
             pivot_limit: None,
             bland_after: BLAND_AFTER,
@@ -275,8 +445,37 @@ impl<T: Clone + Ord> Simplex<T> {
     /// A new structural variable, with no bound and the value 0.
     pub(crate) fn new_var(&mut self) -> Var {
         self.vars.push(VarState { value: Q::zero(), lower: None, upper: None, row: None });
-        self.occurrences.push(0);
+        self.cols.push(BTreeSet::new());
+        self.dirty_mark.push(false);
         self.vars.len() - 1
+    }
+
+    /// Marks `v` as having a value that callers caching geometry should refresh.
+    pub(crate) fn mark_dirty(&mut self, v: Var) {
+        if let Some(slot) = self.dirty_mark.get_mut(v) {
+            if !*slot {
+                *slot = true;
+                self.dirty.push(v);
+            }
+        }
+    }
+
+    /// Returns all variables whose values changed since the last drain.
+    pub(crate) fn drain_dirty(&mut self) -> Vec<Var> {
+        let out = std::mem::take(&mut self.dirty);
+        for &v in &out {
+            self.dirty_mark[v] = false;
+        }
+        out
+    }
+
+    fn sync_violated(&mut self, v: Var) {
+        let s = &self.vars[v];
+        if s.row.is_some() && (s.below() || s.above()) {
+            self.violated.insert(v);
+        } else {
+            self.violated.remove(&v);
+        }
     }
 
     /// How many variables there are, structural and slack.
@@ -317,7 +516,7 @@ impl<T: Clone + Ord> Simplex<T> {
     /// Neither basic nor referenced by any tableau row. Moving this coordinate
     /// cannot change another variable, including through an unbounded row.
     pub(crate) fn is_isolated(&self, v: Var) -> bool {
-        self.vars[v].row.is_none() && self.occurrences[v] == 0
+        self.vars[v].row.is_none() && self.cols[v].is_empty()
     }
 
     /// The value of a form under the current values.
@@ -338,32 +537,102 @@ impl<T: Clone + Ord> Simplex<T> {
     /// The variable equal to the form's terms, its constant left out: the variable itself for a
     /// single term with coefficient 1, otherwise the slack variable of a row, made the first
     /// time the form is seen.
+    #[cfg(test)]
     pub(crate) fn add_row(&mut self, e: &LinExpr) -> Var {
+        match self.add_row_inner(e, false) {
+            Ok(v) => v,
+            Err(_) => unreachable!("unchecked row addition"),
+        }
+    }
+
+    /// Like [`Self::add_row`], charging the tableau growth of a new row to the shared work budget.
+    fn try_add_row(&mut self, e: &LinExpr) -> Result<Var, Failure<T>> {
+        self.add_row_inner(e, true)
+    }
+
+    fn add_row_inner(&mut self, e: &LinExpr, metered: bool) -> Result<Var, Failure<T>> {
         let terms = &e.terms;
         if let [(v, a)] = terms.as_slice() {
             if a.is_one() {
-                return *v;
+                return Ok(*v);
             }
         }
         if let Some(&s) = self.forms.get(terms) {
-            return s;
+            return Ok(s);
         }
-        // the row over the nonbasic variables: the basic ones replaced by their rows
-        let mut row: Vec<(Var, Q)> = Vec::new();
-        for (v, a) in terms {
-            match self.vars[*v].row {
-                Some(r) => axpy(&mut row, &self.rows[r].terms, a),
-                None => axpy(&mut row, &[(*v, Q::one())], a),
+        if metered {
+            let growth: u64 = terms
+                .iter()
+                .map(|(v, _)| self.vars[*v].row.map_or(1u64, |r| self.rows[r].terms.len().max(1) as u64))
+                .fold(0u64, u64::saturating_add);
+            if !crate::budget::permit_size(crate::budget::Step::Pivot, growth.max(1)) {
+                return Err(Failure::Budget);
             }
         }
+        // the row over the nonbasic variables: the basic ones replaced by their rows
+        let row: Vec<(Var, Q)> = if terms.len() <= 8 {
+            let mut row: Vec<(Var, Q)> = Vec::new();
+            for (v, a) in terms {
+                match self.vars[*v].row {
+                    Some(r) => match &self.rows[r].terms {
+                        Terms::Small(ts) => axpy(&mut row, ts, a),
+                        Terms::Large(map) => {
+                            let ts: Vec<(Var, Q)> = map.iter().map(|(&u, q)| (u, q.clone())).collect();
+                            axpy(&mut row, &ts, a);
+                        }
+                    },
+                    None => axpy(&mut row, &[(*v, Q::one())], a),
+                }
+            }
+            row
+        } else {
+            let mut acc: BTreeMap<Var, Q> = BTreeMap::new();
+            let mut add = |u: Var, delta: Q| {
+                if delta.is_zero() {
+                    return;
+                }
+                match acc.entry(u) {
+                    std::collections::btree_map::Entry::Occupied(mut e) => {
+                        *e.get_mut() += delta;
+                        if e.get().is_zero() {
+                            e.remove();
+                        }
+                    }
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(delta);
+                    }
+                }
+            };
+            for (v, a) in terms {
+                match self.vars[*v].row {
+                    Some(r) => match &self.rows[r].terms {
+                        Terms::Small(ts) => {
+                            for (u, c) in ts {
+                                add(*u, a * c);
+                            }
+                        }
+                        Terms::Large(map) => {
+                            for (&u, c) in map {
+                                add(u, a * c);
+                            }
+                        }
+                    },
+                    None => add(*v, a.clone()),
+                }
+            }
+            acc.into_iter().collect()
+        };
         let value = row.iter().fold(Q::zero(), |sum, (v, a)| sum + a * &self.vars[*v].value);
         let s = self.vars.len();
-        self.vars.push(VarState { value, lower: None, upper: None, row: Some(self.rows.len()) });
-        self.occurrences.push(0);
-        count(&mut self.occurrences, &row, true);
-        self.rows.push(Row { basic: s, terms: row });
+        let r = self.rows.len();
+        self.vars.push(VarState { value, lower: None, upper: None, row: Some(r) });
+        self.cols.push(BTreeSet::new());
+        self.dirty_mark.push(false);
+        update_cols_slice(&mut self.cols, r, &row, true);
+        self.total_terms += row.len();
+        self.rows.push(Row { basic: s, terms: Terms::from_sorted(row) });
         self.forms.insert(terms.clone(), s);
-        s
+        Ok(s)
     }
 
     /// Asserts `e rel c` with the tag `tag`: a bound on the form's variable. The form is first
@@ -390,7 +659,7 @@ impl<T: Clone + Ord> Simplex<T> {
             Rel::Ge if lead.is_negative() => Rel::Le,
             r => r,
         };
-        let v = self.add_row(&form);
+        let v = self.try_add_row(&form)?;
         match rel {
             Rel::Le => self.assert_bounds(v, None, Some(bound), tag),
             Rel::Ge => self.assert_bounds(v, Some(bound), None, tag),
@@ -427,8 +696,12 @@ impl<T: Clone + Ord> Simplex<T> {
             if self.vars[v].lower.as_ref().is_none_or(|old| l > old.value) {
                 let old = self.vars[v].lower.replace(Bound { value: l.clone(), tag: tag.clone() });
                 self.trail.push(Undo { var: v, side: Side::Lower, old });
-                if self.vars[v].row.is_none() && self.vars[v].value < l {
-                    self.update(v, l);
+                if self.vars[v].row.is_none() {
+                    if self.vars[v].value < l {
+                        self.update(v, l);
+                    }
+                } else {
+                    self.sync_violated(v);
                 }
             }
         }
@@ -436,8 +709,12 @@ impl<T: Clone + Ord> Simplex<T> {
             if self.vars[v].upper.as_ref().is_none_or(|old| u < old.value) {
                 let old = self.vars[v].upper.replace(Bound { value: u.clone(), tag });
                 self.trail.push(Undo { var: v, side: Side::Upper, old });
-                if self.vars[v].row.is_none() && self.vars[v].value > u {
-                    self.update(v, u);
+                if self.vars[v].row.is_none() {
+                    if self.vars[v].value > u {
+                        self.update(v, u);
+                    }
+                } else {
+                    self.sync_violated(v);
                 }
             }
         }
@@ -458,6 +735,9 @@ impl<T: Clone + Ord> Simplex<T> {
                 Side::Lower => s.lower = u.old,
                 Side::Upper => s.upper = u.old,
             }
+            if s.row.is_some() {
+                self.sync_violated(u.var);
+            }
         }
     }
 
@@ -472,23 +752,19 @@ impl<T: Clone + Ord> Simplex<T> {
     /// variables not all within their bounds; a later check goes on from there.
     pub(crate) fn check_until(&mut self, out_of_time: &dyn Fn() -> bool) -> Result<(), Failure<T>> {
         crate::profile::add("simplex_checks", 1);
-        self.profile_tableau();
+        if self.violated.is_empty() {
+            return Ok(());
+        }
+        self.profile_tableau_light();
         crate::profile::checkpoint();
         // the variables that have left the basis in this check, and how many times one left again
-        let mut left = vec![false; self.vars.len()];
+        let mut left: BTreeSet<Var> = BTreeSet::new();
         let mut repeats: u64 = 0;
         let mut made: u64 = 0;
         loop {
             // the smallest basic variable out of its bounds
-            let mut pick: Option<(Var, bool)> = None;
-            for row in &self.rows {
-                let s = &self.vars[row.basic];
-                let below = s.below();
-                if (below || s.above()) && pick.is_none_or(|(p, _)| row.basic < p) {
-                    pick = Some((row.basic, below));
-                }
-            }
-            let Some((xi, below)) = pick else { return Ok(()) };
+            let Some(&xi) = self.violated.first() else { return Ok(()) };
+            let below = self.vars[xi].below();
             let r = self.vars[xi].row.expect("a basic variable has a row");
             let Some(xj) = self.entering(r, below, repeats >= self.bland_after) else {
                 return Err(Failure::Conflict(self.explain(r, below)));
@@ -502,9 +778,9 @@ impl<T: Clone + Ord> Simplex<T> {
             let s = &self.vars[xi];
             let target = if below { &s.lower } else { &s.upper };
             let target = target.as_ref().expect("the violated bound").value.clone();
-            self.pivot_and_update(xi, xj, target);
+            self.pivot_and_update(xi, xj, target, None);
             made += 1;
-            if std::mem::replace(&mut left[xi], true) {
+            if !left.insert(xi) {
                 repeats += 1;
             }
         }
@@ -519,27 +795,32 @@ impl<T: Clone + Ord> Simplex<T> {
     /// `t ≥ |xᵢ − xⱼ|`, so fixes its row in one pivot. None when no variable can move: the row
     /// explains the conflict.
     fn entering(&self, r: usize, below: bool, bland: bool) -> Option<Var> {
-        let mut best: Option<((bool, u32), Var)> = None;
-        for (xj, a) in &self.rows[r].terms {
-            let s = &self.vars[*xj];
+        let mut best: Option<((bool, usize), Var)> = None;
+        let mut found_bland = None;
+        self.rows[r].terms.for_each(|xj, a| {
+            if found_bland.is_some() {
+                return;
+            }
+            let s = &self.vars[xj];
             let (can_move, bounded) = if below == a.is_positive() {
                 (s.can_increase(), s.upper.is_some())
             } else {
                 (s.can_decrease(), s.lower.is_some())
             };
             if !can_move {
-                continue;
+                return;
             }
             if bland {
-                return Some(*xj);
+                found_bland = Some(xj);
+                return;
             }
             // the terms are sorted, so of equal keys the first is the smallest variable
-            let key = (bounded, self.occurrences[*xj]);
+            let key = (bounded, self.cols[xj].len());
             if best.as_ref().is_none_or(|(k, _)| key < *k) {
-                best = Some((key, *xj));
+                best = Some((key, xj));
             }
-        }
-        best.map(|(_, v)| v)
+        });
+        found_bland.or_else(|| best.map(|(_, v)| v))
     }
 
     /// Minimises a form over the bounds, from the current solution: its optimum, the variables
@@ -557,20 +838,47 @@ impl<T: Clone + Ord> Simplex<T> {
         let form =
             LinExpr { terms: objective.terms.iter().map(|(v, a)| (*v, a / &lead)).collect(), constant: Q::zero() };
         // the objective is `lead · s` and a constant
-        let s = self.add_row(&form);
-        self.profile_tableau();
+        let s = self.try_add_row(&form)?;
+        self.profile_tableau_light();
         let flip = lead.is_negative();
+        // For large objective rows, track improving nonbasic variables incrementally so Bland
+        // selection stays O(1) instead of rescanning thousands of terms on every pivot.
+        let mut tracked_row: Option<usize> = None;
+        let mut improving: BTreeSet<Var> = BTreeSet::new();
+        let mut touched: Vec<Var> = Vec::new();
         loop {
-            // Bland: the smallest variable whose move lowers the objective; its reduced cost is
-            // `lead` times its coefficient in the row of `s`, or `lead` for `s` when nonbasic
-            let lowers = |v: Var, d: &Q| {
-                let x = &self.vars[v];
+            let lowers = |vars: &[VarState<T>], v: Var, d: &Q| {
+                let x = &vars[v];
                 let negative = d.is_negative() != flip;
                 (negative && x.can_increase()) || (!negative && x.can_decrease())
             };
             let entering = match self.vars[s].row {
-                Some(r) => self.rows[r].terms.iter().find(|(v, d)| lowers(*v, d)).map(|(v, d)| (*v, d.is_negative())),
-                None => lowers(s, &Q::one()).then_some((s, false)),
+                Some(r) => {
+                    if self.rows[r].terms.len() > LARGE_ROW_THRESHOLD {
+                        if tracked_row != Some(r) {
+                            improving.clear();
+                            let vars = &self.vars;
+                            self.rows[r].terms.for_each(|v, d| {
+                                if lowers(vars, v, d) {
+                                    improving.insert(v);
+                                }
+                            });
+                            tracked_row = Some(r);
+                        }
+                        improving
+                            .first()
+                            .copied()
+                            .map(|v| (v, self.rows[r].terms.get(v).expect("in objective row").is_negative()))
+                    } else {
+                        tracked_row = None;
+                        let vars = &self.vars;
+                        self.rows[r].terms.first_matching(|v, d| lowers(vars, v, d))
+                    }
+                }
+                None => {
+                    tracked_row = None;
+                    lowers(&self.vars, s, &Q::one()).then_some((s, false))
+                }
             };
             let Some((xk, negative)) = entering else { return Ok(self.eval(objective)) };
             let increase = negative != flip;
@@ -582,8 +890,9 @@ impl<T: Clone + Ord> Simplex<T> {
             } else {
                 x.lower.as_ref().map(|l| (&x.value - &l.value, xk))
             };
-            for row in &self.rows {
-                let Some(a) = coefficient(&row.terms, xk) else { continue };
+            for &r in &self.cols[xk] {
+                let row = &self.rows[r];
+                let Some(a) = row.terms.get(xk) else { continue };
                 let rate = if increase { a.clone() } else { -a };
                 let b = &self.vars[row.basic];
                 let limit = if rate.is_positive() {
@@ -606,19 +915,41 @@ impl<T: Clone + Ord> Simplex<T> {
                 let value = &self.vars[xk].value;
                 let target = if increase { value + &theta } else { value - &theta };
                 self.update(xk, target);
+                if let Some(r) = tracked_row {
+                    if self.rows[r].terms.get(xk).is_some_and(|d| lowers(&self.vars, xk, d)) {
+                        improving.insert(xk);
+                    } else {
+                        improving.remove(&xk);
+                    }
+                }
                 self.pivots += 1;
                 crate::profile::add("pivots", 1);
-                self.profile_tableau();
                 if self.pivots % PIVOTS_PER_READ == 0 {
                     crate::profile::checkpoint();
                 }
             } else {
-                let rate = coefficient(&self.rows[self.vars[xl].row.expect("basic")].terms, xk).expect("in the row");
+                let rate = self.rows[self.vars[xl].row.expect("basic")].terms.get(xk).expect("in the row");
                 let up = rate.is_positive() == increase;
                 let b = &self.vars[xl];
                 let target = if up { &b.upper } else { &b.lower };
                 let target = target.as_ref().expect("the bound reached").value.clone();
-                self.pivot_and_update(xl, xk, target);
+                touched.clear();
+                let watch = tracked_row.filter(|_| xl != s).map(|r| (r, &mut touched));
+                self.pivot_and_update(xl, xk, target, watch);
+                if let Some(r) = tracked_row {
+                    if self.vars[s].row == Some(r) {
+                        improving.remove(&xk);
+                        for &v in &touched {
+                            if self.rows[r].terms.get(v).is_some_and(|d| lowers(&self.vars, v, d)) {
+                                improving.insert(v);
+                            } else {
+                                improving.remove(&v);
+                            }
+                        }
+                    } else {
+                        tracked_row = None;
+                    }
+                }
             }
         }
     }
@@ -636,9 +967,9 @@ impl<T: Clone + Ord> Simplex<T> {
         let lead = lead.clone();
         let form =
             LinExpr { terms: objective.terms.iter().map(|(v, a)| (*v, a / &lead)).collect(), constant: Q::zero() };
-        let s = self.add_row(&form);
+        let s = self.try_add_row(&form)?;
         let fixed: Vec<Var> = match self.vars[s].row {
-            Some(r) => self.rows[r].terms.iter().map(|(v, _)| *v).collect(),
+            Some(r) => self.rows[r].terms.vars(),
             None => vec![s],
         };
         for v in fixed {
@@ -660,7 +991,7 @@ impl<T: Clone + Ord> Simplex<T> {
     /// a row holds a few of its variables, and a pivot touches the rows of one.
     fn pivot_cost(&self, exchange: Option<(usize, Var)>) -> u64 {
         let rewritten = exchange.map_or(0, |(r, xj)| {
-            crate::budget::product(self.occurrences[xj] as usize, self.rows[r].terms.len().saturating_add(1))
+            crate::budget::product(self.cols[xj].len(), self.rows[r].terms.len().saturating_add(1))
         });
         (self.rows.len() as u64).saturating_add(rewritten)
     }
@@ -672,70 +1003,118 @@ impl<T: Clone + Ord> Simplex<T> {
         let s = &self.vars[row.basic];
         let own = if below { &s.lower } else { &s.upper };
         let mut tags = vec![own.as_ref().expect("the violated bound").tag.clone()];
-        for (xj, a) in &row.terms {
-            let s = &self.vars[*xj];
+        row.terms.for_each(|xj, a| {
+            let s = &self.vars[xj];
             // below: the row is at its largest, each term at the bound that makes it so
             let at_upper = a.is_positive() == below;
             let bound = if at_upper { &s.upper } else { &s.lower };
             tags.push(bound.as_ref().expect("a variable that cannot move is at a bound").tag.clone());
-        }
+        });
         sorted(tags)
     }
 
     /// Sets a nonbasic variable to `value`, and the basic variables with it.
     fn update(&mut self, v: Var, value: Q) {
         let delta = &value - &self.vars[v].value;
-        for row in &self.rows {
-            if let Some(a) = coefficient(&row.terms, v) {
-                self.vars[row.basic].value += a * &delta;
+        self.vars[v].value = value;
+        if let Some(slot) = self.dirty_mark.get_mut(v) {
+            if !*slot {
+                *slot = true;
+                self.dirty.push(v);
             }
         }
-        self.vars[v].value = value;
+        for &r in &self.cols[v] {
+            let row = &self.rows[r];
+            if let Some(a) = row.terms.get(v) {
+                let basic = row.basic;
+                self.vars[basic].value += a * &delta;
+                let s = &self.vars[basic];
+                if s.below() || s.above() {
+                    self.violated.insert(basic);
+                } else {
+                    self.violated.remove(&basic);
+                }
+                if let Some(slot) = self.dirty_mark.get_mut(basic) {
+                    if !*slot {
+                        *slot = true;
+                        self.dirty.push(basic);
+                    }
+                }
+            }
+        }
     }
 
     /// Gives the basic variable `xi` the value `value` by moving the nonbasic `xj`, then
     /// exchanges them: `xj` becomes basic in `xi`'s row.
-    fn pivot_and_update(&mut self, xi: Var, xj: Var, value: Q) {
+    fn pivot_and_update(&mut self, xi: Var, xj: Var, value: Q, watch: Option<(usize, &mut Vec<Var>)>) {
         let r = self.vars[xi].row.expect("basic");
-        let a = coefficient(&self.rows[r].terms, xj).expect("in the row").clone();
+        let a = self.rows[r].terms.get(xj).expect("in the row").clone();
         let theta = (&value - &self.vars[xi].value) / &a;
         self.vars[xi].value = value;
         self.vars[xj].value += &theta;
-        for (k, row) in self.rows.iter().enumerate() {
-            if k != r {
-                if let Some(c) = coefficient(&row.terms, xj) {
-                    self.vars[row.basic].value += c * &theta;
-                }
+        self.mark_dirty(xi);
+        self.mark_dirty(xj);
+        let affected: Vec<usize> = self.cols[xj].iter().copied().filter(|&k| k != r).collect();
+        for &k in &affected {
+            let basic = self.rows[k].basic;
+            if let Some(c) = self.rows[k].terms.get(xj) {
+                self.vars[basic].value += c * &theta;
+                self.sync_violated(basic);
+                self.mark_dirty(basic);
             }
         }
         // xi = a xj + Σ c x  becomes  xj = xi / a − Σ (c / a) x
         let inv = a.recip();
-        let mut def: Vec<(Var, Q)> =
-            self.rows[r].terms.iter().filter(|(v, _)| *v != xj).map(|(v, c)| (*v, -(c * &inv))).collect();
+        let mut def: Vec<(Var, Q)> = Vec::with_capacity(self.rows[r].terms.len());
+        self.rows[r].terms.for_each(|v, c| {
+            if v != xj {
+                def.push((v, -(c * &inv)));
+            }
+        });
         let at = def.partition_point(|(v, _)| *v < xi);
         def.insert(at, (xi, inv));
-        let occurrences = &mut self.occurrences;
-        for (k, row) in self.rows.iter_mut().enumerate() {
-            if k == r {
-                continue;
-            }
-            if let Ok(i) = row.terms.binary_search_by_key(&xj, |(v, _)| *v) {
-                count(occurrences, &row.terms, false);
-                let (_, c) = row.terms.remove(i);
-                axpy(&mut row.terms, &def, &c);
-                count(occurrences, &row.terms, true);
+        let mut watch = watch;
+        for &k in &affected {
+            let row = &mut self.rows[k];
+            if let Some(c) = row.terms.remove(xj) {
+                self.cols[xj].remove(&k);
+                self.total_terms -= row.terms.len() + 1;
+                row.terms.axpy_with_cols(&def, &c, &mut self.cols, k);
+                self.total_terms += row.terms.len();
+                if let Some((wr, out)) = watch.as_mut() {
+                    if *wr == k {
+                        out.extend(def.iter().map(|(v, _)| *v));
+                    }
+                }
             }
         }
-        count(occurrences, &self.rows[r].terms, false);
-        count(occurrences, &def, true);
-        self.rows[r] = Row { basic: xj, terms: def };
+        update_cols_terms(&mut self.cols, r, &self.rows[r].terms, false);
+        self.total_terms -= self.rows[r].terms.len();
+        update_cols_slice(&mut self.cols, r, &def, true);
+        self.total_terms += def.len();
+        self.rows[r] = Row { basic: xj, terms: Terms::from_sorted(def) };
         self.vars[xi].row = None;
         self.vars[xj].row = Some(r);
+        self.violated.remove(&xi);
+        self.sync_violated(xj);
         self.pivots += 1;
         crate::profile::add("pivots", 1);
-        self.profile_tableau();
         if self.pivots % PIVOTS_PER_READ == 0 {
             crate::profile::checkpoint();
+        }
+    }
+
+    /// Lightweight tableau profiling for hot paths: records O(1) dimensions on large tableaux so
+    /// `--profile` never degrades simplex checks or minimisations to quadratic time.
+    fn profile_tableau_light(&self) {
+        if !crate::profile::enabled() {
+            return;
+        }
+        if self.vars.len() + self.rows.len() <= 512 {
+            self.profile_tableau();
+        } else {
+            crate::profile::max("variables", self.vars.len() as u64);
+            crate::profile::max("tableau_rows", self.rows.len() as u64);
         }
     }
 
@@ -761,9 +1140,7 @@ impl<T: Clone + Ord> Simplex<T> {
             }
         }
         for row in &self.rows {
-            for (_, q) in &row.terms {
-                observe(q);
-            }
+            row.terms.for_each(|_, q| observe(q));
         }
         crate::profile::max("variables", self.vars.len() as u64);
         crate::profile::max("tableau_rows", self.rows.len() as u64);
@@ -778,23 +1155,37 @@ impl<T: Clone + Ord> Simplex<T> {
     pub(crate) fn assert_invariants(&self) {
         for (r, row) in self.rows.iter().enumerate() {
             assert_eq!(self.vars[row.basic].row, Some(r));
-            let sum = row.terms.iter().fold(Q::zero(), |sum, (v, a)| sum + a * &self.vars[*v].value);
+            let mut sum = Q::zero();
+            let mut prev: Option<Var> = None;
+            row.terms.for_each(|v, a| {
+                sum += a * &self.vars[v].value;
+                assert!(self.vars[v].row.is_none() && !a.is_zero());
+                if let Some(p) = prev {
+                    assert!(p < v);
+                }
+                prev = Some(v);
+            });
             assert_eq!(sum, self.vars[row.basic].value, "row {r}");
-            for (v, a) in &row.terms {
-                assert!(self.vars[*v].row.is_none() && !a.is_zero());
-            }
-            assert!(row.terms.windows(2).all(|w| w[0].0 < w[1].0));
         }
         for s in &self.vars {
             if s.row.is_none() {
                 assert!(!s.below() && !s.above());
             }
         }
-        let mut occurrences = vec![0; self.vars.len()];
-        for row in &self.rows {
-            count(&mut occurrences, &row.terms, true);
+        let mut cols = vec![BTreeSet::new(); self.vars.len()];
+        let mut total_terms = 0;
+        let mut violated = BTreeSet::new();
+        for (r, row) in self.rows.iter().enumerate() {
+            update_cols_terms(&mut cols, r, &row.terms, true);
+            total_terms += row.terms.len();
+            let s = &self.vars[row.basic];
+            if s.below() || s.above() {
+                violated.insert(row.basic);
+            }
         }
-        assert_eq!(occurrences, self.occurrences);
+        assert_eq!(cols, self.cols);
+        assert_eq!(total_terms, self.total_terms);
+        assert_eq!(violated, self.violated);
         for (form, s) in &self.forms {
             let sum = form.iter().fold(Q::zero(), |sum, (v, a)| sum + a * &self.vars[*v].value);
             assert_eq!(sum, self.vars[*s].value);
@@ -808,15 +1199,25 @@ impl<T: Clone + Ord> Simplex<T> {
     }
 }
 
-/// Counts the variables of a row's terms in `occurrences`, or with `add` false uncounts them.
-fn count(occurrences: &mut [u32], terms: &[(Var, Q)], add: bool) {
+/// Adds or removes row `r` from the column index of every variable in `terms`.
+fn update_cols_slice(cols: &mut [BTreeSet<usize>], r: usize, terms: &[(Var, Q)], add: bool) {
     for (v, _) in terms {
         if add {
-            occurrences[*v] += 1;
+            cols[*v].insert(r);
         } else {
-            occurrences[*v] -= 1;
+            cols[*v].remove(&r);
         }
     }
+}
+
+fn update_cols_terms(cols: &mut [BTreeSet<usize>], r: usize, terms: &Terms, add: bool) {
+    terms.for_each(|v, _| {
+        if add {
+            cols[v].insert(r);
+        } else {
+            cols[v].remove(&r);
+        }
+    });
 }
 
 /// The coefficient of `v` in sorted terms.

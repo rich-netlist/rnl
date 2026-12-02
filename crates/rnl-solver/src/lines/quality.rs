@@ -264,6 +264,9 @@ pub(super) fn lab_order(
         let objectives = crate::score::drawn(problem, s, &placed.geometry, routing)
             .map(|w| crate::score::measured_layers(problem, s, placed, Some(&w)))
             .unwrap_or_default();
+        if crate::budget::stopped() {
+            return LabOrder::interrupted(ranking.weights);
+        }
         l.rules =
             super::rank::rule_layers(s).iter().map(|&i| objectives.get(i).cloned().unwrap_or_else(Q::zero)).collect();
     }
@@ -324,6 +327,9 @@ pub(super) fn lab_measure(
     let reads = |k: usize| within.is_none_or(|w| w.contains(&k));
     let mut written: Vec<PathEnds<Vec<[Q; 2]>>> = Vec::new();
     for (w, wire) in problem.wires.iter().enumerate() {
+        if !permit(Step::Structure, 1) {
+            return LabOrder::interrupted(weights);
+        }
         if !wire.anchors.iter().all(|r| reads::reads_reference(r, &reads)) {
             continue;
         }
@@ -418,20 +424,103 @@ pub(super) fn lab_measure(
         }
     }
     let mut crossings = 0u64;
-    for (i, (wa, a0, a1, sa, ra)) in segs.iter().enumerate() {
-        for (wb, b0, b1, sb, rb) in &segs[i + 1..] {
-            if !permit(Step::Structure, 1) {
-                return LabOrder::interrupted(weights);
+    if segs.len() <= 256 {
+        let cross = |h0: &[Q; 2], h1: &[Q; 2], v0: &[Q; 2], v1: &[Q; 2]| {
+            if h0[1] != h1[1] || v0[0] != v1[0] {
+                return false;
             }
-            if wa == wb {
-                continue;
+            let (hx0, hx1) = if h0[0] <= h1[0] { (&h0[0], &h1[0]) } else { (&h1[0], &h0[0]) };
+            if !(hx0 < &v0[0] && &v0[0] < hx1) {
+                return false;
             }
-            if *sa || *sb {
+            let (vy0, vy1) = if v0[1] <= v1[1] { (&v0[1], &v1[1]) } else { (&v1[1], &v0[1]) };
+            vy0 < &h0[1] && &h0[1] < vy1
+        };
+        for (i, (wa, a0, a1, sa, ra)) in segs.iter().enumerate() {
+            for (wb, b0, b1, sb, rb) in &segs[i + 1..] {
+                if !permit(Step::Structure, 1) {
+                    return LabOrder::interrupted(weights);
+                }
+                if wa == wb {
+                    continue;
+                }
+                if *sa || *sb {
+                    if let Some(at) = through(a0, a1, b0, b1) {
+                        crossings += 1;
+                        // An X, two diagonals of two wires that cross, as compaction draws two nets
+                        // that swap: one crossing and two bends, as the corners of its diagonals
+                        // count none. The two jogs it stands for would count four.
+                        if *sa && *sb {
+                            bends += 2;
+                        }
+                        if let (Some(r), Some(_)) = (ra, rb) {
+                            if *r == 0 {
+                                xs.insert(at[0].clone());
+                            } else {
+                                ys.insert(at[1].clone());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if cross(a0, a1, b0, b1) || cross(b0, b1, a0, a1) {
+                    crossings += 1;
+                }
+            }
+        }
+    } else {
+        // Large segment counts: O(S log S) coordinate-compressed Fenwick sweep for rectilinear pairs
+        // (total H-V crossings minus same-wire H-V crossings), plus exact checks for oblique pairs.
+        let mut horizontal: Vec<(usize, &Q, &Q, &Q)> = Vec::new();
+        let mut vertical: Vec<(usize, &Q, &Q, &Q)> = Vec::new();
+        let mut oblique: Vec<usize> = Vec::new();
+        for (idx, (w, a0, a1, slanted, _)) in segs.iter().enumerate() {
+            if *slanted {
+                oblique.push(idx);
+            } else if a0[1] == a1[1] {
+                let (x0, x1) = if a0[0] <= a1[0] { (&a0[0], &a1[0]) } else { (&a1[0], &a0[0]) };
+                horizontal.push((*w, &a0[1], x0, x1));
+            } else if a0[0] == a1[0] {
+                let (y0, y1) = if a0[1] <= a1[1] { (&a0[1], &a1[1]) } else { (&a1[1], &a0[1]) };
+                vertical.push((*w, &a0[0], y0, y1));
+            }
+        }
+        let Some(mut hv_total) = sweep_hv_crossings(&horizontal, &vertical) else {
+            return LabOrder::interrupted(weights);
+        };
+        let mut h_by_wire: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> =
+            std::collections::BTreeMap::new();
+        let mut v_by_wire: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> =
+            std::collections::BTreeMap::new();
+        for &h in &horizontal {
+            h_by_wire.entry(h.0).or_default().push(h);
+        }
+        for &v in &vertical {
+            v_by_wire.entry(v.0).or_default().push(v);
+        }
+        for (w, hs) in &h_by_wire {
+            if let Some(vs) = v_by_wire.get(w) {
+                let Some(same) = sweep_hv_crossings(hs, vs) else {
+                    return LabOrder::interrupted(weights);
+                };
+                hv_total -= same;
+            }
+        }
+        crossings += hv_total;
+        for (pos, &i) in oblique.iter().enumerate() {
+            let (wa, a0, a1, sa, ra) = &segs[i];
+            for (j, (wb, b0, b1, sb, rb)) in segs.iter().enumerate() {
+                if j == i || (*sb && oblique[..pos].contains(&j)) {
+                    continue;
+                }
+                if !permit(Step::Structure, 1) {
+                    return LabOrder::interrupted(weights);
+                }
+                if wa == wb {
+                    continue;
+                }
                 if let Some(at) = through(a0, a1, b0, b1) {
                     crossings += 1;
-                    // An X, two diagonals of two wires that cross, as compaction draws two nets
-                    // that swap: one crossing and two bends, as the corners of its diagonals
-                    // count none. The two jogs it stands for would count four.
                     if *sa && *sb {
                         bends += 2;
                     }
@@ -443,18 +532,6 @@ pub(super) fn lab_measure(
                         }
                     }
                 }
-                continue;
-            }
-            let cross = |h0: &[Q; 2], h1: &[Q; 2], v0: &[Q; 2], v1: &[Q; 2]| {
-                h0[1] == h1[1]
-                    && v0[0] == v1[0]
-                    && h0[0].clone().min(h1[0].clone()) < v0[0]
-                    && v0[0] < h0[0].clone().max(h1[0].clone())
-                    && v0[1].clone().min(v1[1].clone()) < h0[1]
-                    && h0[1] < v0[1].clone().max(v1[1].clone())
-            };
-            if cross(a0, a1, b0, b1) || cross(b0, b1, a0, a1) {
-                crossings += 1;
             }
         }
     }
@@ -512,6 +589,67 @@ pub(super) fn lab_measure(
     } else {
         result
     }
+}
+
+fn sweep_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q, &Q, &Q)]) -> Option<u64> {
+    if horizontal.is_empty() || vertical.is_empty() {
+        return Some(0);
+    }
+    let mut ys: Vec<&Q> = horizontal.iter().map(|&(_, y, _, _)| y).collect();
+    ys.sort();
+    ys.dedup();
+    // Event ordering at equal x: 0 = remove (x2), 1 = query (x), 2 = add (x1) for strict x1 < x < x2.
+    let mut events: Vec<(&Q, u8, usize)> = Vec::with_capacity(horizontal.len() * 2 + vertical.len());
+    for (idx, &(_, _, x1, x2)) in horizontal.iter().enumerate() {
+        events.push((x1, 2, idx));
+        events.push((x2, 0, idx));
+    }
+    for (idx, &(_, x, _, _)) in vertical.iter().enumerate() {
+        events.push((x, 1, idx));
+    }
+    events.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(&b.1)));
+    let m = ys.len();
+    let mut bit = vec![0i64; m + 1];
+    let add = |bit: &mut [i64], mut i: usize, delta: i64| {
+        i += 1;
+        while i < bit.len() {
+            bit[i] += delta;
+            i += i & i.wrapping_neg();
+        }
+    };
+    let prefix = |bit: &[i64], mut i: usize| -> i64 {
+        let mut s = 0i64;
+        while i > 0 {
+            s += bit[i];
+            i -= i & i.wrapping_neg();
+        }
+        s
+    };
+    let mut total = 0u64;
+    for (_, kind, idx) in events {
+        if !permit(Step::Structure, 1) {
+            return None;
+        }
+        match kind {
+            0 => {
+                let yi = ys.binary_search(&horizontal[idx].1).expect("y indexed");
+                add(&mut bit, yi, -1);
+            }
+            2 => {
+                let yi = ys.binary_search(&horizontal[idx].1).expect("y indexed");
+                add(&mut bit, yi, 1);
+            }
+            _ => {
+                let (_, _, y1, y2) = vertical[idx];
+                let lo = ys.partition_point(|&yv| yv <= y1);
+                let hi = ys.partition_point(|&yv| yv < y2);
+                if lo < hi {
+                    total += (prefix(&bit, hi) - prefix(&bit, lo)) as u64;
+                }
+            }
+        }
+    }
+    Some(total)
 }
 
 fn through(a0: &[Q; 2], a1: &[Q; 2], b0: &[Q; 2], b1: &[Q; 2]) -> Option<[Q; 2]> {

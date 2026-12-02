@@ -33,6 +33,7 @@ fn pair(s: &Structure, from: usize, to: usize, pairs: &[(Orient, Orient)], ori: 
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn on_pin(problem: &LevelProblem, kept: &[usize], k: usize) -> Option<(PinKey, usize)> {
     let pins = |axis: Axis| {
         kept.iter().filter_map(move |&f| {

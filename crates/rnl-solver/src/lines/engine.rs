@@ -160,17 +160,24 @@ pub(crate) fn lay_out(
                 work,
             );
             notes.extend(spaced.notes.iter().map(|n| format!("lines: {n}")));
-            if super::quality::annotations_preserved(
-                problem,
-                s,
-                (&laid.placed, &laid.routing),
-                (&spaced.placed, &spaced.routing),
-            ) {
-                (laid.placed, laid.routing) = (spaced.placed, spaced.routing);
-            } else {
-                notes.push("lines: spacing would worsen annotation clearance; previous drawing retained".into());
+            let changed = spaced.placed.geometry != laid.placed.geometry
+                || spaced.routing.wires != laid.routing.wires
+                || spaced.routing.paths != laid.routing.paths;
+            if changed {
+                if super::quality::annotations_preserved(
+                    problem,
+                    s,
+                    (&laid.placed, &laid.routing),
+                    (&spaced.placed, &spaced.routing),
+                ) {
+                    (laid.placed, laid.routing) = (spaced.placed, spaced.routing);
+                } else {
+                    notes.push("lines: spacing would worsen annotation clearance; previous drawing retained".into());
+                }
+                if !crate::budget::stopped() {
+                    laid.entry = entry(problem, s, &laid.placed, &laid.routing, &laid.entry.code);
+                }
             }
-            laid.entry = entry(problem, s, &laid.placed, &laid.routing, &laid.entry.code);
         }
         let skeleton = LayoutSkeleton {
             tables: tables_of(problem, s, &laid.placed, laid.arrangement.as_ref()),
