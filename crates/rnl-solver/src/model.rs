@@ -712,7 +712,10 @@ impl Model {
                     }
                     let a = ax(axis);
                     let ps = self.points_of(problem, &[from.clone(), to.clone()]);
-                    let (lo, hi) = if axis == Axis::X { (ps[0], ps[1]) } else { (ps[1], ps[0]) };
+                    // a cell with no point, such as the centre of an empty set, orders nothing, as
+                    // an ORDER of fewer than two points does
+                    let &[p0, p1] = ps.as_slice() else { return true };
+                    let (lo, hi) = if axis == Axis::X { (p0, p1) } else { (p1, p0) };
                     fixed.push(Bound::at_least(a, LinExpr::diff(self.var(hi), self.var(lo)), Q::one() - &tol));
                     on.extend(ps.iter().map(|point| (a, *point)));
                     true
@@ -961,6 +964,28 @@ mod tests {
         // either side, of two points: a side to choose; with min 0 nothing to choose
         assert_eq!(m.units[1].choices[0].key, LitKey::Side(1));
         assert!(m.units[2].choices.is_empty() && m.units[2].fixed.is_empty());
+    }
+
+    /// A cell of a TABLE with no point, such as the centre of an empty set, orders nothing, as an
+    /// ORDER of fewer than two points does; the cells that have a point are still ordered, and the
+    /// level is solved in every layout.
+    #[test]
+    fn a_table_cell_with_no_point_orders_nothing() {
+        use rnl_runtime::problem::TableCell;
+        let cell = |r: PointRef| TableCell::Point(r);
+        let rows = TableCell::List(vec![
+            TableCell::List(vec![cell(PointRef::Centre(Vec::new())), cell(PointRef::Origin(0))]),
+            TableCell::List(vec![cell(PointRef::Origin(1)), cell(PointRef::Origin(2))]),
+        ]);
+        let p = problem_of(vec![point(), point(), point()], vec![fact(FactKind::Table { axis: Axis::X, rows })]);
+        let m = Model::new(&p, tol());
+        assert!(!m.units[0].fixed.is_empty());
+        for layout in ["lines", "rows", "tree"] {
+            let options =
+                crate::SolverOptions::without_time_limit().with_config(&format!("layout=\"{layout}\"")).unwrap();
+            let solved = crate::solve(&p, &options);
+            assert!(solved.report.failed.is_empty(), "{layout}: {:?}", solved.report);
+        }
     }
 
     #[test]
