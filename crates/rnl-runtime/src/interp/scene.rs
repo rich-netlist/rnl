@@ -709,10 +709,10 @@ impl Interp<'_> {
 
     /// The nets of the members of `bundle` at its terminal numbered `index`, in the order of the
     /// members; a shorter member, which has no such terminal, gives none (11.8). Taken once per
-    /// scene ([`Scene::bundle_nets`]); in debug builds, taken again on each later call and checked.
+    /// scene ([`Scene::bundle_nets`]): a debug build reads the scene as a release build does, so
+    /// it does not take them again to check them, which would change the interpreter's state.
     pub(crate) fn bundle_member_nets(&mut self, s: SceneId, bundle: ObjId, index: u32) -> Rc<[ObjId]> {
         if let Some(nets) = self.scenes[s].bundle_nets.get(&(bundle, index)).cloned() {
-            debug_assert_eq!(*nets, *self.bundle_member_nets_now(s, bundle, index), "bundle nets changed");
             return nets;
         }
         let nets: Rc<[ObjId]> = self.bundle_member_nets_now(s, bundle, index).into();

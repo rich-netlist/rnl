@@ -315,3 +315,19 @@ fn junction_write_has_stable_statement_ordinal_and_target() {
     assert_eq!(w.junctions[0].target, "%rt1");
     assert_eq!(&w.record[w.junctions[0].span.clone()], "$DOT @ATTACH %rt1");
 }
+
+#[test]
+fn branch_points_take_the_free_rt_names_in_order() {
+    // rt1 and rt3 are the level's; a branch point with no coordinates takes no name
+    let body = "%rt1 = (0, 0); %rt3 = (1, 1)";
+    let read = files(&MemoryProvider::new().with("main.sp", &source("0.4", "", body)));
+    let at = [(2.0, 0.0), (f64::NAN, 0.0), (3.0, 0.0), (4.0, 0.0)];
+    let solution =
+        Solution { branches: at.iter().map(|&at| Branch { at, junction: false }).collect(), ..Solution::default() };
+    let w = write_record(&read.problems[0], &solution, "test", "t");
+    let named: Vec<&str> = ["%rt1", "%rt2", "%rt3", "%rt4", "%rt5", "%rt6"]
+        .into_iter()
+        .filter(|n| w.record.contains(&format!("{n} ")))
+        .collect();
+    assert_eq!(named, ["%rt2", "%rt4", "%rt5"], "{}", w.record);
+}

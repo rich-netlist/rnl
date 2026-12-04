@@ -696,8 +696,11 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
         unsolved.push(Unsolved { decision, label: label.to_string(), code, reason: reason.to_string() })
     };
 
-    // the branch points, named so as not to clash with the level's names
-    let mut taken: Vec<String> = p.names.iter().chain(refs.names.iter().flatten()).cloned().collect();
+    // the branch points, named so as not to clash with the level's names: `rtN`, the first N that
+    // is free. Each name taken is the smallest free one, so the search for the next goes on from it
+    let taken: std::collections::HashSet<&str> =
+        p.names.iter().chain(refs.names.iter().flatten()).map(String::as_str).collect();
+    let mut n = 0;
     let mut branch_names: Vec<Option<String>> = Vec::new();
     for (index, b) in solution.branches.iter().enumerate() {
         if coords(b.at).is_err() {
@@ -705,11 +708,10 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
             branch_names.push(None);
             continue;
         }
-        let mut n = 1;
-        while taken.contains(&format!("rt{n}")) {
+        n += 1;
+        while taken.contains(format!("rt{n}").as_str()) {
             n += 1;
         }
-        taken.push(format!("rt{n}"));
         branch_names.push(Some(format!("rt{n}")));
     }
 
