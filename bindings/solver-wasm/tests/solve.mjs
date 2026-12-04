@@ -102,7 +102,8 @@ const twice = solver.solve({ ...request, files: { "/w/main.sp": source, "\\w\\ma
 assert.match(twice.error, /^files: .* are one file$/);
 
 // a time limit, on a clock that goes on by 50 ms at each reading: the level stops for the time,
-// soon after its second, and says how long it took on that clock
+// soon after what is left of its second once a quarter is kept for its junctions and the write,
+// and says how long it took on that clock
 {
   let at = 0;
   let readings = 0;
@@ -117,7 +118,7 @@ assert.match(twice.error, /^files: .* are one file$/);
   const answer = timed.solve({ ...request, solver_config: config }, (e) => void seen.push(e));
   const done = seen.find((e) => e.event === "level-done");
   assert.equal(done?.status, "time", JSON.stringify(seen).slice(0, 600));
-  assert.ok(done.seconds >= 1 && done.seconds < 20, `the level took ${done.seconds} s on the clock`);
+  assert.ok(done.seconds >= 0.75 && done.seconds < 20, `the level took ${done.seconds} s on the clock`);
   assert.match(answer.report.text.join("\n"), /\n {2}time: (?!0\.000)\d+\.\d+ s/);
   // the whole file's time: the one level has what is left of it, less than its own 10 seconds
   const shared = [];
