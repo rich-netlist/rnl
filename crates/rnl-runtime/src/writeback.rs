@@ -216,8 +216,7 @@ pub fn carrier(doc: &HostDocument, file: &str, text: &str) -> &'static str {
         }
     }
     let spectre_mode = doc.rules(file).name == "spectre"
-        && (file.to_lowercase().ends_with(".scs")
-            || text.lines().take(5).any(|l| l.trim().to_lowercase().starts_with("simulator") && l.contains("spectre")));
+        && (file.to_lowercase().ends_with(".scs") || crate::host::switches_to_spectre(text));
     if spectre_mode {
         "//"
     } else {

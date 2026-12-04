@@ -294,7 +294,7 @@ impl<'a> Reading<'a> {
     /// Register a model card, `replace` when a later card of the same name in a file of the same
     /// format stands for an earlier one, else the first stands.
     pub fn add_card(&mut self, card: Card, replace: bool) {
-        let list = self.cards.entry(card.name.to_lowercase()).or_default();
+        let list = self.cards.entry(card.name.to_ascii_lowercase()).or_default();
         let same = |c: &Card| c.format == card.format && (!card.case_sensitive || c.name == card.name);
         match list.iter().position(same) {
             Some(k) if replace => list[k] = card,
@@ -310,7 +310,7 @@ impl<'a> Reading<'a> {
 
     /// Whether some model card of the reading is the name `name`, compared without case.
     pub fn is_card(&self, name: &str) -> bool {
-        self.cards.contains_key(&name.to_lowercase())
+        self.cards.contains_key(&name.to_ascii_lowercase())
     }
 
     /// The model cards of every format that a reference to `name` from a file whose names compare
@@ -320,7 +320,7 @@ impl<'a> Reading<'a> {
     pub fn card_candidates(&self, name: &str, case_sensitive: bool) -> Vec<Card> {
         let found: Vec<Card> = self
             .cards
-            .get(&name.to_lowercase())
+            .get(&name.to_ascii_lowercase())
             .into_iter()
             .flatten()
             .filter(|c| !(case_sensitive && c.case_sensitive) || c.name == name)
