@@ -75,3 +75,12 @@ fn trees_that_share_a_pin_and_written_wires_join_pieces() {
     let r = read("", "");
     assert_eq!(pieces_of_n(&r), 4, "no tree and no wire: each pin is a piece");
 }
+
+#[test]
+fn a_wire_to_the_position_of_a_pin_joins_nothing_to_the_pin() {
+    // `::position` takes the coordinates of the pin only, with no electrical connection (5.2.4)
+    let r = read("&n @WIRE(mode=\"straight\") {#R3:2 (3,10) #R4:1}", "");
+    assert_eq!(pieces_of_n(&r), 3);
+    let r = read("&n @WIRE(mode=\"straight\") {#R3:2::position (3,10) #R4:1}", "");
+    assert_eq!(pieces_of_n(&r), 4, "#R3:2 is not joined to #R4:1");
+}
