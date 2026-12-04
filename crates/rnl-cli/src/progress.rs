@@ -24,10 +24,6 @@ const EVERY: f64 = 0.25;
 pub const STAGES: &[(&str, &str)] = &[
     ("resolve", "Checking the facts against each other"),
     ("structure", "Reading the circuit's structure and groups"),
-    ("search", "Searching for placements"),
-    ("coords", "Placing the candidates on the grid"),
-    ("route", "Routing the wires"),
-    ("score", "Comparing the candidates"),
     ("tree", "Laying out the groups"),
     ("lines", "Laying out along the signal lines"),
     ("respace", "Spacing the drawing again"),

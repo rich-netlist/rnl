@@ -222,7 +222,7 @@
 
 /**
  * The settings of a solve: `config` are the settings that differ from the solver's defaults, written as RNL named
- * parameters as `rnl solve --solver-config` takes them, such as `layout="rows",beam=8`, empty for the defaults;
+ * parameters as `rnl solve --solver-config` takes them, such as `layout="tree",grid=2`, empty for the defaults;
  * `level` is the title of the one level to solve, the circuit shown (Solve > Solve), and null or absent for every
  * level (Solve > Solve All Circuits).
  *

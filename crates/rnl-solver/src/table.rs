@@ -3,15 +3,14 @@
 //! that says what it does; the objectives, each with what it prefers; and the default objectives.
 //!
 //! The defaults are those of a 0.4 level, read from [`SolverOptions::defaults_config`] and
-//! [`DEFAULT_LAYERS`], so that the table cannot say another default than the solver takes. A level
-//! of an earlier version is laid out in rows and reads none of the file's settings; the table does
-//! not repeat that, as the check of a level says what it takes.
+//! [`DEFAULT_LAYERS`], so that the table cannot say another default than the solver takes.
 //!
 //! Each setting, objective and stage says the layouts it applies to (`applies`), none when it
 //! applies to every layout; and the table says how the line layout ranks its drawings, an order
 //! no setting changes ([`LINES_ORDER`]), for a page to show.
 //!
-//! Rows are only ever added, and so are fields: a tool takes a kind it does not know for text.
+//! Fields are only ever added: a tool takes a kind it does not know for text. A row goes when the
+//! solver drops its setting, which a file or a tool that still gives it is then warned of.
 //! The lines are English; their translations are kept apart from the solver.
 
 use rnl_runtime::interp::obj::{Lit, WStr};
@@ -158,11 +157,7 @@ const GROUPS: [SettingGroup; 5] = [
     SettingGroup { name: "report", what: "Report" },
 ];
 
-const LAYOUTS: [SettingChoice; 3] = [
-    SettingChoice {
-        value: "rows",
-        what: "Components in rows by how deep they are along the current, with fixed gaps.",
-    },
+const LAYOUTS: [SettingChoice; 2] = [
     SettingChoice { value: "tree", what: "Groups arranged in nested rows and columns, the wires routed between them." },
     SettingChoice {
         value: "lines",
@@ -180,10 +175,9 @@ const LIMITS: [SettingChoice; 3] = [
 ];
 
 const LINES: When = &[("layout", &["lines"])];
-const ROWS: When = &[("layout", &["rows"])];
 const TREE: When = &[("layout", &["tree"])];
 /// What the line layout leaves out: an objective it does not take.
-const NOT_LINES: When = &[("layout", &["rows", "tree"])];
+const NOT_LINES: When = &[("layout", &["tree"])];
 
 /// What the line layout's order is, for a page to show beside it.
 pub const LINES_ORDER_WHAT: &str = "The lines layout ranks the drawings it makes in this order, the first rank \
@@ -235,13 +229,11 @@ pub static LINES_ORDER: [OrderRow; 17] = [
 ];
 
 /// The layouts that pass through a stage of a solve's progress, by its name, as
-/// [`SettingRow::applies`]: the search, the coordinates, the routing and the scoring of candidates
-/// are those of rows, and each of the group tree and the line layout has a stage of its own. The
+/// [`SettingRow::applies`]: each of the group tree and the line layout has a stage of its own. The
 /// others, empty, are not of one layout: every solve's, and `respace`, that of a respace whatever
 /// the layout.
 pub fn stage_applies(name: &str) -> When {
     match name {
-        "search" | "coords" | "route" | "score" => ROWS,
         "tree" => TREE,
         "lines" => LINES,
         _ => &[],
@@ -384,17 +376,6 @@ pub fn settings_table() -> SettingsTable {
             "The definition drawn where wires meet in a junction dot, by its name; an empty string draws none.",
         ),
         SettingRow {
-            min: Some(1.0),
-            max: Some(1024.0),
-            applies: ROWS,
-            ..row(
-                "beam",
-                "search",
-                SettingKind::Integer,
-                "How many partial candidates the row search keeps at each step: more searches wider and slower.",
-            )
-        },
-        SettingRow {
             default: Some(Lit::Str(WStr::new(&objectives, None))),
             ..row(
                 "objectives",
@@ -449,12 +430,6 @@ pub fn settings_table() -> SettingsTable {
                 SettingKind::Number,
                 "The seconds after which a solve limited by work or to the seed stops all the same.",
             )
-        },
-        SettingRow {
-            min: Some(0.0),
-            max: Some(MOST),
-            applies: ROWS,
-            ..row("candidates", "caps", SettingKind::Integer, "The most candidates the row search makes over a level.")
         },
         SettingRow {
             min: Some(0.0),
@@ -537,13 +512,11 @@ mod tests {
             "junction",
             "tolerance",
             "grid",
-            "beam",
             "objectives",
             "limit",
             "seconds",
             "work",
             "safety_seconds",
-            "candidates",
             "astar_expansions",
             "tree_work",
             "report_hints",
@@ -578,10 +551,7 @@ mod tests {
         let d = SolverOptions::default();
         assert_eq!(o.settings.layout, d.settings.layout);
         assert_eq!(o.settings.layout, crate::Layout::Lines);
-        assert_eq!(
-            (o.settings.spacing, o.beam, o.grid, o.tolerance),
-            (d.settings.spacing, d.beam, d.grid, d.tolerance)
-        );
+        assert_eq!((o.settings.spacing, o.grid, o.tolerance), (d.settings.spacing, d.grid, d.tolerance));
         assert_eq!(
             (o.budget, o.objectives.clone(), o.hints_for_low, o.safety_seconds),
             (d.budget, d.objectives, d.hints_for_low, d.safety_seconds)
@@ -649,7 +619,8 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), LINES_ORDER.len());
         assert!(t.lines_order.iter().all(|r| r.what.ends_with('.')));
-        assert_eq!(stage_applies("search"), ROWS);
+        assert!(stage_applies("search").is_empty());
+        assert_eq!(stage_applies("tree"), TREE);
         assert_eq!(stage_applies("lines"), LINES);
         assert!(stage_applies("resolve").is_empty());
     }

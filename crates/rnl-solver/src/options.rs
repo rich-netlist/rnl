@@ -1,5 +1,5 @@
-//! The solver's options: the tolerance (11.7), the grid, the layered objectives, the beam, the
-//! budget and the time limit of the resolution (the draft 0.3, 8.5), and their canonical text,
+//! The solver's options: the tolerance (11.7), the grid, the layered objectives, the budget of the
+//! router and the time limit of the resolution (the draft 0.3, 8.5), and their canonical text,
 //! which the options digest of the hash, `sig2`, covers (chapter 17).
 //!
 //! The objectives are configured in **layers**: the objectives of a layer add up with their
@@ -14,7 +14,7 @@
 //! reads some of its settings over other options, as `rnl solve --solver-options` does:
 //!
 //! ```text
-//! tolerance=0.000001;grid=1;objectives=current_direction,turns,…;beam=4;budget=candidates:256,…;time_limit=5
+//! tolerance=0.000001;grid=1;objectives=current_direction,turns,…;budget=astar_expansions:200000;time_limit=5
 //! ```
 //!
 //! - `objectives` lists the layers in order, separated by `,`; the objectives of a layer are
@@ -23,7 +23,7 @@
 //!   a sum, so the order of its objectives means nothing: the text writes them sorted by name,
 //!   and `wire_length*2+area` reads as the same layer. `none` is no objective at all.
 //! - `grid` is a number, or `none` to leave free coordinates where the LP puts them.
-//! - `budget` lists `name:count` pairs separated by `,`; an override may give some of them.
+//! - `budget` lists `name:count` pairs separated by `,`, now only `astar_expansions`.
 //! - `time_limit` is a number of seconds, or `none` for no limit.
 
 use rnl_runtime::geom::{fmt_num, TOL};
@@ -321,9 +321,8 @@ impl Objectives {
     }
 }
 
-/// How much work the search and the router may do, counted in steps rather than time so that
-/// their result does not depend on the machine (plan 5.9). When a count runs out, the solver keeps
-/// the best it has: the search stops with the best candidate so far, a net is left in parts.
+/// How much work the router may do, counted in steps rather than time so that its result does not
+/// depend on the machine (plan 5.9). When the count runs out for a net, the net is left in parts.
 ///
 /// The resolution of 8.5 has no budget of work: only the time limit bounds it
 /// ([`SolverOptions::time_limit`], the draft 0.3, 8.5). The witness taken as written and the
@@ -331,15 +330,13 @@ impl Objectives {
 /// stay counted, by caps that the implementation fixes rather than options (`Caps`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    /// The candidates the search makes over the whole level.
-    pub candidates: u64,
     /// The cells the router expands for one net.
     pub astar_expansions: u64,
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Budget { candidates: 256, astar_expansions: 200_000 }
+        Budget { astar_expansions: 200_000 }
     }
 }
 
@@ -390,19 +387,18 @@ pub(crate) struct Caps {
 pub(crate) const CAPS: Caps = Caps { nodes: 10_000, pivots: 1_000_000 };
 
 impl Budget {
-    const NAMES: [&'static str; 2] = ["candidates", "astar_expansions"];
+    const NAMES: [&'static str; 1] = ["astar_expansions"];
 
     fn get(&mut self, name: &str) -> Option<&mut u64> {
         Some(match name {
-            "candidates" => &mut self.candidates,
             "astar_expansions" => &mut self.astar_expansions,
             _ => return None,
         })
     }
 
     fn canonical(&self) -> String {
-        let Budget { candidates, astar_expansions } = self;
-        format!("candidates:{candidates},astar_expansions:{astar_expansions}")
+        let Budget { astar_expansions } = self;
+        format!("astar_expansions:{astar_expansions}")
     }
 
     /// Reads `name:count` pairs over this budget.
@@ -449,9 +445,6 @@ pub struct SolverOptions {
     pub grid: Option<f64>,
     /// The layered objectives.
     pub objectives: Objectives,
-    /// How many variants of each group the search keeps, and how many complete candidates it
-    /// routes and scores.
-    pub beam: usize,
     pub budget: Budget,
     /// Where the lines layout's group-tree start stops refining ([`TreeWork`]); none to take it from
     /// the limit.
@@ -491,7 +484,6 @@ impl Default for SolverOptions {
             tolerance: TOL,
             grid: Some(1.0),
             objectives: Objectives::default(),
-            beam: 4,
             budget: Budget::default(),
             tree_work: None,
             time_limit: Some(DEFAULT_TIME_LIMIT),
@@ -500,11 +492,10 @@ impl Default for SolverOptions {
     }
 }
 
-const KEYS: [&str; 20] = [
+const KEYS: [&str; 19] = [
     "tolerance",
     "grid",
     "objectives",
-    "beam",
     "budget",
     "time_limit",
     "run",
@@ -538,9 +529,10 @@ pub(crate) fn string_value<'a>(key: &str, value: &'a str) -> &'a str {
 
 impl SolverOptions {
     /// The defaults without a time limit: the resolution is exactly that of 8.5, the same on every
-    /// run and every machine, however long it takes. What the tests use.
+    /// run and every machine, however long it takes. What the tests use; so that a slow machine
+    /// does not change the result either, there is no safety limit of wall-clock time.
     pub fn without_time_limit() -> SolverOptions {
-        SolverOptions { time_limit: None, ..SolverOptions::default() }
+        SolverOptions { time_limit: None, safety_seconds: None, ..SolverOptions::default() }
     }
 
     /// The options as one string, every setting that changes the result, in a fixed order with
@@ -550,11 +542,10 @@ impl SolverOptions {
     pub fn canonical(&self) -> String {
         let none = |v: Option<f64>| v.map_or_else(|| "none".to_string(), fmt_num);
         let mut text = format!(
-            "tolerance={};grid={};objectives={};beam={};budget={};time_limit={}",
+            "tolerance={};grid={};objectives={};budget={};time_limit={}",
             fmt_num(self.tolerance),
             none(self.grid),
             self.objectives.canonical(),
-            self.beam,
             self.budget.canonical(),
             none(self.time_limit)
         );
@@ -572,12 +563,10 @@ impl SolverOptions {
             text.push(';');
             text.push_str(&tree.setting());
         }
-        match self.settings.layout {
-            // the default is not named: the text of the defaults, and of a level before 0.4, is as
-            // it was before the lines layout became the default
-            crate::Layout::Rows => text.push_str(";layout=rows"),
-            crate::Layout::Tree => text.push_str(";layout=tree"),
-            crate::Layout::Lines => {}
+        // the default is not named: the text of the defaults is as it was before the lines layout
+        // became the default
+        if self.settings.layout == crate::Layout::Tree {
+            text.push_str(";layout=tree");
         }
         if self.settings.spacing != [0, 0] {
             text.push_str(&format!(";spacing_x={};spacing_y={}", self.settings.spacing[0], self.settings.spacing[1]));
@@ -647,9 +636,6 @@ impl SolverOptions {
                 "grid" if value == "none" => options.grid = None,
                 "grid" => options.grid = Some(number("the grid", value)?),
                 "objectives" => options.objectives = Objectives::parse(value)?,
-                "beam" => {
-                    options.beam = value.parse::<usize>().map_err(|_| format!("the beam is not a count: `{value}`"))?
-                }
                 "time_limit" if value == "none" => options.time_limit = None,
                 "time_limit" => options.time_limit = Some(number("the time limit", value)?),
                 "run" | "search" => {
@@ -663,10 +649,9 @@ impl SolverOptions {
                 }
                 "layout" => {
                     options.settings.layout = match value {
-                        "rows" => crate::Layout::Rows,
                         "tree" => crate::Layout::Tree,
                         "lines" => crate::Layout::Lines,
-                        _ => return Err("layout must be rows, tree, or lines".into()),
+                        _ => return Err("layout must be tree or lines".into()),
                     }
                 }
                 "spacing_x" | "spacing_y" => {
@@ -717,7 +702,7 @@ impl SolverOptions {
     }
 
     /// Whether the options make sense: a tolerance not below 0, a grid above 0, objectives that
-    /// [`Objectives::validate`] accepts, a beam of at least 1, a time limit not below 0. The first
+    /// [`Objectives::validate`] accepts, a time limit not below 0. The first
     /// of [`SolverOptions::problems`].
     pub fn validate(&self) -> Result<(), String> {
         match self.problems().into_iter().next() {
@@ -766,9 +751,6 @@ impl SolverOptions {
                 ));
             }
         }
-        if self.beam == 0 {
-            out.push(("beam", "the beam must be at least 1".to_string()));
-        }
         if let Err(message) = self.objectives.validate() {
             out.push(("objectives", message));
         }
@@ -791,8 +773,7 @@ mod tests {
 
     const DEFAULT: &str = "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,\
         component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;\
-        beam=4;\
-        budget=candidates:256,astar_expansions:200000;time_limit=5";
+        budget=astar_expansions:200000;time_limit=5";
 
     #[test]
     fn the_defaults_in_their_canonical_text() {
@@ -802,8 +783,10 @@ mod tests {
         // the toolkit's time limit of the resolution: 5 seconds (the draft 0.3, 8.5)
         assert_eq!(options.time_limit, Some(5.0));
         let unlimited = SolverOptions::without_time_limit();
-        assert_eq!(unlimited, SolverOptions { time_limit: None, ..SolverOptions::default() });
+        assert_eq!(unlimited, SolverOptions { time_limit: None, safety_seconds: None, ..SolverOptions::default() });
         assert_eq!(unlimited.canonical(), DEFAULT.replace(";time_limit=5", ";time_limit=none"));
+        // the safety limit of wall-clock time is not among the settings the hash covers
+        assert_eq!(SolverOptions { safety_seconds: None, ..SolverOptions::default() }.canonical(), DEFAULT);
         assert_eq!(options.objectives.layers.len(), 12);
         assert!(options
             .objectives
@@ -833,8 +816,7 @@ mod tests {
                     Layer { items: vec![("crossings".to_string(), 3)], tolerance: 0.0 },
                 ],
             },
-            beam: 7,
-            budget: Budget { candidates: 7, astar_expansions: 8 },
+            budget: Budget { astar_expansions: 8 },
             time_limit: None,
             hints_for_low: false,
             ..SolverOptions::default()
@@ -842,8 +824,8 @@ mod tests {
         let text = options.canonical();
         assert_eq!(
             text,
-            "tolerance=0.001;grid=none;objectives=signal_flow,area+wire_length*2~0.5,crossings*3;beam=7;\
-             budget=candidates:7,astar_expansions:8;time_limit=none"
+            "tolerance=0.001;grid=none;objectives=signal_flow,area+wire_length*2~0.5,crossings*3;\
+             budget=astar_expansions:8;time_limit=none"
         );
         assert_eq!(SolverOptions::parse(&text), Ok(options.clone()));
         // the trees of a net as one: named only when on
@@ -944,13 +926,13 @@ mod tests {
         }
         // over options without a limit, a number sets one again
         let five = SolverOptions::without_time_limit().with_overrides("time_limit=5").unwrap();
-        assert_eq!(five, SolverOptions::default());
+        assert_eq!(five, SolverOptions { safety_seconds: None, ..SolverOptions::default() });
         // the limit is part of the options the hash covers
         assert_ne!(SolverOptions::default().canonical(), SolverOptions::without_time_limit().canonical());
         // the counts of work that the resolution had before are gone, and the error says why
         for gone in ["budget=resolve_nodes:10", "budget=pivots:10"] {
             let e = SolverOptions::parse(gone).unwrap_err();
-            assert!(e.contains("it has candidates, astar_expansions") && e.contains("`time_limit`"), "{e}");
+            assert!(e.contains("it has astar_expansions") && e.contains("`time_limit`"), "{e}");
         }
     }
 
@@ -972,28 +954,28 @@ mod tests {
 
     #[test]
     fn overrides_change_only_what_they_give() {
-        let options = SolverOptions::parse(" beam = 2 ; budget=candidates:500 ;grid=none;").unwrap();
-        assert_eq!(options.beam, 2);
+        let options = SolverOptions::parse(" tolerance = 0.5 ; budget=astar_expansions:500 ;grid=none;").unwrap();
+        assert_eq!(options.tolerance, 0.5);
         assert_eq!(options.grid, None);
-        assert_eq!(options.budget, Budget { candidates: 500, ..Budget::default() });
+        assert_eq!(options.budget, Budget { astar_expansions: 500 });
         assert_eq!(options.objectives, Objectives::default());
         assert_eq!(options.time_limit, Some(DEFAULT_TIME_LIMIT));
         let options = options.with_overrides("objectives=turns + wire_length*3, area ~ 1e-3; tolerance=1e-4").unwrap();
         assert_eq!(options.tolerance, 0.0001);
         assert_eq!(options.objectives.layers[0].items, vec![("turns".to_string(), 1), ("wire_length".to_string(), 3)]);
         assert_eq!(options.objectives.layers[1].tolerance, 0.001);
-        assert_eq!(options.beam, 2);
+        assert_eq!(options.budget, Budget { astar_expansions: 500 });
         assert_eq!(SolverOptions::parse(""), Ok(SolverOptions::default()));
     }
 
     #[test]
     fn what_does_not_read_is_an_error() {
         let bad = [
-            "beam",
+            "grid",
             "speed=3",
-            "beam=2;beam=3",
-            "beam=0",
-            "beam=-1",
+            "grid=2;grid=3",
+            "beam=4",
+            "layout=rows",
             "tolerance=-1",
             "tolerance=NaN",
             "tolerance=inf",
@@ -1006,10 +988,11 @@ mod tests {
             "objectives=turns*x",
             "objectives=turns~-1",
             "objectives=turns+",
-            "budget=candidates",
+            "budget=astar_expansions",
             "budget=speed:3",
-            "budget=candidates:-3",
-            "budget=candidates:1,candidates:2",
+            "budget=candidates:256",
+            "budget=astar_expansions:-3",
+            "budget=astar_expansions:1,astar_expansions:2",
             "budget=pivots:1000000",
             "budget=resolve_nodes:10000",
             "time_limit=",

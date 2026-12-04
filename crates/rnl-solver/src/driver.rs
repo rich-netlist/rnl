@@ -1,19 +1,17 @@
 //! The flow of a solve, its budget and its report (plan 5.9).
 //!
 //! ```text
-//! resolve (8.5) → structure → search → for each candidate: coords
-//! → the best `beam` by the estimate: route (13.7) → score
-//! → the best by the layered tuple, ties by the canonical code
+//! resolve (8.5) → structure → the layout: lines (`crate::lines`), or the group tree
+//! (`crate::tree`) by `layout="tree"` → the record's wires, branch points and junctions
 //! ```
 //!
-//! Every candidate the search makes is placed by the lexicographic LP (`crate::coords`) and
-//! ranked by the estimate of the objectives, the routing objectives measuring the straight
-//! connections of each net; the best `beam` of them are routed (`crate::route`) and scored on
-//! their wires (`crate::score`), and the best of those is the solution. Overlapping symbols rank
-//! first, then what crowds the drawing (gaps between neighbours in a row that the facts kept left
-//! out, texts over another symbol), then wires that mislead (wires of different nets that touch, a
-//! pin on a wire of another net, a wire through a symbol, 13.2) and then joins left undone, as the
-//! solver's own rules rank after every fact and before every objective (8.5, 11.7).
+//! The layout places, routes and scores its drawings of the level and gives the best of them, by
+//! the order of `crate::score::order`: overlapping symbols rank first, then what crowds the drawing
+//! (gaps between neighbours that the facts kept left out, texts over another symbol), then wires
+//! that mislead (wires of different nets that touch, a pin on a wire of another net, a wire through
+//! a symbol, 13.2) and then joins left undone, as the solver's own rules rank after every fact and
+//! before every objective (8.5, 11.7). A respace ([`respace`]) takes the drawing of a previous
+//! result instead, and lays nothing out.
 //!
 //! **The solution** gives every object with a position of its own its position, a position the
 //! file fixes included (plan 3.2), and every object with an orientation its orientation. A text
@@ -29,40 +27,61 @@
 //! reaches and that is on no net with a pin that the problem shows, which a viewer leaves
 //! unplaced.
 //!
-//! **Limits.** Only the resolution of 8.5 is timed (the draft 0.3, 8.5): its checks and the
-//! search for its minimal conflict groups stop when the time limit of the options is out, on the
-//! clock the caller gives (`crate::Clock`); a fact whose check did not finish is discarded
-//! undecided, with a warning in the report (7.6), and a fact whose groups were not all found says
-//! so (`crate::Discarded::complete`). Everything after it is counted, never timed, so that it is
-//! the same on every machine: the search makes at most `candidates`, P0 always among them
-//! (`crate::Budget`); the router expands at most `astar_expansions` cells for one net and leaves
-//! the rest of the net to flight lines; the witness of the resolution taken as written, the
-//! solver's own resolutions of the relations of a candidate and of the rows, and the coordinate LP
-//! stop at the caps of the implementation (`crate::options::CAPS`), a relation then dropped or an
-//! LP left where the resolution put the candidate. Each falls back to the best found so far, at worst P0, and the report says so.
+//! **Limits.** The solver solves RNL 0.4 levels only. A solve runs in one budget of the run limit
+//! of the options (`crate::budget`): resolution, structure, layout and routing all count in it,
+//! in work units that are the same on every machine, so that a solve stopped by its work is replayed
+//! by it. The router expands at most `astar_expansions` cells for one net and leaves the rest of the
+//! net to flight lines; the solver's own resolutions and the coordinate LP stop at the caps of the
+//! implementation (`crate::options::CAPS`), a relation then dropped or an LP left where the
+//! resolution put the drawing. Each falls back to the best found so far, and the report says so.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use rnl_runtime::geom::Orient;
 use rnl_runtime::previous::Previous;
 use rnl_runtime::problem::{LevelProblem, Position};
 use rnl_runtime::solution::{Placement, Solution};
 
-use crate::coords::{place, Cause, Placed};
+use crate::coords::{Cause, Placed};
 use crate::options::{Caps, CAPS};
 use crate::rational::{to_f64, Q};
 use crate::resolve::Resolved;
 use crate::route::{route, style_notes, Failure, Routing};
-use crate::score::{crowding, drawn, measured_layers, order, Entry};
-use crate::search::{search, Candidate, RelKind};
+use crate::score::{crowding, drawn, measured_layers, Entry};
+use crate::search::{Candidate, RelKind};
 use crate::structure::{analyse, Role, Structure};
 use crate::{Clock, SolveReport, Solved, SolverOptions, StoppedClock, Unrouted};
 
-/// The note of every solve: how this solver solves a level.
-pub(crate) const METHOD_NOTE: &str =
-    "the facts are resolved (8.5), the candidates of the structure-first search placed \
-     by the lexicographic LP and rounded to the grid, the best of them by the estimate routed (13.7), and the best by \
-     the layered objectives on their wires taken";
+/// The note of a solve in the group-tree layout (`layout="tree"`), the first of its report: how it
+/// solves the level.
+pub(crate) const TREE_NOTE: &str = "the facts are resolved (8.5), the groups arranged in nested rows and columns, \
+     each arrangement placed by the lexicographic LP, rounded to the grid and routed (13.7), the arrangements searched \
+     by list edits, turns and mirrors, and the best by the layered objectives on their wires taken";
+
+/// The note of a solve in the line layout, the default of a level of 0.4.
+pub(crate) const LINES_NOTE: &str = "the facts are resolved (8.5), the groups started from the arrangement of the \
+     group tree and settled from the inside out on tables of lines, the nets routed on those lines (13.7) and the \
+     drawing compacted, every fact kept holding; the best by the line layout's order taken, compared with the \
+     group-tree layout's drawing";
+
+/// The note of a solve by the skeleton experiment of the independent solver
+/// ([`crate::experimental`]).
+pub(crate) const SKELETON_NOTE: &str = "the facts are resolved (8.5), the groups arranged by the group tree, and the \
+     drawing rebuilt from the identities of its lines and compacted axis by axis, its orientations and the topology \
+     of its wires kept";
+
+/// The note that says how a level is solved: that of the layout the solve takes, as
+/// [`solve_exact_mode`] chooses it.
+fn method_note(options: &SolverOptions, skeleton: Option<u8>) -> &'static str {
+    if skeleton.is_some() {
+        SKELETON_NOTE
+    } else {
+        match options.settings.layout {
+            crate::Layout::Lines => LINES_NOTE,
+            crate::Layout::Tree => TREE_NOTE,
+        }
+    }
+}
 
 /// A solve with its exact result, for the tests.
 #[derive(Clone, Debug)]
@@ -98,7 +117,7 @@ impl Respace<'_> {
     }
 }
 
-/// The note of every respace, in the place of [`METHOD_NOTE`].
+/// The note of every respace, in the place of the layout's ([`method_note`]).
 pub(crate) const RESPACE_NOTE: &str = "the facts are resolved (8.5), each object put where the record of the solver \
      has it and turned as it turns it, the wires routed again (13.7), and the drawing spaced; no candidate is searched";
 
@@ -129,13 +148,6 @@ pub(crate) fn count(n: usize, noun: &str) -> String {
     }
 }
 
-/// A candidate placed, with how it ranks.
-struct Placing {
-    candidate: Candidate,
-    placed: Placed,
-    entry: Entry,
-}
-
 /// Solves a level, and gives the exact result with it: the time limit never reached, the caps of
 /// the implementation.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -144,7 +156,7 @@ pub(crate) fn solve_exact(problem: &LevelProblem, options: &SolverOptions) -> (S
 }
 
 /// Solves a level with the time limit of the options on `clock`, and the solver's own resolutions,
-/// of the rows, of the relations of the candidates and of the coordinate LP, bounded by `caps`
+/// of the relations of the candidates and of the coordinate LP, bounded by `caps`
 /// (other caps only in the tests; the witness taken as written in the resolution always has
 /// `CAPS`), and gives the exact result with it.
 pub(crate) fn solve_exact_with(
@@ -164,7 +176,8 @@ fn solve_exact_mode(
     skeleton: Option<u8>,
     previous: Option<&Respace<'_>>,
 ) -> (Solved, Exact) {
-    let mut notes = vec![if previous.is_some() { RESPACE_NOTE } else { METHOD_NOTE }.to_string()];
+    let note = if previous.is_some() { RESPACE_NOTE } else { method_note(options, skeleton) };
+    let mut notes = vec![note.to_string()];
     if let Err(e) = options.validate() {
         notes.push(format!("the options are not valid: {e}"));
     }
@@ -182,16 +195,15 @@ fn solve_exact_mode(
     let mut work = resolved.work;
     let phase = crate::profile::stage("structure");
     let structure = analyse(problem, &resolved, options, caps, &mut work);
-    let use_lines = problem.version == "0.4" && skeleton.is_none() && options.settings.layout == crate::Layout::Lines;
-    let use_tree = problem.version == "0.4" && (skeleton.is_some() || options.settings.layout != crate::Layout::Rows);
+    // the layout, as `method_note` says it
+    let use_lines = skeleton.is_none() && options.settings.layout == crate::Layout::Lines;
     let mut layout_skeleton = None;
-    let structure =
-        if problem.version == "0.4" { crate::search_choices::for_layout(&structure, &mut work) } else { structure };
+    let structure = crate::search_choices::for_layout(&structure, &mut work);
     notes.extend(structure.notes.iter().cloned());
     drop(phase);
     let (candidate, placed, routing, entry) = if let Some(previous) = previous {
         respaced(problem, &structure, previous, options, &mut work, &mut notes)
-    } else if use_tree {
+    } else {
         let laid = if use_lines {
             let phase = crate::profile::stage("lines");
             let (laid, description) = crate::lines::lay_out(problem, &structure, options, &mut work);
@@ -207,250 +219,6 @@ fn solve_exact_mode(
         notes.extend(laid.notes);
         crate::budget::best(cost(&laid.entry));
         (laid.candidate, laid.placed, laid.routing, laid.entry)
-    } else {
-        let phase = crate::profile::stage("search");
-        let candidates = search(problem, &structure, options, &mut work);
-        drop(phase);
-        let mut all: Vec<Placing> = Vec::new();
-        for (candidate_id, c) in candidates.into_iter().enumerate() {
-            if !crate::budget::permit_size(
-                crate::budget::Step::Placement,
-                crate::annotation::with_estimated_work(problem.objects.len(), problem),
-            ) && !all.is_empty()
-            {
-                break;
-            }
-            let phase = crate::profile::stage("coords");
-            crate::profile::set("candidate_id", candidate_id as u64);
-            let placed = place(problem, &structure, &c, options, &mut work);
-            drop(phase);
-            if crate::budget::stopped() && !all.is_empty() {
-                break;
-            }
-            let phase = crate::profile::stage("score");
-            let written = drawn(problem, &structure, &placed.geometry, &Routing::default());
-            let annotation = crate::annotation::bounds(problem, &placed.geometry);
-            let entry = match (written, annotation) {
-                (Ok(written), Ok(_)) => Entry {
-                    annotation_error: None,
-                    written_path_error: None,
-                    overlaps: placed.overlaps.len()
-                        + crate::annotation::overlaps(problem, &structure, &placed.geometry, &placed.origins)
-                            .expect("validated annotation bounds"),
-                    crowding: crowding(&structure, &placed.origins, &placed.geometry.orient, &placed.dropped),
-                    misleading: crate::score::false_joins(
-                        problem,
-                        &structure,
-                        &placed.origins,
-                        &placed.geometry,
-                        &written,
-                    ),
-                    joins_left: 0,
-                    layers: measured_layers(problem, &structure, &placed, None),
-                    code: c.code(&structure),
-                },
-                (Err(wire), _) => Entry {
-                    annotation_error: None,
-                    written_path_error: Some(wire),
-                    overlaps: 0,
-                    crowding: 0,
-                    misleading: 0,
-                    joins_left: 0,
-                    layers: Vec::new(),
-                    code: c.code(&structure),
-                },
-                (Ok(_), Err(error)) => Entry {
-                    annotation_error: Some(error),
-                    written_path_error: None,
-                    overlaps: 0,
-                    crowding: 0,
-                    misleading: 0,
-                    joins_left: 0,
-                    layers: Vec::new(),
-                    code: c.code(&structure),
-                },
-            };
-            if crate::budget::stopped() && !all.is_empty() {
-                drop(phase);
-                break;
-            }
-            all.push(Placing { candidate: c, placed, entry });
-            drop(phase);
-        }
-        let placed_count = all.len();
-        // the best `beam` by the estimate are routed and scored on their wires (plan 5.8)
-        let phase = crate::profile::stage("score");
-        let estimated: Vec<Entry> = all.iter().map(|c| c.entry.clone()).collect();
-        let ranked = order(&structure.active, &estimated);
-        let beam = options.beam.max(1);
-        let mut finals: Vec<(usize, Routing, Entry)> = Vec::new();
-        let mut best_so_far: Option<Entry> = None;
-        drop(phase);
-        for &i in ranked
-            .iter()
-            .filter(|&&i| all[i].entry.written_path_error.is_none() && all[i].entry.annotation_error.is_none())
-            .take(beam)
-        {
-            if !crate::budget::permit_size(
-                crate::budget::Step::Route,
-                crate::annotation::with_estimated_work(problem.routes.len(), problem),
-            ) && !finals.is_empty()
-            {
-                break;
-            }
-            let p = &all[i];
-            let phase = crate::profile::stage("route");
-            crate::profile::set("candidate_id", i as u64);
-            let routing = route(problem, &structure, &p.placed.geometry, &p.placed.origins, options, &mut work);
-            crate::profile::add("wires", routing.wires.len() as u64);
-            drop(phase);
-            if crate::budget::stopped() && !finals.is_empty() {
-                break;
-            }
-            let phase = crate::profile::stage("score");
-            let Ok(wires) = drawn(problem, &structure, &p.placed.geometry, &routing) else { continue };
-            let score = measured_layers(problem, &structure, &p.placed, Some(&wires));
-            let entry = Entry {
-                misleading: crate::score::false_joins(
-                    problem,
-                    &structure,
-                    &p.placed.origins,
-                    &p.placed.geometry,
-                    &wires,
-                ),
-                joins_left: routing.joins_left(),
-                layers: score,
-                ..p.entry.clone()
-            };
-            if crate::budget::stopped() && !finals.is_empty() {
-                drop(phase);
-                break;
-            }
-            if best_so_far
-                .as_ref()
-                .is_none_or(|b: &Entry| order(&structure.active, &[b.clone(), entry.clone()])[0] == 1)
-            {
-                crate::budget::best(cost(&entry));
-                best_so_far = Some(entry.clone());
-            }
-            finals.push((i, routing, entry));
-            drop(phase);
-        }
-        let phase = crate::profile::stage("score");
-        if finals.is_empty() {
-            // Keep one unscoreable candidate solely to return a fatal diagnostic, never route it.
-            let i = ranked[0];
-            finals.push((
-                i,
-                Routing {
-                    written_path_error: all[i].entry.written_path_error,
-                    annotation_error: all[i].entry.annotation_error,
-                    ..Routing::default()
-                },
-                all[i].entry.clone(),
-            ));
-        }
-        let entries: Vec<Entry> = finals.iter().map(|(_, _, e)| e.clone()).collect();
-        let best = order(&structure.active, &entries)[0];
-        let mut seen: BTreeSet<_> = all.iter().map(|p| p.entry.code.clone()).collect();
-        let (taken, mut routing, mut entry) = finals.swap_remove(best);
-        let Placing { mut candidate, mut placed, .. } = all.swap_remove(taken);
-        drop(phase);
-        notes.push(format!(
-            "{} placed and {} routed; the one taken comes from {}",
-            count(placed_count, "candidate"),
-            entries.len(),
-            if candidate.origin == "P0" { "P0, the order of the netlist" } else { "the beam search" }
-        ));
-        if entry.written_path_error.is_none()
-            && entry.annotation_error.is_none()
-            && problem.version == "0.4"
-            && crate::budget::continues_rows()
-        {
-            let mut start = candidate.clone();
-            let troubled = |routing: &Routing, placed: &Placed| {
-                let wires =
-                    drawn(problem, &structure, &placed.geometry, routing).expect("selected candidate validated");
-                crate::score::trouble(&structure, &placed.origins, &placed.geometry.orient, &wires)
-            };
-            let mut rank = troubled(&routing, &placed);
-            let mut radius = 0;
-            let mut refined = 0;
-            'search: loop {
-                radius += 1;
-                let mut skip = 0;
-                let mut none = true;
-                loop {
-                    if !crate::budget::permit(crate::budget::Step::Candidate, structure.elements.len()) {
-                        break 'search;
-                    }
-                    let (batch, more, any) = crate::search::neighbours(
-                        problem,
-                        &structure,
-                        options,
-                        &mut work,
-                        &start,
-                        radius,
-                        skip,
-                        Some(&rank),
-                    );
-                    none &= !any;
-                    for c in batch {
-                        if !seen.insert(c.code(&structure)) {
-                            continue;
-                        }
-                        if !crate::budget::permit_size(
-                            crate::budget::Step::Placement,
-                            crate::annotation::with_estimated_work(structure.objects.len(), problem),
-                        ) {
-                            break 'search;
-                        }
-                        let p = place(problem, &structure, &c, options, &mut work);
-                        let r = route(problem, &structure, &p.geometry, &p.origins, options, &mut work);
-                        if crate::budget::stopped() {
-                            break 'search;
-                        }
-                        let Ok(wires) = drawn(problem, &structure, &p.geometry, &r) else { continue };
-                        if crate::annotation::bounds(problem, &p.geometry).is_err() {
-                            continue;
-                        }
-                        let next = Entry {
-                            written_path_error: None,
-                            annotation_error: None,
-                            layers: measured_layers(problem, &structure, &p, Some(&wires)),
-                            code: c.code(&structure),
-                            overlaps: p.overlaps.len()
-                                + crate::annotation::overlaps(problem, &structure, &p.geometry, &p.origins)
-                                    .expect("validated annotation bounds"),
-                            crowding: crowding(&structure, &p.origins, &p.geometry.orient, &p.dropped),
-                            misleading: crate::score::false_joins(problem, &structure, &p.origins, &p.geometry, &wires),
-                            joins_left: r.joins_left(),
-                        };
-                        if crate::budget::stopped() {
-                            break 'search;
-                        }
-                        refined += 1;
-                        if order(&structure.active, &[entry.clone(), next.clone()])[0] == 1 {
-                            (candidate, placed, routing, entry) = (c, p, r, next);
-                            crate::budget::best(cost(&entry));
-                            start = candidate.clone();
-                            rank = troubled(&routing, &placed);
-                            radius = 0;
-                            continue 'search;
-                        }
-                    }
-                    if !more {
-                        break;
-                    }
-                    skip += crate::search::BATCH;
-                }
-                if none {
-                    break;
-                }
-            }
-            notes.push(format!("row search: {refined} additional candidates placed and routed"));
-        }
-        (candidate, placed, routing, entry)
     };
     // A level never comes out unrouted where it has nets to route: when the budget ran out before
     // the router of the drawing taken could start, no cell is expanded and every net is joined
@@ -482,13 +250,12 @@ fn solve_exact_mode(
     };
     // Materialize the chosen drawing for writeback, including authored auto-wire bends.
     // This deterministic output conversion also runs after search has reached its limit.
-    let (routing, wire_routes, junctions) =
-        if problem.version == "0.4" && entry.written_path_error.is_none() && entry.annotation_error.is_none() {
-            let routing = crate::lines::written::branch_at_points(problem, &placed.geometry, routing);
-            crate::lines::written::finish(problem, &placed.geometry, routing)
-        } else {
-            (routing, Vec::new(), Vec::new())
-        };
+    let (routing, wire_routes, junctions) = if entry.written_path_error.is_none() && entry.annotation_error.is_none() {
+        let routing = crate::lines::written::branch_at_points(problem, &placed.geometry, routing);
+        crate::lines::written::finish(problem, &placed.geometry, routing)
+    } else {
+        (routing, Vec::new(), Vec::new())
+    };
     entry.written_path_error = entry.written_path_error.or(routing.written_path_error);
     entry.annotation_error = entry.annotation_error.or(routing.annotation_error);
     if entry.written_path_error.is_some() || entry.annotation_error.is_some() {
@@ -539,27 +306,17 @@ fn solve_exact_mode(
         let mut nets: Vec<usize> = routing.wires.iter().map(|w| w.route).collect();
         nets.sort_unstable();
         nets.dedup();
-        if problem.version == "0.4" || problem.routes.iter().any(|route| route.tree) {
-            let mut names: Vec<_> = nets.iter().map(|&index| &problem.routes[index].net).collect();
-            names.sort_unstable();
-            names.dedup();
-            notes.push(format!(
-                "{} and {} routed for {} on {}, {} expanded",
-                count(routing.wires.len(), "wire"),
-                count(routing.branches.len(), "branch point"),
-                count(nets.len(), "routing tree"),
-                count(names.len(), "net"),
-                count(usize::try_from(routing.expansions).unwrap_or(usize::MAX), "cell")
-            ));
-        } else {
-            notes.push(format!(
-                "{} and {} routed for the ROUTEs of {}, {} expanded",
-                count(routing.wires.len(), "wire"),
-                count(routing.branches.len(), "branch point"),
-                count(nets.len(), "net"),
-                count(usize::try_from(routing.expansions).unwrap_or(usize::MAX), "cell")
-            ));
-        }
+        let mut names: Vec<_> = nets.iter().map(|&index| &problem.routes[index].net).collect();
+        names.sort_unstable();
+        names.dedup();
+        notes.push(format!(
+            "{} and {} routed for {} on {}, {} expanded",
+            count(routing.wires.len(), "wire"),
+            count(routing.branches.len(), "branch point"),
+            count(nets.len(), "routing tree"),
+            count(names.len(), "net"),
+            count(usize::try_from(routing.expansions).unwrap_or(usize::MAX), "cell")
+        ));
     }
     if !routing.forced.is_empty() {
         notes.push(format!(
@@ -805,15 +562,7 @@ fn respaced(
             Orient::ALL.into_iter().find(|v| v.then(label) == placed.geometry.orient[class.root]).unwrap_or(Orient::R0)
         })
         .collect();
-    let candidate = Candidate {
-        values,
-        ways: vec![0; s.open.ways.len()],
-        rows: Vec::new(),
-        apart: Vec::new(),
-        even: false,
-        columns: false,
-        origin: "previous",
-    };
+    let candidate = Candidate { values, ways: vec![0; s.open.ways.len()], rows: Vec::new(), origin: "previous" };
     (candidate, placed, routing, entry)
 }
 

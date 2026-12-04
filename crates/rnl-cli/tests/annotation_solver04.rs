@@ -116,7 +116,7 @@ R2 n b 1k
     let files = MemoryProvider::new().with("test.sp", text);
     let r = interpret_file(Path::new("test.sp"), None, &files, &Options { std: false, ..Options::solver() }).unwrap();
     let p = &r.problems[0];
-    for layout in ["rows", "tree", "lines"] {
+    for layout in ["tree", "lines"] {
         let solved = rnl_solver::solve(
             p,
             &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
@@ -246,7 +246,7 @@ fn unmapped_annotation_is_fatal_not_a_zero_or_invisible_box() {
     let r = interpreted("%a = (0,0) @ANNOTATION $S");
     let mut p = r.problems[0].clone();
     p.annotations[0].object = None;
-    for layout in ["rows", "tree", "lines"] {
+    for layout in ["tree", "lines"] {
         let solved = rnl_solver::solve(
             &p,
             &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
@@ -314,7 +314,7 @@ R1 a b 1k
     let p = &r.problems[0];
     let a = p.annotations[0].object.unwrap();
     let Position::At(PointRef::Origin(anchor)) = &p.objects[a].position else { panic!("missing anchor") };
-    for layout in ["rows", "tree", "lines"] {
+    for layout in ["tree", "lines"] {
         let solved = rnl_solver::solve(
             p,
             &crate::untimed().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),
@@ -348,7 +348,7 @@ R2 n b 1k
 * }
 .end
 "#;
-    for layout in ["rows", "tree", "lines"] {
+    for layout in ["tree", "lines"] {
         for anchor in ["#R1", "#R1:1"] {
             let text = text.replace("%a = #R1 @ANNOTATION", &format!("%a = {anchor} @ANNOTATION"));
             let files = MemoryProvider::new().with("test.sp", &text);

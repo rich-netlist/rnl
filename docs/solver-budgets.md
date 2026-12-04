@@ -84,11 +84,11 @@ worker threads.
 A zero-second limit admits no work: the facts are not resolved, and the report lists them as
 discarded, undecided. What the drawing still gets is the finishing above, which runs past the
 limit: two symbols with no fact kept are drawn apart and wired by the group-tree and the line
-layouts, and left at their common start, overlapping, by the row layout. This boundary shows the
+layouts. This boundary shows the
 scope of the limit; it is not the default ten-second setting.
 
 `limit="seed"` finishes the selected layout's initial heuristic pass without later
-refinement. Rows, group trees and line layouts use the same shared budget. This mode
+refinement. Group trees and line layouts use the same shared budget. This mode
 does not introduce randomized ordering.
 
 ## Settings
@@ -101,7 +101,7 @@ its previous semicolon syntax is also accepted during the transition.
 
 | Key | Value | Default | Allowed in a file |
 | --- | --- | --- | --- |
-| `layout` | `"rows"`, `"tree"`, `"lines"` | `"lines"` for a 0.4 level; a level of an earlier version is always laid out in rows | yes |
+| `layout` | `"tree"`, `"lines"` | `"lines"` | yes |
 | `spacing_x`, `spacing_y` | integer from -1 through 20; the line layout spaces by them | 0 | yes |
 | `lines_weights` | two integers from 0 through 1000, `[crossing, bend]`, not both 0; the line layout ranks by crossing × crossings + bend × bends | `[1, 4]` | yes |
 | `virtual_weight` | number from 0 through 1; in the line layout's `symbol_lines`, a row or column of the symbols that only virtual symbols take counts this: the objects of usages, such as supply, ground or port symbols, whatever joins them; one an instance of the netlist or a bundle takes counts 1 | 0.5 | yes |
@@ -111,13 +111,12 @@ its previous semicolon syntax is also accepted during the transition.
 | `junction` | definition name as a string; empty disables dots | unset | yes |
 | `tolerance` | finite nonnegative number | 0.000001 | yes |
 | `grid` | positive number, or `false` | 1 | yes |
-| `beam` | integer from 1 through 1024 | 4 | yes |
 | `objectives` | layered objectives as a string | existing layered objectives | yes |
 | `limit` | `"time"`, `"work"`, or `"seed"` (initial heuristic candidates only) | `"time"` | no |
 | `seconds` | finite nonnegative number | 10 | no |
 | `work` | exact nonnegative integer count | required for work mode | no |
 | `safety_seconds` | finite nonnegative number | 30 | no |
-| `candidates`, `astar_expansions` | nonnegative integer caps | 256, 200000 | no |
+| `astar_expansions` | nonnegative integer cap | 200000 | no |
 | `tree_work` | exact nonnegative integer count, or `false`; the line layout only | taken from the limit | no |
 
 `tree_work` is where the line layout's group-tree start stops refining its arrangement, so that

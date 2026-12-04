@@ -80,7 +80,7 @@ solve options (the levels are read without their type=\"generated\" records; -o 
                       that file is read for the level, in the context of FILE, as a viewer that reads
                       the file shown alone reads it; what is written is the same, and the preview is
                       the Document of that file (solve and preview take it)
-  --solver-options S  key=value;... over the solver's defaults, for tolerance, grid, objectives, beam,
+  --solver-options S  key=value;... over the solver's defaults, for tolerance, grid, objectives,
                       budget and time_limit, as rnl-solver's canonical text writes them; the hash
                       covers them. time_limit is the seconds the resolution of a level may spend on
                       checking (8.5), 5 by default, or none for no limit: a fact whose check does not

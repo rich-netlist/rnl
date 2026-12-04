@@ -1,5 +1,5 @@
 //! The table of objectives (plan 5.4; algorithm synthesis 5.3, 5.7): for each, its default
-//! scope, the inputs it needs, whether it has a structural side, its estimate and its score.
+//! scope, the inputs it needs, whether it has a structural side, and its score.
 //!
 //! An objective is a preference of the solver's own, not a fact (14.8): the standard leaves the
 //! kinds of objectives and their order to the solver, which keeps them in its options. They rank
@@ -20,12 +20,8 @@
 //! lexicographically, the first first, a value within the layer's tolerance of the least counting
 //! as equal to it ([`Active::rank`]).
 //!
-//! - [`estimate`] measures a sketch: the rough placement of a partial candidate in the search
-//!   (`crate::search`), with the routing objectives measured on straight connections, since
-//!   nothing is routed yet.
-//! - [`score`] measures a candidate placed by the coordinate LP (`crate::coords`), and, once it
-//!   is routed (stage S4), its wires. Without wires the routing objectives are measured as the
-//!   estimate measures them.
+//! [`score`] measures a placed candidate, and, once it is routed (stage S4), its wires. Without
+//! wires the routing objectives are measured on straight connections.
 //!
 //! The counting objectives (distinct coordinates, kinds of gaps, crossings, turns) are not linear,
 //! so they never enter the coordinate LP, which minimises linear stand-ins (plan 5.6); they rank
@@ -308,11 +304,6 @@ impl Active {
         self.layers.iter().flat_map(|l| l.items.iter().map(|(o, _)| *o)).collect()
     }
 
-    /// The value of each layer on a sketch ([`estimate`]).
-    pub(crate) fn estimate(&self, view: &View) -> Vec<Q> {
-        self.layers.iter().map(|l| l.items.iter().map(|(o, w)| estimate(*o, view) * int(i64::from(*w))).sum()).collect()
-    }
-
     /// The value of each layer on a placed candidate ([`score`]).
     pub(crate) fn score(&self, view: &View, routed: Option<&Routed>) -> Vec<Q> {
         self.score_drawing(view, routed, &Drawing::default())
@@ -453,17 +444,8 @@ pub(crate) struct Routed {
     pub paths: Vec<(usize, Vec<[Q; 2]>)>,
 }
 
-/// The value of an objective on a sketch, for a partial candidate (plan 5.5): as [`score`]
-/// measures a placed candidate that is not routed. The routing objectives measure the straight
-/// connections of a minimum spanning tree of each net: their length; an L for each connection not
-/// along an axis, crossing what it crosses; the turns the router makes of each, by the direction
-/// each pin leaves ([`connection_turns`]).
-pub(crate) fn estimate(o: Objective, view: &View) -> Q {
-    score(o, view, None)
-}
-
 /// The value of an objective on a placed candidate (plan 5.8); smaller is better. With `routed`,
-/// the routing objectives measure the wires; without, the connections as [`estimate`] does.
+/// the routing objectives measure the wires; without, the straight connections.
 /// An objective this version does not compute is 0.
 pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
     match o {

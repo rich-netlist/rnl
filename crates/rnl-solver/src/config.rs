@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 /// The layout engine used for a level: the lines layout unless another is asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layout {
-    Rows,
     Tree,
     #[default]
     Lines,
@@ -158,7 +157,6 @@ pub fn is_run_setting(key: &str) -> bool {
             | "work"
             | "seconds"
             | "safety_seconds"
-            | "candidates"
             | "astar_expansions"
             | "tree_work"
             | "time_limit"
@@ -179,7 +177,6 @@ fn known(key: &str) -> bool {
                 | "nudge_wires"
                 | "tolerance"
                 | "grid"
-                | "beam"
                 | "objectives"
                 | "lines_weights"
                 | "virtual_weight"
@@ -217,10 +214,9 @@ fn apply(o: &mut SolverOptions, s: &SolverSetting) -> Result<(), String> {
         }
         "layout" => {
             o.settings.layout = match string(s)? {
-                "rows" => Layout::Rows,
                 "tree" => Layout::Tree,
                 "lines" => Layout::Lines,
-                _ => return Err("layout must be \"rows\", \"tree\", or \"lines\"".into()),
+                _ => return Err("layout must be \"tree\" or \"lines\"".into()),
             }
         }
         "spacing_x" | "spacing_y" => {
@@ -261,7 +257,6 @@ fn apply(o: &mut SolverOptions, s: &SolverSetting) -> Result<(), String> {
         "lines_order" => o.settings.lines_order = crate::LinesOrder::parse(string(s)?)?,
         "tolerance" => o.tolerance = number(s)?,
         "grid" => o.grid = if s.value == Lit::Bool(false) { None } else { Some(number(s)?) },
-        "beam" => o.beam = count(s, 1024)? as usize,
         "objectives" => o.objectives = o.with_overrides(&format!("objectives={}", string(s)?))?.objectives,
         "time_limit" => {
             o.time_limit = if s.value == Lit::Bool(false) { None } else { Some(number(s)?) };
@@ -271,7 +266,6 @@ fn apply(o: &mut SolverOptions, s: &SolverSetting) -> Result<(), String> {
             let Lit::Bool(value) = s.value else { return Err("report_hints must be a boolean".into()) };
             o.hints_for_low = value;
         }
-        "candidates" => o.budget.candidates = count(s, u64::MAX)?,
         "astar_expansions" => o.budget.astar_expansions = count(s, u64::MAX)?,
         "tree_work" => {
             o.tree_work = Some(if s.value == Lit::Bool(false) {
@@ -483,7 +477,6 @@ pub(crate) const LINES_OBJECTIVES: [Objective; 4] =
 /// The name of a layout, as `layout` takes it.
 pub(crate) fn layout_name(layout: Layout) -> &'static str {
     match layout {
-        Layout::Rows => "rows",
         Layout::Tree => "tree",
         Layout::Lines => "lines",
     }
@@ -506,8 +499,6 @@ pub(crate) fn unused_by_layout(o: &SolverOptions) -> Vec<SettingProblem> {
     let changed = [
         ("spacing_x", o.settings.spacing[0] != d.settings.spacing[0]),
         ("spacing_y", o.settings.spacing[1] != d.settings.spacing[1]),
-        ("beam", o.beam != d.beam),
-        ("candidates", o.budget.candidates != d.budget.candidates),
         ("tree_work", o.tree_work != d.tree_work),
         ("lines_weights", o.settings.lines_weights != d.settings.lines_weights),
         ("virtual_weight", o.settings.virtual_weight != d.settings.virtual_weight),
@@ -556,7 +547,7 @@ impl SolverOptions {
     /// Defaults in the syntax accepted by --solver-config.
     pub fn defaults_config() -> String {
         let d = Self::default();
-        format!("layout=\"lines\", spacing_x=0, spacing_y=0, lines_weights=[1, 4], lines_order=\"{}\", virtual_weight=0.5, join_trees=false, reroute_nets=false, nudge_wires=true, limit=\"time\", seconds=10, safety_seconds=30, tolerance={}, grid=1, beam={}, candidates={}, astar_expansions={}", d.settings.lines_order.canonical(), rnl_runtime::geom::fmt_num(d.tolerance), d.beam, d.budget.candidates, d.budget.astar_expansions)
+        format!("layout=\"lines\", spacing_x=0, spacing_y=0, lines_weights=[1, 4], lines_order=\"{}\", virtual_weight=0.5, join_trees=false, reroute_nets=false, nudge_wires=true, limit=\"time\", seconds=10, safety_seconds=30, tolerance={}, grid=1, astar_expansions={}", d.settings.lines_order.canonical(), rnl_runtime::geom::fmt_num(d.tolerance), d.budget.astar_expansions)
     }
     /// Parse tool settings using RNL literal syntax; reject invalid values before solving.
     pub fn with_config(&self, text: &str) -> Result<Self, String> {
@@ -737,23 +728,24 @@ mod tests {
     fn every_problem_of_the_tool_settings_is_found_not_only_the_first() {
         let d = SolverOptions::default();
         // one problem reads as before; several are joined, in the order of the keys
-        assert_eq!(d.with_config("beam=0").unwrap_err(), "the beam must be at least 1");
+        assert_eq!(d.with_config("grid=0").unwrap_err(), "the grid must be a number above 0, not 0");
         assert_eq!(
-            d.with_config("spacing_x=21, beam=0").unwrap_err(),
-            "the beam must be at least 1; spacing_x must be an integer from -1 to 20"
+            d.with_config("spacing_x=21, grid=0").unwrap_err(),
+            "the grid must be a number above 0, not 0; spacing_x must be an integer from -1 to 20"
         );
-        let tool: Vec<_> =
-            rnl_runtime::solver_settings::parse_overrides("beam=0, grid=0, work=-1, limit=\"time\", tolerance=0.5")
-                .unwrap()
-                .into_iter()
-                .map(|s| (s, false))
-                .collect();
+        let tool: Vec<_> = rnl_runtime::solver_settings::parse_overrides(
+            "spacing_x=21, grid=0, work=-1, limit=\"time\", tolerance=0.5",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|s| (s, false))
+        .collect();
         let check = SolverOptions::check_settings(&tool, None);
         let keys: Vec<_> = check.errors.iter().map(|e| e.key.as_deref().unwrap()).collect();
-        assert_eq!(keys, ["beam", "grid", "work"]);
+        assert_eq!(keys, ["spacing_x", "grid", "work"]);
         // the good ones are in effect, from the tool; the bad ones are not
         assert_eq!(check.values["tolerance"], (Lit::Num(0.5), SettingFrom::Tool));
-        assert_eq!(check.values["beam"].1, SettingFrom::Default);
+        assert_eq!(check.values["spacing_x"].1, SettingFrom::Default);
     }
 
     #[test]
@@ -903,18 +895,16 @@ mod tests {
         let mut p = problem_of(Vec::new(), Vec::new());
         p.version = "0.4".into();
         // as the runtime gives them: by key, the values of a key in the order of 14.10
-        p.solver_config = [settings("beam=6"), settings("grid=2"), settings("grid=\"x\"")].concat();
+        p.solver_config = [settings("spacing_x=6"), settings("grid=2"), settings("grid=\"x\"")].concat();
         // a value not taken is an error for its key alone, and the solve goes on with the one before
         let (o, warnings, errors) = SolverOptions::default().for_problem(&p);
-        assert_eq!((o.grid, o.beam), (Some(2.0), 6));
-        // the beam is the row search's: the lines layout, the default, does not use it
-        assert_eq!(warnings, ["beam is used only by the rows layout; it is ignored under layout \"lines\""]);
+        assert_eq!((o.grid, o.settings.spacing[0]), (Some(2.0), 6));
+        assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(errors, ["grid must be a finite number; grid=\"x\" is left out, and grid=2 stays in effect"]);
         let check = SolverOptions::check_settings(&[], Some(&p));
         assert_eq!(check.values["grid"], (Lit::Num(2.0), SettingFrom::File(1)));
-        assert_eq!(check.values["beam"], (Lit::Num(6.0), SettingFrom::File(0)));
-        let warned: Vec<_> = check.warnings.iter().map(|w| w.key.as_deref()).collect();
-        assert_eq!(warned, [Some("beam")], "{:?}", check.warnings);
+        assert_eq!(check.values["spacing_x"], (Lit::Num(6.0), SettingFrom::File(0)));
+        assert!(check.warnings.is_empty(), "{:?}", check.warnings);
         assert_eq!(check.errors.len(), 1);
         assert_eq!((check.errors[0].key.as_deref(), check.errors[0].refused), (Some("grid"), Some(2)));
         // a bad value before a good one fails its place too, and the later one is in effect
@@ -957,9 +947,9 @@ mod tests {
 
     #[test]
     fn validate_gives_the_first_of_the_problems() {
-        let o = SolverOptions { beam: 0, tolerance: -1.0, ..Default::default() };
+        let o = SolverOptions { grid: Some(0.0), tolerance: -1.0, ..Default::default() };
         let keys: Vec<_> = o.problems().into_iter().map(|(key, _)| key).collect();
-        assert_eq!(keys, ["tolerance", "beam"]);
+        assert_eq!(keys, ["tolerance", "grid"]);
         assert_eq!(o.validate().unwrap_err(), "the tolerance must be a number not below 0, not -1");
     }
 
@@ -968,22 +958,22 @@ mod tests {
         let mut p = problem_of(Vec::new(), Vec::new());
         p.version = "0.4".into();
         p.solver_config = rnl_runtime::solver_settings::parse_overrides(
-            "spacing_x=3,spacing_y=4,limit=\"work\",work=0,beam=0,unknown=true",
+            "spacing_x=3,spacing_y=4,limit=\"work\",work=0,grid=0,unknown=true",
         )
         .unwrap();
         let o = SolverOptions::default().with_config("spacing_y=6,seconds=2").unwrap();
         let (effective, warnings, errors) = o.for_problem(&p);
         assert_eq!(effective.settings.spacing, [3, 6]);
-        assert_eq!(effective.beam, 4);
+        assert_eq!(effective.grid, Some(1.0));
         assert_eq!(effective.run_limit, Some(RunLimit::Time(2.0)));
-        // the lines layout, the default, spaces by the spacing: no warning of it; beam=0 of the
+        // the lines layout, the default, spaces by the spacing: no warning of it; grid=0 of the
         // file is an error for its key (14.10)
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(warnings.iter().filter(|w| w.contains("tool-only")).count() == 2);
         assert_eq!(SolverOptions::parse(&effective.canonical()).unwrap(), effective);
-        // the rows and the group tree keep their gaps, and say so, each spacing by its key
-        for layout in ["rows", "tree"] {
+        // the group tree keeps its gaps, and says so, each spacing by its key
+        for layout in ["tree"] {
             let (_, warnings, _) = o.with_config(&format!("layout=\"{layout}\"")).unwrap().for_problem(&p);
             assert_eq!(warnings.len(), 5, "{layout} {warnings:?}");
             for key in ["spacing_x", "spacing_y"] {
@@ -1003,8 +993,6 @@ mod tests {
         let given = [
             ("spacing_x", "3"),
             ("spacing_y", "2"),
-            ("beam", "8"),
-            ("candidates", "10"),
             ("tree_work", "1000"),
             ("lines_weights", "[2, 3]"),
             ("virtual_weight", "0.25"),
@@ -1017,7 +1005,7 @@ mod tests {
         }
         for (key, value) in given {
             let layouts = applies_to(table.settings.iter().find(|r| r.key == key).unwrap().applies).unwrap();
-            for layout in ["rows", "tree", "lines"] {
+            for layout in ["tree", "lines"] {
                 let text = format!("{key}={value},layout=\"{layout}\"");
                 let tool: Vec<_> = rnl_runtime::solver_settings::parse_overrides(&text)
                     .unwrap()
@@ -1037,9 +1025,9 @@ mod tests {
             o
         };
         // a default, given, is no warning
-        assert!(unused_by_layout(&applied("layout=\"tree\",spacing_x=0,beam=4")).is_empty());
-        assert_eq!(unused_by_layout(&applied("layout=\"rows\",beam=8")).len(), 0);
-        assert_eq!(unused_by_layout(&applied("layout=\"lines\",beam=8")).len(), 1);
+        assert!(unused_by_layout(&applied("layout=\"tree\",spacing_x=0")).is_empty());
+        assert_eq!(unused_by_layout(&applied("layout=\"lines\",spacing_x=3")).len(), 0);
+        assert_eq!(unused_by_layout(&applied("layout=\"tree\",spacing_x=3")).len(), 1);
         let objectives = |layout: &str, text: &str| {
             let o = applied(&format!("layout=\"{layout}\",objectives=\"{text}\""));
             unused_by_layout(&o).into_iter().filter(|w| w.key.as_deref() == Some("objectives")).collect::<Vec<_>>()
@@ -1051,7 +1039,6 @@ mod tests {
         assert!(said[0].message.ends_with(ignored), "{}", said[0].message);
         assert!(objectives("lines", "overlaps,crowding+misleading,wire_over_symbol").is_empty());
         assert!(objectives("tree", "turns,crossings").is_empty());
-        assert!(objectives("rows", "turns,crossings").is_empty());
         // the default objectives are no warning, whatever they name
         assert!(unused_by_layout(&SolverOptions::default()).is_empty());
     }
@@ -1073,7 +1060,8 @@ mod tests {
             "limit=\"work\"",
             "spacing_x=21",
             "layout=\"missing\"",
-            "beam=0",
+            "layout=\"rows\"",
+            "grid=0",
         ] {
             assert!(d.with_config(bad).is_err(), "{bad}");
         }
@@ -1087,13 +1075,13 @@ mod tests {
         let mut p = problem_of(Vec::new(), Vec::new());
         p.version = "0.4".into();
         for (bare, quoted) in [
-            ("layout=tree;beam=4", "layout=\"tree\";beam=4"),
-            ("beam=4;layout=rows", "beam=4;layout=\"rows\""),
-            ("run=time:5;beam=4", "run=\"time:5\";beam=4"),
-            ("search=seed;beam=4", "search=\"seed\";beam=4"),
-            ("objectives=wire_length;beam=4", "objectives=\"wire_length\";beam=4"),
-            ("lines_order=area,length+wire_lines*2;beam=4", "lines_order=\"area,length+wire_lines*2\";beam=4"),
-            ("lines_order=none;beam=4", "lines_order=\"none\";beam=4"),
+            ("layout=tree;grid=2", "layout=\"tree\";grid=2"),
+            ("grid=2;layout=lines", "grid=2;layout=\"lines\""),
+            ("run=time:5;grid=2", "run=\"time:5\";grid=2"),
+            ("search=seed;grid=2", "search=\"seed\";grid=2"),
+            ("objectives=wire_length;grid=2", "objectives=\"wire_length\";grid=2"),
+            ("lines_order=area,length+wire_lines*2;grid=2", "lines_order=\"area,length+wire_lines*2\";grid=2"),
+            ("lines_order=none;grid=2", "lines_order=\"none\";grid=2"),
         ] {
             let a = d.with_legacy_config(bare).unwrap_or_else(|e| panic!("{bare}: {e}"));
             let b = d.with_legacy_config(quoted).unwrap_or_else(|e| panic!("{quoted}: {e}"));
@@ -1102,11 +1090,11 @@ mod tests {
             assert!(problems.is_empty(), "{quoted}: {problems:?}");
             assert_eq!(settings, SolverOptions::legacy_settings(bare).0, "{quoted}");
         }
-        assert_eq!(SolverOptions::parse("layout=\"tree\";beam=4").unwrap().settings.layout, crate::Layout::Tree);
+        assert_eq!(SolverOptions::parse("layout=\"tree\";grid=2").unwrap().settings.layout, crate::Layout::Tree);
         let order = d.with_legacy_config("lines_order=area,length+wire_lines*2").unwrap().for_problem(&p).0;
         assert_eq!(order.settings.lines_order.canonical(), "area,length+wire_lines*2");
         // a quote that does not close, or a number in quotes, is still wrong
-        for bad in ["layout=\"tree;beam=4", "layout=\"tr\"ee\";beam=4", "beam=\"4\";layout=tree"] {
+        for bad in ["layout=\"tree;grid=2", "layout=\"tr\"ee\";grid=2", "grid=\"2\";layout=tree", "beam=4"] {
             assert!(d.with_legacy_config(bad).is_err(), "{bad}");
         }
     }
@@ -1115,20 +1103,20 @@ mod tests {
     fn repeated_tools_and_the_old_alias_merge_per_key_after_files() {
         let mut p = problem_of(Vec::new(), Vec::new());
         p.version = "0.4".into();
-        p.solver_config = rnl_runtime::solver_settings::parse_overrides("beam=3,spacing_x=9").unwrap();
+        p.solver_config = rnl_runtime::solver_settings::parse_overrides("grid=3,spacing_x=9").unwrap();
         let options = SolverOptions::default()
-            .with_legacy_config("beam=8;time_limit=1")
+            .with_legacy_config("grid=8;time_limit=1")
             .unwrap()
             .with_config("spacing_x=3,seconds=2")
             .unwrap()
             .with_config("spacing_y=4")
             .unwrap();
         let (effective, _, _) = options.for_problem(&p);
-        assert_eq!(effective.beam, 8);
+        assert_eq!(effective.grid, Some(8.0));
         assert_eq!(effective.settings.spacing, [3, 4]);
         assert_eq!(effective.run_limit, Some(RunLimit::Time(2.0)));
-        let (last, _, _) = options.with_config("beam=6").unwrap().with_legacy_config("beam=7").unwrap().for_problem(&p);
-        assert_eq!(last.beam, 7);
+        let (last, _, _) = options.with_config("grid=6").unwrap().with_legacy_config("grid=7").unwrap().for_problem(&p);
+        assert_eq!(last.grid, Some(7.0));
     }
 
     #[test]

@@ -61,7 +61,7 @@ pub struct Solved {
 
 /// The solver's settings as the page gives them (Solve > Settings): `config` are the settings that
 /// differ from the defaults, written as RNL named parameters as `rnl solve --solver-config` takes
-/// them, such as `layout="rows",beam=8`. `timeall` is the seconds that all levels of a time limit share
+/// them, such as `spacing_x=3,grid=2`. `timeall` is the seconds that all levels of a time limit share
 /// (`rnl solve --timeall`), none for each level's own. `level` is the title of the one level to solve, the circuit
 /// shown; none solves every level (Solve > Solve All Circuits). `file`, with `level`, is the file of the document the
 /// level is written in, as the document names it, when the page shows that file read alone: only that file is read for
@@ -345,16 +345,16 @@ mod tests {
         assert_eq!(Settings::default().solver(), Ok(SolverOptions::default()));
         assert_eq!(given(json!({})), Ok(SolverOptions::default()));
         assert_eq!(given(json!({ "config": "" })), Ok(SolverOptions::default()));
-        let set = given(json!({ "config": "beam=8,grid=false,candidates=7,report_hints=true" })).unwrap();
+        let set = given(json!({ "config": "spacing_x=3,grid=false,astar_expansions=7,report_hints=true" })).unwrap();
         // the settings given are the tool's overrides, which the solve applies over the file's own
         let keys: Vec<_> = set.settings.overrides.iter().map(|s| s.key.as_str()).collect();
-        assert_eq!(keys, ["beam", "candidates", "grid", "report_hints"]);
+        assert_eq!(keys, ["astar_expansions", "grid", "report_hints", "spacing_x"]);
         let set = given(json!({ "config": "objectives=\"area+wire_length*2~0.5,turns\"" })).unwrap();
         assert_eq!(set.settings.overrides.len(), 1);
         assert_eq!(set.settings.overrides[0].key, "objectives");
         // what does not read says why, in the solver's words, and so does the check, by the key
         for (text, key, why) in [
-            ("beam=0", "beam", "the beam must be at least 1"),
+            ("grid=0", "grid", "the grid must be a number above 0"),
             ("tolerance=\"x\"", "tolerance", "must be a finite number"),
             ("objectives=\"beauty\"", "objectives", "beauty"),
         ] {
@@ -371,9 +371,9 @@ mod tests {
         assert_eq!(checked["levels"][0]["warnings"][0]["key"], json!("speed"));
         let checked = check_solver_settings(String::new()).unwrap();
         assert_eq!(checked["ok"], json!(true));
-        let checked = check_solver_settings("beam=2,layout=\"rows\"".to_string()).unwrap();
+        let checked = check_solver_settings("grid=2,spacing_x=3".to_string()).unwrap();
         assert_eq!(checked["ok"], json!(true));
-        assert_eq!(checked["levels"][0]["settings"]["layout"]["from"], json!("command-line"));
+        assert_eq!(checked["levels"][0]["settings"]["spacing_x"]["from"], json!("command-line"));
     }
 
     /// The dialog is drawn from the table the solver gives; the page keeps nothing of it itself.
@@ -382,12 +382,13 @@ mod tests {
         let t = solver_table();
         assert_eq!(t["version"], json!(1));
         let keys: Vec<&str> = t["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
-        for key in ["layout", "spacing_x", "beam", "objectives", "grid", "limit", "seconds", "report_hints"] {
+        for key in ["spacing_x", "objectives", "grid", "limit", "seconds", "report_hints"] {
             assert!(keys.contains(&key), "{key}");
         }
         let o = SolverOptions::default();
-        let beam = t["settings"].as_array().unwrap().iter().find(|s| s["key"] == "beam").unwrap();
-        assert_eq!(beam["default"], json!(o.beam));
+        let grid = t["settings"].as_array().unwrap().iter().find(|s| s["key"] == "grid").unwrap();
+        // the table writes a whole number as an integer
+        assert_eq!(grid["default"].as_f64(), o.grid);
         assert!(!t["objectives"].as_array().unwrap().is_empty());
         assert!(!t["groups"].as_array().unwrap().is_empty());
     }

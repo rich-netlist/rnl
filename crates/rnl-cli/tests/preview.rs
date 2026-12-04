@@ -48,7 +48,7 @@ fn each_level_of_the_report_has_the_check_of_its_settings() {
     let dir = scratch("report-check");
     let file = dir.join("t.sp");
     let text = r#"* settings
-* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(beam=6, grid="x") }
+* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(spacing_y=6, grid="x") }
 R1 a b 1k
 * @RNL {
 * $S = @DEFINE-SYMBOL { (-2,0) @PIN(terminal=1,direction="left"); (2,0) @PIN(terminal=2,direction="right"); (-1,-1) (1,-1) (1,1) (-1,1) (-1,-1) @LINE };
@@ -64,7 +64,10 @@ R1 a b 1k
     let level = &shown.report.levels[0];
     let check = level.check.as_ref().expect("the check of the level");
     assert_eq!(check.title.as_deref(), Some(level.title.as_str()));
-    assert_eq!((check.settings["beam"].value.clone(), check.settings["beam"].from.as_str()), (6.into(), "header"));
+    assert_eq!(
+        (check.settings["spacing_y"].value.clone(), check.settings["spacing_y"].from.as_str()),
+        (6.into(), "header")
+    );
     assert_eq!(check.settings["spacing_x"].from, "command-line");
     assert_eq!(check.settings["grid"].from, "default");
     assert_eq!(check.errors.iter().map(|e| e.key.as_deref()).collect::<Vec<_>>(), [Some("grid")]);

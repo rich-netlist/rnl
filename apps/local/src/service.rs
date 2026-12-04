@@ -442,24 +442,24 @@ R1 a b 1k
     fn a_solver_setting_that_is_wrong_is_an_error_in_the_solvers_words() {
         let (_client, server) = pair();
         let mut r = request("/top.sp", "R1 a b 1k\n.end\n");
-        r.config = "beam=0".into();
+        r.config = "grid=0".into();
         let error = solve(&r, &server, &LastSolve::default()).unwrap_err();
-        assert!(error.contains("the beam must be at least 1"), "{error}");
+        assert!(error.contains("the grid must be a number above 0"), "{error}");
     }
 
     #[test]
     fn the_table_of_settings_and_the_check_are_the_solvers() {
         let table = table();
         assert_eq!(table["version"], 1);
-        assert!(table["settings"].as_array().is_some_and(|s| s.iter().any(|row| row["key"] == "beam")));
+        assert!(table["settings"].as_array().is_some_and(|s| s.iter().any(|row| row["key"] == "grid")));
         // settings that do: ok, and each says where it comes from
-        let checked = check(&Check { config: "beam=8,layout=\"rows\"".into() }).unwrap();
+        let checked = check(&Check { config: "grid=2,spacing_x=3".into() }).unwrap();
         assert_eq!(checked["ok"], true);
-        assert_eq!(checked["levels"][0]["settings"]["beam"]["from"], "command-line");
+        assert_eq!(checked["levels"][0]["settings"]["grid"]["from"], "command-line");
         // settings that do not: not ok, and the error says which setting
-        let checked = check(&Check { config: "beam=0".into() }).unwrap();
+        let checked = check(&Check { config: "grid=0".into() }).unwrap();
         assert_eq!(checked["ok"], false);
-        assert_eq!(checked["levels"][0]["errors"][0]["key"], "beam");
+        assert_eq!(checked["levels"][0]["errors"][0]["key"], "grid");
     }
 
     /// The lines a streamed solve of `request` tells, read as the page reads them.

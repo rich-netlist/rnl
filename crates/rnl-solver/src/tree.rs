@@ -285,15 +285,7 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
         notes.push(rank.note(tree.s));
     }
     let Evaluated { placed, routing, entry } = tree.given(best);
-    let candidate = Candidate {
-        values: arr.values.clone(),
-        ways: arr.ways.clone(),
-        rows: Vec::new(),
-        apart: Vec::new(),
-        even: false,
-        columns: false,
-        origin: "tree",
-    };
+    let candidate = Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
     let arrangement = Some((arr.clone(), tree.groups.clone()));
     Laid { candidate, placed, routing, entry, notes, arrangement, others }
 }
@@ -2439,15 +2431,8 @@ impl<'a> Tree<'a> {
     /// rounds when the budget ran out before the initial placement separated overlapping symbols.
     fn evaluate_fallback(&self, arr: &Arrangement, work: &mut Work) -> Evaluated {
         let s = self.s;
-        let candidate = Candidate {
-            values: arr.values.clone(),
-            ways: arr.ways.clone(),
-            rows: Vec::new(),
-            apart: Vec::new(),
-            even: false,
-            columns: false,
-            origin: "tree",
-        };
+        let candidate =
+            Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
         let orient = orientation_relations(s, &candidate);
         let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
         let rels = self.relations(arr, &actual);
@@ -2458,15 +2443,8 @@ impl<'a> Tree<'a> {
 
     pub(crate) fn evaluate_rounds(&self, arr: &Arrangement, rounds: usize, work: &mut Work) -> (Evaluated, usize) {
         let (problem, s) = (self.problem, self.s);
-        let candidate = Candidate {
-            values: arr.values.clone(),
-            ways: arr.ways.clone(),
-            rows: Vec::new(),
-            apart: Vec::new(),
-            even: false,
-            columns: false,
-            origin: "tree",
-        };
+        let candidate =
+            Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
         let orient = orientation_relations(s, &candidate);
         let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
         let rels = self.relations(arr, &actual);

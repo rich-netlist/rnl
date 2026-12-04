@@ -91,7 +91,7 @@ export interface Checked {
   ok: boolean;
   levels: {
     title: string | null;
-    /** The layout in effect: "lines", "rows" or "tree". */
+    /** The layout in effect: "lines" or "tree". */
     layout: string;
     settings: Record<string, CheckedSetting>;
     /** The keys of `settings` that the layout does not use, or that are shown only for other values of the settings. */

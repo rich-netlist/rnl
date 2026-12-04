@@ -61,19 +61,18 @@ fn defaults_command_prints_accepted_named_parameters() {
     let text = String::from_utf8(output.stdout).unwrap();
     // a line for each layout, the default first, of the settings that layout uses
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3);
-    for (line, layout) in lines.iter().zip(["lines", "rows", "tree"]) {
+    assert_eq!(lines.len(), 2);
+    for (line, layout) in lines.iter().zip(["lines", "tree"]) {
         assert!(line.starts_with(&format!("layout=\"{layout}\", ")), "{line}");
         assert!(SolverOptions::default().with_config(line).is_ok(), "{line}");
         assert!(line.contains("seconds=10"), "{line}");
         // safety_seconds is of the limits work and seed, not of the default time
         assert!(!line.contains("safety_seconds"), "{line}");
-        assert_eq!(line.contains("beam=4"), layout == "rows", "{line}");
-        assert_eq!(line.contains("candidates=256"), layout == "rows", "{line}");
+        assert!(!line.contains("beam=") && !line.contains("candidates="), "{line}");
         assert_eq!(line.contains("spacing_x=0"), layout == "lines", "{line}");
     }
     // --layout gives the line of one layout
-    assert_eq!(String::from_utf8(rnl(&["--layout", "rows"]).stdout).unwrap().trim(), lines[1]);
+    assert_eq!(String::from_utf8(rnl(&["--layout", "tree"]).stdout).unwrap().trim(), lines[1]);
     // and, with --json, the rows of the table that apply to it
     let table: serde_json::Value = serde_json::from_slice(&rnl(&["--json", "--layout", "tree"]).stdout).unwrap();
     assert_eq!(table["layout"], "tree");
@@ -81,7 +80,7 @@ fn defaults_command_prints_accepted_named_parameters() {
         table[list].as_array().unwrap().iter().map(|r| r[key].as_str().unwrap().to_string()).collect()
     };
     assert!(names("settings", "key").contains(&"grid".to_string()));
-    assert!(!names("settings", "key").contains(&"beam".to_string()));
+    assert!(!names("settings", "key").contains(&"spacing_x".to_string()));
     assert!(names("objectives", "name").contains(&"turns".to_string()));
     assert!(names("stages", "name").contains(&"tree".to_string()));
     assert!(!names("stages", "name").contains(&"lines".to_string()));
@@ -95,7 +94,8 @@ fn defaults_command_prints_accepted_named_parameters() {
     assert_eq!(whole, rnl_cli::solver_table::settings_table_json());
     // a layout the solver does not have is refused; --layout is an option of solver-defaults only
     assert_eq!(rnl(&["--layout", "grid"]).status.code(), Some(2));
-    let check = Command::new(env!("CARGO_BIN_EXE_rnl")).args(["check", "x.sp", "--layout", "rows"]).output().unwrap();
+    assert_eq!(rnl(&["--layout", "rows"]).status.code(), Some(2));
+    let check = Command::new(env!("CARGO_BIN_EXE_rnl")).args(["check", "x.sp", "--layout", "tree"]).output().unwrap();
     assert_eq!(check.status.code(), Some(2));
 }
 

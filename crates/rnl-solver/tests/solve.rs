@@ -64,9 +64,9 @@ R6 m b 1k
         sizes.sort_unstable();
         sizes
     };
-    // in rows, which route the trees as the line layout does in far less time; the skeleton of the
-    // line layout is given back as the wires are (`join_tests` in the crate)
-    let options = SolverOptions::default().with_config(r#"layout="rows", limit="seed""#).unwrap();
+    // to the seed of the line layout, which is quick; its skeleton is given back as the wires are
+    // (`join_tests` in the crate)
+    let options = SolverOptions::default().with_config(r#"limit="seed""#).unwrap();
     let apart = solve(&p, &options);
     assert!(apart.report.unrouted.is_empty(), "{:?}", apart.report.unrouted);
     assert_eq!(parts(&apart), [2, 2, 2], "{:?}", apart.solution.wires);

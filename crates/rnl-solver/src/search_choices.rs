@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn candidate(values: Vec<Orient>, ways: Vec<usize>) -> Candidate {
-        Candidate { values, ways, rows: vec![], apart: vec![], even: false, columns: false, origin: "tree" }
+        Candidate { values, ways, rows: vec![], origin: "tree" }
     }
 
     #[test]

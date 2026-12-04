@@ -23,4 +23,4 @@ R1 a b 1k
 .end
 ```
 
-Generate each drawing with `rnl solve --no-std --solver-options 'budget=candidates:16;time_limit=none' -o solved example.sp`, then render `solved/example.sp`.
+Generate each drawing with `rnl solve --no-std --solver-options 'time_limit=none' -o solved example.sp`, then render `solved/example.sp`.
