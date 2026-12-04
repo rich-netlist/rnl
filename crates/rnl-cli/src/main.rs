@@ -1042,6 +1042,9 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             };
             std::fs::create_dir_all(&out).map_err(io)?;
             let stem = args.file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "out".into());
+            let suffix = if args.png { "png" } else { "svg" };
+            let titles: Vec<&str> = r.model.levels.iter().map(|lv| lv.title.as_str()).collect();
+            let names = level_file_names(&stem, &titles, suffix);
             for (k, lv) in r.model.levels.iter().enumerate() {
                 let render = rnl_render::RenderOptions {
                     flylines: args.flylines,
@@ -1060,17 +1063,12 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                     }
                     None => rnl_render::svg(lv, &render),
                 };
-                let suffix = if args.png { "png" } else { "svg" };
-                let name = if k == 0 {
-                    format!("{stem}.{suffix}")
-                } else {
-                    format!("{stem}.{}.{suffix}", sanitize(&lv.title))
-                };
+                let name = &names[k];
                 if let Some(fonts) = &fonts {
                     let image = rnl_cli::png::draw(&svg, args.scale, fonts).map_err(|e| {
                         Said::new(codes::CLI_RENDER_PNG_FAILED, format!("{name}: no PNG image is drawn: {e}"))
                     })?;
-                    std::fs::write(out.join(&name), image.png).map_err(io)?;
+                    std::fs::write(out.join(name), image.png).map_err(io)?;
                     if !image.missing.is_empty() {
                         eprintln!(
                             "warning: {}: {name}: no font maps {} of its characters, drawn as empty boxes: {}; give a font that has them with --font FILE",
@@ -1080,9 +1078,9 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                         );
                     }
                 } else {
-                    std::fs::write(out.join(&name), svg).map_err(io)?;
+                    std::fs::write(out.join(name), svg).map_err(io)?;
                 }
-                println!("{}", out.join(&name).display());
+                println!("{}", out.join(name).display());
             }
             let errors = r.diagnostics().iter().filter(|d| d.severity == Severity::Error).count();
             if errors > 0 {
@@ -1261,6 +1259,38 @@ fn replace_records(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said>
 
 fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect()
+}
+
+/// The file each level of `render` is written to: the first level's `STEM.SUFFIX`, each other's
+/// `STEM.TITLE.SUFFIX` with the characters a file name may not hold made `_`. Two titles may come to
+/// one name, `A+B` and `A_B`, or to names that differ in case alone, one file on a disk that ignores
+/// case: the second and any later one get `-K` after the title, K the level's number in the list,
+/// and more `-K` while the name is taken, so that each level has a file of its own and the names do
+/// not depend on anything but the levels.
+fn level_file_names(stem: &str, titles: &[&str], suffix: &str) -> Vec<String> {
+    let mut taken = std::collections::HashSet::new();
+    let mut names = Vec::with_capacity(titles.len());
+    for (k, title) in titles.iter().enumerate() {
+        let mut base = if k == 0 { stem.to_string() } else { format!("{stem}.{}", sanitize(title)) };
+        while !taken.insert(format!("{base}.{suffix}").to_lowercase()) {
+            base = format!("{base}-{k}");
+        }
+        names.push(format!("{base}.{suffix}"));
+    }
+    names
+}
+
+#[cfg(test)]
+mod level_file_name_tests {
+    use super::level_file_names;
+
+    #[test]
+    fn each_level_is_written_to_a_file_of_its_own() {
+        let names = level_file_names("t", &["t.sp", "A+B", "A_B", "a_b", "A_B-2", "C"], "svg");
+        assert_eq!(names, ["t.svg", "t.A_B.svg", "t.A_B-2.svg", "t.a_b-3.svg", "t.A_B-2-4.svg", "t.C.svg"]);
+        // titles that do not meet keep their names
+        assert_eq!(level_file_names("t", &["t.sp", "A+B", "C"], "png"), ["t.png", "t.A_B.png", "t.C.png"]);
+    }
 }
 
 #[cfg(test)]
