@@ -684,19 +684,19 @@ fn solve_statuses(with: &Interpretation, without: &Interpretation) -> HashMap<us
 }
 
 /// The snapshot of `entry` for the editor interface, with the parts `parts` asks for, from the
-/// same interpretation as its Document; the Document in it is built as `options` ask. Fails as
-/// [`build`] does.
+/// same interpretation as its Document; the Document in it is the one [`build`] gives with
+/// `options`, solve status and constraints included. Fails as [`build`] does.
 pub fn snapshot(entry: &str, files: &dyn Provider, options: &BuildOptions, parts: Parts) -> Result<Snapshot, String> {
-    let ws = Workspace::with_formats(files, &options.formats);
-    if ws.read(&slashed(entry)).is_none() {
-        return Err(format!("cannot read {entry}"));
-    }
-    let r = interpret_in(entry, (options.dialect.as_deref(), &options.formats), &ws, &options.runtime)?;
-    // without the drawing, the Document is built only for its files, levels and diagnostics
-    let draw =
-        if parts.drawing { options.clone() } else { BuildOptions { svg: false, primitives: false, ..options.clone() } };
-    let document = document::document(entry, &r, ws.missing.into_inner(), &draw, false, None);
-    Ok(snapshot::snapshot(&r, document, parts, &options.runtime, !options.formats.is_empty()))
+    // without the drawing, the Document is built only for its files, levels and diagnostics, so
+    // nothing that only the drawing shows is made or read for
+    let draw = if parts.drawing {
+        options.clone()
+    } else {
+        BuildOptions { svg: false, primitives: false, status: false, constraints: false, ..options.clone() }
+    };
+    let set = !options.formats.is_empty();
+    let finish = |r: &Interpretation, document| snapshot::snapshot(r, document, parts, &options.runtime, set);
+    Ok(build_in(entry, files, &draw, false, &[], None, false, finish)?.0)
 }
 
 /// The outline of `entry`: what reading its files gives before any RNL is interpreted, the files,
@@ -1659,6 +1659,32 @@ R1 p q 1k
         let l = d["levels"][0].as_object().unwrap();
         assert_eq!(keys(l), "usages host title kind lines scale empty status solve hits net_labels children unplaced");
         assert_eq!(l["solve"], "unsolved");
+    }
+
+    /// A snapshot's drawing is the Document [`build`] gives, solve status and constraints included,
+    /// on documents with records of the solver and several levels; without them asked for, the
+    /// fields are left out of both.
+    #[test]
+    fn a_snapshots_drawing_is_the_built_document() {
+        let all = Parts { drawing: true, host: false, model: false };
+        for case in [
+            "from-0.2/04-hierarchy.sp",
+            "from-0.2/10-constraints-and-priority.sp",
+            "from-0.3/10-numbers-and-rewrite.sp",
+        ] {
+            let path = corpus(&format!("cases-0.4/{case}"));
+            for (status, constraints) in [(true, true), (false, false)] {
+                let options = BuildOptions { svg: false, status, constraints, ..BuildOptions::default() };
+                let built = serde_json::to_value(build(&path, &Disk, &options).unwrap()).unwrap();
+                let s = snapshot(&path, &Disk, &options, all).unwrap();
+                let drawn = serde_json::to_value(s.drawing.unwrap()).unwrap();
+                assert_eq!(drawn, built, "{case} status={status}");
+                for level in built["levels"].as_array().unwrap() {
+                    assert_eq!(level.get("solve").is_some(), status, "{case}");
+                    assert_eq!(level.get("constraints").is_some(), constraints, "{case}");
+                }
+            }
+        }
     }
 
     #[test]
