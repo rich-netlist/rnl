@@ -1214,18 +1214,21 @@ impl<'a> Index<'a> {
             });
         }
         // A compound annotation is one selectable object. Hidden text produces no primitive,
-        // so it contributes neither geometry nor a hit region.
-        let annotation_prims = rnl_render::primitives(lv, &render);
-        for annotation in &lv.annotations {
-            let mut bounds = None::<[f64; 4]>;
-            for primitive in annotation_prims.iter().filter(|p| p.owner == annotation.object_id) {
+        // so it contributes neither geometry nor a hit region. Its bounds are those of the level's
+        // primitives it owns, gathered in one pass over them.
+        let mut annotation_bounds: HashMap<&str, [f64; 4]> = HashMap::new();
+        if !lv.annotations.is_empty() {
+            let owners: HashSet<&str> = lv.annotations.iter().map(|a| a.object_id.as_str()).collect();
+            for primitive in prims.iter().filter(|p| owners.contains(p.owner.as_str())) {
                 let b = primitive.bbox;
-                bounds = Some(match bounds {
-                    None => b,
-                    Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
-                });
+                annotation_bounds
+                    .entry(primitive.owner.as_str())
+                    .and_modify(|a| *a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+                    .or_insert(b);
             }
-            if let Some([x0, y0, x1, y1]) = bounds {
+        }
+        for annotation in &lv.annotations {
+            if let Some(&[x0, y0, x1, y1]) = annotation_bounds.get(annotation.object_id.as_str()) {
                 let object = self.usage_of_kind(lv.level, &annotation.object_id, "annotation");
                 hits.push(Hit {
                     pin: None,
@@ -2155,5 +2158,42 @@ R3 b c 1k
         let (last, tokens) = statement(&lines, 0).unwrap();
         assert_eq!(last, 1);
         assert_eq!(tokens.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["m1", "d", "g", "s", "b", "nch"]);
+    }
+
+    /// Each annotation's hit is the box of the primitives it owns, and only those: two annotations of
+    /// two shapes each, one of them drawn twice, and a symbol beside them.
+    #[test]
+    fn an_annotation_hit_covers_the_primitives_it_owns() {
+        let source = "* annotations\n\
+                      * @RNL(type=\"header\") { @VERSION(\"0.4\") }\n\
+                      R1 a b 1k\n\
+                      * @RNL {\n\
+                      *   $S = @DEFINE-SYMBOL { (0,0) @PIN(terminal=1); (0,2) @PIN(terminal=2); @RECTANGLE {(-1,0) (1,2)} };\n\
+                      *   #R1 => @SET-SYMBOL $S => @PLACE(0, 0);\n\
+                      *   $D = @DEFINE(roles=[]) { @RECTANGLE {(0,0) (2,1)}; @RECTANGLE {(3,2) (4,5)} };\n\
+                      *   $E = @DEFINE(roles=[]) { @RECTANGLE {(0,0) (1,1)}; @LINE {(0,0) (6,-2)} };\n\
+                      *   %a = (10,0) @ANNOTATION $D;\n\
+                      *   %b = (-20,4) @ANNOTATION $E\n\
+                      * }\n\
+                      .end\n";
+        let options = BuildOptions {
+            primitives: true,
+            runtime: rnl_runtime::Options { std: false, ..rnl_runtime::Options::default() },
+            ..BuildOptions::default()
+        };
+        let d = crate::build("a.sp", &crate::MemoryProvider::new().with("a.sp", source), &options).unwrap();
+        let lv = &d.levels[0];
+        let scale = rnl_render::RenderOptions::default().scale;
+        let prims = lv.primitives.as_ref().unwrap();
+        for id in ["%a", "%b"] {
+            let owned: Vec<[f64; 4]> = prims.iter().filter(|p| p.owner == id).map(|p| p.bbox).collect();
+            assert!(owned.len() >= 2, "{id}: {owned:?} {:?}", d.diagnostics);
+            let b =
+                owned.iter().fold(owned[0], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+            let hit = lv.hits.iter().find(|h| h.id.as_deref() == Some(id)).unwrap();
+            assert_eq!(hit.kind, "box");
+            assert_eq!(hit.points, [[b[0] * scale, -b[3] * scale], [b[2] * scale, -b[1] * scale]], "{id}");
+        }
+        assert_eq!(lv.hits.iter().filter(|h| h.id.as_deref().is_some_and(|i| i.starts_with('%'))).count(), 2);
     }
 }
