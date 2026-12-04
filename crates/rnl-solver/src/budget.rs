@@ -55,10 +55,10 @@ pub struct BudgetProgress {
     /// The kind of step that last admitted work, such as "coordinates" or "search"; "complete"
     /// when the budget closed.
     pub stage: &'static str,
-    /// The stage of the solver: "resolve", "structure", "search", "coords", "route", "score",
-    /// "tree" or "lines"; empty before the first.
+    /// The stage of the solver: "resolve", "structure", "tree", "lines" or "respace"; empty before
+    /// the first.
     pub solver_stage: &'static str,
-    /// The candidates admitted so far in this level.
+    /// The arrangements admitted so far in this level.
     pub tried: u64,
     /// The seconds since the level's budget opened, by its clock.
     pub elapsed: f64,
@@ -315,10 +315,6 @@ pub(crate) fn active() -> bool {
 /// Public entry points cannot borrow a caller's budget through an observer callback.
 pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
     ACTIVE.set(None, f)
-}
-
-pub(crate) fn continues_rows() -> bool {
-    active() && ACTIVE.with(|c| c.unwrap().limit != RunLimit::Seed)
 }
 
 pub(crate) fn stopped() -> bool {
@@ -829,8 +825,6 @@ mod tests {
         for seconds in 0..400 {
             let options = crate::SolverOptions {
                 objectives: crate::Objectives::none(),
-                beam: 1,
-                budget: crate::Budget { candidates: 0, astar_expansions: 200_000 },
                 run_limit: Some(RunLimit::Time(f64::from(seconds))),
                 ..Default::default()
             };
@@ -871,10 +865,10 @@ mod tests {
                     vec![point()],
                     vec![fact(FactKind::Place { at: PointRef::Origin(0), axis: Axis::X, value: 4.0 })],
                 );
+                p.version = "0.4".into();
                 let options = crate::SolverOptions::without_time_limit();
                 assert_eq!(crate::solve(&p, &options).report.kept, vec![0]);
                 assert_eq!(crate::resolve(&p, &options).kept, vec![0]);
-                p.version = "0.4".into();
                 let stopped =
                     crate::resolve(&p, &crate::SolverOptions { run_limit: Some(RunLimit::Work(0)), ..options });
                 assert_eq!(stopped.budget.unwrap().work, 0);

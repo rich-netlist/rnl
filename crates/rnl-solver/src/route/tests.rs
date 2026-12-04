@@ -268,8 +268,7 @@ fn modern_solve_preserves_tree_identity_and_reports_forced_connections() {
             pins: [a, b].into_iter().map(|object| PointRef::Pin { object, pin: 0, terminal: "g".into() }).collect(),
         })
         .collect();
-    let mut options =
-        SolverOptions::without_time_limit().with_overrides("budget=candidates:0,astar_expansions:0").unwrap();
+    let mut options = SolverOptions::without_time_limit().with_overrides("budget=astar_expansions:0").unwrap();
     // the line layout draws its own tracks, which join no ROUTE trees, and takes them over the
     // group-tree layout's, whose two false joins rank first
     let lines = crate::solve(&p, &options);
@@ -343,8 +342,7 @@ fn a_pin_position_does_not_become_an_electrical_junction_during_fallback() {
             wires: vec![0],
             pins: vec![PointRef::Pin { object: 1, pin: 0, terminal: "g".into() }],
         }];
-        let options =
-            SolverOptions::without_time_limit().with_overrides("budget=candidates:0,astar_expansions:0").unwrap();
+        let options = SolverOptions::without_time_limit().with_overrides("budget=astar_expansions:0").unwrap();
         let solved = crate::solve(&p, &options);
         assert_eq!(solved.solution.branches.len(), usize::from(electrical));
         let written = rnl_runtime::solution::write_record(&p, &solved.solution, "test", "");

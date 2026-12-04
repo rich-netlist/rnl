@@ -48,7 +48,7 @@ fn tree_file_setting_writes_a_result_that_reopens_solved() {
     };
     assert_eq!(rnl_view::build("main.sp", &saved, &build).unwrap().levels[0].solve, Some("solved"));
     let changed =
-        MemoryProvider::new().with("main.sp", &solved.files[0].text.replace("layout=\"tree\"", "layout=\"rows\""));
+        MemoryProvider::new().with("main.sp", &solved.files[0].text.replace("layout=\"tree\"", "layout=\"lines\""));
     assert_eq!(rnl_view::build("main.sp", &changed, &build).unwrap().levels[0].solve, Some("stale"));
 }
 
@@ -101,10 +101,13 @@ R2 shared b 2k
 }
 
 #[test]
-fn an_explicit_rows_tool_setting_overrides_the_tree_file_setting() {
+fn an_explicit_lines_tool_setting_overrides_the_tree_file_setting() {
     let files = MemoryProvider::new().with("main.sp", SOURCE);
     let solved =
-        solve_with_clock(Path::new("main.sp"), &files, &options("layout=\"rows\",work=200000"), &StoppedClock).unwrap();
+        solve_with_clock(Path::new("main.sp"), &files, &options("layout=\"lines\",work=200000"), &StoppedClock)
+            .unwrap();
     assert_eq!(solved.errors, 0);
-    assert!(!solved.levels[0].solved.report.notes.iter().any(|n| n.starts_with("tree:")));
+    // the line layout starts from the group tree's arrangement, so it may note the tree; the first
+    // note says which layout the solve took
+    assert!(solved.levels[0].solved.report.notes[0].contains("settled from the inside out on tables of lines"));
 }

@@ -5,16 +5,16 @@ use rnl_runtime::source::MemoryProvider;
 use std::path::Path;
 
 const MAIN: &str = r#"* settings from everywhere
-* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="fixture",version="1.0"); @SOLVER-CONFIG(spacing_x=2, beam=8, seconds=3, tolerance=-1) }
+* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="fixture",version="1.0"); @SOLVER-CONFIG(spacing_x=2, virtual_weight=0.8, seconds=3, tolerance=-1) }
 .subckt amp a b
 R1 a b 1k
-* @RNL { @SOLVER-CONFIG(beam=6, layout="tree", grid="x") }
+* @RNL { @SOLVER-CONFIG(virtual_weight=0.6, layout="tree", grid="x") }
 .ends
 X1 n1 n2 amp
 R2 n2 0 1k
 .end
 "#;
-const PACKAGE: &str = r#"@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="fixture",version="1.0"); @SOLVER-CONFIG(beam=3, grid=2) }
+const PACKAGE: &str = r#"@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="fixture",version="1.0"); @SOLVER-CONFIG(virtual_weight=0.3, grid=2) }
 "#;
 
 fn files(main: &str) -> MemoryProvider {
@@ -51,7 +51,7 @@ fn each_setting_says_where_it_comes_from_in_the_order_of_14_10() {
     assert_eq!(setting(top, "astar_expansions"), "astar_expansions=200000 (default)");
     assert_eq!(setting(top, "grid"), "grid=2 (package:fixture)");
     // the header comes after the package
-    assert_eq!(setting(top, "beam"), "beam=8 (header)");
+    assert_eq!(setting(top, "virtual_weight"), "virtual_weight=0.8 (header)");
     assert_eq!(setting(top, "spacing_x"), "spacing_x=2 (header)");
     assert_eq!(setting(top, "spacing_y"), "spacing_y=4 (command-line)");
     // where a setting of the file or a package is written
@@ -60,7 +60,7 @@ fn each_setting_says_where_it_comes_from_in_the_order_of_14_10() {
     assert_eq!(top.settings["spacing_y"].at, None);
     // the level after the header
     let amp = level(&c, "amp");
-    assert_eq!(setting(amp, "beam"), "beam=6 (level)");
+    assert_eq!(setting(amp, "virtual_weight"), "virtual_weight=0.6 (level)");
     assert_eq!(setting(amp, "layout"), "layout=\"tree\" (level)");
     assert_eq!(setting(top, "layout"), "layout=\"lines\" (default)");
 }
@@ -115,7 +115,7 @@ fn a_bad_value_of_the_file_is_an_error_for_its_key_and_the_value_before_it_stays
     assert_eq!(refused.value, "x");
     assert_eq!((refused.from.as_str(), refused.at.as_deref()), ("level", Some("main.sp:5")));
     // the other settings of the same SOLVER-CONFIG apply
-    assert_eq!(setting(amp, "beam"), "beam=6 (level)");
+    assert_eq!(setting(amp, "virtual_weight"), "virtual_weight=0.6 (level)");
     assert_eq!(setting(amp, "layout"), "layout=\"tree\" (level)");
     // and so it reads in the text
     let lines = rnl_cli::solve::check_lines(&c);
@@ -129,7 +129,7 @@ fn a_bad_value_of_the_file_is_an_error_for_its_key_and_the_value_before_it_stays
 #[test]
 fn every_bad_value_of_the_command_line_is_an_error_not_only_the_first() {
     let tool = [
-        ToolSettings::Config("beam=0, layout=\"zig\", spacing_x=30".into()),
+        ToolSettings::Config("grid=0, layout=\"zig\", spacing_x=30".into()),
         ToolSettings::Config("limit=\"work\"".into()),
         ToolSettings::Config("unknown=1".into()),
     ];
@@ -141,8 +141,8 @@ fn every_bad_value_of_the_command_line_is_an_error_not_only_the_first() {
     assert_eq!(
         keyed(&l.errors),
         [
-            "beam: the beam must be at least 1",
-            "layout: layout must be \"rows\", \"tree\", or \"lines\"",
+            "grid: the grid must be a number above 0, not 0",
+            "layout: layout must be \"tree\" or \"lines\"",
             "spacing_x: spacing_x must be an integer from -1 to 20",
             "limit: limit=\"work\" requires work=COUNT",
         ]
@@ -150,12 +150,12 @@ fn every_bad_value_of_the_command_line_is_an_error_not_only_the_first() {
     assert_eq!(keyed(&l.warnings), ["unknown: unknown solver setting unknown; ignored"]);
     // a text that does not read is one error, of no key
     let c =
-        check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &[ToolSettings::Config("beam=".into())])
+        check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &[ToolSettings::Config("grid=".into())])
             .unwrap();
     assert_eq!(c.levels[0].errors.len(), 1);
     assert_eq!(c.levels[0].errors[0].key, None);
     // a value with an error is not in effect
-    assert_eq!(setting(l, "beam"), "beam=4 (default)");
+    assert_eq!(setting(l, "grid"), "grid=1 (default)");
     // with a file, the command line's errors are every level's
     let c = check(MAIN, &tool);
     assert!(c.levels.iter().all(|l| l.errors.iter().filter(|e| e.refused.is_none()).count() == 4), "{c:?}");
@@ -163,30 +163,30 @@ fn every_bad_value_of_the_command_line_is_an_error_not_only_the_first() {
 
 #[test]
 fn the_old_options_text_is_checked_item_by_item() {
-    let tool = [ToolSettings::Options("beam=0;grid=0;time_limit=none;tolerance=1e-3".into())];
+    let tool = [ToolSettings::Options("grid=0;spacing_x=30;time_limit=none;tolerance=1e-3".into())];
     let c = check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &tool).unwrap();
     let l = &c.levels[0];
     assert_eq!(keyed(&l.errors).len(), 2, "{:?}", l.errors);
     assert!(l.errors.iter().all(|e| e.message.starts_with("--solver-options: ")));
-    assert_eq!(l.errors.iter().map(|e| e.key.as_deref()).collect::<Vec<_>>(), [Some("beam"), Some("grid")]);
+    assert_eq!(l.errors.iter().map(|e| e.key.as_deref()).collect::<Vec<_>>(), [Some("grid"), Some("spacing_x")]);
     assert_eq!(setting(l, "time_limit"), "time_limit=false (command-line)");
     assert_eq!(setting(l, "tolerance"), "tolerance=0.001 (command-line)");
     assert!(keyed(&l.warnings).iter().any(|w| w.contains("--solver-options is deprecated")));
     // a good text has no error
-    let tool = [ToolSettings::Options("beam=2;time_limit=none".into())];
+    let tool = [ToolSettings::Options("grid=2;time_limit=none".into())];
     assert!(check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &tool).unwrap().ok);
 }
 
 #[test]
 fn the_old_options_text_takes_a_string_in_double_quotes_before_another_key() {
     // `layout="tree"` as the named syntax writes it, or `layout=tree`, followed by another key
-    for text in ["layout=\"tree\";beam=2", "layout=tree;beam=2", "beam=2;layout=\"tree\""] {
+    for text in ["layout=\"tree\";grid=2", "layout=tree;grid=2", "grid=2;layout=\"tree\""] {
         let tool = [ToolSettings::Options(text.into())];
         let c = check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &tool).unwrap();
         let l = &c.levels[0];
         assert!(l.errors.is_empty(), "{text}: {:?}", l.errors);
         assert_eq!(setting(l, "layout"), "layout=\"tree\" (command-line)", "{text}");
-        assert_eq!(setting(l, "beam"), "beam=2 (command-line)", "{text}");
+        assert_eq!(setting(l, "grid"), "grid=2 (command-line)", "{text}");
     }
 }
 
@@ -207,7 +207,7 @@ fn the_run_limit_is_what_limit_work_and_seconds_make_together() {
 
 #[test]
 fn a_solver_config_that_the_reading_fails_is_an_error_of_its_level() {
-    let main = MAIN.replace("@SOLVER-CONFIG(beam=6", "@SOLVER-CONFIG(beam=[[1]]");
+    let main = MAIN.replace("@SOLVER-CONFIG(virtual_weight=0.6", "@SOLVER-CONFIG(virtual_weight=[[1]]");
     let c = check(&main, &[]);
     assert!(!c.ok);
     let amp = level(&c, "amp");
@@ -227,7 +227,6 @@ fn a_spacing_is_warned_of_only_where_the_layout_does_not_space_by_it() {
     };
     assert!(!unused(&check(main, &[ToolSettings::Config("spacing_x=2".into())])));
     assert!(!unused(&check(main, &[ToolSettings::Config("spacing_x=2,layout=\"lines\"".into())])));
-    assert!(unused(&check(main, &[ToolSettings::Config("spacing_x=2,layout=\"rows\"".into())])));
     assert!(unused(&check(main, &[ToolSettings::Config("spacing_x=2,layout=\"tree\"".into())])));
 }
 
@@ -237,29 +236,19 @@ fn each_level_says_its_layout_and_the_settings_it_does_not_use() {
     // the top level lays out in lines, by default; amp in a tree, as its own SOLVER-CONFIG says
     let (top, amp) = (level(&c, "main.sp"), level(&c, "amp"));
     assert_eq!((top.layout.as_str(), amp.layout.as_str()), ("lines", "tree"));
-    // beam and candidates are of the rows layout only, the spacings, the weights and nudge_wires of
-    // lines only; safety_seconds is shown only under the limits work and seed
-    assert_eq!(top.unused, ["beam", "candidates", "safety_seconds"]);
+    // the spacings, the weights and nudge_wires are of lines only; safety_seconds is shown only
+    // under the limits work and seed
+    assert_eq!(top.unused, ["safety_seconds"]);
     assert_eq!(
         amp.unused,
-        [
-            "beam",
-            "candidates",
-            "lines_order",
-            "lines_weights",
-            "nudge_wires",
-            "safety_seconds",
-            "spacing_x",
-            "spacing_y",
-            "virtual_weight"
-        ]
+        ["lines_order", "lines_weights", "nudge_wires", "safety_seconds", "spacing_x", "spacing_y", "virtual_weight"]
     );
     // the settings a layout does not use are still in effect, as the solver reads them
-    assert!(top.settings.contains_key("beam"));
-    let rows = check(MAIN, &[ToolSettings::Config("layout=\"rows\"".into())]);
-    assert_eq!(level(&rows, "main.sp").layout, "rows");
+    assert!(amp.settings.contains_key("virtual_weight"));
+    let tree = check(MAIN, &[ToolSettings::Config("layout=\"tree\"".into())]);
+    assert_eq!(level(&tree, "main.sp").layout, "tree");
     assert_eq!(
-        level(&rows, "main.sp").unused,
+        level(&tree, "main.sp").unused,
         ["lines_order", "lines_weights", "nudge_wires", "safety_seconds", "spacing_x", "spacing_y", "virtual_weight"]
     );
     let work = check(MAIN, &[ToolSettings::Config("limit=\"work\",work=100".into())]);
@@ -272,10 +261,12 @@ fn the_text_names_the_layout_first_and_leaves_out_what_it_does_not_use() {
     let at = |title: &str| lines.iter().position(|l| l == &format!("level {title}:")).unwrap();
     assert_eq!(lines[at("main.sp") + 1], "  layout=\"lines\" (default)");
     assert!(lines[at("amp") + 1].starts_with("  layout=\"tree\" (level, "), "{lines:?}");
-    // amp's beam=6 and the header's spacing_x=2 are left out of its settings; beam is warned of
+    // amp's virtual_weight=0.6 and the header's spacing_x=2 are left out of its settings, and
+    // warned of
     let amp: Vec<&String> = lines[at("amp") + 1..].iter().take_while(|l| l.starts_with("  ")).collect();
-    assert!(!amp.iter().any(|l| l.starts_with("  beam=") || l.starts_with("  spacing_x=")), "{amp:?}");
-    assert!(amp.iter().any(|l| l.starts_with("  warning: beam: beam is used only by the rows layout")), "{amp:?}");
+    assert!(!amp.iter().any(|l| l.starts_with("  virtual_weight=") || l.starts_with("  spacing_x=")), "{amp:?}");
+    let warned = "  warning: virtual_weight: virtual_weight is used only by the lines layout";
+    assert!(amp.iter().any(|l| l.starts_with(warned)), "{amp:?}");
     assert!(amp.iter().any(|l| l.starts_with("  grid=")), "{amp:?}");
 }
 
@@ -295,13 +286,13 @@ mod command {
 
     #[test]
     fn exits_with_1_on_an_error_with_0_without_and_with_2_on_a_wrong_command_line() {
-        let out = rnl(&["solve", "--check", "--json", "--solver-config", "beam=0"]);
+        let out = rnl(&["solve", "--check", "--json", "--solver-config", "grid=0"]);
         assert_eq!(out.status.code(), Some(1));
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(json["ok"], false);
         assert_eq!(json["levels"][0]["title"], serde_json::Value::Null);
-        assert_eq!(json["levels"][0]["errors"][0]["key"], "beam");
-        assert_eq!(json["levels"][0]["settings"]["beam"], serde_json::json!({"value": 4, "from": "default"}));
+        assert_eq!(json["levels"][0]["errors"][0]["key"], "grid");
+        assert_eq!(json["levels"][0]["settings"]["grid"], serde_json::json!({"value": 1, "from": "default"}));
         let out = rnl(&["solve", "--check", "--json", "--solver-config", "lines_weights=[3, 5]"]);
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(

@@ -52,7 +52,7 @@ pub struct CheckedLevel {
     pub settings: BTreeMap<String, CheckedSetting>,
     /// The keys of `settings` that the layout does not use, as the table of the settings says
     /// (`applies`), or that are shown only for other values of the settings (`shown_when`), such
-    /// as `beam` under the lines layout or `safety_seconds` under the limit `time`. A key set to a
+    /// as `spacing_x` under the tree layout or `safety_seconds` under the limit `time`. A key set to a
     /// value other than its default that the layout ignores has a warning too.
     pub unused: Vec<String>,
     /// What a solve ignores and says so: a run setting written in the file, a key the solver does

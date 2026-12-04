@@ -130,11 +130,11 @@ def guard(path, minimum_free_gib):
 
 def normalize_options(value):
     # Main's sig2 formatter is legacy text; S2's sig3 formatter is structured JSON.
-    # Preserve every main field and its canonical order rather than translating it. The six fields
-    # of 0.3 come first; a level of 0.4 adds its own after them (run, report_hints, tree_work, ...).
+    # Preserve every main field and its canonical order rather than translating it. The five fields
+    # of every level come first; a level adds its own after them (run, report_hints, tree_work, ...).
     if isinstance(value,str) and value.startswith('tolerance='):
         fields = value.split(';')
-        keys = ('tolerance','grid','objectives','beam','budget','time_limit')
+        keys = ('tolerance','grid','objectives','budget','time_limit')
         if len(fields)<len(keys) or any(part.partition('=')[0]!=key for part,key in zip(fields,keys)) or any(c.isspace() for c in value):
             raise ValueError('invalid legacy canonical field order/completeness')
         extra = [part.partition('=') for part in fields[len(keys):]]
@@ -148,8 +148,8 @@ def normalize_options(value):
             parsed=float(number)
             if not math.isfinite(parsed) or parsed<0 or (strict_positive and parsed==0):
                 raise ValueError('invalid legacy canonical '+name)
-        if not re.fullmatch(r'[1-9][0-9]*',settings['beam']) or not re.fullmatch(r'candidates:[0-9]+,astar_expansions:[0-9]+',settings['budget']):
-            raise ValueError('invalid legacy canonical beam/budget')
+        if not re.fullmatch(r'astar_expansions:[0-9]+',settings['budget']):
+            raise ValueError('invalid legacy canonical budget')
         if settings['objectives']!='none':
             for layer in settings['objectives'].split(','):
                 terms,sep,tolerance=layer.partition('~')

@@ -5,7 +5,7 @@
 //! the candidate as it will be drawn: the positions and orientations the coordinate LP gave it
 //! (`crate::coords`) and its wires, those routed for the ROUTEs (`crate::route`) and those written
 //! (13.1), drawn by their mode. Before routing, the routing objectives measure the straight
-//! connections of each net; that is the estimate the driver picks the candidates to route by.
+//! connections of each net.
 //!
 //! **The order of candidates** ([`order`]) has four counts ahead of the objectives, as the
 //! solver's own rules rank after every fact and before every objective (8.5, 11.7): first the

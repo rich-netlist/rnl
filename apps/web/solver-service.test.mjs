@@ -13,10 +13,10 @@ const FAKE = `
 const args = process.argv.slice(2);
 const fs = require("fs");
 if (args[0] === "--version") { console.log("rnl 0.0.0 (fake)"); process.exit(0); }
-if (args[0] === "solver-defaults") { console.log(JSON.stringify({ version: 1, settings: [{ key: "beam", type: "integer" }], args })); process.exit(0); }
+if (args[0] === "solver-defaults") { console.log(JSON.stringify({ version: 1, settings: [{ key: "grid", type: "integer" }], args })); process.exit(0); }
 if (args[0] === "solve" && args.includes("--check")) {
   const config = args[args.indexOf("--solver-config") + 1] || "";
-  const errors = /beam=0/.test(config) ? [{ key: "beam", message: "the beam must be at least 1" }] : [];
+  const errors = /grid=0/.test(config) ? [{ key: "grid", message: "the grid must be a number above 0, not 0" }] : [];
   console.log(JSON.stringify({ ok: errors.length === 0, levels: [{ title: null, settings: {}, warnings: [], errors }], args }));
   process.exit(errors.length ? 1 : 0);
 }
@@ -106,7 +106,7 @@ test("a solve gives preview the page's build request, files and how they are sea
     const files = { "/top.sp": "* top\n.include cell.inc\n", "/cell.inc": "* cell\n", "/<pool>/packages/p.rnl": "pkg", "/<pool>/lib/x.inc": "inc", "/P/a.rnl": "pkg" };
     const pool = ["/<pool>/packages/p.rnl", "/<pool>/lib/x.inc"];
     const { status, json } = await call(s.port, "POST", SOLVE, { entry: "/top.sp", files, pool, package_dirs: ["/P"], search_paths: ["/P"],
-      auto_include: true, library_prefix: "/<pool>", config: "beam=8" });
+      auto_include: true, library_prefix: "/<pool>", config: "grid=2" });
     assert.equal(status, 200);
     const seen = json.document.seen;
     // preview reads the request alone, the files in it by the page's paths, written where it runs and nothing else
@@ -117,7 +117,7 @@ test("a solve gives preview the page's build request, files and how they are sea
     assert.deepEqual(seen.request, { entry: "/top.sp", files, pool, package_dirs: ["/P"], search_paths: ["/P"], auto_include: true,
       library_prefix: "/<pool>", library_edits: {}, formats: {} });
     // the settings are the server's then the page's, named parameters
-    assert.equal(seen.args[seen.args.indexOf("--solver-config") + 1], "seconds=120,beam=8");
+    assert.equal(seen.args[seen.args.indexOf("--solver-config") + 1], "seconds=120,grid=2");
     assert.deepEqual(json.report, { levels: [] });
     // nothing is left behind
     assert.deepEqual(await readdir(join(s.dir, "work")), []);
@@ -289,7 +289,7 @@ test("the table of the solver's settings is what rnl solver-defaults --json prin
     const { status, json } = await call(s.port, "GET", "/rnl-solver/table");
     assert.equal(status, 200);
     assert.equal(json.version, 1);
-    assert.deepEqual(json.settings, [{ key: "beam", type: "integer" }]);
+    assert.deepEqual(json.settings, [{ key: "grid", type: "integer" }]);
     assert.deepEqual(json.args, ["solver-defaults", "--json"]);
     assert.equal((await call(s.port, "POST", "/rnl-solver/table", {})).status, 405);
   } finally { await s.close(); }
@@ -298,15 +298,15 @@ test("the table of the solver's settings is what rnl solver-defaults --json prin
 test("a check of settings is what rnl solve --check --json prints, the server's settings first, and errors are an answer, not a failure", async () => {
   const s = await serve("seconds=120");
   try {
-    const good = await call(s.port, "POST", "/rnl-solver/check", { config: "beam=8" });
+    const good = await call(s.port, "POST", "/rnl-solver/check", { config: "grid=2" });
     assert.equal(good.status, 200);
     assert.equal(good.json.ok, true);
-    assert.deepEqual(good.json.args, ["solve", "--check", "--json", "--solver-config", "seconds=120,beam=8"]);
+    assert.deepEqual(good.json.args, ["solve", "--check", "--json", "--solver-config", "seconds=120,grid=2"]);
     // exit 1 with the problems printed: the page gets them, by key
-    const bad = await call(s.port, "POST", "/rnl-solver/check", { config: "beam=0" });
+    const bad = await call(s.port, "POST", "/rnl-solver/check", { config: "grid=0" });
     assert.equal(bad.status, 200);
     assert.equal(bad.json.ok, false);
-    assert.deepEqual(bad.json.levels[0].errors, [{ key: "beam", message: "the beam must be at least 1" }]);
+    assert.deepEqual(bad.json.levels[0].errors, [{ key: "grid", message: "the grid must be a number above 0, not 0" }]);
     assert.equal((await call(s.port, "GET", "/rnl-solver/check")).status, 405);
   } finally { await s.close(); }
 });

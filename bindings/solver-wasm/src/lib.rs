@@ -505,7 +505,7 @@ R1 a b 1k
     fn a_cancel_gives_nothing_back_and_a_bad_request_says_why() {
         let answer = solve(&request(serde_json::json!({})), &|| 0., &|_| false);
         assert!(matches!(answer, Answer::Cancelled { cancelled: true }), "{answer:?}");
-        let answer = solve(&request(serde_json::json!({ "solver_config": "beam=0" })), &|| 0., &|_| true);
+        let answer = solve(&request(serde_json::json!({ "solver_config": "grid=0" })), &|| 0., &|_| true);
         assert!(matches!(&answer, Answer::Error { error } if error.starts_with("solver_config:")), "{answer:?}");
         assert!(matches!(solve(b"{", &|| 0., &|_| true), Answer::Error { .. }));
         let answer = solve(br#"{"files":{}}"#, &|| 0., &|_| true);

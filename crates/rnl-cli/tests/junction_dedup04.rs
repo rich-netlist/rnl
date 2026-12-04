@@ -99,7 +99,7 @@ R3 n c 1k
 .end
 "#;
     let files = MemoryProvider::new().with("main.sp", text);
-    for layout in ["rows", "lines"] {
+    for layout in ["tree", "lines"] {
         let options = SolveOptions {
             std: false,
             solver: SolverOptions::default().with_config(&format!("layout=\"{layout}\",limit=\"seed\"")).unwrap(),

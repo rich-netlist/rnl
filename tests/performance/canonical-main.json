@@ -1,31 +1,31 @@
 {
   "stdout_replay_lines": [
-    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;beam=4;budget=candidates:256,astar_expansions:200000;time_limit=none;run=work:35282591;report_hints=false;tree_work=false;junction_utf8=244a554e4354494f4e",
-    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;beam=4;budget=candidates:256,astar_expansions:200000;time_limit=none;run=work:99999862;report_hints=false;tree_work=30015681;junction_utf8=244a554e4354494f4e"
+    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:35558539;report_hints=false;tree_work=false;junction_utf8=244a554e4354494f4e",
+    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;tree_work=30527178;junction_utf8=244a554e4354494f4e"
   ],
   "profile_options_canonical": [
-    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;beam=4;budget=candidates:256,astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;junction_utf8=244a554e4354494f4e",
-    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;beam=4;budget=candidates:256,astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;junction_utf8=244a554e4354494f4e"
+    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;junction_utf8=244a554e4354494f4e",
+    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;junction_utf8=244a554e4354494f4e"
   ],
   "profile_problem_hashes": [
-    "sig2:7c6786db3408ead6.b8799ac251efa5a2",
-    "sig2:a0a0989e2ab621c5.b8799ac251efa5a2"
+    "sig2:7c6786db3408ead6.e332b23fea2239be",
+    "sig2:e339f989289e9cee.e332b23fea2239be"
   ],
   "record_hashes": [
-    "sig2:a0a0989e2ab621c5.f879253eb18bac0c",
-    "sig2:7c6786db3408ead6.a20d5ccdcea5f78d"
+    "sig2:e339f989289e9cee.a85ad362f668bc85",
+    "sig2:7c6786db3408ead6.7623b2eb0a8fadc5"
   ],
   "provenance": {
     "case_id": "reviewed-0.4/ota5t.scs",
-    "source_head": "7ef1fb5455f28e1cb3dff00447d70b0bbce5aa48",
-    "build": "release, x86_64-pc-windows-msvc",
+    "source_head": "17edf01b0c75bc90388b355d64d6897e1527c5a2",
+    "build": "release, x86_64-pc-windows-msvc, the source head with the change that writes this file",
     "arguments": [
       "--solver-options",
       "time_limit=none",
       "--solver-config",
       "limit=\"work\",work=100000000,safety_seconds=600"
     ],
-    "stdout_sha256": "3f7dcfbd59f0b40a084b0587ddfc7ec6edc69e0691a10541adc931dbf85ddcc8",
-    "profile_sha256": "90f77f1928177f15a5ece32b1c72ccdaabe2991b346e46438d8668ec1f605a6c"
+    "stdout_sha256": "3a7971de43619436f234b8775b84161e4062b92e5307f7601b3076030965e592",
+    "profile_sha256": "7cb7492b2dcc64f4c807b85895199cdd4892eca6784eac47d43890b865e785c4"
   }
 }

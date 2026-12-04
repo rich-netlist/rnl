@@ -32,7 +32,7 @@ const USAGE: &str = concat!(
                                     for each layout with the settings it uses, the default layout
                                     first; with --json the table of the solver's settings, objectives
                                     and stages, each with the layouts it applies to; --layout NAME
-                                    gives those of one layout, lines, rows or tree
+                                    gives those of one layout, lines or tree
   rnl preview FILE [options]        print the solve as the desktop viewer previews it, as JSON; writes nothing
   rnl snapshot FILE [options]       print the editor interface's snapshot, as JSON
   rnl catalog [options]             print the symbols, definitions and sets of the packages, as JSON

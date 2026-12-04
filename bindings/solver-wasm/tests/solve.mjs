@@ -54,17 +54,17 @@ assert.equal(table.settings.find((s) => s.key === "layout").default, "lines");
 assert.ok(table.objectives.length > 0 && table.stages.length > 0 && table.groups.length > 0);
 
 // the settings checked, nothing solved: of each level, and of the solver_config alone
-const checked = solver.check({ ...request, solver_config: 'beam=6,grid="x"' });
+const checked = solver.check({ ...request, solver_config: 'spacing_x=6,grid="x"' });
 assert.equal(checked.ok, false, JSON.stringify(checked));
 assert.equal(checked.levels[0].settings.layout.from, "header");
 assert.equal(checked.levels[0].settings.layout.at, "main.sp:2");
-assert.equal(checked.levels[0].settings.beam.value, 6);
-assert.equal(checked.levels[0].settings.beam.from, "command-line");
+assert.equal(checked.levels[0].settings.spacing_x.value, 6);
+assert.equal(checked.levels[0].settings.spacing_x.from, "command-line");
 assert.deepEqual(checked.levels[0].errors.map((e) => e.key), ["grid"]);
-const alone = solver.check({ solver_config: "beam=0" });
+const alone = solver.check({ solver_config: "grid=0" });
 assert.equal(alone.levels.length, 1);
 assert.equal(alone.levels[0].title, null);
-assert.deepEqual(alone.levels[0].errors.map((e) => e.key), ["beam"]);
+assert.deepEqual(alone.levels[0].errors.map((e) => e.key), ["grid"]);
 assert.match(solver.check({ ...request, files: { "/w/main.sp": source, "\\w\\main.sp": source } }).error, /are one file$/);
 assert.ok(solver.check({ ...request, entry: "/w/other.sp" }).error);
 // a request that is not JSON is refused before the module, which goes on answering
@@ -72,7 +72,7 @@ assert.throws(() => solver.check({ ...request, extra: 1n }), TypeError);
 assert.equal(solver.check(request).ok, true);
 assert.match(solver.solve({ files: {} }).error, /missing field `entry`$/);
 
-const bad = solver.solve({ ...request, solver_config: "beam=0" });
+const bad = solver.solve({ ...request, solver_config: "grid=0" });
 assert.match(bad.error, /^solver_config:/);
 console.log(`solved, respaced and refused through WebAssembly, with ${events.length} progress events`);
 
@@ -113,7 +113,7 @@ assert.match(twice.error, /^files: .* are one file$/);
     },
   });
   const seen = [];
-  const config = 'layout="rows",limit="time",seconds=1';
+  const config = 'limit="time",seconds=1';
   const answer = timed.solve({ ...request, solver_config: config }, (e) => void seen.push(e));
   const done = seen.find((e) => e.event === "level-done");
   assert.equal(done?.status, "time", JSON.stringify(seen).slice(0, 600));
@@ -121,7 +121,7 @@ assert.match(twice.error, /^files: .* are one file$/);
   assert.match(answer.report.text.join("\n"), /\n {2}time: (?!0\.000)\d+\.\d+ s/);
   // the whole file's time: the one level has what is left of it, less than its own 10 seconds
   const shared = [];
-  timed.solve({ ...request, solver_config: 'layout="rows",limit="time",seconds=10', timeall: 5 }, (e) => void shared.push(e));
+  timed.solve({ ...request, solver_config: 'limit="time",seconds=10', timeall: 5 }, (e) => void shared.push(e));
   const level = shared.find((e) => e.event === "level");
   assert.ok(level.limit === "time" && level.seconds > 4 && level.seconds < 5, JSON.stringify(level));
   assert.match(timed.solve({ ...request, timeall: 0 }).error, /^timeall:/);
@@ -186,7 +186,6 @@ if (rnl) {
         'limit="work",work=50000000',
         'limit="work",work=300000000',
         'layout="tree",limit="work",work=300000000',
-        'layout="rows",limit="work",work=3000000',
       ]) {
         const here = solver.solve({ ...request, files: { "/w/main.sp": text }, solver_config: config });
         const there = native(text, config);
@@ -210,10 +209,10 @@ if (rnl) {
   try {
     writeFileSync(join(dir, "main.sp"), source);
     for (const [config, status, file] of [
-      ['beam=6,grid="x"', 1, true],
+      ['spacing_x=6,grid="x"', 1, true],
       ["", 0, true],
-      ["beam=0", 1, false],
-      ['layout="rows",beam=8', 0, false],
+      ["grid=0", 1, false],
+      ['layout="tree",spacing_x=8', 0, false],
     ]) {
       const args = ["solve", ...(file ? [join(dir, "main.sp"), "--no-std"] : []), "--check", "--json"];
       const cli = spawnSync(rnl, [...args, ...(config ? ["--solver-config", config] : [])], { encoding: "utf8" });

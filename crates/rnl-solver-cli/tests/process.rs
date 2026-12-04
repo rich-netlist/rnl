@@ -245,10 +245,12 @@ fn skeleton_command_replays_its_complete_result_and_respects_the_command_boundar
         assert!(replay.status.success(), "{}", String::from_utf8_lossy(&replay.stderr));
         assert_eq!(timed.stdout, replay.stdout);
     }
-    let mut request = input(SolverOptions::without_time_limit());
-    request.levels[0].problem.version = "0.3".into();
-    let bytes = serde_json::to_vec(&rnl_solver_io::encode_input(&request).unwrap()).unwrap();
-    let rejected = process_with(&bytes, &["skeleton"]);
+    // a request of another version, which the encoder refuses to write, made by hand
+    let request = input(SolverOptions::without_time_limit());
+    let text = String::from_utf8(serde_json::to_vec(&rnl_solver_io::encode_input(&request).unwrap()).unwrap()).unwrap();
+    let old = text.replacen("\"version\":\"0.4\"", "\"version\":\"0.3\"", 1);
+    assert_ne!(old, text);
+    let rejected = process_with(old.as_bytes(), &["skeleton"]);
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("0.4"));

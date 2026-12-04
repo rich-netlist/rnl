@@ -19,29 +19,31 @@
 //! conflicts with, and each statement whose facts are in such a group is told which facts were
 //! discarded because of it (the draft 0.3, 8.5).
 //!
-//! The work is in stages (the development plan of solver v1):
+//! The work is in stages:
 //!
 //! - resolution of 8.5 with exact rationals and an incremental simplex (`rational`, `simplex`,
 //!   `model`, `orient`, `resolve`);
-//! - structure-first search over the discrete decisions, configured by the layered objectives
-//!   (`objectives`, `structure`, `search`);
-//! - coordinates by a lexicographic LP, routing of the ROUTEs, layered scoring (`coords`, `route`,
-//!   `score`, `driver`).
+//! - the structure of the level: devices, nets, current depth, groups, what is left to decide
+//!   (`structure`, `group_tree`, `objectives`);
+//! - one of two layouts, which the setting `layout` chooses (14.10): the line layout, the default
+//!   (`lines`, which starts from the group tree's arrangement), and the group-tree layout (`tree`),
+//!   each placing its drawings by a lexicographic LP (`coords`), routing them (`route`) and
+//!   ranking them (`score`). The first note of the report says which one solved the level.
 //!
-//! **Status: stage S5.** [`resolve()`] resolves the facts of a level as 8.5 says, exactly, and gives
-//! a witness, a placement that satisfies every fact kept. [`solve`] then analyses the structure of
-//! the level, searches candidates structure first (rows by current depth, orders, orientations),
-//! places each by a lexicographic LP rounded to the grid, keeping every fact kept, routes the
-//! ROUTEs of the best of them by a rectilinear A* around the symbols (13.7), with branch points
-//! and junctions (13.2), and takes the best by the layered objectives in force on their wires.
-//! `rnl solve` (in `rnl-cli`) solves every level of a document and writes the records back.
+//! The solver solves RNL 0.4 levels: a level of another version is refused with an error.
+//!
+//! [`resolve()`] resolves the facts of a level as 8.5 says, exactly, and gives a witness, a
+//! placement that satisfies every fact kept. [`solve`] then analyses the structure of the level,
+//! lays it out in the layout its settings ask for, every fact kept holding exactly, routes its
+//! ROUTEs around the symbols (13.7), with branch points and junctions (13.2), and takes the best
+//! drawing by the layout's order. `rnl solve` (in `rnl-cli`) solves every level of a document and
+//! writes the records back.
 //!
 //! The crate does no file I/O, reads no clock and takes no randomness, so it builds for
-//! `wasm32-unknown-unknown`. The resolution of 8.5 may be limited in time
-//! ([`SolverOptions::time_limit`], the draft 0.3, 8.5), on a [`Clock`] that the caller gives
-//! ([`solve_with_clock`]); [`solve`] gives one that never advances. Without a limit, and whenever
-//! no check reaches it, the same input and options give the same result on every platform; the
-//! search, the coordinates and the routing are counted in work, never timed, so they always do.
+//! `wasm32-unknown-unknown`. The whole solve shares one budget of work, which a limit of time, of
+//! work or of the seed bounds, the clock of a time limit being the caller's ([`solve_with_clock`];
+//! [`solve`] gives one that never advances). A solve reports the work it took, and the same input,
+//! options and work give the same result on every platform.
 
 mod annotation;
 mod beside;
@@ -278,7 +280,7 @@ pub struct Unrouted {
     pub budget: bool,
 }
 
-/// The work done. The candidates and the expansions are what the [`Budget`] counts; the nodes and
+/// The work done. The expansions are what the [`Budget`] counts; the nodes and
 /// the pivots are counted whatever bounds them: the time limit in the resolution of 8.5, the
 /// caps of the implementation in the solver's own uses of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -289,7 +291,8 @@ pub struct Work {
     pub resolve_nodes: u64,
     /// The pivots of every simplex.
     pub pivots: u64,
-    /// The candidates the search made.
+    /// The candidates the row layout's search made; no layout counts them since it went, so 0. The
+    /// field stays for the report's format.
     pub candidates: u64,
     /// The cells the router expanded, over every candidate routed.
     pub astar_expansions: u64,
@@ -378,6 +381,9 @@ pub fn solve(problem: &LevelProblem, options: &SolverOptions) -> Solved {
 /// when hashing the persisted result, so time-to-work replay includes the same hash.
 /// Released input versions retain their resolution-only time limit.
 pub fn solve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Solved {
+    if let Some(refused) = refused(problem) {
+        return refused;
+    }
     // in the level's gauge, so that where its absolute coordinates put it moves the drawing alone
     for single in [true, false] {
         let Some((p, gauge)) = gauge::of(problem, options, single) else { break };
@@ -436,6 +442,18 @@ pub fn respace_with_clock(
     Ok(solved)
 }
 
+/// The solve of a level of another version than 0.4, which the solver does not solve: nothing
+/// placed, and an error that says so.
+fn refused(problem: &LevelProblem) -> Option<Solved> {
+    (problem.version != "0.4").then(|| Solved {
+        solution: Solution::default(),
+        report: SolveReport {
+            errors: vec![format!("the solver solves RNL 0.4 levels only, not a level of {}", problem.version)],
+            ..SolveReport::default()
+        },
+    })
+}
+
 /// `by_layout` says that `run` lays the level out by the layout of the options, as a solve does:
 /// the skeleton experiment has an engine of its own, whatever the layout is.
 /// `given` is the level as the caller gave it, when `problem` is that level in its gauge
@@ -448,6 +466,9 @@ fn solve_isolated(
     by_layout: bool,
     run: impl FnOnce(&LevelProblem, &SolverOptions, &dyn Clock) -> Solved,
 ) -> Solved {
+    if let Some(refused) = refused(problem) {
+        return refused;
+    }
     let (effective, warnings, errors) = options.for_problem(problem);
     let options = &effective;
     // the trees of each net as one (`join_trees`), solved on a problem of its own; what refers to a

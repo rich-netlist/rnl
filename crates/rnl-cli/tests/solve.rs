@@ -1468,9 +1468,9 @@ fn the_problem_command_hashes_the_input_as_solve_writes_it_and_the_options_it_is
     assert!(default.ends_with(&digest(SolverOptions::default())), "{default}");
     assert_ne!(default, unlimited);
     assert!(default.starts_with(&format!("{input}.")), "{default}");
-    let beam = digest(SolverOptions { beam: 2, ..SolverOptions::default() });
-    let with = hash(&["problem", &f, "--solver-options", "beam=2"]);
-    assert!(with.ends_with(&beam), "{with}");
+    let grid = digest(SolverOptions { grid: Some(2.0), ..SolverOptions::default() });
+    let with = hash(&["problem", &f, "--solver-options", "grid=2"]);
+    assert!(with.ends_with(&grid), "{with}");
     let (code, _, err) = rnl(&["problem", &f, "--solver-options", "speed=3"]);
     assert_eq!(code, 2);
     assert!(err.contains("--solver-options: the solver has no option `speed`"), "{err}");

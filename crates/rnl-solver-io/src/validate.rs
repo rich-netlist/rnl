@@ -119,8 +119,8 @@ fn acyclic(dependencies: &[Vec<usize>], path: &str) -> Result<()> {
 }
 
 pub(crate) fn problem(p: &LevelProblem) -> Result<()> {
-    if !["0.2", "0.3", "0.4"].contains(&p.version.as_str()) {
-        return Err(error("$.version", "unsupported RNL language version"));
+    if p.version != "0.4" {
+        return Err(error("$.version", "unsupported RNL language version: the solver solves 0.4 levels only"));
     }
     let mut positions = vec![Vec::new(); p.objects.len()];
     for (k, o) in p.objects.iter().enumerate() {

@@ -223,7 +223,7 @@ mod tests {
         let setting = |key: &str| t["settings"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap().clone();
         assert_eq!(setting("layout")["default"], "lines");
         assert_eq!(setting("layout")["type"], "choice");
-        assert_eq!(setting("layout")["choices"].as_array().unwrap().len(), 3);
+        assert_eq!(setting("layout")["choices"].as_array().unwrap().len(), 2);
         assert_eq!(setting("spacing_x")["applies"], json!({"layout": ["lines"]}));
         assert_eq!((setting("spacing_x")["min"].clone(), setting("spacing_x")["max"].clone()), (json!(-1), json!(20)));
         assert_eq!(setting("grid")["type"], "number-or-false");
@@ -234,7 +234,7 @@ mod tests {
         assert!(setting("junction").get("default").is_none());
         assert_eq!(setting("seconds")["default"], 10);
         assert_eq!(setting("seconds")["in_file"], false);
-        assert_eq!(setting("beam")["in_file"], true);
+        assert_eq!(setting("grid")["in_file"], true);
         assert_eq!(
             (setting("join_trees")["type"].clone(), setting("join_trees")["default"].clone()),
             (json!("boolean"), json!(false))
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!((weights["length"].clone(), weights["labels"].clone()), (json!(2), json!(["crossing", "bend"])));
         assert_eq!((weights["min"].clone(), weights["max"].clone()), (json!(0), json!(1000)));
         assert_eq!(weights["applies"], json!({"layout": ["lines"]}));
-        assert!(setting("beam").get("length").is_none() && setting("beam").get("labels").is_none());
+        assert!(setting("grid").get("length").is_none() && setting("grid").get("labels").is_none());
         assert_eq!(t["objectives"].as_array().unwrap().len(), rnl_solver::OBJECTIVES.len());
         assert_eq!(
             t["default_objectives"][0],
@@ -264,9 +264,10 @@ mod tests {
         let objective =
             |name: &str| t["objectives"].as_array().unwrap().iter().find(|o| o["name"] == name).unwrap().clone();
         assert!(objective("crowding").get("applies").is_none());
-        assert_eq!(objective("turns")["applies"], json!({"layout": ["rows", "tree"]}));
+        assert_eq!(objective("turns")["applies"], json!({"layout": ["tree"]}));
         let stage = |name: &str| t["stages"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap().clone();
-        assert_eq!(stage("search")["applies"], json!({"layout": ["rows"]}));
+        assert!(!t["stages"].as_array().unwrap().iter().any(|s| s["name"] == "search"));
+        assert_eq!(stage("tree")["applies"], json!({"layout": ["tree"]}));
         assert_eq!(stage("lines")["applies"], json!({"layout": ["lines"]}));
         assert!(stage("resolve").get("applies").is_none());
         assert_eq!(t["lines_order"]["ranks"].as_array().unwrap().len(), rnl_solver::LINES_ORDER.len());

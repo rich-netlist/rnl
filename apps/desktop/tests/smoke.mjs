@@ -637,16 +637,16 @@ async function drive(app, port, profile, t0, session) {
   // the solver does not take is refused in its words (the app checks the settings with the solver);
   // Cancel keeps nothing
   chooseItem(app.pid, at("solve-settings"));
-  const beam = await until("the settings dialog with the solver's beam", () =>
+  const spacing = await until("the settings dialog with the solver's spacing_x", () =>
     page.evaluate(`(() => {
-      const input = document.querySelector('dialog.dialog [aria-label="beam"]');
+      const input = document.querySelector('dialog.dialog [aria-label="spacing_x"]');
       return input ? input.value : null;
     })()`),
   );
-  same(/^[1-9][0-9]*$/.test(beam), true, "the beam of the solver's defaults in the dialog");
+  same(/^-?[0-9]+$/.test(spacing), true, "the spacing_x of the solver's defaults in the dialog");
   await page.evaluate(`(() => {
-    const input = document.querySelector('dialog.dialog [aria-label="beam"]');
-    input.value = "0";
+    const input = document.querySelector('dialog.dialog [aria-label="spacing_x"]');
+    input.value = "21";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     [...document.querySelectorAll("dialog.dialog button")].find((b) => b.textContent === "OK").click();
   })()`);
@@ -656,11 +656,11 @@ async function drive(app, port, profile, t0, session) {
       return error && !error.hidden ? error.textContent : null;
     })()`),
   );
-  same(refused, "beam must be at least 1.", "what the dialog says of a beam of 0, by the table's bound");
+  same(refused, "spacing_x must be at most 20.", "what the dialog says of a spacing_x of 21, by the table's bound");
   await page.evaluate(`[...document.querySelectorAll("dialog.dialog button")].find((b) => b.textContent === "Cancel").click()`);
   await until("the dialog to close", async () => !(await page.evaluate(`!!document.querySelector("dialog.dialog")`)), 10_000);
   same(await page.evaluate(`localStorage.getItem("solve-config")`), null, "the settings kept after Cancel");
-  console.log("Solve > Settings was drawn from the solver's table, and refused a beam of 0 by the table's bound");
+  console.log("Solve > Settings was drawn from the solver's table, and refused a spacing_x of 21 by the table's bound");
   // Edit > Edit Text, Apply Changes and File > Save (decision 0011), on a copy of the netlist: the
   // text boxes appear and the menu's check mark follows; a change is not applied until Apply Changes
   // builds the netlist natively from the text in memory, over the files, and the file on disk is as

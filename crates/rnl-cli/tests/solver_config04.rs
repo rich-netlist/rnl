@@ -121,16 +121,15 @@ fn package_headers_precede_file_header_and_level_records() {
 
 #[test]
 fn a_refused_value_leaves_the_one_before_it_and_the_other_keys_apply() {
-    // the package's grid=2 and the level's grid="x", with a good beam in the same statement
-    let main = source("0.4", "@USE-PACKAGE(name=\"p\")", "@SOLVER-CONFIG(grid=\"x\", beam=6)");
+    // the package's grid=2 and the level's grid="x", with a good spacing_x in the same statement
+    let main = source("0.4", "@USE-PACKAGE(name=\"p\")", "@SOLVER-CONFIG(grid=\"x\", spacing_x=6)");
     let r = read_files(&with_packages(&main, &[("p", package("p", "@SOLVER-CONFIG(grid=2)", ""))]));
     clean(&r);
     let grid: Vec<_> = r.problems[0].solver_config.iter().filter(|s| s.key == "grid").map(|s| s.value.show()).collect();
     assert_eq!(grid, ["2", "\"x\""]);
     let (o, warnings, errors) = rnl_solver::SolverOptions::default().for_problem(&r.problems[0]);
-    assert_eq!((o.grid, o.beam), (Some(2.0), 6));
-    // the beam is taken, and is the row search's: the lines layout, the default, does not use it
-    assert_eq!(warnings, ["beam is used only by the rows layout; it is ignored under layout \"lines\""]);
+    assert_eq!((o.grid, o.settings.spacing[0]), (Some(2.0), 6));
+    assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
         errors[0].starts_with("grid must be a finite number; grid=\"x\" at main.sp:4 is left out, and grid=2 at"),

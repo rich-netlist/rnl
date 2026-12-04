@@ -14,7 +14,7 @@ across a clearance, and an auto wire to one height or one x, where it is drawn
 straight. These pulls rank below every fact kept, and above the pull that keeps the
 middles of neighbours in a list level.
 
-![Rows before the change](images/group-tree-before.png)
+![Before the change](images/group-tree-before.png)
 ![Group-tree layout](images/group-tree-after.png)
 
 These images use the same small synthetic circuit, an explicit area objective,
@@ -74,19 +74,10 @@ wrapper adds no ordering, so repeated wrapping cannot improve a tied score or
 keep greedy refinement running indefinitely when all objectives are disabled.
 
 `limit="seed"` keeps the layout-specific initial pass: tree search includes its
-greedy refinement and bindings; rows skip their additional increasing-radius search.
-Under a time or work limit, rows also explore changes beyond the initial beam,
-trying troubled objects first and restarting after an improvement.
-
-Initial rows combine current depth with retained, explicitly directed vertical
-ORDER, DISTRIBUTE and nonnegative DISTANCE facts. Free ports keep their attachment
-orientation; ports touched by facts try the available horizontal directions.
-Supply and ground preferences respect their host pins, and row extents include
-pin-attached text using the runtime's geometry.
+greedy refinement and bindings.
 
 Absolute PIN-ORIENT constraints narrow the orientation class of their object, while the
-original pin predicates remain authoritative. Rows also repair overlaps
-between a port's text and neighboring symbols, below all retained facts.
+original pin predicates remain authoritative.
 
 If the shared budget expires while evaluating a challenger, it cannot replace a
 completed candidate. This also applies to rerouting and straightening rounds.
@@ -111,8 +102,8 @@ line search draws the arrangement the tree took, its first one, those it stepped
 four best by that order of those it tried and did not step to. The
 released versions retain their fixed ordering before the objective layers. Default
 layout and objective changes are a separate migration step. Global and group spacing
-settings are reserved for the subsequent skeleton and line layouts; rows and trees
-keep their existing gaps.
+settings are reserved for the subsequent skeleton and line layouts; the tree keeps its
+existing gaps.
 
 The tree engine has no stage, debug, screening or planned-wire switches. It uses the
 full tree search with three straightening rounds and up to three binding releases.

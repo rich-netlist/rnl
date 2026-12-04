@@ -146,7 +146,7 @@ export function takenValues(table, values) {
 
 /**
  * The settings a solve gets from the page: the settings changed that the layout takes, as RNL named parameters, such as
- * `spacing_x=2,beam=8`, empty when none is changed.
+ * `spacing_x=2,grid=2`, empty when none is changed.
  *
  * @returns {Promise<{ config: string, timeall: number | null }>} `timeall`: the seconds that all levels of a time limit
  *   share (`rnl solve --timeall`), null for none. Rejects when the settings changed need the table and it cannot be

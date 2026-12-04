@@ -310,7 +310,7 @@ R2 b c 1k
     let p = &interpreted.problems[0];
     assert_eq!(p.usages.iter().filter(|u| u.parent.is_some()).count(), 2);
     assert!(p.facts.iter().filter(|f| !f.chain.is_empty()).count() >= 12);
-    for layout in [crate::Layout::Rows, crate::Layout::Tree] {
+    for layout in [crate::Layout::Lines, crate::Layout::Tree] {
         let mut options = SolverOptions::without_time_limit();
         options.settings.layout = layout;
         let (solved, exact) = crate::driver::solve_exact(p, &options);

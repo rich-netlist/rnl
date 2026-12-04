@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn profiling_preserves_results_hashes_and_deadline_read_sequence() {
-        let p = problem_of(
+        let mut p = problem_of(
             vec![instance(), point()],
             vec![
                 fact(FactKind::Place { at: PointRef::Origin(0), axis: Axis::X, value: 4.0 }),
@@ -167,6 +167,7 @@ mod tests {
                 fact(FactKind::Place { at: PointRef::Origin(1), axis: Axis::Y, value: 9.0 }),
             ],
         );
+        p.version = "0.4".into();
         for limit in [None, Some(0.0), Some(2.0), Some(8.0), Some(1000.0)] {
             let options = SolverOptions { time_limit: limit, ..SolverOptions::default() };
             let plain = Ticks { reads: Cell::new(0), observer: None };

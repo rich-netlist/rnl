@@ -2,18 +2,12 @@
 //! (8.5), a lexicographic LP on each axis, then rounding to the grid where the facts allow it
 //! (plan 5.6; standard 11.7).
 //!
-//! **Taking the candidate in** ([`place`]). The orientations of its free classes are taken in
+//! **Taking the candidate in** ([`place_tree`]). The orientations of its free classes are taken in
 //! first, after the facts kept, and the orientations that result are read back: a value the
-//! facts do not allow is dropped, never a fact. The other relations are made for those
-//! orientations (`crate::search::relations`) and taken in after them, each dropped when it does
-//! not fit; the simplex of each axis then holds the facts kept, the literals at their values and
-//! the relations kept. The first LP keeps neighbouring rows apart as wholes, the lowest point of
-//! one row a gap above the highest of the next; then the rows are kept in the order of their
-//! origins, and only the pairs of elements of two rows whose parts that LP made neighbours on x
-//! are kept a gap apart on y, so that a row rises into the gaps of the one above, beside what is
-//! there, but over the span of each wire that the router draws between two rows, where they stay
-//! apart as wholes (`crate::search::row_pairs`; quality review SE-4 and the review of its phase
-//! 2); placed again, at most twice more as new pairs come.
+//! facts do not allow is dropped, never a fact. The relations of the layout are taken in after
+//! them, each dropped when it does not fit; the simplex of each axis then holds the facts kept, the
+//! literals at their values and the relations kept, and the layers the layout pulls by ([`Pull`])
+//! come before the LP's own.
 //!
 //! **The LP** (each axis on its own, as the axes are independent once the orientations are
 //! decided, algorithm synthesis 3.2). Every pin and text the model has is first linked to its
@@ -69,10 +63,7 @@ use crate::model::{turned, Model, PointId};
 use crate::rational::{from_f64, int, Q};
 use crate::resolve::{Geometry, Resolver, Tag};
 use crate::route::CLEARANCE;
-use crate::search::{
-    orientation_relations, relations, relations_by_pairs, row_pairs, up, with_relations, Candidate, RelKind, Relation,
-    RowPair, Tagged,
-};
+use crate::search::{up, with_relations, RelKind, Relation, Tagged};
 use crate::simplex::{LinExpr, Rel, Simplex, Var};
 use crate::structure::{Drawn, Role, Structure};
 use crate::{SolverOptions, Work};
@@ -85,10 +76,6 @@ const REPAIR_ROUNDS: usize = 12;
 /// round with a great many new ones can take the whole budget searching their sides; the pairs a
 /// round leaves often come apart with the first.
 const SEPARATIONS_PER_ROUND: usize = 32;
-
-/// How many times, after the first LP, the rows are put apart pair by pair again with the pairs
-/// that the last LP made neighbours on x (quality review SE-4).
-const ROW_ROUNDS: usize = 2;
 
 /// Two points that the tree layout asks the LP to bring onto one line (`crate::tree`): on `axis`,
 /// `|(x_a + ca) − (x_b + cb)|` weighted, `x` the origins of the objects and `ca`, `cb` the offsets of
@@ -356,108 +343,6 @@ pub(crate) struct Placed {
     /// Whether a cap of work ran out deciding a relation of the candidate, which was then dropped
     /// without a conflict.
     pub undecided: bool,
-}
-
-/// Places a candidate (see the module).
-pub(crate) fn place(
-    problem: &LevelProblem,
-    s: &Structure,
-    c: &Candidate,
-    options: &SolverOptions,
-    work: &mut Work,
-) -> Placed {
-    let grid = options.grid.and_then(from_f64).filter(|g| *g > Q::zero());
-    let orient = orientation_relations(s, c);
-    let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
-    let mut separations: Vec<Tagged> = Vec::new();
-    let mut separated: BTreeSet<(usize, usize)> = BTreeSet::new();
-    let mut annotation_seen: BTreeMap<AnnotationPair, AnnotationBoxes> = BTreeMap::new();
-    let mut round = 0;
-    // the rows apart as wholes in the first LP, then pair by pair (quality review SE-4)
-    let mut pairs: Option<Vec<RowPair>> = None;
-    let mut row_rounds = 0;
-    loop {
-        let mut rels = orient.clone();
-        rels.extend(separations.iter().cloned());
-        rels.extend(match &pairs {
-            None => relations(s, c, &actual, options),
-            Some(pairs) => relations_by_pairs(s, c, &actual, options, pairs),
-        });
-        let (geometry, kept, undecided, optimised) = with_relations(s, &rels, work, |r, model, t| {
-            let (g, optimised) = optimise(r, model, s, options, None);
-            (g, t.kept.clone(), t.undecided, optimised)
-        });
-        let origins = s.origins(problem, &geometry);
-        // the pairs of the rows that this LP made neighbours on x, added to those before, each
-        // with the larger gap it asks; only for a candidate with rows to put apart, and while
-        // the LP was solved
-        let mut rows_again = false;
-        if c.rows.len() > 1 && optimised && row_rounds < ROW_ROUNDS {
-            let mut all: BTreeMap<(usize, usize), Q> =
-                pairs.iter().flatten().map(|p| ((p.upper, p.lower), p.least.clone())).collect();
-            let before = all.clone();
-            for p in row_pairs(s, c, &geometry.orient, &origins, options) {
-                let least = all.entry((p.upper, p.lower)).or_insert_with(|| p.least.clone());
-                if p.least > *least {
-                    *least = p.least;
-                }
-            }
-            if pairs.is_none() || all != before {
-                pairs = Some(all.into_iter().map(|((upper, lower), least)| RowPair { upper, lower, least }).collect());
-                row_rounds += 1;
-                rows_again = true;
-            }
-        }
-        let overlaps = overlapping(s, &origins, &geometry.orient);
-        let clashes = if s.language04 { port_clashes(s, &origins, &geometry.orient) } else { Vec::new() };
-        let new: Vec<(usize, usize)> = overlaps
-            .iter()
-            .chain(&clashes)
-            .copied()
-            .filter(|p| !separated.contains(p))
-            .take(SEPARATIONS_PER_ROUND)
-            .collect();
-        let annotation_new = annotation_separations(problem, s, &geometry, &origins, &grid, &annotation_seen);
-
-        if rows_again && round < REPAIR_ROUNDS {
-            // placed again with the rows apart pair by pair before any overlap is repaired: the
-            // overlaps of this placement may not be those of the next
-            continue;
-        }
-        if (new.is_empty() && annotation_new.is_empty()) || round >= REPAIR_ROUNDS || crate::budget::stopped() {
-            let dropped = rels.iter().zip(&kept).filter(|(_, k)| !**k).map(|(t, _)| t.kind).collect();
-            let overlaps = overlaps
-                .into_iter()
-                .map(|(a, b)| {
-                    let cause = if undecided || !optimised || crate::budget::stopped() {
-                        Cause::Budget
-                    } else if !separated.contains(&(a, b)) {
-                        Cause::Rounds
-                    } else {
-                        apart_cause(s, &origins, &geometry.orient, a, b, &grid, work)
-                    };
-                    Overlap { a, b, cause }
-                })
-                .collect();
-            return Placed { geometry, origins, dropped, overlaps, optimised, undecided };
-        }
-        for (key, boxes, relation) in annotation_new {
-            annotation_seen.insert(key, boxes);
-            separations.push(relation);
-        }
-        for (a, b) in new {
-            separated.insert((a, b));
-            let relation = if clashes.contains(&(a, b)) {
-                dressed_separation(s, &origins, &geometry.orient, a, b, &grid)
-            } else {
-                separation(s, &origins, &geometry.orient, a, b, &grid)
-            };
-            if let Some(t) = relation {
-                separations.push(t);
-            }
-        }
-        round += 1;
-    }
 }
 
 type AnnotationPair = (usize, usize);
@@ -1270,45 +1155,6 @@ mod tests {
                 assert_eq!(sx.value(c), &int(if future { 10 } else { 0 }));
             }
         }
-    }
-
-    #[test]
-    fn modern_rows_repair_port_text_clashes_without_moving_fixed_coordinates() {
-        use crate::resolve::tests::{fact, instance, problem_of};
-        use rnl_runtime::problem::{Axis, FactKind, PointRef};
-        let mut p = problem_of(
-            vec![instance(), instance()],
-            vec![
-                fact(FactKind::Orient { object: 0, code: Orient::R0 }),
-                fact(FactKind::Orient { object: 1, code: Orient::R0 }),
-                fact(FactKind::Place { at: PointRef::Origin(0), axis: Axis::X, value: 0. }),
-                fact(FactKind::Place { at: PointRef::Origin(0), axis: Axis::Y, value: 0. }),
-                fact(FactKind::Place { at: PointRef::Origin(1), axis: Axis::X, value: 8. }),
-            ],
-        );
-        p.version = "0.4".into();
-        let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve(&p, &options);
-        let mut s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        s.objects[0].role = Role::Port;
-        s.labels.insert(0, vec![[int(-10), int(-5), int(10), int(5)]]);
-        let c = crate::search::Candidate {
-            values: vec![],
-            ways: vec![],
-            rows: vec![vec![1]],
-            apart: vec![],
-            even: false,
-            columns: false,
-            origin: "P0",
-        };
-        s.language04 = false;
-        let legacy = place(&p, &s, &c, &options, &mut Work::default());
-        assert_eq!(port_clashes(&s, &legacy.origins, &legacy.geometry.orient), vec![(0, 1)]);
-        s.language04 = true;
-        let placed = place(&p, &s, &c, &options, &mut Work::default());
-        assert!(port_clashes(&s, &placed.origins, &placed.geometry.orient).is_empty());
-        assert_eq!(placed.origins[0], [int(0), int(0)]);
-        assert_eq!(placed.origins[1][0], int(8));
     }
 
     #[test]

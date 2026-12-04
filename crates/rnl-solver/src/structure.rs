@@ -876,15 +876,6 @@ impl Structure {
         self.pins(k).iter().position(|p| p.terminals.iter().any(|t| t == terminal))
     }
 
-    /// Whether the static current runs through a pin (see [`Device`]).
-    pub(crate) fn conducts(&self, (k, pin): PinKey) -> bool {
-        if self.language04 {
-            self.currents.contains_key(&(k, pin))
-        } else {
-            self.pins(k).get(pin).is_some_and(|p| self.objects[k].device.conducts(&p.terminals))
-        }
-    }
-
     /// How many pins of an object turned by `o` that CURRENT marks do not leave the way the current
     /// runs: down at a pin marked `out`, up at one marked `in`. A pin without a direction is not
     /// judged, nor is an object left free.
@@ -3565,7 +3556,7 @@ pub(crate) mod tests {
         p.version = "0.4".into();
         let unmarked = structure_of(&p);
         assert!(!unmarked.has(Source::SourcesDown));
-        assert!(!unmarked.conducts((0, 1)));
+        assert!(!unmarked.currents.contains_key(&(0, 1)));
         assert!(unmarked.objects.iter().all(|o| o.device == Device::Other));
         let pin = |object, pin| PointRef::Pin { object, pin, terminal: String::new() };
         p.currents = vec![
@@ -3575,8 +3566,8 @@ pub(crate) mod tests {
         let s = structure_of(&p);
         assert!(s.has(Source::SourcesDown));
         assert!(s.depth.is_none(), "CURRENT without a connected pair must leave rows to facts");
-        assert!(s.conducts((0, 2)));
-        assert!(!s.conducts((0, 0)));
+        assert!(s.currents.contains_key(&(0, 2)));
+        assert!(!s.currents.contains_key(&(0, 0)));
         assert_eq!(s.against_current(0, Orient::R0), 0);
         assert_eq!(s.against_current(0, Orient::MX), 1);
         assert_eq!(s.against_current(1, Orient::R90), 1);
