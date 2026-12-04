@@ -1049,10 +1049,10 @@ impl Out {
         }
     }
 
-    /// A text of the level, drawn as `primitives` draws it.
-    fn view_text(&mut self, t: &TextView) {
+    /// A text of the level, drawn as `primitives` draws it, its primitives owned by `id`.
+    fn view_text(&mut self, t: &TextView, id: &str) {
         self.text(
-            &t.id,
+            id,
             t.anchor,
             t.lines.clone(),
             &t.halign,
@@ -1332,7 +1332,7 @@ pub fn text_boxes(lv: &LevelView, o: &RenderOptions) -> Vec<Option<[f64; 4]>> {
         .iter()
         .map(|t| {
             let from = out.prims.len();
-            out.view_text(t);
+            out.view_text(t, &t.id);
             out.prims[from..]
                 .iter()
                 .map(|p| p.bbox)
@@ -1409,7 +1409,7 @@ pub fn text_clearance_boxes(lv: &LevelView, o: &RenderOptions) -> Vec<Option<[f6
         .iter()
         .map(|t| {
             let from = out.prims.len();
-            out.view_text(t);
+            out.view_text(t, &t.id);
             out.prims[from..]
                 .iter()
                 .filter_map(|p| match &p.kind {
@@ -1421,22 +1421,44 @@ pub fn text_clearance_boxes(lv: &LevelView, o: &RenderOptions) -> Vec<Option<[f6
         .collect()
 }
 
+/// The ids that own the primitives of a level's items, wires and texts in place of their own ids,
+/// each by its index in the level ([`primitives_owned`]). `None`, or an index past the end, keeps
+/// the level's id.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Owners<'a> {
+    pub items: Option<&'a [String]>,
+    pub wires: Option<&'a [String]>,
+    pub texts: Option<&'a [String]>,
+}
+
+/// The id at `k` of `ids`, or `own`.
+fn owner<'a>(ids: Option<&'a [String]>, k: usize, own: &'a str) -> &'a str {
+    ids.and_then(|ids| ids.get(k)).map_or(own, String::as_str)
+}
+
 /// The primitives of one level, in drawing order: by layer, then by position (11.6), with their
 /// strokes resolved at the scale of `o`.
 pub fn primitives(lv: &LevelView, o: &RenderOptions) -> Vec<Primitive> {
+    primitives_owned(lv, o, Owners::default())
+}
+
+/// [`primitives`], with the owners `owners` gives to the items, wires and texts: the same
+/// primitives as of a copy of the level whose objects have those ids, without the copy.
+pub fn primitives_owned(lv: &LevelView, o: &RenderOptions, owners: Owners) -> Vec<Primitive> {
     let mut out = Out { prims: Vec::new(), scale: o.scale };
-    for it in &lv.items {
+    for (k, it) in lv.items.iter().enumerate() {
         let sym = &lv.symbols[it.symbol];
-        out.symbol(lv, &it.id, sym, it.at, it.orient, &it.style, it.layer, &it.order, &it.texts, "");
+        let id = owner(owners.items, k, &it.id);
+        out.symbol(lv, id, sym, it.at, it.orient, &it.style, it.layer, &it.order, &it.texts, "");
     }
-    for w in &lv.wires {
+    for (k, w) in lv.wires.iter().enumerate() {
         let e = Eff::from(&w.style);
         if w.points.len() < 2 {
             continue;
         }
         let mut segs = vec![PathSeg::Move(w.points[0])];
         segs.extend(w.points[1..].iter().map(|p| PathSeg::Line(*p)));
-        out.path(&w.id, segs, e.strokes(o.scale), None, w.layer, w.order.clone(), &w.points);
+        out.path(owner(owners.wires, k, &w.id), segs, e.strokes(o.scale), None, w.layer, w.order.clone(), &w.points);
     }
     for (k, f) in lv.flylines.iter().enumerate().filter(|_| o.flylines) {
         let kind = Kind::Flyline { a: f.a, b: f.b, strokes: vec![line::flyline()] };
@@ -1448,8 +1470,8 @@ pub fn primitives(lv: &LevelView, o: &RenderOptions) -> Vec<Primitive> {
     for s in &lv.shapes {
         out.shape("", s.shape, &s.points, &s.params, &s.style, s.layer, s.order.clone());
     }
-    for t in &lv.texts {
-        out.view_text(t);
+    for (k, t) in lv.texts.iter().enumerate() {
+        out.view_text(t, owner(owners.texts, k, &t.id));
     }
     let mut prims = out.prims;
     prims.sort_by(|a, b| {

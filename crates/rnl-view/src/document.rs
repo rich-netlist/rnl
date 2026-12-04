@@ -1138,15 +1138,15 @@ impl<'a> Index<'a> {
 
     /// The drawing of a level, as `options` ask, and what on it can be clicked.
     fn level(&mut self, lv: &LevelView, options: &BuildOptions, lazy: bool) -> Level {
-        let lv = &with_page_ids(lv);
+        let ids = PageIds::of(lv);
         self.index_pins(lv);
         let render = rnl_render::RenderOptions { flylines: options.flylines, ..rnl_render::RenderOptions::default() };
-        let prims = rnl_render::primitives(lv, &render);
+        let prims = rnl_render::primitives_owned(lv, &render, ids.owners());
         let px = |p: Pt| [p.0 * render.scale, -p.1 * render.scale];
         let mut hits = Vec::new();
         // what each item stands for, for the labels attached to it
         let mut item_objects: Vec<Vec<usize>> = Vec::with_capacity(lv.items.len());
-        for it in &lv.items {
+        for (k, it) in lv.items.iter().enumerate() {
             let sym = &lv.symbols[it.symbol];
             let [x0, y0, x1, y1] = sym.bbox;
             let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|c| place(it.at, it.orient, c));
@@ -1188,7 +1188,7 @@ impl<'a> Index<'a> {
                 points: vec![px((left, top)), px((right, bottom))],
                 origin: Some(px(it.at)),
                 objects,
-                id: Some(it.id.clone()),
+                id: Some(ids.items[k].clone()),
                 name,
             });
             for (index, (pin, nets)) in sym.pins.iter().zip(&it.pin_nets).enumerate() {
@@ -1201,7 +1201,7 @@ impl<'a> Index<'a> {
                 hits.push(Hit { pin: pin_object, kind: "pin", points, origin: None, objects, id: None, name: None });
             }
         }
-        for w in &lv.wires {
+        for (w, id) in lv.wires.iter().zip(&ids.wires) {
             let objects = w.nets.iter().map(|n| self.net(lv.level, n)).collect();
             hits.push(Hit {
                 pin: None,
@@ -1209,7 +1209,7 @@ impl<'a> Index<'a> {
                 points: w.points.iter().map(|p| px(*p)).collect(),
                 origin: None,
                 objects,
-                id: Some(w.id.clone()),
+                id: Some(id.clone()),
                 name: None,
             });
         }
@@ -1257,12 +1257,12 @@ impl<'a> Index<'a> {
             lv.net_labels.iter().map(|l| NetLabel { net: self.net(lv.level, &l.net), at: px(l.at) }).collect();
         // a label stands for what it is attached to (a terminal's for its pin's nets), and for
         // nothing when that cannot be selected:
-        // a click on it is then not a click on whatever is under it. with_page_ids gives each
+        // a click on it is then not a click on whatever is under it. The page ids give each
         // text its own groups, including labels of repeated unnamed usages.
         // a text at a point is no label: nothing to stand for, and no hit
         let points: HashSet<&str> = lv.points.iter().map(|p| p.id.as_str()).collect();
         let boxes = rnl_render::text_boxes(lv, &render);
-        for (t, bbox) in lv.texts.iter().zip(boxes) {
+        for (k, (t, bbox)) in lv.texts.iter().zip(boxes).enumerate() {
             let label = t.attach.as_deref().is_some_and(|a| !points.contains(a));
             let (true, Some([x0, y0, x1, y1])) = (label, bbox) else { continue };
             let objects = match &t.target {
@@ -1287,7 +1287,7 @@ impl<'a> Index<'a> {
                 points: vec![px((x0.min(x1), y0.max(y1))), px((x0.max(x1), y0.min(y1)))],
                 origin: None,
                 objects,
-                id: Some(t.id.clone()),
+                id: Some(ids.text(lv, k).to_owned()),
                 name: None,
             });
         }
@@ -1417,34 +1417,71 @@ fn net_labels(it: &ItemView, sym: &SymbolView) -> Vec<TextView> {
     out
 }
 
-/// A level with its items and wires named for the page, "item-K" and "wire-K" by their index. The
-/// model names them for people ("a wire"); the page needs each SVG group and primitive to say
+/// The ids of a level's items, wires and texts on the page, by their index: "item-K" and "wire-K".
+/// The model names them for people ("a wire"); the page needs each SVG group and primitive to say
 /// which one it draws. Repeated text ids also get separate display ids; unique source ids stay
 /// unchanged, and the runtime's object ids and attachment targets are untouched.
-pub(crate) fn with_page_ids(source: &LevelView) -> LevelView {
-    let mut lv = source.clone();
-    for (k, it) in lv.items.iter_mut().enumerate() {
-        it.id = format!("item-{k}");
-    }
-    for (k, w) in lv.wires.iter_mut().enumerate() {
-        w.id = format!("wire-{k}");
-    }
-    let mut counts = HashMap::<&str, usize>::new();
-    for t in &source.texts {
-        *counts.entry(&t.id).or_default() += 1;
-    }
-    if counts.len() == lv.texts.len() {
-        return lv;
-    }
-    let mut used: HashSet<String> = counts.keys().map(|id| (*id).to_owned()).collect();
-    for (k, t) in lv.texts.iter_mut().enumerate() {
-        if counts[t.id.as_str()] > 1 {
-            let mut id = format!("text-{k}");
-            while !used.insert(id.clone()) {
-                id.push('_');
-            }
-            t.id = id;
+pub(crate) struct PageIds {
+    items: Vec<String>,
+    wires: Vec<String>,
+    /// None when every text's id is its own.
+    texts: Option<Vec<String>>,
+}
+
+impl PageIds {
+    pub(crate) fn of(lv: &LevelView) -> PageIds {
+        let items = (0..lv.items.len()).map(|k| format!("item-{k}")).collect();
+        let wires = (0..lv.wires.len()).map(|k| format!("wire-{k}")).collect();
+        let mut counts = HashMap::<&str, usize>::new();
+        for t in &lv.texts {
+            *counts.entry(&t.id).or_default() += 1;
         }
+        if counts.len() == lv.texts.len() {
+            return PageIds { items, wires, texts: None };
+        }
+        let mut used: HashSet<String> = counts.keys().map(|id| (*id).to_owned()).collect();
+        let texts = lv
+            .texts
+            .iter()
+            .enumerate()
+            .map(|(k, t)| {
+                if counts[t.id.as_str()] == 1 {
+                    return t.id.clone();
+                }
+                let mut id = format!("text-{k}");
+                while !used.insert(id.clone()) {
+                    id.push('_');
+                }
+                id
+            })
+            .collect();
+        PageIds { items, wires, texts: Some(texts) }
+    }
+
+    /// The owners of the level's primitives on the page.
+    pub(crate) fn owners(&self) -> rnl_render::Owners<'_> {
+        rnl_render::Owners { items: Some(&self.items), wires: Some(&self.wires), texts: self.texts.as_deref() }
+    }
+
+    /// The page id of the text at `k` of `lv`.
+    fn text<'a>(&'a self, lv: &'a LevelView, k: usize) -> &'a str {
+        self.texts.as_ref().map_or(lv.texts[k].id.as_str(), |ids| ids[k].as_str())
+    }
+}
+
+/// A copy of a level whose items, wires and texts have their page ids ([`PageIds`]).
+#[cfg(test)]
+pub(crate) fn with_page_ids(source: &LevelView) -> LevelView {
+    let ids = PageIds::of(source);
+    let mut lv = source.clone();
+    for (it, id) in lv.items.iter_mut().zip(ids.items) {
+        it.id = id;
+    }
+    for (w, id) in lv.wires.iter_mut().zip(ids.wires) {
+        w.id = id;
+    }
+    for (t, id) in lv.texts.iter_mut().zip(ids.texts.into_iter().flatten()) {
+        t.id = id;
     }
     lv
 }
@@ -1855,6 +1892,11 @@ R2 mid out 2k
             assert_eq!(original.anchor, displayed.anchor);
         }
         assert_eq!(level.texts[1].id, "repeated");
+        // the page ids give the primitives of the copy without making it
+        let render = rnl_render::RenderOptions::default();
+        let owned = rnl_render::primitives_owned(&level, &render, PageIds::of(&level).owners());
+        assert!(owned == rnl_render::primitives(&page, &render));
+        assert!(owned.iter().any(|p| p.owner == page.texts[2].id));
     }
 
     #[test]
