@@ -753,7 +753,7 @@ impl Reader<'_, '_> {
                     "simulator" => {
                         if low.contains("spectre") {
                             st.mode = Mode::Spectre;
-                            st.insensitive = insensitive(&low);
+                            self.set_insensitive(&mut st, insensitive(&low));
                         }
                         continue;
                     }
@@ -935,12 +935,29 @@ impl Reader<'_, '_> {
         lv.circuit = true;
         lv.line = no;
         lv.case_sensitive = spectre || self.cx.doc.rules(fname).case_sensitive;
+        // a subcircuit read where Spectre ignores case ignores it in all its names (3.6)
+        if spectre && st.insensitive {
+            lv.case_sensitive = false;
+            lv.ignores_case = true;
+        }
         lv.ports = ports;
         let id = self.cx.doc.add_level(lv, Some(st.cur));
         self.cx.doc.add_subckt(id);
         st.stack.push((st.cur, st.circ, st.mode));
         st.cur = id;
         st.circ = id;
+    }
+
+    /// `simulator lang=spectre`, with `insensitive=yes` or without: what follows in Spectre mode
+    /// compares names without case or by case, and the circuit whose statement it is ignores case
+    /// from then on (3.6).
+    fn set_insensitive(&mut self, st: &mut State, on: bool) {
+        st.insensitive = on;
+        if on {
+            let circuit = &mut self.cx.doc.levels[st.circ];
+            circuit.case_sensitive = false;
+            circuit.ignores_case = true;
+        }
     }
 
     fn close_subckt(&mut self, st: &mut State) {
@@ -973,7 +990,7 @@ impl Reader<'_, '_> {
                 if lower.contains("spice") && !lower.contains("spectre") {
                     st.mode = Mode::Spice;
                 } else {
-                    st.insensitive = insensitive(&lower);
+                    self.set_insensitive(st, insensitive(&lower));
                 }
                 return None;
             }
@@ -1034,7 +1051,7 @@ impl Reader<'_, '_> {
                             name: n.clone(),
                             mtype: mtype.clone(),
                             format: "spectre",
-                            case_sensitive: true,
+                            case_sensitive: !st.insensitive,
                             file: fname.to_string(),
                             line: no,
                         };
@@ -1124,7 +1141,7 @@ impl Reader<'_, '_> {
             params,
             file: fname.to_string(),
             line: no,
-            case_sensitive: true,
+            case_sensitive: !st.insensitive,
             ..Instance::default()
         };
         self.add_instance(inst, st, fname, no, None);
@@ -1605,6 +1622,35 @@ mod tests {
         let cell = doc.levels.iter().find(|l| l.name == "cell").expect("the subcircuit cell");
         assert_eq!(cell.instances.len(), 1);
         assert!(cell.params.iter().any(|(k, _)| k == "w"), "{:?}", cell.params);
+    }
+
+    #[test]
+    fn insensitive_spectre_mode_compares_names_without_case() {
+        // after `insensitive=yes`, as Spectre reads it (3.6): `n` and `N` are one net, the instance
+        // finds `CELL` as `cell`, and the subcircuit read there compares its names without case
+        let net = "// t\nsimulator lang=spectre insensitive=yes\nsubckt cell A B\nR1 (a b) resistor r=1\nends cell\n\
+                   X1 (n 0) CELL\nR2 (N 0) resistor r=1\n";
+        let p = MemoryProvider::new().with("a.scs", net);
+        let mut sink = Sink::new();
+        let doc = read("a.scs", &p, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        let top = doc.main();
+        assert!(top.ignores_case && !top.case_sensitive);
+        let x1 = top.instances.iter().find(|i| i.name == "X1").unwrap();
+        let cell = doc.subckt_of(x1).expect("X1 finds cell");
+        assert_eq!(doc.levels[cell].name, "cell");
+        assert!(doc.levels[cell].ignores_case);
+        assert_eq!(doc.key_in(0, "N"), doc.key_in(0, "n"));
+        assert_eq!(doc.key_in(cell, "A"), doc.key_in(cell, "a"));
+        assert_eq!(top.inst("x1"), top.inst("X1"));
+        // without it, Spectre compares names by case
+        let net = "// t\nsimulator lang=spectre\nsubckt cell A B\nR1 (A B) resistor r=1\nends cell\nX1 (n 0) CELL\n";
+        let p = MemoryProvider::new().with("a.scs", net);
+        let mut sink = Sink::new();
+        let doc = read("a.scs", &p, &mut sink).unwrap();
+        let x1 = doc.main().instances.iter().find(|i| i.name == "X1").unwrap();
+        assert_eq!(doc.subckt_of(x1), None);
+        assert_ne!(doc.key_in(0, "N"), doc.key_in(0, "n"));
     }
 
     #[test]
