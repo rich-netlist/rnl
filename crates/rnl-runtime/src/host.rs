@@ -521,13 +521,10 @@ impl HostDocument {
         self.subckt_for(name, self.rules(&inst.file).case_sensitive)
     }
 
-    /// The key a name is compared by in this dialect.
+    /// The key a name is compared by in this dialect: as written, or with ASCII letters in lower
+    /// case, as [`Level::same_name`] compares.
     pub fn key(&self, name: &str) -> String {
-        if self.dialect.case_sensitive {
-            name.to_string()
-        } else {
-            name.to_lowercase()
-        }
+        dialect_key(&self.dialect, name)
     }
 
     /// A net's key: ground aliases are merged into `0` (6.3).
@@ -640,18 +637,32 @@ pub struct FileFormat {
     pub default: String,
 }
 
-/// The key a name is compared by in a dialect: as written, or in lower case.
+/// The key a name is compared by in a dialect: as written, or with ASCII letters in lower case.
+/// Only ASCII letters ignore case, wherever names are compared ([`Level::same_name`]).
 pub fn dialect_key(dialect: &Dialect, name: &str) -> String {
     if dialect.case_sensitive {
         name.to_string()
     } else {
-        name.to_lowercase()
+        name.to_ascii_lowercase()
     }
 }
 
-/// Whether two names are the same: as written, or in lower case.
+/// Whether two names are the same: as written, or ignoring the case of ASCII letters.
 fn same(a: &str, b: &str, case_sensitive: bool) -> bool {
-    a == b || (!case_sensitive && a.to_lowercase() == b.to_lowercase())
+    a == b || (!case_sensitive && a.eq_ignore_ascii_case(b))
+}
+
+/// How many first lines of a file a `simulator lang=spectre` is looked for in, to read the file
+/// with Spectre's format and to write RNL into it with `//` ([`switches_to_spectre`]).
+pub const SPECTRE_SWITCH_LINES: usize = 50;
+
+/// Whether one of the first [`SPECTRE_SWITCH_LINES`] lines of `text` is a `simulator lang=spectre`,
+/// as the model libraries of PDKs write: such a file is Spectre's, whatever its suffix.
+pub fn switches_to_spectre(text: &str) -> bool {
+    text.lines().take(SPECTRE_SWITCH_LINES).any(|l| {
+        let l = l.trim().to_ascii_lowercase();
+        l.starts_with("simulator") && l.contains("lang") && l.contains("spectre")
+    })
 }
 
 /// The last component of a `/`-separated path.
@@ -664,7 +675,7 @@ pub fn glob(pattern: &str, name: &str, case_sensitive: bool) -> bool {
     let (p, n): (Vec<char>, Vec<char>) = if case_sensitive {
         (pattern.chars().collect(), name.chars().collect())
     } else {
-        (pattern.to_lowercase().chars().collect(), name.to_lowercase().chars().collect())
+        (pattern.to_ascii_lowercase().chars().collect(), name.to_ascii_lowercase().chars().collect())
     };
     // iterative wildcard match with backtracking on the last `*`
     let (mut i, mut j) = (0usize, 0usize);
@@ -726,5 +737,20 @@ mod tests {
         assert_eq!(lv.inst("x1"), Some(3));
         lv.instances[0].name = "R2".into();
         assert_eq!((lv.inst("R1"), lv.inst("R2")), (None, Some(0)));
+    }
+
+    #[test]
+    fn names_ignore_the_case_of_ascii_letters_only_wherever_they_are_compared() {
+        let mut lv = Level::new(LevelKind::File, "t.sp", "t.sp", "t.sp");
+        lv.case_sensitive = false;
+        let dialect = Dialect { name: "spice".into(), case_sensitive: false, ground_aliases: Vec::new() };
+        for (a, b) in [("R1", "r1"), ("RÄ", "rÄ"), ("RÄ", "rä"), ("Ω1", "ω1"), ("X1", "X2")] {
+            let same_name = lv.same_name(a, b);
+            assert_eq!(dialect_key(&dialect, a) == dialect_key(&dialect, b), same_name, "{a} {b}");
+            assert_eq!(same(a, b, false), same_name, "{a} {b}");
+            assert_eq!(glob(a, b, false), same_name, "{a} {b}");
+        }
+        assert!(switches_to_spectre(&format!("{}simulator lang=spectre\n", "* c\n".repeat(SPECTRE_SWITCH_LINES - 1))));
+        assert!(!switches_to_spectre(&format!("{}simulator lang=spectre\n", "* c\n".repeat(SPECTRE_SWITCH_LINES))));
     }
 }

@@ -402,7 +402,8 @@ struct Model {
 }
 
 /// The Spectre format: Spectre's adapter. It claims a `.scs` file, and one with a
-/// `simulator lang=spectre` among its first 50 lines, as the PDKs write their model libraries.
+/// `simulator lang=spectre` among its first lines ([`rnl_runtime::host::switches_to_spectre`]), as
+/// the PDKs write their model libraries.
 pub struct Spectre;
 
 /// What the Spectre format keeps across its files while they are read.
@@ -435,10 +436,7 @@ impl Format for Spectre {
 
     fn claims(&self, path: &str, text: &str) -> bool {
         file_name(path).to_lowercase().rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && e == "scs")
-            || text.lines().take(50).any(|l| {
-                let l = l.trim().to_lowercase();
-                l.starts_with("simulator") && l.contains("lang") && l.contains("spectre")
-            })
+            || rnl_runtime::host::switches_to_spectre(text)
     }
 
     fn read_file(&self, cx: &mut Reading, file: &FileRead) {

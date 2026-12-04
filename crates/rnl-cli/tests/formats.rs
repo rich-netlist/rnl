@@ -317,6 +317,19 @@ fn model_cards_are_found_across_formats() {
 }
 
 #[test]
+fn a_file_that_switches_to_spectre_below_its_first_lines_is_written_with_slashes() {
+    // the Spectre format claims a file whose `simulator lang=spectre` is among its first 50 lines;
+    // RNL written into it after the switch is carried by `//`, and above it, in SPICE mode, by `*`
+    let text = format!("* t\n{}simulator lang=spectre\nR1 (a 0) resistor r=1\n", "* c\n".repeat(7));
+    let files = MemoryProvider::new().with("/w/t.net", text.as_str());
+    let (doc, _) = host("/w/t.net", &files, &[]);
+    assert_eq!(doc.rules("t.net").name, "spectre");
+    assert_eq!(rnl_runtime::writeback::carrier(&doc, "t.net", &text), "//");
+    assert_eq!(rnl_runtime::writeback::carrier_at(&doc, "t.net", &text, 10), "//");
+    assert_eq!(rnl_runtime::writeback::carrier_at(&doc, "t.net", &text, 3), "*");
+}
+
+#[test]
 fn rnl_is_written_into_each_file_with_its_own_marker() {
     let files = MemoryProvider::new()
         .with("/w/top.sp", TOP)

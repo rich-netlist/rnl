@@ -109,16 +109,29 @@ pub fn default_device_statements() -> Vec<String> {
         .collect()
 }
 
-/// Remove an inline comment: from a `;` or `$` that follows whitespace to the end of the line.
+/// Remove an inline comment: from a `;` or `$` that starts the line or follows whitespace to the
+/// end of the line, but not one in a quoted text (`'a $ b'`, `"..."`) or a braced expression
+/// (`{ a ; b }`), which [`element_tokens`] keeps as one token.
 pub fn strip_inline_comment(text: &str) -> String {
-    let padded = format!(" {text}");
-    let chars: Vec<char> = padded.chars().collect();
-    for k in 1..chars.len() {
-        if (chars[k] == ';' || chars[k] == '$') && chars[k - 1].is_whitespace() {
-            return chars[..k - 1].iter().collect::<String>().trim().to_string();
+    let (mut quote, mut braces, mut after_space) = (None::<char>, 0usize, true);
+    for (k, c) in text.char_indices() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '{' => braces += 1,
+                '}' => braces = braces.saturating_sub(1),
+                ';' | '$' if after_space && braces == 0 => return text[..k].trim().to_string(),
+                _ => {}
+            },
         }
+        after_space = c.is_whitespace();
     }
-    padded.trim().to_string()
+    text.trim().to_string()
 }
 
 /// The tokens of an element line: its words, with a quoted text (`'2 * V(in)'`, `"..."`) or a
@@ -1409,6 +1422,13 @@ mod tests {
         assert_eq!(strip_inline_comment("R1 a b 1k ; x"), "R1 a b 1k");
         assert_eq!(strip_inline_comment("R1 a b 1k$x"), "R1 a b 1k$x");
         assert_eq!(strip_inline_comment("R1 a b 1k $ x"), "R1 a b 1k");
+        assert_eq!(strip_inline_comment("$ x"), "");
+        assert_eq!(strip_inline_comment("  ; x"), "");
+        // not in a quoted text or a braced expression
+        assert_eq!(strip_inline_comment(".param e='a $ b' $ x"), ".param e='a $ b'");
+        assert_eq!(strip_inline_comment(".include \"a ;b.sp\" ; x"), ".include \"a ;b.sp\"");
+        assert_eq!(strip_inline_comment("B1 a 0 V={ 2 ; 1 } $ x"), "B1 a 0 V={ 2 ; 1 }");
+        assert_eq!(strip_inline_comment("R1 a b 'x' ; y 'z'"), "R1 a b 'x'");
     }
 
     /// The instances of a netlist of one level, read, and the messages of the reading.
