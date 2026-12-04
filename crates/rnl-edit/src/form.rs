@@ -147,7 +147,7 @@ pub(crate) fn check_math_content(content: &TextContent) -> Result<(), String> {
     fn from_runtime(runs: &[rnl_runtime::markup::Run]) -> Vec<Run> {
         use rnl_runtime::markup as m;
         let style = |s: &m::RunStyle| RunStyle {
-            level: i32::from(s.level),
+            level: s.level,
             bold: s.bold,
             italic: s.italic,
             upright: s.upright,
@@ -324,13 +324,10 @@ pub fn define_style(name: &str, props: &[(String, Literal)]) -> String {
 }
 
 /// The statements of a level op, in order (`use-package` writes none: it goes into the header);
-/// `style` names the style that the op's `style` is defined as in its level.
-pub fn statements(op: &Op, style: Option<&str>) -> Vec<String> {
-    statements_with_junction(op, style, Some("$JUNCTION"))
-}
-
-/// Statements with the junction definition resolved by the caller in the target level (13.2).
-/// None writes points without dots. A wire on no net is written on the empty node (6.3, 13.1).
+/// `style` names the style that the op's `style` is defined as in its level, and `definition` the
+/// junction definition the caller resolved in the target level (13.2), which an `add-point` with
+/// `junction` attaches: None writes points without dots. A wire on no net is written on the empty
+/// node (6.3, 13.1).
 pub fn statements_with_junction(op: &Op, style: Option<&str>, definition: Option<&str>) -> Vec<String> {
     match op {
         Op::Set { object, symbol, terminals, at, orient, .. } => {

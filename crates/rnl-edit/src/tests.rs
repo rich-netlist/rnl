@@ -18,11 +18,40 @@ fn request(dialect: &str, netlist: &str, ops: Value) -> WriteRequest {
     }
 }
 
-fn styled(text: &str, level: i32, bold: bool, italic: bool) -> Value {
+fn styled(text: &str, level: i64, bold: bool, italic: bool) -> Value {
     json!({"kind": "text", "text": text, "style": {"level": level, "bold": bold, "italic": italic, "overline": false}})
 }
 
 const RC: &str = "\n.subckt rc_lowpass VSS\nC1 out VSS 10n\nR1 in out 10k\n.ends rc_lowpass\n";
+
+#[test]
+fn a_field_that_would_write_other_statements_is_refused() {
+    // a name with a `;` would write a second statement, one with a `}` a record that does not read
+    for name in ["%p = (0, 0); #R1 @PLACE(9, 9); %q", "%p }", "%p {"] {
+        let ops = json!([{"level": "subckt:rc_lowpass", "op": "add-point", "name": name, "at": [1, 2]}]);
+        let refusal = write_diagnosed(&request("spice", RC, ops)).unwrap_err();
+        assert_eq!(refusal.code, codes::EDIT_FIELD_INVALID, "{name}: {}", refusal.message);
+    }
+    for object in ["#R1; #C1", "#R1 }"] {
+        let ops = json!([{"level": "subckt:rc_lowpass", "op": "set", "object": object, "at": [1, 2]}]);
+        let refusal = write_diagnosed(&request("spice", RC, ops)).unwrap_err();
+        assert_eq!(refusal.code, codes::EDIT_FIELD_INVALID, "{object}: {}", refusal.message);
+    }
+    let ops = json!([{"level": "subckt:rc_lowpass", "op": "add-point", "name": "%p", "at": [1, 2]}]);
+    assert!(write_diagnosed(&request("spice", RC, ops)).unwrap().text.contains("%p = (1, 2)"));
+}
+
+#[test]
+fn a_script_level_out_of_range_is_refused_when_the_op_is_read() {
+    // as the runtime keeps a level, -128 to 127: a larger one is refused at once, not written as
+    // that many nested superscripts
+    let ops = json!([{"level": "subckt:rc_lowpass", "op": "add-text", "attach": "#R1", "key": "note",
+                      "lines": [[styled("x", 10_000_000, false, false)]]}]);
+    assert!(write_diagnosed(&request("spice", RC, ops)).is_err());
+    let ops = json!([{"level": "subckt:rc_lowpass", "op": "add-text", "attach": "#R1", "key": "note",
+                      "lines": [[styled("x", 2, false, false)]]}]);
+    assert!(write_diagnosed(&request("spice", RC, ops)).unwrap().text.contains("^{^{x}}"));
+}
 
 #[test]
 fn a_named_pin_vertex_writes_its_reference_without_turning_it_into_a_terminal() {
@@ -337,7 +366,7 @@ fn in_a_spice_section_of_a_spectre_netlist_a_record_is_carried_by_a_star() {
 /// The runtime's runs as this crate's, to compare what the markup reads back as.
 fn ours(runs: &[markup::Run]) -> Vec<Run> {
     let style = |s: &markup::RunStyle| RunStyle {
-        level: s.level as i32,
+        level: s.level,
         bold: s.bold,
         italic: s.italic,
         upright: s.upright,
