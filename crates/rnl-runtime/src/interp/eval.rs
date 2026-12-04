@@ -1547,15 +1547,17 @@ impl<'p> Interp<'p> {
         if self.units[ctx.unit].level != Some(self.scenes[scene].level) && !ctx.scope_in {
             return Err(Stop::LocalRef);
         }
-        let mut names: Vec<Option<String>> = vec![e.name.clone()];
+        // the names one at a time, so that the first that names nothing ends the reference before
+        // the rest of a range are made (6.11)
+        let mut names: Box<dyn Iterator<Item = Option<String>> + '_> = Box::new(std::iter::once(e.name.clone()));
         let mut group = false;
         if let (Some(sub), Some(n)) = (&e.sub, &e.name) {
             match sub.single() {
                 None => {
-                    names = sub.expand().into_iter().map(|k| Some(format!("{n}{}", sub.text(k)))).collect();
+                    names = Box::new(sub.iter().map(move |k| Some(format!("{n}{}", sub.text(k)))));
                     group = true;
                 }
-                Some(k) => names = vec![Some(format!("{n}{}", sub.text(k)))],
+                Some(k) => names = Box::new(std::iter::once(Some(format!("{n}{}", sub.text(k))))),
             }
         }
         let mut objs = Vec::new();
@@ -1891,12 +1893,14 @@ impl<'p> Interp<'p> {
                 None => return self.fail(ctx, codes::REF_NO_CIRCUIT, "there is no circuit here", e.start),
             }
         }
-        let names: Vec<String> = match &p.sub {
+        // the names one at a time, so that the first that names nothing ends the reference before
+        // the rest of a range are made (6.11)
+        let names: Box<dyn Iterator<Item = String> + '_> = match &p.sub {
             Some(sub) if sub.single().is_none() => {
-                sub.expand().into_iter().map(|k| format!("{}{}", p.name, sub.text(k))).collect()
+                Box::new(sub.iter().map(move |k| format!("{}{}", p.name, sub.text(k))))
             }
-            Some(sub) => vec![format!("{}{}", p.name, sub.text(sub.single().unwrap()))],
-            None => vec![p.name.clone()],
+            Some(sub) => Box::new(std::iter::once(format!("{}{}", p.name, sub.text(sub.single().unwrap())))),
+            None => Box::new(std::iter::once(p.name.clone())),
         };
         let ok_owner = matches!(
             self.o(obj),
@@ -1920,7 +1924,7 @@ impl<'p> Interp<'p> {
         // `.subckt amp 3 1 2`, where `#X1:1` is the port named 3 (6.4)
         let by_place = number.is_some();
         let mut out = Vec::new();
-        for nm in &names {
+        for nm in names {
             let t = match ctx.scene {
                 Some(s) => self.scene_term(s, obj, (!by_place).then_some(nm.as_str()), number),
                 None => None,

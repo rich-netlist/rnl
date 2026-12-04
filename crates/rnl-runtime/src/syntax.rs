@@ -151,25 +151,32 @@ impl Sub {
 
     /// The numbers a subscript expands to, in the written order (6.11).
     pub fn expand(&self) -> Vec<u64> {
-        let mut out = Vec::new();
-        for it in &self.items {
-            match *it {
-                SubItem::One(k) => out.push(k),
-                // from a toward b by the step, never past b, on the whole range of u64: a step
-                // that would pass b, or the end of the numbers, ends the range
-                SubItem::Range(a, b, s) => {
-                    let mut k = a;
-                    loop {
-                        out.push(k);
-                        if s == 0 || k.abs_diff(b) < s {
-                            break;
-                        }
-                        k = if b >= a { k + s } else { k - s };
-                    }
-                }
-            }
-        }
-        out
+        self.iter().collect()
+    }
+
+    /// The numbers of [`Sub::expand`], one at a time: a reader that stops at the first name that
+    /// names nothing, as `#M<0:5000000>` where there is no `M<0>`, makes none of the others.
+    pub fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        self.items.iter().flat_map(|it| {
+            // from a toward b by the step, never past b, on the whole range of u64: a step that
+            // would pass b, or the end of the numbers, ends the range; one number is a range of one
+            let (a, b, s) = match *it {
+                SubItem::One(k) => (k, k, 0),
+                SubItem::Range(a, b, s) => (a, b, s),
+            };
+            let mut next = Some(a);
+            std::iter::from_fn(move || {
+                let k = next?;
+                next = if s == 0 || k.abs_diff(b) < s {
+                    None
+                } else if b >= a {
+                    Some(k + s)
+                } else {
+                    Some(k - s)
+                };
+                Some(k)
+            })
+        })
     }
 
     pub fn text(&self, k: u64) -> String {
@@ -2136,6 +2143,9 @@ mod tests {
         assert_eq!(range(1, 0, 1), [1, 0]);
         assert_eq!(range(0, 5, 2), [0, 2, 4]);
         assert_eq!(range(3, 3, 1), [3]);
+        // one at a time: the first numbers of a range of all of them, with nothing made of the rest
+        let all = Sub { bracket: '<', items: vec![SubItem::Range(0, u64::MAX, 1), SubItem::One(7)] };
+        assert_eq!(all.iter().take(3).collect::<Vec<_>>(), [0, 1, 2]);
     }
 
     fn places(text: &str) -> MemberPlaces {
