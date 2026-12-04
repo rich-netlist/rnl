@@ -13,13 +13,16 @@ use crate::structure::{ObjectInfo, Pair};
 /// The mirror pairs ([`Pair`]): two oriented objects, one an ORIENT-RELATION turns into the other by
 /// MY, or by one of several relations with MY among them (14.9), `a` the one it turns from; about
 /// `axis` when a DISTRIBUTE along x of three members has the two at its ends and in the middle an
-/// object with a position of its own, without consulting definition names. Each pair once,
-/// in order.
-pub(crate) fn pairs(problem: &LevelProblem, objects: &[ObjectInfo]) -> Vec<Pair> {
+/// object with a position of its own, without consulting definition names. Only the facts `kept`
+/// by the resolution count: a fact 8.5 discarded, or one that failed, has no effect (8.5). Each
+/// pair once, in order.
+pub(crate) fn pairs(problem: &LevelProblem, kept: &[usize], objects: &[ObjectInfo]) -> Vec<Pair> {
     let oriented = |k: usize| objects.get(k).is_some_and(|o| o.oriented);
     let own = |k: &usize| objects.get(*k).is_some_and(|o| o.own);
+    let kept: BTreeSet<usize> = kept.iter().copied().collect();
+    let facts = || kept.iter().filter_map(|&f| problem.facts.get(f).map(|fact| (f, fact)));
     let mut found: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for (f, fact) in problem.facts.iter().enumerate() {
+    for (f, fact) in facts() {
         let FactKind::OrientRelation { relation, from, to } = &fact.kind else { continue };
         let mirrored = problem
             .orient_lists
@@ -38,7 +41,7 @@ pub(crate) fn pairs(problem: &LevelProblem, objects: &[ObjectInfo]) -> Vec<Pair>
     found
         .into_iter()
         .map(|(a, b)| {
-            let axis = problem.facts.iter().find_map(|f| match &f.kind {
+            let axis = facts().find_map(|(_, f)| match &f.kind {
                 FactKind::Distribute { axis: Axis::X, members, .. } => match members.as_slice() {
                     [p, m, q] => {
                         let ends = (single(p)?, single(q)?);

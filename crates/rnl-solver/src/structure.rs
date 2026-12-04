@@ -1075,7 +1075,7 @@ pub(crate) fn analyse(
             Some((t.pin.pin_key()?, t.direction == "out"))
         })
         .collect();
-    let pairs = pairs(problem, &objects);
+    let pairs = pairs(problem, &resolved.kept, &objects);
     let open = open(problem, resolved);
     let (tree, tree_notes, selected_groups) = if language04 {
         let mut attached: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -2323,9 +2323,9 @@ fn ports(problem: &LevelProblem, objects: &[ObjectInfo], symbols: &[SymbolInfo],
 }
 
 /// The mirror pairs of the semantic and layout usages.
-fn pairs(problem: &LevelProblem, objects: &[ObjectInfo]) -> Vec<Pair> {
+fn pairs(problem: &LevelProblem, kept: &[usize], objects: &[ObjectInfo]) -> Vec<Pair> {
     if problem.version == "0.4" {
-        return crate::bound::pairs(problem, objects);
+        return crate::bound::pairs(problem, kept, objects);
     }
     let mut out = BTreeSet::new();
     for usage in &problem.usages {
@@ -3579,6 +3579,42 @@ pub(crate) mod tests {
         assert_eq!(structure_of(&p).pairs, [Pair { a: 0, b: 1, axis: Some(2) }]);
         p.orient_lists.clear();
         assert!(structure_of(&p).pairs.is_empty());
+    }
+
+    /// A mirror pair comes from the facts the resolution keeps: an ORIENT-RELATION MY that 8.5
+    /// discards, as two ORIENTs written before it conflict with it, makes no pair, and a DISTRIBUTE
+    /// it discards gives a pair no axis.
+    #[test]
+    fn a_mirror_pair_comes_from_the_facts_kept() {
+        let relation = || fact(FactKind::OrientRelation { relation: Orient::MY, from: vec![0], to: vec![1] });
+        let distribute = |sense| {
+            fact(FactKind::Distribute {
+                axis: Axis::X,
+                sense,
+                members: vec![PointRef::Origin(0), PointRef::Origin(2), PointRef::Origin(1)],
+            })
+        };
+        let level = |facts: Vec<rnl_runtime::problem::ProblemFact>| {
+            let mut p = problem_of(vec![instance(), instance(), point()], facts);
+            p.version = "0.4".into();
+            p
+        };
+        let kept = level(vec![relation(), distribute(Sense::Increasing)]);
+        assert_eq!(structure_of(&kept).pairs, [Pair { a: 0, b: 1, axis: Some(2) }]);
+        // the two turned alike first: the relation is discarded
+        let orient = |object| fact(FactKind::Orient { object, code: Orient::R0 });
+        let discarded = level(vec![orient(0), orient(1), relation(), distribute(Sense::Increasing)]);
+        let r = crate::resolve(&discarded, &SolverOptions::without_time_limit());
+        assert!(r.discarded.iter().any(|d| d.fact == 2), "{:?}", r.discarded);
+        assert!(structure_of(&discarded).pairs.is_empty());
+        // the pair kept, its DISTRIBUTE discarded by PLACEs written before it that space the three
+        // unevenly
+        let place = |k, value| fact(FactKind::Place { at: PointRef::Origin(k), axis: Axis::X, value });
+        let no_axis =
+            level(vec![place(0, 0.0), place(2, 1.0), place(1, 5.0), relation(), distribute(Sense::Increasing)]);
+        let r = crate::resolve(&no_axis, &SolverOptions::without_time_limit());
+        assert!(r.discarded.iter().any(|d| d.fact == 4), "{:?}", r.discarded);
+        assert_eq!(structure_of(&no_axis).pairs, [Pair { a: 0, b: 1, axis: None }]);
     }
 
     #[test]
