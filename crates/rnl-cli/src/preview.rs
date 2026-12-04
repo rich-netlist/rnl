@@ -654,8 +654,13 @@ mod tests {
         );
         for (net, dots) in [(no_dot, false), (a_dot, true)] {
             let files = MemoryProvider::new().with("/w/t.sp", &net);
-            let options =
-                SolveOptions { solver: rnl_solver::SolverOptions::without_time_limit(), ..SolveOptions::default() };
+            let options = SolveOptions {
+                solver: rnl_solver::SolverOptions {
+                    safety_seconds: None,
+                    ..rnl_solver::SolverOptions::without_time_limit()
+                },
+                ..SolveOptions::default()
+            };
             let clock = crate::solve::WallClock::new();
             let run = crate::solve::solve_watched(Path::new("/w/t.sp"), &files, &options, &clock, &|_| true).unwrap();
             let placed =
@@ -703,7 +708,10 @@ mod tests {
             .include \"absent.inc\"\nR1 a b 1k\nR2 b 0 1k\nR3 b 0 1k\nC1 a 0 1p\n\
             * @RNL { #R1 @PLACE(0, 0); {#R1:2 #R2:1 #R3:1} @ROUTE-OBJECT }\n.end\n";
         let files = Counting { files: MemoryProvider::new().with("/w/t.sp", NET), absent: Default::default() };
-        let solver = rnl_solver::SolverOptions::without_time_limit().with_config("reroute_nets=true").unwrap();
+        let solver =
+            rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() }
+                .with_config("reroute_nets=true")
+                .unwrap();
         let options = SolveOptions { solver, ..SolveOptions::default() };
         assert!(!options.runtime().solver_config.is_empty(), "a tool setting is given");
         let clock = crate::solve::WallClock::new();
@@ -742,7 +750,10 @@ mod tests {
         let file = whole.files.iter().map(|f| f.path.clone()).find(|p| p.ends_with("sub.sp")).unwrap();
         let options = SolveOptions {
             level: Some("amp".into()),
-            solver: rnl_solver::SolverOptions::without_time_limit(),
+            solver: rnl_solver::SolverOptions {
+                safety_seconds: None,
+                ..rnl_solver::SolverOptions::without_time_limit()
+            },
             ..SolveOptions::default()
         };
         let one = SolveOptions { file: Some(file.clone()), ..options.clone() };

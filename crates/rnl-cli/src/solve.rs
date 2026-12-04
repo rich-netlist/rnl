@@ -1669,8 +1669,13 @@ mod tests {
             * @RNL { #R1 @PLACE(0, 0); {#R4 #C2} @AS $PARALLEL_HORIZONTAL; {#R1:2 #R2:1 #R3:1} @ROUTE-OBJECT }\n\
             .end\n";
         let files = MemoryProvider::new().with("/w/t.sp", NET);
-        let options =
-            SolveOptions { solver: rnl_solver::SolverOptions::without_time_limit(), ..SolveOptions::default() };
+        let options = SolveOptions {
+            solver: rnl_solver::SolverOptions {
+                safety_seconds: None,
+                ..rnl_solver::SolverOptions::without_time_limit()
+            },
+            ..SolveOptions::default()
+        };
         let before = rnl_runtime::countings();
         let run = solve(Path::new("/w/t.sp"), &files, &options).unwrap();
         let counted = rnl_runtime::countings() - before;
@@ -1741,8 +1746,13 @@ mod tests {
     #[test]
     fn the_reading_of_a_record_written_takes_the_count_of_the_problem() {
         let files = MemoryProvider::new().with("/w/t.sp", ALONE);
-        let options =
-            SolveOptions { solver: rnl_solver::SolverOptions::without_time_limit(), ..SolveOptions::default() };
+        let options = SolveOptions {
+            solver: rnl_solver::SolverOptions {
+                safety_seconds: None,
+                ..rnl_solver::SolverOptions::without_time_limit()
+            },
+            ..SolveOptions::default()
+        };
         let before = rnl_runtime::countings();
         let run = solve(Path::new("/w/t.sp"), &files, &options).unwrap();
         let counted = rnl_runtime::countings() - before;
@@ -1768,7 +1778,10 @@ mod tests {
             .end\n";
         let files = MemoryProvider::new().with("/w/t.sp", NET);
         let options = SolveOptions {
-            solver: rnl_solver::SolverOptions::without_time_limit(),
+            solver: rnl_solver::SolverOptions {
+                safety_seconds: None,
+                ..rnl_solver::SolverOptions::without_time_limit()
+            },
             level: Some("sub".into()),
             ..SolveOptions::default()
         };
@@ -1788,8 +1801,13 @@ mod tests {
     #[test]
     fn the_readings_with_and_without_the_records_count_once() {
         let files = MemoryProvider::new().with("/w/t.sp", ALONE);
-        let options =
-            SolveOptions { solver: rnl_solver::SolverOptions::without_time_limit(), ..SolveOptions::default() };
+        let options = SolveOptions {
+            solver: rnl_solver::SolverOptions {
+                safety_seconds: None,
+                ..rnl_solver::SolverOptions::without_time_limit()
+            },
+            ..SolveOptions::default()
+        };
         let run = solve(Path::new("/w/t.sp"), &files, &options).unwrap();
         let solved = MemoryProvider::new().with("/w/t.sp", &run.files[0].text);
         let before = rnl_runtime::countings();
