@@ -2748,39 +2748,33 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
             }
         }
     }
-    // what each reaches: two that reach each other are in a loop and share a depth, and of two
-    // that do not, the one above reaches more, so that this order goes from the top down
-    let mut reach: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for &a in below.keys() {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![a];
-        while let Some(k) = stack.pop() {
-            if !crate::budget::permit(crate::budget::Step::Structure, below[&k].len()) {
+    // the loops: the elements that reach each other share a depth, and a loop is one more than the
+    // deepest of those above it, the longest way down from an element with nothing above it
+    let nodes: Vec<usize> = below.keys().copied().collect();
+    let at: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+    let next: Vec<Vec<usize>> = nodes.iter().map(|k| below[k].iter().map(|b| at[b]).collect()).collect();
+    let (loop_of, loops) = loops(&next)?;
+    // a loop's elements, each loop after every loop below it, as `loops` numbers them
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); loops];
+    for (v, &l) in loop_of.iter().enumerate() {
+        members[l].push(v);
+    }
+    let mut loop_depth = vec![0u32; loops];
+    for l in (0..loops).rev() {
+        for &v in &members[l] {
+            if !crate::budget::permit(crate::budget::Step::Structure, next[v].len()) {
                 return None;
             }
-            for &b in &below[&k] {
-                if seen.insert(b) {
-                    stack.push(b);
+            for &w in &next[v] {
+                if loop_of[w] != l {
+                    loop_depth[loop_of[w]] = loop_depth[loop_of[w]].max(loop_depth[l] + 1);
                 }
             }
         }
-        reach.insert(a, seen);
     }
-    let same = |a: usize, b: usize| reach[&a].contains(&b) && reach[&b].contains(&a);
-    let mut order: Vec<usize> = below.keys().copied().collect();
-    order.sort_by_key(|a| std::cmp::Reverse(reach[a].len()));
     let mut depth: Vec<Option<u32>> = vec![None; s.objects.len()];
-    for &a in &order {
-        let d = depth[a].unwrap_or(0);
-        depth[a] = Some(d);
-        for &b in below.keys().filter(|&&b| same(a, b)) {
-            depth[b] = Some(depth[b].map_or(d, |old| old.max(d)));
-        }
-        for &b in &below[&a] {
-            if !same(a, b) {
-                depth[b] = Some(depth[b].map_or(d + 1, |old| old.max(d + 1)));
-            }
-        }
+    for (v, &k) in nodes.iter().enumerate() {
+        depth[k] = Some(loop_depth[loop_of[v]]);
     }
     // the others: the depth of what they are connected to, through the smallest net that has one,
     // and below a pin that the current leaves by
@@ -2819,6 +2813,60 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
         }
     }
     Some(depth)
+}
+
+/// The loops of a graph given by the successors of each node, its strongly connected components
+/// (Tarjan's algorithm, without recursion): the loop of each node, and how many there are. A loop
+/// is numbered after every loop it reaches, so that an edge between two loops goes to a lower
+/// number. None when the budget runs out.
+fn loops(next: &[Vec<usize>]) -> Option<(Vec<usize>, usize)> {
+    const NONE: usize = usize::MAX;
+    let n = next.len();
+    let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
+    let (mut loop_of, mut loops, mut count) = (vec![NONE; n], 0, 0);
+    let mut stack: Vec<usize> = Vec::new();
+    for root in 0..n {
+        if index[root] != NONE {
+            continue;
+        }
+        // the nodes being visited, each with the next of its successors to look at
+        let mut visit: Vec<(usize, usize)> = vec![(root, 0)];
+        (index[root], low[root], on[root]) = (count, count, true);
+        count += 1;
+        stack.push(root);
+        while let Some(&(v, i)) = visit.last() {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                return None;
+            }
+            if let Some(&w) = next[v].get(i) {
+                visit.last_mut()?.1 += 1;
+                if index[w] == NONE {
+                    (index[w], low[w], on[w]) = (count, count, true);
+                    count += 1;
+                    stack.push(w);
+                    visit.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            visit.pop();
+            if let Some(&(u, _)) = visit.last() {
+                low[u] = low[u].min(low[v]);
+            }
+            if low[v] == index[v] {
+                while let Some(w) = stack.pop() {
+                    on[w] = false;
+                    loop_of[w] = loops;
+                    if w == v {
+                        break;
+                    }
+                }
+                loops += 1;
+            }
+        }
+    }
+    Some((loop_of, loops))
 }
 
 fn depths(s: &Structure) -> Vec<Option<u32>> {
@@ -3543,6 +3591,42 @@ pub(crate) mod tests {
             .map(|(a, b)| Net { name: String::new(), supply: false, ground: false, pins: vec![(a, 2), (b, 1)] })
             .collect();
         assert_eq!(current_depths(&s), [Some(0), Some(0), Some(1), Some(2)]);
+    }
+
+    /// A loop that an element above feeds, as the tail of a latch feeds its cross-coupled pair:
+    /// the two of the loop share a depth, one below the element above, and what the loop feeds is
+    /// one below it, whatever order the elements come in.
+    #[test]
+    fn a_loop_fed_from_above_shares_one_depth() {
+        // 3 -> 0, 0 <-> 1, 1 -> 2, the element above last in the netlist
+        for (above, a, b, under) in [(3, 0, 1, 2), (0, 1, 2, 3), (2, 3, 0, 1)] {
+            let mut p = problem_of((0..4).map(|_| instance()).collect(), vec![]);
+            p.version = "0.4".into();
+            let mut s = structure_of(&p);
+            s.currents = (0..4).flat_map(|k| [((k, 1), false), ((k, 2), true)]).collect();
+            s.connections.nets = [(above, a), (a, b), (b, a), (b, under)]
+                .into_iter()
+                .map(|(x, y)| Net { name: String::new(), supply: false, ground: false, pins: vec![(x, 2), (y, 1)] })
+                .collect();
+            let d = current_depths(&s);
+            assert_eq!(
+                (d[above], d[a], d[b], d[under]),
+                (Some(0), Some(1), Some(1), Some(2)),
+                "{above} {a} {b} {under}"
+            );
+        }
+    }
+
+    #[test]
+    fn loops_are_the_strongly_connected_components_numbered_from_the_bottom() {
+        // 0 -> 1 <-> 2 -> 3, 3 -> 3, and 4 alone
+        let next = vec![vec![1], vec![2], vec![1, 3], vec![3], vec![]];
+        let (loop_of, loops) = loops(&next).unwrap();
+        assert_eq!(loops, 4);
+        assert_eq!(loop_of[1], loop_of[2]);
+        assert!(loop_of[3] < loop_of[1] && loop_of[1] < loop_of[0]);
+        let distinct: BTreeSet<usize> = loop_of.iter().copied().collect();
+        assert_eq!(distinct.len(), 4);
     }
 
     #[test]
