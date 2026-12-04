@@ -751,23 +751,19 @@ pub fn point_name(p: &LevelProblem, r: &PointRef) -> String {
 /// The pieces of each net of a level, as a solver reads it, by the index of the net in
 /// [`LevelProblem::nets`]: the pins on the net ([`ProblemNet::pins`]) that one tree of a ROUTE
 /// joins (13.7), or that written wires join, are one piece, and a pin in neither is a piece by
-/// itself. Trees and wires that share a pin or a point are one. The pins of each piece, and the
+/// itself. Trees and wires that share a pin or a point are one; a wire that ends at the position
+/// of a pin (`::position`) only takes its coordinates, and joins nothing to the pin (5.2.4). The pins of each piece, and the
 /// pieces by their first pin, are in the order of [`ProblemNet::pins`]. A whole-net ROUTE of an
 /// earlier version joins every pin of its net. A net drawn in two or more
 /// pieces is joined between them by its name alone (10.2).
 pub fn net_pieces(p: &LevelProblem) -> Vec<Vec<Vec<PointRef>>> {
     use std::collections::HashMap;
-    // a pin by its object and pin, any other point by its object
-    fn key(point: &PointRef) -> Option<(usize, Option<usize>)> {
-        match point {
-            PointRef::Origin(object) => Some((*object, None)),
-            PointRef::Pin { object, pin, .. }
-            | PointRef::SymbolPin { object, pin, .. }
-            | PointRef::PinPosition { object, pin, .. } => Some((*object, Some(*pin))),
-            PointRef::Centre(_) => None,
-        }
+    // a pin by its object and pin, the position of a pin apart from the pin, and any other point
+    // by its object
+    fn key(point: &PointRef) -> Option<Key> {
+        junction_point_identity(point)
     }
-    type Key = (usize, Option<usize>);
+    type Key = (u8, usize, usize);
     fn find(up: &mut HashMap<Key, Key>, x: Key) -> Key {
         let mut root = x;
         while let Some(&next) = up.get(&root).filter(|next| **next != root) {
