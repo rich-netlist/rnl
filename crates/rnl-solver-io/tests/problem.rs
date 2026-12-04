@@ -76,7 +76,7 @@ fn complete_runtime_inputs_round_trip_and_solve_identically() {
     assert!(!p.routes.is_empty());
     assert!(p.routes.iter().all(|r| r.tree));
     let decoded = roundtrip(&p);
-    let options = rnl_solver::SolverOptions::without_time_limit();
+    let options = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
     assert_eq!(rnl_solver::solve(&decoded, &options), rnl_solver::solve(&p, &options));
 }
 
@@ -95,7 +95,7 @@ fn rich_text_nested_tables_partial_text_axes_and_junctions_are_lossless() {
     assert!(!p.currents.is_empty() && !p.orient_lists.is_empty() && !p.usages.is_empty());
     assert_eq!(p.junction.definition.as_deref(), Some("$DOT"));
     let decoded = roundtrip(&p);
-    let options = rnl_solver::SolverOptions::without_time_limit();
+    let options = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
     assert_eq!(rnl_solver::solve(&decoded, &options), rnl_solver::solve(&p, &options));
 }
 

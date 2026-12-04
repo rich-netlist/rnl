@@ -30,7 +30,10 @@ R2 n b 1k
 #[test]
 fn actual_native_results_and_written_records_round_trip() {
     let p = problem();
-    let solved = rnl_solver::solve(&p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(
+        &p,
+        &rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() },
+    );
     assert!(!solved.solution.placements.is_empty());
     assert!(!solved.solution.wires.is_empty());
     let json = encode_solution(&solved.solution).unwrap();
@@ -294,7 +297,10 @@ R2 a 0 2k
 #[test]
 fn malformed_result_indices_and_duplicate_placements_are_rejected_with_paths() {
     let p = problem();
-    let solved = rnl_solver::solve(&p, &rnl_solver::SolverOptions::without_time_limit());
+    let solved = rnl_solver::solve(
+        &p,
+        &rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() },
+    );
     let original = encode_solution(&solved.solution).unwrap();
     let mut bad = original.clone();
     bad["placements"][0]["object"] = json!(p.objects.len());
@@ -317,7 +323,10 @@ fn malformed_result_indices_and_duplicate_placements_are_rejected_with_paths() {
 #[test]
 fn nonfinite_native_coordinates_cannot_turn_into_absent_decisions() {
     let p = problem();
-    let mut solved = rnl_solver::solve(&p, &rnl_solver::SolverOptions::without_time_limit());
+    let mut solved = rnl_solver::solve(
+        &p,
+        &rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() },
+    );
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         solved.solution.placements[0].x = Some(value);
         assert_eq!(encode_solution(&solved.solution).unwrap_err().path, "$.placements[0].x");
@@ -325,7 +334,7 @@ fn nonfinite_native_coordinates_cannot_turn_into_absent_decisions() {
 }
 
 fn result(p: &LevelProblem) -> rnl_solver_io::ResultDocument {
-    let options = rnl_solver::SolverOptions::without_time_limit();
+    let options = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
     let solved = rnl_solver::solve(p, &options);
     rnl_solver_io::ResultDocument {
         solver: rnl_solver_io::SolverIdentity { name: "fixture".into(), version: "1.0".into() },
