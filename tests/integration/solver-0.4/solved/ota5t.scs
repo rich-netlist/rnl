@@ -52,7 +52,7 @@ M4 (out x vdd vdd) pch w=10u l=0.5u
 //   /* the block symbol drawn for the instances of ota5t */
 //   # @SET-SYMBOL(terminals=[[1, "inp"], [2, "inn"], [3, "out"], [4, "vp"], [5, "vn"]]) $OPAMP_SUPPLY
 // }
-// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:e339f989289e9cee.398220922e54ebe3", numbering="23ee3fac098544e7") {
+// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:e339f989289e9cee.e0ca80797ee39291", numbering="23ee3fac098544e7") {
 //   %ground_stub_M6_s = $GROUND_STUB @ATTACH(gap=3) #M6::s;
 //   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 //   %supply_stub_IREF_p = $SUPPLY_STUB @ATTACH(gap=3) #IREF::p;

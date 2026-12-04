@@ -2777,26 +2777,28 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
         depth[k] = Some(loop_depth[loop_of[v]]);
     }
     // the others: the depth of what they are connected to, through the smallest net that has one,
-    // and below a pin that the current leaves by
+    // and below a pin that the current leaves by, round by round. An element that a round gives no
+    // depth has no element with one on its nets, so the next round looks only at the elements on
+    // a net of one given a depth in this round: the others would find nothing again. Each is
+    // charged for the pins it looks at.
+    let elements: BTreeSet<usize> = s.elements.iter().copied().collect();
+    let nets_of = |k: usize| (0..s.pins(k).len()).flat_map(move |j| c.nets_of.get(&(k, j)).map_or(&[][..], |v| v));
+    let mut look: BTreeSet<usize> = elements.iter().copied().filter(|&k| depth[k].is_none()).collect();
     loop {
         let mut found = Vec::new();
-        for &k in &s.elements {
-            if !crate::budget::permit(crate::budget::Step::Structure, s.elements.len()) {
+        for &k in &look {
+            let seen: usize = nets_of(k).map(|&i| c.nets[i].pins.len()).sum();
+            if !crate::budget::permit(crate::budget::Step::Structure, seen) {
                 return None;
             }
-            if depth[k].is_some() {
-                continue;
-            }
             let mut best: Option<(usize, u32, usize)> = None;
-            for j in 0..s.pins(k).len() {
-                for &i in c.nets_of.get(&(k, j)).map_or(&[][..], |v| v) {
-                    for &q in &c.nets[i].pins {
-                        if let Some(dq) = depth[q.0].filter(|_| is_element(q.0) && q.0 != k) {
-                            let dq = dq + u32::from(s.currents.get(&q) == Some(&true));
-                            let key = (c.nets[i].pins.len(), dq, q.0);
-                            if best.is_none_or(|b| key < b) {
-                                best = Some(key);
-                            }
+            for &i in nets_of(k) {
+                for &q in &c.nets[i].pins {
+                    if let Some(dq) = depth[q.0].filter(|_| is_element(q.0) && q.0 != k) {
+                        let dq = dq + u32::from(s.currents.get(&q) == Some(&true));
+                        let key = (c.nets[i].pins.len(), dq, q.0);
+                        if best.is_none_or(|b| key < b) {
+                            best = Some(key);
                         }
                     }
                 }
@@ -2808,8 +2810,14 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
         if found.is_empty() {
             break;
         }
-        for (k, dq) in found {
+        for &(k, dq) in &found {
             depth[k] = Some(dq);
+        }
+        look.clear();
+        for &(k, _) in &found {
+            for &i in nets_of(k) {
+                look.extend(c.nets[i].pins.iter().map(|q| q.0).filter(|e| elements.contains(e) && depth[*e].is_none()));
+            }
         }
     }
     Some(depth)
@@ -3615,6 +3623,41 @@ pub(crate) mod tests {
                 "{above} {a} {b} {under}"
             );
         }
+    }
+
+    /// The elements with no current of their own take the depth of what they are connected to,
+    /// round by round along a chain, and the work that takes grows with the chain, not with its
+    /// square or its cube: a round looks only at the elements next to those the round before gave
+    /// a depth.
+    #[test]
+    fn depths_spread_along_a_chain_for_work_that_grows_with_it() {
+        use crate::budget::{with, RunLimit};
+        let chain = |n: usize| {
+            let mut p = problem_of((0..n).map(|_| instance()).collect(), vec![]);
+            p.version = "0.4".into();
+            let mut s = structure_of(&p);
+            // a current from 0 down to 1, then a chain of elements with none
+            s.currents = [((0, 2), true), ((1, 1), false)].into_iter().collect();
+            s.connections.nets = (0..n - 1)
+                .map(|k| Net { name: String::new(), supply: false, ground: false, pins: vec![(k, 2), (k + 1, 1)] })
+                .collect();
+            s.connections.nets_of =
+                s.connections.nets.iter().enumerate().flat_map(|(i, net)| net.pins.iter().map(move |&p| (p, i))).fold(
+                    BTreeMap::new(),
+                    |mut m: BTreeMap<PinKey, Vec<usize>>, (p, i)| {
+                        m.entry(p).or_default().push(i);
+                        m
+                    },
+                );
+            let (depth, report) = with(&crate::StoppedClock, RunLimit::Unlimited, None, || current_depths(&s));
+            (depth, report.work)
+        };
+        let (depth, small) = chain(40);
+        assert_eq!(depth[0], Some(0));
+        assert_eq!(depth[1], Some(1));
+        assert!(depth[2..].iter().all(|d| *d == Some(1)), "{depth:?}");
+        let (_, large) = chain(80);
+        assert!(large < 3 * small, "{small} for 40, {large} for 80");
     }
 
     #[test]
