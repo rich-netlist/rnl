@@ -991,7 +991,8 @@ impl Reader<'_, '_> {
                     );
                     return None;
                 };
-                let sec = toks.iter().skip(2).find_map(|t| t.strip_prefix("section=").map(String::from));
+                // the section's name may be in quotes, `section="tt"`, as the filename may
+                let sec = toks.iter().skip(2).find_map(|t| t.strip_prefix("section=").map(unquote));
                 // the mode comes back after the include (S1 p89)
                 self.cx.include(&target, sec.as_deref(), no, fname, path, st.cur, st.circ, stack, true);
                 return None;
@@ -1162,6 +1163,13 @@ impl Reader<'_, '_> {
                 let master = toks.iter().position(|t| t == "-master").and_then(|k| toks.get(k + 1));
                 self.cx.include_hdl(target, master.map(String::as_str), no, fname, path, st.cur);
             }
+        }
+        if first == ".hdl" {
+            // a Verilog-A file, as in a SPICE file (2.9)
+            if let Some(target) = rnl_host_spice::quoted_words(&body).get(1) {
+                self.cx.include_hdl(target, None, no, fname, path, st.cur);
+            }
+            return;
         }
         if first == ".model" {
             let models = &mut self.cx.state::<Kept>().spice_models;
@@ -1613,6 +1621,22 @@ mod tests {
         // the instances of a section are the including circuit's; R2 is read, so the section goes on
         let names: Vec<&str> = doc.main().instances.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, vec!["Endsection", "R2"]);
+    }
+
+    #[test]
+    fn a_section_name_in_quotes_selects_the_section() {
+        // `include "lib.scs" section="tt"`, as model libraries are often included: the quotes are
+        // not part of the name
+        let net = "// t\nsimulator lang=spectre\ninclude \"lib.scs\" section=\"tt\"\n";
+        let lib = "simulator lang=spectre\nlibrary models\nsection ff\nR1 (a 0) resistor r=1\nendsection ff\n\
+                   section tt\nR2 (a 0) resistor r=2\nendsection tt\nendlibrary\n";
+        let p = MemoryProvider::new().with("a.scs", net).with("lib.scs", lib);
+        let mut sink = Sink::new();
+        let doc = read("a.scs", &p, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        let names: Vec<&str> = doc.main().instances.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["R2"]);
+        assert_eq!(doc.levels[1].section.as_deref(), Some("tt"));
     }
 
     #[test]

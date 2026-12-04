@@ -92,6 +92,16 @@ fn ahdl_include_in_spice_mode_reads_a_name_in_quotes_with_spaces() {
 }
 
 #[test]
+fn hdl_in_the_spice_mode_of_a_spectre_file_brings_in_its_module() {
+    // `.hdl` in the SPICE mode of a Spectre file reads the Verilog-A file, as in a SPICE file (2.9)
+    let text = "// t\n// @RNL(type=\"header\") { @VERSION(\"0.4\")}\nsimulator lang=spice\n.hdl \"vco.va\"\n\
+                simulator lang=spectre\nI1 (ctl out vdd 0) vco\n// @RNL { #I1:vin @ASSERT-TERMINAL(net=\"ctl\") }\n";
+    let r = read("t.scs", text);
+    assert!(holds(&r), "{:?}", r.diagnostics().iter().map(|d| r.sink.render(d)).collect::<Vec<_>>());
+    assert_eq!(symbol(&r, "I1"), "%vco");
+}
+
+#[test]
 fn hdl_brings_in_a_module_with_one_terminal_for_each_bit_of_a_vector_port() {
     let text = "* t\n* @RNL(type=\"header\") { @VERSION(\"0.4\")}\n.hdl 'dac.va'\nX1 a3 a2 a1 a0 b0 b1 b2 y DAC\n\
                 * @RNL { #X1:d[3] @ASSERT-TERMINAL(net=\"a3\"); #X1:d[0] @ASSERT-TERMINAL(net=\"a0\"); \
