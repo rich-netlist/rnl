@@ -124,6 +124,12 @@ pub struct Level {
     /// The file path, for `path=` relative to the writing file (16.2, 16.5).
     pub path: String,
     pub case_sensitive: bool,
+    /// A circuit whose names ignore case though its file's dialect compares them by case: in
+    /// Spectre's language, a subcircuit read where `simulator lang=spectre insensitive=yes` is in
+    /// effect, or the circuit in whose statements that `simulator` statement is written (3.6). Its
+    /// nets compare without case ([`HostDocument::key_in`]), as its instances do
+    /// ([`Level::case_sensitive`] is false).
+    pub ignores_case: bool,
     /// For the level of an included file read through a library section (`.lib file sec`, or
     /// Spectre's `include "file" section=sec`), the section: the reading reads only the text of
     /// that section, and what lies outside it is not read (2.2).
@@ -164,6 +170,7 @@ impl Level {
 
             path: path.into(),
             case_sensitive: false,
+            ignores_case: false,
             section: None,
             section_lines: None,
             params: Vec::new(),
@@ -407,9 +414,14 @@ impl HostDocument {
         self.file_formats.iter().find(|f| f.file == file)
     }
 
-    /// The key a name is compared by in the level `level`, by the rules of its file.
+    /// The key a name is compared by in the level `level`, by the rules of its file, or without
+    /// the case of ASCII letters in a level that ignores case ([`Level::ignores_case`]).
     pub fn key_in(&self, level: LevelId, name: &str) -> String {
-        dialect_key(self.level_rules(level), name)
+        if self.levels[level].ignores_case {
+            name.to_ascii_lowercase()
+        } else {
+            dialect_key(self.level_rules(level), name)
+        }
     }
 
     /// The key of a net of the level `level` written as `name` in the file `written`: compared by
@@ -515,10 +527,11 @@ impl HostDocument {
         }
     }
 
-    /// The subcircuit an instance names, by the rules of the file it is written in.
+    /// The subcircuit an instance names, by the rules of the file it is written in, without case
+    /// for one written where Spectre ignores case (3.6).
     pub fn subckt_of(&self, inst: &Instance) -> Option<LevelId> {
         let name = inst.model.as_deref()?;
-        self.subckt_for(name, self.rules(&inst.file).case_sensitive)
+        self.subckt_for(name, self.rules(&inst.file).case_sensitive && inst.case_sensitive)
     }
 
     /// The key a name is compared by in this dialect: as written, or with ASCII letters in lower

@@ -165,3 +165,111 @@ I0 (upper lower other) cell
         assert_eq!(d.info.name, "$S");
     }
 }
+
+#[test]
+fn after_insensitive_yes_spectre_references_find_names_in_any_case() {
+    // `simulator lang=spectre insensitive=yes` (3.6): `#r1` is R1, `&OUT` is out, and `#X1:a` the
+    // terminal A of the subcircuit read there
+    let r = read(
+        "ins.scs",
+        r#"// t
+simulator lang=spectre insensitive=yes
+// @RNL(type="header") { @VERSION("0.4") }
+subckt cell A B
+R0 (a b) resistor r=1
+ends cell
+R1 (out 0) resistor r=1
+X1 (OUT 0) CELL
+// @RNL { #r1 @PLACE(0, 0); #x1:a @ASSERT-TERMINAL(net="out") }
+"#,
+    );
+    let top = &r.model.levels[0];
+    assert!(top.objects.iter().any(|o| o.id == "#R1" && o.at.is_some()), "{:?}", top.objects);
+}
+
+/// The errors of reading `text`, rendered, for a file in which some must be found.
+fn errors_of(path: &str, text: &str) -> Vec<String> {
+    let files = MemoryProvider::new().with(path, text);
+    let r = interpret_file(Path::new(path), None, &files, &Options { std: false, ..Options::solver() }).unwrap();
+    r.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).map(|d| r.sink.render(d)).collect()
+}
+
+#[test]
+fn a_subcircuit_read_after_insensitive_yes_compares_its_names_without_case() {
+    // `cell` is read where `insensitive=yes` is in effect (3.6): in its records `#r0` is R0, `&B` is
+    // the net b, and `#x0:P` the terminal p of `leaf`, also read there
+    let r = read(
+        "sub.scs",
+        r#"// t
+simulator lang=spectre insensitive=yes
+// @RNL(type="header") { @VERSION("0.4") }
+subckt leaf p q
+R0 (p q) resistor r=1
+ends leaf
+subckt cell A B
+R0 (a b) resistor r=1
+X0 (A b) leaf
+// @RNL { #r0 @PLACE(0, 0); #x0:P @ASSERT-TERMINAL(net="a"); #X0:Q @ASSERT-TERMINAL(net="B") }
+ends cell
+X1 (n 0) CELL
+"#,
+    );
+    let cell = r.model.levels.iter().find(|l| l.name == "cell").expect("cell is drawn");
+    assert!(cell.objects.iter().any(|o| o.id == "#R0" && o.at.is_some()), "{:?}", cell.objects);
+    // a subcircuit read before it compares its names by case, as Spectre does
+    let errors = errors_of(
+        "sub.scs",
+        r#"// t
+simulator lang=spectre
+// @RNL(type="header") { @VERSION("0.4") }
+subckt cell A B
+R0 (a b) resistor r=1
+// @RNL { #r0 @PLACE(0, 0) }
+ends cell
+simulator lang=spectre insensitive=yes
+X1 (n 0) CELL
+"#,
+    );
+    assert!(errors.iter().any(|e| e.contains("no instance r0")), "{errors:?}");
+}
+
+#[test]
+fn the_circuit_that_holds_insensitive_yes_compares_its_names_without_case() {
+    // the statement is written in `cell` (3.6): `cell` compares all its names without case, those
+    // written before the statement too, while the top level, which holds no such statement, compares
+    // them by case
+    let r = read(
+        "hold.scs",
+        r#"// t
+simulator lang=spectre
+// @RNL(type="header") { @VERSION("0.4") }
+subckt cell A B
+R0 (a b) resistor r=1
+simulator lang=spectre insensitive=yes
+R1 (A B) resistor r=1
+// @RNL { #r0 @PLACE(0, 0); #r1 @PLACE(4, 0); #R0:1 @ASSERT-TERMINAL(net="A") }
+ends cell
+simulator lang=spectre
+X1 (n 0) cell
+"#,
+    );
+    let cell = r.model.levels.iter().find(|l| l.name == "cell").expect("cell is drawn");
+    for id in ["#R0", "#R1"] {
+        assert!(cell.objects.iter().any(|o| o.id == id && o.at.is_some()), "{id}: {:?}", cell.objects);
+    }
+    let errors = errors_of(
+        "hold.scs",
+        r#"// t
+simulator lang=spectre
+// @RNL(type="header") { @VERSION("0.4") }
+subckt cell A B
+simulator lang=spectre insensitive=yes
+R0 (a b) resistor r=1
+ends cell
+simulator lang=spectre
+X1 (n 0) cell
+// @RNL { #x1 @PLACE(0, 0) }
+"#,
+    );
+    assert!(errors.iter().any(|e| e.contains("no instance x1")), "{errors:?}");
+}

@@ -583,7 +583,7 @@ Un netlist Spectre que escriba `ahdl_include "vco.va"` y `I1 (ctl out vdd 0) vco
 - **Versiones y paquetes.** El registro de encabezado de un archivo Verilog-A es el de un archivo incluido: sin él, o sin VERSION, el archivo toma la versión del archivo que lo incorpora (16.1), y su USE-PACKAGE se aplica únicamente al archivo y a sus módulos (16.2).
 - **Escritura.** Una herramienta escribe `//` en un archivo Verilog-A, y únicamente el registro de encabezado y los registros de símbolos de bloque; no escribe allí ninguna salida del solucionador (capítulo 17).
 
-<!-- translated from en/ch03.md sha256:9148069f1090 -->
+<!-- translated from en/ch03.md sha256:20945cfd26f5 -->
 
 ## 3 Estructura léxica
 
@@ -649,7 +649,7 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 ### 3.6 Nombres
 
 - **Los nombres sin comillas** son una o más letras ASCII, dígitos y guiones bajos, tomados por coincidencia más larga.
-- **Los nombres del anfitrión** (después de `#` y `&`) y los nombres de terminal siguen las reglas del dialecto anfitrión (Principios 2.1): qué nombres son válidos, si importan las mayúsculas y minúsculas y si un nombre puede empezar por un dígito, como en `&0`. SPICE no distingue entre mayúsculas y minúsculas; Spectre sí. Un nombre con otros caracteres se escribe entre comillas, como `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"`; el texto entre comillas se escribe como en las cadenas (3.7). Un nombre puede ir seguido directamente de un subíndice: `#M1<0>` es `#"M1<0>"`, y `&D<7:0>` es una lista de redes (6.11). Un `<` o `[` dentro de comillas forma parte del nombre y no se analiza.
+- **Los nombres del anfitrión** (después de `#` y `&`) y los nombres de terminal siguen las reglas del dialecto anfitrión (Principios 2.1): qué nombres son válidos, si importan las mayúsculas y minúsculas y si un nombre puede empezar por un dígito, como en `&0`. SPICE no distingue entre mayúsculas y minúsculas; Spectre sí, salvo donde rige `simulator lang=spectre insensitive=yes` (2.2), tal como lo lee Spectre. Dos tipos de circuito comparan sus nombres de instancia, de red y de terminal sin distinguir mayúsculas y minúsculas: un subcircuito cuya sentencia `subckt` se lee allí, y el circuito en cuyas sentencias está escrita esa sentencia `simulator`. Una instancia escrita allí encuentra su subcircuito o su modelo sin distinguir mayúsculas y minúsculas. Un nombre que no las distingue solo lo hace en las letras ASCII. Un nombre con otros caracteres se escribe entre comillas, como `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"`; el texto entre comillas se escribe como en las cadenas (3.7). Un nombre puede ir seguido directamente de un subíndice: `#M1<0>` es `#"M1<0>"`, y `&D<7:0>` es una lista de redes (6.11). Un `<` o `[` dentro de comillas forma parte del nombre y no se analiza.
 - **Nombres RNL** (los nombres después de `%`, `$` y `?`, los nombres de rol y los nombres de parámetro de definiciones generales):
   - Distinguen entre mayúsculas y minúsculas: `$DIFFERENTIAL_PAIR` y `$differential_pair` son dos nombres distintos.
   - Después de `%`, `$` y `?` un nombre puede empezar por un dígito, como en `%1st`. En los lugares sin prefijo (`(role)` y `parameter=`), un nombre sin comillas consta de letras ASCII, dígitos, guiones bajos y cualesquiera caracteres no ASCII, y no empieza por un dígito ASCII, para que no parezca un número: `#M1(正输入)`, `@AS(间距=3) $X`. Ambos lugares están dentro de paréntesis, donde no hay texto libre (3.3), de modo que no se incorpora ninguna otra palabra al nombre.
