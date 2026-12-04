@@ -1912,13 +1912,14 @@ impl Interp<'_> {
     // ---- constraints (14)
 
     fn check_constraints(&mut self, s: SceneId) {
-        // the kept coordinate facts of each object, for the constraints that are violated
-        let mut kept: HashMap<ObjId, Vec<usize>> = HashMap::new();
-        for (&(o, _), &(_, _, k)) in &self.scenes[s].at_best {
-            kept.entry(o).or_default().push(k);
+        // the kept coordinate facts of each object on each axis, for the constraints that are
+        // violated: a constraint is weighed against the coordinates of the axis it reads only
+        let mut kept: HashMap<(ObjId, char), Vec<usize>> = HashMap::new();
+        for (&(o, axis), &(_, _, k)) in &self.scenes[s].at_best {
+            kept.entry((o, axis)).or_default().push(k);
         }
-        for (&(o, _), proof) in &self.scenes[s].coordinate_proofs {
-            kept.entry(o).or_default().extend(proof);
+        for (&(o, axis), proof) in &self.scenes[s].coordinate_proofs {
+            kept.entry((o, axis)).or_default().extend(proof);
         }
         for c in self.scenes[s].constraints.clone() {
             if self.is_failed(c) {
@@ -2104,6 +2105,15 @@ impl Interp<'_> {
                 None => created.clone(),
             };
             let pr = (level(p), at);
+            // the axes whose coordinates decide it, as `satisfied` reads them: a TABLE both, any
+            // other constraint its axis
+            let axes: &[char] = if cd.table.is_some() {
+                &['x', 'y']
+            } else if cd.params.axis == Some('y') {
+                &['y']
+            } else {
+                &['x']
+            };
             let mut involved: Vec<Fact> = Vec::new();
             for m in &leaves {
                 if relation {
@@ -2116,7 +2126,8 @@ impl Interp<'_> {
                         _ if !self.scenes[s].coordinate_proofs.is_empty() => self.coordinate_object(*m),
                         _ => *m,
                     };
-                    let mut ks = kept.get(&target).cloned().unwrap_or_default();
+                    let mut ks: Vec<usize> =
+                        axes.iter().filter_map(|axis| kept.get(&(target, *axis))).flatten().copied().collect();
                     ks.sort();
                     ks.dedup();
                     for k in ks {

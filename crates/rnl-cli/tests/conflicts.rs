@@ -233,6 +233,31 @@ fn a_constraint_names_the_smallest_sets_it_conflicts_with() {
     assert_eq!(r.model.levels[0].constraints[0].status, "dropped");
 }
 
+#[test]
+fn a_constraint_is_weighed_against_the_coordinates_of_its_own_axis() {
+    // the coordinate of each resistor on the ALIGN's axis is written before it in the order of 8.5;
+    // the priority of the other coordinate, which the ALIGN does not read, changes nothing
+    for (axis, other) in [("x", "y"), ("y", "x")] {
+        for priority in ["high", "low"] {
+            let r = read(
+                &netlist(
+                    "0.4",
+                    &[
+                        &format!("#R1 @PLACE({axis}=0, priority=\"high\")"),
+                        &format!("#R2 @PLACE({axis}=4, priority=\"high\")"),
+                        &format!("#R1 @PLACE({other}=0, priority=\"{priority}\")"),
+                        &format!("#R2 @PLACE({other}=0, priority=\"{priority}\")"),
+                        &format!("{{#R1 #R2}} @ALIGN(\"{axis}\")"),
+                    ],
+                ),
+                &options(),
+            );
+            let align = r.model.levels[0].constraints.iter().find(|c| c.kind == "ALIGN").unwrap();
+            assert_eq!(align.status, "dropped", "ALIGN on {axis}, {other} {priority}");
+        }
+    }
+}
+
 /// The conflicts of the tests above in one file, the ALIGN first.
 const CONFLICTS: &[&str] = &[
     "{#R1 #R2 #R3} @ALIGN(\"y\")",
