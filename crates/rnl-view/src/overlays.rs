@@ -242,16 +242,18 @@ fn rect(b: [f64; 4]) -> String {
 fn label_width(s: &str) -> f64 {
     s.chars().map(|c| rnl_render::Face::REGULAR.advance(c).unwrap_or(1.0) * 13.0).sum()
 }
-fn attribute(svg: &mut String, name: &str, value: &str) {
-    let header_end = svg.find('>').unwrap();
+fn attribute(svg: &mut String, name: &str, value: &str) -> Result<(), String> {
+    let header_end = svg.find('>').ok_or(INVALID)?;
     if let Some(start) = svg[..header_end].find(&format!("{name}=\"")) {
         let from = start + name.len() + 2;
-        let to = from + svg[from..].find('"').unwrap();
+        let to = from + svg[from..].find('"').ok_or(INVALID)?;
         svg.replace_range(from..to, value);
     } else {
         svg.insert_str(header_end, &format!(" {name}=\"{value}\""));
     }
+    Ok(())
 }
+const INVALID: &str = "invalid SVG";
 fn badge(s: &str, at: [f64; 2], color: &str, class: &str, centered: bool) -> (String, [f64; 4]) {
     let width = label_width(s);
     let x = at[0] - if centered { width / 2.0 } else { 0.0 };
@@ -316,7 +318,7 @@ pub fn svg(level: &Level, options: &OverlayOptions) -> Result<String, String> {
     let mut out = base.clone();
     if let Some(start) = out.find("viewBox=\"") {
         let from = start + 9;
-        let end = from + out[from..].find('"').unwrap();
+        let end = from + out[from..].find('"').ok_or(INVALID)?;
         let v: Vec<f64> = out[from..end].split_whitespace().filter_map(|s| s.parse().ok()).collect();
         if v.len() == 4 {
             bounds.push([v[0], v[1], v[0] + v[2], v[1] + v[3]]);
@@ -325,20 +327,20 @@ pub fn svg(level: &Level, options: &OverlayOptions) -> Result<String, String> {
     if let Some(b) = union(bounds.into_iter()) {
         let pad = options.style.width / 2.0 + 2.0;
         let b = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
-        attribute(&mut out, "viewBox", &format!("{} {} {} {}", b[0], b[1], b[2] - b[0], b[3] - b[1]));
-        attribute(&mut out, "width", &format!("{:.0}", b[2] - b[0]));
-        attribute(&mut out, "height", &format!("{:.0}", b[3] - b[1]));
+        attribute(&mut out, "viewBox", &format!("{} {} {} {}", b[0], b[1], b[2] - b[0], b[3] - b[1]))?;
+        attribute(&mut out, "width", &format!("{:.0}", b[2] - b[0]))?;
+        attribute(&mut out, "height", &format!("{:.0}", b[3] - b[1]))?;
         if let Some(k) = out.find("<rect class=\"backdrop\"") {
-            let end = k + out[k..].find("/>").unwrap() + 2;
+            let end = k + out[k..].find("/>").ok_or(INVALID)? + 2;
             out.replace_range(k..end, &format!("<rect class=\"backdrop\" {} fill=\"#ffffff\"/>", rect(b)));
         }
     }
-    let insert = out
-        .find("class=\"backdrop\"")
-        .and_then(|k| out[k..].find("/>").map(|end| k + end + 2))
-        .unwrap_or_else(|| out.find('>').unwrap() + 1);
+    let insert = match out.find("class=\"backdrop\"").and_then(|k| out[k..].find("/>").map(|end| k + end + 2)) {
+        Some(insert) => insert,
+        None => out.find('>').ok_or(INVALID)? + 1,
+    };
     out.insert_str(insert, &under);
-    let end = out.rfind("</svg>").ok_or("invalid SVG")?;
+    let end = out.rfind("</svg>").ok_or(INVALID)?;
     out.insert_str(end, &over);
     Ok(out)
 }
@@ -573,5 +575,29 @@ R2 b c 1k
             let options = OverlayOptions { style: serde_json::from_str(style).unwrap(), ..Default::default() };
             assert!(options.validate().is_err());
         }
+    }
+
+    /// `svg` is public and takes any `Level`; a malformed drawing is an error, not a panic.
+    #[test]
+    fn a_malformed_drawing_is_an_error() {
+        let mut d = document();
+        let lv = d.levels.iter_mut().find(|lv| lv.usages.iter().any(|u| u.frame.is_some())).unwrap();
+        let all = OverlayOptions { usages: UsageMode::All, ..Default::default() };
+        for drawing in [
+            "<svg",
+            "<svg viewBox=\"0 0 10 10",
+            "<svg width=\"10>",
+            "<svg><rect class=\"backdrop\"></svg>",
+            "<svg></g>",
+        ] {
+            lv.svg = Some(drawing.into());
+            assert_eq!(svg(lv, &all), Err(INVALID.to_string()), "{drawing}");
+        }
+        // Nothing to draw and no view box: the underlays go after the first tag, which is missing.
+        lv.usages.clear();
+        lv.currents.clear();
+        lv.svg = Some("<svg".into());
+        let currents = OverlayOptions { usages: UsageMode::None, currents: true, ..Default::default() };
+        assert_eq!(svg(lv, &currents), Err(INVALID.to_string()));
     }
 }
