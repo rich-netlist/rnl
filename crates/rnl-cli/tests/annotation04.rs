@@ -258,7 +258,7 @@ fn editor_set_position_writes_literal_annotation_anchor() {
         at: Some([6.0, 7.0]),
         orient: None,
     };
-    let statement = rnl_edit::form::statements(&op, None).join("; ");
+    let statement = rnl_edit::form::statements_with_junction(&op, None, None).join("; ");
     let r = read(&format!(r#"{SYM}; %a = (1,2) @ANNOTATION $S; {statement}"#));
     require_clean(&r);
     let a = &r.model.levels[0].annotations[0];

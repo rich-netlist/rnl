@@ -279,6 +279,7 @@ fn write_in(request: &WriteRequest, files: Option<&dyn rnl_runtime::source::Prov
             _ => None,
         };
         let mut written = form::statements_with_junction(&lop.op, style.as_deref(), None);
+        reads_back(k, &lop.op, &written)?;
         if matches!(lop.op, Op::AddRule { .. }) {
             let seen = rules.entry(level).or_default();
             written.retain(|statement| seen.insert(statement.clone()));
@@ -380,6 +381,36 @@ fn refuse_host_errors(sink: &Sink) -> Result<(), Refusal> {
         });
     }
     Ok(())
+}
+
+/// Refuse an op whose statements do not read back as that many statements of RNL with no error of
+/// syntax: a field written into them as it is given, a name, a reference or a key, that is not one
+/// such word, such as a name holding a `;` or a `}`, would write other statements than the op asks
+/// for, or a record that does not read.
+fn reads_back(k: usize, op: &Op, written: &[String]) -> Result<(), Refusal> {
+    if written.is_empty() {
+        return Ok(());
+    }
+    // as a record of 0.4 reads, to its end
+    let text = format!("@RNL {{ {} }}", written.join("; "));
+    let ast = rnl_runtime::syntax::parse_record_features(&text, true, true);
+    let whole = |end: usize| {
+        let rest: String = text.chars().skip(end).collect();
+        matches!(rest.trim(), "" | "}")
+    };
+    if let (None, Some(body)) = (&ast.error, &ast.body) {
+        if body.members.len() == written.len() && whole(body.end) {
+            return Ok(());
+        }
+    }
+    Err(Refusal::new(
+        codes::EDIT_FIELD_INVALID,
+        format!(
+            "op {k} ({}): its fields do not write statements of RNL that read back: {}",
+            op.name(),
+            written.join("; ")
+        ),
+    ))
 }
 
 /// Keep host warning locations in the final text, including package and junction insertions.

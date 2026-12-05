@@ -243,7 +243,9 @@ pub enum Run {
 #[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunStyle {
-    pub level: i32,
+    /// As the runtime keeps it ([`rnl_runtime::markup::RunStyle::level`]): a level outside
+    /// `-128..=127` is refused when the op is read, as no markup reads back as one.
+    pub level: i8,
     pub bold: bool,
     pub italic: bool,
     pub upright: bool,
