@@ -630,7 +630,7 @@ pub(crate) fn document(
             levels[k].hints = level_hint_list(r, lv, &shown_file, &file_index);
         }
     }
-    let (params, notes) = Params::new(&r.doc, options.bind.as_ref());
+    let (mut params, notes) = Params::new(&r.doc, options.bind.as_ref());
     let drawn: HashMap<usize, usize> = r.model.levels.iter().enumerate().map(|(k, lv)| (lv.level, k)).collect();
     for (k, lv) in r.model.levels.iter().enumerate() {
         let host = &r.doc.levels[lv.level];
@@ -676,11 +676,12 @@ pub(crate) fn document(
                             .collect()
                     })
                     .unwrap_or_default();
+                let actuals = params.actuals(lv.level, i);
                 let effective = r
                     .doc
                     .subckt_of(i)
                     .filter(|_| level.is_some())
-                    .map(|child| params.effective(lv.level, i, child))
+                    .map(|child| params.effective(&actuals, child))
                     .unwrap_or_default();
                 Child {
                     instance: i.name.clone(),
@@ -689,7 +690,7 @@ pub(crate) fn document(
                     host: None,
                     symbol: None,
                     candidates,
-                    params: params.actuals(lv.level, i),
+                    params: actuals,
                     effective,
                 }
             })

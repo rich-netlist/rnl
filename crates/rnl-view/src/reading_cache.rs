@@ -288,8 +288,8 @@ impl LibraryLookup for NotingLibrary<'_> {
 
 /// The host document of `key` read from `files` into `sink`, which is empty, by `read`: the one
 /// `cache` keeps when every question its reading asked has the same answer now, asked again in
-/// the same order; else read, and kept in place of what the cache held. In debug builds a document
-/// taken is read again and checked.
+/// the same order, each once; else read, and kept in place of what the cache held. In debug builds
+/// a document taken is read again and checked.
 pub(crate) fn read_host(
     cache: &RefCell<ReadingCache>,
     key: HostKey,
@@ -328,7 +328,7 @@ pub(crate) fn read_host(
     let doc = read(&noting(files, &asked), sink);
     let mut held = cache.borrow_mut();
     held.host = match &doc {
-        Ok(doc) => Some(KeptHost { key, asked: asked.into_inner(), doc: doc.clone(), sink: sink.clone() }),
+        Ok(doc) => Some(KeptHost { key, asked: distinct(asked.into_inner()), doc: doc.clone(), sink: sink.clone() }),
         Err(_) => None,
     };
     doc
@@ -390,6 +390,26 @@ mod tests {
             assert!(!r.document.levels.is_empty(), "{file}");
         }
         assert_eq!(fresh() - before, 2);
+    }
+
+    #[test]
+    fn the_cache_keeps_each_question_of_a_reading_once() {
+        let files = MemoryProvider::new().with("/w/top.sp", TOP).with("/w/cells.inc", CELLS);
+        let mut cache = ReadingCache::new();
+        outline_cached("/w/top.sp", &files, &BuildOptions::default(), &mut cache).unwrap();
+        let asked = &cache.host.as_ref().unwrap().asked;
+        // the reading reads each file more than once; the top file, the file it includes and the
+        // one missing are each kept once, with the text read
+        let texts: Vec<&str> = asked
+            .iter()
+            .filter_map(|a| match a {
+                super::Asked::Read(path, _) => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["/w/top.sp", "/w/cells.inc", "/w/gone.inc"]);
+        let distinct: std::collections::HashSet<&super::Asked> = asked.iter().collect();
+        assert_eq!(distinct.len(), asked.len());
     }
 
     #[test]
