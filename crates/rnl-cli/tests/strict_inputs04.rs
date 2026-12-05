@@ -56,6 +56,15 @@ fn a_failed_member_of_a_set_fails_the_whole_constraint() {
 }
 
 #[test]
+fn a_range_of_names_fails_at_the_first_that_names_nothing() {
+    // there is no M<0>: the reference fails there, before the other names of the range are made
+    for body in ["#M<0:5000000> @ORIENT(\"right\")", "#M1:d<0:5000000> @PLACE(0, 0)"] {
+        let e = errors(&read("0.4", body));
+        assert!(e.contains(&codes::REF_NO_INSTANCE) || e.contains(&codes::REF_NO_TERMINAL), "{body}: {e:?}");
+    }
+}
+
+#[test]
 fn a_statement_nested_in_the_set_still_takes_effect() {
     // 5.5: the ALIGN fails, the coordinates of R1 still take effect
     let r = read("0.4", "{%a = #R1 @PLACE(1, 2); #R9} @ALIGN(\"y\")");
