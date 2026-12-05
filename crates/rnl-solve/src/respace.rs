@@ -15,8 +15,8 @@ use rnl_runtime::source::Provider;
 use rnl_solver::Clock;
 
 use crate::progress::{solve_progress_skipping, Event};
-use crate::provider::path_str;
 use crate::solve::{BackendResult, SolveOptions, SolveRun};
+use rnl_files::path_str;
 
 /// The reason of a level with no record of the solver to respace, or one that places nothing.
 pub const NO_RECORD: &str = "no-generated";

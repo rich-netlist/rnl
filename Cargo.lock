@@ -375,6 +375,7 @@ dependencies = [
  "rnl-files",
  "rnl-render",
  "rnl-runtime",
+ "rnl-solve",
  "rnl-solver",
  "rnl-solver-io",
  "rnl-view",
@@ -447,6 +448,21 @@ dependencies = [
  "rnl-view",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rnl-solve"
+version = "0.6.5"
+dependencies = [
+ "rnl-edit",
+ "rnl-files",
+ "rnl-runtime",
+ "rnl-solver",
+ "rnl-solver-io",
+ "rnl-view",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

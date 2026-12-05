@@ -85,7 +85,7 @@ pub use check::{
     ToolSettings,
 };
 
-use crate::provider::path_str;
+use rnl_files::path_str;
 
 /// What `rnl solve` takes besides the file.
 #[derive(Clone, Debug)]
@@ -1136,7 +1136,7 @@ pub struct Writing {
 
 /// Encode in the source encoding, refusing an unrepresentable character (§3.1).
 pub fn encode_as(original: Option<&[u8]>, text: &str) -> Result<Vec<u8>, String> {
-    crate::codec::encode(original, text, crate::codec::OutputEncoding::Preserve)
+    rnl_files::codec::encode(original, text, rnl_files::codec::OutputEncoding::Preserve)
 }
 
 /// Writes the files of a run where `target` says, creating the directories they need: the files
@@ -1146,12 +1146,12 @@ pub fn encode_as(original: Option<&[u8]>, text: &str) -> Result<Vec<u8>, String>
 /// file it cannot write, and says what it wrote before. Nothing is written when a file solved
 /// has no place under `DIR` ([`destinations`]).
 pub fn write(run: &SolveRun, target: &Target) -> Writing {
-    write_with_encoding(run, target, crate::codec::OutputEncoding::Preserve)
+    write_with_encoding(run, target, rnl_files::codec::OutputEncoding::Preserve)
 }
 
 /// Write with the explicit encoding choice. Encoding is checked for every rewritten file before
 /// any write; untouched includes copied into a directory keep their original bytes.
-pub fn write_with_encoding(run: &SolveRun, target: &Target, encoding: crate::codec::OutputEncoding) -> Writing {
+pub fn write_with_encoding(run: &SolveRun, target: &Target, encoding: rnl_files::codec::OutputEncoding) -> Writing {
     let mut out = Writing::default();
     let to = match destinations(run, target) {
         Ok(to) => to,
@@ -1164,7 +1164,7 @@ pub fn write_with_encoding(run: &SolveRun, target: &Target, encoding: crate::cod
         .files
         .iter()
         .map(|f| {
-            crate::codec::encode_file(Some(Path::new(&f.path)), &f.text, encoding)
+            rnl_files::codec::encode_file(Some(Path::new(&f.path)), &f.text, encoding)
                 .map_err(|e| format!("{}: {e}", f.path))
         })
         .collect();
