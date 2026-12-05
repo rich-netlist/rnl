@@ -2654,9 +2654,10 @@ impl Level<'_> {
 
     fn nearest_pins(&self) -> BTreeMap<(usize, usize), (usize, usize)> {
         let (problem, s, tree) = (self.problem, self.s, self.tree);
-        let at = |k: usize, p: usize| -> Option<(f64, f64)> {
+        // exact, so that which pin is nearest is the same wherever the level is
+        let at = |k: usize, p: usize| -> Option<[Q; 2]> {
             let off = s.pin_offset(k, p, tree.geometry.orient[k])?;
-            Some((to_f64(&(&tree.origins[k][0] + &off[0])), to_f64(&(&tree.origins[k][1] + &off[1]))))
+            Some([&tree.origins[k][0] + &off[0], &tree.origins[k][1] + &off[1]])
         };
         let mut out = BTreeMap::new();
         for r in &problem.routes {
@@ -2668,9 +2669,9 @@ impl Level<'_> {
                     .filter(|(q, _)| *q != k)
                     .filter_map(|&(q, qp)| {
                         let x = at(q, qp)?;
-                        Some(((x.0 - here.0).abs() + (x.1 - here.1).abs(), q, qp))
+                        Some(((&x[0] - &here[0]).abs() + (&x[1] - &here[1]).abs(), q, qp))
                     })
-                    .min_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+                    .min();
                 if let Some((_, q, qp)) = near {
                     out.entry((k, p)).or_insert((q, qp));
                 }
@@ -2681,9 +2682,10 @@ impl Level<'_> {
 
     fn rule_cost(&self, members: &[(usize, Orient)], own: &BTreeSet<usize>, ori: &[Orient], joint: bool) -> u32 {
         let (problem, s, tree) = (self.problem, self.s, self.tree);
-        let at = |k: usize, p: usize, o: Orient| -> Option<(f64, f64)> {
+        // exact, as `nearest_pins`
+        let at = |k: usize, p: usize, o: Orient| -> Option<[Q; 2]> {
             let off = s.pin_offset(k, p, o)?;
-            Some((to_f64(&(&tree.origins[k][0] + &off[0])), to_f64(&(&tree.origins[k][1] + &off[1]))))
+            Some([&tree.origins[k][0] + &off[0], &tree.origins[k][1] + &off[1]])
         };
         let turned = |q: usize| if joint && own.contains(&q) { ori[q] } else { tree.geometry.orient[q] };
         let mut cost = 0;
@@ -2697,12 +2699,14 @@ impl Level<'_> {
                         .filter(|(q, _)| *q != k)
                         .filter_map(|&(q, qp)| {
                             let x = at(q, qp, turned(q))?;
-                            Some(((x.0 - here.0).abs() + (x.1 - here.1).abs(), q, qp, x))
+                            Some(((&x[0] - &here[0]).abs() + (&x[1] - &here[1]).abs(), q, qp, x))
                         })
-                        .min_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+                        .min_by(|a, b| a.0.cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
                     let Some((_, q, qp, x)) = near else { continue };
                     let Some(e) = s.exit(q, qp, turned(q)) else { continue };
-                    cost += minbend(a, (-e.0, -e.1), (x.0 - here.0, x.1 - here.1));
+                    // the difference exactly, then as a float: its signs and zeros are kept
+                    let v = (to_f64(&(&x[0] - &here[0])), to_f64(&(&x[1] - &here[1])));
+                    cost += minbend(a, (-e.0, -e.1), v);
                 }
             }
         }
