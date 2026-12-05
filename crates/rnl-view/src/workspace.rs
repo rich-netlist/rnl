@@ -79,15 +79,17 @@ impl RequestFiles {
             let searched = FilePool { files: &files, paths: &pool };
             let named = Prefixed { files: &searched, prefix: &prefix };
             let read = FilePool { files: &named, paths: &canonical };
-            let edits = self.library_edits.iter().map(|(p, t)| (normalize(p), t.clone())).collect();
-            let edits = MemoryProvider { files: edits, ..MemoryProvider::default() };
             let set =
                 formats.iter().map(|(p, f)| (p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string(), f.clone()));
             index.set_formats(set.collect());
             index.update(&canonical, &read, false);
-            index.with_edits(&edits, &read)
+            // with Auto Include off nothing reads the index: the edits are not applied to a copy of it
+            self.auto_include.then(|| {
+                let edits = self.library_edits.iter().map(|(p, t)| (normalize(p), t.clone())).collect();
+                index.with_edits(&MemoryProvider { files: edits, ..MemoryProvider::default() }, &read)
+            })
         });
-        let lookup = lookup.filter(|_| self.auto_include).map(|index| Namespaced { index, prefix: prefix.clone() });
+        let lookup = lookup.flatten().map(|index| Namespaced { index, prefix: prefix.clone() });
         Opened { files, pool, lookup }
     }
 }
