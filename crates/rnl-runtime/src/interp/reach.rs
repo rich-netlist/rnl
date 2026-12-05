@@ -22,20 +22,28 @@ impl Interp<'_> {
         if !self.places.enabled {
             return false;
         }
-        fn visit(it: &Interp<'_>, object: ObjId, edited: bool, seen: &mut HashSet<(ObjId, bool)>) -> bool {
+        // the sets gone through, each with whether it is reached through an edit, on a stack of
+        // their own so that a long chain of edits does not overflow the call stack; a set's parts
+        // are gone through before its edits' sources, in order
+        if !self.is_set(object) {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        let mut todo = vec![(object, false)];
+        while let Some((object, edited)) = todo.pop() {
             if !seen.insert((object, edited)) {
-                return false;
+                continue;
             }
-            let ObjData::Set(set) = it.o(object) else {
-                return false;
+            let ObjData::Set(set) = self.o(object) else {
+                continue;
             };
             if edited && matches!(set.kind, SetKind::Select { .. } | SetKind::Gen { .. }) {
                 return true;
             }
-            set.made_of().any(|child| visit(it, child, edited, seen))
-                || set.mods.iter().any(|edit| visit(it, edit.source, true, seen))
+            todo.extend(set.mods.iter().rev().map(|edit| (edit.source, true)));
+            todo.extend(set.made_of().rev().map(|child| (child, edited)));
         }
-        visit(self, object, false, &mut HashSet::new())
+        false
     }
 
     pub(super) fn selection_at_home(&mut self, scene: SceneId, writer: UnitId, site: Option<&Ctx>) -> bool {
