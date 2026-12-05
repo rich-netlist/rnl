@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 
 use num_traits::Zero;
 use rnl_runtime::geom::Orient;
-use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef, Position, Sense};
+use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef, Position, ProblemWire, Sense};
 use rnl_runtime::solution::{Branch, RoutedWire, WirePoint};
 
 use crate::budget::{permit, Step as BudgetStep};
@@ -3166,6 +3166,60 @@ impl Level<'_> {
                 }
             }
         }
+        // A wire written between two pins in a mode that draws it straight or as an L is held as it
+        // is drawn (13.1), before the pins that face each other, as the author wrote it:
+        // - `straight`: its pins on one line, across the way the first leaves, so that the wire
+        //   leaves it along its lead, else on the other axis, rather than oblique;
+        // - `vertical-horizontal` and `horizontal-vertical`: its first leg leaves the first pin the
+        //   way the pin leads, and its last leg reaches the second pin against the way it leads,
+        //   where the pins lead along those legs.
+        for (w, (a, ka, pa), (b, kb, pb)) in held_wires(problem) {
+            let (ea, eb) = (s.exit(ka, pa, ori[ka]), s.exit(kb, pb, ori[kb]));
+            // the axis a lead runs along, and its way on it
+            let lead = |e: (i64, i64)| if e.0 == 0 { (1usize, e.1) } else { (0usize, e.0) };
+            match w.mode.as_str() {
+                "straight" => {
+                    // leaving along y, the wire runs on one x
+                    let first = ea.map_or(1, |e| 1 - lead(e).0);
+                    for axis in [first, 1 - first] {
+                        let (Some(ta), Some(tb)) = (point(a, 0, axis), point(b, 0, axis)) else { continue };
+                        if value(&ta, axis, &places) == value(&tb, axis, &places) {
+                            break;
+                        }
+                        let mut trial = orders[axis].clone();
+                        trial.equal(&ta, &tb);
+                        if let Some(v) = trial.least(places[axis].clone()) {
+                            orders[axis] = trial;
+                            places[axis] = v;
+                            break;
+                        }
+                    }
+                }
+                "vertical-horizontal" | "horizontal-vertical" => {
+                    let first_axis = usize::from(w.mode == "vertical-horizontal");
+                    // the first leg runs along `first_axis` from a; the last along the other into b
+                    let legs = [(ea, first_axis, a, b, 1i64), (eb, 1 - first_axis, b, a, -1i64)];
+                    for (e, axis, from, to, sense) in legs {
+                        let Some((along, way)) = e.map(lead) else { continue };
+                        if along != axis {
+                            continue;
+                        }
+                        let (Some(tf), Some(tt)) = (point(from, 0, axis), point(to, 0, axis)) else { continue };
+                        // the first leg goes the way a leads; the last comes into b against the
+                        // way b leads, so that b is ahead of the corner the way it leads
+                        let ahead = way * sense > 0;
+                        let (lo, hi) = if ahead == (sense > 0) { (&tf, &tt) } else { (&tt, &tf) };
+                        let mut trial = orders[axis].clone();
+                        trial.at_least(lo, hi, int(1));
+                        if let Some(v) = trial.least(places[axis].clone()) {
+                            orders[axis] = trial;
+                            places[axis] = v;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut facing: Vec<Facing> = Vec::new();
         for pins in &trees {
             for i in 0..pins.len() {
@@ -3887,6 +3941,21 @@ fn same_point(a: &PointRef, b: &PointRef) -> bool {
         }
         _ => false,
     }
+}
+
+/// The wires written that [`evaluate`] holds as they are drawn: a wire of two pins of two objects,
+/// not a bus, drawn `straight`, `vertical-horizontal` or `horizontal-vertical`, with each end as
+/// the point, the object and the pin.
+#[allow(clippy::type_complexity)]
+pub(super) fn held_wires(
+    problem: &LevelProblem,
+) -> impl Iterator<Item = (&ProblemWire, (&PointRef, usize, usize), (&PointRef, usize, usize))> {
+    problem.wires.iter().filter_map(|w| {
+        let held = matches!(w.mode.as_str(), "straight" | "vertical-horizontal" | "horizontal-vertical");
+        let [a, b] = w.anchors.as_slice() else { return None };
+        let ((ka, pa), (kb, pb)) = (ref_pin(a)?, ref_pin(b)?);
+        (held && !w.bus && ka != kb).then_some((w, (a, ka, pa), (b, kb, pb)))
+    })
 }
 
 fn ref_pin(r: &PointRef) -> Option<(usize, usize)> {

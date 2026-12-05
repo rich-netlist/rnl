@@ -187,7 +187,11 @@ pub(crate) fn lay_out(
         };
         (Laid { notes, ..laid }, skeleton)
     };
-    if problem.routes.is_empty() || s.components().next().is_none() {
+    // a level with no ROUTE and a wire written straight or as an L between two objects is still laid
+    // out on lines: their pins are held as the wire is drawn (`settle::held_wires`), which the
+    // group-tree layout does not do
+    let held = settle::held_wires(problem).next().is_some();
+    if (problem.routes.is_empty() && !held) || s.components().next().is_none() {
         return fallback(laid, notes, "nothing to route".to_string(), work);
     }
     let Some(arrangement) = laid.arrangement.clone() else {
