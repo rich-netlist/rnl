@@ -1,71 +1,23 @@
-//! The pieces of the `rnl` command: reading files, JSON output and `rnl solve`. What reads no
-//! files, such as dialect detection, the bundled packages and the level status, comes from
-//! `rnl-view`; the solver is `rnl-solver`. The conformance tests use them too.
+//! The pieces of the `rnl` command that only it uses: the effective model as JSON (`dump`), the
+//! usages an object is a member of (`explain`), the groups of a level (`groups`) and PNG images
+//! (`png`). The files on disk are `rnl-files`; reading, solving, writing back and previewing a
+//! document are `rnl-solve`; what reads no files, such as dialect detection, the bundled packages
+//! and the level status, comes from `rnl-view`; the solver is `rnl-solver`. The conformance tests
+//! use them too.
 
 pub mod dump;
 pub mod explain;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod external_solver;
 pub mod groups;
-pub mod junction_completion;
-pub mod junction_completion_driver;
-pub mod junction_completion_problem;
 #[cfg(feature = "png")]
 pub mod png;
-pub mod preview;
-pub mod problem;
-pub mod profile;
-pub mod progress;
-pub mod replace;
-pub mod respace;
-pub mod solve;
-pub mod solver_table;
 
-/// Core version and source revision shared by the CLI and the desktop About dialog.
-pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const BUILD_COMMIT: &str = env!("RNL_BUILD_COMMIT");
-
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use rnl_runtime::diag::Sink;
-use rnl_runtime::host::HostDocument;
-use rnl_runtime::source::Provider;
-use rnl_runtime::{Interpretation, Options};
-
-// the files on disk, from `rnl-files`, where they were before it under these names
+// the files on disk, from `rnl-files`, and the solve, from `rnl-solve`, where they were before
+// those crates under these names
 pub use rnl_files::{codec, path_str, provider, walk, FsProvider};
-pub use rnl_view::{bundled, is_spectre, level_status, status_lines};
-
-/// Read a host document with the adapter its dialect needs, with the bundled packages under
-/// `provider`.
-pub fn read_host(
-    file: &Path,
-    dialect: Option<&str>,
-    provider: &dyn Provider,
-    sink: &mut Sink,
-) -> Result<HostDocument, String> {
-    rnl_view::read_host(&file.to_string_lossy(), dialect, provider, sink)
-}
-
-/// Read and interpret a file: a netlist, or a package file (`.rnl`) checked on its own, with the
-/// bundled packages under `provider`.
-pub fn interpret_file(
-    file: &Path,
-    dialect: Option<&str>,
-    provider: &dyn Provider,
-    options: &Options,
-) -> Result<Interpretation, String> {
-    rnl_view::interpret(&file.to_string_lossy(), dialect, provider, options)
-}
-
-/// [`interpret_file`], with the formats set for files by path (`rnl_view::BuildOptions::formats`).
-pub fn interpret_file_with(
-    file: &Path,
-    dialect: Option<&str>,
-    formats: &BTreeMap<String, String>,
-    provider: &dyn Provider,
-    options: &Options,
-) -> Result<Interpretation, String> {
-    rnl_view::interpret_with(&file.to_string_lossy(), dialect, formats, provider, options)
-}
+#[cfg(not(target_arch = "wasm32"))]
+pub use rnl_solve::external_solver;
+pub use rnl_solve::{
+    bundled, interpret_file, interpret_file_with, is_spectre, junction_completion, junction_completion_driver,
+    junction_completion_problem, level_status, preview, problem, profile, progress, read_host, replace, respace, solve,
+    solver_table, status_lines, BUILD_COMMIT, CORE_VERSION,
+};
