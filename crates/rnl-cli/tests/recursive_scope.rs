@@ -1,8 +1,8 @@
 //! Selection statements and named sets have distinct reach (10.1, 10.3, 10.4).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(version: &str, body: &str) -> Interpretation {

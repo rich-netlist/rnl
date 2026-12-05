@@ -3,8 +3,8 @@
 //! placed alike, however far from the origin the anchor is.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 
 /// Where the solve writes `#R1`, to the right of an annotation at (100000, 0) that shows `text`.
 fn placed(text: &str) -> String {

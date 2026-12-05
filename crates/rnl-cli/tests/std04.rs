@@ -4,11 +4,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{Diag, Severity};
 use rnl_runtime::model::LevelView;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(files: &MemoryProvider, options: &Options) -> Interpretation {
     interpret_file(Path::new("t.sp"), None, files, options).unwrap()
@@ -1161,11 +1161,11 @@ MN2 c b vss vss nch
 /// [`complementary_pairs`]; the solve reports no error.
 fn solved_pairs(extra: &str) -> String {
     let files = MemoryProvider::new().with("t.sp", &complementary_pairs(extra));
-    let mut options = rnl_cli::solve::SolveOptions { solver: crate::untimed(), ..Default::default() };
+    let mut options = rnl_solve::solve::SolveOptions { solver: crate::untimed(), ..Default::default() };
     options.solver.run_limit = Some(rnl_solver::RunLimit::Work(100_000_000));
     options.solver.safety_seconds = None;
-    let run = rnl_cli::solve::solve(Path::new("t.sp"), &files, &options).unwrap();
-    assert_eq!(rnl_cli::solve::errors(&run), 0, "{:?}", rnl_cli::solve::lines(&run, true));
+    let run = rnl_solve::solve::solve(Path::new("t.sp"), &files, &options).unwrap();
+    assert_eq!(rnl_solve::solve::errors(&run), 0, "{:?}", rnl_solve::solve::lines(&run, true));
     run.levels.iter().find(|l| l.record.contains("%tg @PLACE")).expect("the level cell").record.clone()
 }
 

@@ -1,11 +1,11 @@
 //! Graphics generated from the shared selection snapshot (9.2.5, 10.4–10.5).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::interp::obj::Shape;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(version: &str, body: &str) -> Interpretation {
     let text = format!("* graphic rules\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\nR2 c d 2k\n* @RNL {{ $S = @DEFINE-SYMBOL {{ (0,0) @PIN(terminal=1); (4,0) @PIN(terminal=2) }}; {{#R1 #R2}} @SET-SYMBOL $S; #R1 @PLACE(0,0); #R2 @PLACE(10,0); {} }}\n.end\n", body.replace('\n', " "));

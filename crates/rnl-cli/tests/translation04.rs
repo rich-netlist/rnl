@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 use rnl_solver::SolverOptions;
 
 /// A level of two resistors and a capacitor in a row and a title that no fact places, `extra` at
@@ -71,7 +71,7 @@ fn a_point_on_a_wire_as_the_one_coordinate_keeps_the_segments_at_it_straight() {
     let run = solve(Path::new("t.sp"), &files, &SolveOptions { solver, ..SolveOptions::default() }).unwrap();
     assert_eq!(run.errors, 0);
     let solved = &run.files[0].text;
-    let read = rnl_cli::interpret_file(
+    let read = rnl_solve::interpret_file(
         Path::new("t.sp"),
         None,
         &MemoryProvider::new().with("t.sp", solved),

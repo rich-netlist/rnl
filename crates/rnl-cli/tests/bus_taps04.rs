@@ -24,9 +24,13 @@ fn hints(version: &str, wires: &str) -> Vec<Hint> {
         wires.lines().map(|l| format!("*   {}", l.trim())).collect::<Vec<_>>().join("\n")
     );
     let files = MemoryProvider::new().with("/w/t.sp", &text);
-    let r =
-        rnl_cli::interpret_file(Path::new("/w/t.sp"), None, &files, &Options { problems: true, ..Options::default() })
-            .unwrap();
+    let r = rnl_solve::interpret_file(
+        Path::new("/w/t.sp"),
+        None,
+        &files,
+        &Options { problems: true, ..Options::default() },
+    )
+    .unwrap();
     let errors: Vec<String> =
         r.diagnostics().iter().filter(|d| d.severity == Severity::Error).map(|d| r.sink.render(d)).collect();
     assert!(errors.is_empty(), "{errors:?}\n{text}");

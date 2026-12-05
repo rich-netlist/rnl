@@ -1,10 +1,10 @@
 //! Type conditions take `*` in 0.4, and unknown types never match (10.1, 15.3).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 const SETUP: &str = r#"
     $PROBE = @DEFINE(roles=["x"]) {};

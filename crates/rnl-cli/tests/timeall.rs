@@ -5,9 +5,9 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::process::Command;
 
-use rnl_cli::progress::{solve_progress_using, Event};
-use rnl_cli::solve::{BackendResult, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::progress::{solve_progress_using, Event};
+use rnl_solve::solve::{BackendResult, SolveOptions};
 use rnl_solver::{Clock, RunLimit, SolverOptions, StoppedClock};
 
 const LEVEL: &str = r#"* @RNL {

@@ -4,12 +4,13 @@ use std::path::PathBuf;
 
 use crate::public_packages;
 
-use rnl_cli::{interpret_file, FsProvider};
+use rnl_files::FsProvider;
 use rnl_render::{Kind, RenderOptions};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::model::Layer;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn package_dir() -> PathBuf {
     public_packages::version_dir("eda-style", "0.2")

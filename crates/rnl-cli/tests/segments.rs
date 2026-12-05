@@ -8,12 +8,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::interp::obj::Lit;
 use rnl_runtime::model::{ItemView, Layer};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// The main level of a netlist of R1 to R4, drawn with `$TALL` in a row, and `statements` after it
 /// in the same record, from line 14; there are two symbols and two styles to give.

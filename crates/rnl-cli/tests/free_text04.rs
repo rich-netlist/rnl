@@ -2,10 +2,10 @@
 //! is placed clear of it, as the crowding of the drawing would count the symbol's texts on it.
 use std::path::Path;
 
-use rnl_cli::interpret_file;
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
+use rnl_solve::solve::{solve, SolveOptions};
 use rnl_solver::SolverOptions;
 
 /// Three resistors in a row from R1 at the origin, and a note written at the point where the row

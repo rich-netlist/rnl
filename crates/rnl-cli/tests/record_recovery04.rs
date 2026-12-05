@@ -1,8 +1,8 @@
 //! A broken member delimiter does not make a complete draft record fail (2.4, 7.4).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(files: &MemoryProvider, name: &str) -> Interpretation {

@@ -1,8 +1,8 @@
 //! Spectre terminal defaults of transmission lines and transformers (6.12).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(source: &str, extra: Option<&str>) -> Interpretation {

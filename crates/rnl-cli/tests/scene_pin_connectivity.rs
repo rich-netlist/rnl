@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::{PointRef, Reference, RouteIntent};
 use rnl_runtime::solution::{write_record, RoutedWire, Solution, WirePoint, WireRoute};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn source(version: &str, body: &str, generated: &str) -> String {
     let body = body.replace('\n', "\n* ");

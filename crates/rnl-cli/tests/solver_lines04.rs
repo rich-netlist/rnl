@@ -1,6 +1,6 @@
 //! Public line-layout selection, persisted identity, and whole-file replay.
-use rnl_cli::solve::{solve_with_clock, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve_with_clock, SolveOptions};
 use rnl_solver::{Clock, SolverOptions, StoppedClock};
 use std::{cell::Cell, path::Path};
 
@@ -123,7 +123,7 @@ fn line_results_complete_configured_junctions_and_replay_the_written_file() {
         assert!(file.text.contains("numbering=\""), "{}", file.text);
         assert!(file.text.contains(&format!("=> @PLACE({offset}, 0)")), "{}", file.text);
         let saved = MemoryProvider::new().with("main.sp", &file.text);
-        let read = rnl_cli::interpret_file(
+        let read = rnl_solve::interpret_file(
             Path::new("main.sp"),
             None,
             &saved,
@@ -135,7 +135,7 @@ fn line_results_complete_configured_junctions_and_replay_the_written_file() {
         let level = &seed.levels[0];
         let line_map: Vec<_> = (0..=source.lines().count() as u32).map(Some).collect();
         let check_retained = |trial: &rnl_runtime::problem::LevelProblem| {
-            rnl_cli::junction_completion_problem::retained_facts_preserved(
+            rnl_solve::junction_completion_problem::retained_facts_preserved(
                 &level.problem,
                 trial,
                 "main.sp",
@@ -143,7 +143,7 @@ fn line_results_complete_configured_junctions_and_replay_the_written_file() {
                 &level.solved.report.kept,
                 &read,
                 1e-6,
-                &rnl_cli::junction_completion_problem::auxiliary(&level.problem),
+                &rnl_solve::junction_completion_problem::auxiliary(&level.problem),
             )
         };
         assert!(!level.solved.report.kept.is_empty());
@@ -163,7 +163,7 @@ fn line_results_complete_configured_junctions_and_replay_the_written_file() {
             value: 12345.,
         };
         assert!(
-            rnl_cli::junction_completion_problem::retained_facts_preserved(
+            rnl_solve::junction_completion_problem::retained_facts_preserved(
                 &contradicted,
                 &read.problems[0],
                 "main.sp",
@@ -171,7 +171,7 @@ fn line_results_complete_configured_junctions_and_replay_the_written_file() {
                 &level.solved.report.kept,
                 &read,
                 1e-6,
-                &rnl_cli::junction_completion_problem::auxiliary(&contradicted),
+                &rnl_solve::junction_completion_problem::auxiliary(&contradicted),
             )
             .is_err(),
             "a claimed kept fact must actually hold in the drawing"

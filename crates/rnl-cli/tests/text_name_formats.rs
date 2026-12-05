@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_render::{primitives, Kind, RenderOptions};
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::markup::{plain, Line, Run};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn file(version: &str, body: &str) -> String {
     format!(
@@ -142,7 +142,7 @@ fn pin_label_name_formats_reach_json_and_the_digest() {
     );
     let r = read(&MemoryProvider::new().with("t.sp", &source));
     let dump = rnl_cli::dump::level(&r.model.levels[0]);
-    let problem = rnl_cli::problem::level(&r.problems[0], "");
+    let problem = rnl_solve::problem::level(&r.problems[0], "");
     for json in [&dump, &problem] {
         let pin = &json["symbols"][0]["pins"][0];
         assert_eq!(pin["label"], r"\subrest{VDD}");

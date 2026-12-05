@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::problem::FactKind;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn netlist(version: &str, body: &str) -> String {
     format!("* distance\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\nR2 b 0 1k\n* @RNL {{ {body} }}\n.end\n")

@@ -8,10 +8,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// The module `vco` of the example of 2.9, with its header record.
 const VCO: &str = "// @RNL(type=\"header\") { @VERSION(\"0.4\")}\n`include \"disciplines.vams\"\n\
@@ -245,7 +245,7 @@ fn a_tool_writes_the_records_of_a_module_in_comments_of_verilog_a() {
     assert!(at < va.find("endmodule").unwrap(), "{va}");
     assert!(!va.contains("%vco"), "{va}");
     assert_eq!(std::fs::read_to_string(dir.join("t.scs")).unwrap().lines().count(), 5);
-    let files = rnl_cli::FsProvider::new(&[]);
+    let files = rnl_files::FsProvider::new(&[]);
     let r = interpret_file(&dir.join("t.scs"), None, &files, &Options { std: false, ..Options::default() }).unwrap();
     assert_eq!(symbol(&r, "I1"), "%s");
 }

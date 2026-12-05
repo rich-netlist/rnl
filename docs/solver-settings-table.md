@@ -2,7 +2,7 @@
 
 A tool that lets its user set the solver draws its page from a table the solver gives, so that the page names no key, bound or default of its own. The same table comes from three places:
 
-- the library: `rnl_solver::settings_table()` as Rust data, and `rnl_cli::solver_table::settings_table_json()` as JSON;
+- the library: `rnl_solver::settings_table()` as Rust data, and `rnl_solve::solver_table::settings_table_json()` as JSON;
 - the command line: `rnl solver-defaults --json`. Without `--json`, the defaults are RNL named parameters, without those shown only for other values of the defaults (`shown_when`);
 - the solver's WebAssembly module: `rnl_settings()`, or `settings()` of its loader ([bindings/solver-wasm](../bindings/solver-wasm/README.md)).
 

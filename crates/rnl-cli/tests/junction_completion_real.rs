@@ -1,12 +1,12 @@
 //! Real-interpreter checks for junction completion; no test doubles for RNL interpretation.
-use rnl_cli::{
-    interpret_file,
-    junction_completion_driver::{complete_record, Context},
-};
 use rnl_runtime::{
     solution::{write_record, Branch, Solution},
     source::MemoryProvider,
     Options,
+};
+use rnl_solve::{
+    interpret_file,
+    junction_completion_driver::{complete_record, Context},
 };
 use std::{collections::BTreeMap, path::Path};
 
@@ -186,7 +186,7 @@ fn real_interpreter_official_standard_junction() {
 
 #[test]
 fn backend_runs_once_and_a_dot_that_cannot_be_placed_is_left_out() {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     use std::cell::Cell;
     let text = r#"* transaction
 * @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(junction="$DOT") }
@@ -231,7 +231,7 @@ R1 a 0 1k
 
 #[test]
 fn actual_solve_routes_and_locates_new_dot() {
-    use rnl_cli::solve::{solve, SolveOptions};
+    use rnl_solve::solve::{solve, SolveOptions};
     let text = include_str!("junction_completion_fixtures/no-existing-dot.sp");
     let files = MemoryProvider::new().with("main.sp", text);
     let options = SolveOptions { std: false, ..Default::default() };
@@ -252,7 +252,7 @@ fn actual_solve_routes_and_locates_new_dot() {
 
 #[test]
 fn actual_solve_preserves_custom_dot_offset() {
-    use rnl_cli::solve::{solve, SolveOptions};
+    use rnl_solve::solve::{solve, SolveOptions};
     let original = include_str!("junction_completion_fixtures/no-existing-dot.sp");
     let text = original.replace(
         "{ {? ?p} @ALIGN(\"x\"); {? ?p} @ALIGN(\"y\") }",
@@ -268,7 +268,7 @@ fn actual_solve_preserves_custom_dot_offset() {
 
 #[test]
 fn actual_solve_with_official_standard_dot() {
-    use rnl_cli::solve::{solve, SolveOptions};
+    use rnl_solve::solve::{solve, SolveOptions};
     let original = include_str!("junction_completion_fixtures/no-existing-dot.sp");
     let text = original
         .replace("\r\n", "\n")
@@ -292,7 +292,7 @@ fn actual_solve_with_official_standard_dot() {
 
 #[test]
 fn two_new_junctions_are_both_placed_without_extra_backend() {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     use std::cell::Cell;
     let text = "* two branches\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @SOLVER-CONFIG(junction=\"$DOT\") }\nR1 a 0 1k\n* @RNL { $DOT = @DEFINE(roles=[[\"p\",\"point\"]]) { {? ?p} @ALIGN(\"x\"); {? ?p} @ALIGN(\"y\") } }\n.end\n";
     let files = MemoryProvider::new().with("main.sp", text);
@@ -335,7 +335,7 @@ fn unrelated_unsolved_constraint_does_not_block_new_junction() {
 
 #[test]
 fn repeated_authored_lines_keep_distinct_sources_after_old_record_removal() {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     let text = r#"* source map
 * @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(junction="$DOT") }
 R1 a 0 1k
@@ -372,8 +372,8 @@ R1 a 0 1k
 
 #[test]
 fn existing_physical_pin_target_keeps_its_identity() {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
     use rnl_runtime::problem::PointRef;
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     let text = include_str!("junction_completion_fixtures/no-existing-dot.sp");
     let files = MemoryProvider::new().with("main.sp", text);
     let result = solve_using(
@@ -510,8 +510,8 @@ R1 a 0 1k
 
 #[test]
 fn effective_solver_tolerance_is_not_relaxed_by_readback_default() {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
-    fn attempt(tolerance: &str) -> Result<rnl_cli::solve::SolveRun, String> {
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
+    fn attempt(tolerance: &str) -> Result<rnl_solve::solve::SolveRun, String> {
         let text = format!(
             r#"* strict tolerance
 * @RNL(type="header") {{ @VERSION("0.4"); @SOLVER-CONFIG(junction="$DOT", tolerance={tolerance}) }}
@@ -590,7 +590,7 @@ fn following_text_is_checked_at_its_drawn_position_with_effective_tolerance() {
 
 #[test]
 fn a_new_dropped_constraint_is_not_excused_by_an_existing_drop() {
-    use rnl_cli::solve::{solve_with_clock, SolveOptions};
+    use rnl_solve::solve::{solve_with_clock, SolveOptions};
     let source = include_str!("junction_completion_fixtures/no-existing-dot.sp")
         .replace(
             "*   %p = (0,0);",
@@ -619,7 +619,7 @@ fn a_new_dropped_constraint_is_not_excused_by_an_existing_drop() {
 
 #[test]
 fn existing_assertion_violation_is_preserved_but_a_new_one_is_rejected() {
-    use rnl_cli::solve::{solve_with_clock, SolveOptions};
+    use rnl_solve::solve::{solve_with_clock, SolveOptions};
     let base = include_str!("junction_completion_fixtures/no-existing-dot.sp")
         .replace("*   %p = (0,0);", "*   {#R1 #R2} @ASSERT-INSTANCE(same=[\"name\"]);\n*   %p = (0,0);");
     for introduced in [false, true] {
@@ -699,7 +699,7 @@ fn self_relative_place_in_definition_fails_after_application() {
 
 #[test]
 fn actual_solve_preserves_external_fixed_axes() {
-    use rnl_cli::solve::{solve, SolveOptions};
+    use rnl_solve::solve::{solve, SolveOptions};
     let original = include_str!("junction_completion_fixtures/no-existing-dot.sp");
     for (selector, expected) in [("@PLACE(2,0)", ""), ("@PLACE(x=2)", "@PLACE(y=0)")] {
         let text =
@@ -723,9 +723,9 @@ fn actual_solve_preserves_external_fixed_axes() {
 /// The level `four dots` of [`all_junctions_share_one_global_interpretation_budget`], its four dots
 /// placed by [`complete_what_can_be_by`] with `deadline`, and the readings of the document it took.
 fn four_dots_by(
-    deadline: Option<&rnl_cli::junction_completion_driver::Deadline>,
-) -> (Result<rnl_cli::junction_completion_driver::Partial, String>, String, usize) {
-    use rnl_cli::junction_completion_driver::{complete_what_can_be_by, only};
+    deadline: Option<&rnl_solve::junction_completion_driver::Deadline>,
+) -> (Result<rnl_solve::junction_completion_driver::Partial, String>, String, usize) {
+    use rnl_solve::junction_completion_driver::{complete_what_can_be_by, only};
     use std::cell::Cell;
     let text = "* four dots\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @SOLVER-CONFIG(junction=\"$DOT\") }\nR1 a 0 1k\n* @RNL { $DOT = @DEFINE(roles=[[\"p\",\"point\"]]) { {? ?p} @ALIGN(\"x\"); {? ?p} @ALIGN(\"y\") } }\n.end\n";
     let files = MemoryProvider::new().with("main.sp", text);
@@ -762,7 +762,7 @@ fn four_dots_by(
 /// time, not for want of a place, and the record without them is checked all the same and written.
 #[test]
 fn dots_not_tried_before_the_deadline_are_left_out_for_the_time() {
-    use rnl_cli::junction_completion_driver::{Deadline, RAN_OUT};
+    use rnl_solve::junction_completion_driver::{Deadline, RAN_OUT};
     let passed = Deadline::at(&rnl_solver::StoppedClock, 0.);
     let (result, bare, readings) = four_dots_by(Some(&passed));
     let partial = result.expect("the record without the dots reads back");
@@ -778,7 +778,7 @@ fn dots_not_tried_before_the_deadline_are_left_out_for_the_time() {
 /// With no deadline, or one far off, the dots are placed as they always were.
 #[test]
 fn without_a_deadline_the_dots_are_placed_as_before() {
-    use rnl_cli::junction_completion_driver::Deadline;
+    use rnl_solve::junction_completion_driver::Deadline;
     let (none, _, readings) = four_dots_by(None);
     let none = none.expect("placed");
     assert!(none.dropped.is_empty());
@@ -795,8 +795,8 @@ fn without_a_deadline_the_dots_are_placed_as_before() {
 fn four_dots_stopped(
     seconds: f64,
     reason: rnl_solver::StopReason,
-) -> (rnl_solver::SolverOptions, rnl_cli::solve::SolveRun, f64) {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
+) -> (rnl_solver::SolverOptions, rnl_solve::solve::SolveRun, f64) {
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     use std::cell::RefCell;
     let text = "* four dots\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @SOLVER-CONFIG(junction=\"$DOT\") }\nR1 a 0 1k\n* @RNL { $DOT = @DEFINE(roles=[[\"p\",\"point\"]]) { {? ?p} @ALIGN(\"x\"); {? ?p} @ALIGN(\"y\") } }\n.end\n";
     let files = MemoryProvider::new().with("main.sp", text);
@@ -867,7 +867,7 @@ fn a_level_not_stopped_by_its_safety_limit_places_all_its_dots() {
 /// The level of `text` solved with a dot, the record of which also writes `more`, completed: what
 /// `complete_record` and `complete_what_can_be` say.
 fn completed_with(text: &str, more: &str) -> (Result<String, String>, Result<String, String>) {
-    use rnl_cli::junction_completion_driver::complete_what_can_be;
+    use rnl_solve::junction_completion_driver::complete_what_can_be;
     let files = MemoryProvider::new().with("main.sp", text);
     let opts = Options { std: false, problems: true, generated: false, ..Default::default() };
     let interpreted = interpret_file(Path::new("main.sp"), None, &files, &opts).unwrap();
@@ -902,7 +902,7 @@ fn completed_with(text: &str, more: &str) -> (Result<String, String>, Result<Str
 
 #[test]
 fn objects_lost_on_reading_the_record_back_are_named() {
-    use rnl_cli::junction_completion_driver::LOST;
+    use rnl_solve::junction_completion_driver::LOST;
     // rules write a text and attach a $M at each pin no wire is on; the record wires pins, as a
     // record of the solver wires the pin of a stub of the fill that a rule of the file selected
     let text = "* lost\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @SOLVER-CONFIG(junction=\"$DOT\") }\nR1 a 0 1k\n* @RNL { $DOT = @DEFINE(roles=[[\"p\",\"point\"]]) { {? ?p} @ALIGN(\"x\"); {? ?p} @ALIGN(\"y\") }; #R1 @SELECT-PIN(wired=false) => @TEXT(\"${net}\", key=\"k\"); $M = @DEFINE(roles=[[\"p\",\"pin\"]]) {}; #R1 @SELECT-PIN(wired=false) => $M @ATTACH }\n.end\n";

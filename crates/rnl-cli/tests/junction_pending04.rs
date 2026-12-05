@@ -1,9 +1,9 @@
 //! Pending facts during conservative junction validation.
-use rnl_cli::{
+use rnl_runtime::{problem::FactKind, source::MemoryProvider, Options};
+use rnl_solve::{
     interpret_file,
     junction_completion_problem::{auxiliary, validate_interpreted_trial, TrialValidation},
 };
-use rnl_runtime::{problem::FactKind, source::MemoryProvider, Options};
 use std::path::Path;
 
 // Both readings use the real interpreter. The generated record exists so that

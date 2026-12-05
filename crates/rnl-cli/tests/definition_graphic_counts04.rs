@@ -8,7 +8,7 @@ use rnl_runtime::{Interpretation, Options};
 fn read(version: &str, aliases: &str, body: &str, calls: &str) -> Interpretation {
     let anchor = "; # @SELECT-USAGE $D => @PLACE(0,0)";
     let text=format!("* graphic definitions\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\"); {aliases} }}\nR1 a b 1k\n* @RNL {{ $D = @DEFINE(roles=[],parameters=[\"colour\",\"size\"]) {{ {body} }}; {calls}{anchor} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &MemoryProvider::new().with("main.sp", &text),

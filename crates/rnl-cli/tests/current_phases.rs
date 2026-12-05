@@ -1,10 +1,10 @@
 //! Current inputs and the generation snapshot (5.2.4, 8.2, 10.4, 15.2).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn source(text: &str) -> Interpretation {
     interpret_file(

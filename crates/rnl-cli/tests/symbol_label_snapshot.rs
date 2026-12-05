@@ -1,8 +1,8 @@
 //! Symbol labels belong to the snapshot read by generation rules (10.5).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read_files(source: &str, extra: Option<&str>) -> Interpretation {

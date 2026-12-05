@@ -1,12 +1,12 @@
 //! The empty node is a value for a net role or WIRE, never a selectable net (6.3).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Severity},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 
 fn read(body: &str) -> Interpretation {
     let body = body.replace('\n', "\n* ");

@@ -2,11 +2,11 @@
 //! symbol has a square box centred on its origin, with a pin for each port of the subcircuit or
 //! module the file reads, or for each node; it is drawn like any other, so what is written about
 //! its drawing takes effect (9.2.8).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::LevelProblem;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(lines: &str, body: &str) -> Interpretation {

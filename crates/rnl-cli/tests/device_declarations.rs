@@ -1,10 +1,10 @@
 //! DEVICE names and types are independent, source-file-scoped items (6.12).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(path: &str, text: &str, child: Option<&str>) -> Interpretation {
     let mut files = MemoryProvider::new().with(path, text);

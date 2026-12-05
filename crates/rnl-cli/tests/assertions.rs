@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version`: a pair of transistors M1 and M2 and a dummy M3, a resistor R1 and the
 /// subcircuit `cell`, whose port is p; `body` is the last record.

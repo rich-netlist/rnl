@@ -1,9 +1,9 @@
 //! The diagnostics of the carriers, the record heads and the syntax of a statement (chapters 2-5),
 //! each given where its text is, in a file of 0.4.
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 /// A netlist of 0.4 with `top` on line 9, after `.ends`, and `sub` on line 8, in the subcircuit.

@@ -7,10 +7,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::{MemoryProvider, Provider};
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(files: &dyn Provider, options: &Options) -> Interpretation {
     interpret_file(Path::new("t.sp"), None, files, options).unwrap()

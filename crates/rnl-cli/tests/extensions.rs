@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 
 use crate::public_packages;
 
-use rnl_cli::{interpret_file, FsProvider};
+use rnl_files::FsProvider;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::model::LevelView;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// Analog Canvas's gates with four inputs.
 const GATES: [&str; 6] = [

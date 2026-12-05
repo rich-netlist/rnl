@@ -11,8 +11,6 @@ A document solved: its levels read, each solved and its record written back, and
 - `external_solver`: a solver program run over the [solver protocol](../../docs/solver-protocol.md) (not in WebAssembly).
 - `read_host`, `interpret_file`, `interpret_file_with`: a file read and interpreted with the bundled packages; `CORE_VERSION` and `BUILD_COMMIT`, which the command and the apps show.
 
-`rnl-cli` gives all of these under its own name too (`rnl_cli::solve`, `rnl_cli::preview`, …), as it did before they moved here.
-
 ```bash
 cargo test -p rnl-solve
 ```

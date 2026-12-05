@@ -4,10 +4,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// R5 on x–y, R6 on y–q and R7 on q–z, R5 drawn with a symbol whose pins are p and n; the last
 /// record writes `body`.

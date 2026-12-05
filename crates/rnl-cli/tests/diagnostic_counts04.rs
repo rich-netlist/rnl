@@ -10,7 +10,7 @@ fn read(body: &str, second: bool) -> Interpretation {
     let extra = if second { "R2 a b 2k\n" } else { "" };
     let source =
         format!("* counts\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\nR1 a b 1k\n{extra}* @RNL {{ {body} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("counts.sp"),
         None,
         &MemoryProvider::new().with("counts.sp", &source),
@@ -52,7 +52,7 @@ fn unused_body_arity_checks_share_the_same_count_formatting() {
 fn unplaced_summaries_are_given_for_each_included_level() {
     let top = "* counts\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.include child.inc\nR0 a b 1k\n";
     let child = "* child\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.subckt child a b\nR1 a b 1k\n.ends child\n";
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("top.sp"),
         None,
         &MemoryProvider::new().with("top.sp", top).with("child.inc", child),

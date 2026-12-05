@@ -4,8 +4,8 @@
 //! file already had is the same error with the same cause, not a new one.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 
 const MAIN: &str = "* test\n\
     * @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n\

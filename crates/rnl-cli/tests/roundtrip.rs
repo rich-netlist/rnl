@@ -3,11 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use rnl_cli::{interpret_file, path_str, read_host, FsProvider};
+use rnl_files::{path_str, FsProvider};
 use rnl_runtime::diag::Sink;
 use rnl_runtime::source::{Layered, MemoryProvider, Provider};
 use rnl_runtime::writeback::{record_type, remove_records, replace_generated, strip_generated};
 use rnl_runtime::Options;
+use rnl_solve::{interpret_file, read_host};
 
 fn cases() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/cases-0.4/from-0.2");

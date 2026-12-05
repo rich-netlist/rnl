@@ -10,9 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
-use rnl_cli::{dump, interpret_file, FsProvider};
+use rnl_cli::dump;
+use rnl_files::FsProvider;
 use rnl_runtime::interp::unit::scan_language_decl;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 use serde_json::Value;
 
 fn corpus() -> PathBuf {

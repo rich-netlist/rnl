@@ -3,9 +3,9 @@
 //! file carries no RNL), not on line 2, where it would be inside a subcircuit written on line 1.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 
 fn options(include_std: bool) -> SolveOptions {
     let solver = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
@@ -19,7 +19,7 @@ fn solved(text: &str, include_std: bool) -> (String, Vec<String>) {
     let run = solve(Path::new("/w/main.scs"), &files, &options(include_std)).expect("solved");
     assert_eq!(run.errors, 0);
     let written = run.files.iter().find(|f| f.path.ends_with("main.scs")).expect("main.scs written").text.clone();
-    let read = rnl_cli::interpret_file(
+    let read = rnl_solve::interpret_file(
         Path::new("/w/main.scs"),
         None,
         &MemoryProvider::new().with("/w/main.scs", &written),

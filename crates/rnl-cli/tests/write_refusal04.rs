@@ -1,9 +1,9 @@
 //! A solve that cannot write a level reports an error, without duplicating host errors.
-use rnl_cli::solve::{errors, lines, solve, SolveOptions, WallClock};
 use rnl_runtime::{
     diag::{codes, Severity},
     source::MemoryProvider,
 };
+use rnl_solve::solve::{errors, lines, solve, SolveOptions, WallClock};
 use std::path::Path;
 
 fn options() -> SolveOptions {
@@ -56,7 +56,7 @@ fn an_included_file_without_a_header_refuses_as_the_including_file() {
 
 #[test]
 fn the_preview_includes_write_refusals_in_its_errors() {
-    let shown = rnl_cli::preview::preview(
+    let shown = rnl_solve::preview::preview(
         "main.sp",
         &providers("0.4", "0.4", ".prot", ".unprot"),
         &options(),

@@ -1,6 +1,6 @@
 //! Time-to-work replay, effective tool settings, and complete persisted file identity.
-use rnl_cli::solve::{solve_with_clock, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve_with_clock, SolveOptions};
 use rnl_solver::{Clock, SolverOptions, StoppedClock};
 use std::{cell::Cell, path::Path, process::Command};
 
@@ -71,7 +71,7 @@ fn defaults_command_prints_accepted_named_parameters() {
     assert!(!line.contains("beam=") && !line.contains("candidates=") && !line.contains("layout="), "{line}");
     // with --json, the table
     let whole: serde_json::Value = serde_json::from_slice(&rnl(&["--json"]).stdout).unwrap();
-    assert_eq!(whole, rnl_cli::solver_table::settings_table_json());
+    assert_eq!(whole, rnl_solve::solver_table::settings_table_json());
     // --layout went with the group-tree layout's choice
     assert_eq!(rnl(&["--layout", "lines"]).status.code(), Some(2));
 }
@@ -91,7 +91,7 @@ fn junction_tool_metadata_changes_options_and_writeback_but_not_file_identity() 
             solver_config: rnl_runtime::solver_settings::parse_overrides(&config).unwrap(),
             ..rnl_runtime::Options::solver()
         };
-        let read = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &runtime).unwrap();
+        let read = rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &runtime).unwrap();
         let p = &read.problems[0];
         assert_eq!(p.junction.definition.as_deref(), Some("$A"));
         assert_eq!(p.junction.effective().definition.as_deref(), (!name.is_empty()).then_some(name));
@@ -134,7 +134,7 @@ fn a_level_the_safety_limit_stopped_prints_no_replay_options() {
     let options_line = |clock: &dyn Clock| {
         let run = solve_with_clock(Path::new("main.sp"), &files, &options, clock).unwrap();
         let level = &run.levels[0];
-        let line = rnl_cli::solve::report(level, false).into_iter().find(|l| l.contains("options: ")).unwrap();
+        let line = rnl_solve::solve::report(level, false).into_iter().find(|l| l.contains("options: ")).unwrap();
         (level.solved.report.budget.unwrap().reason, line)
     };
     // a stopped clock: the work stops it, and its options replay it

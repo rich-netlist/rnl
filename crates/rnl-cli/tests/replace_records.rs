@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use rnl_cli::FsProvider;
+use rnl_files::FsProvider;
 use rnl_runtime::diag::Sink;
 
 fn scratch(name: &str) -> PathBuf {
@@ -58,7 +58,7 @@ fn standard(dir: &Path) -> PathBuf {
 /// the comment marker taken off the lines after the first.
 fn records(entry: &Path, title: &str) -> Vec<String> {
     let provider = FsProvider::new(&[]);
-    let doc = rnl_cli::read_host(entry, None, &provider, &mut Sink::new()).unwrap();
+    let doc = rnl_solve::read_host(entry, None, &provider, &mut Sink::new()).unwrap();
     let level = doc.levels.iter().find(|l| l.title() == title).unwrap();
     let plain = |t: &str| {
         t.split('\n').enumerate().map(|(k, l)| if k == 0 { l } else { &l[1..] }).collect::<Vec<_>>().join("\n")

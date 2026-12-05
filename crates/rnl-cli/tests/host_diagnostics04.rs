@@ -1,10 +1,10 @@
 //! Host diagnostics follow each file or library-section reading's language version.
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Code},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn header(version: &str, spectre: bool) -> String {

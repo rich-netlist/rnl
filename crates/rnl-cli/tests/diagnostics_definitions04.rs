@@ -1,9 +1,9 @@
 //! The diagnostics of definitions, symbols, names and the syntax inside a statement (chapters 6-10),
 //! each given where its text is, in a file of 0.4.
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 /// A netlist of 0.4: `header` in its header record, line 2, and `record` on line 9, a whole line

@@ -3,8 +3,8 @@
 //! the dots solved in a subcircuit of the file are written and read back.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 
 fn options(level: Option<&str>) -> SolveOptions {
     let solver = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };

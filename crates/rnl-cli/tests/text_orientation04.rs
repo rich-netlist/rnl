@@ -14,7 +14,7 @@ fn drawing(
     let place = if keyed { " => @PLACE(0,0)" } else { "" };
     let fixed = if fixed { ",fix_rotate=true" } else { "" };
     let source = format!("* text\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ $S = @DEFINE-SYMBOL {{ {attach} @TEXT(\"ABC\",rotate={rotate}{key}{fixed}){place} }}; #R1 @SET-SYMBOL $S => @PLACE(0,0) => @ORIENT(\"{}\") }}\n", orientation.as_str());
-    let result = rnl_cli::interpret_file(
+    let result = rnl_solve::interpret_file(
         Path::new("text.sp"),
         None,
         &MemoryProvider::new().with("text.sp", &source),
@@ -112,7 +112,7 @@ fn reflected_multiline_formulas_keep_their_reading_order_and_bars() {
 fn columns(version: &str, orientation: Orient, body: &str, scene: &str) -> rnl_runtime::Interpretation {
     let body = body.replace('\n', " ");
     let source = format!("* columns\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ $S = @DEFINE-SYMBOL {{ {body} }}; #R1 @SET-SYMBOL $S => @PLACE(10,20) => @ORIENT(\"{}\"); {scene} }}\n", orientation.as_str());
-    let result = rnl_cli::interpret_file(
+    let result = rnl_solve::interpret_file(
         Path::new("column.sp"),
         None,
         &MemoryProvider::new().with("column.sp", &source),
@@ -206,7 +206,7 @@ fn solver_links_and_writeback_use_the_same_reversed_column() {
 fn unplaced_owner_is_solved_from_reversed_labels_without_freezing_them() {
     let source = format!("* columns\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\nR1 a b 1k\n* @RNL {{ $S = @DEFINE-SYMBOL {{ {COLUMN}; ? @TEXT(\"MID\",key=\"mid\") => @PLACE(2,1) }}; #R1 @SET-SYMBOL $S => @ORIENT(\"MX\"); {{#R1::a (12,22)}} @ALIGN(\"x\"); {{#R1::a (12,22)}} @ALIGN(\"y\"); {{#R1::b (12,17)}} @ALIGN(\"y\") }}\n");
     let read = |source: &str| {
-        rnl_cli::interpret_file(
+        rnl_solve::interpret_file(
             Path::new("free.sp"),
             None,
             &MemoryProvider::new().with("free.sp", source),

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rnl_cli::{interpret_file, path_str, read_host, FsProvider};
+use rnl_files::{path_str, FsProvider};
 use rnl_runtime::diag::{Severity, Sink};
 use rnl_runtime::geom::{Orient, Pt};
 use rnl_runtime::interp::obj::Priority;
@@ -13,6 +13,7 @@ use rnl_runtime::solution::*;
 use rnl_runtime::source::{Layered, MemoryProvider, Provider};
 use rnl_runtime::writeback::{replace_generated, strip_generated};
 use rnl_runtime::Options;
+use rnl_solve::{interpret_file, read_host};
 
 fn case(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/cases-0.4/from-0.2").join(name)

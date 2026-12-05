@@ -1,13 +1,13 @@
 //! Retained facts and unrelated pre-existing conflict outcomes during junction completion.
-use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
 use rnl_runtime::{
     problem::FactKind,
     solution::{Branch, Placement, Solution},
     source::MemoryProvider,
 };
+use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
 use std::path::Path;
 
-fn run(body: &str, retain: fn(&FactKind) -> bool, place_inputs: bool) -> Result<rnl_cli::solve::SolveRun, String> {
+fn run(body: &str, retain: fn(&FactKind) -> bool, place_inputs: bool) -> Result<rnl_solve::solve::SolveRun, String> {
     let text = format!(
         r#"* retained facts
 * @RNL(type="header") {{ @VERSION("0.4"); @SOLVER-CONFIG(junction="$DOT") }}

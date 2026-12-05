@@ -1,10 +1,10 @@
 //! Package versions are unsigned decimal pairs, independently of the host language (16.2).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn package(language: &str, version: &str, references: &str, name: &str) -> String {
     format!(

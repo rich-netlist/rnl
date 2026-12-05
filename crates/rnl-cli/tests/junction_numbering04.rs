@@ -1,15 +1,15 @@
 //! Junction completion must number trial records before interpreting anonymous placements.
 use std::{cell::Cell, path::Path};
 
-use rnl_cli::{
-    interpret_file,
-    solve::{solve_using, BackendResult, SolveOptions},
-};
 use rnl_runtime::{
     problem::{Position, Reference, Slot},
     solution::{Branch, Placement, Solution},
     source::MemoryProvider,
     Options,
+};
+use rnl_solve::{
+    interpret_file,
+    solve::{solve_using, BackendResult, SolveOptions},
 };
 
 const INPUT: &str = r#"* anonymous usages and offset junction
@@ -182,7 +182,7 @@ X2 a b second
 
 /// Solves both subcircuits of `child`, each with one numbered mark and a dot two units to its right,
 /// and checks that the dots are written in both and read back where they were placed.
-fn two_included_levels(main: &str, child: &str) -> rnl_cli::solve::SolveRun {
+fn two_included_levels(main: &str, child: &str) -> rnl_solve::solve::SolveRun {
     let files = MemoryProvider::new().with("main.sp", main).with("child.inc", child);
     let solved_levels = Cell::new(0);
     let result = solve_using(

@@ -1,7 +1,7 @@
 //! Profiling is separate from written solver records and remains readable during a solve.
-use rnl_cli::profile::ProfileClock;
-use rnl_cli::solve::{solve_with_clock, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::profile::ProfileClock;
+use rnl_solve::solve::{solve_with_clock, SolveOptions};
 use rnl_solver::StoppedClock;
 use std::path::Path;
 
@@ -127,7 +127,7 @@ fn cli_profile_paths_cannot_overwrite_inputs_or_solved_outputs() {
 fn disabled_profile_keeps_committed_snapshot_bytes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/integration/solver");
     let case = root.join("T2b-common-source-dragged.sp");
-    let run = solve_with_clock(&case, &rnl_cli::FsProvider::new(&[]), &within_work(), &StoppedClock).unwrap();
+    let run = solve_with_clock(&case, &rnl_files::FsProvider::new(&[]), &within_work(), &StoppedClock).unwrap();
     let expected = std::fs::read(root.join("solved/T2b-common-source-dragged.sp")).unwrap();
     assert_eq!(run.files.len(), 1);
     assert_eq!(run.files[0].text.as_bytes(), expected);

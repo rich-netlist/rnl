@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_render::{primitives, Kind, RenderOptions};
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::markup::{plain, Run};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn file(version: &str, body: &str) -> String {
     format!("* formula\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ {body} }}\n.end\n")

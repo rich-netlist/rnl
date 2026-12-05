@@ -4,10 +4,10 @@
 //! finished, and writes the same files.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
-use rnl_cli::FsProvider;
+use rnl_files::FsProvider;
 use rnl_runtime::solution::checking_whole;
 use rnl_runtime::source::{MemoryProvider, Provider};
+use rnl_solve::solve::{solve, SolveOptions};
 
 /// No time limit and no safety limit: a level the safety limit stops places its dots within what is
 /// left of that limit, a time on the clock, and a debug build on a slow machine can reach it, the
@@ -23,7 +23,7 @@ fn same_with_the_whole_document(entry: &Path, files: &dyn Provider) {
     let usual = solve(entry, files, &options()).unwrap();
     let checked = checking_whole(|| solve(entry, files, &options()).unwrap());
     assert_eq!(usual.errors, 0);
-    let texts = |run: &rnl_cli::solve::SolveRun| run.files.iter().map(|f| f.text.clone()).collect::<Vec<_>>();
+    let texts = |run: &rnl_solve::solve::SolveRun| run.files.iter().map(|f| f.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&usual), texts(&checked));
     assert!(texts(&usual).iter().any(|t| t.contains("numbering=")), "a record uses a number");
 }
@@ -79,7 +79,8 @@ X1 a b cell
     let run = checking_whole(|| solve(entry, &files, &options).unwrap());
     let whole = solve(entry, &files, &SolveOptions { whole_readings: true, ..options }).unwrap();
     assert_eq!((run.errors, whole.errors), (0, 0));
-    let included = |run: &rnl_cli::solve::SolveRun| run.levels.iter().position(|l| l.problem.title == "cell").unwrap();
+    let included =
+        |run: &rnl_solve::solve::SolveRun| run.levels.iter().position(|l| l.problem.title == "cell").unwrap();
     let (level, expected) = (&run.levels[included(&run)], &whole.levels[included(&whole)]);
     assert!(
         expected.problem.ids.objects.iter().any(|id| id.strip_prefix('@').is_some_and(|n| n.parse::<u32>().is_ok())),
@@ -89,7 +90,8 @@ X1 a b cell
     assert_eq!(level.problem.ids, expected.problem.ids);
     assert_eq!(level.hash, expected.hash);
     assert_eq!(level.record, expected.record);
-    let saved =
-        |run: &rnl_cli::solve::SolveRun| run.files.iter().find(|f| f.path.ends_with("cell.inc")).unwrap().text.clone();
+    let saved = |run: &rnl_solve::solve::SolveRun| {
+        run.files.iter().find(|f| f.path.ends_with("cell.inc")).unwrap().text.clone()
+    };
     assert_eq!(saved(&run), saved(&whole));
 }

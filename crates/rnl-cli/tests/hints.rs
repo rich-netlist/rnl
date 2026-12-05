@@ -36,9 +36,13 @@ fn records(record: &str) -> String {
 /// The hints of `text` read as `rnl check` reads it, which must read without errors.
 fn hints_of(text: &str) -> Vec<Hint> {
     let files = MemoryProvider::new().with("/w/t.sp", text);
-    let r =
-        rnl_cli::interpret_file(Path::new("/w/t.sp"), None, &files, &Options { problems: true, ..Options::default() })
-            .unwrap();
+    let r = rnl_solve::interpret_file(
+        Path::new("/w/t.sp"),
+        None,
+        &files,
+        &Options { problems: true, ..Options::default() },
+    )
+    .unwrap();
     let errors: Vec<String> =
         r.diagnostics().iter().filter(|d| d.severity == Severity::Error).map(|d| r.sink.render(d)).collect();
     assert!(errors.is_empty(), "{errors:?}\n{text}");
@@ -426,9 +430,13 @@ fn a_bus_and_its_taps_do_not_look_joined() {
         .join("../../tests/conformance/cases-0.4/from-0.2/09-buses-and-bundles.sp");
     let text = std::fs::read_to_string(case).unwrap();
     let files = MemoryProvider::new().with("/w/t.sp", &text);
-    let r =
-        rnl_cli::interpret_file(Path::new("/w/t.sp"), None, &files, &Options { problems: true, ..Options::default() })
-            .unwrap();
+    let r = rnl_solve::interpret_file(
+        Path::new("/w/t.sp"),
+        None,
+        &files,
+        &Options { problems: true, ..Options::default() },
+    )
+    .unwrap();
     // the case draws wires of several nets, which wires and pins of one of them meet
     assert!(r.model.levels.iter().any(|lv| lv.wires.iter().any(|w| w.nets.len() > 1)));
     let hs: Vec<Hint> = interpretation_hints(&r).into_iter().flat_map(|l| l.hints).collect();

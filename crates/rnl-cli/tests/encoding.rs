@@ -2,9 +2,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rnl_cli::codec::{decode, encode, OutputEncoding};
-use rnl_cli::preview::{save_copy, save_copy_with_encoding, Copy};
-use rnl_cli::solve::{write, write_with_encoding, SolveRun, SolvedFile, Target};
+use rnl_files::codec::{decode, encode, OutputEncoding};
+use rnl_solve::preview::{save_copy, save_copy_with_encoding, Copy};
+use rnl_solve::solve::{write, write_with_encoding, SolveRun, SolvedFile, Target};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rnl-encoding").join(name);
@@ -14,7 +14,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn file(path: &Path, text: &str) -> SolvedFile {
-    SolvedFile { path: rnl_cli::path_str(path), text: text.into() }
+    SolvedFile { path: rnl_files::path_str(path), text: text.into() }
 }
 
 fn run(files: Vec<SolvedFile>) -> SolveRun {
@@ -58,7 +58,7 @@ fn single_and_folder_copies_refuse_conversion_by_default() {
         if many {
             let include = dir.join("lib.inc");
             std::fs::write(&include, b"* \xb5 unchanged\n").unwrap();
-            run.read.push(rnl_cli::path_str(&include));
+            run.read.push(rnl_files::path_str(&include));
         } else {
             std::fs::write(&out, b"destination stays intact").unwrap();
         }
@@ -187,7 +187,7 @@ fn strip_generated_uses_actual_disk_or_bundled_origin_not_the_display_name() {
     let dir = scratch("strip-bundled");
     let output = dir.join("stripped.rnl");
     let entry = "<bundled>/0.4/rnl-std-all.rnl";
-    let expected = rnl_cli::bundled().read(entry).unwrap();
+    let expected = rnl_solve::bundled().read(entry).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_rnl"))
         .current_dir(&dir)
         .args(["strip-generated", entry, "-o", output.to_str().unwrap()])

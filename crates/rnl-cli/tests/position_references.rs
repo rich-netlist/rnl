@@ -1,10 +1,10 @@
 //! Explicit position references must have a position of their own (5.2.4, 6.5).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(version: &str, body: &str) -> Interpretation {
     let source = format!(

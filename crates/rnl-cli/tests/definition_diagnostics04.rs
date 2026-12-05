@@ -1,11 +1,11 @@
 //! Static definition errors keep their original cause across uses (6.9, 7.1).
-use rnl_cli::interpret_file;
 use rnl_runtime::problem::{Position, Reference, Slot};
 use rnl_runtime::{
     diag::{codes, Code, Diag, Severity},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const CASES: &[(&str, Code)] = &[

@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read_files(files: &MemoryProvider) -> Interpretation {
     interpret_file(Path::new("names.sp"), None, files, &Options { std: false, ..Options::solver() }).unwrap()

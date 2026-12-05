@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
+use rnl_solve::solve::{solve, SolveOptions};
 
 fn read(files: &MemoryProvider, std: bool) -> Interpretation {
     interpret_file(Path::new("/w/top.sp"), None, files, &Options { std, ..Options::solver() }).unwrap()

@@ -4,10 +4,11 @@
 
 use std::path::Path;
 
-use rnl_cli::{interpret_file, FsProvider};
+use rnl_files::FsProvider;
 use rnl_runtime::problem::{LevelProblem, PointRef};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 const NET: &str = "* nets\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n.subckt amp in out vdd vss\n\
                    M1 out in vss vss nch\nR1 vdd out 10k\nC1 out vss 1p\n\

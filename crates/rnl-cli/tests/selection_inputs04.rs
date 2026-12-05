@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version` with R1 to R3 between a and b, the halves of the bus instance XI0 and the
 /// subcircuit `cell`, whose last record writes `body`.

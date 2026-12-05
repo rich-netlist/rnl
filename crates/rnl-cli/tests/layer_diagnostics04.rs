@@ -8,7 +8,7 @@ use std::path::Path;
 fn read(version: &str, body: &str) -> Interpretation {
     let source =
         format!("title\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ {body} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("layer.sp"),
         None,
         &MemoryProvider::new().with("layer.sp", &source),
@@ -132,7 +132,7 @@ fn the_definitions_source_version_controls_unused_body_checks() {
     for (main, child, expected) in [("0.4", "0.3", 0), ("0.3", "0.4", 1)] {
         let top = format!("title\n* @RNL(type=\"header\") {{ @VERSION(\"{main}\") }}\n.include child.inc\n");
         let child=format!("title\n* @RNL(type=\"header\") {{ @VERSION(\"{child}\") }}\n* @RNL {{ $D = @DEFINE(roles=[]) {{ (0,0) @LAYER(\"top\") }} }}\n");
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("top.sp"),
             None,
             &MemoryProvider::new().with("top.sp", &top).with("child.inc", &child),

@@ -1,6 +1,6 @@
 //! Chosen wire geometry survives actual 0.4 writeback and budget replay.
-use rnl_cli::solve::{solve_with_clock, SolveOptions};
 use rnl_runtime::{solution::WirePoint, source::MemoryProvider};
+use rnl_solve::solve::{solve_with_clock, SolveOptions};
 use rnl_solver::{Clock, SolverOptions, StoppedClock};
 use std::{cell::Cell, path::Path};
 
@@ -49,7 +49,7 @@ fn authored_auto_wire_is_written_with_its_core_path_and_reopens_solved() {
     );
     let saved = MemoryProvider::new().with("main.sp", &result.files[0].text);
     assert!(level.written.unsolved.is_empty(), "{:?}", level.written.unsolved);
-    let back = rnl_cli::interpret_file(
+    let back = rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &saved,

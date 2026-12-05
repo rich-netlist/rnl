@@ -13,7 +13,7 @@ fn read(version: &str, aliases: &str, body: &str, spectre: bool) -> (Interpretat
     let source = format!(
         "{marker} markup\n{marker} @RNL(type=\"header\") {{ @VERSION(\"{version}\"); {aliases} }}\n{host}\n{line}\n"
     );
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new(path),
         None,
         &MemoryProvider::new().with(path, &source),

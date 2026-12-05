@@ -4,10 +4,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version`: X1 of the subcircuit `amp`, whose ports are named 3, 1 and 2, on a, b
 /// and c, and M1 on d, g, s, b; its last record writes `body`.

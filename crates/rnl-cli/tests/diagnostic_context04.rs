@@ -1,8 +1,8 @@
 //! Draft diagnostics retain package ownership and explain parameter types (5.3, 7.6, 16.5).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(files: &MemoryProvider, path: &str) -> Interpretation {

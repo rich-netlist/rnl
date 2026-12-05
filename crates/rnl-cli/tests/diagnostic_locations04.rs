@@ -12,7 +12,7 @@ const SOURCE: &str = "* locations\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }
 fn a_crossing_links_to_a_wire_and_keeps_its_coordinates() {
     let provider = MemoryProvider::new().with("main.sp", SOURCE);
     let r =
-        rnl_cli::interpret_file(Path::new("main.sp"), None, &provider, &Options { std: false, ..Options::solver() })
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &provider, &Options { std: false, ..Options::solver() })
             .unwrap();
     let hints = interpretation_hints(&r);
     let crossing = hints.iter().flat_map(|lv| &lv.hints).find(|h| h.kind == Kind::Crossings).unwrap();
@@ -28,7 +28,7 @@ fn a_crossing_on_an_included_level_links_to_its_file() {
     let child_text = SOURCE.replace("R1 a b 1k", ".subckt cell a b\nR1 a b 1k") + ".ends cell\n";
     let provider = MemoryProvider::new().with("main.sp", main).with("child.inc", &child_text);
     let r =
-        rnl_cli::interpret_file(Path::new("main.sp"), None, &provider, &Options { std: false, ..Options::solver() })
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &provider, &Options { std: false, ..Options::solver() })
             .unwrap();
     let hints = interpretation_hints(&r);
     let crossing =
@@ -64,7 +64,7 @@ fn text_errors_point_to_the_call_instead_of_the_record_start() {
         let line = format!("* @RNL {{ {body} }}");
         let text = format!("* text locations\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\nR1 a b 1k\n{line}\n");
         let provider = MemoryProvider::new().with("main.sp", &text);
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("main.sp"),
             None,
             &provider,

@@ -1,11 +1,11 @@
 //! Selected symbol pins must retain writable identities when a rule fills a usage role.
 use std::path::Path;
 
-use rnl_cli::{
+use rnl_runtime::{diag::Severity, previous::drawn, source::MemoryProvider, Options};
+use rnl_solve::{
     interpret_file,
     solve::{solve, SolveOptions},
 };
-use rnl_runtime::{diag::Severity, previous::drawn, source::MemoryProvider, Options};
 use rnl_solver::problem_fact_holds_as_drawn;
 
 fn source(pins: &str) -> String {

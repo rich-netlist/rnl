@@ -3,8 +3,8 @@
 //! exactly, or carries past the range of a float, is solved as written.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 
 /// The coordinates `x, y` that the solve writes for each of `objects`, in a level of three
 /// resistors with the statements `body`.

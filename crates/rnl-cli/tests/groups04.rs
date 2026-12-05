@@ -1,9 +1,9 @@
 //! GROUP follows semantic roles after symbols and final set edits (11.5).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::model::Attach;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const SYMBOLS: &str = r#"$S = @DEFINE-SYMBOL { (-1,0) @PIN(terminal=1); (1,0) @PIN(terminal=2); (-0.5,-0.5) (0.5,0.5) @RECTANGLE }; $U = @DEFINE-SYMBOL { (-0.5,-0.5) (0.5,0.5) @RECTANGLE }; # @SELECT-INSTANCE => @SET-SYMBOL $S"#;
@@ -35,7 +35,7 @@ fn solver_groups_export_provenance_and_set_identity_independently_of_labels() {
     assert_eq!(repeated.len(), 2);
     assert!(repeated.iter().any(|g| g.direct));
     assert_eq!(p.groups.iter().filter(|g| g.direct).count(), 2);
-    let shown = rnl_cli::problem::level(p, "");
+    let shown = rnl_solve::problem::level(p, "");
     assert_eq!(shown["groups"][0]["direct"], p.groups[0].direct);
     assert_eq!(shown["groups"][0]["identity"], p.groups[0].identity);
     let mut changed = p.clone();

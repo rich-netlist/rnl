@@ -1,16 +1,16 @@
 //! A dot that junction completion cannot place costs only itself: the rest of the level is written,
 //! and a fact that the dots do not make, left unresolved by the first pass, does not block them.
-use rnl_cli::{
-    interpret_file,
-    junction_completion_driver::only,
-    solve::{solve_using, BackendResult, SolveOptions, SolveRun},
-};
 use rnl_runtime::{
     diag::codes,
     problem::{LevelProblem, Reference},
     solution::{write_record, Branch, Placement, Solution},
     source::MemoryProvider,
     Options,
+};
+use rnl_solve::{
+    interpret_file,
+    junction_completion_driver::only,
+    solve::{solve_using, BackendResult, SolveOptions, SolveRun},
 };
 use std::path::Path;
 

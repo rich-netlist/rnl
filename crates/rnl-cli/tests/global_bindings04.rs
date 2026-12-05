@@ -8,7 +8,7 @@ use std::path::Path;
 
 fn read(version: &str, body: &str) -> Interpretation {
     let source=format!("* global bindings\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\nR2 b c 2k\n* @RNL {{ {body} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("bindings.sp"),
         None,
         &MemoryProvider::new().with("bindings.sp", &source),
@@ -96,7 +96,7 @@ fn package_bindings_recover_before_forward_aliases_and_applications() {
         .with("p.rnl","@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"p\",version=\"1.0\") }\n@RNL { $B=$A; $A = @DEFINE(roles=[\"r\",\"r\"]) {}; $A = @DEFINE(roles=[]) { (1,0) @CIRCLE(radius=1) } }\n")
         .with("main.sp","* package bindings\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"p\",path=\"p.rnl\") }\n* @RNL { $B @ATTACH => @PLACE(0,0) }\n");
     for path in ["p.rnl", "main.sp"] {
-        let r = rnl_cli::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
+        let r = rnl_solve::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
             .unwrap();
         assert_eq!(errors(&r), [codes::DEFINE_ROLE_NAME_INVALID], "{path}: {:?}", r.diagnostics());
         assert_eq!(
@@ -114,8 +114,9 @@ fn included_bindings_take_the_first_successful_binding() {
     let files=MemoryProvider::new()
         .with("main.sp","* bindings\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.include \"child.sp\"\n")
         .with("child.sp","* child\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.subckt child a b\nR1 a b 1k\n* @RNL { %p=%missing; %p=(4,0); %p @CIRCLE(radius=2) }\n.ends child\n");
-    let r = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
-        .unwrap();
+    let r =
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+            .unwrap();
     assert_eq!(errors(&r), [codes::REF_NOT_FOUND], "{:?}", r.diagnostics());
     assert_eq!(r.model.levels.iter().map(|l| l.shapes.len()).sum::<usize>(), 1);
 }
@@ -148,8 +149,9 @@ R1 a b 1k
 * @RNL { %p @CIRCLE(radius=2) }
 "#,
     );
-    let r = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
-        .unwrap();
+    let r =
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+            .unwrap();
     assert!(errors(&r).is_empty(), "{:?}", r.diagnostics());
     assert_eq!(r.model.levels[0].shapes.len(), 1);
     assert_eq!(r.model.levels[0].shapes[0].points, [(4., 0.)]);
@@ -184,7 +186,7 @@ R1 a b 1k
 * @RNL { $D=$missing; $D = @DEFINE(roles=[["p","point"]]) {}; %p=(4,0); $D @ATTACH %p }
 "#,
     );
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &files,
@@ -206,8 +208,9 @@ R1 a b 1k
 * @RNL { $D=$missing; $D = @DEFINE(roles=["r"]) {} }
 "#,
     );
-    let r = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
-        .unwrap();
+    let r =
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+            .unwrap();
     assert_eq!(errors(&r), [codes::REF_NOT_FOUND, codes::ALIAS_SCOPED_LIKE_OWN_NAME], "{:?}", r.diagnostics());
 }
 
@@ -244,7 +247,7 @@ R1 a b 1k
 * @RNL(language="spectre") { $C=$missing }
 * @RNL { $D = @DEFINE(roles=[]) { (0,0) @AS(unknown=1) $C }; $C = @DEFINE(roles=[["p","point"]]) {}; %p=(4,0); $C @ATTACH %p }
 "#);
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &files,
@@ -273,7 +276,7 @@ fn a_recovered_package_callee_is_checked_without_a_scene() {
 "#,
         );
     for path in ["p.rnl", "main.sp"] {
-        let r = rnl_cli::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
+        let r = rnl_solve::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
             .unwrap();
         assert_eq!(errors(&r).len(), 2, "{path}: {:?}", r.diagnostics());
         let diagnostics: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::PARAM_UNKNOWN).collect();
@@ -310,7 +313,8 @@ fn a_recovered_definition_still_uses_the_outer_package_definition() {
 * @RNL { $D=$missing; $D = @DEFINE(roles=[]) { $D @ATTACH(outer=1) } }
 "#,
         );
-    let r = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
-        .unwrap();
+    let r =
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+            .unwrap();
     assert_eq!(errors(&r), [codes::REF_NOT_FOUND], "{:?}", r.diagnostics());
 }

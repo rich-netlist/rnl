@@ -10,7 +10,7 @@ fn read(header: &str, body: &str) -> (Interpretation, String) {
     let text = format!(
         "* role diagnostics\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); {header} }}\nR1 a b 1k\nR2 a b 2k\n{line}\n"
     );
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &MemoryProvider::new().with("main.sp", &text),

@@ -9,7 +9,7 @@ same events:
   others. The report stays on standard output. `--progress` without `=json` keeps the older
   text lines. `rnl preview FILE --progress=json` tells the same events, for the viewers' development
   server, and ends with `done` (no `written`: a preview writes nothing).
-- **Library:** `rnl_cli::progress::solve_progress` and `rnl_cli::preview::preview_progress`
+- **Library:** `rnl_solve::progress::solve_progress` and `rnl_solve::preview::preview_progress`
   give each event to a callback, on the thread that solves. Returning false cancels.
 
 ```sh
@@ -44,7 +44,7 @@ and shows an event or a stage it does not know by its name.
 
 ## Stages
 
-`rnl_cli::progress::STAGES` lists each stage with one line of English for a frontend to show.
+`rnl_solve::progress::STAGES` lists each stage with one line of English for a frontend to show.
 
 | Stage | What it does |
 | --- | --- |
@@ -58,5 +58,5 @@ and shows an event or a stage it does not know by its name.
 ## Cancelling
 
 When the callback returns false, a level under a time limit stops at the solver's next check.
-The solve then fails with `rnl_cli::solve::CANCELLED`, before the next level or after the last.
+The solve then fails with `rnl_solve::solve::CANCELLED`, before the next level or after the last.
 It gives back no partial result. A level under a work limit runs to its end first.

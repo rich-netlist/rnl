@@ -1,7 +1,7 @@
 //! 0.4 default auto wires use the same complete-route geometry in every runtime consumer.
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::{source::MemoryProvider, Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const SYMBOL: &str = r#"$S = @DEFINE-SYMBOL { %p=(0,0) @PIN(terminal=1,direction="up"); %q=(0,0) @PIN(terminal=1,direction="right") }; #R1 @SET-SYMBOL $S => @PLACE(0,0)"#;

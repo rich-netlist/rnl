@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::interp::unit::READ_VERSIONS;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::words::{words, Literal, ParamSpec, ParamType, ParamsSpec, Positions, Takes};
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use serde_json::{json, Value};
 
 fn published() -> Value {

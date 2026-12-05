@@ -1,10 +1,10 @@
 //! Standard-package loading is an explicit draft setting (16.3).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn files(text: &str) -> MemoryProvider {
     let mut files = MemoryProvider { package_dirs: vec!["/pkg".into()], ..MemoryProvider::new() }.with("/t.sp", text);
@@ -84,8 +84,8 @@ fn the_added_reference_is_saved_once_and_reads_without_the_setting() {
 #[test]
 fn solve_persists_the_setting_in_the_main_header() {
     let text = source("0.4", "");
-    let options = rnl_cli::solve::SolveOptions { include_std: true, ..Default::default() };
-    let run = rnl_cli::solve::solve(Path::new("/t.sp"), &files(&text), &options).unwrap();
+    let options = rnl_solve::solve::SolveOptions { include_std: true, ..Default::default() };
+    let run = rnl_solve::solve::solve(Path::new("/t.sp"), &files(&text), &options).unwrap();
     let saved = &run.files.iter().find(|f| f.path == "/t.sp").unwrap().text;
     assert_eq!(saved.matches("@USE-PACKAGE").count(), 1);
     let result = read(&files(saved), Options { std: false, ..Options::solver() });

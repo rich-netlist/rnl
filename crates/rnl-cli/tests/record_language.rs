@@ -1,10 +1,10 @@
 //! Record language qualifiers select host sections, without partitioning definitions (2.8).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(path: &str, text: &str) -> Interpretation {
     interpret_file(

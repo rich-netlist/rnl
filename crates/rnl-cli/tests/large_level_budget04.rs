@@ -5,9 +5,9 @@
 use std::cell::Cell;
 use std::path::Path;
 
-use rnl_cli::preview::preview;
-use rnl_cli::solve::{solve_with_clock, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::preview::preview;
+use rnl_solve::solve::{solve_with_clock, SolveOptions};
 use rnl_solver::{problem_fact_holds_as_drawn, Clock, SolverOptions, StopReason, StoppedClock};
 
 /// A deterministic clock advancing by `step` seconds on every reading (`check_every = 0`).
@@ -77,7 +77,7 @@ fn grid_netlist(n: usize, unplaced_every: usize) -> String {
     lines.join("\n") + "\n"
 }
 
-fn assert_kept_facts_hold(level: &rnl_cli::solve::SolvedLevel) {
+fn assert_kept_facts_hold(level: &rnl_solve::solve::SolvedLevel) {
     let p = &level.problem;
     let mut drawn = vec![rnl_runtime::previous::Drawn { at: [None, None], orient: None }; p.objects.len()];
     for placed in &level.solved.solution.placements {

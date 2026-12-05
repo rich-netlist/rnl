@@ -1,9 +1,9 @@
 //! Orientation alternatives remain one fact after solver writeback.
-use rnl_cli::{
+use rnl_runtime::{diag::codes, geom::Orient, source::MemoryProvider, Options};
+use rnl_solve::{
     interpret_file,
     solve::{solve, SolveOptions},
 };
-use rnl_runtime::{diag::codes, geom::Orient, source::MemoryProvider, Options};
 use std::path::Path;
 
 const INPUT: &str = r#"* orientation list

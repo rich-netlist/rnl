@@ -1,13 +1,13 @@
 //! Real rule-generated usage writeback across junction completion.
-use rnl_cli::{
-    interpret_file,
-    solve::{solve_using, BackendResult, SolveOptions},
-};
 use rnl_runtime::{
     problem::{Position, Reference, Slot},
     solution::{Branch, Placement, Solution},
     source::MemoryProvider,
     Options,
+};
+use rnl_solve::{
+    interpret_file,
+    solve::{solve_using, BackendResult, SolveOptions},
 };
 use std::{cell::Cell, path::Path};
 

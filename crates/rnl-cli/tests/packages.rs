@@ -6,12 +6,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{Diag, Severity};
 use rnl_runtime::interp::obj::Lit;
 use rnl_runtime::model::{LevelPackage, LevelView};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// The package collection of the standard series as a file's USE-PACKAGE brings it in: the packages
 /// it references first, then the rule packages of the dialects, each of which acts on the sections

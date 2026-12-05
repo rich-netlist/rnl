@@ -1,10 +1,10 @@
 //! Diagnostics identify the object, count and package reference that need attention.
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn source(header: &str, body: &str) -> String {
     format!("* context\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); {header} }}\nR1 a b 1k\n* @RNL {{ {body} }}\n")

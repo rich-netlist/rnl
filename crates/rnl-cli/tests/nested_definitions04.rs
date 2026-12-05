@@ -9,7 +9,7 @@ use std::path::Path;
 fn read(version: &str, body: &str, used: bool) -> Interpretation {
     let calls = if used { "$D @ATTACH => @PLACE(0,0); $D @ATTACH => @PLACE(20,0)" } else { "" };
     let text = format!("* nested definitions\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ $D = @DEFINE(roles=[]) {{ {body} }}; {calls} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("nested.sp"),
         None,
         &MemoryProvider::new().with("nested.sp", &text),
@@ -100,7 +100,7 @@ fn deep_declarations_and_tolerant_sets_are_checked_without_applications() {
 #[test]
 fn declarations_with_argument_dependent_roles_are_not_given_an_invented_signature() {
     let source="* dynamic declaration\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { $D = @DEFINE(roles=[], parameters=[[\"inner_roles\",[\"p\"]]]) { %I = @DEFINE(roles=?inner_roles) { ?p @CIRCLE(radius=1) }; (0,0) @AS %I => @PLACE(0,0) }; $D @ATTACH => @PLACE(0,0); $D @ATTACH => @PLACE(20,0) }\n";
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("nested.sp"),
         None,
         &MemoryProvider::new().with("nested.sp", source),
@@ -116,7 +116,7 @@ fn fixed_keywords_in_a_dynamic_declaration_do_not_wait_for_application() {
     for used in [false, true] {
         let calls = if used { "$D @ATTACH; $D @ATTACH" } else { "" };
         let source=format!("* dynamic signature\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n* @RNL {{ $D = @DEFINE(roles=[], parameters=[[\"items\",[\"p\"]]]) {{ %I = @DEFINE(roles=?items) {{ (0,0) @NOT-A-KEYWORD }} }}; {calls} }}\n");
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("nested.sp"),
             None,
             &MemoryProvider::new().with("nested.sp", &source),
@@ -131,7 +131,7 @@ fn fixed_keywords_in_a_dynamic_declaration_do_not_wait_for_application() {
 #[test]
 fn dynamic_role_errors_do_not_poison_later_valid_nested_definitions() {
     let source="* varying nested declarations\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { $D = @DEFINE(roles=[], parameters=[[\"items\",[\"p\"]]]) { %I = @DEFINE(roles=?items) { ?p @CIRCLE(radius=1) }; (0,0) @AS %I => @PLACE(0,0) }; $D @ATTACH(items=[\"q\"]) => @PLACE(0,0); $D @ATTACH(items=[\"p\"]) => @PLACE(10,0); $D @ATTACH(items=[\"q\"]) => @PLACE(20,0) }\n";
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("nested.sp"),
         None,
         &MemoryProvider::new().with("nested.sp", source),
@@ -146,7 +146,7 @@ fn dynamic_role_errors_do_not_poison_later_valid_nested_definitions() {
 #[test]
 fn dynamic_parameter_lists_keep_each_creation_independent() {
     let source="* varying nested parameters\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { $D = @DEFINE(roles=[], parameters=[[\"items\",[[\"size\",1]]]]) { %I = @DEFINE(roles=[], parameters=?items) { (0,0) @CIRCLE(radius=?size) }; %I @ATTACH => @PLACE(0,0) }; $D @ATTACH(items=[[\"other\",1]]) => @PLACE(0,0); $D @ATTACH => @PLACE(10,0); $D @ATTACH(items=[[\"other\",1]]) => @PLACE(20,0) }\n";
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("nested.sp"),
         None,
         &MemoryProvider::new().with("nested.sp", source),
@@ -161,7 +161,7 @@ fn dynamic_parameter_lists_keep_each_creation_independent() {
 #[test]
 fn fixed_errors_in_dynamic_bodies_and_their_children_keep_source_diagnostics() {
     let source="* inherited fixed errors\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { $D = @DEFINE(roles=[], parameters=[[\"items\",[\"p\"]]]) { %I = @DEFINE(roles=?items) { (0,0) @NOT-A-KEYWORD; %J = @DEFINE(roles=[]) { (0,0) @CIRCLE(radius=?missing); (8,0) @CIRCLE(radius=1) }; %J @ATTACH => @PLACE(0,0) }; (0,0) @AS %I => @PLACE(0,0) }; $D @ATTACH => @PLACE(0,0); $D @ATTACH => @PLACE(20,0) }\n";
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("nested.sp"),
         None,
         &MemoryProvider::new().with("nested.sp", source),

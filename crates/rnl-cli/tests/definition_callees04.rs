@@ -9,7 +9,7 @@ use std::path::Path;
 fn read(version: &str, header: &str, setup: &str, body: &str, after: &str, used: bool) -> Interpretation {
     let calls = if used { "$D @ATTACH(x=2) => @PLACE(0,0); $D @ATTACH(x=3) => @PLACE(10,0)" } else { "" };
     let source = format!("* callees\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\"); {header} }}\n* @RNL {{ {setup} $D = @DEFINE(roles=[],parameters=[\"x\"]) {{ {body}; (5,0) @CIRCLE(radius=1) }}; {after} {calls} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("callees.sp"),
         None,
         &MemoryProvider::new().with("callees.sp", &source),
@@ -192,7 +192,7 @@ fn package_signatures_are_resolved_where_the_body_is_written() {
         .with("p.rnl","@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"p\",version=\"1.0\") }\n@RNL { $C = @DEFINE(roles=[\"p\"]) {}; $D = @DEFINE(roles=[]) { $C @ATTACH } }\n")
         .with("main.sp","* package callees\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"p\",path=\"p.rnl\") }\n* @RNL { $C = @DEFINE(roles=[]) {}; $D @ATTACH; $D @ATTACH }\n");
     for path in ["p.rnl", "main.sp"] {
-        let r = rnl_cli::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
+        let r = rnl_solve::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
             .unwrap();
         assert_eq!(errors(&r), [codes::USAGE_ROLE_NOT_FILLED], "{:?}", r.diagnostics());
         let diagnostic = r.diagnostics().into_iter().find(|d| d.code == codes::USAGE_ROLE_NOT_FILLED).unwrap();
@@ -225,7 +225,7 @@ fn declared_role_kinds_preserve_alternatives_and_late_conversions() {
         ("\"point\"", "net", Some(codes::USAGE_ROLE_WRONG_KIND)),
     ] {
         let source=format!("* kinds\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n* @RNL {{ $C = @DEFINE(roles=[[\"r\",\"{target}\"]]) {{}}; $D = @DEFINE(roles=[[\"p\",{kind}]]) {{ ?p @AS $C }} }}\n");
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("kinds.sp"),
             None,
             &MemoryProvider::new().with("kinds.sp", &source),
@@ -263,7 +263,7 @@ fn outer_aliases_are_resolved_in_their_own_set_scope() {
 fn a_definition_extending_its_own_name_uses_the_outer_callee() {
     for (parameter, expected) in [("known", None), ("unknown", Some(codes::PARAM_UNKNOWN))] {
         let source=format!("* extending\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n* @RNL {{ $D = @DEFINE(roles=[],parameters=[\"known\"]) {{}} }}\n.subckt cell a b\nR1 a b 1k\n* @RNL {{ $D = @DEFINE(roles=[]) {{ $D @ATTACH({parameter}=1) }} }}\n.ends cell\nX1 a b cell\n");
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("main.sp"),
             None,
             &MemoryProvider::new().with("main.sp", &source),
@@ -286,7 +286,7 @@ fn a_dynamic_header_field_does_not_hide_the_other_fixed_signature_parts() {
         for used in [false, true] {
             let calls = if used { "$D @ATTACH; $D @ATTACH" } else { "" };
             let source=format!("* dynamic headers\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n* @RNL {{ $D = @DEFINE(roles=[],parameters=[[\"items\",[]]]) {{ %C = @DEFINE({declaration}) {{}}; {call} }}; {calls} }}\n");
-            let r = rnl_cli::interpret_file(
+            let r = rnl_solve::interpret_file(
                 Path::new("dynamic.sp"),
                 None,
                 &MemoryProvider::new().with("dynamic.sp", &source),
@@ -303,7 +303,7 @@ fn argument_dependent_role_counts_remain_application_checks() {
     for used in [false, true] {
         let calls = if used { "$D @ATTACH; $D @ATTACH" } else { "" };
         let source=format!("* dynamic roles\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n* @RNL {{ $D = @DEFINE(roles=[],parameters=[[\"items\",[\"p\"]]]) {{ %C = @DEFINE(roles=?items) {{}}; %C @ATTACH }}; {calls} }}\n");
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("dynamic.sp"),
             None,
             &MemoryProvider::new().with("dynamic.sp", &source),

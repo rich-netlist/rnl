@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use rnl_cli::path_str;
+use rnl_files::path_str;
 use rnl_runtime::source::MemoryProvider;
 use rnl_view::{Bind, BuildOptions, Document, SubcktParam};
 

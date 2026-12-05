@@ -144,7 +144,7 @@ fn deep_runtime_literals_are_read_on_the_executable_main_stack() {
 
 #[test]
 fn external_backend_writes_and_reopens_the_same_time_work_bytes() {
-    use rnl_cli::solve::{solve_using, SolveOptions};
+    use rnl_solve::solve::{solve_using, SolveOptions};
     use std::path::Path;
     let source = "* external\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n* @RNL { $S = @DEFINE-SYMBOL { (-1,-1) (1,1) @RECTANGLE }; #R1 @SET-SYMBOL $S; #R1 @PLACE(2,4) }\n.end\n";
     let files = MemoryProvider::new().with("input.sp", source);
@@ -158,7 +158,7 @@ fn external_backend_writes_and_reopens_the_same_time_work_bytes() {
         ..Default::default()
     };
     let backend = |problem: &_, options: &_| {
-        rnl_cli::external_solver::solve(Path::new(env!("CARGO_BIN_EXE_rnl-solver")), &[], 30., problem, options)
+        rnl_solve::external_solver::solve(Path::new(env!("CARGO_BIN_EXE_rnl-solver")), &[], 30., problem, options)
     };
     // A completed seed proves that a nonempty fact report crosses the process
     // boundary. A real-time cutoff may legally happen before any fact is kept.
@@ -207,7 +207,7 @@ fn external_backend_rejects_process_failures_invalid_results_and_timeout() {
         (vec!["--version".to_string()], 30., "JSON"),
         (vec![], 0., "process exceeded"),
     ] {
-        let error = match rnl_cli::external_solver::solve(
+        let error = match rnl_solve::external_solver::solve(
             Path::new(env!("CARGO_BIN_EXE_rnl-solver")),
             &args,
             seconds,
@@ -296,7 +296,7 @@ fn compact_drawn_preview_replays_and_cannot_be_used_as_a_solver_result() {
         assert_eq!(timed.stdout, replay.stdout);
     }
     let level = &request.levels[0];
-    let rejected = rnl_cli::external_solver::solve(
+    let rejected = rnl_solve::external_solver::solve(
         std::path::Path::new(env!("CARGO_BIN_EXE_rnl-solver")),
         &["compact-drawn".into()],
         30.,

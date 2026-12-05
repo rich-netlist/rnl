@@ -1,10 +1,10 @@
 //! Definition-time placeholder and keyword checks also cover nested member sets (6.9, 6.10).
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Code, Severity},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const CALLS: &str = "; #R1 @AS $D; #R2 @AS $D";

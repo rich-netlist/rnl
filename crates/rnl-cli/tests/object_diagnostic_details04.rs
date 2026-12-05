@@ -8,7 +8,7 @@ fn read(body: &str) -> Interpretation {
     let source = format!(
         "* target diagnostics\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\nR1 a b 1k\n* @RNL {{ {body} }}\n"
     );
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &MemoryProvider::new().with("main.sp", &source),
