@@ -228,12 +228,13 @@ pub fn carrier(doc: &HostDocument, file: &str, text: &str) -> &'static str {
 /// ([`carrier`]), but `*` where the reading is in SPICE mode, where `//` is no comment, such as a
 /// `simulator lang=spice` section of a Spectre file.
 pub fn carrier_at(doc: &HostDocument, file: &str, text: &str, line: u32) -> &'static str {
-    in_mode(doc, file, line, carrier(doc, file, text))
+    carrier_in_mode(doc, file, line, carrier(doc, file, text))
 }
 
 /// `marker`, the marker that RNL written into `file` before its line `line` would follow, or `*`
-/// in its stead where the reading is in SPICE mode and it is `//` (2.2).
-fn in_mode(doc: &HostDocument, file: &str, line: u32, marker: &'static str) -> &'static str {
+/// in its stead where the reading is in SPICE mode and it is `//` (2.2). With `marker` the file's
+/// [`carrier`], it is [`carrier_at`], the file's text not looked through again.
+pub fn carrier_in_mode(doc: &HostDocument, file: &str, line: u32, marker: &'static str) -> &'static str {
     if marker == "//" && doc.in_spice_mode(file, line) {
         "*"
     } else {
@@ -312,15 +313,48 @@ pub fn append_record(doc: &HostDocument, level: LevelId, text: &str, record: &st
     lines.text()
 }
 
-/// The line before which text added to the end of a level goes (17).
-fn end_of(doc: &HostDocument, level: LevelId, lines: &Lines) -> u32 {
+/// [`append_record`] of each of `records`, a level and its record, made in one pass over `text`,
+/// the text of the file the levels are written in: each record where [`append_record`] would add
+/// it to `text`, carried as the reading takes it there; a level with no place for it gets nothing.
+/// Of two records at one place, the one given later goes above the other, as adding them one after
+/// another before that line leaves them; but at the end of the file, where the one given later
+/// goes below. So records given from the bottom of the text up end up as adding each in turn with
+/// [`append_record`] leaves them.
+pub fn append_records(doc: &HostDocument, text: &str, records: &[(LevelId, String)]) -> String {
+    let count = line_count(text);
+    let mut markers: std::collections::HashMap<&str, &'static str> = Default::default();
+    let (mut edits, mut at_end) = (Vec::new(), Vec::new());
+    for (level, record) in records {
+        let Ok(at) = place(doc, *level, count) else { continue };
+        let file = doc.levels[*level].file.as_str();
+        let marker = *markers.entry(file).or_insert_with(|| carrier(doc, file, text));
+        let edit = Edit::Lines(at, carried(record, carrier_in_mode(doc, file, at, marker)));
+        if at as usize > count {
+            at_end.push(edit);
+        } else {
+            edits.push(edit);
+        }
+    }
+    // of two changes at one place, `apply` leaves the one given first above
+    edits.reverse();
+    edits.extend(at_end);
+    apply(text, "", edits)
+}
+
+/// The number of lines of a text, the last one counted whether or not it ends with a line ending.
+fn line_count(text: &str) -> usize {
+    text.split_inclusive('\n').count()
+}
+
+/// The line before which text added to the end of a level goes (17), in a text of `count` lines.
+fn end_of(doc: &HostDocument, level: LevelId, count: usize) -> u32 {
     let lv = &doc.levels[level];
     if let Some((_, end)) = lv.section_lines {
         end
     } else if lv.end_line > 0 {
         lv.end_line
     } else {
-        lines.lines.len() as u32 + 1
+        count as u32 + 1
     }
 }
 
@@ -334,10 +368,21 @@ fn end_of(doc: &HostDocument, level: LevelId, lines: &Lines) -> u32 {
 /// and close it ([`HostDocument::unwritable_at`]). Other excluded host regions follow the same
 /// rule, including unterminated scripts/foreign languages, preprocessing and job-title lines.
 pub fn record_line(doc: &HostDocument, level: LevelId, text: &str) -> Result<u32, (u32, u32)> {
+    place(doc, level, line_count(text))
+}
+
+/// [`record_line`] of each of `levels`, all of the file whose text is `text`, its lines counted once.
+pub fn record_lines(doc: &HostDocument, levels: &[LevelId], text: &str) -> Vec<Result<u32, (u32, u32)>> {
+    let count = line_count(text);
+    levels.iter().map(|&level| place(doc, level, count)).collect()
+}
+
+/// [`record_line`] in a text of `count` lines.
+fn place(doc: &HostDocument, level: LevelId, count: usize) -> Result<u32, (u32, u32)> {
     let lv = &doc.levels[level];
     let file = &doc.levels[doc.file_level(level)];
     if file.section.is_some() && file.section_lines.is_none() {
-        return Err((1, Lines::new(text).lines.len() as u32 + 1));
+        return Err((1, count as u32 + 1));
     }
     // the first place of its own text: after its `.subckt`; line 2 of a file, as line 1 is not read,
     // but line 1 of a Verilog-A file, which has no title (2.9)
@@ -348,7 +393,7 @@ pub fn record_line(doc: &HostDocument, level: LevelId, text: &str) -> Result<u32
     } else {
         lv.section_lines.map_or(2, |(start, _)| start + 1)
     };
-    free_place(doc, level, end_of(doc, level, &Lines::new(text)), first)
+    free_place(doc, level, end_of(doc, level, count), first)
 }
 
 /// The last place of the own text of `level`, at the line `at` or above it, that lies in no region
@@ -649,7 +694,7 @@ fn replacement(doc: &HostDocument, level: LevelId, text: &str, record: &str, mar
     let file = &doc.levels[level].file;
     let Ok(at) = record_line(doc, level, text) else { return Vec::new() };
     let mut edits = generated_removals(doc, level, file);
-    edits.push(Edit::Lines(at, carried(record, in_mode(doc, file, at, marker))));
+    edits.push(Edit::Lines(at, carried(record, carrier_in_mode(doc, file, at, marker))));
     edits
 }
 
@@ -860,7 +905,7 @@ impl Top {
     /// encrypted, and carried by `*` in its stead where the reading is in SPICE mode. The
     /// target file level `at` also bounds a library-section move; None selects the file-wide reading.
     fn kept(self, doc: &HostDocument, file: &str, at: Option<LevelId>) -> Option<Top> {
-        let marker = in_mode(doc, file, self.line, self.marker);
+        let marker = carrier_in_mode(doc, file, self.line, self.marker);
         let mut line = self.line;
         let mut below_first = false;
         let (top, records) = file_records(doc, file, at);
@@ -885,7 +930,7 @@ impl Top {
         }) {
             return None;
         }
-        let marker = in_mode(doc, file, line, marker);
+        let marker = carrier_in_mode(doc, file, line, marker);
         Some(Top { line, marker, ..self })
     }
 
@@ -1441,6 +1486,31 @@ mod tests {
             append_record(&d, 0, net, "@RNL {#X1 @PLACE(0, 0)}"),
             net.replace("R0 a 0 1k\n", "R0 a 0 1k\n* @RNL {#X1 @PLACE(0, 0)}\n")
         );
+    }
+
+    #[test]
+    fn records_appended_in_one_pass_are_those_appended_in_turn() {
+        // the levels from the bottom of the text up, as rnl-edit gives them; a subcircuit whose
+        // text lies in a region written to be encrypted gets none either way
+        let cases = [
+            ("* t\n.subckt s a b\nR1 a b 1k\n.ends\n.subckt p a b\nR2 a b 1k\n.ends\nX1 a b s\n.end\n", "a.sp", "*"),
+            ("* t\n.subckt s a b\nR1 a b 1k\n.ends\nX1 a b s\nR0 a 0 1k", "a.sp", "*"),
+            ("* t\r\n.subckt s a b\r\nR1 a b 1k\r\n.ends\r\nX1 a b s\r\n", "a.sp", "*"),
+            ("* t\n.prot\n.subckt s a b\nR1 a b 1k\n.ends\n.unprot\n.subckt p a b\n.ends\nX1 a b s\n.end\n", "a.sp", "*"),
+            ("// t\nsubckt s (a b)\nR1 (a b) resistor r=1k\nends s\nsimulator lang=spice\n.subckt p a b\nR2 a b 1k\n\
+              .ends\nsimulator lang=spectre\nX1 (a b) s\n", "a.scs", "//"),
+        ];
+        for (net, file, marker) in cases {
+            let d = doc(net, file, marker);
+            let mut levels: Vec<LevelId> = (0..d.levels.len()).collect();
+            levels.sort_by_key(|&l| std::cmp::Reverse(record_line(&d, l, net).unwrap_or(0)));
+            let records: Vec<(LevelId, String)> =
+                levels.iter().map(|&l| (l, format!("@RNL {{#L{l} @PLACE(0, 0)}}"))).collect();
+            let in_turn = records.iter().fold(net.to_string(), |text, (l, r)| append_record(&d, *l, &text, r));
+            assert_eq!(append_records(&d, net, &records), in_turn, "{net}");
+            let places: Vec<_> = levels.iter().map(|&l| record_line(&d, l, net)).collect();
+            assert_eq!(record_lines(&d, &levels, net), places);
+        }
     }
 
     #[test]

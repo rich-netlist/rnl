@@ -39,7 +39,7 @@ use rnl_runtime::diag::{codes, Severity, Sink};
 use rnl_runtime::host::file_name;
 use rnl_runtime::host::{HostDocument, LevelId, LevelKind};
 use rnl_runtime::source::MemoryProvider;
-use rnl_runtime::writeback::{add_header, append_record, carrier_at, record_line};
+use rnl_runtime::writeback::{add_header, append_records, carrier, carrier_in_mode, record_lines};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -290,8 +290,9 @@ fn write_in(request: &WriteRequest, files: Option<&dyn rnl_runtime::source::Prov
     // a record goes at the end of a level, or before a region written to be encrypted that the end
     // lies in, where it would be gone once the region is encrypted (2.2); a level whose own text
     // lies in such a region has no place for it
-    for (&level, &k) in &first_op {
-        record_line(&doc, level, &request.netlist).map_err(|(a, b)| {
+    let checked: Vec<LevelId> = first_op.keys().copied().collect();
+    for ((&level, &k), place) in first_op.iter().zip(record_lines(&doc, &checked, &request.netlist)) {
+        place.map_err(|(a, b)| {
             let (what, title) = (ops[k].op.name(), doc.levels[level].title());
             let file_level = doc.file_level(level);
             let selected = &doc.levels[file_level];
@@ -313,23 +314,28 @@ fn write_in(request: &WriteRequest, files: Option<&dyn rnl_runtime::source::Prov
     // the header first, where a new header goes; then the netlist is read again, so that the
     // records follow its carrier (2.2), at the places of the text that has it
     packages.extend(devices);
-    let mut text = add_header(&doc, &file, &request.netlist, |marker| header(&packages, marker, version));
+    let text = add_header(&doc, &file, &request.netlist, |marker| header(&packages, marker, version));
     let doc = read(&text)?;
+    let mut order: Vec<LevelId> = levels.keys().copied().collect();
     let mut at: BTreeMap<LevelId, u32> = BTreeMap::new();
-    for &level in levels.keys() {
-        let line = record_line(&doc, level, &text)
-            .map_err(|_| Refusal::new(codes::EDIT_REREAD_DIFFERS, "the netlist reads otherwise with its header"))?;
+    for (&level, line) in order.iter().zip(record_lines(&doc, &order, &text)) {
+        let line =
+            line.map_err(|_| Refusal::new(codes::EDIT_REREAD_DIFFERS, "the netlist reads otherwise with its header"))?;
         at.insert(level, line);
     }
-    // from the bottom up, so that the places of the levels above stay where the reader found them
-    let mut order: Vec<LevelId> = levels.keys().copied().collect();
+    // from the bottom up, as adding the records one after another would add them, so that the
+    // places of the levels above stay where the reader found them; all in one pass over the text
     order.sort_by_key(|lv| std::cmp::Reverse(at[lv]));
-    for lv in order {
-        let mut statements: Vec<String> = styles.get(&lv).into_iter().flatten().map(|(.., d)| d.clone()).collect();
-        statements.extend(levels[&lv].iter().cloned());
-        let record = record(&request.author, &statements, carrier_at(&doc, &file, &text, at[&lv]));
-        text = append_record(&doc, lv, &text, &record);
-    }
+    let marker = carrier(&doc, &file, &text);
+    let records: Vec<(LevelId, String)> = order
+        .into_iter()
+        .map(|lv| {
+            let mut statements: Vec<String> = styles.get(&lv).into_iter().flatten().map(|(.., d)| d.clone()).collect();
+            statements.extend(levels[&lv].iter().cloned());
+            (lv, record(&request.author, &statements, carrier_in_mode(&doc, &file, at[&lv], marker)))
+        })
+        .collect();
+    let text = append_records(&doc, &text, &records);
     Ok(Written { text, diagnostics: error::diagnostics(&sink) })
 }
 
@@ -490,17 +496,23 @@ fn add_junctions(
         }
     }
     written.diagnostics.extend(error::diagnostics(&warnings));
+    let keys: Vec<LevelId> = levels.keys().copied().collect();
     let mut order = Vec::new();
-    for &level in levels.keys() {
-        let line = record_line(doc, level, &written.text)
-            .map_err(|_| Refusal::new(codes::EDIT_REREAD_DIFFERS, "the netlist reads otherwise with its header"))?;
+    for (&level, line) in keys.iter().zip(record_lines(doc, &keys, &written.text)) {
+        let line =
+            line.map_err(|_| Refusal::new(codes::EDIT_REREAD_DIFFERS, "the netlist reads otherwise with its header"))?;
         order.push((line, level));
     }
+    // from the bottom up, in one pass over the text ([`append_records`])
     order.sort_by_key(|(line, _)| std::cmp::Reverse(*line));
-    for (line, level) in order {
-        let record = record(&request.author, &levels[&level], carrier_at(doc, file, &written.text, line));
-        written.text = append_record(doc, level, &written.text, &record);
-    }
+    let marker = carrier(doc, file, &written.text);
+    let records: Vec<(LevelId, String)> = order
+        .into_iter()
+        .map(|(line, level)| {
+            (level, record(&request.author, &levels[&level], carrier_in_mode(doc, file, line, marker)))
+        })
+        .collect();
+    written.text = append_records(doc, &written.text, &records);
     Ok(written)
 }
 
