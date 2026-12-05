@@ -1,6 +1,6 @@
 # crates
 
-The Rust workspace ([`../Cargo.toml`](../Cargo.toml)). The crates implement the RNL language standard 0.3 ([`spec/`](../spec/README.md)), and still read files of 0.2: they read a netlist and its records, report diagnostics, build the effective model, draw what has coordinates, and solve what has not ([`rnl-solver`](rnl-solver/README.md)). A file is read in the version it declares, and a main file without a header record in 0.3, the tool's default (16.1); a file that declares 0.2 reads as it did before 0.3 was read. They were written against the draft the standard was consolidated from, and the profile they support has not been checked against the published text yet (see the roadmap); section numbers in code comments and diagnostics are the standard's.
+The Rust workspace ([`../Cargo.toml`](../Cargo.toml)). The crates implement the RNL language standard 0.4 ([`spec/`](../spec/README.md)): they read a netlist and its records, report diagnostics, build the effective model, draw what has coordinates, and solve what has not ([`rnl-solver`](rnl-solver/README.md)). A main file without a header record is read in 0.4, the tool's default (16.1). A file of 0.2 or 0.3 is a version they do not read: none of its RNL is interpreted, and the error says that `rnl upgrade` of core 0.5.7, the last core that reads those versions, writes it in 0.4. Section numbers in code comments and diagnostics are the standard's.
 
 | Crate | Responsibility |
 | --- | --- |
@@ -13,7 +13,10 @@ The Rust workspace ([`../Cargo.toml`](../Cargo.toml)). The crates implement the 
 | [`rnl-cli`](rnl-cli/README.md) | The `rnl` command: check, render, dump, view, snapshot, catalog, problem, solve, preview, strip generated records, and write a transaction's ops. |
 | [`rnl-files`](rnl-files/README.md) | The files of a document on disk, for the command and the viewers: text encodings, the `FsProvider` that reads files and package directories, the files a viewer lists, and writing a file whole or not at all. |
 | [`rnl-solve`](rnl-solve/README.md) | A document solved: its levels read, each solved and its record written back with its junction dots and the check that it reads back, and the preview a viewer shows before anything is written. The command, the desktop app, the local program and the WebAssembly solver run it. Not the solver itself, which is `rnl-solver`. |
+| `rnl-viewer-files` | Writing the user's files for the desktop app and the local program: Save, Save As and the files they make, the settings file, whole or not at all. |
 | [`rnl-solver`](rnl-solver/README.md) | The solver (solver v1): the resolution of 8.5 with exact rationals, a structure-first search, coordinates by a lexicographic LP, the routing of the ROUTEs and the layered objectives; `rnl solve` writes its results back. Reads no files. |
+| `rnl-solver-io` | The versioned, lossless input and result messages between a drawing tool and a solver that runs on its own. |
+| `rnl-solver-cli` | `rnl-solver`, the solver as a program of its own, which reads such an input and writes a result; it has a version of its own. |
 
 ```bash
 cargo build --release -p rnl-cli
