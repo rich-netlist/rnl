@@ -143,7 +143,7 @@ pub(crate) fn space(
         return out;
     }
     out.notes = said;
-    let (p, r) = super::written(problem, s, placed, routing, &sk, &crate::coords::grid_of(options));
+    let (p, r) = super::written(problem, s, placed, routing, &sk);
     out.placed = p;
     out.routing = r;
     out.moved = sk

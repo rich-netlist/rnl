@@ -10,7 +10,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use crate::coords::{grid_of, overlaps_with_causes, Placed};
+use crate::coords::{overlaps_known, Placed};
 use crate::rational::{int, to_f64, Q};
 use crate::route::Routing;
 use crate::structure::Structure;
@@ -183,7 +183,7 @@ pub(crate) fn compact(
         bends_read,
         sk.bends(&collapsed)
     ));
-    let (placed, routing) = written(problem, s, placed, routing, &sk, &grid_of(options));
+    let (placed, routing) = written(problem, s, placed, routing, &sk);
     (placed, routing, notes)
 }
 
@@ -232,7 +232,6 @@ fn written(
     placed: &Placed,
     routing: &Routing,
     sk: &Skeleton,
-    grid: &Option<Q>,
 ) -> (Placed, Routing) {
     let mut g = placed.geometry.clone();
     for (k, o) in problem.objects.iter().enumerate() {
@@ -248,7 +247,7 @@ fn written(
         g.origin[k][axis] = &placed.geometry.origin[k][axis] + &shift;
     }
     let origins = s.origins(problem, &g);
-    let overlaps = overlaps_with_causes(s, &origins, &g.orient, grid, &placed.overlaps);
+    let overlaps = overlaps_known(s, &origins, &g.orient, &placed.overlaps);
     let mut out = routing.clone();
     let at = |v: usize| -> [Q; 2] {
         let x = &sk.vertices[v];
@@ -719,7 +718,7 @@ pub(crate) fn compact_strict(
     if out.failed || out.interrupted {
         return out;
     }
-    let (p, r) = written(problem, s, placed, routing, &sk, &grid_of(options));
+    let (p, r) = written(problem, s, placed, routing, &sk);
     let routed: BTreeSet<usize> = sk.paths.iter().filter_map(|p| p.routed).collect();
     let r = folded(r, &routed);
     out.failed_facts.clear();

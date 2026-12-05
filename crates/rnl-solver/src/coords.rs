@@ -300,6 +300,9 @@ pub(crate) enum Cause {
     /// A cap of work ran out while the candidate was taken in or placed (`Structure::caps`), so a
     /// relation may have been dropped without a conflict.
     Budget,
+    /// Not asked yet: the drawing was made otherwise than by [`place`], and the cause is asked of
+    /// the drawing taken ([`ask_causes`]).
+    Unasked,
 }
 
 /// Two symbols that overlap, the earlier first, and why.
@@ -401,26 +404,28 @@ pub(crate) fn grid_of(options: &SolverOptions) -> Option<Q> {
 }
 
 /// The pairs of symbols that overlap in a drawing made otherwise than by [`place`], such as the
-/// lines layout's, and why: the cause `known` gives a pair, else whether the facts kept, with the
-/// orientations taken, leave a side to put them apart at all ([`apart_cause`]). Asked of a drawing
-/// already made, the question is no part of its search, and spends none of its work or budget;
-/// the caps of work still bound it.
-pub(crate) fn overlaps_with_causes(
-    s: &Structure,
-    origins: &[[Q; 2]],
-    ori: &[Orient],
-    grid: &Option<Q>,
-    known: &[Overlap],
-) -> Vec<Overlap> {
+/// lines layout's: with the cause `known` gives a pair, else [`Cause::Unasked`], which
+/// [`ask_causes`] asks of the drawing taken alone, not of every drawing made.
+pub(crate) fn overlaps_known(s: &Structure, origins: &[[Q; 2]], ori: &[Orient], known: &[Overlap]) -> Vec<Overlap> {
     overlapping(s, origins, ori)
         .into_iter()
         .map(|(a, b)| {
-            let cause = known.iter().find(|o| (o.a, o.b) == (a, b)).map(|o| o.cause).unwrap_or_else(|| {
-                crate::budget::without(|| apart_cause(s, origins, ori, a, b, grid, &mut Work::default()))
-            });
+            let cause = known.iter().find(|o| (o.a, o.b) == (a, b)).map_or(Cause::Unasked, |o| o.cause);
             Overlap { a, b, cause }
         })
         .collect()
+}
+
+/// Asks the cause of each overlap of the drawing taken that has none yet ([`Cause::Unasked`]):
+/// whether the facts kept, with the orientations taken, leave a side to put the two apart at all
+/// ([`apart_cause`]). The work of the questions goes to `work`; how many it asked is given.
+pub(crate) fn ask_causes(s: &Structure, placed: &mut Placed, grid: &Option<Q>, work: &mut Work) -> usize {
+    let mut asked = 0;
+    for o in placed.overlaps.iter_mut().filter(|o| o.cause == Cause::Unasked) {
+        o.cause = apart_cause(s, &placed.origins, &placed.geometry.orient, o.a, o.b, grid, work);
+        asked += 1;
+    }
+    asked
 }
 
 /// The symbols placed by their own position: elements and virtual parts with a position of their

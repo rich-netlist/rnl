@@ -10,7 +10,7 @@ use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef, Position, Sen
 use rnl_runtime::solution::{Branch, RoutedWire, WirePoint};
 
 use crate::budget::{permit, Step as BudgetStep};
-use crate::coords::{grid_of, overlaps_with_causes, Placed};
+use crate::coords::{overlaps_known, Placed};
 use crate::rational::{from_f64, int, to_f64, Q};
 use crate::resolve::{point_value, Geometry};
 use crate::route::{written_path, AnchorIn, End, Layout, NetIn, Routing};
@@ -1775,8 +1775,7 @@ impl Search<'_, '_> {
 
         let routing = routing_of(problem, &t.routed, &t.refs);
         let origins = s.origins(problem, &t.geometry);
-        let grid = grid_of(self.options);
-        let overlaps = overlaps_with_causes(s, &origins, &t.geometry.orient, &grid, &[]);
+        let overlaps = overlaps_known(s, &origins, &t.geometry.orient, &[]);
         let placed = Placed {
             geometry: t.geometry,
             origins,
