@@ -1307,7 +1307,6 @@ fn wires_routed_for_the_cases_of_the_solver_leave_each_pin_its_own_way() {
 /// orientations that make the pins leave so are written, as the standard series 0.4 fixes none,
 /// and so is the mode `straight`, as a wire written without one is `auto` (13.1).
 #[test]
-#[ignore = "open bug of the line layout: it draws the written straight wire diagonal"]
 fn neighbours_are_held_as_the_wire_between_them_is_drawn() {
     let body = |statement: &str| {
         format!(
