@@ -84,8 +84,8 @@ pub use config::{is_run_setting, LinesWeights, SettingFrom, SettingProblem, Sett
 pub use holds::{fact_holds, holds_as_drawn, problem_fact_holds_as_drawn};
 pub use lines::engine::{LayoutSkeleton, LineKind, SkeletonItem, SkeletonLine, SkeletonTable, SkeletonTree};
 pub use options::{
-    Budget, Layer, LinesOrder, Objectives, SolverOptions, TreeWork, DEFAULT_LAYERS, DEFAULT_LINES_ORDER,
-    DEFAULT_TIME_LIMIT, LINES_ITEMS, OBJECTIVES,
+    Budget, Layer, LinesOrder, Objectives, SolverOptions, TreeWork, DEFAULT_FINISH_RESERVE, DEFAULT_LAYERS,
+    DEFAULT_LINES_ORDER, DEFAULT_TIME_LIMIT, LINES_ITEMS, MOST_FINISH_RESERVE, OBJECTIVES,
 };
 pub use resolve::Resolved;
 pub use rnl_runtime::problem::LevelProblem;
@@ -199,7 +199,8 @@ pub struct Discarded {
 impl SolveReport {
     /// The settings that replay this solve alike, as `--solver-config` takes them and the note of
     /// the budget gives them: `limit="work",work=W`, with `tree_work` when the lines layout's
-    /// group-tree start was stopped, or might be, by its allowance. None when the replay is not by
+    /// group-tree start was stopped, or might be, by its allowance, and `search_work`, the work at
+    /// which its search ended and the finish of its drawing began. None when the replay is not by
     /// work, and when the safety limit stopped the solve, which its work does not replay
     /// ([`BudgetReport::reproducible`]).
     pub fn replay_config(&self) -> Option<String> {
@@ -209,7 +210,8 @@ impl SolveReport {
         let options = SolverOptions::parse(self.canonical_options.as_deref()?).ok()?;
         let Some(RunLimit::Work(work)) = options.run_limit else { return None };
         let tree = options.tree_work.map_or_else(String::new, |t| format!(",{}", t.setting()));
-        Some(format!("limit=\"work\",work={work}{tree}"))
+        let search = options.search_work.map_or_else(String::new, |w| format!(",search_work={w}"));
+        Some(format!("limit=\"work\",work={work}{tree}{search}"))
     }
 }
 
@@ -513,8 +515,12 @@ fn solve_isolated(
         }
         let mut solved = {
             let (limit, safety) = run_limits(options, clock);
-            let ((mut solved, tree_stop), report) =
-                budget::with(clock, limit, safety, || (run(problem, options, clock), budget::tree_stop()));
+            // the search's share of the limit; the rest is kept for the finish of its drawing
+            let search = budget::Search::of(limit, options.finish_reserve, options.search_work);
+            let (((mut solved, tree_stop), report), searched) =
+                budget::with_search(clock, limit, safety, search, || {
+                    (run(problem, options, clock), budget::tree_stop())
+                });
             // the lines layout keeps a seed or no limit as it is; the skeleton experiment replays by
             // its work
             let replay_limit = if by_layout && matches!(limit, RunLimit::Seed | RunLimit::Unlimited) {
@@ -530,8 +536,15 @@ fn solve_isolated(
                 }
                 _ => options.tree_work,
             };
-            let replay =
-                SolverOptions { run_limit: Some(replay_limit), time_limit: None, tree_work, ..options.clone() };
+            // where the search ended, which the work of the whole solve does not tell either
+            let search_work = matches!(replay_limit, RunLimit::Work(_)).then_some(searched);
+            let replay = SolverOptions {
+                run_limit: Some(replay_limit),
+                time_limit: None,
+                tree_work,
+                search_work,
+                ..options.clone()
+            };
             solved.report.canonical_options = Some(replay.canonical());
             solved.report.budget = Some(report);
             solved.report.notes.push(if !report.reproducible() {
@@ -543,8 +556,13 @@ fn solve_isolated(
             } else if matches!(replay_limit, RunLimit::Work(_)) {
                 let tree = tree_work.map_or_else(String::new, |t| format!(", {}", t.setting()));
                 format!(
-                    "budget: {} work units; limit: {:?}; stopped: {:?}; replay with limit=\"work\", work={}{tree}",
-                    report.work, report.limit, report.reason, report.work
+                    "budget: {} work units; limit: {:?}; stopped: {:?}; the search ended at {searched}, the finish of \
+                     its drawing took {}; replay with limit=\"work\", work={}{tree}, search_work={searched}",
+                    report.work,
+                    report.limit,
+                    report.reason,
+                    report.work - searched,
+                    report.work
                 )
             } else {
                 format!(

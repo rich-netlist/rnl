@@ -234,17 +234,14 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     let rounds = ROUNDS;
     let (best, taken) = tree.evaluate_rounds(&first, rounds, work);
     // The first arrangement is the drawing a level falls back on. When the limit stopped its
-    // coordinates, it is evaluated again past the limit (`budget::past_limit`): placed, routed and
-    // straightened, bounded by the caps of those steps alone, its work left out of the work
-    // reported; otherwise its objects would be left where the resolution put them, on top of one
-    // another.
+    // coordinates, the search is over and that drawing taken: it is evaluated again in its finish,
+    // within the rest of the limit (`budget::finish`), placed, routed and straightened, its work
+    // counted with the rest; otherwise its objects would be left where the resolution put them, on
+    // top of one another.
     let (best, taken) = if !best.placed.optimised && crate::budget::stopped() && !best.placed.overlaps.is_empty() {
-        let (best, past, safety) = crate::budget::past_limit(|| tree.evaluate_fallback(&first, work));
-        notes.push(format!(
-            "tree: the first arrangement placed past the limit, {past} work units more, which the work reported \
-             leaves out{}",
-            if safety { "; the safety limit stopped it" } else { "" }
-        ));
+        crate::budget::finish();
+        let best = tree.evaluate_fallback(&first, work);
+        notes.push("tree: the first arrangement placed in the finish of the drawing, the search stopped".to_string());
         (best, 0)
     } else {
         (best, taken)
@@ -270,6 +267,9 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     let (arr, best, said, path, tried) = if fixed {
         let said = vec![FIXED_NOTE.to_string()];
         (first, best, said, Vec::new(), Vec::new())
+    } else if crate::budget::search_cut() {
+        // the search was stopped: its finish searches nothing more
+        (first, best, Vec::new(), Vec::new(), Vec::new())
     } else {
         tree.search(first, best, rounds, true, work, stop, refinement)
     };
@@ -2972,7 +2972,9 @@ mod tests {
             let o = SolverOptions { run_limit: Some(crate::RunLimit::Time(f64::from(seconds))), ..options() };
             let timed = crate::driver::tree_only(|| crate::solve_with_clock(&p, &o, &Ticks::default()));
             let budget = timed.report.budget.unwrap();
-            let work = SolverOptions { run_limit: Some(crate::RunLimit::Work(budget.work)), ..o };
+            let search_work =
+                SolverOptions::parse(timed.report.canonical_options.as_deref().unwrap()).unwrap().search_work;
+            let work = SolverOptions { run_limit: Some(crate::RunLimit::Work(budget.work)), search_work, ..o };
             let replay = crate::driver::tree_only(|| crate::solve(&p, &work));
             assert_eq!(record(&timed), record(&replay), "cutoff {seconds}, work {}", budget.work);
             assert_eq!(timed.report.kept, replay.report.kept);

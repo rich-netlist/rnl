@@ -16,7 +16,10 @@ rnl solve circuit.sp -o replay --solver-config 'limit="work",work=243750'
 Under the line layout the replay command also gives `tree_work`, as in
 `limit="work",work=243750,tree_work=81000` or `tree_work=false`: the work at which the
 group-tree start the line layout begins with stopped refining its arrangement, which the level's
-work alone does not tell. Give it with the work.
+work alone does not tell. A limit of work or of time also gives `search_work`, as in
+`limit="work",work=243750,tree_work=81000,search_work=231000`: the work at which the level's
+search ended and the finish of the drawing it took began (`finish_reserve` below). Give them with
+the work.
 
 Use the reported count for the same drawing level, input, settings and solver build. For a
 file with several levels, replay each level with `--level` and that level's own count.
@@ -31,13 +34,18 @@ Time is checked before admitting a positive-cost operation. The reported count i
 of admitted operations. A work replay refuses the same next operation, including inside
 resolution or a coordinate search. Stopping is latched. Already proved facts remain valid;
 unfinished checks are undecided, with warnings, rather than contradictory or satisfied.
-Necessary result assembly and forced route completion are deterministic finalization, and so,
-under the line layout, are the routing rounds that make the drawing taken keep its gaps and its
-spacing: once the budget is spent they run past its limit, their work left out of the reported
-count ([line layout](solver-lines.md)). Under a limit of work, of the seed or none, only the safety
-limit stops them; if it does, the level reports the stop reason `Safety`, as what they did then
-hung on the clock, and offers no replay. Under a limit of time they have no safety limit and stop
-only at their own caps, so that the work reported replays them.
+A level's work has two parts. The search makes and ranks the drawings: the resolution of the
+facts, the candidates, the group-tree start and the line search. The finish then completes the
+drawing the search took: the routing of a level whose search stopped before its nets were routed,
+the first arrangement of the group tree placed apart, and, under the line layout, the routing
+rounds that make the drawing keep its gaps, the moving of the ends of bent wires, the comparison
+with the group-tree layout's drawing, the spacing, and the causes of its overlaps
+([line layout](solver-lines.md)). Under a limit of work or of time the search has the limit less
+its share for the finish, `finish_reserve`, five hundredths of it by default; the finish has the
+rest of the limit, what the search left included. Every step of both is counted in the work
+reported, and a finish that the limit stops keeps the drawing as it was before that step, with a
+note. The safety limit stops both; if it does, the level reports the stop reason `Safety`, as what
+they did then hung on the clock, and offers no replay.
 
 The seconds limit applies to each drawing level's solver, not the whole CLI process.
 In 0.4 the CLI keeps part of a level's time limit, or of its safety limit under a limit of work
@@ -76,8 +84,9 @@ hash as well as its placements and wires. A caller must not hash its original ti
 in place of this returned text. The CLI uses the returned text automatically.
 
 Under a limit of time that text follows the clock. The work at which the time stopped a level,
-and where the line layout's group-tree start stopped refining (`tree_work`, whose allowance a limit
-of time takes from the seconds the level is given), differ from one run to the next. So the
+where the line layout's group-tree start stopped refining (`tree_work`, whose allowance a limit
+of time takes from the seconds the level is given), and where its search stopped (`search_work`)
+differ from one run to the next. So the
 options half of the record's `sig2` hash says how that run replays, and two runs of the same file
 may write different hashes; the drawing of a level that its time stopped may differ too. Whether a
 record still fits its input is decided by the input half alone (`same_input`), which a limit does
@@ -92,9 +101,9 @@ caller's clock, including in WebAssembly; it does not read environment switches 
 worker threads.
 
 A zero-second limit admits no work: the facts are not resolved, and the report lists them as
-discarded, undecided. What the drawing still gets is the finishing above, which runs past the
-limit: two symbols with no fact kept are drawn apart and wired by the group-tree and the line
-layouts. This boundary shows the
+discarded, undecided, and the drawing has no finish either: its symbols stay where the
+resolution left them, their overlaps given the cause that the limit stopped their placing, and
+its nets are joined through them as a router that failed joins them. This boundary shows the
 scope of the limit; it is not the default ten-second setting.
 
 `limit="seed"` finishes the selected layout's initial heuristic pass without later
@@ -127,6 +136,8 @@ its previous semicolon syntax is also accepted during the transition.
 | `safety_seconds` | finite nonnegative number | 30 | no |
 | `astar_expansions` | nonnegative integer cap | 200000 | no |
 | `tree_work` | exact nonnegative integer count, or `false`; the line layout only | taken from the limit | no |
+| `finish_reserve` | number from 0 through 0.5; the share of a limit of work or of time kept for the finish of the drawing the search took | 0.05 | no |
+| `search_work` | exact nonnegative integer count; a limit of work only | taken from the limit | no |
 
 `tree_work` is where the line layout's group-tree start stops refining its arrangement, so that
 the line search has the rest of the level's budget: at that work of the level, or, with `false`,
@@ -135,6 +146,15 @@ from the limit, without reading the clock: three tenths of the level's limit, co
 a limit of work and in its estimate of nanoseconds for a limit of time, and never past its
 estimate of five seconds. A solve reports where the start stopped in its replay command. Under
 a limit of `"seed"` the start refines without an allowance, and `tree_work` is not read.
+
+`finish_reserve` is the share of the level's limit that its search leaves to the finish of the
+drawing it takes: the search stops at the limit less that share, counted as work for a limit of
+work, rounded down, and in seconds for a limit of time; the finish has the rest. With 0 the search
+has the whole limit, and a search that uses it up leaves its drawing unfinished. A limit of
+`"seed"` or none has no share. `search_work` is where a solve's search ended, which its replay
+command gives: with it, a limit of work stops the search there rather than at its share, so that
+the replay of a run of time, whose search stopped by the clock, searches alike. The canonical
+options name `finish_reserve` only when it is not the default, and `search_work` in a replay's.
 
 The line layout spaces by a nonzero spacing. The setting `layout` went with the group-tree
 layout's choice: a file or a tool that still gives it is warned that the key is unknown.

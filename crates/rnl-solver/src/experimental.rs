@@ -199,6 +199,13 @@ mod tests {
         problem::{Axis, FactKind, PointRef, Sense},
     };
 
+    /// The work at which the search of a solve ended, as its canonical options give it, which
+    /// [`SolverOptions::parse`] does not read whole: they name the experiment.
+    fn search_work_of(solved: &Solved) -> Option<u64> {
+        let canonical = solved.report.canonical_options.as_deref().unwrap();
+        canonical.split(';').find_map(|s| s.strip_prefix("search_work=")).map(|w| w.parse().unwrap())
+    }
+
     #[test]
     fn skeleton_shares_one_replayable_budget_and_retains_every_kept_fact() {
         let mut problem = problem_of(
@@ -234,9 +241,10 @@ mod tests {
             let options = SolverOptions { run_limit: Some(RunLimit::Time(seconds)), ..options.clone() };
             let timed = solve_skeleton_with_clock(&problem, &options, 1, &Ticks::default()).unwrap();
             let work = timed.report.budget.unwrap().work;
+            let search_work = search_work_of(&timed);
             let replay = solve_skeleton_with_clock(
                 &problem,
-                &SolverOptions { run_limit: Some(RunLimit::Work(work)), ..options },
+                &SolverOptions { run_limit: Some(RunLimit::Work(work)), search_work, ..options },
                 1,
                 &StoppedClock,
             )
@@ -290,7 +298,10 @@ mod tests {
         assert!(!complete.solution.wires.is_empty());
         let end = clock.reads();
         let mut hit = false;
-        for cutoff in end.saturating_sub(32)..end {
+        // the search stops at its share of the limit (`finish_reserve`), the compaction of the
+        // drawing taken, its finish, at the limit: the cutoffs are tried from the end down until
+        // one stops it there
+        for cutoff in (0..end).rev() {
             let timed = solve_skeleton_with_clock(
                 &problem,
                 &SolverOptions { run_limit: Some(RunLimit::Time(cutoff as f64)), ..options.clone() },
@@ -307,10 +318,12 @@ mod tests {
             {
                 continue;
             }
+            let search_work = search_work_of(&timed);
             let replay = solve_skeleton_with_clock(
                 &problem,
                 &SolverOptions {
                     run_limit: Some(RunLimit::Work(timed.report.budget.unwrap().work)),
+                    search_work,
                     ..options.clone()
                 },
                 0,

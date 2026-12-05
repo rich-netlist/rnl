@@ -134,10 +134,11 @@ R11 g0c1r1 g1c0r1 1k
     // 141000000); this is its middle, so that a small change of the work before it keeps the stop inside. The group-tree
     // start of the lines layout refines as it did when the window was first found, before its
     // allowance was a share of the limit. The window was found with the line layout's order of then,
-    // which it is given
+    // which it is given, and with the search given the whole limit, as it was before a share of it
+    // was kept for the finish of the drawing (`finish_reserve`)
     let mut options = SolverOptions::default()
         .with_config(
-            r#"limit="work", work=134000000, tree_work=false, lines_order="current,crossings_and_bends,mirror_pairs,dots_near_pins,length,symbol_lines+wire_lines,area""#,
+            r#"limit="work", work=134000000, tree_work=false, finish_reserve=0, lines_order="current,crossings_and_bends,mirror_pairs,dots_near_pins,length,symbol_lines+wire_lines,area""#,
         )
         .unwrap();
     // the objectives the window was found with: crowding, the last default layer, ranks the

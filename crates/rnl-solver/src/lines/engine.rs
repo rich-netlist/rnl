@@ -149,6 +149,8 @@ pub(crate) fn lay_out(
     let mut notes = std::mem::take(&mut laid.notes);
     let fallback = |mut laid: Laid, mut notes: Vec<String>, why: String, work: &mut Work| -> (Laid, LayoutSkeleton) {
         notes.push(format!("lines: {why}; the level is laid out as the group-tree layout has it"));
+        // the drawing is taken: its finish has the rest of the limit (`budget::finish`)
+        crate::budget::finish();
         if !crate::budget::stopped() {
             let spaced = crate::skeleton::space::space(
                 problem,
@@ -197,6 +199,11 @@ pub(crate) fn lay_out(
     let Some(arrangement) = laid.arrangement.clone() else {
         return fallback(laid, notes, "the group-tree layout gave no tables".to_string(), work);
     };
+    // a search that its share of the limit stopped in the group-tree start does not go on to the
+    // line search in the finish's share
+    if crate::budget::search_cut() {
+        return fallback(laid, notes, "budget exhausted before line search".into(), work);
+    }
     let ranking = super::quality::Ranking::of(options);
     let theirs = lab_order(problem, s, &laid.placed, &laid.routing, &ranking, None);
     if theirs.interrupted {
@@ -209,31 +216,23 @@ pub(crate) fn lay_out(
     };
     let Made { made, routed, groups, mine, lists, kept, clear, before: unmerged } = made;
     // `nudge_wires`: the end of a bent wire moved where the wire may run straight (`super::nudge`),
-    // before the drawing made is said and compared. It is done whatever the budget left, as the
-    // spacing below is: once the budget is spent, or when a limit stops it, past the limit, from the
-    // same drawing
+    // before the drawing made is said and compared. It is part of the finish of the drawing taken,
+    // as the spacing below is, within the rest of the limit (`budget::finish`): a nudge that the
+    // limit stops leaves the drawing as it was made
     let (made, routed, mine) = if options.settings.nudge_wires {
-        let run = |work: &mut Work, said: &mut Vec<String>| {
-            super::nudge::nudge(problem, s, options, &made, &unmerged, &clear, work, said)
-        };
         let mut said = Vec::new();
-        let once = (!crate::budget::stopped()).then(|| run(work, &mut said));
-        let nudged = match once {
-            Some(once) if !crate::budget::stopped() => {
-                notes.append(&mut said);
-                once
+        let nudged = super::nudge::nudge(problem, s, options, &made, &unmerged, &clear, work, &mut said);
+        if crate::budget::stopped() {
+            notes.push(
+                "lines: the limit stopped the moving of the ends of bent wires; the drawing is kept as made".into(),
+            );
+            (made, routed, mine)
+        } else {
+            notes.append(&mut said);
+            match nudged {
+                Some(n) => (n.made, n.routed, n.mine),
+                None => (made, routed, mine),
             }
-            _ => {
-                let mut said = Vec::new();
-                let (nudged, past, safety) = crate::budget::past_limit(|| run(work, &mut said));
-                notes.append(&mut said);
-                notes.push(past_note("lines: ends of bent wires moved", past, safety));
-                nudged
-            }
-        };
-        match nudged {
-            Some(n) => (n.made, n.routed, n.mine),
-            None => (made, routed, mine),
         }
     } else {
         (made, routed, mine)
@@ -276,15 +275,23 @@ pub(crate) fn lay_out(
             .unwrap_or_default();
         rank.entry(problem, s, options, placed, routing, objectives, &[]).layers
     };
-    // measured outside the level's budget, which the search may have used up: the comparison only
-    // reads the two drawings, and a stopped budget would make both alike
+    // measured in the finish of the drawing, within the rest of the limit: a comparison that the
+    // limit stops, which would read both drawings alike, takes the drawing made
     let after = mine.interrupted
         || !readable(&made.placed, &made.routing)
-        || readable(&laid.placed, &laid.routing)
-            && crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, || {
-                key(&made.placed, &made.routing) > key(&laid.placed, &laid.routing)
-            })
-            .0;
+        || readable(&laid.placed, &laid.routing) && {
+            let worse = key(&made.placed, &made.routing) > key(&laid.placed, &laid.routing);
+            if crate::budget::stopped() {
+                notes.push(
+                    "lines: the limit stopped the comparison with the group-tree layout's drawing; the drawing made \
+                     is taken"
+                        .into(),
+                );
+                false
+            } else {
+                worse
+            }
+        };
     if after {
         return fallback(
             laid,
@@ -309,24 +316,14 @@ pub(crate) fn lay_out(
             candidate
         }
     };
-    // the drawing taken is spaced whatever the budget left: once it is spent, past its limit, which
-    // only the safety limit stops, the work left out of the work reported (`budget::past_limit`),
-    // so that a replay by that work spaces it alike; a spacing the limit cut is done again there
+    // the drawing taken is spaced in its finish, within the rest of the limit: a spacing that the
+    // limit stops leaves it as it was
     let mut said = Vec::new();
-    let once = (!crate::budget::stopped()).then(|| spaced(made.clone(), work, &mut said));
-    let made = match once {
-        Some(once) if !crate::budget::stopped() => {
-            notes.append(&mut said);
-            once
-        }
-        _ => {
-            let mut said = Vec::new();
-            let (spaced, past, safety) = crate::budget::past_limit(|| spaced(made, work, &mut said));
-            notes.append(&mut said);
-            notes.push(past_note("lines: spaced", past, safety));
-            spaced
-        }
-    };
+    let made = spaced(made, work, &mut said);
+    notes.append(&mut said);
+    if crate::budget::stopped() {
+        notes.push("lines: the limit stopped the spacing; the drawing is kept as it was before it".into());
+    }
     let (mut arrangement, groups_tree) = arrangement;
     arrangement.lists = lists;
     let arrangement = Some((arrangement, groups_tree));
@@ -386,25 +383,15 @@ fn attempt(
         let round = |work: &mut Work| {
             settle::settle(problem, s, placed, arrangement, others, options, &clear, taken.as_ref(), work, stop)
         };
-        // the first round is the search, within the budget; a later one routes the drawing it took
-        // again, its orientations given, and is done whatever the budget left: once it is spent,
-        // past its limit, which only the safety limit stops, the work left out of the work reported
-        // (`budget::past_limit`), so that a replay by that work does it alike; a round the limit cut
-        // is done again there. `cut`: whether a limit stopped the round, and its drawing may be
-        // unfinished
-        let (settled, cut) = if attempt == 0 {
-            let settled = round(work);
-            (settled, crate::budget::stopped())
-        } else {
-            match (!crate::budget::stopped()).then(|| round(work)) {
-                Some(settled) if !crate::budget::stopped() => (settled, false),
-                _ => {
-                    let (settled, past, safety) = crate::budget::past_limit(|| round(work));
-                    notes.push(past_note(&format!("lines, round {attempt}: routed"), past, safety));
-                    (settled, safety)
-                }
-            }
-        };
+        // the first round is the search, within its share of the limit; a later one routes the
+        // drawing it took again, its orientations given, in the finish of that drawing, within the
+        // rest of the limit (`budget::finish`). `cut`: whether a limit stopped the round, and its
+        // drawing may be unfinished
+        let settled = round(work);
+        let cut = crate::budget::stopped();
+        if attempt == 0 {
+            crate::budget::finish();
+        }
         let settled = match settled {
             Ok(settled) => settled,
             Err(why) if cut => return previous(last, notes, why),
@@ -498,17 +485,8 @@ fn attempt(
     Err("no round kept every gap".to_string())
 }
 
-/// The note of a step done past the spent limit (`budget::past_limit`): `what`, the work it took,
-/// which the work reported leaves out, and whether the safety limit stopped it.
-fn past_note(what: &str, past: u64, safety: bool) -> String {
-    format!(
-        "{what} past the limit, {past} work units more, which the work reported leaves out{}",
-        if safety { "; the safety limit stopped it" } else { "" }
-    )
-}
-
-/// When a limit stops a routing round, the budget the search, or the safety limit one done past
-/// it: the drawing of the round before, whose wires could not all keep their gaps, with a note of
+/// When a limit stops a routing round, the search's or the finish's: the drawing of the round
+/// before, whose wires could not all keep their gaps, with a note of
 /// them; `why` the round stopped when there is none.
 fn previous(last: Option<(Made, usize)>, notes: &mut Vec<String>, why: String) -> Result<Made, String> {
     let Some((made, round)) = last else { return Err(why) };

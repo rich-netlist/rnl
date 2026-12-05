@@ -126,23 +126,23 @@ fn a_level_the_safety_limit_stopped_prints_no_replay_options() {
         "main.sp",
         "* two grounded resistors\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a 0 1k\nR2 a 0 2k\n* @RNL {\n* $S = @DEFINE-SYMBOL { (-1,0) @PIN(terminal=1); (1,0) @PIN(terminal=2); (-0.5,-0.5) (0.5,0.5) @RECTANGLE };\n* {#R1 #R2} @SET-SYMBOL $S => @ORIENT(\"R0\");\n* &a @ROUTE-NET; &0 @ROUTE-NET\n* }\n.end\n",
     );
-    let options = SolveOptions {
-        std: false,
-        solver: SolverOptions::default().with_config("limit=\"work\",work=0,safety_seconds=1").unwrap(),
-        ..SolveOptions::default()
-    };
-    let options_line = |clock: &dyn Clock| {
+    let options_line = |config: &str, clock: &dyn Clock| {
+        let options = SolveOptions {
+            std: false,
+            solver: SolverOptions::default().with_config(config).unwrap(),
+            ..SolveOptions::default()
+        };
         let run = solve_with_clock(Path::new("main.sp"), &files, &options, clock).unwrap();
         let level = &run.levels[0];
         let line = rnl_solve::solve::report(level, false).into_iter().find(|l| l.contains("options: ")).unwrap();
         (level.solved.report.budget.unwrap().reason, line)
     };
     // a stopped clock: the work stops it, and its options replay it
-    let (reason, line) = options_line(&StoppedClock);
+    let (reason, line) = options_line("limit=\"work\",work=0,safety_seconds=1", &StoppedClock);
     assert_eq!(reason, StopReason::Work);
     assert!(line.starts_with("  replay options: "), "{line}");
-    // a second on at each reading: the safety limit passes at the first step past the work
-    let (reason, line) = options_line(&Ticks(Cell::new(0)));
+    // a second on at each reading: the safety limit passes long before the work
+    let (reason, line) = options_line("limit=\"work\",work=1000000000,safety_seconds=1", &Ticks(Cell::new(0)));
     assert_eq!(reason, StopReason::Safety);
     assert!(!line.contains("replay options"), "{line}");
     assert!(line.starts_with("  options: ") && line.contains("not replayed"), "{line}");

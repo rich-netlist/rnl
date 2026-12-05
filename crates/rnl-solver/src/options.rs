@@ -33,6 +33,13 @@ use rnl_runtime::geom::{fmt_num, TOL};
 /// The time limit of the toolkit, in seconds: the standard does not fix one (the draft 0.3, 8.5).
 pub const DEFAULT_TIME_LIMIT: f64 = 5.0;
 
+/// The share of a level's limit kept for the finish of the drawing its search takes
+/// (`SolverOptions::finish_reserve`).
+pub const DEFAULT_FINISH_RESERVE: f64 = 0.05;
+
+/// The largest share of a level's limit that may be kept for the finish: the search keeps half.
+pub const MOST_FINISH_RESERVE: f64 = 0.5;
+
 /// The objectives a solve may be given (`objectives`): those by which the lines layout ranks its
 /// drawings, after its fixed ranks and before `lines_order` ([`crate::table::LINES_ORDER`]).
 pub const OBJECTIVES: [&str; 4] = ["overlaps", "crowding", "misleading", "wire_over_symbol"];
@@ -442,6 +449,16 @@ pub struct SolverOptions {
     /// Where the lines layout's group-tree start stops refining ([`TreeWork`]); none to take it from
     /// the limit.
     pub tree_work: Option<TreeWork>,
+    /// The share of the level's limit of work or time kept for the finish of the drawing its
+    /// search takes: the search stops at the rest of the limit as at the limit, and the finish (the
+    /// coordinates, the routing and the spacing of that drawing) goes on to the limit, its work
+    /// counted with the search's (`crate::budget::Search`). From 0 to [`MOST_FINISH_RESERVE`];
+    /// [`DEFAULT_FINISH_RESERVE`] by default. No share with a seed or no limit.
+    pub finish_reserve: f64,
+    /// The work at which the search of a solve replayed ended, which the work of the whole solve
+    /// does not tell: given, the search stops there and not at its share of the limit. A solve
+    /// reports it with its work (`SolveReport::replay_config`); none to take it from the limit.
+    pub search_work: Option<u64>,
     /// How many seconds the resolution of a level may spend on checking, none for no limit (the
     /// draft 0.3, 8.5): the checks of the facts, each on its own first and then in order, and the
     /// search for all their minimal conflict groups, nothing else, on the clock the caller gives
@@ -479,13 +496,15 @@ impl Default for SolverOptions {
             objectives: Objectives::default(),
             budget: Budget::default(),
             tree_work: None,
+            finish_reserve: DEFAULT_FINISH_RESERVE,
+            search_work: None,
             time_limit: Some(DEFAULT_TIME_LIMIT),
             hints_for_low: false,
         }
     }
 }
 
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 20] = [
     "tolerance",
     "grid",
     "objectives",
@@ -501,6 +520,8 @@ const KEYS: [&str; 18] = [
     "report_hints",
     "junction_utf8",
     "tree_work",
+    "finish_reserve",
+    "search_work",
     "lines_weights",
     "virtual_weight",
     "lines_order",
@@ -554,6 +575,13 @@ impl SolverOptions {
         if let Some(tree) = self.tree_work {
             text.push(';');
             text.push_str(&tree.setting());
+        }
+        if let Some(work) = self.search_work {
+            text.push_str(&format!(";search_work={work}"));
+        }
+        // named only when not the default, so that the text of the defaults is as it was
+        if self.finish_reserve != DEFAULT_FINISH_RESERVE {
+            text.push_str(&format!(";finish_reserve={}", fmt_num(self.finish_reserve)));
         }
         if self.settings.spacing != [0, 0] {
             text.push_str(&format!(";spacing_x={};spacing_y={}", self.settings.spacing[0], self.settings.spacing[1]));
@@ -652,6 +680,10 @@ impl SolverOptions {
                     options.tree_work =
                         Some(TreeWork::At(value.parse().map_err(|_| "tree_work must be a count of work or false")?))
                 }
+                "finish_reserve" => options.finish_reserve = number("the finish reserve", value)?,
+                "search_work" => {
+                    options.search_work = Some(value.parse().map_err(|_| "search_work must be a count of work")?)
+                }
                 "join_trees" => {
                     options.settings.join_trees = value.parse().map_err(|_| "join_trees must be true or false")?
                 }
@@ -714,6 +746,16 @@ impl SolverOptions {
             if seconds.is_some_and(|s| !s.is_finite() || s < 0.0) {
                 out.push((key, "seconds must be finite and nonnegative".into()));
             }
+        }
+        if !(self.finish_reserve.is_finite() && (0.0..=MOST_FINISH_RESERVE).contains(&self.finish_reserve)) {
+            out.push((
+                "finish_reserve",
+                format!(
+                    "the finish reserve must be a share of the limit from 0 to {}, not {}",
+                    fmt_num(MOST_FINISH_RESERVE),
+                    self.finish_reserve
+                ),
+            ));
         }
         if !(self.tolerance.is_finite() && self.tolerance >= 0.0) {
             out.push(("tolerance", format!("the tolerance must be a number not below 0, not {}", self.tolerance)));

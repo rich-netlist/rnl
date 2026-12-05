@@ -66,7 +66,7 @@ struct Move {
 
 /// The pass. It moves and routes on the drawing before its merge (`pre`), where the wires keep the
 /// room the merge takes from them, and merges each move once, after all its routing. None when no
-/// move is taken, or when the budget stops it, which `super::engine` does again past the limit.
+/// move is taken, or when the budget stops it, when `super::engine` keeps the drawing as it was made.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn nudge(
     problem: &LevelProblem,
@@ -945,10 +945,10 @@ CC z out 1p
     /// of the solver's work: a change of what a step is charged moves it.
     const AMPLIFIER_WORK: u64 = 100_000_000;
 
-    /// With the pass on, as by default, a run of time cut in the line search, with the pass then run past the
-    /// limit, replays alike by the work it reports; and at the last cut the pass routed at least
-    /// one move of the amplifier. (The amplifier's search does not end within a test's time, so
-    /// the pass runs within the budget only in the runs of the command line.)
+    /// With the pass on, as by default, a run of time cut in the line search at its share of the
+    /// limit, the pass then run in the finish of the drawing taken (`budget::finish`), replays
+    /// alike by the work it reports and the work at which its search ended; and at the last cut the
+    /// pass routed at least one move of the amplifier.
     #[test]
     fn a_time_run_with_the_ends_moved_replays_by_its_work() {
         let (p, s, options) = level(AMPLIFIER);
@@ -964,18 +964,27 @@ CC z out 1p
         crate::budget::with(&clock, RunLimit::Work(AMPLIFIER_WORK), Some(f64::MAX), run);
         let ticks = clock.reads() as usize;
         let mut routed = Vec::new();
+        let share = |limit: RunLimit, searched: Option<u64>| {
+            crate::budget::Search::of(limit, crate::DEFAULT_FINISH_RESERVE, searched)
+        };
         for cutoff in [ticks / 2, 3 * ticks / 4, ticks] {
-            let (timed, used) = crate::budget::with(&Ticks::default(), RunLimit::Time(cutoff as f64), None, run);
+            let limit = RunLimit::Time(cutoff as f64);
+            let ((timed, used), searched) =
+                crate::budget::with_search(&Ticks::default(), limit, None, share(limit, None), run);
             let pass = timed.0.notes.iter().find(|n| n.starts_with("lines: the ends of the wires that bend or cross"));
             // "{moved} moved, {tried} of {considered} moves routed ...": a move routed when tried is not 0
             routed.push(pass.is_some_and(|n| n.split(", ").nth(1).is_some_and(|t| !t.starts_with("0 of "))));
-            let (work, _) = crate::budget::with(&StoppedClock, RunLimit::Work(used.work), None, run);
+            let limit = RunLimit::Work(used.work);
+            let ((work, _), _) =
+                crate::budget::with_search(&StoppedClock, limit, None, share(limit, Some(searched)), run);
             assert_eq!(snapshot(timed), snapshot(work), "cutoff {cutoff} of {ticks}, work {}", used.work);
         }
         assert_eq!(routed.last(), Some(&true), "{routed:?}");
     }
 
-    /// The pass runs only when `nudge_wires` is on: off, the line layout notes nothing of it.
+    /// The pass runs only when `nudge_wires` is on: off, the line layout notes nothing of it. The
+    /// finish of the drawing is given the most of the limit it may have (`MOST_FINISH_RESERVE`),
+    /// so that the pass runs within it.
     #[test]
     fn the_pass_runs_only_when_on() {
         let (p, s, on) = level(AMPLIFIER);
@@ -984,10 +993,12 @@ CC z out 1p
         let allowance = crate::tree::Allowance { ns: 250_000, work: None };
         let run = |options: &SolverOptions| {
             let limit = RunLimit::Work(AMPLIFIER_WORK);
-            crate::budget::with(&StoppedClock, limit, None, || {
+            let search = crate::budget::Search::of(limit, crate::MOST_FINISH_RESERVE, None);
+            crate::budget::with_search(&StoppedClock, limit, None, search, || {
                 super::super::engine::lay_out(&p, &s, options, &mut Work::default(), &Stop::default(), Some(allowance))
             })
             .0
+             .0
              .0
         };
         let (off, on) = (run(&off), run(&on));

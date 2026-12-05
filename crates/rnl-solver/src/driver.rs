@@ -144,7 +144,8 @@ pub(crate) fn respace(
     from: &Respace<'_>,
 ) -> Solved {
     let solved = solve_exact_mode(problem, options, clock, CAPS, None, Some(from)).0;
-    if crate::budget::stopped() {
+    // stopped in its resolution (`budget::search_cut`) or in its routing and spacing
+    if crate::budget::stopped() || crate::budget::search_cut() {
         from.refuse(
             "the limit of the run stopped it before the drawing was routed and spaced; give it a higher limit".into(),
         );
@@ -232,28 +233,29 @@ fn solve_exact_mode(
         crate::budget::best(cost(&laid.entry));
         (laid.candidate, laid.placed, laid.routing, laid.entry)
     };
-    // A level never comes out unrouted where it has nets to route: when the budget ran out before
-    // the router of the drawing taken could start, no cell is expanded and every net is joined
-    // through the obstacles as a router that failed joins it (`Routing::forced`); the drawing is then
-    // routed past the limit, which only the safety limit stops (a time limit has none: the router's
-    // caps bound it there), its work left out of the work reported (`budget::past_limit`).
-    let (routing, mut entry) = if crate::budget::stopped()
+    // the drawing is taken: what is left of its finish has the rest of the limit (`budget::finish`)
+    crate::budget::finish();
+    // A level never comes out unrouted where it has nets to route: when its search was stopped
+    // before the router of the drawing taken could start, no cell is expanded and every net is
+    // joined through the obstacles as a router that failed joins it (`Routing::forced`); the
+    // drawing is then routed in its finish, within the rest of the limit, its work counted with the
+    // rest. A routing that the limit stops there joins what it could not as before.
+    let (routing, mut entry) = if crate::budget::search_cut()
+        && !crate::budget::stopped()
         && entry.written_path_error.is_none()
         && entry.annotation_error.is_none()
         && routing.expansions == 0
         && !routing.forced.is_empty()
     {
-        let (routed, past, safety) = crate::budget::past_limit(|| {
-            route(problem, &structure, &placed.geometry, &placed.origins, options, &mut work)
-        });
+        let routed = route(problem, &structure, &placed.geometry, &placed.origins, options, &mut work);
         if routed.expansions == 0 {
             (routing, entry)
         } else {
-            notes.push(format!(
-            "the limit was reached before the level's nets were routed: they are routed past it, {past} work units \
-             more, which the work reported leaves out{}",
-            if safety { "; the safety limit stopped that routing" } else { "" }
-            ));
+            notes.push(
+                "the search was stopped before the level's nets were routed: they are routed in the finish of its \
+                 drawing"
+                    .to_string(),
+            );
             let entry = crate::lines::engine::entry(problem, &structure, &placed, &routed, &entry.code);
             (routed, entry)
         }
@@ -305,23 +307,10 @@ fn solve_exact_mode(
         });
     }
     // the causes of the overlaps of a drawing that the lines layout made are asked of the drawing
-    // taken alone, after its search: their work is counted apart, so that the run replays by the
-    // work it reports, and said here; the safety limit and the caps of work bound it
+    // taken alone, in its finish, within the rest of the limit, their work counted with the rest; a
+    // question that the limit stops gives the cause `Budget`
     let mut placed = placed;
-    let mut asked_work = crate::Work::default();
-    let (asked, units, safety) = crate::budget::apart(|| {
-        crate::coords::ask_causes(&structure, &mut placed, &crate::coords::grid_of(options), &mut asked_work)
-    });
-    if asked > 0 {
-        notes.push(format!(
-            "the causes of {} asked of the drawing taken: {} resolve nodes and {} pivots, {units} work units, \
-             which the work reported leaves out{}",
-            count(asked, "overlap"),
-            asked_work.resolve_nodes,
-            asked_work.pivots,
-            if safety { "; the safety limit stopped that" } else { "" }
-        ));
-    }
+    crate::coords::ask_causes(&structure, &mut placed, &crate::coords::grid_of(options), &mut work);
     for o in &placed.overlaps {
         let why = match o.cause {
             Cause::Facts => "the facts kept, with the orientations taken, leave no side to put them apart",

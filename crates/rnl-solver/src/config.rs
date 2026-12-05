@@ -149,6 +149,8 @@ pub fn is_run_setting(key: &str) -> bool {
             | "safety_seconds"
             | "astar_expansions"
             | "tree_work"
+            | "finish_reserve"
+            | "search_work"
             | "time_limit"
             | "report_hints"
     )
@@ -256,6 +258,8 @@ fn apply(o: &mut SolverOptions, s: &SolverSetting) -> Result<(), String> {
                 crate::TreeWork::At(count(s, u64::MAX)?)
             })
         }
+        "finish_reserve" => o.finish_reserve = number(s)?,
+        "search_work" => o.search_work = Some(count(s, u64::MAX)?),
         "safety_seconds" => o.safety_seconds = Some(number(s)?),
         "limit" | "work" | "seconds" => {} // validated together, independent of key order
         _ => return Err(format!("unknown solver setting {}", s.key)),
@@ -460,7 +464,7 @@ impl SolverOptions {
     /// Defaults in the syntax accepted by --solver-config.
     pub fn defaults_config() -> String {
         let d = Self::default();
-        format!("spacing_x=0, spacing_y=0, lines_weights=[1, 4], lines_order=\"{}\", virtual_weight=0.5, join_trees=false, reroute_nets=false, nudge_wires=true, limit=\"time\", seconds=10, safety_seconds=30, tolerance={}, grid=1, astar_expansions={}", d.settings.lines_order.canonical(), rnl_runtime::geom::fmt_num(d.tolerance), d.budget.astar_expansions)
+        format!("spacing_x=0, spacing_y=0, lines_weights=[1, 4], lines_order=\"{}\", virtual_weight=0.5, join_trees=false, reroute_nets=false, nudge_wires=true, limit=\"time\", seconds=10, safety_seconds=30, finish_reserve={}, tolerance={}, grid=1, astar_expansions={}", d.settings.lines_order.canonical(), rnl_runtime::geom::fmt_num(d.finish_reserve), rnl_runtime::geom::fmt_num(d.tolerance), d.budget.astar_expansions)
     }
     /// Parse tool settings using RNL literal syntax; reject invalid values before solving.
     pub fn with_config(&self, text: &str) -> Result<Self, String> {

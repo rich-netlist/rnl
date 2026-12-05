@@ -133,14 +133,40 @@ struct Control<'a> {
     every: u64,
     clock_due: Cell<u64>,
     steps: Cell<u32>,
-    /// Inside [`past_limit`]: the work done there, which `used` leaves out, the work at which the
-    /// clock is read next for the safety limit, and whether that limit stopped it.
-    past: Cell<Option<u64>>,
-    past_due: Cell<u64>,
-    past_stopped: Cell<bool>,
-    /// Whether the safety limit stopped steps past the limit at any time in the run: what those
-    /// steps did then hangs on the clock, so that the run is not replayed by its work.
-    past_safety: Cell<bool>,
+    /// The share of the limit the search may use ([`Search`]); the rest is the finish's.
+    search: Search,
+    /// The work at which the search ended and the finish of the drawing taken began ([`finish`]),
+    /// and what stopped the search, if a limit did.
+    finished_at: Cell<Option<u64>>,
+    search_reason: Cell<Option<StopReason>>,
+}
+
+/// How much of a level's limit its search may use, so that the rest is kept for the finish of the
+/// drawing it takes ([`finish`]): the coordinates, the routing and the spacing of that drawing,
+/// counted in the same work (`SolverOptions::finish_reserve`). A search stopped by its share stops
+/// as one stopped by the limit does, and the finish goes on to the limit itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Search {
+    /// The work the search may bring the level to, with a limit of work, or the work at which a
+    /// solve replayed ended its search (`SolverOptions::search_work`).
+    pub work: Option<u64>,
+    /// The seconds the search may take, with a limit of time.
+    pub seconds: Option<f64>,
+}
+
+impl Search {
+    /// The search's share of `limit`, all of it but `reserve`; or the search of a solve replayed,
+    /// which ended at `given`.
+    pub(crate) fn of(limit: RunLimit, reserve: f64, given: Option<u64>) -> Search {
+        let reserve = reserve.clamp(0., 1.);
+        match (limit, given) {
+            (RunLimit::Seed | RunLimit::Unlimited, _) => Search::default(),
+            (_, Some(work)) => Search { work: Some(work), seconds: None },
+            // the reserve rounded down, so that a reserve of 0 leaves the search the whole limit
+            (RunLimit::Work(n), None) => Search { work: Some(n - (n as f64 * reserve) as u64), seconds: None },
+            (RunLimit::Time(s), None) => Search { work: None, seconds: Some(s * (1. - reserve)) },
+        }
+    }
 }
 
 /// The steps admitted on one reading of the clock at most ([`Control::late`]).
@@ -174,15 +200,15 @@ impl Control<'_> {
     }
 
     fn permit(&self, cost: u64) -> bool {
-        if let Some(past) = self.past.get() {
-            return self.permit_past(past, cost);
-        }
         if self.stopped.get().is_some() {
             return false;
         }
+        let searching = self.finished_at.get().is_none();
         let reason = match self.used.get().checked_add(cost) {
             None => Some(StopReason::Work),
             Some(next) if matches!(self.limit, RunLimit::Work(n) if next > n) => Some(StopReason::Work),
+            // the search's share of the limit: it stops there as at the limit
+            Some(next) if searching && self.search.work.is_some_and(|n| next > n) => Some(StopReason::Work),
             Some(next) => {
                 let reason = self.late(next);
                 if reason.is_none() {
@@ -197,38 +223,13 @@ impl Control<'_> {
         reason.is_none()
     }
 
-    /// A step past the limit ([`past_limit`]): admitted until the safety limit passes, its work
-    /// counted apart. The clock is read as [`Control::late`] reads it.
-    fn permit_past(&self, past: u64, cost: u64) -> bool {
-        if self.past_stopped.get() {
-            return false;
-        }
-        let next = past.saturating_add(cost);
-        let steps = self.steps.get() + 1;
-        if let Some(safety) = self.safety_seconds {
-            if steps >= CHECK_STEPS || next >= self.past_due.get() {
-                self.steps.set(0);
-                self.past_due.set(next.saturating_add(self.every));
-                if self.clock.elapsed() - self.start >= safety {
-                    self.past_stopped.set(true);
-                    self.past_safety.set(true);
-                    return false;
-                }
-            } else {
-                self.steps.set(steps);
-            }
-        }
-        self.past.set(Some(next));
-        true
-    }
-
     /// Whether the time or the safety limit has passed, for a step that would bring the work to
     /// `next`. The clock is read when [`Clock::check_every`] more work is done since its last
     /// reading, and at each [`CHECK_STEPS`]th step at the latest, since some steps cost a unit and
     /// take a third of a microsecond; in between, a step is admitted on the last reading. A stop
     /// is still at a step, with the work so far, so that the work reported replays it exactly.
     fn late(&self, next: u64) -> Option<StopReason> {
-        if !matches!(self.limit, RunLimit::Time(_)) && self.safety_seconds.is_none() {
+        if !matches!(self.limit, RunLimit::Time(_)) && self.safety_seconds.is_none() && self.search.seconds.is_none() {
             return None;
         }
         let steps = self.steps.get() + 1;
@@ -239,7 +240,10 @@ impl Control<'_> {
         self.steps.set(0);
         self.clock_due.set(next.saturating_add(self.every));
         let elapsed = self.clock.elapsed() - self.start;
-        if matches!(self.limit, RunLimit::Time(s) if elapsed >= s) {
+        let searching = self.finished_at.get().is_none();
+        if matches!(self.limit, RunLimit::Time(s) if elapsed >= s)
+            || searching && self.search.seconds.is_some_and(|s| elapsed >= s)
+        {
             Some(StopReason::Time)
         } else if self.safety_seconds.is_some_and(|s| elapsed >= s) {
             Some(StopReason::Safety)
@@ -255,6 +259,19 @@ pub(crate) fn with<T>(
     safety_seconds: Option<f64>,
     f: impl FnOnce() -> T,
 ) -> (T, BudgetReport) {
+    with_search(clock, limit, safety_seconds, Search::default(), f).0
+}
+
+/// [`with`], the search given its share of the limit ([`Search`]). Gives as well the work at which
+/// the search ended: where [`finish`] was first called, else the work of the whole run, which is
+/// then all search.
+pub(crate) fn with_search<T>(
+    clock: &dyn Clock,
+    limit: RunLimit,
+    safety_seconds: Option<f64>,
+    search: Search,
+    f: impl FnOnce() -> T,
+) -> ((T, BudgetReport), u64) {
     let control = Control {
         clock,
         start: clock.elapsed(),
@@ -270,22 +287,49 @@ pub(crate) fn with<T>(
         every: clock.check_every(),
         clock_due: Cell::new(0),
         steps: Cell::new(0),
-        past: Cell::new(None),
-        past_due: Cell::new(0),
-        past_stopped: Cell::new(false),
-        past_safety: Cell::new(false),
+        search,
+        finished_at: Cell::new(None),
+        search_reason: Cell::new(None),
     };
     let result = ACTIVE.set(Some(&control), f);
     control.step.set("complete");
     control.observe(ProgressKind::Complete, Vec::new());
-    // steps past the limit that the safety limit stopped did what the clock let them: the run
-    // stopped by its safety limit, which its work does not replay
-    let reason = if control.past_safety.get() {
-        StopReason::Safety
-    } else {
-        control.stopped.get().unwrap_or(StopReason::Complete)
-    };
-    (result, BudgetReport { limit, work: control.used.get(), reason })
+    // a run whose search a limit stopped stopped there, though its finish was done
+    let reason = control.stopped.get().or(control.search_reason.get()).unwrap_or(StopReason::Complete);
+    let searched = control.finished_at.get().unwrap_or(control.used.get());
+    ((result, BudgetReport { limit, work: control.used.get(), reason }), searched)
+}
+
+/// The search of the level is over and its drawing taken: from here on, the finish of that
+/// drawing may use the whole limit, not only the search's share ([`Search`]). A search stopped by
+/// its share or its time goes on as the finish; one the safety limit stopped stays stopped. Only
+/// the first call counts. Without a budget, nothing.
+pub(crate) fn finish() {
+    if active() {
+        ACTIVE.with(|c| {
+            let c = c.unwrap();
+            if c.finished_at.get().is_some() {
+                return;
+            }
+            c.finished_at.set(Some(c.used.get()));
+            match c.stopped.get() {
+                Some(StopReason::Safety) | None => {}
+                Some(reason) => {
+                    c.search_reason.set(Some(reason));
+                    c.stopped.set(None);
+                }
+            }
+        });
+    }
+}
+
+/// Whether a limit stopped the search of the level before its drawing was taken ([`finish`]).
+pub(crate) fn search_cut() -> bool {
+    active()
+        && ACTIVE.with(|c| {
+            let c = c.unwrap();
+            c.search_reason.get().is_some() || c.finished_at.get().is_none() && c.stopped.get().is_some()
+        })
 }
 
 /// Tell the observer that the solver entered `stage`, when it is not the stage it is in.
@@ -318,62 +362,7 @@ pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
 }
 
 pub(crate) fn stopped() -> bool {
-    active()
-        && ACTIVE.with(|c| {
-            let c = c.unwrap();
-            if c.past.get().is_some() {
-                c.past_stopped.get()
-            } else {
-                c.stopped.get().is_some()
-            }
-        })
-}
-
-/// Runs `f` past the limit the budget has reached: its steps are admitted until the safety limit
-/// passes, the only limit that stops it, and their work is counted apart from the work reported,
-/// so that a solve limited by work, run again to the work it reported, stops where it stopped and
-/// does the same past it. Where the safety limit stops `f`, the run's reason is
-/// [`StopReason::Safety`], whatever stopped it before, as the clock decided what `f` did. A time
-/// limit has no safety limit, so that it replays by work: there `f` is bounded by its own caps
-/// alone. Gives what `f` gives, the work it did, and whether the safety limit stopped it. Without a
-/// budget, or one not stopped, `f` runs as it would.
-pub(crate) fn past_limit<T>(f: impl FnOnce() -> T) -> (T, u64, bool) {
-    if !stopped() {
-        return (f(), 0, false);
-    }
-    apart(f)
-}
-
-/// Runs `f` with its steps counted apart from the work reported, whether the budget's limit is
-/// reached or not, as [`past_limit`] runs them past it: admitted until the safety limit passes,
-/// the work they do given, not charged to the limit, so that the run replays by the work it
-/// reports as it would without `f`. For a question asked of a drawing already made, which its
-/// search does not wait for. Without a budget, `f` runs as it would, its work given as 0.
-pub(crate) fn apart<T>(f: impl FnOnce() -> T) -> (T, u64, bool) {
-    if !active() {
-        return (f(), 0, false);
-    }
-    ACTIVE.with(|c| {
-        let c = c.unwrap();
-        c.past.set(Some(0));
-        c.past_due.set(0);
-        c.past_stopped.set(false);
-    });
-    // the scope is left as it was even if `f` unwinds
-    struct Leave;
-    impl Drop for Leave {
-        fn drop(&mut self) {
-            ACTIVE.with(|c| c.unwrap().past.set(None));
-        }
-    }
-    let leave = Leave;
-    let out = f();
-    let (work, safety) = ACTIVE.with(|c| {
-        let c = c.unwrap();
-        (c.past.get().unwrap_or(0), c.past_stopped.get())
-    });
-    drop(leave);
-    (out, work, safety)
+    active() && ACTIVE.with(|c| c.unwrap().stopped.get().is_some())
 }
 
 /// The product of two counts, as a size: made in `u64`, so that it saturates where it would on
@@ -487,66 +476,90 @@ mod tests {
         assert_eq!(report.reason, StopReason::Work);
     }
 
-    /// Past the limit, steps are admitted and their work is kept out of the work reported, so that
-    /// the run replays by work; the budget is stopped again after, and a budget not stopped runs
-    /// the steps as before.
+    /// The search stops at its share of the limit as at the limit; once its drawing is taken
+    /// ([`finish`]), the finish goes on to the limit itself, its work counted with the rest, and the
+    /// run is said to be stopped by the limit that stopped its search. Replayed by the work it
+    /// reports with the work at which its search ended, it admits the same steps.
     #[test]
-    fn past_the_limit_steps_are_admitted_and_left_out_of_the_work_reported() {
+    fn the_search_stops_at_its_share_and_the_finish_goes_on_to_the_limit() {
         let run = || {
-            while permit(Step::Route, 3) {}
-            assert!(stopped());
-            let (admitted, past, safety) = past_limit(|| {
-                assert!(!stopped());
-                (0..5).all(|_| permit(Step::Route, 4))
-            });
-            assert!(admitted && !safety);
-            assert_eq!(past, 20);
-            assert!(stopped() && !permit(Step::Route, 1));
+            let mut search = 0;
+            while permit(Step::Route, 3) {
+                search += 1;
+            }
+            assert!(stopped() && search_cut());
+            finish();
+            assert!(!stopped() && search_cut());
+            let mut finish_steps = 0;
+            while permit(Step::Route, 1) {
+                finish_steps += 1;
+            }
+            finish();
+            (search, finish_steps)
         };
-        let ((), report) = with(&StoppedClock, RunLimit::Work(10), None, run);
-        assert_eq!((report.work, report.reason), (9, StopReason::Work));
-        let ((), again) = with(&StoppedClock, RunLimit::Work(report.work), None, run);
-        assert_eq!((again.work, again.reason), (9, StopReason::Work));
-        let ((ran, past, safety), _) =
-            with(&StoppedClock, RunLimit::Work(10), None, || past_limit(|| permit(Step::Route, 4)));
-        assert!(ran && past == 0 && !safety);
-        assert_eq!(consumed(), 0);
+        let search = Search::of(RunLimit::Work(10), 0.4, None);
+        assert_eq!(search, Search { work: Some(6), seconds: None });
+        let ((steps, report), searched) = with_search(&StoppedClock, RunLimit::Work(10), None, search, run);
+        assert_eq!(steps, (2, 4));
+        assert_eq!((report.work, report.reason, searched), (10, StopReason::Work, 6));
+        let replayed = Search::of(RunLimit::Work(report.work), 0.4, Some(searched));
+        let ((again, report), searched) = with_search(&StoppedClock, RunLimit::Work(report.work), None, replayed, run);
+        assert_eq!((again, report.work, report.reason, searched), (steps, 10, StopReason::Work, 6));
+        // a run whose search ends within its share, and its finish within the limit, is complete
+        let ((), report) = with(&StoppedClock, RunLimit::Work(10), None, || {
+            assert!(permit(Step::Route, 3));
+            finish();
+            assert!(permit(Step::Route, 3) && !search_cut());
+        });
+        assert_eq!((report.work, report.reason), (6, StopReason::Complete));
+        // without a budget, nothing
+        finish();
+        assert!(!search_cut());
     }
 
-    /// The safety limit stops steps past the limit, and the run is then reported stopped by it, not
-    /// replayed by its work: how far those steps went hangs on the clock.
+    /// The search's share is the limit less the reserve, rounded so that a reserve of 0 leaves it
+    /// the whole limit; a time limit is shared alike; a solve replayed takes the work at which its
+    /// search ended; a seed or no limit has no share.
     #[test]
-    fn the_safety_limit_stops_steps_past_the_limit() {
-        let ((steps, safety), report) = with(&Ticks(Cell::new(0)), RunLimit::Time(2.0), Some(40.0), || {
+    fn the_share_of_the_search_is_the_limit_less_the_reserve() {
+        let of = Search::of;
+        assert_eq!(of(RunLimit::Work(1000), 0.05, None), Search { work: Some(950), seconds: None });
+        assert_eq!(of(RunLimit::Work(999), 0.05, None), Search { work: Some(950), seconds: None });
+        assert_eq!(of(RunLimit::Work(1000), 0., None), Search { work: Some(1000), seconds: None });
+        assert_eq!(of(RunLimit::Time(10.), 0.5, None), Search { work: None, seconds: Some(5.) });
+        assert_eq!(of(RunLimit::Work(1000), 0.05, Some(7)), Search { work: Some(7), seconds: None });
+        assert_eq!(of(RunLimit::Unlimited, 0.05, Some(7)), Search::default());
+        assert_eq!(of(RunLimit::Seed, 0.05, None), Search::default());
+    }
+
+    /// The safety limit stops the search and the finish alike: a search it stopped stays stopped
+    /// once its drawing is taken, and the run is said to be stopped by it, not replayed by its work.
+    #[test]
+    fn the_safety_limit_stops_the_finish_too() {
+        let ((), report) = with(&Ticks(Cell::new(0)), RunLimit::Work(1_000_000), Some(40.0), || {
             while permit(Step::Pivot, 1) {}
-            let (steps, _, safety) = past_limit(|| {
-                let mut steps = 0u64;
-                while permit(Step::Pivot, 1) {
-                    steps += 1;
-                }
-                steps
-            });
-            (steps, safety)
+            assert!(stopped());
+            finish();
+            assert!(stopped() && !permit(Step::Pivot, 1));
         });
-        assert!(safety && steps > 0);
         assert_eq!(report.reason, StopReason::Safety);
         assert!(!report.reproducible());
-        // a limit of work, with the steps past it done before the safety limit passes: the reason
-        // stays the limit's
-        let ((), report) = with(&Ticks(Cell::new(0)), RunLimit::Work(3), Some(1000.0), || {
+        // the search stopped by its time, the finish stopped by the safety limit
+        let search = Search::of(RunLimit::Time(20.), 0.5, None);
+        let ((), report) = with_search(&Ticks(Cell::new(0)), RunLimit::Time(1000.), Some(40.0), search, || {
             while permit(Step::Pivot, 1) {}
-            let (_, _, safety) = past_limit(|| (0..3).all(|_| permit(Step::Pivot, 1)));
-            assert!(!safety);
-        });
-        assert_eq!(report.reason, StopReason::Work);
-        assert!(report.reproducible());
+            finish();
+            while permit(Step::Pivot, 1) {}
+        })
+        .0;
+        assert_eq!(report.reason, StopReason::Safety);
     }
 
-    /// A solve limited by work whose steps past the limit the safety limit stops, as on a slow
-    /// machine, is reported stopped by its safety limit, with no replay offered: those steps went as
-    /// far as the clock let them. On a fast machine the same solve stops by its work and replays.
+    /// A solve limited by work that the safety limit stops, as on a slow machine, is reported
+    /// stopped by its safety limit, with no replay offered: it went as far as the clock let it. On a
+    /// fast machine the same solve stops by its work, or ends, and replays.
     #[test]
-    fn a_solve_whose_steps_past_the_limit_the_safety_limit_stops_is_not_replayed_by_its_work() {
+    fn a_solve_the_safety_limit_stops_is_not_replayed_by_its_work() {
         use crate::resolve::tests::{instance, problem_of};
         use crate::{solve_with_clock, SolverOptions};
         use rnl_runtime::problem::PointRef;
@@ -571,14 +584,14 @@ mod tests {
                 PointRef::Pin { object: 1, pin: 0, terminal: "g".into() },
             ],
         });
-        let options = SolverOptions::default().with_config("limit=\"work\",work=0,safety_seconds=30").unwrap();
+        let options = SolverOptions::default().with_config("limit=\"work\",work=1000000,safety_seconds=30").unwrap();
         // each reading of the clock a microsecond on: the safety limit is never reached
         let fast = solve_with_clock(&p, &options, &Steps(Cell::new(0.), 1e-6));
         let budget = fast.report.budget.unwrap();
-        assert_eq!(budget.reason, StopReason::Work);
+        assert_ne!(budget.reason, StopReason::Safety);
         assert!(budget.reproducible());
         assert!(fast.report.replay_config().is_some());
-        // each reading 31 seconds on: the safety limit passes at the first step past the limit
+        // each reading 31 seconds on: the safety limit passes at the first reading
         let slow = solve_with_clock(&p, &options, &Steps(Cell::new(0.), 31.));
         let budget = slow.report.budget.unwrap();
         assert_eq!(budget.reason, StopReason::Safety);
@@ -770,10 +783,17 @@ mod tests {
             let options = SolverOptions { run_limit: Some(RunLimit::Time(seconds as f64)), ..SolverOptions::default() };
             let timed = solve_with_clock(&p, &options, &Ticks(Cell::new(0)));
             let work = timed.report.budget.unwrap().work;
-            // with where the lines layout's group-tree start stopped, which its work does not tell
-            let tree_work = SolverOptions::parse(timed.report.canonical_options.as_deref().unwrap()).unwrap().tree_work;
-            let replay =
-                SolverOptions { run_limit: Some(RunLimit::Work(work)), time_limit: None, tree_work, ..options };
+            // with where the lines layout's group-tree start stopped and where the search ended,
+            // which its work does not tell
+            let reported = SolverOptions::parse(timed.report.canonical_options.as_deref().unwrap()).unwrap();
+            let (tree_work, search_work) = (reported.tree_work, reported.search_work);
+            let replay = SolverOptions {
+                run_limit: Some(RunLimit::Work(work)),
+                time_limit: None,
+                tree_work,
+                search_work,
+                ..options
+            };
             let again = solve_with_clock(&p, &replay, &StoppedClock);
             assert_eq!(timed.solution, again.solution, "cutoff {seconds}, work {work}");
             assert_eq!(timed.report.kept, again.report.kept);
@@ -845,8 +865,13 @@ mod tests {
             if report.reason != StopReason::Time || timed.report.work.astar_expansions == 0 {
                 continue;
             }
-            let replay =
-                crate::solve(&p, &crate::SolverOptions { run_limit: Some(RunLimit::Work(report.work)), ..options });
+            // with where the search ended, which its work does not tell
+            let search_work =
+                crate::SolverOptions::parse(timed.report.canonical_options.as_deref().unwrap()).unwrap().search_work;
+            let replay = crate::solve(
+                &p,
+                &crate::SolverOptions { run_limit: Some(RunLimit::Work(report.work)), search_work, ..options },
+            );
             let written = |s: &crate::Solved| {
                 rnl_runtime::solution::write_record(
                     &p,
