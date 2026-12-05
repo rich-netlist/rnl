@@ -556,10 +556,10 @@ fn check_with(file: &str, p: &LevelProblem, options: &SolverOptions) -> (Solved,
 /// `limit="work"` (17).
 const WORK_04: u64 = 100_000_000;
 
-/// [`solve_exact_with`], a level of 0.4 within the limit of the options, or [`WORK_04`] when they
-/// give none, unless a limit runs already.
+/// [`solve_exact_with`], within the limit of the options, or [`WORK_04`] when they give none,
+/// unless a limit runs already.
 fn solve_bounded(p: &LevelProblem, options: &SolverOptions, clock: &dyn Clock, caps: Caps) -> (Solved, Exact) {
-    if p.version == "0.4" && crate::budget::current_limit().is_none() {
+    if crate::budget::current_limit().is_none() {
         let limit = options.run_limit.unwrap_or(crate::RunLimit::Work(WORK_04));
         crate::budget::with(clock, limit, None, || solve_exact_with(p, options, clock, caps)).0
     } else {
@@ -817,15 +817,10 @@ fn layers_with_tolerances_rank_the_candidates_in_a_well_defined_order() {
                 for &k in &solved.report.kept {
                     assert!(holds_exactly(&p, &e.placed.geometry, k, &tol), "{text}: {} fact {k}", p.title);
                 }
-                // the same twice, for the first; the second only once, to keep the test short. A
-                // level of 0.4 is solved again within the same work: `crate::solve` would take the
-                // settings and the limit of 0.4 of its own
+                // the same twice, for the first; the second only once, to keep the test short. It is
+                // solved again within the same work: `crate::solve` would take a limit of its own
                 if i == 0 {
-                    let again = if p.version == "0.4" {
-                        solve_bounded(&p, &options, &StoppedClock, CAPS).0
-                    } else {
-                        crate::solve(&p, &options)
-                    };
+                    let again = solve_bounded(&p, &options, &StoppedClock, CAPS).0;
                     assert_eq!(solved, again, "{text}: {}", p.title);
                 }
             }
@@ -1410,7 +1405,6 @@ fn a_stub_held_at_one_rise_hangs_from_its_pin() {
         let options = SolverOptions::without_time_limit();
         let resolved = crate::resolve(&p, &options);
         let s = crate::structure::analyse(&p, &resolved, &options, CAPS, &mut crate::Work::default());
-        assert!(s.language04);
         let m1 = p.objects.iter().position(|o| o.label == "#M1").unwrap();
         let stubs: Vec<usize> = (0..p.objects.len()).filter(|&k| s.objects[k].stub.is_some()).collect();
         assert_eq!(stubs.len(), 1, "{facts}");
@@ -1719,8 +1713,8 @@ fn grounded(problem: &LevelProblem, s: &Structure, c: &Candidate) -> Vec<[bool; 
         join(0, k, held);
         join(1, k, held);
     }
-    // the group-tree and line layouts of 0.4, which have no rows, place every element themselves
-    if problem.version == "0.4" && c.rows.is_empty() {
+    // the group-tree and line layouts, which have no rows, place every element themselves
+    if c.rows.is_empty() {
         for k in s.components() {
             join(0, k, held);
             join(1, k, held);
@@ -2022,7 +2016,6 @@ fn a_stub_text_over_its_host_text_counts_among_the_texts_over_texts() {
     );
     let what = summary(&p, &solved, &e);
     let (s, g) = (&e.structure, &e.placed.geometry);
-    assert!(s.language04, "{what}");
     let texts = |k: usize| s.text_offsets_each(&p, g, k);
     // a stub: the object of a usage made in one that attaches to a pin, the host's
     let stub_host = |k: usize| {
@@ -2093,7 +2086,6 @@ fn the_texts_over_texts_take_each_text_of_a_symbol_on_its_own() {
     );
     let what = summary(&p, &solved, &e);
     let (s, g) = (&e.structure, &e.placed.geometry);
-    assert!(s.language04, "{what}");
     assert_eq!(s.symbol_texts.keys().collect::<Vec<_>>(), s.labels.keys().collect::<Vec<_>>(), "{what}");
     let mut apart = 0;
     for (&k, turns) in &s.symbol_texts {

@@ -228,8 +228,8 @@ impl Objective {
 /// What the level offers the objectives (`crate::structure`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Inputs {
-    /// None preserves released versions; Some records whether CURRENT can be judged.
-    pub currents: Option<bool>,
+    /// Whether a CURRENT is on a pin with a direction, so that the current direction can be judged.
+    pub currents: bool,
     pub supply: bool,
     pub ground: bool,
     pub port_kinds: bool,
@@ -260,7 +260,6 @@ pub(crate) struct ActiveLayer {
 /// inert there, and a sentence for each of those.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Active {
-    pub configured_only: bool,
     pub layers: Vec<ActiveLayer>,
     pub inert: Vec<String>,
 }
@@ -276,8 +275,8 @@ impl Active {
             for (name, weight) in &layer.items {
                 let Some(o) = Objective::from_name(name) else { continue };
                 // a level of 0.4 tells no ground symbol: ground_direction is neither in force nor said
-                // to be inert there; it goes with the levels of 0.3
-                if o == Objective::GroundDirection && inputs.currents.is_some() {
+                // to be inert there
+                if o == Objective::GroundDirection {
                     continue;
                 }
                 match inert_reason(o, inputs) {
@@ -290,7 +289,7 @@ impl Active {
                 layers.push(ActiveLayer { items, tolerance });
             }
         }
-        Active { layers, inert, configured_only: inputs.currents.is_some() }
+        Active { layers, inert }
     }
 
     /// Whether an objective is in force.
@@ -304,11 +303,6 @@ impl Active {
         self.layers.iter().flat_map(|l| l.items.iter().map(|(o, _)| *o)).collect()
     }
 
-    /// The value of each layer on a placed candidate ([`score`]).
-    pub(crate) fn score(&self, view: &View, routed: Option<&Routed>) -> Vec<Q> {
-        self.score_drawing(view, routed, &Drawing::default())
-    }
-
     pub(crate) fn score_drawing(&self, view: &View, routed: Option<&Routed>, drawing: &Drawing) -> Vec<Q> {
         let value = |o: Objective| match o {
             Objective::Overlaps => drawing.overlaps.into_q(),
@@ -319,11 +313,11 @@ impl Active {
         };
         let mut out = Vec::with_capacity(self.layers.len());
         for l in &self.layers {
-            if view.s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
                 return vec![int(i64::MAX); self.layers.len()];
             }
             let sum = l.items.iter().map(|(o, w)| value(*o) * int(i64::from(*w))).sum();
-            if view.s.language04 && crate::budget::stopped() {
+            if crate::budget::stopped() {
                 return vec![int(i64::MAX); self.layers.len()];
             }
             out.push(sum);
@@ -373,9 +367,7 @@ impl Active {
 /// Why an objective is inert in a level, in one sentence; none when it is in force.
 fn inert_reason(o: Objective, inputs: &Inputs) -> Option<String> {
     if o == Objective::CurrentDirection {
-        if let Some(currents) = inputs.currents {
-            return (!currents).then(|| "current_direction has nothing to work with in this level, which has no CURRENT on a pin with a direction: it is treated as off".to_string());
-        }
+        return (!inputs.currents).then(|| "current_direction has nothing to work with in this level, which has no CURRENT on a pin with a direction: it is treated as off".to_string());
     }
     let entry = o.entry();
     let name = o.name();
@@ -513,22 +505,10 @@ impl IntoQ for usize {
     }
 }
 
-/// MOS and BJT whose source (emitter) is not on the side of the ground: an n-type with its source
-/// not below its drain, a p-type with its source not above it. Two-terminal elements and other
-/// devices are left out.
+/// The pins that CURRENT marks which do not leave the way the current runs, over every object
+/// (`Structure::against_current`).
 fn current_direction(view: &View) -> Q {
-    if view.s.language04 {
-        return (0..view.s.objects.len()).map(|k| view.s.against_current(k, view.orient[k])).sum::<usize>().into_q();
-    }
-    let mut count = 0usize;
-    for &k in &view.s.elements {
-        let Some(n_type) = view.s.objects[k].device.n_type() else { continue };
-        let (Some(d), Some(s)) = (view.s.drain(k), view.s.source(k)) else { continue };
-        let (Some(d), Some(s)) = (view.pin(k, d), view.pin(k, s)) else { continue };
-        let wrong = if n_type { s[1] >= d[1] } else { s[1] <= d[1] };
-        count += usize::from(wrong);
-    }
-    count.into_q()
+    (0..view.s.objects.len()).map(|k| view.s.against_current(k, view.orient[k])).sum::<usize>().into_q()
 }
 
 /// Ground symbols whose pin is not above the middle of their body.
@@ -946,10 +926,11 @@ mod tests {
     #[test]
     fn objectives_without_their_inputs_are_inert_and_said_so() {
         let options = SolverOptions::without_time_limit();
-        let all = Inputs { supply: true, ground: true, port_kinds: true, wires: true, currents: None };
+        let all = Inputs { supply: true, ground: true, port_kinds: true, wires: true, currents: true };
         let active = Active::new(&options.objectives, &all);
-        // the default layers less terminal_wire_alignment, which this version does not compute
-        assert_eq!(active.layers.len(), 11);
+        // the default layers less terminal_wire_alignment, which this version does not compute, and
+        // ground_direction, which no level takes
+        assert_eq!(active.layers.len(), 10);
         assert_eq!(active.inert.len(), 1);
         assert!(active.inert[0].starts_with("terminal_wire_alignment is not computed"));
         assert_eq!(active.in_order()[0], Objective::CurrentDirection);
@@ -958,15 +939,14 @@ mod tests {
         assert!(!active.is_on(Objective::CurrentDirection) && !active.is_on(Objective::Turns));
         assert!(active.is_on(Objective::ComponentAlignment) && active.is_on(Objective::Area));
         let current = active.inert.iter().find(|s| s.starts_with("current_direction")).unwrap();
-        assert!(current.contains("no supply symbol") && current.contains("no ground symbol"), "{current}");
-        // one sentence per objective configured but inert: current, turns, ground, terminal wire
-        // alignment, crossings, wire length
-        assert_eq!(active.inert.len(), 6, "{:?}", active.inert);
+        assert!(current.contains("no CURRENT on a pin with a direction"), "{current}");
+        // one sentence per objective configured but inert: current, turns, terminal wire alignment,
+        // crossings, wire length
+        assert_eq!(active.inert.len(), 5, "{:?}", active.inert);
         // an objective off is neither in force nor inert
         assert!(!active.is_on(Objective::SignalFlow));
         assert!(!active.inert.iter().any(|s| s.starts_with("signal_flow")));
-        // a level of 0.4 neither takes ground_direction nor says it is inert
-        let active = Active::new(&options.objectives, &Inputs { currents: Some(true), ..all });
+        // ground_direction is neither in force nor said to be inert
         assert!(!active.is_on(Objective::GroundDirection));
         assert!(!active.inert.iter().any(|s| s.starts_with("ground_direction")), "{:?}", active.inert);
     }

@@ -25,8 +25,7 @@ pub(super) fn defaults(
     final_output: bool,
 ) -> bool {
     let _span = crate::profile::span(if final_output { "output" } else { "lines" }, "auto-defaults");
-    if problem.version != "0.4"
-        || problem.routes.is_empty()
+    if problem.routes.is_empty()
         || routing.written_path_error.is_some()
         || routing.annotation_error.is_some()
         || !final_output && crate::budget::stopped()
@@ -988,14 +987,12 @@ mod tests {
             anchors
         );
         assert_eq!(path[1].1, [int(0), int(4)], "whole-wire continuation selects the other first bend");
-        p.version = "0.3".into();
         p.wires[0].generated = true;
         assert_eq!(
             finish(&p, &g, Routing::default()).1.len(),
             1,
             "effective 0.4 source keeps the core path even in generated content"
         );
-        p.version = "0.4".into();
         p.wires[0].default_auto = false;
         assert!(finish(&p, &g, Routing::default()).1.is_empty(), "effective legacy source stays legacy");
         p.wires[0].default_auto = true;

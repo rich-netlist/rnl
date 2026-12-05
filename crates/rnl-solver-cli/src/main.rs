@@ -40,9 +40,6 @@ fn observe_budget(level: usize, mut budget: rnl_solver::BudgetReport) -> (rnl_so
 }
 
 fn compact_preview(input: &InputDocument) -> Result<serde_json::Value, String> {
-    if input.levels.iter().any(|l| l.problem.version != "0.4") {
-        return Err("the compaction preview requires RNL 0.4 problems".into());
-    }
     let clock = Elapsed(Instant::now());
     let mut levels = Vec::new();
     for (request, level) in input.levels.iter().enumerate() {
@@ -63,9 +60,6 @@ fn compact_preview(input: &InputDocument) -> Result<serde_json::Value, String> {
 }
 
 fn solve(input: &InputDocument, command: Command) -> Result<ResultDocument, String> {
-    if matches!(command, Command::Skeleton(_)) && input.levels.iter().any(|l| l.problem.version != "0.4") {
-        return Err("the skeleton experiment requires RNL 0.4 problems".into());
-    }
     let clock = Elapsed(Instant::now());
     let mut levels = Vec::new();
     for (request, level) in input.levels.iter().enumerate() {

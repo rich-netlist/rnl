@@ -90,9 +90,7 @@ pub(crate) fn orientations(s: &Structure, values: &[Orient]) -> Vec<Orient> {
             ori[*m] = value.then(*label);
         }
     }
-    if s.language04 {
-        crate::beside::face(s, &mut ori);
-    }
+    crate::beside::face(s, &mut ori);
     ori
 }
 
@@ -118,9 +116,7 @@ fn oriented(s: &Structure, values: &[Orient], ways: &[usize], fit: bool) -> Vec<
                 ori[*m] = value.then(*label);
             }
         }
-        if s.language04 {
-            crate::beside::face(s, &mut ori);
-        }
+        crate::beside::face(s, &mut ori);
         return ori;
     }
     let Some(classes) = crate::search_choices::classes(s, &s.open.ways, ways) else { return orientations(s, values) };
@@ -521,10 +517,8 @@ fn parts(s: &Structure, k: usize, ori: &[Orient], attach: &BTreeMap<usize, Attac
         None => vec![empty_box()],
     };
     out.extend(s.offset_labels.get(&k).into_iter().flatten().cloned());
-    if s.language04 {
-        for pin in 0..s.pins(k).len() {
-            out.extend(s.labels_on_pin(k, pin, ori[k]));
-        }
+    for pin in 0..s.pins(k).len() {
+        out.extend(s.labels_on_pin(k, pin, ori[k]));
     }
     for &j in s.hanging.get(&k).map_or(&[][..], |v| v) {
         let (Some(at), Some(sb)) = (s.stub_at(j, ori[k], ori[j]), dressed_box(s, j, ori[j])) else { continue };
@@ -591,7 +585,7 @@ pub(crate) fn orientation_relations(s: &Structure, c: &Candidate) -> Vec<Tagged>
             kind: RelKind::Orientation,
             rel: Relation::Orient {
                 root: class.root,
-                value: if s.language04 && class.members.len() == 1 {
+                value: if class.members.len() == 1 {
                     ori[class.members[0].0].then(inverse(class.members[0].1))
                 } else {
                     fitting(s, class.root, *value)
@@ -602,11 +596,10 @@ pub(crate) fn orientation_relations(s: &Structure, c: &Candidate) -> Vec<Tagged>
 }
 
 /// The orientations a free class may take: those that keep the stubs of its members off their
-/// bodies, always; that turn the sources of its transistors towards the ground, hang its
-/// two-terminal elements with an end on a supply or the ground towards it and lay those between
-/// two signals across, and hang its grounds below their pins, as far as the sources in force ask:
-/// the ground direction alone hangs an end on the ground down ([`grounded_end_down`]). All eight
-/// when none satisfies them.
+/// bodies, always; that turn no pin that CURRENT marks against the current
+/// (`Structure::against_current`), and that hang an end on the ground down
+/// ([`grounded_end_down`]) and what hangs from a pin upright (`crate::tree_hang::hangs_upright`),
+/// as far as the sources in force ask. All eight when none satisfies them.
 pub(crate) fn domain(s: &Structure, class: &FreeClass) -> Vec<Orient> {
     let values: Vec<Orient> = domain_of(s, class).into_iter().filter(|v| class.allows(*v)).collect();
     if values.is_empty() {
@@ -623,45 +616,13 @@ fn domain_of(s: &Structure, class: &FreeClass) -> Vec<Orient> {
     let ok = |v: Orient| {
         class.members.iter().all(|&(m, label)| {
             let o = v.then(label);
-            let info = &s.objects[m];
             if stub_on_body(s, m, o) {
                 return false;
             }
-            if s.has(Source::SourcesDown)
-                && ((!s.language04 && !two_terminal_ok(s, m, o)) || (s.language04 && s.against_current(m, o) > 0))
-            {
+            if s.has(Source::SourcesDown) && s.against_current(m, o) > 0 {
                 return false;
             }
-            if s.has(Source::GroundsDown) && !grounded_end_down(s, m, o) {
-                return false;
-            }
-            let down = match info.device.n_type() {
-                Some(n) if !s.language04 && s.has(Source::SourcesDown) => match (s.drain(m), s.source(m)) {
-                    (Some(d), Some(src)) => {
-                        let (Some(d), Some(src)) = (s.pin_offset(m, d, o), s.pin_offset(m, src, o)) else {
-                            return true;
-                        };
-                        if n {
-                            src[1] < d[1]
-                        } else {
-                            src[1] > d[1]
-                        }
-                    }
-                    _ => true,
-                },
-                _ => true,
-            };
-            let ground = if s.language04 {
-                !s.has(Source::GroundsDown) || crate::tree_hang::hangs_upright(s, m, o)
-            } else if info.role == Role::Ground && s.has(Source::GroundsDown) {
-                match (s.pin_offset(m, 0, o), s.box_offset(m, o)) {
-                    (Some(p), Some(b)) => p[1].clone() * int(2) > &b[1] + &b[3],
-                    _ => true,
-                }
-            } else {
-                true
-            };
-            down && ground
+            !s.has(Source::GroundsDown) || (grounded_end_down(s, m, o) && crate::tree_hang::hangs_upright(s, m, o))
         })
     };
     let allowed: Vec<Orient> = Orient::ALL.into_iter().filter(|v| ok(*v)).collect();
@@ -687,38 +648,13 @@ pub(crate) fn stub_on_body(s: &Structure, m: usize, o: Orient) -> bool {
     })
 }
 
-/// Whether a two-terminal element turned by `o` hangs an end on a supply up and an end on the
-/// ground down, or, with neither, lies across: its pins leave up or down for an end on a rail, left
-/// or right between two signals. Other objects, and pins without a direction, are not judged.
-fn two_terminal_ok(s: &Structure, m: usize, o: Orient) -> bool {
-    let info = &s.objects[m];
-    if info.role != Role::Element || info.device.n_type().is_some() || s.pins(m).len() != 2 {
-        return true;
-    }
-    let rail = |j: usize| {
-        if s.power.supply_pins.contains(&(m, j)) {
-            Some((0, 1))
-        } else if s.power.ground_pins.contains(&(m, j)) {
-            Some((0, -1))
-        } else {
-            None
-        }
-    };
-    let rails: Vec<(usize, (i64, i64))> = (0..2).filter_map(|j| rail(j).map(|d| (j, d))).collect();
-    if rails.is_empty() {
-        (0..2).all(|j| s.exit(m, j, o).is_none_or(|(_, y)| y == 0))
-    } else {
-        rails.iter().all(|&(j, d)| s.exit(m, j, o).is_none_or(|e| e == d))
-    }
-}
-
 /// Whether a two-terminal element turned by `o` hangs each end it has on the ground down, towards
 /// the ground: the ground direction asks it with or without the current direction, so that a
 /// load to the ground stands up even where it would lie across with one turn less (quality review
 /// SE-7, its first half). Other objects, and pins without a direction, are not judged.
 pub(crate) fn grounded_end_down(s: &Structure, m: usize, o: Orient) -> bool {
     let info = &s.objects[m];
-    if info.role != Role::Element || (!s.language04 && info.device.n_type().is_some()) || s.pins(m).len() != 2 {
+    if info.role != Role::Element || s.pins(m).len() != 2 {
         return true;
     }
     (0..2).filter(|&j| s.power.ground_pins.contains(&(m, j))).all(|j| s.exit(m, j, o).is_none_or(|e| e == (0, -1)))
@@ -835,7 +771,7 @@ pub(crate) fn ranked_values(
     rows: &[Vec<usize>],
     class: &FreeClass,
 ) -> Vec<Orient> {
-    let domain = if s.language04 { varied_values(s, class) } else { domain(s, class) };
+    let domain = varied_values(s, class);
     let places: Vec<_> = domain.iter().map(|&v| pin_places(s, class, v)).collect();
     // each value by the most preferred of the values that put the pins where it does
     let first: Vec<u8> = places
@@ -893,8 +829,6 @@ mod tests {
         s.pin_texts.insert((0, 0), vec![[int(0), int(0), int(10), int(2)]]);
         assert_eq!(effective_box(&s, 0, &[Orient::R0], &BTreeMap::new())[2], int(7));
         assert_eq!(effective_box(&s, 0, &[Orient::MY], &BTreeMap::new())[2], int(13));
-        s.language04 = false;
-        assert!(effective_box(&s, 0, &[Orient::R0], &BTreeMap::new())[2] < int(7));
     }
 
     #[test]
@@ -912,8 +846,6 @@ mod tests {
         let values = ranked(&s);
         assert_eq!(values.len(), 2);
         assert_eq!(values.iter().filter_map(|&o| s.exit(0, 0, o)).collect::<BTreeSet<_>>(), [(-1, 0), (1, 0)].into());
-        s.language04 = false;
-        assert!(ranked(&s).len() > 2, "the legacy orientation domain is unchanged");
     }
 
     #[test]
@@ -932,8 +864,6 @@ mod tests {
         let values = domain(&s, class);
         assert!(!values.is_empty());
         assert!(values.iter().all(|&o| crate::tree_hang::hangs_upright(&s, 0, o)));
-        s.language04 = false;
-        assert!(domain(&s, class).iter().any(|&o| !crate::tree_hang::hangs_upright(&s, 0, o)));
     }
 
     #[test]

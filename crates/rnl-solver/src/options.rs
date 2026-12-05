@@ -56,8 +56,7 @@ pub const OBJECTIVES: [&str; 18] = [
 /// The default layers, one objective each with weight 1, in this order: the prototype's order,
 /// which the user kept on 2026-10-16 (plan 5.4), then `crowding`, so that the texts a 0.4 level
 /// writes over symbols or other texts decide between arrangements that the layers before leave
-/// equal, and the lines layout ranks its trees by them after the joins left (13.3). A level of 0.3
-/// weighs crowding before every layer already, so the last layer changes nothing there.
+/// equal, and the lines layout ranks its trees by them after the joins left (13.3).
 pub const DEFAULT_LAYERS: [&str; 12] = [
     "current_direction",
     "turns",

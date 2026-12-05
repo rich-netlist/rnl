@@ -2518,7 +2518,7 @@ impl<'a> Tree<'a> {
         let (objectives, joins) = match (&drawn_wires, routing.annotation_error) {
             (Ok(wires), None) => {
                 let (objs, joins) = crate::score::measured_layers_with_joins(problem, s, &placed, Some(wires));
-                (objs, s.language04.then_some(joins))
+                (objs, Some(joins))
             }
             _ => (Vec::new(), None),
         };
@@ -2624,7 +2624,7 @@ impl<'a> Tree<'a> {
                 (Ok(wires), Ok(_), None) => {
                     let (objs, joins) =
                         crate::score::measured_layers_with_joins(self.problem, self.s, &ev.placed, Some(wires));
-                    (objs, self.s.language04.then_some(joins))
+                    (objs, Some(joins))
                 }
                 _ => (Vec::new(), None),
             };

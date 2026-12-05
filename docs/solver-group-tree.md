@@ -99,8 +99,7 @@ against their CURRENT, then the crossings and bends weighed by `lines_weights` (
 plus four times each bend by default), and the rest of that
 order, so that the tree, the line search and the choice between their drawings rank alike. The
 line search draws the arrangement the tree took, its first one, those it stepped through, and the
-four best by that order of those it tried and did not step to. The
-released versions retain their fixed ordering before the objective layers. Default
+four best by that order of those it tried and did not step to. Default
 layout and objective changes are a separate migration step. Global and group spacing
 settings are reserved for the subsequent skeleton and line layouts; the tree keeps its
 existing gaps.

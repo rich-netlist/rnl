@@ -2240,7 +2240,6 @@ impl Level<'_> {
                 }
             }
             NodeKind::Attached(k) => format!("{} with what is attached to it", self.problem.objects[k].label),
-            _ => format!("part {n} of the groups"),
         }
     }
 
@@ -3936,7 +3935,7 @@ pub(super) fn layout_of(
     (Layout, Vec<(usize, usize, [Q; 2], Option<(i64, i64)>)>, Vec<Option<usize>>, Vec<Vec<PointRef>>),
     LayoutError,
 > {
-    let mut layout = Layout { modern: true, ..Layout::default() };
+    let mut layout = Layout::default();
     for (object, bounds) in crate::annotation::bounds(problem, g).map_err(LayoutError::Annotation)? {
         let owner = crate::annotation::attachment_owner(problem, object);
         let attached = match &problem.objects[object].position {

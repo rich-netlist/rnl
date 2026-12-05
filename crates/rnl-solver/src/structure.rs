@@ -50,9 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use num_traits::{One, Zero};
 use rnl_runtime::geom::{fixed_text_alignment, Orient};
 use rnl_runtime::markup::Run;
-use rnl_runtime::problem::{
-    Axis, FactKind, Filler, LevelProblem, ObjectKind, PointRef, Position, Reference, Sense, TextInfo,
-};
+use rnl_runtime::problem::{Axis, FactKind, Filler, LevelProblem, ObjectKind, PointRef, Position, Sense, TextInfo};
 
 use crate::model::{turned, Model, PointId};
 use crate::objectives::{Active, Inputs, Objective};
@@ -87,53 +85,6 @@ pub(crate) enum Role {
     Text,
     /// A virtual part drawn at the point of its main object (12.1) that is none of the above.
     Other,
-}
-
-/// The device an element is, by its symbol.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Device {
-    NMos,
-    PMos,
-    Npn,
-    Pnp,
-    Other,
-}
-
-impl Device {
-    /// The device a symbol draws, by its name: one that has `NMOS`, `PMOS`, `NPN` or `PNP` in it.
-    fn of(name: &str) -> Device {
-        let n = name.to_ascii_uppercase();
-        if n.contains("NMOS") {
-            Device::NMos
-        } else if n.contains("PMOS") {
-            Device::PMos
-        } else if n.contains("NPN") {
-            Device::Npn
-        } else if n.contains("PNP") {
-            Device::Pnp
-        } else {
-            Device::Other
-        }
-    }
-
-    /// For a transistor, whether its source (emitter) sits below its drain (collector) when the
-    /// current runs down: an n-type. None for other devices.
-    pub(crate) fn n_type(self) -> Option<bool> {
-        match self {
-            Device::NMos | Device::Npn => Some(true),
-            Device::PMos | Device::Pnp => Some(false),
-            Device::Other => None,
-        }
-    }
-
-    /// Whether the static current runs through a pin with these terminals: drain and source,
-    /// collector and emitter of a transistor, every pin of another device.
-    fn conducts(self, terminals: &[String]) -> bool {
-        match self {
-            Device::Other => true,
-            _ => terminals.iter().any(|t| t == "1" || t == "3"),
-        }
-    }
 }
 
 /// A pin of a symbol, exactly.
@@ -171,7 +122,6 @@ pub(crate) struct ObjectInfo {
     /// and nowhere else ([`attach_host`]).
     pub attach_host: Option<PinKey>,
     pub role: Role,
-    pub device: Device,
     pub symbol: Option<usize>,
     pub oriented: bool,
     /// It has a position of its own (11.1).
@@ -449,45 +399,15 @@ fn anchors(problem: &LevelProblem, connections: &Connections, objects: &[ObjectI
 ///   the start of its first wire or on one of its pins, one of a graphic beside its first point;
 ///   and it follows them when they move, or is not drawn when nothing of that is. A text attached
 ///   to a point or to an object with a coordinate point is placed at its [`Anchor`].
-/// - A supply, ground or port symbol without a name (5.9), no stub, that has no pin or is on no
-///   net with a pin of an element that the problem shows, by a ROUTE or a wire written
-///   ([`Connections`]), so that the search has no pin to put it beside (`crate::search`): nothing
-///   decides where it goes in the drawing, and drawn where the witness is, beside a wire of
-///   another net, it would say that it is on that one. Left free, a viewer leaves it unplaced, as
-///   a record of 0.2, which cannot refer to it, did; in the draft 0.3, which could refer to it by
-///   its number, it is left free all the same, so that a level is solved the same in both
-///   versions (16.1), and a file of 0.2 is not raised to 0.3 for it. One with a name, its own or
-///   the one that the record gives a usage made by a rule (10.5), is placed where the witness and
-///   the repair of overlaps put it, as it was before files were raised: it is still drawn, beside
-///   nothing it is on, rather than not at all, as the ports of a level without an element are.
 ///
 /// A point `(_, _)` that nothing else places is the solver's to place all the same (11.1).
-fn left_free(
-    problem: &LevelProblem,
-    objects: &[ObjectInfo],
-    symbols: &[SymbolInfo],
-    connections: &Connections,
-    anchors: &BTreeMap<usize, Anchor>,
-    k: usize,
-) -> bool {
+fn left_free(objects: &[ObjectInfo], anchors: &BTreeMap<usize, Anchor>, k: usize) -> bool {
     let o = &objects[k];
     if !o.own || o.fact_touched {
         return false;
     }
     match o.role {
         Role::Text => anchors.get(&k).is_none_or(|a| !a.point),
-        Role::Port | Role::Supply | Role::Ground => {
-            if problem.version == "0.4" {
-                return false;
-            }
-            let unnamed = matches!(
-                problem.objects[k].reference,
-                Reference::Number { .. } | Reference::GeneratedNumber { .. } | Reference::Anonymous
-            );
-            let pinless = o.symbol.and_then(|s| symbols.get(s)).is_none_or(|s| s.pins.is_empty());
-            let nowhere = pinless || attach_pins(objects, connections, k).is_empty();
-            o.symbol.is_some() && o.stub.is_none() && unnamed && nowhere
-        }
         _ => false,
     }
 }
@@ -535,15 +455,8 @@ pub(crate) enum NodeKind {
     Root,
     /// A group, by its index in [`LevelProblem::groups`].
     Group(usize),
-    /// Two groups that overlap, by index: their union, whose children are the part only in the
-    /// first, the part they share and the part only in the second, in that order. A group with
-    /// the same members is this node.
-    Union(usize, usize),
-    /// A part of a [`NodeKind::Union`]: 0 only in the first group, 1 shared, 2 only in the second.
-    /// A part with the members of a node made before is that node, of its own kind.
-    Part(usize, usize, u8),
-    /// Of a level of 0.4: an element of the netlist and the symbols of usages of one role attached
-    /// to it ([`attached_element`]), as one group.
+    /// An element of the netlist and the symbols of usages of one role attached to it
+    /// ([`attached_element`]), as one group.
     Attached(usize),
 }
 
@@ -553,13 +466,10 @@ pub(crate) struct GroupNode {
     pub kind: NodeKind,
     /// Every element in it, sorted.
     pub members: Vec<usize>,
-    /// Its children, in order: for a union, the three parts in their order.
+    /// Its children, in order.
     pub children: Vec<usize>,
     /// The elements in it and in no child, sorted.
     pub own: Vec<usize>,
-    /// The order of its children is fixed: a union keeps the shared part between the others, its
-    /// children in their order or the reverse.
-    pub fixed_order: bool,
 }
 
 /// The groups nested as a tree; node 0 is the root.
@@ -713,7 +623,6 @@ pub(crate) struct Structure {
     pub pin_pairs: Vec<PinOrientations>,
     pub pinned: BTreeMap<usize, (PinKey, usize)>,
     pub pin_texts: BTreeMap<PinKey, Vec<[Q; 4]>>,
-    pub language04: bool,
     pub currents: BTreeMap<PinKey, bool>,
     pub fitting: BTreeMap<usize, Vec<Orient>>,
     pub symbols: Vec<SymbolInfo>,
@@ -872,10 +781,6 @@ impl Structure {
         self.objects[k].symbol.and_then(|s| self.symbols.get(s)).map_or(&[], |s| &s.pins)
     }
 
-    fn pin_with(&self, k: usize, terminal: &str) -> Option<usize> {
-        self.pins(k).iter().position(|p| p.terminals.iter().any(|t| t == terminal))
-    }
-
     /// How many pins of an object turned by `o` that CURRENT marks do not leave the way the current
     /// runs: down at a pin marked `out`, up at one marked `in`. A pin without a direction is not
     /// judged, nor is an object left free.
@@ -887,16 +792,6 @@ impl Structure {
         marked
             .filter(|((_, pin), out)| self.exit(k, *pin, o).is_some_and(|e| e != if **out { (0, -1) } else { (0, 1) }))
             .count()
-    }
-
-    /// The drain (collector) of a transistor: the pin of terminal 1.
-    pub(crate) fn drain(&self, k: usize) -> Option<usize> {
-        self.pin_with(k, "1")
-    }
-
-    /// The source (emitter) of a transistor: the pin of terminal 3.
-    pub(crate) fn source(&self, k: usize) -> Option<usize> {
-        self.pin_with(k, "3")
     }
 
     /// The position of a pin in its symbol turned by `o` (11.2).
@@ -1007,79 +902,69 @@ pub(crate) fn analyse(
     let kept = resolved.kept.clone();
     let mut objects = object_infos(problem, &model, &kept);
     let pin_facts = PinFactIndex::new(problem, &kept);
-    // of a level of 0.4: the symbols of usages that the facts kept put with a pin on another
-    // object's pin on both axes go with that pin ([`Role::Pinned`]), not as elements of their own
+    // the symbols of usages that the facts kept put with a pin on another object's pin on both
+    // axes go with that pin ([`Role::Pinned`]), not as elements of their own
     let mut pinned = BTreeMap::new();
-    if problem.version == "0.4" {
-        for (k, o) in objects.iter_mut().enumerate() {
-            let usage = problem.objects.get(k).is_some_and(|x| x.kind == ObjectKind::Usage);
-            if o.role != Role::Element || o.symbol.is_none() || !usage {
-                continue;
-            }
-            if let Some(host) = pin_facts.on_pin(k) {
-                o.role = Role::Pinned;
-                pinned.insert(k, host);
-            } else if let Some(stub) = pin_facts.exact_stub(k).filter(|_| o.own) {
-                // a pin the facts put exactly above or below another's: it hangs from that pin
-                o.role = Role::Pinned;
-                o.stub = Some(stub);
-            }
+    for (k, o) in objects.iter_mut().enumerate() {
+        let usage = problem.objects.get(k).is_some_and(|x| x.kind == ObjectKind::Usage);
+        if o.role != Role::Element || o.symbol.is_none() || !usage {
+            continue;
+        }
+        if let Some(host) = pin_facts.on_pin(k) {
+            o.role = Role::Pinned;
+            pinned.insert(k, host);
+        } else if let Some(stub) = pin_facts.exact_stub(k).filter(|_| o.own) {
+            // a pin the facts put exactly above or below another's: it hangs from that pin
+            o.role = Role::Pinned;
+            o.stub = Some(stub);
         }
     }
     let power = power(problem, &pin_facts, &mut objects);
     let mut connections = connections(problem, &model);
-    if problem.version == "0.4" {
-        let net_index: BTreeMap<&str, usize> =
-            connections.nets.iter().enumerate().map(|(i, n)| (n.name.as_str(), i)).collect();
-        for k in 0..objects.len() {
-            objects[k].attach_host = attach_host(problem, &pin_facts, &objects, &connections, &net_index, k);
+    let net_index: BTreeMap<&str, usize> =
+        connections.nets.iter().enumerate().map(|(i, n)| (n.name.as_str(), i)).collect();
+    for k in 0..objects.len() {
+        objects[k].attach_host = attach_host(problem, &pin_facts, &objects, &connections, &net_index, k);
+    }
+    // the symbols attached to an element that the facts keep above or below a pin of it hang
+    // from that pin, within the group they make with the element
+    for k in 0..objects.len() {
+        let (Some(host), Some(e)) = (objects[k].attach_host, attached_element(problem, &objects, k)) else {
+            continue;
+        };
+        if host.0 != e {
+            continue;
         }
-        // the symbols attached to an element that the facts keep above or below a pin of it hang
-        // from that pin, within the group they make with the element
-        for k in 0..objects.len() {
-            let (Some(host), Some(e)) = (objects[k].attach_host, attached_element(problem, &objects, k)) else {
-                continue;
-            };
-            if host.0 != e {
-                continue;
-            }
-            if !objects[k].own {
-                continue;
-            }
-            if let Some(stub) = pin_facts.bounded_stub(k, host) {
-                objects[k].role = Role::Pinned;
-                objects[k].stub = Some(stub);
-            }
+        if !objects[k].own {
+            continue;
+        }
+        if let Some(stub) = pin_facts.bounded_stub(k, host) {
+            objects[k].role = Role::Pinned;
+            objects[k].stub = Some(stub);
         }
     }
     let power = power_pins(power, &mut connections);
     let elements: Vec<usize> = (0..objects.len()).filter(|&k| objects[k].role == Role::Element).collect();
-    let ports = ports(problem, &objects, &symbols, &connections);
-    let language04 = problem.version == "0.4";
+    let ports = ports(problem, &objects);
     let currents: BTreeMap<PinKey, bool> = problem
         .currents
         .iter()
         .filter_map(|t| {
-            if !language04 || !matches!(t.direction.as_str(), "in" | "out") {
+            if !matches!(t.direction.as_str(), "in" | "out") {
                 return None;
             }
             Some((t.pin.pin_key()?, t.direction == "out"))
         })
         .collect();
-    let pairs = pairs(problem, &resolved.kept, &objects);
+    let pairs = crate::bound::pairs(problem, &resolved.kept, &objects);
     let open = open(problem, resolved);
-    let (tree, tree_notes, selected_groups) = if language04 {
-        let mut attached: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for &k in &elements {
-            if let Some(e) = attached_element(problem, &objects, k) {
-                attached.entry(e).or_default().push(k);
-            }
+    let mut attached: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &k in &elements {
+        if let Some(e) = attached_element(problem, &objects, k) {
+            attached.entry(e).or_default().push(k);
         }
-        crate::group_tree::analyse(problem, &elements, &attached)
-    } else {
-        let (tree, notes) = group_tree(problem, &objects, &elements);
-        (tree, notes, (0..problem.groups.len()).collect())
-    };
+    }
+    let (tree, tree_notes, selected_groups) = crate::group_tree::analyse(problem, &elements, &attached);
     notes.extend(tree_notes);
     let scopes = scopes(problem, &objects, &selected_groups);
     let has_current_direction = currents.keys().any(|&(k, pin)| {
@@ -1089,7 +974,7 @@ pub(crate) fn analyse(
         })
     });
     let inputs = Inputs {
-        currents: language04.then_some(has_current_direction),
+        currents: has_current_direction,
         supply: !power.supply.is_empty(),
         ground: !power.ground.is_empty(),
         port_kinds: ports.iter().any(|p| p.kind != PortKind::Unknown),
@@ -1112,7 +997,7 @@ pub(crate) fn analyse(
         let (Position::InSymbol { owner, local, replaced: None }, Some(t)) = (&o.position, &o.text) else {
             continue;
         };
-        if language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             break;
         }
         let local = (number(local.0), number(local.1));
@@ -1147,7 +1032,7 @@ pub(crate) fn analyse(
         }
     }
     for (text, [x, y]) in offsets {
-        if language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             break;
         }
         let (Some((owner, dx)), Some((other, dy)), Some(t)) =
@@ -1162,23 +1047,16 @@ pub(crate) fn analyse(
             offset_labels.entry(owner).or_default().push(b);
         }
     }
-    // the symbols that the solution leaves free first, as no text is anchored on their pins, then
-    // the texts
-    let none = BTreeMap::new();
-    for k in 0..objects.len() {
-        if objects[k].role != Role::Text {
-            objects[k].left_free = left_free(problem, &objects, &symbols, &connections, &none, k);
-        }
-    }
+    // the texts that the solution leaves free
     let anchors = anchors(problem, &connections, &objects);
     for k in 0..objects.len() {
         if objects[k].role == Role::Text {
-            objects[k].left_free = left_free(problem, &objects, &symbols, &connections, &anchors, k);
+            objects[k].left_free = left_free(&objects, &anchors, k);
         }
     }
     let mut pin_pairs = Vec::new();
     let mut pin_texts: BTreeMap<PinKey, Vec<[Q; 4]>> = BTreeMap::new();
-    if language04 && !crate::budget::stopped() {
+    if !crate::budget::stopped() {
         for &f in &kept {
             let effect = &model.units[f].orient;
             if let crate::model::OrientEffect::Pins { from, to: Some(to), .. } = effect {
@@ -1231,7 +1109,6 @@ pub(crate) fn analyse(
         pin_pairs,
         pinned,
         pin_texts,
-        language04,
         currents,
         fitting: BTreeMap::new(),
         symbols,
@@ -1263,31 +1140,25 @@ pub(crate) fn analyse(
         kept,
         caps,
     };
-    if !language04 || !crate::budget::stopped() {
+    if !crate::budget::stopped() {
         if s.has(Source::DepthRows) {
-            s.depth = if language04 {
-                Some(current_depths(&s)).filter(|d| d.iter().any(Option::is_some))
-            } else {
-                Some(depths(&s))
-            };
+            s.depth = Some(current_depths(&s)).filter(|d| d.iter().any(Option::is_some));
         }
-        if language04 {
-            let (fitting, stopped) = fitting_values(&s, work);
-            s.fitting = fitting;
-            if stopped {
-                s.notes.push(
-                    "current-direction orientation checks reached their work limit; unchecked values remain available"
-                        .into(),
-                );
-            }
+        let (fitting, stopped) = fitting_values(&s, work);
+        s.fitting = fitting;
+        if stopped {
+            s.notes.push(
+                "current-direction orientation checks reached their work limit; unchecked values remain available"
+                    .into(),
+            );
         }
-        if !language04 || !crate::budget::stopped() {
+        if !crate::budget::stopped() {
             s.rows = rows(problem, &s, work);
         }
-        if !language04 || !crate::budget::stopped() {
+        if !crate::budget::stopped() {
             (s.precedence, s.reversible) = precedence(problem, &s);
         }
-        if !language04 || !crate::budget::stopped() {
+        if !crate::budget::stopped() {
             s.even_sets = even_sets(problem, &s);
         }
     }
@@ -1628,14 +1499,8 @@ fn object_infos(problem: &LevelProblem, model: &Model, kept: &[usize]) -> Vec<Ob
                 (ObjectKind::Instance | ObjectKind::Bundle, _) if own => Role::Element,
                 (ObjectKind::Instance | ObjectKind::Bundle, _) => Role::Other,
             };
-            let device = if problem.version == "0.4" {
-                Device::Other
-            } else {
-                o.symbol.and_then(|s| problem.symbols.get(s)).map_or(Device::Other, |s| Device::of(&s.name))
-            };
             ObjectInfo {
                 role,
-                device: if role == Role::Element { device } else { Device::Other },
                 symbol: o.symbol,
                 oriented: o.orient.is_some(),
                 own,
@@ -2146,37 +2011,19 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
     };
     let mut drawn: Vec<Drawn> = Vec::new();
     let mut drawn_seen: Vec<BTreeSet<PointId>> = Vec::new();
-    // Legacy requests on the same net combine their members. Resolved 0.4 trees stay
-    // separate: matching net names do not imply shared drawing connectivity.
+    // Trees on one net stay separate: matching net names do not imply shared drawing connectivity.
     let mut routed: Vec<(String, BTreeSet<PinKey>)> = Vec::new();
     let mut route_indexes: Vec<usize> = Vec::new();
-    let mut legacy_route_by_net: BTreeMap<String, usize> = BTreeMap::new();
     for (i, route) in problem.routes.iter().enumerate() {
         let pins: Vec<PinKey> = route.pins.iter().filter_map(pin_of).collect();
         nets.entry(route.net.clone()).or_default().extend(pins.iter().copied());
         let points: Vec<PointId> =
             model.route_points.get(i).map_or(Vec::new(), |ps| ps.iter().flatten().copied().collect());
-        let at = if problem.version != "0.4" && !route.tree {
-            match legacy_route_by_net.get(&route.net).copied() {
-                Some(at) => at,
-                None => {
-                    let at = routed.len();
-                    legacy_route_by_net.insert(route.net.clone(), at);
-                    routed.push((route.net.clone(), BTreeSet::new()));
-                    route_indexes.push(i);
-                    drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
-                    drawn_seen.push(BTreeSet::new());
-                    at
-                }
-            }
-        } else {
-            let at = routed.len();
-            routed.push((route.net.clone(), BTreeSet::new()));
-            route_indexes.push(i);
-            drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
-            drawn_seen.push(BTreeSet::new());
-            at
-        };
+        let at = routed.len();
+        routed.push((route.net.clone(), BTreeSet::new()));
+        route_indexes.push(i);
+        drawn.push(Drawn { net: route.net.clone(), points: Vec::new(), routed: true, auto: false });
+        drawn_seen.push(BTreeSet::new());
         routed[at].1.extend(pins);
         for p in points {
             if drawn_seen[at].insert(p) {
@@ -2232,18 +2079,16 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
     }
     let mut circuit_nets: Vec<Vec<PinKey>> = Vec::new();
     let mut pin_circuit_nets: BTreeMap<PinKey, Vec<usize>> = BTreeMap::new();
-    if problem.version == "0.4" {
-        for net in &problem.nets {
-            let pins: Vec<PinKey> = net.pins.iter().filter_map(pin_of).collect();
-            if pins.is_empty() {
-                continue;
-            }
-            let idx = circuit_nets.len();
-            for &p in &pins {
-                pin_circuit_nets.entry(p).or_default().push(idx);
-            }
-            circuit_nets.push(pins);
+    for net in &problem.nets {
+        let pins: Vec<PinKey> = net.pins.iter().filter_map(pin_of).collect();
+        if pins.is_empty() {
+            continue;
         }
+        let idx = circuit_nets.len();
+        for &p in &pins {
+            pin_circuit_nets.entry(p).or_default().push(idx);
+        }
+        circuit_nets.push(pins);
     }
     let written_targets = written_sets.into_iter().map(|(k, v)| (k, v.into_iter().collect())).collect();
     // Routing trees are first in `drawn`, in the order of `routed`.
@@ -2268,8 +2113,8 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
     out
 }
 
-/// The ports and their kinds.
-fn ports(problem: &LevelProblem, objects: &[ObjectInfo], symbols: &[SymbolInfo], c: &Connections) -> Vec<Port> {
+/// The ports, each of a kind the solver cannot tell ([`PortKind::Unknown`]).
+fn ports(problem: &LevelProblem, objects: &[ObjectInfo]) -> Vec<Port> {
     let mut out = Vec::new();
     for (k, info) in objects.iter().enumerate() {
         if info.role != Role::Port {
@@ -2282,72 +2127,9 @@ fn ports(problem: &LevelProblem, objects: &[ObjectInfo], symbols: &[SymbolInfo],
                 _ => None,
             })
         });
-        let mut control = false;
-        let mut conducting = false;
-        let mut drain = false;
-        if let Some(n) =
-            net.as_ref().filter(|_| problem.version != "0.4").and_then(|n| c.nets.iter().find(|x| x.name == *n))
-        {
-            for &(o, pin) in &n.pins {
-                let oi = &objects[o];
-                if oi.role != Role::Element || oi.device == Device::Other {
-                    continue;
-                }
-                let terminals =
-                    oi.symbol.and_then(|s| symbols.get(s)).and_then(|s| s.pins.get(pin)).map(|p| &p.terminals);
-                let has = |t: &str| terminals.is_some_and(|ts| ts.iter().any(|x| x == t));
-                control |= has("2");
-                conducting |= has("1") || has("3");
-                drain |= has("1");
-            }
-        }
-        let kind = if drain {
-            PortKind::Output
-        } else if control && !conducting {
-            PortKind::Input
-        } else {
-            PortKind::Unknown
-        };
-        out.push(Port { object: k, net, kind });
+        out.push(Port { object: k, net, kind: PortKind::Unknown });
     }
     out
-}
-
-/// The mirror pairs of the semantic and layout usages.
-fn pairs(problem: &LevelProblem, kept: &[usize], objects: &[ObjectInfo]) -> Vec<Pair> {
-    if problem.version == "0.4" {
-        return crate::bound::pairs(problem, kept, objects);
-    }
-    let mut out = BTreeSet::new();
-    for usage in &problem.usages {
-        let roles: (&str, &str, Option<&str>) = match usage.definition.as_str() {
-            "$MIRROR_PAIR" => ("a", "b", Some("axis")),
-            "$DIFFPAIR" | "$DIFFPAIR_TAIL" => ("in_p", "in_n", None),
-            "$CURRENT_MIRROR" => ("ref", "out", None),
-            _ => continue,
-        };
-        let one = |role: &str| -> Option<usize> {
-            let fill = usage.roles.iter().find(|r| r.role == role)?;
-            match fill.members.as_slice() {
-                [Filler::Object(k)] => Some(*k),
-                _ => None,
-            }
-        };
-        let (Some(a), Some(b)) = (one(roles.0), one(roles.1)) else {
-            continue;
-        };
-        if a == b || objects.get(a).is_none_or(|o| !o.oriented) || objects.get(b).is_none_or(|o| !o.oriented) {
-            continue;
-        }
-        let axis = roles.2.and_then(one).filter(|&k| objects.get(k).is_some_and(|o| o.own));
-        out.insert(Pair { a, b, axis });
-    }
-    // a pair given twice, once with its axis and once without, counts once, with its axis
-    let all: Vec<Pair> = out.into_iter().collect();
-    all.iter()
-        .filter(|p| p.axis.is_some() || !all.iter().any(|q| q.a == p.a && q.b == p.b && q.axis.is_some()))
-        .cloned()
-        .collect()
 }
 
 /// The free orientation classes and the open literals of the facts kept.
@@ -2383,155 +2165,6 @@ fn open(problem: &LevelProblem, resolved: &Resolved) -> Open {
     out.sides.dedup();
     out.rebuild_class_index(problem.objects.len());
     out
-}
-
-/// The tree of groups over the elements (algorithm synthesis 3.5). Every set of elements is one
-/// block, made once: a group written again, or the same set as a part or the union of two groups
-/// that overlap, is that block.
-fn group_tree(problem: &LevelProblem, objects: &[ObjectInfo], elements: &[usize]) -> (GroupTree, Vec<String>) {
-    let fallback = || {
-        (
-            GroupTree {
-                nodes: vec![GroupNode {
-                    kind: NodeKind::Root,
-                    members: elements.to_vec(),
-                    children: Vec::new(),
-                    own: elements.to_vec(),
-                    fixed_order: false,
-                }],
-            },
-            vec!["group search stopped at the shared budget; using one layout block".into()],
-        )
-    };
-    let mut notes = Vec::new();
-    let elements_of = |g: usize| -> BTreeSet<usize> {
-        problem.groups[g]
-            .members
-            .iter()
-            .copied()
-            .filter(|&k| objects.get(k).is_some_and(|o| o.role == Role::Element))
-            .collect()
-    };
-    // blocks: (members, kind), no two with the same members
-    let mut blocks: Vec<(BTreeSet<usize>, NodeKind)> = Vec::new();
-    // the two groups of each union, which are no blocks themselves: a later group must nest with
-    // them as with the blocks, so that both stay in one piece
-    let mut absorbed: Vec<BTreeSet<usize>> = Vec::new();
-    let laminar = |a: &BTreeSet<usize>, b: &BTreeSet<usize>| a.is_disjoint(b) || a.is_subset(b) || b.is_subset(a);
-    for (g, group) in problem.groups.iter().enumerate() {
-        if !crate::budget::permit_size(crate::budget::Step::Structure, crate::budget::product(elements.len(), g + 1)) {
-            return fallback();
-        }
-        let set = elements_of(g);
-        if set.len() < 2 || blocks.iter().any(|(b, _)| *b == set) || absorbed.contains(&set) {
-            continue;
-        }
-        let crossing: Vec<usize> = (0..blocks.len()).filter(|&i| !laminar(&blocks[i].0, &set)).collect();
-        let nests_absorbed = absorbed.iter().all(|a| laminar(a, &set));
-        if crossing.is_empty() && nests_absorbed {
-            blocks.push((set, NodeKind::Group(g)));
-            continue;
-        }
-        // one group it overlaps: the union, with three parts, when that nests with the rest
-        if let ([i], true) = (crossing.as_slice(), nests_absorbed) {
-            if let NodeKind::Group(h) = blocks[*i].1 {
-                let other = blocks[*i].0.clone();
-                let parts = [
-                    (other.difference(&set).copied().collect::<BTreeSet<usize>>(), 0u8),
-                    (other.intersection(&set).copied().collect(), 1),
-                    (set.difference(&other).copied().collect(), 2),
-                ];
-                let union: BTreeSet<usize> = other.union(&set).copied().collect();
-                let rest: Vec<&BTreeSet<usize>> =
-                    blocks.iter().enumerate().filter(|(j, _)| j != i).map(|(_, b)| &b.0).collect();
-                let nests = std::iter::once(&union)
-                    .chain(parts.iter().map(|(p, _)| p))
-                    .all(|x| rest.iter().all(|b| laminar(x, b)));
-                // a block with the members of the union is the union: a group, or a part of
-                // another union, not itself a union, whose order it would have to keep too
-                let same = blocks.iter().position(|(b, _)| *b == union);
-                let reusable = same.is_none_or(|j| !matches!(blocks[j].1, NodeKind::Union(..)));
-                if nests && reusable {
-                    match same {
-                        Some(j) => {
-                            blocks[j].1 = NodeKind::Union(h, g);
-                            blocks.remove(*i);
-                        }
-                        None => blocks[*i] = (union, NodeKind::Union(h, g)),
-                    }
-                    // a part with the members of a block is that block
-                    for (p, which) in parts {
-                        if !p.is_empty() && !blocks.iter().any(|(b, _)| *b == p) {
-                            blocks.push((p, NodeKind::Part(h, g, which)));
-                        }
-                    }
-                    absorbed.push(other);
-                    absorbed.push(set);
-                    continue;
-                }
-            }
-        }
-        notes.push(format!(
-            "the group {} overlaps other groups in a way that does not nest: it is measured as a group but not searched as a block",
-            group.label
-        ));
-    }
-    let all: BTreeSet<usize> = elements.iter().copied().collect();
-    // the root, then the blocks from the largest down, so that each finds its parent before it
-    let mut order: Vec<usize> = (0..blocks.len()).collect();
-    order.sort_by_key(|&i| (std::cmp::Reverse(blocks[i].0.len()), i));
-    let mut nodes = vec![GroupNode {
-        kind: NodeKind::Root,
-        members: all.iter().copied().collect(),
-        children: Vec::new(),
-        own: Vec::new(),
-        fixed_order: false,
-    }];
-    let mut sets: Vec<BTreeSet<usize>> = vec![all];
-    for i in order {
-        let (set, kind) = &blocks[i];
-        // the smallest node made so far that holds it: the last, since they come largest first
-        let parent = (0..sets.len()).rev().find(|&n| set.is_subset(&sets[n]) && *set != sets[n]).unwrap_or(0);
-        let n = nodes.len();
-        nodes.push(GroupNode {
-            kind: kind.clone(),
-            members: set.iter().copied().collect(),
-            children: Vec::new(),
-            own: Vec::new(),
-            fixed_order: matches!(kind, NodeKind::Union(..)),
-        });
-        sets.push(set.clone());
-        nodes[parent].children.push(n);
-    }
-    // a union's parts in their order, by where their members are, as a part may be a block made
-    // before; other children by their first element
-    for n in 0..nodes.len() {
-        let mut children = std::mem::take(&mut nodes[n].children);
-        let groups = match nodes[n].kind {
-            NodeKind::Union(h, g) => Some((elements_of(h), elements_of(g))),
-            _ => None,
-        };
-        children.sort_by_key(|&c| {
-            let first = nodes[c].members[0];
-            match &groups {
-                Some((h, g)) => (u8::from(g.contains(&first)) + u8::from(!h.contains(&first)), first),
-                None => (0, first),
-            }
-        });
-        let inner: BTreeSet<usize> = children.iter().flat_map(|&c| nodes[c].members.iter().copied()).collect();
-        nodes[n].own = nodes[n].members.iter().copied().filter(|k| !inner.contains(k)).collect();
-        nodes[n].children = children;
-    }
-    debug_assert!(
-        nodes.iter().all(|n| {
-            let mut m: Vec<usize> = n.children.iter().flat_map(|&c| nodes[c].members.iter().copied()).collect();
-            m.extend(n.own.iter().copied());
-            m.sort_unstable();
-            m == n.members
-        }),
-        "the children of a node and its own elements are its members, each once: {nodes:?}"
-    );
-    (GroupTree { nodes }, notes)
 }
 
 /// The components of each scope of the objectives measured within groups: each group with the
@@ -2575,7 +2208,7 @@ enum NetRole {
 /// mirror pair; and those of one kind and one role in the same group, or in none: the same symbol,
 /// and the same roles of the nets of their pins, in any order, such as the legs of a ladder,
 /// each from a node of the spine to a net of its own, or loads hung from one net to the ground; an
-/// element on no net that the problem shows has no role. A chain of a `$SIGNAL_FLOW` (`$FLOW` before 0.4) is none of these,
+/// element on no net that the problem shows has no role. A chain of a `$SIGNAL_FLOW` is none of these,
 /// nor are the elements in no group as such. Each set sorted, none twice, those of fewer than three
 /// elements left out.
 fn even_sets(problem: &LevelProblem, s: &Structure) -> Vec<Vec<usize>> {
@@ -2868,80 +2501,6 @@ fn loops(next: &[Vec<usize>]) -> Option<(Vec<usize>, usize)> {
     Some((loop_of, loops))
 }
 
-fn depths(s: &Structure) -> Vec<Option<u32>> {
-    let n = s.objects.len();
-    let mut depth: Vec<Option<u32>> = vec![None; n];
-    let c = &s.connections;
-    let is_element = |k: usize| s.objects[k].role == Role::Element;
-    let conducts = |(k, pin): PinKey| s.pins(k).get(pin).is_some_and(|p| s.objects[k].device.conducts(&p.terminals));
-    let power_net = |i: usize| c.nets[i].supply || c.nets[i].ground;
-    let on_supply = |p: PinKey| s.power.supply_pins.contains(&p);
-    let pins_of = |k: usize| (0..s.pins(k).len()).map(move |j| (k, j));
-    // through the pins the current runs through, from the elements on a supply
-    let mut level: Vec<usize> =
-        s.elements.iter().copied().filter(|&k| pins_of(k).any(|p| conducts(p) && on_supply(p))).collect();
-    for &k in &level {
-        depth[k] = Some(0);
-    }
-    let mut d = 0;
-    while !level.is_empty() {
-        let mut next = BTreeSet::new();
-        for &k in &level {
-            for p in pins_of(k).filter(|p| conducts(*p)) {
-                for &i in c.nets_of.get(&p).map_or(&[][..], |v| v) {
-                    if power_net(i) {
-                        continue;
-                    }
-                    for &q in &c.nets[i].pins {
-                        if q.0 != k && is_element(q.0) && depth[q.0].is_none() && conducts(q) {
-                            next.insert(q.0);
-                        }
-                    }
-                }
-            }
-        }
-        d += 1;
-        for &k in &next {
-            depth[k] = Some(d);
-        }
-        level = next.into_iter().collect();
-    }
-    // the others through any pin: the depth of what they are connected to
-    loop {
-        let mut found = Vec::new();
-        for &k in &s.elements {
-            if depth[k].is_some() {
-                continue;
-            }
-            let mut best: Option<(u32, usize)> = None;
-            for p in pins_of(k) {
-                for &i in c.nets_of.get(&p).map_or(&[][..], |v| v) {
-                    if power_net(i) {
-                        continue;
-                    }
-                    for &q in &c.nets[i].pins {
-                        if let Some(dq) = depth[q.0].filter(|_| is_element(q.0) && q.0 != k) {
-                            if best.is_none_or(|b| (dq, q.0) < b) {
-                                best = Some((dq, q.0));
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some((dq, _)) = best {
-                found.push((k, dq));
-            }
-        }
-        if found.is_empty() {
-            break;
-        }
-        for (k, dq) in found {
-            depth[k] = Some(dq);
-        }
-    }
-    depth
-}
-
 /// Classes of elements that share a row, a union-find: each class by its smallest element.
 struct Joined {
     parent: BTreeMap<usize, usize>,
@@ -3089,20 +2648,18 @@ fn rows(problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize
                     level.insert(k, depth[k].unwrap_or(last));
                 }
             }
-            if s.language04 {
-                let above: BTreeSet<_> = above_by_facts(problem, s)
-                    .into_iter()
-                    .map(|(a, b)| (joined.find(a), joined.find(b)))
-                    .filter(|(a, b)| a != b)
-                    .collect();
-                for _ in 0..level.len() {
-                    for &(a, b) in &above {
-                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
-                            return vec![s.elements.clone()];
-                        }
-                        if level[&b] < level[&a].saturating_add(1) {
-                            level.insert(b, level[&a].saturating_add(1));
-                        }
+            let above: BTreeSet<_> = above_by_facts(problem, s)
+                .into_iter()
+                .map(|(a, b)| (joined.find(a), joined.find(b)))
+                .filter(|(a, b)| a != b)
+                .collect();
+            for _ in 0..level.len() {
+                for &(a, b) in &above {
+                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                        return vec![s.elements.clone()];
+                    }
+                    if level[&b] < level[&a].saturating_add(1) {
+                        level.insert(b, level[&a].saturating_add(1));
                     }
                 }
             }
@@ -3537,11 +3094,9 @@ pub(crate) mod tests {
         assert_eq!(s.kept.len(), 2);
         s.depth = Some(vec![Some(0); 3]);
         assert_eq!(rows(&p, &s, &mut Work::default()), vec![vec![0], vec![1], vec![2]]);
-        s.language04 = false;
-        assert_eq!(rows(&p, &s, &mut Work::default()), vec![vec![0, 1, 2]]);
     }
     use crate::resolve::tests::{fact, instance, point, problem_of};
-    use rnl_runtime::problem::ProblemGroup;
+    use rnl_runtime::problem::Reference;
 
     fn structure_of(p: &LevelProblem) -> Structure {
         let options = SolverOptions::without_time_limit();
@@ -3557,7 +3112,6 @@ pub(crate) mod tests {
         let unmarked = structure_of(&p);
         assert!(!unmarked.has(Source::SourcesDown));
         assert!(!unmarked.currents.contains_key(&(0, 1)));
-        assert!(unmarked.objects.iter().all(|o| o.device == Device::Other));
         let pin = |object, pin| PointRef::Pin { object, pin, terminal: String::new() };
         p.currents = vec![
             TerminalCurrent { pin: pin(0, 2), direction: "out".into() },
@@ -3735,126 +3289,6 @@ pub(crate) mod tests {
         assert_eq!(structure_of(&no_axis).pairs, [Pair { a: 0, b: 1, axis: None }]);
     }
 
-    #[test]
-    fn groups_nest_and_overlapping_groups_split_in_three() {
-        let mut p = problem_of((0..6).map(|_| instance()).collect(), Vec::new());
-        let group = |label: &str, members: Vec<usize>| ProblemGroup {
-            identity: 0,
-            first: true,
-            direct: true,
-            label: label.to_string(),
-            members,
-            spacing_x: None,
-            spacing_y: None,
-        };
-        p.groups =
-            vec![group("%a", vec![0, 1, 2]), group("%b", vec![2, 3]), group("%c", vec![0, 1]), group("%d", vec![4, 5])];
-        let s = structure_of(&p);
-        let nodes = &s.tree.nodes;
-        assert_eq!(nodes[0].kind, NodeKind::Root);
-        assert_eq!(nodes[0].members, vec![0, 1, 2, 3, 4, 5]);
-        // %a and %b overlap: their union, with %a alone, the shared #2, %b alone; %c nests in the
-        // first part, %d stands apart
-        let union = nodes.iter().position(|n| n.kind == NodeKind::Union(0, 1)).unwrap();
-        assert_eq!(nodes[union].members, vec![0, 1, 2, 3]);
-        assert!(nodes[union].fixed_order);
-        let parts: Vec<&Vec<usize>> = nodes[union].children.iter().map(|&c| &nodes[c].members).collect();
-        assert_eq!(parts, vec![&vec![0, 1], &vec![2], &vec![3]]);
-        // %c is the same set as the first part: it is not made twice
-        assert_eq!(nodes.len(), 6, "{nodes:?}");
-        let d = nodes.iter().position(|n| n.kind == NodeKind::Group(3)).unwrap();
-        assert_eq!(nodes[0].children, vec![union, d]);
-        assert!(nodes[0].own.is_empty());
-        let order = s.tree.post_order();
-        assert_eq!(*order.last().unwrap(), 0);
-        assert!(
-            order.iter().position(|&n| n == union)
-                > nodes[union].children.iter().map(|&c| order.iter().position(|&n| n == c)).max().unwrap()
-        );
-        assert_eq!(s.tree.lowest_common(&[0, 1]), nodes[union].children[0]);
-        assert_eq!(s.tree.lowest_common(&[0, 4]), 0);
-        // the scopes: each group, nothing outside
-        assert_eq!(s.scopes.len(), 4);
-    }
-
-    #[test]
-    fn a_group_that_overlaps_two_others_is_not_nested_and_said_so() {
-        let mut p = problem_of((0..5).map(|_| instance()).collect(), Vec::new());
-        let group = |label: &str, members: Vec<usize>| ProblemGroup {
-            identity: 0,
-            first: true,
-            direct: true,
-            label: label.to_string(),
-            members,
-            spacing_x: None,
-            spacing_y: None,
-        };
-        p.groups = vec![group("%a", vec![0, 1]), group("%b", vec![2, 3]), group("%c", vec![1, 2])];
-        let s = structure_of(&p);
-        assert_eq!(s.tree.nodes.len(), 3);
-        assert!(s.notes[0].contains("%c"), "{:?}", s.notes);
-    }
-
-    /// The tree of groups over `n` free instances with these groups, `%g0`, `%g1`, …, and the notes.
-    fn tree_of(n: usize, groups: &[Vec<usize>]) -> (GroupTree, Vec<String>) {
-        let mut p = problem_of((0..n).map(|_| instance()).collect(), Vec::new());
-        p.groups = groups
-            .iter()
-            .enumerate()
-            .map(|(i, m)| ProblemGroup {
-                identity: i,
-                first: true,
-                direct: true,
-                label: format!("%g{i}"),
-                members: m.clone(),
-                spacing_x: None,
-                spacing_y: None,
-            })
-            .collect();
-        let s = structure_of(&p);
-        (s.tree, s.notes)
-    }
-
-    #[test]
-    fn a_part_or_a_union_with_the_members_of_a_group_is_that_group() {
-        // the first part of the union of %g1 and %g2 is %g0
-        let (t, notes) = tree_of(4, &[vec![0, 1], vec![0, 1, 2], vec![2, 3]]);
-        let nodes = &t.nodes;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(nodes.len(), 5, "{nodes:?}");
-        let union = nodes.iter().position(|n| n.kind == NodeKind::Union(1, 2)).unwrap();
-        assert_eq!(nodes[0].children, vec![union]);
-        let parts: Vec<(&NodeKind, &Vec<usize>)> =
-            nodes[union].children.iter().map(|&c| (&nodes[c].kind, &nodes[c].members)).collect();
-        assert_eq!(
-            parts,
-            vec![
-                (&NodeKind::Group(0), &vec![0, 1]),
-                (&NodeKind::Part(1, 2, 1), &vec![2]),
-                (&NodeKind::Part(1, 2, 2), &vec![3])
-            ]
-        );
-        // the union of %g2 and %g3 is %g1, inside %g0: %g1 is the union, its parts what only %g2
-        // has, what both have, what only %g3 has
-        let (t, notes) = tree_of(5, &[vec![0, 1, 2, 3, 4], vec![0, 1, 2, 3], vec![2, 3], vec![0, 1, 2]]);
-        let nodes = &t.nodes;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(nodes.len(), 6, "{nodes:?}");
-        let top = nodes.iter().position(|n| n.kind == NodeKind::Group(0)).unwrap();
-        let union = nodes.iter().position(|n| n.kind == NodeKind::Union(2, 3)).unwrap();
-        assert_eq!((nodes[0].children.clone(), nodes[top].children.clone()), (vec![top], vec![union]));
-        assert_eq!(nodes[union].members, vec![0, 1, 2, 3]);
-        assert!(nodes[union].fixed_order);
-        let parts: Vec<&Vec<usize>> = nodes[union].children.iter().map(|&c| &nodes[c].members).collect();
-        assert_eq!(parts, vec![&vec![3], &vec![2], &vec![0, 1]]);
-        // a group written after the union that is one of its two groups is in it already; one with
-        // the two outer parts and not the shared one cannot be in one piece with them
-        let (t, notes) = tree_of(4, &[vec![0, 1, 2], vec![2, 3], vec![0, 1, 2], vec![0, 1, 3]]);
-        assert_eq!(t.nodes.len(), 5, "{:?}", t.nodes);
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains("%g3"), "{notes:?}");
-    }
-
     /// A fixed sequence of pseudo-random numbers below `n`, for the tests.
     pub(crate) struct Lcg(pub u64);
 
@@ -3869,60 +3303,6 @@ pub(crate) mod tests {
             let count = 2 + self.below(4) as usize;
             (0..count).map(|_| (0..n).filter(|_| self.below(2) == 0).collect()).collect()
         }
-    }
-
-    /// Groups drawn at random: the nodes nest, each set of elements is one node, the children of a
-    /// node and its own elements are its members, each once, a union's three parts are what only
-    /// its first group has, what both have and what only the second has, and every group is a
-    /// node, one of the two groups of a union, or noted.
-    #[test]
-    fn every_tree_of_groups_holds_each_set_once_and_splits_a_union_in_three() {
-        let mut rng = Lcg(0x2545_f491_4f6c_dd1d);
-        let mut unions = 0;
-        for _ in 0..500 {
-            let groups = rng.groups(6);
-            let (t, notes) = tree_of(6, &groups);
-            let nodes = &t.nodes;
-            let what = format!("{groups:?}: {nodes:?}");
-            let set = |n: usize| nodes[n].members.iter().copied().collect::<BTreeSet<usize>>();
-            for a in 0..nodes.len() {
-                for b in a + 1..nodes.len() {
-                    let (x, y) = (set(a), set(b));
-                    assert!(x.is_disjoint(&y) || x.is_subset(&y) || y.is_subset(&x), "{what}");
-                    assert!(a == 0 || x != y, "{what}");
-                }
-                let mut m: Vec<usize> = nodes[a].children.iter().flat_map(|&c| nodes[c].members.clone()).collect();
-                m.extend(nodes[a].own.iter().copied());
-                m.sort_unstable();
-                assert_eq!(m, nodes[a].members, "{what}");
-                assert!(nodes[a].children.iter().all(|&c| a == 0 || nodes[c].members.len() < nodes[a].members.len()));
-                if let NodeKind::Union(h, g) = nodes[a].kind {
-                    unions += 1;
-                    let (h, g): (BTreeSet<usize>, BTreeSet<usize>) =
-                        (groups[h].iter().copied().collect(), groups[g].iter().copied().collect());
-                    let parts: Vec<BTreeSet<usize>> = nodes[a].children.iter().map(|&c| set(c)).collect();
-                    let expected: Vec<BTreeSet<usize>> = vec![
-                        h.difference(&g).copied().collect(),
-                        h.intersection(&g).copied().collect(),
-                        g.difference(&h).copied().collect(),
-                    ];
-                    assert_eq!(parts, expected, "{what}");
-                    assert!(nodes[a].fixed_order && nodes[a].own.is_empty(), "{what}");
-                }
-            }
-            for (i, g) in groups.iter().enumerate() {
-                let g: BTreeSet<usize> = g.iter().copied().collect();
-                let in_union = nodes.iter().any(|n| match n.kind {
-                    NodeKind::Union(a, b) => {
-                        [a, b].iter().any(|&j| groups[j].iter().copied().collect::<BTreeSet<usize>>() == g)
-                    }
-                    _ => false,
-                });
-                let noted = notes.iter().any(|n| n.contains(&format!("%g{i} ")));
-                assert!(g.len() < 2 || (0..nodes.len()).any(|n| set(n) == g) || in_union || noted, "%g{i}: {what}");
-            }
-        }
-        assert!(unions > 50, "{unions}");
     }
 
     #[test]
@@ -4124,28 +3504,6 @@ pub(crate) mod tests {
         );
         // two members, nothing
         assert_eq!(pairs(&[&[4, 3], &[1, 5]]), (Vec::new(), BTreeSet::new()));
-    }
-
-    #[test]
-    fn a_net_routed_twice_is_drawn_once_with_the_pins_of_both() {
-        let mut p = problem_of(vec![instance(), instance(), instance()], Vec::new());
-        let pin = |object: usize, pin: usize| PointRef::Pin { object, pin, terminal: ["g", "d", "s"][pin].to_string() };
-        let route = |pins: Vec<PointRef>| rnl_runtime::problem::RouteIntent {
-            tree: false,
-            net: "n".to_string(),
-            mode: "auto".to_string(),
-            style: Vec::new(),
-            pins,
-            wires: Vec::new(),
-        };
-        p.routes = vec![route(vec![pin(0, 1), pin(1, 1)]), route(vec![pin(1, 1), pin(2, 0)])];
-        let s = structure_of(&p);
-        let drawn = &s.connections.drawn;
-        assert_eq!(drawn.len(), 1, "{drawn:?}");
-        assert_eq!(drawn[0].points, vec![PointId::Pin(0, 1), PointId::Pin(1, 1), PointId::Pin(2, 0)]);
-        // every pin of the net drawn to the others
-        assert_eq!(s.connections.targets_of((0, 1)), vec![(1, 1), (2, 0)]);
-        assert_eq!(s.connections.targets_of((2, 0)), vec![(0, 1), (1, 1)]);
     }
 
     #[test]

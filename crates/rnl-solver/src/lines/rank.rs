@@ -39,7 +39,7 @@ impl Rank {
         let n = 4 + 2 * usize::from(annotations) + rules.len() + ranking.layers.len();
         let layers = (0..n).map(|_| ActiveLayer { items: Vec::new(), tolerance: Q::zero() }).collect();
         Rank {
-            active: Active { layers, inert: Vec::new(), configured_only: true },
+            active: Active { layers, inert: Vec::new() },
             rules,
             annotations,
             ranking,
