@@ -1,8 +1,8 @@
 //! The viewer's session index. Definitions are parsed when files enter the library, not when a
 //! missing instance asks for them. Reload replaces the index, including removed definitions.
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::{Arc, OnceLock};
 
 use rnl_runtime::diag::{codes, Loc, Sink};
 use rnl_runtime::host::format::Reading;
@@ -14,7 +14,7 @@ struct Entry {
     definitions: Vec<LibraryDefinition>,
     /// Definition indexes that require the section selected by this root's include tree.
     sectioned: HashSet<usize>,
-    dependencies: HashMap<String, u64>,
+    dependencies: HashMap<String, Fingerprint>,
 }
 
 #[derive(Clone, Default)]
@@ -33,10 +33,19 @@ pub struct LibraryIndex {
     reformat: Vec<String>,
 }
 
-fn fingerprint(text: &str) -> u64 {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hash);
-    hash.finish()
+/// What tells a text read from another: its length and two 64-bit SipHashes of it under keys
+/// drawn once in the process, 128 bits in all. A text an entry was read from is not kept, as a
+/// library file can be large; two texts are taken for the same when their fingerprints are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Fingerprint {
+    len: usize,
+    hash: [u64; 2],
+}
+
+fn fingerprint(text: &str) -> Fingerprint {
+    static KEYS: OnceLock<[RandomState; 2]> = OnceLock::new();
+    let keys = KEYS.get_or_init(|| [RandomState::new(), RandomState::new()]);
+    Fingerprint { len: text.len(), hash: [keys[0].hash_one(text), keys[1].hash_one(text)] }
 }
 
 impl LibraryIndex {
@@ -557,6 +566,25 @@ mod tests {
         index.update(&paths, &files, false);
         index.update(&[], &files, false);
         assert!(index.candidates("fresh", false).is_empty());
+    }
+
+    #[test]
+    fn a_fingerprint_tells_texts_of_the_same_length_apart() {
+        let text = ".subckt old p n
+.ends
+";
+        let copy: String = text.chars().collect();
+        assert_eq!(fingerprint(text), fingerprint(&copy));
+        assert_ne!(
+            fingerprint(text),
+            fingerprint(
+                ".subckt new p n
+.ends
+"
+            )
+        );
+        assert_ne!(fingerprint(text), fingerprint(&format!("{text} ")));
+        assert_eq!(fingerprint(text).len, text.len());
     }
 
     #[test]

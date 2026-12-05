@@ -2937,6 +2937,7 @@ dependencies = [
 name = "rnl-view"
 version = "0.6.5"
 dependencies = [
+ "libm",
  "rnl-host-spectre",
  "rnl-host-spice",
  "rnl-render",

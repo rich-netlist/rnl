@@ -6,6 +6,8 @@
 //! The evaluator takes numbers with their scale factors (SPICE's `1meg`, `2u`; Spectre's `1M`,
 //! `2u`), the operators `+ - * / ^ **`, parentheses, and the common functions. Anything else, such
 //! as a string, a condition or a function the netlist defines, gives no number and no diagnostic.
+//! The powers and the functions that are not exact in IEEE arithmetic are libm's, so that a number
+//! is the same on every platform, WebAssembly included, to the last bit.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -542,7 +544,7 @@ impl Parser<'_> {
         if self.eat(&Tok::Pow) {
             // right to left: 2^3^2 is 2^9
             let exp = self.unary()?;
-            return Some(base.powf(exp));
+            return Some(libm::pow(base, exp));
         }
         Some(base)
     }
@@ -588,26 +590,26 @@ fn function(name: &str, a: &[f64]) -> Option<f64> {
     Some(match name {
         "sqrt" => one()?.sqrt(),
         "abs" => one()?.abs(),
-        "exp" => one()?.exp(),
-        "log" | "ln" => one()?.ln(),
-        "log10" => one()?.log10(),
+        "exp" => libm::exp(one()?),
+        "log" | "ln" => libm::log(one()?),
+        "log10" => libm::log10(one()?),
         "int" | "trunc" => one()?.trunc(),
         "floor" => one()?.floor(),
         "ceil" => one()?.ceil(),
-        "sin" => one()?.sin(),
-        "cos" => one()?.cos(),
-        "tan" => one()?.tan(),
-        "atan" => one()?.atan(),
-        "sinh" => one()?.sinh(),
-        "cosh" => one()?.cosh(),
-        "tanh" => one()?.tanh(),
+        "sin" => libm::sin(one()?),
+        "cos" => libm::cos(one()?),
+        "tan" => libm::tan(one()?),
+        "atan" => libm::atan(one()?),
+        "sinh" => libm::sinh(one()?),
+        "cosh" => libm::cosh(one()?),
+        "tanh" => libm::tanh(one()?),
         "pow" => {
             let (x, y) = two()?;
-            x.powf(y)
+            libm::pow(x, y)
         }
         "pwr" => {
             let (x, y) = two()?;
-            x.signum() * x.abs().powf(y)
+            x.signum() * libm::pow(x.abs(), y)
         }
         "min" if !a.is_empty() => a.iter().copied().fold(f64::INFINITY, f64::min),
         "max" if !a.is_empty() => a.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -712,6 +714,27 @@ Xc n3 0 cyc
 
     fn close(a: Option<f64>, b: f64) -> bool {
         a.is_some_and(|a| (a - b).abs() <= 1e-12 * b.abs().max(1e-30))
+    }
+
+    #[test]
+    fn the_powers_and_functions_are_libms() {
+        let same =
+            |text: &str, want: f64| assert_eq!(eval(text, false).map(f64::to_bits), Some(want.to_bits()), "{text}");
+        same("2 ^ 0.3", libm::pow(2.0, 0.3));
+        same("1.7 ** 2.9", libm::pow(1.7, 2.9));
+        same("pow(3, 0.7)", libm::pow(3.0, 0.7));
+        same("pwr(-3, 0.7)", -libm::pow(3.0, 0.7));
+        same("exp(0.3)", libm::exp(0.3));
+        same("ln(7)", libm::log(7.0));
+        same("log(7)", libm::log(7.0));
+        same("log10(7)", libm::log10(7.0));
+        same("sin(0.7)", libm::sin(0.7));
+        same("cos(0.7)", libm::cos(0.7));
+        same("tan(0.7)", libm::tan(0.7));
+        same("atan(0.7)", libm::atan(0.7));
+        same("sinh(0.7)", libm::sinh(0.7));
+        same("cosh(0.7)", libm::cosh(0.7));
+        same("tanh(0.7)", libm::tanh(0.7));
     }
 
     #[test]
