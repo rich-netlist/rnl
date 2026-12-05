@@ -16,7 +16,8 @@
 use std::fmt;
 
 use super::{
-    applies_to, apply, carried, carrier, file_records, in_mode, record_line, record_type, records_of, span, Edit, Lines,
+    applies_to, apply, carried, carrier, carrier_in_mode, file_records, record_line, record_type, records_of, span,
+    Edit, Lines,
 };
 use crate::diag::{codes, Code, Severity, Sink};
 use crate::host::{file_name, HostDocument, Level, LevelId, LevelKind, Record};
@@ -158,7 +159,7 @@ pub fn replace_records(
     let file = lv.file.as_str();
     let at = record_line(doc, level, text).map_err(|(a, b)| no_place(doc, level, a, b))?;
     let marker = carrier(doc, file, text);
-    let carrier_here = in_mode(doc, file, at, marker);
+    let carrier_here = carrier_in_mode(doc, file, at, marker);
 
     // the lines given, without the blank ones before and after them, each behind the carrier
     let given: Vec<&str> = records.lines().collect();
