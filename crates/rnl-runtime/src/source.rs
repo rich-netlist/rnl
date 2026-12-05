@@ -109,29 +109,34 @@ pub fn prefer_filename(paths: &mut [String], name: &str) {
 }
 
 /// Resolve a host include, keeping relative paths authoritative. A fallback is a tool setting,
-/// not a change to the meaning of a path containing directory components.
+/// not a change to the meaning of a path containing directory components. With the path, the
+/// text of the file when finding it read it, so that the file is not read again: none when the
+/// path has directory components, which is taken without reading it, or when no file is found.
 pub fn resolve_include(
     provider: &dyn Provider,
     from: &str,
     target: &str,
     sink: &mut crate::diag::Sink,
     loc: crate::diag::Loc,
-) -> String {
+) -> (String, Option<String>) {
     let relative = join(&dirname(from), target);
-    if target.contains(['/', '\\', ':']) || provider.read(&relative).is_some() {
-        return relative;
+    if target.contains(['/', '\\', ':']) {
+        return (relative, None);
+    }
+    if let Some(text) = provider.read(&relative) {
+        return (relative, Some(text));
     }
     for candidate in provider.include_candidates(target) {
-        if provider.read(&candidate).is_some() {
+        if let Some(text) = provider.read(&candidate) {
             sink.hint(
                 codes::HOST_INCLUDE_VIA_SEARCH_PATH,
                 format!("include {target} resolved through the file pool or PATH to {candidate}"),
                 Some(loc),
             );
-            return candidate;
+            return (candidate, Some(text));
         }
     }
-    relative
+    (relative, None)
 }
 
 /// Files held in memory: for tests, WASM and bundled packages. Its directories are searched as

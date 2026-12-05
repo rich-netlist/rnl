@@ -34,10 +34,12 @@ pub trait Format: Sync {
     fn finish(&self, cx: &mut Reading);
 }
 
-/// One file to read: its path, the file level it is read into, the circuit its elements outside
-/// subcircuits belong to (6.1), and the include chain that led to it, as `path#section` keys.
+/// One file to read: its path and text, the file level it is read into, the circuit its elements
+/// outside subcircuits belong to (6.1), and the include chain that led to it, as `path#section`
+/// keys. The text is the one the reading chose the file's format by, read once.
 pub struct FileRead<'a> {
     pub path: &'a str,
+    pub text: &'a str,
     pub level: LevelId,
     pub circ: LevelId,
     /// The main file, whose first line is a title when it starts in SPICE mode (2.2).
@@ -155,7 +157,7 @@ impl<'a> Reading<'a> {
         let stack = [format!("{path}#")];
         format.read_file(
             &mut cx,
-            &FileRead { path: &path, level: 0, circ: 0, main: main_file, stack: &stack, section: None },
+            &FileRead { path: &path, text: &text, level: 0, circ: 0, main: main_file, stack: &stack, section: None },
         );
         for extra in includes {
             cx.include(extra, None, 1, &fname, &path, 0, 0, &stack, false);
@@ -240,7 +242,7 @@ impl<'a> Reading<'a> {
         stack: &[String],
         explicit: bool,
     ) {
-        let full = resolve_include(self.provider, path, target, self.sink, Loc::line(fname, no));
+        let (full, text) = resolve_include(self.provider, path, target, self.sink, Loc::line(fname, no));
         let key = format!("{}#{}", full, section.unwrap_or("").to_lowercase());
         if stack.contains(&key) {
             self.sink.error(
@@ -250,7 +252,7 @@ impl<'a> Reading<'a> {
             );
             return;
         }
-        let Some(text) = self.provider.read(&full) else {
+        let Some(text) = text.or_else(|| self.provider.read(&full)) else {
             self.sink.error(
                 codes::HOST_INCLUDE_NOT_FOUND,
                 format!("the included file {target} cannot be found"),
@@ -272,7 +274,7 @@ impl<'a> Reading<'a> {
         self.note_format(&display, k, default);
         let mut st = stack.to_vec();
         st.push(key);
-        let read = FileRead { path: &full, level: child, circ, main: false, stack: &st, section };
+        let read = FileRead { path: &full, text: &text, level: child, circ, main: false, stack: &st, section };
         self.formats.list[k].read_file(self, &read);
     }
 

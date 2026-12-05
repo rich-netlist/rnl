@@ -56,12 +56,9 @@ impl Format for Text {
     /// Keep the file's text, and note at its include, or at its first line when it is opened, that
     /// it is not read.
     fn read_file(&self, cx: &mut Reading, file: &FileRead) {
-        let Some(text) = cx.provider.read(file.path) else {
-            return;
-        };
         let fname = cx.display(file.path);
         if !cx.doc.sources.iter().any(|(f, _)| *f == fname) {
-            cx.doc.sources.push((fname.clone(), text));
+            cx.doc.sources.push((fname.clone(), file.text.to_string()));
         }
         let shown = file_name(&fname);
         let message = match language(file.path) {

@@ -441,7 +441,7 @@ impl Format for Spectre {
 
     fn read_file(&self, cx: &mut Reading, file: &FileRead) {
         let mode = start_mode(file.path);
-        Reader { cx }.read_file(file.path, file.level, file.circ, file.main, mode, file.stack, file.section);
+        Reader { cx }.read_file(file.path, file.text, file.level, file.circ, file.main, mode, file.stack, file.section);
     }
 
     fn finish(&self, cx: &mut Reading) {
@@ -470,6 +470,7 @@ impl Reader<'_, '_> {
     fn read_file(
         &mut self,
         path: &str,
+        text: &str,
         level: LevelId,
         circ: LevelId,
         main: bool,
@@ -477,10 +478,9 @@ impl Reader<'_, '_> {
         stack: &[String],
         section: Option<&str>,
     ) {
-        let Some(text) = self.cx.provider.read(path) else { return };
         let fname = self.cx.display(path);
         if !self.cx.doc.sources.iter().any(|(f, _)| *f == fname) {
-            self.cx.doc.sources.push((fname.clone(), text.clone()));
+            self.cx.doc.sources.push((fname.clone(), text.to_string()));
         }
         let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
         let mut st = State { mode, insensitive: false, cur: level, circ, stack: Vec::new() };
@@ -1681,6 +1681,33 @@ mod tests {
         let names: Vec<&str> = doc.main().instances.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, vec!["R2"]);
         assert_eq!(doc.levels[1].section.as_deref(), Some("tt"));
+    }
+
+    /// Files in memory, with the number of times each is read.
+    struct Counting(MemoryProvider, std::cell::RefCell<std::collections::BTreeMap<String, usize>>);
+
+    impl Provider for Counting {
+        fn read(&self, path: &str) -> Option<String> {
+            *self.1.borrow_mut().entry(path.to_string()).or_default() += 1;
+            self.0.read(path)
+        }
+    }
+
+    #[test]
+    fn a_file_is_read_once_for_each_include_of_it() {
+        // two sections of one library: the library is read once for each include, the main file
+        // once
+        let net = "// t\nsimulator lang=spectre\ninclude \"lib.scs\" section=ff\ninclude \"lib.scs\" section=tt\n";
+        let lib = "simulator lang=spectre\nlibrary models\nsection ff\nR1 (a 0) resistor r=1\nendsection ff\n\
+                   section tt\nR2 (a 0) resistor r=2\nendsection tt\nendlibrary\n";
+        let p = Counting(MemoryProvider::new().with("a.scs", net).with("lib.scs", lib), Default::default());
+        let mut sink = Sink::new();
+        let doc = read("a.scs", &p, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        let names: Vec<&str> = doc.main().instances.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["R1", "R2"]);
+        let reads: Vec<(String, usize)> = p.1.into_inner().into_iter().collect();
+        assert_eq!(reads, [("a.scs".to_string(), 1), ("lib.scs".to_string(), 2)]);
     }
 
     #[test]
