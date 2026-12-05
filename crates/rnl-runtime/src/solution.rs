@@ -1168,9 +1168,15 @@ impl<'a> LevelFinisher<'a> {
     /// Within [`checking_whole`], that a reading of the whole document `doc` gives the record
     /// `finished` as well: a level's numbers read of its file alone are those of the whole document.
     fn same_as_whole(&self, doc: HostDocument, files: &dyn Provider, record: &str, finished: &str) {
-        let whole = Options { only_file: None, ..self.options.clone() };
+        let whole = Options { only_file: None, only_level: None, ..self.options.clone() };
         let read = interpret_numbering(doc, files, &whole, &mut AuthoredCounts::default(), false);
         assert_eq!(self.checked(&read, record), finished, "the level's numbers read of its file alone");
+    }
+
+    /// Whether a record finished is finished on the whole document as well: within
+    /// [`checking_whole`], and in a debug build for a reading of one level ([`Options::only_level`]).
+    fn checks_whole(&self) -> bool {
+        checking_whole_now() || (cfg!(debug_assertions) && self.options.only_level.is_some())
     }
 
     /// The level of the records finished.
@@ -1189,7 +1195,7 @@ impl<'a> LevelFinisher<'a> {
         let file = level.file.clone();
         level.records.retain(|r| r.file != file || record_type(r) != "generated");
         level.records.push(placed(record, &file, level.end_line.max(1)));
-        let whole = CHECK_WHOLE.with(Cell::get).then(|| doc.clone());
+        let whole = self.checks_whole().then(|| doc.clone());
         let read = interpret_numbering(doc, files, &self.options, &mut self.counts.borrow_mut(), true);
         let finished = self.checked(&read, record);
         if let Some(whole) = whole {
@@ -1212,7 +1218,7 @@ impl<'a> LevelFinisher<'a> {
         record: &str,
         counts: &mut AuthoredCounts,
     ) -> String {
-        let whole = CHECK_WHOLE.with(Cell::get).then(|| doc.clone());
+        let whole = self.checks_whole().then(|| doc.clone());
         let options = Options { only_file: self.written_scope.clone(), ..self.options.clone() };
         let read = interpret_numbering(doc, files, &options, counts, false);
         let finished = self.checked(&read, record);
