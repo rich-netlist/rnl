@@ -12,6 +12,9 @@
 //! (`split`), and each such run is as wide as an estimate by the classes of its grapheme clusters
 //! (`estimate`), which a frontend centres the run on.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use rnl_runtime::geom::Pt;
 use rnl_runtime::markup::{Run, RunStyle};
 use unicode_segmentation::UnicodeSegmentation;
@@ -283,6 +286,10 @@ struct Root {
     reach: (f64, f64),
 }
 
+/// A list of runs measured where its levels count from a level and its size is a size: where the
+/// list is, its length, the level and the size's bits.
+type Measure = (usize, usize, i32, u64);
+
 struct Lay {
     bold: bool,
     italic: bool,
@@ -291,6 +298,23 @@ struct Lay {
     least: f64,
     pieces: Vec<Piece>,
     bars: Vec<Bar>,
+    /// The widths and reaches of the numerators, denominators and radicands, each measured once. A
+    /// fraction or a root is measured with what it holds, by each fraction or root around it and
+    /// again where it is placed: without these, a list nested `d` deep is measured some `d²` times.
+    widths: RefCell<HashMap<Measure, f64>>,
+    reaches: RefCell<HashMap<Measure, (f64, f64)>>,
+}
+
+fn measure(runs: &[Run], base: i32, s: f64) -> Measure {
+    #[cfg(test)]
+    MEASURED.with(|m| m.set(m.get() + 1));
+    (runs.as_ptr() as usize, runs.len(), base, s.to_bits())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread looked for a measure of a list of runs.
+    static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Lay {
@@ -319,7 +343,12 @@ impl Lay {
 
     /// The width of runs whose levels count from `base`, where the size is `s`.
     fn width(&self, runs: &[Run], base: i32, s: f64) -> f64 {
-        runs.iter()
+        let key = measure(runs, base, s);
+        if let Some(&w) = self.widths.borrow().get(&key) {
+            return w;
+        }
+        let w = runs
+            .iter()
             .map(|r| match r {
                 Run::Text { text, style } => {
                     let (size, _) = script(i32::from(style.level) - base, s);
@@ -336,7 +365,9 @@ impl Lay {
                     self.width(num, base, small).max(self.width(den, base, small)) + FRAC_SPACE * size
                 }
             })
-            .sum()
+            .sum();
+        self.widths.borrow_mut().insert(key, w);
+        w
     }
 
     /// How far above the baseline of a run of size `size` in `face` the middle of its overline is.
@@ -384,8 +415,12 @@ impl Lay {
     /// How far below and above the baseline the em boxes of runs whose levels count from `base`,
     /// where the size is `s`, and their overlines reach: at least as far as an em box of size `s`.
     fn reach(&self, runs: &[Run], base: i32, s: f64) -> (f64, f64) {
+        let key = measure(runs, base, s);
+        if let Some(&r) = self.reaches.borrow().get(&key) {
+            return r;
+        }
         let (bottom, top) = self.face(false).em_box();
-        runs.iter().fold((bottom * s, top * s), |(lo, hi), r| {
+        let reach = runs.iter().fold((bottom * s, top * s), |(lo, hi), r| {
             let (l, h) = match r {
                 Run::Text { style, .. } => {
                     let (size, shift) = script(i32::from(style.level) - base, s);
@@ -407,7 +442,9 @@ impl Lay {
                 }
             };
             (lo.min(l), hi.max(h))
-        })
+        });
+        self.reaches.borrow_mut().insert(key, reach);
+        reach
     }
 
     /// Place runs whose levels count from `base`, where the size is `s`, from `u` on the baseline
@@ -519,6 +556,8 @@ pub fn lay_out(t: &mut TextPrim, scale: f64) -> [f64; 4] {
         least: LEAST_BAR / scale,
         pieces: Vec::new(),
         bars: Vec::new(),
+        widths: RefCell::default(),
+        reaches: RefCell::default(),
     };
     let n = t.lines.len() as f64;
     let pitch = face.line_height() * s;
@@ -838,6 +877,27 @@ mod tests {
         close(&[t.runs[0].width, t.runs[1].width], &[b, i]);
         close(&[t.bars[0].a.0, t.bars[0].a.1, t.bars[0].b.0, t.bars[0].b.1], &[10.0 + b, 21.88, 10.0 + b + i, 21.88]);
         close(&[bbox[0], bbox[2]], &[10.0, 10.0 + b + i + 0.25 * 2.32]);
+    }
+
+    #[test]
+    fn nested_fractions_and_roots_are_measured_once_each() {
+        // looks for a measure as a formula of fractions and roots nested `d` deep is laid out
+        let looks = |d: usize| {
+            let mut s = String::from("x");
+            for i in 0..d {
+                s = if i % 3 == 2 { format!("\\sqrt{{{s}}}") } else { format!("\\frac{{{s}}}{{y_{{{i}}}}}") };
+            }
+            let (mut t, _) = text("", "start", "baseline", false);
+            t.lines = rnl_runtime::markup::parse_with_name_formats(&format!("\\({s}\\)"), true);
+            MEASURED.with(|m| m.set(0));
+            lay_out(&mut t, 14.0);
+            assert_eq!((t.runs[0].text.as_str(), t.bars.len()), ("x", d + 3 * (d / 3)));
+            MEASURED.with(|m| m.get())
+        };
+        // a few for each part nested: twice as deep, twice as many (247 and 497; measured again by
+        // each fraction and root around them, 9210 and 66720)
+        let (a, b) = (looks(30), looks(60));
+        assert!(b <= 2 * a + 20 && a <= 20 * 30, "{a} {b}");
     }
 
     #[test]
