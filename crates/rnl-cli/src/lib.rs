@@ -2,7 +2,6 @@
 //! files, such as dialect detection, the bundled packages and the level status, comes from
 //! `rnl-view`; the solver is `rnl-solver`. The conformance tests use them too.
 
-pub mod codec;
 pub mod dump;
 pub mod explain;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,12 +16,10 @@ pub mod preview;
 pub mod problem;
 pub mod profile;
 pub mod progress;
-pub mod provider;
 pub mod replace;
 pub mod respace;
 pub mod solve;
 pub mod solver_table;
-pub mod walk;
 
 /// Core version and source revision shared by the CLI and the desktop About dialog.
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -36,7 +33,8 @@ use rnl_runtime::host::HostDocument;
 use rnl_runtime::source::Provider;
 use rnl_runtime::{Interpretation, Options};
 
-pub use provider::{path_str, FsProvider};
+// the files on disk, from `rnl-files`, where they were before it under these names
+pub use rnl_files::{codec, path_str, provider, walk, FsProvider};
 pub use rnl_view::{bundled, is_spectre, level_status, status_lines};
 
 /// Read a host document with the adapter its dialect needs, with the bundled packages under

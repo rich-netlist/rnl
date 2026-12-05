@@ -372,6 +372,7 @@ version = "0.6.5"
 dependencies = [
  "resvg",
  "rnl-edit",
+ "rnl-files",
  "rnl-render",
  "rnl-runtime",
  "rnl-solver",
@@ -391,6 +392,15 @@ dependencies = [
  "rnl-view",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rnl-files"
+version = "0.6.5"
+dependencies = [
+ "rnl-runtime",
+ "rnl-view",
+ "serde",
 ]
 
 [[package]]
@@ -506,7 +516,7 @@ dependencies = [
 name = "rnl-viewer-files"
 version = "0.6.5"
 dependencies = [
- "rnl-cli",
+ "rnl-files",
  "rnl-runtime",
  "serde",
  "serde_json",

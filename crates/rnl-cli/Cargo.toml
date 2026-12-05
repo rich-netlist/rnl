@@ -36,6 +36,7 @@ rnl-runtime.workspace = true
 rnl-render.workspace = true
 rnl-view.workspace = true
 rnl-edit.workspace = true
+rnl-files.workspace = true
 rnl-solver.workspace = true
 rnl-solver-io = { path = "../rnl-solver-io" }
 serde.workspace = true

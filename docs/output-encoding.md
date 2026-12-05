@@ -1,6 +1,6 @@
 # Native output encoding (§3.1)
 
-The CLI and desktop share [`rnl-cli::codec`](../crates/rnl-cli/src/codec.rs).
+The CLI and desktop share [`rnl-files::codec`](../crates/rnl-files/src/codec.rs).
 They read valid UTF-8 (removing one encoding BOM from the in-memory text), otherwise
 Latin-1. The default output choice, `preserve`, writes UTF-8 with its original BOM
 state or Latin-1 as appropriate. A source created in memory uses UTF-8. If unmarked
@@ -66,7 +66,7 @@ caller must handle an unrepresentable character. Desktop IPC accepts the optiona
 
 ## Regression evidence
 
-- [`codec.rs`](../crates/rnl-cli/src/codec.rs): byte roundtrips for Latin-1, UTF-8,
+- [`codec.rs`](../crates/rnl-files/src/codec.rs): byte roundtrips for Latin-1, UTF-8,
   BOM, a leading text U+FEFF distinct from the encoding BOM, CRLF and missing final
   newline; Latin-1 rejection and explicit conversion. Explicit conversion and new or
   edited unmarked UTF-8 sources preserve leading text U+FEFF when reopened.

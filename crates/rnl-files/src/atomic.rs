@@ -46,7 +46,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     write_in_place(&at, bytes)
 }
 
-/// Replace the contents of the file at `path` as a file of its folder alone, as opening a project does (project.rs), or make
+/// Replace the contents of the file at `path` as a file of its folder alone, as opening a project does (`rnl-viewer-files`, project.rs), or make
 /// it: where the file has other names (hard links), which may be anywhere, a new file with the new bytes takes this name and
 /// the others keep the old file, which `write` would change for all of them. Else as `write`, which on Windows replaces a
 /// file by a rename too, unless a program holds it open.
