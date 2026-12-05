@@ -149,15 +149,19 @@ fn read_with_text(
 }
 
 /// Within `rnl_runtime::solution::checking_whole`, the document with `text` as the level's file read
-/// whole, when the readings of the check are of the level's file alone; none otherwise.
+/// whole, when the readings of the check are of the level's file alone, or of the level alone; in a
+/// debug build too for a reading of the level alone (`Options::only_level`); none otherwise.
 fn whole_as_well(ctx: &Context<'_>, text: &str) -> Option<std::rc::Rc<Interpretation>> {
-    if !rnl_runtime::solution::checking_whole_now() || ctx.runtime.only_file.is_none() {
+    let alone = ctx.runtime.only_level.is_some();
+    if !(rnl_runtime::solution::checking_whole_now() || (cfg!(debug_assertions) && alone))
+        || (ctx.runtime.only_file.is_none() && !alone)
+    {
         return None;
     }
     let mut overlay = MemoryProvider::new();
     overlay.insert(ctx.host_path, text);
     let layered = Layered { layers: vec![&overlay, ctx.files] };
-    let opts = Options { generated: true, problems: true, only_file: None, ..ctx.runtime.clone() };
+    let opts = Options { generated: true, problems: true, only_file: None, only_level: None, ..ctx.runtime.clone() };
     let mut counts = ctx.original.authored_counts();
     let read = rnl_view::read_noting_taking(ctx.entry, ctx.dialect, ctx.formats, &layered, &opts, &mut counts);
     Some(read.expect("the whole document read as well").interpretation)
@@ -328,7 +332,9 @@ fn comparison_diagnostics(read: &Interpretation, file: &str) -> Vec<String> {
 /// Within `checking_whole`, that the level's part of `per_file`, a reading of the level's file
 /// alone, is that of `whole`, the whole document read with the same text: its problem, view,
 /// numbering, the ids and places of the objects of the problem, the statements failed and the
-/// diagnostics in the level's file, the running ids renumbered by first appearance.
+/// diagnostics in the level's file, the running ids renumbered by first appearance. A reading of
+/// the level alone (`Options::only_level`) builds none of the other levels of the file, so the
+/// statements failed and the diagnostics in the file are only among the whole document's.
 fn same_level_part(ctx: &Context<'_>, per_file: &Interpretation, whole: &Interpretation) {
     let level = ctx.problem.level;
     let file = &ctx.original.doc.levels[level].file;
@@ -352,14 +358,23 @@ fn same_level_part(ctx: &Context<'_>, per_file: &Interpretation, whole: &Interpr
         for id in document.objects.iter_mut().chain(&mut document.usages) {
             ids.optional(id);
         }
-        format!(
-            "{problem:?}\n{view:?}\n{:?}\n{document:?}\n{:?}\n{:?}\n{diagnostics:?}",
+        let failed: Vec<String> = i.failed.iter().filter(|x| x.start.file == *file).map(|x| format!("{x:?}")).collect();
+        let level = format!(
+            "{problem:?}\n{view:?}\n{:?}\n{document:?}\n{:?}",
             i.numbering.iter().find(|n| n.level == level),
             rnl_runtime::previous::drawn(ctx.problem, i),
-            i.failed.iter().filter(|x| x.start.file == *file).collect::<Vec<_>>(),
-        )
+        );
+        (level, failed, diagnostics)
     };
-    assert!(part(per_file) == part(whole), "the level read of its file alone is not as the whole document has it");
+    let (alone, whole) = (part(per_file), part(whole));
+    if ctx.runtime.only_level.is_some() {
+        assert!(alone.0 == whole.0, "the level read alone is not as the whole document has it");
+        let among = |a: &[String], b: &[String]| a.iter().all(|x| b.contains(x));
+        assert!(among(&alone.1, &whole.1), "the level read alone fails a statement the whole document does not");
+        assert!(among(&alone.2, &whole.2), "the level read alone reports what the whole document does not");
+    } else {
+        assert!(alone == whole, "the level read of its file alone is not as the whole document has it");
+    }
 }
 
 /// Why a record does not read back when objects of the level are lost in it: an object the solve

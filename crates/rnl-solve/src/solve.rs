@@ -744,15 +744,24 @@ fn pass(
         if !watch(Mark::Level(&progress)) {
             return Err(CANCELLED.to_string());
         }
+        // A level but the last is read alone, and its record checked so (`Options::only_level`):
+        // the level is the one the whole document builds, without building the others again for
+        // each. The last is read whole, so that the reading of its record back is the whole
+        // document's ([`Readings::written`]).
+        let alone = (k + 1 < count).then_some(level);
         // the document as written so far: the lines of this level have moved if one before it in
         // its file was written back
-        let r = match current.take() {
-            Some(r) => r,
+        // and the level it was read alone for, if it was
+        let (r, read_alone) = match current.take() {
+            Some(r) => (r, None),
             None => {
                 let reading = clock.elapsed();
-                let r = Rc::new(read(&memory, &runtime)?);
+                let r = Rc::new(read(&memory, &Options { only_level: alone, ..runtime.clone() })?);
                 read_seconds = clock.elapsed() - reading;
-                r
+                if alone.is_some() && (cfg!(debug_assertions) || rnl_runtime::solution::checking_whole_now()) {
+                    same_problem_as_whole(&r, &read(&memory, &runtime)?, level, &title);
+                }
+                (r, alone)
             }
         };
         let p = r
@@ -770,10 +779,11 @@ fn pass(
         // from the reading above, in the caller's scope.
         let scope =
             (!options.whole_readings).then(|| rnl_runtime::solution::level_file_scope(&r.doc, p.level)).flatten();
-        let junction_runtime = Options { only_file: runtime.only_file.clone().or(scope), ..runtime.clone() };
+        let junction_runtime =
+            Options { only_file: runtime.only_file.clone().or(scope), only_level: alone, ..runtime.clone() };
         // the level's limit of time, or of safety, less what junction placement and the write take
         let reserve = Reserve::of(solver, p, clock, || {
-            if runtime.only_file == junction_runtime.only_file {
+            if runtime.only_file == junction_runtime.only_file && read_alone == junction_runtime.only_level {
                 return Ok(read_seconds);
             }
             // Only a finite budget needs the timing of a separate reading in the trial scope.
@@ -1012,7 +1022,8 @@ fn pass(
                         let Some(lv) = r.doc.levels.iter().find(|l| l.file == other) else { continue };
                         let at = normalize(&lv.path);
                         let text = text_of(&r, &both, &other, &at)?;
-                        let out = remove_generated_with_header(&r.doc, p.level, &other, &text, &version_of(&r, &other));
+                        let out =
+                            remove_generated_with_header(&r.doc, p.level, &other, &text, &version_of(&before, &other));
                         texts.push((at, out));
                     }
                 }
@@ -1045,6 +1056,14 @@ fn pass(
     let read: Vec<String> = files.read.take().into_iter().filter(|p| !packages.contains(p)).collect();
     let readings = Readings { before: Some(before), written: last_read_back };
     Ok(SolveRun { entry, levels, not_solved, files: solved_files, read, errors, readings })
+}
+
+/// That the problem of the level `level`, titled `title`, read with the level alone (`alone`) is the
+/// one the whole document (`whole`) gives it: in a debug build and within
+/// `rnl_runtime::solution::checking_whole`.
+fn same_problem_as_whole(alone: &Interpretation, whole: &Interpretation, level: usize, title: &str) {
+    let of = |r: &Interpretation| r.problems.iter().find(|p| p.level == level && p.title == title).cloned();
+    assert_eq!(of(alone), of(whole), "the problem of {title} read alone");
 }
 
 /// The text of a file as the reading `r` found it, which the positions of its records refer to; read
