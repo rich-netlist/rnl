@@ -329,11 +329,15 @@ fn solve_exact_mode(
             count(usize::try_from(routing.expansions).unwrap_or(usize::MAX), "cell")
         ));
     }
-    if !routing.forced.is_empty() {
+    // each net joined through obstacles, which the ranking counts as left in the parts the search
+    // left it in (`Routing::joins_left`)
+    for f in &routing.forced {
         notes.push(format!(
-            "{} ROUTE trees joined through obstacles after bounded routing: {}",
-            routing.forced.len(),
-            routing.forced.iter().map(|n| format!("&{n}")).collect::<Vec<_>>().join(", ")
+            "the ROUTE of &{} is joined through obstacles, its wires drawn across what is in the way: the search left \
+             it in {} parts, as {}",
+            f.net,
+            f.parts,
+            f.failure.reason()
         ));
     }
     let mut unrouted = Vec::new();

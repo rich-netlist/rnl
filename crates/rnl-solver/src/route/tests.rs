@@ -71,7 +71,7 @@ fn exhausted_shared_budget_skips_the_grid_and_still_connects_every_anchor() {
     assert_eq!(report.work, 0);
     assert_eq!(expansions, 0);
     assert!(all_anchors_connected(&layout.nets[0], &out[0]));
-    assert!(out[0].forced);
+    assert!(out[0].forced.is_some());
 }
 
 fn all_anchors_connected(net: &NetIn, out: &NetOut) -> bool {
@@ -110,7 +110,7 @@ fn modern_routing_finishes_and_counts_a_budget_limited_tree() {
     assert_eq!(work, 3);
     assert_eq!(outs[0].parts, 1);
     assert_eq!(outs[0].failure, None);
-    assert!(outs[0].forced);
+    assert!(outs[0].forced.is_some());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
     assert_eq!(route_layout(&l, 3), (outs, work));
 }
@@ -120,7 +120,7 @@ fn modern_routing_connects_a_walled_in_pin_as_a_reported_last_resort() {
     let walls = [[-5, 1, 5, 5], [-5, -5, 5, -1], [-5, -5, -1, 5], [1, -5, 5, 5]];
     let l = layout(&walls, vec![net(vec![anchor(0, 0, None), anchor(20, 0, WEST), anchor(20, 10, NORTH)])]);
     let (outs, _) = route_layout(&l, 100_000);
-    assert!(outs[0].forced);
+    assert!(outs[0].forced.is_some());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
     assert_eq!(outs[0].parts, 1);
 }
@@ -130,13 +130,13 @@ fn text_boxes_are_soft_obstacles_in_modern_routing() {
     let mut l = layout(&[], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
     l.texts = vec![boxed([3, -1, 7, 1])];
     let (outs, _) = route_layout(&l, 100_000);
-    assert!(!outs[0].forced);
+    assert!(outs[0].forced.is_none());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
     assert!(outs[0].wires.iter().flat_map(|w| w.vertices.windows(2)).all(|w| !meets_inside(&l.texts[0], &w[0], &w[1])));
     // A text cannot prevent a connection, even when it covers the entire routing lattice.
     l.texts = vec![boxed([-100, -100, 100, 100])];
     let (outs, _) = route_layout(&l, 100_000);
-    assert!(!outs[0].forced);
+    assert!(outs[0].forced.is_none());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
 }
 
@@ -262,10 +262,12 @@ fn modern_solve_preserves_tree_identity_and_reports_forced_connections() {
     let solved = crate::driver::tree_only(|| crate::solve(&p, &options));
     assert_eq!(solved.solution.wires.len(), 2);
     assert!(solved.report.unrouted.is_empty());
+    // each tree said on its own, with the parts the search left it in
+    let forced: Vec<&String> = solved.report.notes.iter().filter(|n| n.contains("joined through obstacles")).collect();
+    assert_eq!(forced.len(), 2, "{:?}", solved.report.notes);
     assert!(
-        solved.report.notes.iter().any(|n| n.starts_with("2 ROUTE trees joined through obstacles")),
-        "{:?}",
-        solved.report.notes
+        forced.iter().all(|n| n.starts_with("the ROUTE of &shared") && n.contains("left it in 2 parts")),
+        "{forced:?}"
     );
     for wire in &solved.solution.wires {
         let allowed = if wire.route == 0 {
@@ -325,7 +327,9 @@ fn a_pin_position_does_not_become_an_electrical_junction_during_fallback() {
             pins: vec![PointRef::Pin { object: 1, pin: 0, terminal: "g".into() }],
         }];
         let options = SolverOptions::without_time_limit().with_overrides("budget=astar_expansions:0").unwrap();
-        let solved = crate::solve(&p, &options);
+        // the group-tree layout's drawing, which joins the net through obstacles: the line layout's
+        // own, which joins it by its tracks, ranks before it, as a forced join counts as undone
+        let solved = crate::driver::tree_only(|| crate::solve(&p, &options));
         assert_eq!(solved.solution.branches.len(), usize::from(electrical));
         let written = rnl_runtime::solution::write_record(&p, &solved.solution, "test", "");
         assert_eq!(written.record.contains("$DOT"), electrical, "{}", written.record);
