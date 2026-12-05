@@ -597,8 +597,37 @@ fn dir_of(deg: u16) -> Option<Pt> {
     }
 }
 
+/// The cell of a thousandth a point rounds to, which the points [`near`] it mostly share.
 fn key(p: Pt) -> (i64, i64) {
-    ((p.0 * 1000.0).round() as i64, (p.1 * 1000.0).round() as i64)
+    (thousandths(p.0), thousandths(p.1))
+}
+
+fn thousandths(v: f64) -> i64 {
+    (v * 1000.0).round() as i64
+}
+
+/// The keys of the points [`near`] `q`: its own ([`key`]), and those of the cells next to it when
+/// `q` is within [`EPS`] of their edge, so that two points near each other are found across it.
+fn keys_near(q: Pt) -> impl Iterator<Item = (i64, i64)> {
+    let span = |v: f64| thousandths(v - 2.0 * EPS)..=thousandths(v + 2.0 * EPS);
+    let ys = span(q.1);
+    span(q.0).flat_map(move |x| ys.clone().map(move |y| (x, y)))
+}
+
+/// The key `p` is known by among the points `at` holds, by key: its own when it holds a point
+/// there, or none is near it in a cell next to it; else that cell's.
+fn key_among(p: Pt, at: impl Fn((i64, i64)) -> Option<Pt>) -> (i64, i64) {
+    let own = key(p);
+    if at(own).is_some() {
+        return own;
+    }
+    keys_near(p).find(|&k| k != own && at(k).is_some_and(|q| near(p, q))).unwrap_or(own)
+}
+
+/// Whether a file is a package's, by its extension, which compares without case as a package
+/// file is found ([`rnl_runtime::source`]).
+fn in_package(file: &str) -> bool {
+    file.len() >= 4 && file.as_bytes()[file.len() - 4..].eq_ignore_ascii_case(b".rnl")
 }
 
 /// A list of names, at most [`LIST`] of them, and how many more.
@@ -861,7 +890,7 @@ impl<'a> Drawing<'a> {
             };
             let name = format!("the wire of {} from {} to {}", nets(&w.nets), shown(va, a), shown(vb, b));
             // the place of a wire written in a package, such as a stub's, is not the author's
-            let loc = site(&w.object_id).filter(|l| !(l.file.ends_with(".rnl") && !lv.file.ends_with(".rnl")));
+            let loc = site(&w.object_id).filter(|l| !(in_package(&l.file) && !in_package(&lv.file)));
             let k = d.wires.len();
             for (i, p) in points.iter().enumerate() {
                 d.vertex_at.entry(key(*p)).or_default().push((k, i));
@@ -910,8 +939,7 @@ impl<'a> Drawing<'a> {
                 Some(TextTarget::Item(i)) | Some(TextTarget::Pin(i, _)) => d.parts.get(i).and_then(|p| p.loc.clone()),
                 _ => None,
             };
-            let loc =
-                site(&t.object_id).filter(|l| !(l.file.ends_with(".rnl") && !lv.file.ends_with(".rnl"))).or(owner_loc);
+            let loc = site(&t.object_id).filter(|l| !(in_package(&l.file) && !in_package(&lv.file))).or(owner_loc);
             let clear = clear.unwrap_or(bbox);
             for c in cells(clear) {
                 d.text_cells.entry(c).or_default().push(d.texts.len());
@@ -945,10 +973,8 @@ impl<'a> Drawing<'a> {
 
     /// The pins at a point, marks left out.
     fn pins_at(&self, q: Pt) -> impl Iterator<Item = (usize, &PinAt)> {
-        self.pin_at
-            .get(&key(q))
-            .into_iter()
-            .flatten()
+        keys_near(q)
+            .flat_map(|k| self.pin_at.get(&k).into_iter().flatten())
             .map(move |&i| (i, &self.pins[i]))
             .filter(move |(_, p)| near(p.pos, q))
     }
@@ -967,10 +993,8 @@ impl<'a> Drawing<'a> {
     fn wires_at(&self, q: Pt) -> BTreeSet<usize> {
         let mut out: BTreeSet<usize> = self.segs_at(q).map(|i| self.segs[i].wire).collect();
         out.extend(
-            self.vertex_at
-                .get(&key(q))
-                .into_iter()
-                .flatten()
+            keys_near(q)
+                .flat_map(|k| self.vertex_at.get(&k).into_iter().flatten())
                 .filter(|(w, i)| near(self.wires[*w].points[*i], q))
                 .map(|(w, _)| *w),
         );
@@ -1235,7 +1259,7 @@ impl<'a> Drawing<'a> {
     /// through, by a point of theirs or along a segment (`through`).
     fn incidence(&self, q: Pt) -> BTreeMap<&str, (usize, usize)> {
         let mut by: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-        for (w, i) in self.vertex_at.get(&key(q)).into_iter().flatten() {
+        for (w, i) in keys_near(q).flat_map(|k| self.vertex_at.get(&k).into_iter().flatten()) {
             let wire = &self.wires[*w];
             if !near(wire.points[*i], q) {
                 continue;
@@ -1272,17 +1296,19 @@ impl<'a> Drawing<'a> {
 
     /// T-joins without a mark at the point, such as a junction dot.
     fn dots(&self, out: &mut Vec<Hint>) {
+        // each point once: those near a point of another cell are taken as that one
         let mut points: BTreeMap<(i64, i64), Pt> = BTreeMap::new();
-        for w in &self.wires {
-            for p in &w.points {
-                points.insert(key(*p), *p);
+        for p in self.wires.iter().flat_map(|w| w.points.iter().copied()).chain(self.pins.iter().map(|p| p.pos)) {
+            let k = key_among(p, |k| points.get(&k).copied());
+            if k == key(p) {
+                points.insert(k, p);
             }
         }
-        for p in &self.pins {
-            points.insert(key(p.pos), p.pos);
+        let mut dots: HashMap<(i64, i64), Pt> = HashMap::new();
+        for &j in &self.marks {
+            dots.entry(key(j)).or_insert(j);
         }
-        let dots: BTreeSet<(i64, i64)> = self.marks.iter().map(|j| key(*j)).collect();
-        for q in points.values().filter(|q| !dots.contains(&key(**q))) {
+        for q in points.values().filter(|q| !dots.contains_key(&key_among(**q, |k| dots.get(&k).copied()))) {
             for (n, (ends, through)) in self.incidence(*q) {
                 // two wires that pass through each other without an end there are a crossing
                 if ends + 2 * through < 3 || ends + through < 2 || ends == 0 {
@@ -1338,7 +1364,8 @@ impl<'a> Drawing<'a> {
         let severity = Severity::Warning;
         let nw = self.wires.len();
         let mut up = self.named_joins();
-        let mut said: BTreeSet<(usize, usize, (i64, i64))> = BTreeSet::new();
+        // the pairs of wires told of, each at the points it was told at, by key
+        let mut said: HashMap<(usize, usize), HashMap<(i64, i64), Pt>> = HashMap::new();
         for (w, wire) in self.wires.iter().enumerate() {
             for q in [wire.points[0], wire.points[wire.points.len() - 1]] {
                 let pins: Vec<(usize, &PinAt)> = self.pins_at(q).filter(|(_, p)| share(&p.nets, &wire.nets)).collect();
@@ -1365,9 +1392,12 @@ impl<'a> Drawing<'a> {
                     if v == w || !share(&wire.nets, &self.wires[v].nets) || find(&mut up, v) == find(&mut up, w) {
                         continue;
                     }
-                    if !said.insert((w.min(v), w.max(v), key(q))) {
+                    let at = said.entry((w.min(v), w.max(v))).or_default();
+                    let k = key_among(q, |k| at.get(&k).copied());
+                    if at.contains_key(&k) {
                         continue;
                     }
+                    at.insert(k, q);
                     self.hint(
                         out,
                         Kind::SilentOpen,
@@ -1715,13 +1745,17 @@ impl<'a> Drawing<'a> {
             for p in pins_of.get(n).into_iter().flatten() {
                 special.entry(cell(*p)).or_default().push(*p);
             }
-            let mut nodes: HashMap<(i64, i64), usize> = HashMap::new();
+            let mut nodes: HashMap<(i64, i64), (usize, Pt)> = HashMap::new();
             let mut up: Vec<usize> = Vec::new();
             let mut node = |p: Pt, up: &mut Vec<usize>| -> usize {
-                *nodes.entry(key(p)).or_insert_with(|| {
-                    up.push(up.len());
-                    up.len() - 1
-                })
+                let k = key_among(p, |k| nodes.get(&k).map(|n| n.1));
+                nodes
+                    .entry(k)
+                    .or_insert_with(|| {
+                        up.push(up.len());
+                        (up.len() - 1, p)
+                    })
+                    .0
             };
             let mut looped: Option<(usize, Pt)> = None;
             'net: for &w in &ws {
@@ -2003,6 +2037,51 @@ mod tests {
         assert!(!through_box((-1.0, 0.5), (1.0, 0.5), [-0.5, -0.5, 0.5, 0.5], 0.0));
         assert!(on_segment((1.0, 0.0), (0.0, 0.0), (2.0, 0.0)));
         assert!(!inside_segment((0.0, 0.0), (0.0, 0.0), (2.0, 0.0)));
+    }
+
+    /// The kinds of the hints of the drawing of three wires of one net that meet at `x`, on the
+    /// x axis, each end a tenth of [`EPS`] or less from it.
+    fn hints_of_a_t_at(x: f64) -> Vec<String> {
+        let netlist = format!(
+            "* t
+R1 a 0 1k
+* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-spice\", version=\"0.4\")}}
+* @RNL {{
+*   #R1 @PLACE(20, 20);
+*   &a @WIRE {{({l}, 0) (-4, 0)}};
+*   &a @WIRE {{({r}, 0) (4, 0)}};
+*   &a @WIRE {{({x}, 0) ({x}, 4)}};
+* }}
+.end
+",
+            l = x - 1e-7,
+            r = x + 1e-7,
+        );
+        let files = crate::MemoryProvider::new().with("/w/t.sp", &netlist);
+        let options = crate::BuildOptions { hints: true, ..crate::BuildOptions::default() };
+        let d = crate::build("/w/t.sp", &files, &options).unwrap();
+        let mut kinds: Vec<String> = d.levels.iter().flat_map(|l| l.hints.iter().map(|h| h.kind.to_string())).collect();
+        kinds.sort();
+        kinds
+    }
+
+    #[test]
+    fn points_near_each_other_are_found_across_the_edge_of_their_cells() {
+        // the ends round to two cells of a thousandth, 0 and 1, on either side of 0.0005
+        assert_ne!(key((0.0005 - 1e-7, 0.0)), key((0.0005 + 1e-7, 0.0)));
+        let near_it: Vec<(i64, i64)> = keys_near((0.0005 - 1e-7, 0.0)).collect();
+        assert_eq!(near_it, [(0, 0), (1, 0)]);
+        assert_eq!(keys_near((0.25, -3.0)).collect::<Vec<_>>(), [(250, -3000)]);
+        // so the T of three wires is seen the same there as anywhere
+        let away = hints_of_a_t_at(1.0);
+        assert!(away.iter().any(|k| k == "no-dot"), "{away:?}");
+        assert_eq!(hints_of_a_t_at(0.0005), away);
+    }
+
+    #[test]
+    fn a_package_file_is_told_by_its_extension_in_any_case() {
+        assert!(in_package("/p/std.rnl") && in_package("/p/STD.RNL") && in_package("x.Rnl"));
+        assert!(!in_package("/p/top.sp") && !in_package("rnl") && !in_package("/p/a.rnl.sp"));
     }
 
     #[test]
