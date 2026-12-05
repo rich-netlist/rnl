@@ -60,7 +60,8 @@ struct Env {
     frames: Vec<Vec<(String, Entry)>>,
     sensitive: bool,
     spectre: bool,
-    memo: HashMap<(usize, usize), Option<f64>>,
+    /// The number of each value found so far, by scope and place.
+    memo: Vec<Vec<Option<Option<f64>>>>,
     /// The values being evaluated, each one needed by the one before it.
     busy: Vec<(usize, usize)>,
     cycles: BTreeSet<String>,
@@ -84,8 +85,8 @@ impl Env {
     }
 
     fn get(&mut self, f: usize, k: usize) -> Option<f64> {
-        if let Some(v) = self.memo.get(&(f, k)) {
-            return *v;
+        if let Some(v) = self.memo[f][k] {
+            return v;
         }
         if let Some(start) = self.busy.iter().position(|b| *b == (f, k)) {
             let cycle: Vec<String> = self.busy[start..].iter().map(|(f, k)| self.frames[*f][*k].0.clone()).collect();
@@ -103,8 +104,17 @@ impl Env {
         };
         self.busy.pop();
         let v = v.filter(|x| x.is_finite());
-        self.memo.insert((f, k), v);
+        self.memo[f][k] = Some(v);
         v
+    }
+
+    /// Give the first values of the innermost scope, a subcircuit's own parameters, the entries
+    /// `own`, and take those they had. The numbers of the outer scopes stay: a value is looked
+    /// for from its own scope outwards, so none of them depends on the innermost one.
+    fn give(&mut self, own: Vec<Entry>) -> Vec<Entry> {
+        let had = self.frames[0].iter_mut().zip(own).map(|(slot, e)| std::mem::replace(&mut slot.1, e)).collect();
+        self.memo[0].fill(None);
+        had
     }
 
     fn evaluate(&mut self, text: &str) -> Option<f64> {
@@ -118,6 +128,9 @@ pub(crate) struct Params<'d> {
     doc: &'d HostDocument,
     bound: Option<(LevelId, &'d BTreeMap<String, String>)>,
     globals: Vec<(String, String)>,
+    /// The scopes of each level made so far ([`Params::env`]), with the numbers found in them:
+    /// made once, they serve every instance in the level and every instance of it.
+    envs: HashMap<LevelId, Env>,
 }
 
 /// A diagnostic of the parameters: its severity, its kind, its message and where it is.
@@ -165,10 +178,10 @@ impl<'d> Params<'d> {
             }
             Some((lv, &b.params))
         });
-        let params = Params { doc, bound, globals };
+        let mut params = Params { doc, bound, globals, envs: HashMap::new() };
         // parameters whose defaults refer to each other have no number
         for (lv, level) in doc.levels.iter().enumerate().filter(|(_, l)| l.kind == LevelKind::Subckt) {
-            let mut env = params.env(lv, None);
+            let env = params.env(lv);
             for k in 0..level.params.len() {
                 env.get(0, k);
             }
@@ -189,53 +202,17 @@ impl<'d> Params<'d> {
         (params, notes)
     }
 
-    /// The scopes of the level `lv`: its own parameters, `own` in place of those it gives, and the
-    /// values it sets; those of the subcircuits it is written in; and the files' values.
-    fn env(&self, lv: LevelId, own: Option<&[(String, Entry)]>) -> Env {
-        let level = &self.doc.levels[lv];
-        let mut frames = Vec::new();
-        let mut at = Some(lv);
-        while let Some(l) = at.filter(|l| self.doc.levels[*l].kind == LevelKind::Subckt) {
-            let here = &self.doc.levels[l];
-            let given = |name: &str| -> Option<Entry> {
-                if l == lv {
-                    if let Some(own) = own {
-                        return own.iter().find(|(n, _)| here.same_name(n, name)).map(|(_, e)| e.clone());
-                    }
-                }
-                let (b, values) = self.bound?;
-                (b == l)
-                    .then(|| values.iter().find(|(n, _)| here.same_name(n, name)).map(|(_, v)| Entry::Text(v.clone())))
-                    .flatten()
-            };
-            let mut frame: Vec<(String, Entry)> = here
-                .params
-                .iter()
-                .map(|(n, d)| {
-                    let e = given(n).unwrap_or_else(|| default_entry(d));
-                    (n.clone(), e)
-                })
-                .collect();
-            frame.extend(here.param_statements.iter().map(|(n, v)| (n.clone(), Entry::Text(v.clone()))));
-            frames.push(frame);
-            at = here.parent;
-        }
-        frames.push(self.globals.iter().map(|(n, v)| (n.clone(), Entry::Text(v.clone()))).collect());
-        Env {
-            frames,
-            sensitive: level.case_sensitive,
-            spectre: level.case_sensitive,
-            memo: HashMap::new(),
-            busy: Vec::new(),
-            cycles: BTreeSet::new(),
-        }
+    /// The scopes of the level `lv` ([`scopes`]), made the first time they are asked for.
+    fn env(&mut self, lv: LevelId) -> &mut Env {
+        let Params { doc, bound, globals, envs } = self;
+        envs.entry(lv).or_insert_with(|| scopes(doc, *bound, globals, lv))
     }
-
     /// The parameters of the subcircuit `lv`, with the values bound to it, or their defaults.
-    pub(crate) fn level(&self, lv: LevelId) -> Vec<SubcktParam> {
-        let level = &self.doc.levels[lv];
+    pub(crate) fn level(&mut self, lv: LevelId) -> Vec<SubcktParam> {
+        let doc = self.doc;
+        let level = &doc.levels[lv];
         let bound = self.bound.filter(|(b, _)| *b == lv).map(|(_, v)| v);
-        let mut env = self.env(lv, None);
+        let env = self.env(lv);
         level
             .params
             .iter()
@@ -254,20 +231,20 @@ impl<'d> Params<'d> {
     }
 
     /// The parameters `inst` writes, evaluated in the level `parent` it is in.
-    pub(crate) fn actuals(&self, parent: LevelId, inst: &Instance) -> Vec<ParamValue> {
-        let mut env = self.env(parent, None);
+    pub(crate) fn actuals(&mut self, parent: LevelId, inst: &Instance) -> Vec<ParamValue> {
+        let env = self.env(parent);
         inst.params
             .iter()
             .map(|(name, value)| ParamValue { name: name.clone(), value: value.clone(), number: env.evaluate(value) })
             .collect()
     }
 
-    /// The parameters of the subcircuit `child` for the instance `inst` of it in the level
-    /// `parent`: those the instance writes, evaluated where it is, and the defaults of the others,
-    /// evaluated with them.
-    pub(crate) fn effective(&self, parent: LevelId, inst: &Instance, child: LevelId) -> Vec<SubcktParam> {
-        let level = &self.doc.levels[child];
-        let actuals = self.actuals(parent, inst);
+    /// The parameters of the subcircuit `child` for an instance of it that writes `actuals`
+    /// ([`Params::actuals`]): those the instance writes, evaluated where it is, and the defaults of
+    /// the others, evaluated with them.
+    pub(crate) fn effective(&mut self, actuals: &[ParamValue], child: LevelId) -> Vec<SubcktParam> {
+        let doc = self.doc;
+        let level = &doc.levels[child];
         let given = |name: &str| actuals.iter().find(|a| level.same_name(&a.name, name));
         let own: Vec<(String, Entry)> = level
             .params
@@ -277,8 +254,18 @@ impl<'d> Params<'d> {
                 None => (n.clone(), default_entry(d)),
             })
             .collect();
-        let mut env = self.env(child, Some(&own));
-        level
+        // each parameter has the entry of the first of its name
+        let entries = level
+            .params
+            .iter()
+            .map(|(name, _)| {
+                own.iter().find(|(n, _)| level.same_name(n, name)).map_or(Entry::Unset, |(_, e)| e.clone())
+            })
+            .collect();
+        let subckt = level.kind == LevelKind::Subckt;
+        let env = self.env(child);
+        let had = if subckt { env.give(entries) } else { Vec::new() };
+        let out = level
             .params
             .iter()
             .enumerate()
@@ -291,7 +278,55 @@ impl<'d> Params<'d> {
                 };
                 SubcktParam { name: name.clone(), default, value, number: env.get(0, k), from }
             })
-            .collect()
+            .collect();
+        if subckt {
+            env.give(had);
+        }
+        out
+    }
+}
+
+/// The scopes of the level `lv` of `doc`: its own parameters, with the values `bound` to it or
+/// their defaults, and the values it sets; those of the subcircuits it is written in; and the
+/// files' values, `globals`.
+fn scopes(
+    doc: &HostDocument,
+    bound: Option<(LevelId, &BTreeMap<String, String>)>,
+    globals: &[(String, String)],
+    lv: LevelId,
+) -> Env {
+    let level = &doc.levels[lv];
+    let mut frames = Vec::new();
+    let mut at = Some(lv);
+    while let Some(l) = at.filter(|l| doc.levels[*l].kind == LevelKind::Subckt) {
+        let here = &doc.levels[l];
+        let given = |name: &str| -> Option<Entry> {
+            let (b, values) = bound?;
+            (b == l)
+                .then(|| values.iter().find(|(n, _)| here.same_name(n, name)).map(|(_, v)| Entry::Text(v.clone())))
+                .flatten()
+        };
+        let mut frame: Vec<(String, Entry)> = here
+            .params
+            .iter()
+            .map(|(n, d)| {
+                let e = given(n).unwrap_or_else(|| default_entry(d));
+                (n.clone(), e)
+            })
+            .collect();
+        frame.extend(here.param_statements.iter().map(|(n, v)| (n.clone(), Entry::Text(v.clone()))));
+        frames.push(frame);
+        at = here.parent;
+    }
+    frames.push(globals.iter().map(|(n, v)| (n.clone(), Entry::Text(v.clone()))).collect());
+    let memo = frames.iter().map(|f| vec![None; f.len()]).collect();
+    Env {
+        frames,
+        sensitive: level.case_sensitive,
+        spectre: level.case_sensitive,
+        memo,
+        busy: Vec::new(),
+        cycles: BTreeSet::new(),
     }
 }
 
@@ -583,6 +618,89 @@ fn function(name: &str, a: &[f64]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A netlist of nested subcircuits whose parameters refer to the files' values, to those of
+    /// the subcircuits they are written in, and to each other.
+    const NESTED: &str = "* params
+.param g=2 h='g*3'
+.subckt inner a b params: w=1u l='2*w' m=l
+R1 a b r='w*l'
+.ends
+.subckt outer a b params: k=3
+.param q='k*g'
+X1 a b inner w='q'
+X2 a b inner l=5
+X3 a b inner
+X4 a b inner w='h+k' m=7
+.ends
+.subckt cyc a b params: p='r' r='p' s=1
+R1 a b 1
+.ends
+X0 n1 0 outer k=4
+X5 n2 0 inner
+Xc n3 0 cyc
+.end
+";
+
+    /// Every list of parameters of the document read from `text`: each subcircuit's, and, for
+    /// each instance of one, those it writes and those of the subcircuit for it, with the scopes
+    /// kept between the calls, or `fresh`, made again for each.
+    fn lists(doc: &HostDocument, bind: Option<&Bind>, fresh: bool) -> Vec<String> {
+        let (mut params, notes) = Params::new(doc, bind);
+        let mut out = vec![format!("{notes:?}")];
+        for (lv, level) in doc.levels.iter().enumerate() {
+            if fresh {
+                params.envs.clear();
+            }
+            if level.kind == LevelKind::Subckt {
+                out.push(format!("{} {:?}", level.name, params.level(lv)));
+            }
+            for inst in level.instances.iter().filter(|i| i.is_subckt) {
+                if fresh {
+                    params.envs.clear();
+                }
+                let actuals = params.actuals(lv, inst);
+                if fresh {
+                    params.envs.clear();
+                }
+                let effective = doc.subckt_of(inst).map(|child| params.effective(&actuals, child));
+                out.push(format!("{}/{} {actuals:?} {effective:?}", level.name, inst.name));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_scopes_kept_give_the_numbers_made_again() {
+        let files = crate::MemoryProvider::new().with("/w/n.sp", NESTED);
+        let doc = crate::read_host("/w/n.sp", None, &files, &mut rnl_runtime::diag::Sink::new()).unwrap();
+        let bind = Bind { subckt: "inner".into(), params: [("l".to_string(), "3".to_string())].into() };
+        for bind in [None, Some(&bind)] {
+            assert_eq!(lists(&doc, bind, false), lists(&doc, bind, true));
+        }
+        // the numbers of the instances of a subcircuit, each with its own
+        let (mut params, _) = Params::new(&doc, None);
+        let outer = doc.levels.iter().position(|l| l.name == "outer").unwrap();
+        let inner = doc.levels.iter().position(|l| l.name == "inner").unwrap();
+        let numbers = |params: &mut Params, inst: &str| -> Vec<Option<f64>> {
+            let inst = doc.levels[outer].instances.iter().find(|i| i.name == inst).unwrap();
+            let actuals = params.actuals(outer, inst);
+            params.effective(&actuals, inner).iter().map(|p| p.number).collect()
+        };
+        assert_eq!(numbers(&mut params, "X1"), [Some(6.0), Some(12.0), Some(12.0)]);
+        assert_eq!(numbers(&mut params, "X2"), [Some(1e-6), Some(5.0), Some(5.0)]);
+        assert_eq!(numbers(&mut params, "X3"), [Some(1e-6), Some(2e-6), Some(2e-6)]);
+        assert_eq!(numbers(&mut params, "X4"), [Some(9.0), Some(18.0), Some(7.0)]);
+        // the subcircuit's own, after them, are its defaults
+        let own: Vec<Option<f64>> = params.level(inner).iter().map(|p| p.number).collect();
+        assert_eq!(own, [Some(1e-6), Some(2e-6), Some(2e-6)]);
+        // the parameters that refer to each other have no number, and are told of
+        let cyc = doc.levels.iter().position(|l| l.name == "cyc").unwrap();
+        let own: Vec<Option<f64>> = params.level(cyc).iter().map(|p| p.number).collect();
+        assert_eq!(own, [None, None, Some(1.0)]);
+        let (_, notes) = Params::new(&doc, None);
+        assert!(notes.iter().any(|n| n.1 == codes::VIEW_PARAMS_CYCLE && n.2.contains("p, r")), "{notes:?}");
+    }
 
     fn eval(text: &str, spectre: bool) -> Option<f64> {
         evaluate(text, spectre, &mut |n| match n {
