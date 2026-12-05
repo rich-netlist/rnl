@@ -2852,23 +2852,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rnl-cli"
-version = "0.6.5"
-dependencies = [
- "rnl-edit",
- "rnl-files",
- "rnl-render",
- "rnl-runtime",
- "rnl-solve",
- "rnl-solver",
- "rnl-solver-io",
- "rnl-view",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "rnl-edit"
 version = "0.6.5"
 dependencies = [
@@ -2976,8 +2959,9 @@ dependencies = [
 name = "rnl-viewer"
 version = "0.6.4"
 dependencies = [
- "rnl-cli",
+ "rnl-files",
  "rnl-runtime",
+ "rnl-solve",
  "rnl-solver",
  "rnl-view",
  "rnl-viewer-files",

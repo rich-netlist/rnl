@@ -36,9 +36,9 @@ pub fn root() -> Option<&'static Path> {
 /// The provider of files for a build: the user's PATH directories (`paths`) for packages and for bare includes,
 /// and after them the directories of the bundled public packages for packages only, so that no bare include is
 /// looked for in them, nor named among the places that were searched.
-pub fn provider(paths: &[PathBuf]) -> rnl_cli::FsProvider {
+pub fn provider(paths: &[PathBuf]) -> rnl_files::FsProvider {
     let packages: Vec<PathBuf> = paths.iter().cloned().chain(dirs()).collect();
-    rnl_cli::FsProvider::new(&packages).with_search_paths(paths)
+    rnl_files::FsProvider::new(&packages).with_search_paths(paths)
 }
 
 /// The directories of the bundled packages, one for each package, in the order of their names.
@@ -49,5 +49,5 @@ fn dirs() -> Vec<PathBuf> {
 /// What this build bundles: nothing when it is the build without the public packages.
 #[tauri::command]
 pub fn public_packages() -> Info {
-    root().map(|r| bundled::info(r, rnl_cli::path_str)).unwrap_or_default()
+    root().map(|r| bundled::info(r, rnl_files::path_str)).unwrap_or_default()
 }

@@ -103,7 +103,7 @@ export default {
   setPool: (items, reload = false, refresh = []) => {
     poolItems = items;
     const paths = items.filter((item) => !item.builtin).map((item) => item.path);
-    // PATH is searched by the app itself, folder by folder (rnl_cli FsProvider), as the CLI searches it: its files are
+    // PATH is searched by the app itself, folder by folder (rnl_files FsProvider), as the CLI searches it: its files are
     // not in the pool, which is searched first, every file alike; they enter the subcircuit index all the same (`paths`)
     pool = items.filter((item) => !item.builtin && !item.searchPath).map((item) => item.path);
     poolReady = poolReady.catch(() => {}).then(() => invoke("update_library", { pool: paths, reload, refresh, formats: fileFormats() }));

@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rnl_cli::codec::OutputEncoding;
+use rnl_files::codec::OutputEncoding;
 use serde::Serialize;
 
 /// The folders the page may use, and the single files it may use where their folder is too broad to give.
@@ -303,28 +303,28 @@ fn solved_path(path: &str) -> String {
     machine_path(path).to_string_lossy().replace('\\', "/")
 }
 
-/// Save Solved Copy As, as the desktop saves it (rnl_cli::preview::save_copy): the copy of the last solve as the file `to`
+/// Save Solved Copy As, as the desktop saves it (rnl_solve::preview::save_copy): the copy of the last solve as the file `to`
 /// when it is one file, else into the folder `to`, which the folders allowed must hold; never over a file the solve read.
 /// A solve of a text that no file holds is saved in UTF-8: there are no bytes of its own to keep the encoding of.
 pub fn save_solved(
     roots: &Roots,
-    copy: &rnl_cli::preview::Copy,
+    copy: &rnl_solve::preview::Copy,
     to: &Path,
     encoding: OutputEncoding,
     overwrite: bool,
 ) -> Result<SavedSolve, String> {
     let in_memory = copy.entry.starts_with("/<") && !copy.entry.starts_with("/<pool>/");
     let encoding = if in_memory { OutputEncoding::Utf8 } else { encoding };
-    let copy = rnl_cli::preview::Copy {
+    let copy = rnl_solve::preview::Copy {
         entry: solved_path(&copy.entry),
         files: copy
             .files
             .iter()
-            .map(|f| rnl_cli::solve::SolvedFile { path: solved_path(&f.path), text: f.text.clone() })
+            .map(|f| rnl_solve::solve::SolvedFile { path: solved_path(&f.path), text: f.text.clone() })
             .collect(),
         read: copy.read.iter().map(|p| solved_path(p)).collect(),
     };
-    let to = if rnl_cli::preview::one_file(&copy) {
+    let to = if rnl_solve::preview::one_file(&copy) {
         let to = roots.check(to, false)?;
         if !overwrite && std::fs::symlink_metadata(&to).is_ok() {
             return Ok(SavedSolve::Exists(to));
@@ -337,7 +337,7 @@ pub fn save_solved(
         }
         to
     };
-    let saved = rnl_cli::preview::save_copy_with_encoding(&copy, &to, encoding)?;
+    let saved = rnl_solve::preview::save_copy_with_encoding(&copy, &to, encoding)?;
     Ok(SavedSolve::Saved { to, written: saved.written.len(), copied: saved.copied.len() })
 }
 

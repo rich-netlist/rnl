@@ -218,7 +218,7 @@ export default {
       await api("api/open", { method: "POST", body: { path: chosen.path } });
       return [web.poolItem(serverSource(chosen.path))];
     }
-    // the program allows the folder and lists it as the desktop's Include Folder does (rnl_cli::walk), by the core's suffixes
+    // the program allows the folder and lists it as the desktop's Include Folder does (rnl_files::walk), by the core's suffixes
     const listed = await api("api/folder", { method: "POST", body: { dir: chosen.path } });
     // (a folder with more files than are listed is included in part: said, as every shell says it)
     sayListedInPart(listed);

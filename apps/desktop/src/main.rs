@@ -127,7 +127,7 @@ async fn save_files(
     entry: String,
     files: Vec<SavedFile>,
     overwrite: Option<bool>,
-    encoding: Option<rnl_cli::codec::OutputEncoding>,
+    encoding: Option<rnl_files::codec::OutputEncoding>,
 ) -> Result<Saved, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let entry = std::path::absolute(&entry).map_err(|e| format!("{entry}: {e}"))?;
@@ -172,7 +172,7 @@ async fn save_file_as(
     entry: Option<String>,
     name: String,
     text: String,
-    encoding: Option<rnl_cli::codec::OutputEncoding>,
+    encoding: Option<rnl_files::codec::OutputEncoding>,
 ) -> Result<Option<String>, String> {
     let name = name.rsplit(['/', '\\']).next().unwrap_or("netlist.sp").to_string();
     let mut dialog = window
@@ -268,7 +268,7 @@ fn open_default_apps(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn core_build_info() -> serde_json::Value {
-    serde_json::json!({ "version": rnl_cli::CORE_VERSION, "commit": rnl_cli::BUILD_COMMIT })
+    serde_json::json!({ "version": rnl_solve::CORE_VERSION, "commit": rnl_solve::BUILD_COMMIT })
 }
 
 fn main() {
@@ -440,9 +440,9 @@ mod tests {
     fn one_version() {
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(config()["version"], version, "tauri.conf.json");
-        assert_eq!(workspace_version(include_str!("../../../Cargo.toml")), Some(rnl_cli::CORE_VERSION));
-        assert_eq!(super::core_build_info()["version"], rnl_cli::CORE_VERSION);
-        assert_eq!(super::core_build_info()["commit"], rnl_cli::BUILD_COMMIT);
+        assert_eq!(workspace_version(include_str!("../../../Cargo.toml")), Some(rnl_solve::CORE_VERSION));
+        assert_eq!(super::core_build_info()["version"], rnl_solve::CORE_VERSION);
+        assert_eq!(super::core_build_info()["commit"], rnl_solve::BUILD_COMMIT);
     }
 
     /// The licence that the installers show and install next to the app: the repository's MIT

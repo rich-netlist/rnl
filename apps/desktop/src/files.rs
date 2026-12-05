@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rnl_cli::codec::OutputEncoding;
+use rnl_files::codec::OutputEncoding;
 use rnl_runtime::source::{Layered, MemoryProvider, Provider};
 
 /// The texts to build over the files of a netlist, by the path the Document names each file by: a
@@ -95,8 +95,8 @@ pub fn save_all_with_encoding(
 
 #[cfg(test)]
 mod tests {
-    use rnl_cli::codec;
-    use rnl_cli::FsProvider;
+    use rnl_files::codec;
+    use rnl_files::FsProvider;
     use rnl_view::{BuildOptions, Document};
 
     use super::*;

@@ -33,7 +33,7 @@ pub async fn read_bytes(path: String) -> Result<Response, String> {
 #[tauri::command]
 pub async fn encode_like(path: String, text: String) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rnl_cli::codec::encode_file(Some(Path::new(&path)), &text, rnl_cli::codec::OutputEncoding::Preserve)
+        rnl_files::codec::encode_file(Some(Path::new(&path)), &text, rnl_files::codec::OutputEncoding::Preserve)
             .map(Response::new)
             .map_err(|e| format!("{path}: {e}"))
     })
@@ -132,7 +132,7 @@ pub async fn pick_project(window: WebviewWindow) -> Option<String> {
         .set_title(menu::text(window.app_handle(), "Open Project"))
         .add_filter(menu::text(window.app_handle(), "Project archives"), &["zip"]);
     let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file()).await.ok()??;
-    picked.into_path().ok().map(|p| rnl_cli::path_str(&p))
+    picked.into_path().ok().map(|p| rnl_files::path_str(&p))
 }
 
 /// Ask where to save a project's archive, named `name` and, when it was opened from one, in the
@@ -159,7 +159,7 @@ pub async fn pick_project_save(
     let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file()).await.ok().flatten();
     let path = chosen.and_then(|c| c.into_path().ok());
     choices.set(&window, |c| c.archive = path.clone());
-    Ok(path.map(|p| rnl_cli::path_str(&p)))
+    Ok(path.map(|p| rnl_files::path_str(&p)))
 }
 
 /// Ask for the folder to open a project in, starting in the folder of its archive, `near`; None when
@@ -181,7 +181,7 @@ pub async fn pick_project_folder(
     let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder()).await.ok().flatten();
     let path = chosen.and_then(|c| c.into_path().ok());
     choices.set(&window, |c| c.root = path.clone());
-    Ok(path.map(|p| rnl_cli::path_str(&p)))
+    Ok(path.map(|p| rnl_files::path_str(&p)))
 }
 
 /// Which of the files at `paths`, relative to the folder chosen to open the project in, are there already, or are not
