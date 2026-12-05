@@ -340,6 +340,37 @@ fn seg_box(s: &Seg) -> [f64; 4] {
     [s.a.0.min(s.b.0), s.a.1.min(s.b.1), s.a.0.max(s.b.0), s.a.1.max(s.b.1)]
 }
 
+/// The cells of the points near a segment, in the order of [`cells`]: those of each point
+/// [`on_segment`] takes as on it, and a little more. They are some of the cells of its box: a long
+/// slanted segment covers a band along itself, not its whole box.
+fn cells_along(a: Pt, b: Pt) -> Vec<(i64, i64)> {
+    let len = dist(a, b);
+    let far = a.0.abs().max(a.1.abs()).max(b.0.abs()).max(b.1.abs());
+    // how far from the line, along either axis, a point on_segment takes can be, and some: its
+    // distance from the line, the end it may pass by EPS, and the rounding of the coordinates
+    let off = 2.0 * (EPS * (1.0 + len) / len + EPS) + 1e-9 * (1.0 + far);
+    // walk the cells along the axis the segment runs the more on; `swap` reads a point that way
+    let swap = (b.1 - a.1).abs() > (b.0 - a.0).abs();
+    let turn = |p: Pt| if swap { (p.1, p.0) } else { p };
+    let (a, b) = (turn(a), turn(b));
+    let (lo, hi) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+    let across = |x: f64| if b.0 == a.0 { a.1 } else { a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1) };
+    let mut out = Vec::new();
+    for c in cell((lo.0 - 1e-6, 0.0)).0..=cell((hi.0 + 1e-6, 0.0)).0 {
+        // the stretch of the segment over the cells of this step, a little widened
+        let x0 = (c as f64 * CELL - off).clamp(lo.0, hi.0);
+        let x1 = ((c + 1) as f64 * CELL + off).clamp(lo.0, hi.0);
+        let (y0, y1) = (across(x0), across(x1));
+        let below = (y0.min(y1) - off).max(lo.1 - 1e-6);
+        let above = (y0.max(y1) + off).min(hi.1 + 1e-6);
+        for r in cell((below, 0.0)).0..=cell((above, 0.0)).0 {
+            out.push(if swap { (r, c) } else { (c, r) });
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
 /// What the hints read of a level, with what finds it by place.
 struct Drawing<'a> {
     lv: &'a LevelView,
@@ -897,7 +928,7 @@ impl<'a> Drawing<'a> {
             }
             for s in points.windows(2) {
                 let seg = Seg { wire: k, a: s[0], b: s[1] };
-                for c in cells(seg_box(&seg)) {
+                for c in cells_along(seg.a, seg.b) {
                     d.seg_cells.entry(c).or_default().push(d.segs.len());
                 }
                 d.segs.push(seg);
@@ -1004,6 +1035,11 @@ impl<'a> Drawing<'a> {
     /// The segments whose cells a box covers, each once, in order.
     fn segs_near(&self, b: [f64; 4]) -> BTreeSet<usize> {
         cells(b).flat_map(|c| self.seg_cells.get(&c).into_iter().flatten().copied()).collect()
+    }
+
+    /// The segments that share a cell with the points near a segment, each once, in order.
+    fn segs_along(&self, s: &Seg) -> BTreeSet<usize> {
+        cells_along(s.a, s.b).into_iter().flat_map(|c| self.seg_cells.get(&c).into_iter().flatten().copied()).collect()
     }
 
     // ---------------------------------------------------------------- the hints
@@ -1177,7 +1213,7 @@ impl<'a> Drawing<'a> {
         let mut found: Vec<String> = Vec::new();
         let mut first_loc = None;
         for (i, s) in self.segs.iter().enumerate() {
-            for j in self.segs_near(seg_box(s)) {
+            for j in self.segs_along(s) {
                 let t = &self.segs[j];
                 if j <= i || s.wire == t.wire || !cross(s.a, s.b, t.a, t.b) {
                     continue;
@@ -1760,8 +1796,8 @@ impl<'a> Drawing<'a> {
             let mut looped: Option<(usize, Pt)> = None;
             'net: for &w in &ws {
                 for s in self.wires[w].points.windows(2) {
-                    let b = [s[0].0.min(s[1].0), s[0].1.min(s[1].1), s[0].0.max(s[1].0), s[0].1.max(s[1].1)];
-                    let mut cut: Vec<Pt> = cells(b)
+                    let mut cut: Vec<Pt> = cells_along(s[0], s[1])
+                        .into_iter()
                         .flat_map(|c| special.get(&c).into_iter().flatten().copied())
                         .filter(|q| inside_segment(*q, s[0], s[1]))
                         .collect();
@@ -2076,6 +2112,75 @@ R1 a 0 1k
         let away = hints_of_a_t_at(1.0);
         assert!(away.iter().any(|k| k == "no-dot"), "{away:?}");
         assert_eq!(hints_of_a_t_at(0.0005), away);
+    }
+
+    #[test]
+    fn a_segment_covers_the_cells_of_the_points_on_it() {
+        let segments = [
+            ((0.0, 0.0), (4000.0, 4000.0)),
+            ((0.5, 3.9999995), (7.3, 4.0000004)),
+            ((-3.9999999, 1.0), (-4.0000001, 9.0)),
+            ((3.9999999, 0.0), (12.0000001, 8.0000003)),
+            ((0.0, 0.0), (3.0, -1000.0)),
+            ((1.0, 1.0), (1.000001, 1.0000005)),
+            ((2.0, 2.0), (2.0, 2.0)),
+            ((1e6 + 0.3, -2e5), (1e6 + 123.7, -2e5 + 77.1)),
+            ((0.0, 0.0), (40.0, 0.0)),
+            ((3.9999995, 1.0), (3.9999995, -30.0)),
+        ];
+        for (a, b) in segments {
+            let along = cells_along(a, b);
+            let boxed: Vec<(i64, i64)> = cells([a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]).collect();
+            assert!(along.iter().all(|c| boxed.contains(c)), "{a:?} {b:?}");
+            if a.0 == b.0 || a.1 == b.1 {
+                assert_eq!(along, boxed, "{a:?} {b:?}");
+            }
+            // points on the segment, off it by most of what on_segment allows, and past its ends
+            let len = dist(a, b);
+            let across = if len > 0.0 { ((a.1 - b.1) / len, (b.0 - a.0) / len) } else { (0.0, 0.0) };
+            let off = if len > 0.0 { EPS * (1.0 + len) / len } else { 0.0 };
+            for i in -10..=1010 {
+                let t = f64::from(i) / 1000.0;
+                let p = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+                for k in [-0.99, -0.5, 0.0, 0.5, 0.99] {
+                    for e in [(0.0, 0.0), (0.99 * EPS, 0.0), (0.0, -0.99 * EPS), (-0.99 * EPS, 0.99 * EPS)] {
+                        let q = (p.0 + k * off * across.0 + e.0, p.1 + k * off * across.1 + e.1);
+                        if on_segment(q, a, b) {
+                            assert!(along.contains(&cell(q)), "{q:?} on {a:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // a long slanted segment covers a band along itself, not its box of a million cells
+        assert!(cells_along((0.0, 0.0), (4000.0, 4000.0)).len() < 3100);
+    }
+
+    #[test]
+    fn long_slanted_wires_are_found_by_the_cells_along_them() {
+        let netlist = "* x
+R1 a b 1k
+* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-spice\", version=\"0.4\")}
+* @RNL {
+*   #R1 @PLACE(-20, -20);
+*   &a @WIRE(mode=\"straight\") {(0, 0) (4000, 4000)};
+*   &b @WIRE(mode=\"straight\") {(0, 4000) (4000, 0)};
+*   &a @WIRE(mode=\"straight\") {(1000, 1000) (1000, 0) (0, 0)};
+* }
+.end
+";
+        let files = crate::MemoryProvider::new().with("/w/x.sp", netlist);
+        let r = crate::interpret("/w/x.sp", None, &files, &rnl_runtime::Options::default()).unwrap();
+        let lv = &r.model.levels[0];
+        let d = Drawing::new(lv, None);
+        // about 3000 for each diagonal; their boxes are a million cells each
+        let entries: usize = d.seg_cells.values().map(Vec::len).sum();
+        assert!(entries < 20_000, "{entries}");
+        let hints = level_hints(lv, None);
+        assert_eq!(hints.crossings, 1);
+        let said: Vec<&str> = hints.hints.iter().map(|h| h.message.as_str()).collect();
+        assert!(said.iter().any(|m| m.contains("1 crossing of wires") && m.contains("(2000, 2000)")), "{said:?}");
+        assert!(hints.hints.iter().any(|h| h.kind == Kind::Loop), "{said:?}");
     }
 
     #[test]
