@@ -145,7 +145,7 @@ export function noteReport(report) {
 
 // ---- objectives -------------------------------------------------------------------------------------------------
 
-/** The layers of objectives a text writes: `area+wire_length*2~0.5,turns`, `none` for no layer. */
+/** The layers of objectives a text writes: `overlaps+misleading*2~0.5,crowding`, `none` for no layer. */
 function parseObjectives(text) {
   if (typeof text !== "string" || text.trim() === "none") return [];
   return text.split(",").map((part) => {
@@ -161,7 +161,7 @@ function parseObjectives(text) {
 }
 
 /**
- * Layers of objectives as the solver writes them: `area+wire_length*2~0.5,turns`, `none` for no layer. With `sorted`, the
+ * Layers of objectives as the solver writes them: `overlaps+misleading*2~0.5,crowding`, `none` for no layer. With `sorted`, the
  * items of a layer by name, as the solver writes a setting of its own items, so that one that differs from the default
  * only in the order of a layer is no change.
  */

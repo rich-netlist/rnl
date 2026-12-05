@@ -450,7 +450,7 @@ R1 a b 1k
     #[test]
     fn the_table_of_settings_and_the_check_are_the_solvers() {
         let table = table();
-        assert_eq!(table["version"], 1);
+        assert_eq!(table["version"], 2);
         assert!(table["settings"].as_array().is_some_and(|s| s.iter().any(|row| row["key"] == "grid")));
         // settings that do: ok, and each says where it comes from
         let checked = check(&Check { config: "grid=2,spacing_x=3".into() }).unwrap();

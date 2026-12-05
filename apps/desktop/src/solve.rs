@@ -349,7 +349,7 @@ mod tests {
         // the settings given are the tool's overrides, which the solve applies over the file's own
         let keys: Vec<_> = set.settings.overrides.iter().map(|s| s.key.as_str()).collect();
         assert_eq!(keys, ["astar_expansions", "grid", "report_hints", "spacing_x"]);
-        let set = given(json!({ "config": "objectives=\"area+wire_length*2~0.5,turns\"" })).unwrap();
+        let set = given(json!({ "config": "objectives=\"overlaps+misleading*2~0.5,crowding\"" })).unwrap();
         assert_eq!(set.settings.overrides.len(), 1);
         assert_eq!(set.settings.overrides[0].key, "objectives");
         // what does not read says why, in the solver's words, and so does the check, by the key
@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn the_table_the_dialog_is_drawn_from_is_the_solvers() {
         let t = solver_table();
-        assert_eq!(t["version"], json!(1));
+        assert_eq!(t["version"], json!(2));
         let keys: Vec<&str> = t["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
         for key in ["spacing_x", "objectives", "grid", "limit", "seconds", "report_hints"] {
             assert!(keys.contains(&key), "{key}");
