@@ -2,7 +2,7 @@
 
 The solver as WebAssembly, in a module of its own beside the [core's](../runtime-wasm/README.md). A page loads it only when it solves.
 
-It takes a solve request and gives the Document drawn as solved, the report, and the texts the solve wrote, as `rnl preview` does. It uses `rnl_cli::preview::preview_progress`, or `rnl_cli::preview::respace` when the request asks to respace (see [respacing a solved drawing](../../docs/solver-respace.md)).
+It takes a solve request and gives the Document drawn as solved, the report, and the texts the solve wrote, as `rnl preview` does. It uses `rnl_solve::preview::preview_progress`, or `rnl_solve::preview::respace` when the request asks to respace (see [respacing a solved drawing](../../docs/solver-respace.md)).
 
 ## Building
 

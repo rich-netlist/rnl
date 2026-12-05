@@ -231,6 +231,12 @@ pub struct Drawings {
     primitives: bool,
 }
 
+// `Drawings` moves between threads, as the README says: this stops compiling if it ever cannot
+const _: fn() = || {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Drawings>();
+};
+
 mod memory;
 
 /// The unplaced objects of a level: the items to draw, the symbols they are drawn with, and their

@@ -428,8 +428,8 @@ pub enum Response {
 
 thread_local! {
     static LIBRARY: RefCell<rnl_view::LibraryIndex> = RefCell::new(rnl_view::LibraryIndex::default());
-    /// The drawings of the last build with `lazy_unplaced`. They hold what the model does, which is
-    /// not `Send`, so they stay in the thread that built them; a module is one thread.
+    /// The drawings of the last build with `lazy_unplaced`, for the requests for drawings that
+    /// follow it. A module is one thread, so they are kept with everything else it keeps.
     static DRAWN: RefCell<Option<Drawings>> = const { RefCell::new(None) };
     /// The reading cache of the requests with `cache` ([`Request::cache`]).
     static CACHE: RefCell<rnl_view::ReadingCache> = RefCell::new(rnl_view::ReadingCache::new());

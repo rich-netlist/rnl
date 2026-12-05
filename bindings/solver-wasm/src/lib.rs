@@ -37,8 +37,8 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
-use rnl_cli::solve::{SolveOptions, CANCELLED};
 use rnl_runtime::source::normalize;
+use rnl_solve::solve::{SolveOptions, CANCELLED};
 use rnl_solver::{Clock, SolverOptions};
 use serde::{Deserialize, Serialize};
 
@@ -167,7 +167,7 @@ impl Clock for Now<'_> {
 /// and each normal path with the path of the request; an error when two paths of the request are
 /// one file.
 fn workspace(request: &mut SolveRequest) -> Result<(rnl_view::Opened, BTreeMap<String, String>), String> {
-    let asked = rnl_cli::preview::request_paths(request.files.keys())?;
+    let asked = rnl_solve::preview::request_paths(request.files.keys())?;
     let workspace = rnl_view::RequestFiles {
         files: std::mem::take(&mut request.files),
         pool: std::mem::take(&mut request.pool),
@@ -197,7 +197,7 @@ fn read_options(request: &mut SolveRequest, solver: SolverOptions) -> SolveOptio
 
 /// Check the settings of `request`, a [`SolveRequest`] as JSON, as `rnl solve --check --json`
 /// does, nothing solved: each level's settings with where they come from, and their problems
-/// ([`rnl_cli::solve::Checked`]); without an `entry`, `solver_config` alone over the defaults.
+/// ([`rnl_solve::solve::Checked`]); without an `entry`, `solver_config` alone over the defaults.
 /// `respace` is not read. Each `at` is `FILE:LINE`, the file named as the core's diagnostics name
 /// it. An error is `{"error": …}`.
 pub fn check(request: &[u8]) -> serde_json::Value {
@@ -210,10 +210,10 @@ pub fn check(request: &[u8]) -> serde_json::Value {
         Ok(w) => w,
         Err(e) => return error(e),
     };
-    let tool = [rnl_cli::solve::ToolSettings::Config(std::mem::take(&mut request.solver_config))];
+    let tool = [rnl_solve::solve::ToolSettings::Config(std::mem::take(&mut request.solver_config))];
     let file = request.entry.take().map(|entry| std::path::PathBuf::from(normalize(&entry)));
     let options = read_options(&mut request, SolverOptions::default());
-    match rnl_cli::solve::check_settings(file.as_deref(), &files, &options, &tool) {
+    match rnl_solve::solve::check_settings(file.as_deref(), &files, &options, &tool) {
         Ok(checked) => serde_json::to_value(&checked).expect("a check serializes"),
         Err(e) => error(e),
     }
@@ -243,11 +243,11 @@ pub fn solve(request: &[u8], now: &dyn Fn() -> f64, progress: &dyn Fn(&str) -> b
     };
     let options = read_options(&mut request, solver);
     let clock = Now { now, read: std::cell::Cell::new(None) };
-    let sink = |e: &rnl_cli::progress::Event| progress(&e.line());
+    let sink = |e: &rnl_solve::progress::Event| progress(&e.line());
     let shown = if request.respace {
-        rnl_cli::preview::respace(&entry, &files, &options, &clock, &sink)
+        rnl_solve::preview::respace(&entry, &files, &options, &clock, &sink)
     } else {
-        rnl_cli::preview::preview_progress(&entry, &files, &options, &clock, &sink)
+        rnl_solve::preview::preview_progress(&entry, &files, &options, &clock, &sink)
     };
     match shown {
         Ok(shown) => Answer::Solved {
@@ -356,7 +356,7 @@ pub extern "C" fn rnl_check() -> usize {
 #[no_mangle]
 pub extern "C" fn rnl_settings() -> usize {
     begin();
-    let table = serde_json::to_string(&rnl_cli::solver_table::settings_table_json()).expect("the table serializes");
+    let table = serde_json::to_string(&rnl_solve::solver_table::settings_table_json()).expect("the table serializes");
     let mut response = lock(&RESPONSE);
     *response = table;
     response.len()
@@ -493,7 +493,7 @@ R1 a b 1k
         };
         let given = MemoryProvider::new().with("/w/main.sp", SOURCE);
         let cli =
-            rnl_cli::solve::solve_with_clock(Path::new("/w/main.sp"), &given, &options, &rnl_solver::StoppedClock)
+            rnl_solve::solve::solve_with_clock(Path::new("/w/main.sp"), &given, &options, &rnl_solver::StoppedClock)
                 .unwrap();
         assert_eq!(files.values().next(), Some(&cli.files[0].text), "the same text as the CLI writes");
         let events = events.into_inner();

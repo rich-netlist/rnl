@@ -506,8 +506,8 @@ dependencies = [
 name = "rnl-solver-wasm"
 version = "0.6.5"
 dependencies = [
- "rnl-cli",
  "rnl-runtime",
+ "rnl-solve",
  "rnl-solver",
  "rnl-view",
  "serde",

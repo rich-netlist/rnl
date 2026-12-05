@@ -36,7 +36,7 @@ pub fn save_setting(state: State<'_, Settings>, key: String, value: Value) -> Re
 
 impl Settings {
     /// The PATH directories in order, each followed by its sub-folders when it was added with them
-    /// (`search-paths-subfolders`, [`rnl_cli::walk::subfolders`]), as package and include lookup searches them. The public packages that
+    /// (`search-paths-subfolders`, [`rnl_files::walk::subfolders`]), as package and include lookup searches them. The public packages that
     /// this build bundles are searched for packages only, after these (`public_packages::provider`).
     pub fn paths(&self) -> Result<Vec<PathBuf>, String> {
         let state = self.0.lock().map_err(|e| e.to_string())?;
@@ -51,7 +51,8 @@ impl Settings {
         drop(state);
         let mut out = Vec::new();
         for dir in dirs {
-            let sub = deep.contains(&dir).then(|| rnl_cli::walk::subfolders(&dir, rnl_cli::walk::PATH_SUBFOLDERS).0);
+            let sub =
+                deep.contains(&dir).then(|| rnl_files::walk::subfolders(&dir, rnl_files::walk::PATH_SUBFOLDERS).0);
             out.push(dir);
             out.extend(sub.into_iter().flatten());
         }
@@ -71,7 +72,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         // a directory added without its sub-folders stays alone; one added with them is followed by them, as the
-        // core walks them (rnl_cli::walk::subfolders)
+        // core walks them (rnl_files::walk::subfolders)
         let flat = std::env::temp_dir().join(format!("rnl-subfolders-flat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&flat);
         for i in 0..3 {

@@ -146,7 +146,7 @@ jobs:
         shell: bash
         run: |
           for consumer in apps/local apps/desktop; do
-            deps=$(cargo tree --locked --manifest-path "$consumer/Cargo.toml" -p rnl-cli -e normal --prefix none)
+            deps=$(cargo tree --locked --manifest-path "$consumer/Cargo.toml" -e normal --prefix none)
             if grep -E '^(resvg|ttf-parser) ' <<< "$deps"; then
               echo "$consumer enables the CLI PNG dependencies"
               exit 1

@@ -1,5 +1,5 @@
 //! File selection for the session's library, and enumeration of PATH packages.
-use rnl_cli::walk::Listing;
+use rnl_files::walk::Listing;
 use std::path::Path;
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -24,7 +24,7 @@ pub async fn dropped_files(paths: Vec<String>) -> Result<Dropped, String> {
 fn dropped(paths: Vec<String>) -> Result<Dropped, String> {
     let (folders, others): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| Path::new(p).is_dir());
     let files = others.into_iter().filter(|name| Path::new(name).is_file() && rnl_view::is_listed(name)).collect();
-    let mut listed = Listing { files, truncated: Vec::new(), limit: rnl_cli::walk::INCLUDE_FOLDER.limit };
+    let mut listed = Listing { files, truncated: Vec::new(), limit: rnl_files::walk::INCLUDE_FOLDER.limit };
     for folder in &folders {
         let found = folder_files(Path::new(folder))?;
         listed.files.extend(found.files);
@@ -34,12 +34,12 @@ fn dropped(paths: Vec<String>) -> Result<Dropped, String> {
 }
 
 /// The netlists and packages a folder included in the Library brings in, as every viewer lists them
-/// ([`rnl_cli::walk::folder_files`], [`rnl_cli::walk::INCLUDE_FOLDER`]): up to 8 levels of folders
+/// ([`rnl_files::walk::folder_files`], [`rnl_files::walk::INCLUDE_FOLDER`]): up to 8 levels of folders
 /// below it and 2000 files, nothing hidden, no link out of it; with the folder's name in `truncated`
 /// when it had more files than that.
 pub fn folder_files(dir: &Path) -> Result<Listing, String> {
-    let listed = rnl_cli::walk::folder_files(dir, rnl_cli::walk::INCLUDE_FOLDER)?;
-    let files = listed.files.iter().map(|p| rnl_cli::path_str(p)).collect();
+    let listed = rnl_files::walk::folder_files(dir, rnl_files::walk::INCLUDE_FOLDER)?;
+    let files = listed.files.iter().map(|p| rnl_files::path_str(p)).collect();
     Ok(Listing { files, truncated: listed.truncated, limit: listed.limit })
 }
 
@@ -51,13 +51,13 @@ pub async fn pick_pool(window: WebviewWindow, kind: String) -> Result<Listing, S
     let dialog = window.dialog().file().set_parent(&window);
     let filter = crate::menu::text(window.app_handle(), "Netlists and packages");
     let all = crate::menu::text(window.app_handle(), "All files");
-    let whole = |files| Listing { files, truncated: Vec::new(), limit: rnl_cli::walk::INCLUDE_FOLDER.limit };
+    let whole = |files| Listing { files, truncated: Vec::new(), limit: rnl_files::walk::INCLUDE_FOLDER.limit };
     tauri::async_runtime::spawn_blocking(move || {
         if kind == "folder" || kind == "path" {
             let Some(chosen) = dialog.blocking_pick_folder() else { return Ok(whole(Vec::new())) };
             let dir = chosen.into_path().map_err(|e| e.to_string())?;
             if kind == "path" {
-                return Ok(whole(vec![rnl_cli::path_str(&dir)]));
+                return Ok(whole(vec![rnl_files::path_str(&dir)]));
             }
             folder_files(&dir)
         } else {
@@ -67,7 +67,7 @@ pub async fn pick_pool(window: WebviewWindow, kind: String) -> Result<Listing, S
                 .blocking_pick_files()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|f| f.into_path().map(|p| rnl_cli::path_str(&p)).map_err(|e| e.to_string()))
+                .map(|f| f.into_path().map(|p| rnl_files::path_str(&p)).map_err(|e| e.to_string()))
                 .collect::<Result<_, _>>()?;
             Ok(whole(paths))
         }
@@ -85,7 +85,7 @@ pub fn bundled_files() -> std::collections::BTreeMap<String, String> {
 
 /// What a PATH directory lists in the Library: its packages and netlists, the directories lookup
 /// searches for it, and whether it was added with sub-folders that are more than lookup searches
-/// ([`rnl_cli::walk::PathListing`]).
+/// ([`rnl_files::walk::PathListing`]).
 #[derive(serde::Serialize, Debug, PartialEq)]
 pub struct PathFiles {
     files: Vec<String>,
@@ -95,11 +95,11 @@ pub struct PathFiles {
 
 /// The packages and netlists of a PATH directory, as lookup finds them, and with `subfolders` those
 /// of each sub-folder that the settings bring in with it, as every viewer lists them
-/// ([`rnl_cli::walk::path_listing`]).
+/// ([`rnl_files::walk::path_listing`]).
 #[tauri::command]
 pub fn path_packages(dir: String, subfolders: Option<bool>) -> Result<PathFiles, String> {
-    let listing = rnl_cli::walk::path_listing(Path::new(&dir), subfolders == Some(true))?;
-    let names = |paths: &[std::path::PathBuf]| paths.iter().map(|p| rnl_cli::path_str(p)).collect();
+    let listing = rnl_files::walk::path_listing(Path::new(&dir), subfolders == Some(true))?;
+    let names = |paths: &[std::path::PathBuf]| paths.iter().map(|p| rnl_files::path_str(p)).collect();
     Ok(PathFiles { files: names(&listing.files), dirs: names(&listing.dirs), truncated: listing.truncated })
 }
 
@@ -114,9 +114,9 @@ mod tests {
         for name in names {
             std::fs::write(dir.join(name), "R1 a 0 1k").unwrap();
         }
-        let paths = names.into_iter().chain(["missing.sp"]).map(|name| rnl_cli::path_str(&dir.join(name))).collect();
+        let paths = names.into_iter().chain(["missing.sp"]).map(|name| rnl_files::path_str(&dir.join(name))).collect();
         let kept = tauri::async_runtime::block_on(dropped_files(paths)).unwrap();
-        let files = names[..3].iter().map(|name| rnl_cli::path_str(&dir.join(name))).collect::<Vec<_>>();
+        let files = names[..3].iter().map(|name| rnl_files::path_str(&dir.join(name))).collect::<Vec<_>>();
         assert_eq!(kept, Dropped { listed: Listing { files, truncated: Vec::new(), limit: 2000 }, library: false });
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -151,8 +151,8 @@ mod tests {
             "cell.sp",
             "direct.rnl",
         ];
-        let listed = |names: &[&str]| names.iter().map(|name| rnl_cli::path_str(&dir.join(name))).collect::<Vec<_>>();
-        let top = rnl_cli::path_str(&dir);
+        let listed = |names: &[&str]| names.iter().map(|name| rnl_files::path_str(&dir.join(name))).collect::<Vec<_>>();
+        let top = rnl_files::path_str(&dir);
         assert_eq!(
             path_packages(top.clone(), None).unwrap(),
             PathFiles { files: listed(&direct), dirs: vec![top.clone()], truncated: false }
@@ -165,11 +165,11 @@ mod tests {
             path_packages(top.clone(), Some(true)).unwrap(),
             PathFiles {
                 files: listed(&deep),
-                dirs: vec![top, rnl_cli::path_str(&dir.join("other"))],
+                dirs: vec![top, rnl_files::path_str(&dir.join("other"))],
                 truncated: false
             }
         );
-        assert_eq!(path_packages(rnl_cli::path_str(&dir.join("missing")), None).unwrap_err(), "Directory not found.");
+        assert_eq!(path_packages(rnl_files::path_str(&dir.join("missing")), None).unwrap_err(), "Directory not found.");
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -196,7 +196,7 @@ mod tests {
         for name in ["top.sp", "notes.txt", "lib/cell.inc", "lib/.hidden/no.sp", "lib/readme.md"] {
             std::fs::write(dir.join(name), "text").unwrap();
         }
-        let at = |name: &str| rnl_cli::path_str(&dir.join(name));
+        let at = |name: &str| rnl_files::path_str(&dir.join(name));
         // files alone: those of a listed suffix, to open
         assert_eq!(
             dropped(vec![at("top.sp"), at("notes.txt")]).unwrap(),
