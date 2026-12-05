@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use rnl_cli::codec::{self, OutputEncoding};
+use rnl_files::codec::{self, OutputEncoding};
 use serde::{Deserialize, Serialize};
 
 /// The file at `path`, as the Document names it, of the netlist `entry`: where it is, `/`-separated. A path relative to the

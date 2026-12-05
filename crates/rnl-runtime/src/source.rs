@@ -135,7 +135,7 @@ pub fn resolve_include(
 }
 
 /// Files held in memory: for tests, WASM and bundled packages. Its directories are searched as
-/// those of the file system are (`FsProvider` in `rnl-cli`), so that a frontend that holds the files
+/// those of the file system are (`FsProvider` in `rnl-files`), so that a frontend that holds the files
 /// of PATH finds what the desktop viewer and the CLI find.
 #[derive(Default, Clone, Debug)]
 pub struct MemoryProvider {

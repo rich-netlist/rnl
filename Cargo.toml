@@ -10,6 +10,7 @@ members = [
     "crates/rnl-solver",
     "crates/rnl-solver-io",
     "crates/rnl-solver-cli",
+    "crates/rnl-files",
     "crates/rnl-cli",
     "crates/rnl-viewer-files",
     "bindings/runtime-wasm",
@@ -39,6 +40,7 @@ rnl-render = { path = "crates/rnl-render" }
 rnl-view = { path = "crates/rnl-view" }
 rnl-edit = { path = "crates/rnl-edit" }
 rnl-solver = { path = "crates/rnl-solver" }
+rnl-files = { path = "crates/rnl-files" }
 
 # Debug builds and tests keep line tables, so that a panic's backtrace still gives files and lines,
 # but no full debug information, and the dependencies none: every test program links the whole
