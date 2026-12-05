@@ -109,7 +109,7 @@ pub(crate) fn place_tree(
     options: &SolverOptions,
     work: &mut Work,
 ) -> Placed {
-    let grid = options.grid.and_then(from_f64).filter(|g| *g > Q::zero());
+    let grid = grid_of(options);
     let mut separations: Vec<Tagged> = Vec::new();
     let mut separated: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut annotation_seen: BTreeMap<AnnotationPair, AnnotationBoxes> = BTreeMap::new();
@@ -393,6 +393,34 @@ fn apart_cause(
         (false, true) => Cause::Budget,
         (false, false) => Cause::Facts,
     }
+}
+
+/// The step of the grid the options give, if any.
+pub(crate) fn grid_of(options: &SolverOptions) -> Option<Q> {
+    options.grid.and_then(from_f64).filter(|g| *g > Q::zero())
+}
+
+/// The pairs of symbols that overlap in a drawing made otherwise than by [`place`], such as the
+/// lines layout's, and why: the cause `known` gives a pair, else whether the facts kept, with the
+/// orientations taken, leave a side to put them apart at all ([`apart_cause`]). Asked of a drawing
+/// already made, the question is no part of its search, and spends none of its work or budget;
+/// the caps of work still bound it.
+pub(crate) fn overlaps_with_causes(
+    s: &Structure,
+    origins: &[[Q; 2]],
+    ori: &[Orient],
+    grid: &Option<Q>,
+    known: &[Overlap],
+) -> Vec<Overlap> {
+    overlapping(s, origins, ori)
+        .into_iter()
+        .map(|(a, b)| {
+            let cause = known.iter().find(|o| (o.a, o.b) == (a, b)).map(|o| o.cause).unwrap_or_else(|| {
+                crate::budget::without(|| apart_cause(s, origins, ori, a, b, grid, &mut Work::default()))
+            });
+            Overlap { a, b, cause }
+        })
+        .collect()
 }
 
 /// The symbols placed by their own position: elements and virtual parts with a position of their
@@ -852,7 +880,7 @@ fn optimise(
 ) -> (Geometry, bool) {
     let fallback = r.geometry().clone();
     let ori = fallback.orient.clone();
-    let grid = options.grid.and_then(from_f64).filter(|g| *g > Q::zero());
+    let grid = grid_of(options);
     let own: Vec<(usize, Var)> = (0..s.objects.len())
         .filter(|&k| s.objects[k].own)
         .filter_map(|k| Some((k, model.points.get(&PointId::Origin(k))?.var)))

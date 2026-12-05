@@ -876,7 +876,6 @@ fn an_overlap_is_noted() {
 
 /// The cause of an overlap that the facts force is the facts.
 #[test]
-#[ignore = "open bug of the line layout: an overlap the facts force is given the cause of the symbols put apart before them (Cause::Others)"]
 fn an_overlap_the_facts_force_has_the_facts_for_its_cause() {
     let p = two_symbols_the_facts_put_at_one_point();
     let (_, e) = solve_bounded(&p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
