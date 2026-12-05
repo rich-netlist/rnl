@@ -19,9 +19,8 @@ use crate::resolve::point_value;
 use crate::route::{route, Routing, CLEARANCE};
 use crate::score::{drawn, Entry};
 use crate::search::{
-    attach_offset, attachments, effective_box, empty_box, grid_of, orientation_relations,
-    orientations_with as orientations, ranked_values, up, with_relations, Attach, Candidate, RelKind, Relation, Side,
-    Tagged, Term, HGAP, VGAP,
+    effective_box, empty_box, grid_of, orientation_relations, orientations_with as orientations, ranked_values, up,
+    with_relations, Candidate, RelKind, Relation, Tagged, Term, HGAP, VGAP,
 };
 use crate::structure::{GroupTree, NodeKind, Pair, PinKey, Structure};
 use crate::{SolverOptions, Work};
@@ -786,13 +785,8 @@ impl<'a> Tree<'a> {
         code
     }
 
-    fn attach(&self, ori: &[Orient]) -> BTreeMap<usize, Attach> {
-        attachments(self.s, &[], ori).into_iter().filter(|(k, _)| !self.node_of.contains_key(k)).collect()
-    }
-
     fn boxes(&self, ori: &[Orient]) -> BTreeMap<usize, [Q; 4]> {
-        let attach = self.attach(ori);
-        self.leaves.iter().map(|&k| (k, effective_box(self.s, k, ori, &attach))).collect()
+        self.leaves.iter().map(|&k| (k, effective_box(self.s, k, ori))).collect()
     }
 
     fn sketch(&self, arr: &Arrangement, ori: &[Orient]) -> Vec<[Q; 2]> {
@@ -812,12 +806,6 @@ impl<'a> Tree<'a> {
                     let base = g.origin[h].clone();
                     g.origin[j] = [&base[0] + &at[0], &base[1] + &at[1]];
                 }
-            }
-        }
-        for (&k, a) in &self.attach(ori) {
-            if let Some(at) = attach_offset(s, k, a, ori) {
-                let base = g.origin[a.host.0].clone();
-                g.origin[k] = [&base[0] + &at[0], &base[1] + &at[1]];
             }
         }
         s.origins(self.problem, &g)
@@ -1972,40 +1960,10 @@ impl<'a> Tree<'a> {
         }
         let s = self.s;
         let grid = grid_of(self.options);
-        let attach = self.attach(ori);
         let eff = self.boxes(ori);
         let o = |k: usize| s.model.origin_point.get(k).copied().flatten();
         let one = Q::one;
         let mut out = Vec::new();
-        for (&k, a) in &attach {
-            let (Some(p), Some(h)) = (o(k), o(a.host.0)) else { continue };
-            let Some(at) = attach_offset(s, k, a, ori) else { continue };
-            let terms = || vec![(p, one()), (h, -one())];
-            let (exact_axis, gap_axis) = match a.side {
-                Side::Left | Side::Right => (1, 0),
-                Side::Below | Side::Above => (0, 1),
-            };
-            out.push(Tagged {
-                kind: RelKind::Attachment,
-                rel: Relation::Linear {
-                    axis: exact_axis,
-                    terms: terms(),
-                    lo: Some(at[exact_axis].clone()),
-                    hi: Some(at[exact_axis].clone()),
-                },
-            });
-            let rel = match a.side {
-                Side::Left | Side::Below => {
-                    let hi = -up(-at[gap_axis].clone(), &grid);
-                    Relation::Linear { axis: gap_axis, terms: terms(), lo: None, hi: Some(hi) }
-                }
-                Side::Right | Side::Above => {
-                    let lo = up(at[gap_axis].clone(), &grid);
-                    Relation::Linear { axis: gap_axis, terms: terms(), lo: Some(lo), hi: None }
-                }
-            };
-            out.push(Tagged { kind: RelKind::Attachment, rel });
-        }
         // a stub that hangs where no fact puts it on both axes (a [`crate::structure::Stub`] with a
         // run, of a symbol attached to an element): held at its place from its host's pin
         for (j, info) in s.objects.iter().enumerate() {
@@ -2201,10 +2159,7 @@ impl<'a> Tree<'a> {
             let mut ns = Vec::new();
             for pin in 0..s.pins(k).len() {
                 for &i in s.connections.nets_of.get(&(k, pin)).map_or(&[][..], |v| v) {
-                    let net = &s.connections.nets[i];
-                    if !(net.supply || net.ground) {
-                        ns.push(i);
-                    }
+                    ns.push(i);
                 }
             }
             ns.sort_unstable();

@@ -29,7 +29,6 @@ pub(crate) struct Report {
     pub general: usize,
     pub bends: (usize, usize),
     pub levels: (usize, usize),
-    pub rails: (usize, usize),
     pub merges: [(usize, usize); 4],
     pub with_facts: usize,
     pub undecided: usize,
@@ -313,21 +312,6 @@ pub(crate) fn pass(
             report.levels.0 += 1;
             if decide(&mut store, &mut report, &a, &b) {
                 report.levels.1 += 1;
-            }
-        }
-        for &(p, q) in &sk.rails {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
-                report.stop();
-                return report;
-            }
-            let (Some(a), Some(b)) = (term(p), term(q)) else { continue };
-            let ((ra, oa), (rb, ob)) = (store.find(a.var), store.find(b.var));
-            if ra == rb && oa + &a.off == ob + &b.off {
-                continue;
-            }
-            report.rails.0 += 1;
-            if decide(&mut store, &mut report, &a, &b) {
-                report.rails.1 += 1;
             }
         }
     }

@@ -4,19 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rnl_runtime::geom::Orient;
 
-use crate::search::{grounded_end_down, stub_on_body};
-use crate::structure::{FreeClass, Source, Structure};
+use crate::search::stub_on_body;
+use crate::structure::{FreeClass, Structure};
 
 pub(crate) fn current_order(s: &Structure, class: &FreeClass) -> Vec<(Orient, u8)> {
-    let ok = |v: Orient| {
-        class.members.iter().all(|&(m, label)| {
-            let o = v.then(label);
-            if stub_on_body(s, m, o) || (s.has(Source::GroundsDown) && !grounded_end_down(s, m, o)) {
-                return false;
-            }
-            !s.has(Source::GroundsDown) || hangs_upright(s, m, o)
-        })
-    };
+    let ok = |v: Orient| class.members.iter().all(|&(m, label)| !stub_on_body(s, m, v.then(label)));
     let rank = |v: Orient| {
         let mut worst = 0u8;
         for &(m, label) in &class.members {
@@ -83,10 +75,8 @@ pub(crate) fn levels(s: &Structure, level: &mut BTreeMap<usize, i64>) {
             if !crate::budget::permit(crate::budget::Step::Structure, s.pins(k).len()) {
                 return;
             }
-            let mut nets: Vec<usize> = (0..s.pins(k).len())
-                .flat_map(|p| c.nets_of.get(&(k, p)).into_iter().flatten().copied())
-                .filter(|&i| !c.nets[i].supply && !c.nets[i].ground)
-                .collect();
+            let mut nets: Vec<usize> =
+                (0..s.pins(k).len()).flat_map(|p| c.nets_of.get(&(k, p)).into_iter().flatten().copied()).collect();
             nets.sort_by_key(|&i| (c.nets[i].pins.len(), i));
             nets.dedup();
             for i in nets {
@@ -108,22 +98,5 @@ pub(crate) fn levels(s: &Structure, level: &mut BTreeMap<usize, i64>) {
             level.insert(k, l);
             placed.insert(k);
         }
-    }
-}
-
-pub(crate) fn hangs_upright(s: &Structure, m: usize, o: Orient) -> bool {
-    let info = &s.objects[m];
-    let above = match info.role {
-        crate::structure::Role::Ground => true,
-        crate::structure::Role::Supply
-            if info.stub.is_none() && s.attach_pins(m).iter().any(|p| s.power.supply_up.contains(p)) =>
-        {
-            false
-        }
-        _ => return true,
-    };
-    match (s.pin_offset(m, 0, o), s.box_offset(m, o)) {
-        (Some(p), Some(b)) => (p[1].clone() * crate::rational::int(2) > &b[1] + &b[3]) == above,
-        _ => true,
     }
 }

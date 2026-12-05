@@ -1846,7 +1846,6 @@ fn nothing_is_placed_where_only_the_witness_puts_it() {
         let name = f.file_name().unwrap().to_string_lossy().to_string();
         for p in problems(&f) {
             let (solved, e) = solve_bounded(&p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
-            let ori = &e.placed.geometry.orient;
             let g = grounded(&p, &e.structure, &e.candidate);
             for pl in solved.solution.placements.iter().filter(|pl| pl.at().is_some()) {
                 let o = &p.objects[pl.object];
@@ -1859,9 +1858,6 @@ fn nothing_is_placed_where_only_the_witness_puts_it() {
             for k in (0..p.objects.len()).filter(|&k| left_free(&e.structure, k)) {
                 left.push(format!("{name} / {}: {}", p.title, p.objects[k].label));
                 assert!(solved.solution.placements.iter().all(|pl| pl.object != k), "{name} / {}", p.title);
-            }
-            for k in crate::search::attachments(&e.structure, &e.candidate.rows, ori).keys() {
-                assert!(!left_free(&e.structure, *k), "{name} / {}: {}", p.title, p.objects[*k].label);
             }
         }
     }

@@ -11,7 +11,7 @@
 //! (decided 2026-10-16).
 //!
 //! **Inert objectives.** An objective that is on but has nothing to work with, such as the
-//! current direction in a level without a supply symbol, is treated as off, and the report says
+//! current direction in a level without a CURRENT on a pin with a direction, is treated as off, and the report says
 //! so in one sentence ([`Active::inert`]). So are the three this version does not compute,
 //! `terminal_wire_alignment`, `labels` and `bend_alignment`.
 //!
@@ -35,7 +35,7 @@ use rnl_runtime::geom::Orient;
 use crate::model::PointId;
 use crate::rational::{frac, from_f64, int, Q};
 use crate::route::CLEARANCE;
-use crate::structure::{Role, Structure};
+use crate::structure::Structure;
 use crate::{Objectives, OBJECTIVES};
 
 /// An objective, as [`OBJECTIVES`] names it.
@@ -76,13 +76,12 @@ pub(crate) enum Scope {
 /// What an objective needs from the level to have anything to measure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Need {
-    /// A supply symbol: one attached to a net or a terminal that hangs above its pin, such as
-    /// `$SUPPLY` and the one `$SUPPLY_STUB` makes (`crate::structure::hang`).
+    /// A supply symbol, which the solver does not tell: a symbol attached to a net is an object as
+    /// any other.
     Supply,
-    /// A ground symbol: one attached to a net or a terminal that hangs below its pin, such as
-    /// `$GROUND` and the one `$GROUND_STUB` makes (`crate::structure::hang`).
+    /// A ground symbol, which the solver does not tell either.
     Ground,
-    /// A port whose kind, input or output, can be told from what it connects to.
+    /// A port whose kind, input or output, can be told, which the solver does not tell either.
     PortKinds,
     /// Something drawn as wires: a ROUTE (13.7) or a wire (13.1).
     Wires,
@@ -230,20 +229,14 @@ impl Objective {
 pub(crate) struct Inputs {
     /// Whether a CURRENT is on a pin with a direction, so that the current direction can be judged.
     pub currents: bool,
-    pub supply: bool,
-    pub ground: bool,
-    pub port_kinds: bool,
     pub wires: bool,
 }
 
 impl Inputs {
     fn has(&self, need: Need) -> bool {
         match need {
-            Need::Supply => self.supply,
-            Need::Ground => self.ground,
-            Need::PortKinds => self.port_kinds,
             Need::Wires => self.wires,
-            Need::Templates => false,
+            Need::Supply | Need::Ground | Need::PortKinds | Need::Templates => false,
         }
     }
 }
@@ -407,10 +400,6 @@ pub(crate) struct View<'a> {
 }
 
 impl View<'_> {
-    fn pin(&self, k: usize, pin: usize) -> Option<[Q; 2]> {
-        self.s.pin_at(self.at, self.orient, k, pin)
-    }
-
     fn bbox(&self, k: usize) -> Option<[Q; 4]> {
         self.s.box_at(self.at, self.orient, k)
     }
@@ -442,8 +431,6 @@ pub(crate) struct Routed {
 pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
     match o {
         Objective::CurrentDirection => current_direction(view),
-        Objective::GroundDirection => ground_direction(view),
-        Objective::SignalFlow => signal_flow(view),
         Objective::ComponentAlignment => scoped(view, o.entry().scope, alignment),
         Objective::Distribution => scoped(view, o.entry().scope, |pts| {
             gap_kinds(pts.iter().map(|p| &p[0])) + gap_kinds(pts.iter().map(|p| &p[1]))
@@ -485,7 +472,9 @@ pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
             Some(e) => aspect(&(&e[2] - &e[0]), &(&e[3] - &e[1])),
             None => Q::zero(),
         },
-        Objective::TerminalWireAlignment
+        Objective::GroundDirection
+        | Objective::SignalFlow
+        | Objective::TerminalWireAlignment
         | Objective::Labels
         | Objective::BendAlignment
         | Objective::Overlaps
@@ -509,34 +498,6 @@ impl IntoQ for usize {
 /// (`Structure::against_current`).
 fn current_direction(view: &View) -> Q {
     (0..view.s.objects.len()).map(|k| view.s.against_current(k, view.orient[k])).sum::<usize>().into_q()
-}
-
-/// Ground symbols whose pin is not above the middle of their body.
-fn ground_direction(view: &View) -> Q {
-    let mut count = 0usize;
-    for (k, info) in view.s.objects.iter().enumerate() {
-        if info.role != Role::Ground {
-            continue;
-        }
-        let (Some(pin), Some(b)) = (view.pin(k, 0), view.bbox(k)) else { continue };
-        count += usize::from(pin[1].clone() * int(2) <= &b[1] + &b[3]);
-    }
-    count.into_q()
-}
-
-/// Pairs of an input port right of an output port.
-fn signal_flow(view: &View) -> Q {
-    use crate::structure::PortKind;
-    let x = |k: usize| view.at[k][0].clone();
-    let inputs: Vec<usize> = view.s.ports.iter().filter(|p| p.kind == PortKind::Input).map(|p| p.object).collect();
-    let outputs: Vec<usize> = view.s.ports.iter().filter(|p| p.kind == PortKind::Output).map(|p| p.object).collect();
-    let mut count = 0usize;
-    for &i in &inputs {
-        for &o in &outputs {
-            count += usize::from(x(i) > x(o));
-        }
-    }
-    count.into_q()
 }
 
 /// A measure of the components' origins: summed over the scopes of the groups (`Structure::scopes`)
@@ -926,7 +887,7 @@ mod tests {
     #[test]
     fn objectives_without_their_inputs_are_inert_and_said_so() {
         let options = SolverOptions::without_time_limit();
-        let all = Inputs { supply: true, ground: true, port_kinds: true, wires: true, currents: true };
+        let all = Inputs { wires: true, currents: true };
         let active = Active::new(&options.objectives, &all);
         // the default layers less terminal_wire_alignment, which this version does not compute, and
         // ground_direction, which no level takes

@@ -20,11 +20,7 @@
 //!    of a net routed counts by the end of its lead, a unit its own way, as the router leaves it
 //!    (quality review LP-1);
 //! 2. compactness: the extent of the boxes of the components;
-//! 3. the nets that only stubs draw, the supply and the ground that no ROUTE draws: for each, the
-//!    extent of the pins of the elements on it, summed, so that elements that only stubs join, a
-//!    supply source and what it feeds, are not left far apart where the wires and the envelope
-//!    leave room (quality review LP-2); after the wires drawn, as it weighs less than they do;
-//! 4. the L1 distance of each origin to where the resolution of the candidate put it: the
+//! 3. the L1 distance of each origin to where the resolution of the candidate put it: the
 //!    tie-break that makes the result stable. A symbol's target is that place rounded to the grid;
 //!    a point's is the place itself, as it mostly follows a symbol. A text attached to a point or
 //!    to an object with a coordinate point has its target there instead, `x_text − x_anchor = c`,
@@ -134,14 +130,8 @@ pub(crate) fn place_tree(
         }
         let origins = s.origins(problem, &geometry);
         let overlaps = overlapping(s, &origins, &geometry.orient);
-        let clashes = port_clashes(s, &origins, &geometry.orient);
-        let new: Vec<(usize, usize)> = overlaps
-            .iter()
-            .chain(&clashes)
-            .copied()
-            .filter(|p| !separated.contains(p))
-            .take(SEPARATIONS_PER_ROUND)
-            .collect();
+        let new: Vec<(usize, usize)> =
+            overlaps.iter().copied().filter(|p| !separated.contains(p)).take(SEPARATIONS_PER_ROUND).collect();
         let annotation_new = annotation_separations(problem, s, &geometry, &origins, &grid, &annotation_seen);
         let texts_new: Vec<FreeTextMet> = free_texts_met(problem, s, &geometry, &origins)
             .into_iter()
@@ -178,12 +168,7 @@ pub(crate) fn place_tree(
         }
         for (a, b) in new {
             separated.insert((a, b));
-            let t = if clashes.contains(&(a, b)) {
-                dressed_separation(s, &origins, &geometry.orient, a, b, &grid)
-            } else {
-                separation(s, &origins, &geometry.orient, a, b, &grid)
-            };
-            separations.extend(t);
+            separations.extend(separation(s, &origins, &geometry.orient, a, b, &grid));
         }
         if optimised {
             let dropped = all.iter().zip(&kept).filter(|(_, k)| !**k).map(|(t, _)| t.kind).collect();
@@ -410,8 +395,8 @@ fn apart_cause(
     }
 }
 
-/// The symbols placed by their own position: elements, supply, ground and port symbols, and other
-/// virtual parts with a position of their own; not those that the solution leaves free
+/// The symbols placed by their own position: elements and virtual parts with a position of their
+/// own; not those that the solution leaves free
 /// (`crate::structure::ObjectInfo::left_free`), which are no part of the drawing.
 pub(crate) fn solid(s: &Structure, k: usize) -> bool {
     let o = &s.objects[k];
@@ -434,40 +419,6 @@ pub(crate) fn overlapping(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> 
             }
             if a[1] < b[3] && b[1] < a[3] {
                 out.push((*p.min(q), *p.max(q)));
-            }
-        }
-    }
-    out.sort_unstable();
-    out
-}
-
-/// The pairs of a port and another symbol whose boxes do not overlap but whose boxes with their
-/// texts do, the earlier first: a port is placed beside its pin, wherever the texts of the symbols
-/// around it are.
-pub(crate) fn port_clashes(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> Vec<(usize, usize)> {
-    let placed = |k: usize| -> Option<[Q; 4]> {
-        let b = crate::search::dressed_box(s, k, ori[k])?;
-        Some([&origins[k][0] + &b[0], &origins[k][1] + &b[1], &origins[k][0] + &b[2], &origins[k][1] + &b[3]])
-    };
-    let mut boxes: Vec<(usize, [Q; 4])> = (0..s.objects.len())
-        .filter(|&k| solid(s, k))
-        .filter_map(|k| placed(k).filter(|b| b[0] < b[2] && b[1] < b[3]).map(|b| (k, b)))
-        .collect();
-    boxes.sort_by(|a, b| a.1[0].cmp(&b.1[0]).then(a.0.cmp(&b.0)));
-    let bodies: BTreeSet<(usize, usize)> = overlapping(s, origins, ori).into_iter().collect();
-    let mut out = Vec::new();
-    for i in 0..boxes.len() {
-        let (p, a) = &boxes[i];
-        for (q, b) in &boxes[i + 1..] {
-            if b[0] >= a[2] {
-                break;
-            }
-            let port = s.objects[*p].role == Role::Port || s.objects[*q].role == Role::Port;
-            if port && a[1] < b[3] && b[1] < a[3] {
-                let pair = (*p.min(q), *p.max(q));
-                if !bodies.contains(&pair) {
-                    out.push(pair);
-                }
             }
         }
     }
@@ -548,21 +499,6 @@ fn behind(
         return Some((side, bound, beyond));
     }
     None
-}
-
-/// The relation that puts two symbols apart with their texts.
-fn dressed_separation(
-    s: &Structure,
-    origins: &[[Q; 2]],
-    ori: &[Orient],
-    a: usize,
-    b: usize,
-    grid: &Option<Q>,
-) -> Option<Tagged> {
-    let (pa, pb) = (s.model.origin_point.get(a).copied().flatten()?, s.model.origin_point.get(b).copied().flatten()?);
-    let (ba, bb) = (crate::search::dressed_box(s, a, ori[a])?, crate::search::dressed_box(s, b, ori[b])?);
-    let instead = behind(s, origins, ori, (a, pa, &ba), (b, pb, &bb));
-    Some(apart((a, pa, ba), (b, pb, bb), origins, grid, instead))
 }
 
 /// The relation that puts two boxes apart, each about the origin of its symbol: the symbol, its
@@ -697,33 +633,6 @@ fn lead(s: &Structure, ori: &[Orient], d: &Drawn, p: PointId, axis: usize) -> Q 
     }
 }
 
-/// The pins of the elements on each supply or ground net that no ROUTE draws, by the variable of
-/// the element's origin and the pin's offset from it on an axis: such a net is drawn by the stubs
-/// of its pins alone, and the wire length does not see it. Those with pins of two elements or
-/// more, in the order of the nets.
-fn stub_nets(model: &Model, s: &Structure, ori: &[Orient], axis: usize) -> Vec<BTreeSet<(Var, Q)>> {
-    let routed: BTreeSet<&str> = s.connections.drawn.iter().filter(|d| d.routed).map(|d| d.net.as_str()).collect();
-    let mut out = Vec::new();
-    for net in &s.connections.nets {
-        if !(net.supply || net.ground) || routed.contains(net.name.as_str()) {
-            continue;
-        }
-        let ends: BTreeSet<(Var, Q)> = net
-            .pins
-            .iter()
-            .filter(|(k, _)| s.objects[*k].role == Role::Element)
-            .filter_map(|&(k, pin)| {
-                let origin = model.origin_point.get(k).copied().flatten()?;
-                Some((model.points.get(&origin)?.var, s.pin_offset(k, pin, ori[k])?[axis].clone()))
-            })
-            .collect();
-        if ends.iter().map(|(v, _)| v).collect::<BTreeSet<_>>().len() >= 2 {
-            out.push(ends);
-        }
-    }
-    out
-}
-
 /// The four layers of the LP on one axis (see the module).
 #[allow(clippy::too_many_arguments)]
 fn layers(
@@ -790,22 +699,8 @@ fn layers(
         minimise_and_keep(sx, &LinExpr::diff(hi, lo))?;
     }
     drop(phase);
-    let phase = crate::profile::span("lex_layer", "3_stub_extent");
-    // 3. the nets that only stubs draw: the extent of the pins of the elements on each
-    let mut objective = LinExpr::default();
-    for ends in stub_nets(model, s, ori, axis) {
-        let (hi, lo) = (sx.new_var(), sx.new_var());
-        for (v, c) in &ends {
-            sx.assert(&LinExpr::diff(hi, *v), Rel::Ge, c, Tag::Def).map_err(fail)?;
-            sx.assert(&LinExpr::diff(*v, lo), Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
-        }
-        objective.add_term(hi, &Q::one());
-        objective.add_term(lo, &-Q::one());
-    }
-    minimise_and_keep(sx, &objective)?;
-    drop(phase);
-    let _phase = crate::profile::span("lex_layer", "4_origin_distance");
-    // 4. the distance to where the resolution put each origin, or to a text's anchor:
+    let _phase = crate::profile::span("lex_layer", "3_origin_distance");
+    // 3. the distance to where the resolution put each origin, or to a text's anchor:
     // d ≥ e − c and d ≥ c − e, for e = v or e = v − base
     let mut objective = LinExpr::default();
     let mut coupled_targets = BTreeSet::new();

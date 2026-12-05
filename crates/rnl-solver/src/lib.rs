@@ -140,8 +140,8 @@ pub struct SolveReport {
     /// [`Statement`]: by where the statement is written, then by usage.
     pub statements: BTreeMap<Statement, StatementHint>,
     /// The objectives that are on but have nothing to work with, such as the current direction
-    /// without a supply or ground symbol, or that this version does not compute: one sentence
-    /// each.
+    /// without a CURRENT on a pin with a direction, or that this version does not compute: one
+    /// sentence each.
     pub inert_objectives: Vec<String>,
     /// The ROUTEs whose nets the router could not join into one tree (13.7), in the order of the
     /// ROUTEs. The wires it made for them are in the solution all the same; a viewer draws flight
@@ -367,9 +367,8 @@ impl Clock for StoppedClock {
 /// places is given its position when the scene gives it an axis of its own (13.3). What the solver
 /// has nothing to place by is left free, neither placed nor oriented: a text attached to a wire or
 /// a net, which has no coordinate point, or to anything else the solver has no point for, and that
-/// no fact kept reaches, which the viewer places next to what it is attached to (13.3); and a
-/// supply, ground or port symbol without a name that no fact kept reaches, on no net with a pin
-/// that the problem shows, which a viewer leaves unplaced (11.1). Routes the ROUTEs, each wire from
+/// no fact kept reaches, which the viewer places next to what it is attached to (13.3). Routes the
+/// ROUTEs, each wire from
 /// a pin or a branch point to a pin or a branch point (13.2, 13.7). The objectives that are on but
 /// inert in the level, and the ROUTEs left in parts, are in the report.
 pub fn solve(problem: &LevelProblem, options: &SolverOptions) -> Solved {
