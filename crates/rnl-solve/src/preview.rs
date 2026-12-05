@@ -239,7 +239,10 @@ fn as_solved(entry: &str, mut run: SolveRun, files: &dyn Provider, options: &Sol
     // ([`Options::only_file`]): one of a level's file alone is not the whole document's
     let only_file = options.runtime().only_file;
     let written = readings.written.filter(|(texts, with)| {
-        run.entry == entry && holds_the_files(texts, &run) && with.options.only_file == only_file
+        run.entry == entry
+            && holds_the_files(texts, &run)
+            && with.options.only_file == only_file
+            && with.options.only_level.is_none()
     });
     let read = |runtime: &Options, counts: &mut rnl_runtime::AuthoredCounts| {
         rnl_view::read_noting_taking(entry, options.dialect.as_deref(), &options.formats, &both, runtime, counts)
