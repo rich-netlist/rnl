@@ -874,15 +874,29 @@ fn an_overlap_is_noted() {
     assert!(solved.report.notes.iter().any(|n| n.contains(" overlap: ")), "{:?}", solved.report.notes);
 }
 
-/// The cause of an overlap that the facts force is the facts.
+/// The cause of an overlap that the facts force is the facts. It is asked of the drawing taken,
+/// its work said in a note of its own and left out of the work reported, so that the run, limited
+/// to the work it reports, replays to the same drawing and the same work.
 #[test]
-#[ignore = "open bug of the line layout: an overlap the facts force is given the cause of the symbols put apart before them (Cause::Others)"]
 fn an_overlap_the_facts_force_has_the_facts_for_its_cause() {
     let p = two_symbols_the_facts_put_at_one_point();
     let (_, e) = solve_bounded(&p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
     let [r1, r2] = ["#R1", "#R2"].map(|l| object(&p, l));
     let overlap = e.placed.overlaps.iter().find(|o| (o.a, o.b) == (r1.min(r2), r1.max(r2)));
     assert_eq!(overlap.map(|o| o.cause), Some(crate::coords::Cause::Facts), "{:?}", e.placed.overlaps);
+    let solve = |limit: crate::RunLimit| {
+        crate::solve(&p, &SolverOptions { run_limit: Some(limit), time_limit: None, ..SolverOptions::default() })
+    };
+    let whole = solve(crate::RunLimit::Unlimited);
+    let asked = whole.report.notes.iter().find(|n| n.starts_with("the causes of 1 overlap asked of the drawing taken"));
+    assert!(asked.is_some_and(|n| n.ends_with("which the work reported leaves out")), "{:#?}", whole.report.notes);
+    let work = whole.report.budget.unwrap().work;
+    let again = solve(crate::RunLimit::Work(work));
+    assert_eq!(again.solution, whole.solution);
+    assert_eq!(again.report.budget.map(|b| b.work), Some(work));
+    // the same notes, but the last, which says the limit
+    let said = |s: &Solved| s.report.notes.iter().filter(|n| !n.starts_with("budget: ")).cloned().collect::<Vec<_>>();
+    assert_eq!(said(&again), said(&whole));
 }
 
 // ------------------------------------------------------------------------ netlists given as text

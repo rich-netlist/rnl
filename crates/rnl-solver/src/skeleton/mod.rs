@@ -10,7 +10,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use crate::coords::{overlapping, Cause, Overlap, Placed};
+use crate::coords::{overlaps_known, Placed};
 use crate::rational::{int, to_f64, Q};
 use crate::route::Routing;
 use crate::structure::Structure;
@@ -247,13 +247,7 @@ fn written(
         g.origin[k][axis] = &placed.geometry.origin[k][axis] + &shift;
     }
     let origins = s.origins(problem, &g);
-    let overlaps = overlapping(s, &origins, &g.orient)
-        .into_iter()
-        .map(|(a, b)| {
-            let cause = placed.overlaps.iter().find(|o| (o.a, o.b) == (a, b)).map_or(Cause::Others, |o| o.cause);
-            Overlap { a, b, cause }
-        })
-        .collect();
+    let overlaps = overlaps_known(s, &origins, &g.orient, &placed.overlaps);
     let mut out = routing.clone();
     let at = |v: usize| -> [Q; 2] {
         let x = &sk.vertices[v];

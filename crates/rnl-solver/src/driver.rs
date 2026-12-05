@@ -304,12 +304,30 @@ fn solve_exact_mode(
             )
         });
     }
+    // the causes of the overlaps of a drawing that the lines layout made are asked of the drawing
+    // taken alone, after its search: their work is counted apart, so that the run replays by the
+    // work it reports, and said here; the safety limit and the caps of work bound it
+    let mut placed = placed;
+    let mut asked_work = crate::Work::default();
+    let (asked, units, safety) = crate::budget::apart(|| {
+        crate::coords::ask_causes(&structure, &mut placed, &crate::coords::grid_of(options), &mut asked_work)
+    });
+    if asked > 0 {
+        notes.push(format!(
+            "the causes of {} asked of the drawing taken: {} resolve nodes and {} pivots, {units} work units, \
+             which the work reported leaves out{}",
+            count(asked, "overlap"),
+            asked_work.resolve_nodes,
+            asked_work.pivots,
+            if safety { "; the safety limit stopped that" } else { "" }
+        ));
+    }
     for o in &placed.overlaps {
         let why = match o.cause {
             Cause::Facts => "the facts kept, with the orientations taken, leave no side to put them apart",
             Cause::Others => "the symbols put apart before them leave no side for them",
             Cause::Rounds => "the rounds of putting symbols apart ran out before their turn",
-            Cause::Budget => "a cap of work ran out before they were put apart",
+            Cause::Budget | Cause::Unasked => "a cap of work ran out before they were put apart",
         };
         notes.push(format!("{} and {} overlap: {why}", problem.objects[o.a].label, problem.objects[o.b].label));
     }

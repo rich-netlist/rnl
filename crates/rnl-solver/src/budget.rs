@@ -341,6 +341,18 @@ pub(crate) fn past_limit<T>(f: impl FnOnce() -> T) -> (T, u64, bool) {
     if !stopped() {
         return (f(), 0, false);
     }
+    apart(f)
+}
+
+/// Runs `f` with its steps counted apart from the work reported, whether the budget's limit is
+/// reached or not, as [`past_limit`] runs them past it: admitted until the safety limit passes,
+/// the work they do given, not charged to the limit, so that the run replays by the work it
+/// reports as it would without `f`. For a question asked of a drawing already made, which its
+/// search does not wait for. Without a budget, `f` runs as it would, its work given as 0.
+pub(crate) fn apart<T>(f: impl FnOnce() -> T) -> (T, u64, bool) {
+    if !active() {
+        return (f(), 0, false);
+    }
     ACTIVE.with(|c| {
         let c = c.unwrap();
         c.past.set(Some(0));
