@@ -2,32 +2,23 @@
 //! 5.3), and the sources of candidates that the configured objectives call for.
 //!
 //! - **What each object is** ([`ObjectInfo`]): an element of the rows (an instance, a bundle
-//!   (11.8) or a virtual part with a position of its own, 12.1), a supply, ground or port symbol,
-//!   a point or a text; the device it is, read off its symbol (NMOS, PMOS, NPN, PNP: the pins
-//!   by the positional order of SPICE, drain or collector 1, gate or base 2, source or emitter 3);
-//!   for a stub of the standard package, the pin it hangs from; whether the solution leaves it
+//!   (11.8) or a virtual part with a position of its own, 12.1), a symbol that goes with another's
+//!   pin, a point or a text; for a stub, the pin it hangs from; whether the solution leaves it
 //!   free ([`left_free`]), as what the solver has nothing to place by: a text that no fact kept
-//!   reaches attached to what has no coordinate point, and a supply, ground or port symbol without
-//!   a name that no fact kept reaches on no net with a pin that the problem shows.
+//!   reaches attached to what has no coordinate point. A symbol attached to a net, a supply or a
+//!   ground of the standard package among them, is an object as any other.
 //! - **Anchors** ([`Anchor`]): where a text with a position of its own goes on an axis that no
 //!   fact kept reaches, as the viewer puts it (13.3).
 //! - **The connection graph** ([`Connections`]): the nets as far as the problem shows them, from
 //!   the ROUTEs (13.7), the wires (13.1) and the usages that attach a symbol to a net (12.1); and
 //!   what is drawn as wires, the nets of the ROUTEs and the wires written, which the routing
-//!   objectives measure and the wire length of the coordinate LP shortens. The problem does not
-//!   carry the netlist itself, so a net that is neither routed nor wired is known only through
-//!   the usages on it.
-//! - **Supply and ground** ([`Power`]): the symbols attached to a net or a terminal (12.1) that hang
-//!   above or below their pin, told by their drawing and not by a name ([`hang`]); the nets they
-//!   attach to, the terminals they hang from (a stub, as its facts kept place it) or are drawn on,
-//!   and the nets of those terminals as far as the problem shows them.
-//! - **Current depth**: the distance from a supply terminal through the pins the current runs
-//!   through (drain and source, collector and emitter, both ends of other devices) to each element,
-//!   by breadth-first search, no operating point; an element reached only through a gate takes the
-//!   depth of the element it is connected to.
-//! - **The tree of groups** ([`GroupTree`]): the groups (11.5) nested by containment, two groups
-//!   that overlap split in three, the part they share between the others (algorithm synthesis
-//!   3.5), the whole level the root. A group is where symmetry and even spacing are judged, and a
+//!   objectives measure and the wire length of the coordinate LP shortens; and the nets of the
+//!   netlist, which the problem holds.
+//! - **Current depth**: from the CURRENTs on pins with a direction, the loops of the current's
+//!   graph, each one below the deepest loop above it, the longest way down; no operating point.
+//! - **The tree of groups** ([`GroupTree`]): the groups (11.5) nested by containment, as
+//!   `crate::group_tree` selects them, a group that crosses another left out, and each element
+//!   with the symbols attached to it one group; the whole level the root. A group is where symmetry and even spacing are judged, and a
 //!   block of the search; it constrains nothing.
 //! - **What is left to decide** ([`Open`]): the orientation classes no ORIENT fixes, and the
 //!   ORDERs and DISTANCEs whose direction or side the facts leave open.
@@ -72,12 +63,6 @@ pub(crate) enum Role {
     /// An instance, a bundle, or a virtual part with a symbol and a position of its own: a member
     /// of the rows.
     Element,
-    /// A symbol attached to a net or a terminal that hangs above its pin, such as `$SUPPLY`'s ([`hang`]).
-    Supply,
-    /// One that hangs below its pin, such as `$GROUND`'s ([`hang`]).
-    Ground,
-    /// One that hangs beside its pin, such as `$IO_PORT`'s ([`hang`]).
-    Port,
     /// Of a level of 0.4: a symbol of a usage that the facts kept put with a pin on another
     /// object's pin on both axes ([`Structure::pinned`]): it goes with that pin, not as an element.
     Pinned,
@@ -105,10 +90,9 @@ pub(crate) struct SymbolInfo {
     pub pins: Vec<PinInfo>,
 }
 
-/// A stub, such as `$GROUND_STUB` and `$SUPPLY_STUB` of the standard package: a supply or ground
-/// symbol made in a usage attached to a terminal, which hangs `rise` above the pin `host` (below for
-/// a negative `rise`), as its facts say ([`power`]), and `run` beyond it the way the pin leaves
-/// when it leaves sideways ([`Structure::stub_at`]).
+/// A stub: a symbol that hangs `rise` above the pin `host` (below for a negative `rise`), as its
+/// facts say ([`PinFactIndex`]), and `run` beyond it the way the pin leaves when it leaves sideways
+/// ([`Structure::stub_at`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Stub {
     pub host: PinKey,
@@ -141,8 +125,6 @@ pub(crate) struct ObjectInfo {
 pub(crate) struct Net {
     pub name: String,
     pub pins: Vec<PinKey>,
-    pub supply: bool,
-    pub ground: bool,
 }
 
 /// What is drawn as wires: a net that a ROUTE asks for, or a wire written.
@@ -215,47 +197,6 @@ impl Connections {
             }
         }
     }
-
-    /// The pins of other objects on the same 0.4 netlist net(s) as `pin`.
-    pub(crate) fn circuit_of(&self, pin: PinKey) -> Vec<PinKey> {
-        let Some(nets) = self.pin_circuit_nets.get(&pin) else { return Vec::new() };
-        let mut out = Vec::new();
-        for &i in nets {
-            out.extend(self.circuit_nets[i].iter().copied().filter(|q| q.0 != pin.0));
-        }
-        out
-    }
-}
-
-/// Supply and ground.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Power {
-    pub supply_up: BTreeSet<PinKey>,
-    /// The supply symbols, by object.
-    pub supply: Vec<usize>,
-    pub ground: Vec<usize>,
-    pub supply_nets: BTreeSet<String>,
-    pub ground_nets: BTreeSet<String>,
-    /// The pins on a supply or ground net: the terminals stubs hang from, the terminals a supply
-    /// or ground symbol is drawn on (12.1), and the pins on those nets.
-    pub supply_pins: BTreeSet<PinKey>,
-    pub ground_pins: BTreeSet<PinKey>,
-}
-
-/// What a port is, from what its net reaches: an input reaches the gate or base of a transistor
-/// and no drain, source, collector or emitter; an output reaches a drain or a collector.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PortKind {
-    Input,
-    Output,
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Port {
-    pub object: usize,
-    pub net: Option<String>,
-    pub kind: PortKind,
 }
 
 /// Where a text goes when no fact decides its position (13.3): "a text attached to a point usually
@@ -412,8 +353,7 @@ fn left_free(objects: &[ObjectInfo], anchors: &BTreeMap<usize, Anchor>, k: usize
     }
 }
 
-/// The pins of elements that a port or a supply or ground symbol `k` goes beside
-/// ([`Structure::attach_pins`]).
+/// [`Structure::attach_pins`].
 fn attach_pins(objects: &[ObjectInfo], connections: &Connections, k: usize) -> Vec<PinKey> {
     let mut pins: Vec<PinKey> = connections.targets_of((k, 0));
     if pins.is_empty() {
@@ -421,19 +361,7 @@ fn attach_pins(objects: &[ObjectInfo], connections: &Connections, k: usize) -> V
             pins.extend(connections.nets[i].pins.iter().copied().filter(|p| p.0 != k));
         }
     }
-    let element = |p: &PinKey| objects[p.0].role == Role::Element;
-    if !pins.iter().any(element) && matches!(objects[k].role, Role::Supply | Role::Ground | Role::Port) {
-        let mut netlist: Vec<PinKey> = connections.circuit_of((k, 0));
-        netlist.retain(element);
-        if !netlist.is_empty() {
-            let stub_hosts: BTreeSet<PinKey> =
-                objects.iter().filter_map(|o| o.stub.as_ref().map(|st| st.host)).collect();
-            netlist.sort_by_key(|&p| (stub_hosts.contains(&p), p));
-            netlist.dedup();
-            return netlist;
-        }
-    }
-    pins.retain(element);
+    pins.retain(|p| objects[p.0].role == Role::Element);
     pins.sort_unstable();
     pins.dedup();
     pins
@@ -589,11 +517,6 @@ pub(crate) enum Source {
     /// end on a supply or the ground hung towards it, those between two signals laid across
     /// (current_direction).
     SourcesDown,
-    /// Ground symbols hang below their pins, two-terminal elements with an end on the ground hang
-    /// that end down (ground_direction).
-    GroundsDown,
-    /// Inputs on the left, outputs on the right (signal_flow).
-    InputsLeft,
     /// Elements connected across rows put in one column, in an order that keeps connections short
     /// and uncrossed: the barycentre of what each is connected to (component_alignment,
     /// crossings, wire_length).
@@ -630,8 +553,6 @@ pub(crate) struct Structure {
     /// The elements, in the order of the objects.
     pub elements: Vec<usize>,
     pub connections: Connections,
-    pub power: Power,
-    pub ports: Vec<Port>,
     pub pairs: Vec<Pair>,
     /// The stubs that hang from each object, by the object.
     pub hanging: BTreeMap<usize, Vec<usize>>,
@@ -696,18 +617,18 @@ impl Structure {
         self.sources.contains(&s)
     }
 
-    /// The objects measured as components: elements, and supply, ground and port symbols, with a
-    /// symbol and a place, but those that the solution leaves free.
+    /// The objects measured as components: elements, and the symbols that go with another's pin,
+    /// with a symbol and a place, but those that the solution leaves free.
     pub(crate) fn components(&self) -> impl Iterator<Item = usize> + '_ {
         self.objects.iter().enumerate().filter_map(|(k, o)| {
-            let component = matches!(o.role, Role::Element | Role::Supply | Role::Ground | Role::Port | Role::Pinned);
+            let component = matches!(o.role, Role::Element | Role::Pinned);
             (component && o.symbol.is_some() && !o.left_free).then_some(k)
         })
     }
 
-    /// The pins of elements that a port or a supply or ground symbol `k` goes beside: those its
-    /// pin is drawn to, or else those on its nets, as far as the problem shows them (the nets of
-    /// the ROUTEs and the wires written, [`Connections`]).
+    /// The pins of elements that a symbol `k` with one pin is joined to: those its pin is drawn
+    /// to, or else those on its nets, as far as the problem shows them (the nets of the ROUTEs and
+    /// the wires written, [`Connections`]).
     pub(crate) fn attach_pins(&self, k: usize) -> Vec<PinKey> {
         attach_pins(&self.objects, &self.connections, k)
     }
@@ -919,8 +840,7 @@ pub(crate) fn analyse(
             o.stub = Some(stub);
         }
     }
-    let power = power(problem, &pin_facts, &mut objects);
-    let mut connections = connections(problem, &model);
+    let connections = connections(problem, &model);
     let net_index: BTreeMap<&str, usize> =
         connections.nets.iter().enumerate().map(|(i, n)| (n.name.as_str(), i)).collect();
     for k in 0..objects.len() {
@@ -943,9 +863,7 @@ pub(crate) fn analyse(
             objects[k].stub = Some(stub);
         }
     }
-    let power = power_pins(power, &mut connections);
     let elements: Vec<usize> = (0..objects.len()).filter(|&k| objects[k].role == Role::Element).collect();
-    let ports = ports(problem, &objects);
     let currents: BTreeMap<PinKey, bool> = problem
         .currents
         .iter()
@@ -973,13 +891,8 @@ pub(crate) fn analyse(
                 && o.symbol.and_then(|s| symbols.get(s)).and_then(|s| s.pins.get(pin)).is_some_and(|p| p.dir.is_some())
         })
     });
-    let inputs = Inputs {
-        currents: has_current_direction,
-        supply: !power.supply.is_empty(),
-        ground: !power.ground.is_empty(),
-        port_kinds: ports.iter().any(|p| p.kind != PortKind::Unknown),
-        wires: !problem.routes.is_empty() || !problem.wires.is_empty(),
-    };
+    let inputs =
+        Inputs { currents: has_current_direction, wires: !problem.routes.is_empty() || !problem.wires.is_empty() };
     let active = Active::new(&options.objectives, &inputs);
     let sources = sources(&active);
     let mut hanging: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -1115,8 +1028,6 @@ pub(crate) fn analyse(
         objects,
         elements,
         connections,
-        power,
-        ports,
         pairs,
         hanging,
         labels,
@@ -1484,20 +1395,16 @@ fn object_infos(problem: &LevelProblem, model: &Model, kept: &[usize]) -> Vec<Ob
         .enumerate()
         .map(|(k, o)| {
             let own = matches!(o.position, Position::Own { .. });
-            // a level of 0.4 tells no supply, ground or port: such a symbol is an object as any other
-            let hung = if problem.version == "0.4" { None } else { hang(problem, k) };
-            let role = match (o.kind, hung) {
-                (ObjectKind::Point, _) => Role::Point,
-                (ObjectKind::Annotation, _) => Role::Other,
-                (ObjectKind::Text, _) => Role::Text,
-                (ObjectKind::Usage, Some(Hang::Below)) => Role::Ground,
-                (ObjectKind::Usage, Some(Hang::Above)) => Role::Supply,
-                (ObjectKind::Usage, Some(Hang::Beside)) => Role::Port,
-                (ObjectKind::Usage, None) if own && o.symbol.is_some() => Role::Element,
-                (ObjectKind::Usage, None) if own && o.symbol.is_none() && o.orient.is_none() => Role::Point,
-                (ObjectKind::Usage, None) => Role::Other,
-                (ObjectKind::Instance | ObjectKind::Bundle, _) if own => Role::Element,
-                (ObjectKind::Instance | ObjectKind::Bundle, _) => Role::Other,
+            // the solver tells no supply, ground or port: such a symbol is an object as any other
+            let role = match o.kind {
+                ObjectKind::Point => Role::Point,
+                ObjectKind::Annotation => Role::Other,
+                ObjectKind::Text => Role::Text,
+                ObjectKind::Usage if own && o.symbol.is_some() => Role::Element,
+                ObjectKind::Usage if own && o.symbol.is_none() && o.orient.is_none() => Role::Point,
+                ObjectKind::Usage => Role::Other,
+                ObjectKind::Instance | ObjectKind::Bundle if own => Role::Element,
+                ObjectKind::Instance | ObjectKind::Bundle => Role::Other,
             };
             ObjectInfo {
                 role,
@@ -1512,67 +1419,6 @@ fn object_infos(problem: &LevelProblem, model: &Model, kept: &[usize]) -> Vec<Ob
             }
         })
         .collect()
-}
-
-/// Which way a symbol attached to a net or a terminal hangs from the pin it joins it by (12.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hang {
-    /// Its body below its pin, the wire leaving the pin up: drawn as a ground is.
-    Below,
-    /// Its body above its pin: drawn as a supply is.
-    Above,
-    /// Its body beside its pin: drawn as a port is.
-    Beside,
-}
-
-/// How the symbol of object `k` hangs, when `k` is the object of a usage that attaches it to a net
-/// or a terminal (12.1) and its symbol has one pin; none otherwise. Read off the symbol as it is
-/// drawn unturned: the way its pin leaves (9.2.4), or, for a pin without a direction along an axis,
-/// the way from the pin to the middle of its box. No name of a definition or a symbol decides it,
-/// so a ground, a supply or a port of any series of the standard package, or of a package of one's
-/// own, is told by its drawing alone.
-pub(crate) fn hang(problem: &LevelProblem, k: usize) -> Option<Hang> {
-    let o = problem.objects.get(k)?;
-    let usage = problem.usages.get(o.usage?)?;
-    let attached = usage
-        .roles
-        .iter()
-        .flat_map(|r| &r.members)
-        .any(|m| matches!(m, Filler::Net(_) | Filler::Terminal { pin: Some(_), .. } | Filler::Pin { .. }));
-    let symbol = problem.symbols.get(o.symbol?)?;
-    let [pin] = symbol.pins.as_slice() else {
-        return None;
-    };
-    if !attached || usage.object != Some(k) {
-        return None;
-    }
-    let way = match pin.dir.map(|d| d.rem_euclid(360)) {
-        Some(90) => (0, 1),
-        Some(270) => (0, -1),
-        Some(0) => (1, 0),
-        Some(180) => (-1, 0),
-        _ => {
-            // from the middle of the box to the pin, the longer way
-            let b = symbol.bbox.map(number);
-            let (px, py) = (number(pin.pos.0), number(pin.pos.1));
-            let dx = px * int(2) - &b[0] - &b[2];
-            let dy = py * int(2) - &b[1] - &b[3];
-            let sign = |v: &Q| if v.is_positive() { 1 } else { -1 };
-            if dy.abs() > dx.abs() {
-                (0, sign(&dy))
-            } else if !dx.is_zero() {
-                (sign(&dx), 0)
-            } else {
-                return None;
-            }
-        }
-    };
-    match way {
-        (0, 1) => Some(Hang::Below),
-        (0, -1) => Some(Hang::Above),
-        (x, 0) if x != 0 => Some(Hang::Beside),
-        _ => None,
-    }
 }
 
 /// Pre-indexed kept pin facts so per-object stub/attach queries run in O(1) instead of scanning
@@ -1800,23 +1646,6 @@ impl PinFactIndex {
         let run = if aligned { Q::zero() } else { gap };
         (!rise.is_zero()).then_some(Stub { host, rise, run })
     }
-
-    fn stub_rise(&self, k: usize, host: PinKey) -> Option<Q> {
-        let entries = self.dist_y.get(&((k, 0), host))?;
-        entries.iter().find_map(|&(sense, min, _, host_is_from)| {
-            let gap = from_f64(min?)?;
-            let up = match sense {
-                Sense::Increasing => true,
-                Sense::Decreasing => false,
-                Sense::Either => return None,
-            };
-            if host_is_from {
-                Some(if up { gap } else { -gap })
-            } else {
-                Some(if up { -gap } else { gap })
-            }
-        })
-    }
 }
 
 /// The pin that an object a usage of one role makes, attached (12.1) to a terminal or a net,
@@ -1908,98 +1737,6 @@ fn attach_host(
         }
         _ => None,
     }
-}
-
-/// The supply and ground symbols ([`Role::Supply`], [`Role::Ground`]: those that hang above and
-/// below their pins, [`hang`]), the nets they attach to, the terminals they are drawn on, and the
-/// stubs with the pins they hang from: a supply or ground symbol made in a usage that attaches
-/// to a terminal, such as `$SUPPLY_STUB` or `$GROUND_STUB` of the standard package, hangs from that
-/// terminal as far above or below it as a fact kept says ([`PinFactIndex::stub_rise`]), else `ATTACH_GAP`.
-fn power(problem: &LevelProblem, pin_facts: &PinFactIndex, objects: &mut [ObjectInfo]) -> Power {
-    let mut p = Power::default();
-    for usage in &problem.usages {
-        let Some(k) = usage.object else { continue };
-        let supply = match objects.get(k).map(|o| o.role) {
-            Some(Role::Supply) => true,
-            Some(Role::Ground) => false,
-            _ => continue,
-        };
-        if supply {
-            p.supply.push(k);
-        } else {
-            p.ground.push(k);
-        }
-        for role in &usage.roles {
-            for m in &role.members {
-                match m {
-                    Filler::Net(name) if supply => {
-                        p.supply_nets.insert(name.clone());
-                    }
-                    Filler::Net(name) => {
-                        p.ground_nets.insert(name.clone());
-                    }
-                    // drawn right on a terminal (12.1): the terminal is on the supply or the
-                    // ground, and so is its net when the problem shows it ([`power_pins`])
-                    Filler::Terminal { object, pin: Some(pin), .. } | Filler::Pin { object, pin } if supply => {
-                        p.supply_pins.insert((*object, *pin));
-                    }
-                    Filler::Terminal { object, pin: Some(pin), .. } | Filler::Pin { object, pin } => {
-                        p.ground_pins.insert((*object, *pin));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        // a stub: the usage this one is made in hangs it from a terminal
-        let Some(parent) = usage.parent else { continue };
-        let host = problem.usages[parent].roles.iter().flat_map(|r| &r.members).find_map(|m| match m {
-            Filler::Terminal { object, pin: Some(pin), .. } | Filler::Pin { object, pin } => Some((*object, *pin)),
-            _ => None,
-        });
-        // drawn at a point of its own, not right on the terminal (12.1)
-        let (Some(host), true) = (host, objects[k].own) else {
-            continue;
-        };
-        let gap = int(crate::search::ATTACH_GAP);
-        let rise = pin_facts.stub_rise(k, host).unwrap_or_else(|| if supply { gap } else { -gap });
-        let rises = rise.is_positive();
-        if let Some(o) = objects.get_mut(k) {
-            o.stub = Some(Stub { host, rise, run: Q::zero() });
-        }
-        if rises {
-            p.supply_pins.insert(host);
-        } else {
-            p.ground_pins.insert(host);
-        }
-    }
-    p.supply.sort_unstable();
-    p.ground.sort_unstable();
-    p
-}
-
-/// The supply and ground nets marked: those the usages attach a supply or ground symbol to, and
-/// those of the terminals one is drawn on or a stub hangs from; then the pins on those nets added
-/// to the supply and ground pins.
-fn power_pins(mut p: Power, c: &mut Connections) -> Power {
-    for net in &c.nets {
-        if net.pins.iter().any(|q| p.supply_pins.contains(q)) {
-            p.supply_nets.insert(net.name.clone());
-        }
-        if net.pins.iter().any(|q| p.ground_pins.contains(q)) {
-            p.ground_nets.insert(net.name.clone());
-        }
-    }
-    for net in &mut c.nets {
-        net.supply = p.supply_nets.contains(&net.name);
-        net.ground = p.ground_nets.contains(&net.name);
-        if net.supply {
-            p.supply_pins.extend(net.pins.iter().copied());
-        }
-        if net.ground {
-            p.ground_pins.extend(net.pins.iter().copied());
-        }
-    }
-    p
 }
 
 /// The connection graph; the nets are marked supply or ground by [`power_pins`].
@@ -2108,26 +1845,7 @@ fn connections(problem: &LevelProblem, model: &Model) -> Connections {
         for p in &pins {
             out.nets_of.entry(*p).or_default().push(i);
         }
-        out.nets.push(Net { supply: false, ground: false, name, pins: pins.into_iter().collect() });
-    }
-    out
-}
-
-/// The ports, each of a kind the solver cannot tell ([`PortKind::Unknown`]).
-fn ports(problem: &LevelProblem, objects: &[ObjectInfo]) -> Vec<Port> {
-    let mut out = Vec::new();
-    for (k, info) in objects.iter().enumerate() {
-        if info.role != Role::Port {
-            continue;
-        }
-        let usage = problem.objects[k].usage.and_then(|u| problem.usages.get(u));
-        let net = usage.and_then(|u| {
-            u.roles.iter().flat_map(|r| &r.members).find_map(|m| match m {
-                Filler::Net(n) => Some(n.clone()),
-                _ => None,
-            })
-        });
-        out.push(Port { object: k, net, kind: PortKind::Unknown });
+        out.nets.push(Net { name, pins: pins.into_iter().collect() });
     }
     out
 }
@@ -2174,7 +1892,7 @@ fn open(problem: &LevelProblem, resolved: &Resolved) -> Open {
 fn scopes(problem: &LevelProblem, objects: &[ObjectInfo], selected: &[usize]) -> Vec<Vec<usize>> {
     let component = |k: usize| {
         let o = &objects[k];
-        matches!(o.role, Role::Element | Role::Supply | Role::Ground | Role::Port | Role::Pinned) && o.symbol.is_some()
+        matches!(o.role, Role::Element | Role::Pinned) && o.symbol.is_some()
     };
     let owner = |k: usize| objects[k].stub.as_ref().map_or(k, |s| s.host.0);
     let mut out = Vec::new();
@@ -2192,8 +1910,6 @@ fn scopes(problem: &LevelProblem, objects: &[ObjectInfo], selected: &[usize]) ->
 /// What a net is to the role of an element on it ([`even_sets`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum NetRole {
-    Supply,
-    Ground,
     /// A signal joining two pins of elements and ports.
     Link,
     /// A signal joining three or more: a node that branches.
@@ -2250,18 +1966,10 @@ fn even_sets(problem: &LevelProblem, s: &Structure) -> Vec<Vec<usize>> {
         .nets
         .iter()
         .map(|net| {
-            if net.supply {
-                return NetRole::Supply;
-            }
-            if net.ground {
-                return NetRole::Ground;
-            }
             let ends = net
                 .pins
                 .iter()
-                .filter(|(k, _)| {
-                    s.objects.get(*k).is_some_and(|o| matches!(o.role, Role::Element | Role::Port | Role::Pinned))
-                })
+                .filter(|(k, _)| s.objects.get(*k).is_some_and(|o| matches!(o.role, Role::Element | Role::Pinned)))
                 .count();
             if ends >= 3 {
                 NetRole::Node
@@ -2282,17 +1990,11 @@ fn even_sets(problem: &LevelProblem, s: &Structure) -> Vec<Vec<usize>> {
     for &k in &s.elements {
         let mut roles: Vec<NetRole> = (0..s.pins(k).len())
             .map(|pin| {
-                if s.power.supply_pins.contains(&(k, pin)) {
-                    NetRole::Supply
-                } else if s.power.ground_pins.contains(&(k, pin)) {
-                    NetRole::Ground
-                } else {
-                    s.connections
-                        .nets_of
-                        .get(&(k, pin))
-                        .and_then(|nets| nets.first())
-                        .map_or(NetRole::Unknown, |&i| net_roles[i])
-                }
+                s.connections
+                    .nets_of
+                    .get(&(k, pin))
+                    .and_then(|nets| nets.first())
+                    .map_or(NetRole::Unknown, |&i| net_roles[i])
             })
             .collect();
         // an element on no net that the problem shows has no role to tell
@@ -2324,8 +2026,6 @@ fn sources(active: &Active) -> Vec<Source> {
         }
         let add: &[Source] = match o {
             Objective::CurrentDirection => &[Source::DepthRows, Source::SourcesDown],
-            Objective::GroundDirection => &[Source::GroundsDown],
-            Objective::SignalFlow => &[Source::InputsLeft],
             Objective::ComponentAlignment => &[Source::Barycentre, Source::Columns],
             Objective::Crossings | Objective::WireLength => &[Source::Barycentre],
             Objective::Distribution => &[Source::EvenRows],
@@ -2766,9 +2466,6 @@ fn spread(s: &Structure, joined: &Joined, key: &mut BTreeMap<usize, Q>) {
     let mut net_elements: Vec<Vec<usize>> = vec![Vec::new(); c.nets.len()];
     let mut elem_nets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (ni, net) in c.nets.iter().enumerate() {
-        if net.supply || net.ground {
-            continue;
-        }
         let mut seen = BTreeSet::new();
         for &(j, _) in &net.pins {
             if s.objects.get(j).is_some_and(|o| o.role == Role::Element) && seen.insert(j) {
@@ -3141,7 +2838,7 @@ pub(crate) mod tests {
         s.currents = (0..4).flat_map(|k| [((k, 1), false), ((k, 2), true)]).collect();
         s.connections.nets = [(0, 1), (1, 0), (1, 2), (2, 3)]
             .into_iter()
-            .map(|(a, b)| Net { name: String::new(), supply: false, ground: false, pins: vec![(a, 2), (b, 1)] })
+            .map(|(a, b)| Net { name: String::new(), pins: vec![(a, 2), (b, 1)] })
             .collect();
         assert_eq!(current_depths(&s), [Some(0), Some(0), Some(1), Some(2)]);
     }
@@ -3159,7 +2856,7 @@ pub(crate) mod tests {
             s.currents = (0..4).flat_map(|k| [((k, 1), false), ((k, 2), true)]).collect();
             s.connections.nets = [(above, a), (a, b), (b, a), (b, under)]
                 .into_iter()
-                .map(|(x, y)| Net { name: String::new(), supply: false, ground: false, pins: vec![(x, 2), (y, 1)] })
+                .map(|(x, y)| Net { name: String::new(), pins: vec![(x, 2), (y, 1)] })
                 .collect();
             let d = current_depths(&s);
             assert_eq!(
@@ -3183,9 +2880,8 @@ pub(crate) mod tests {
             let mut s = structure_of(&p);
             // a current from 0 down to 1, then a chain of elements with none
             s.currents = [((0, 2), true), ((1, 1), false)].into_iter().collect();
-            s.connections.nets = (0..n - 1)
-                .map(|k| Net { name: String::new(), supply: false, ground: false, pins: vec![(k, 2), (k + 1, 1)] })
-                .collect();
+            s.connections.nets =
+                (0..n - 1).map(|k| Net { name: String::new(), pins: vec![(k, 2), (k + 1, 1)] }).collect();
             s.connections.nets_of =
                 s.connections.nets.iter().enumerate().flat_map(|(i, net)| net.pins.iter().map(move |&p| (p, i))).fold(
                     BTreeMap::new(),

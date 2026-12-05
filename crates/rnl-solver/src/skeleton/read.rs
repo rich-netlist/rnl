@@ -135,7 +135,6 @@ pub(crate) struct Skeleton {
     pub whole: bool,
     pub within: Option<BTreeSet<usize>>,
     pub levels: Vec<((usize, usize), (usize, usize))>,
-    pub rails: Vec<((usize, usize), (usize, usize))>,
     pub crosses: Vec<Cross>,
     pub axes: Vec<usize>,
     pub on_grid: bool,
@@ -255,7 +254,6 @@ fn read_with_facts(
         whole,
         within: within.cloned(),
         levels: Vec::new(),
-        rails: Vec::new(),
         axes,
         on_grid: true,
         crosses: Vec::new(),
@@ -298,7 +296,6 @@ fn read_with_facts(
     if crate::budget::stopped() {
         return None;
     }
-    super::link::attached(&mut sk, s);
     if crate::budget::stopped() {
         return None;
     }
@@ -307,12 +304,6 @@ fn read_with_facts(
         return None;
     }
     sk.usages(problem);
-    if crate::budget::stopped() {
-        return None;
-    }
-    if strict {
-        sk.rails_of(s);
-    }
     if crate::budget::stopped() {
         None
     } else {
@@ -1004,34 +995,6 @@ impl Skeleton {
             features.push(Feature { kind: Kind::Pin(k, pin), lo: term.clone(), hi: term });
         }
         self.features = features;
-    }
-
-    fn rails_of(&mut self, s: &Structure) {
-        let mut pairs: Vec<(Q, crate::structure::PinKey, crate::structure::PinKey)> = Vec::new();
-        for role in [Role::Ground, Role::Supply] {
-            let pins: Vec<((usize, usize), Q)> = self
-                .pins
-                .iter()
-                .filter(|(p, _)| s.objects[p.0].role == role)
-                .map(|(p, t)| (*p, self.at(1, &t[1])))
-                .collect();
-            let none = BTreeSet::new();
-            let groups = |k: usize| self.groups_of.get(&k).unwrap_or(&none);
-            for (i, (p, y)) in pins.iter().enumerate() {
-                if !self.meter(pins.len()) {
-                    return;
-                }
-                for (q, z) in &pins[i + 1..] {
-                    let (a, b) = (groups(p.0), groups(q.0));
-                    if a.is_disjoint(b) && !(a.is_empty() && b.is_empty()) {
-                        continue;
-                    }
-                    pairs.push(((y - z).abs(), *p, *q));
-                }
-            }
-        }
-        pairs.sort();
-        self.rails = pairs.into_iter().map(|(_, p, q)| (p, q)).collect();
     }
 
     fn groups_of_tree(&mut self, problem: &LevelProblem, s: &Structure) {

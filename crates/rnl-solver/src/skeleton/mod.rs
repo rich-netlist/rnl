@@ -2,7 +2,6 @@
 //! The drawing retains its orientations and wire topology while each axis is compacted.
 
 mod cross;
-mod link;
 mod pass;
 mod read;
 pub(crate) mod space;
@@ -200,12 +199,8 @@ fn said(r: &pass::Report, sweep: usize, problem: &LevelProblem) -> String {
          bounds of more variables",
         r.lines.0,
         r.lines.1,
-        if r.levels.0 > 0 || r.rails.0 > 0 {
-            format!(
-                "pins at one depth on one line {}/{} kept, grounds and supplies of one group on one \
-                 line {}/{} kept; ",
-                r.levels.1, r.levels.0, r.rails.1, r.rails.0
-            )
+        if r.levels.0 > 0 {
+            format!("pins at one depth on one line {}/{} kept; ", r.levels.1, r.levels.0)
         } else {
             String::new()
         },

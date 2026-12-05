@@ -23,9 +23,7 @@
 //! the solver has nothing to place by is left free ([`left_free`]), and the report says how many:
 //! a text attached to a wire or a net, which has no coordinate point, or to anything else the
 //! solver has no point for, and that no fact kept reaches, which the viewer places next to what it
-//! is attached to (13.3); and a supply, ground or port symbol without a name that no fact kept
-//! reaches and that is on no net with a pin that the problem shows, which a viewer leaves
-//! unplaced.
+//! is attached to (13.3).
 //!
 //! **Limits.** The solver solves RNL 0.4 levels only. A solve runs in one budget of the run limit
 //! of the options (`crate::budget`): resolution, structure, layout and routing all count in it,
@@ -49,7 +47,7 @@ use crate::resolve::Resolved;
 use crate::route::{route, Failure, Routing};
 use crate::score::{crowding, drawn, measured_layers, Entry};
 use crate::search::{Candidate, RelKind};
-use crate::structure::{analyse, Role, Structure};
+use crate::structure::{analyse, Structure};
 use crate::{Clock, SolveReport, Solved, SolverOptions, StoppedClock, Unrouted};
 
 /// The note of a solve in the group-tree layout (`layout="tree"`), the first of its report: how it
@@ -340,21 +338,14 @@ fn solve_exact_mode(
         });
     }
     let mut placements = Vec::new();
-    let (mut texts, mut symbols) = (0, 0);
+    let mut texts = 0;
     for (k, o) in problem.objects.iter().enumerate() {
         let orient: Option<Orient> = o.orient.is_some().then(|| placed.geometry.orient[k]);
         match &o.position {
             // a text attached to what the solver has no point for, a wire, a net, a graphic or a
-            // terminal without a pin, named or not, and a supply, ground or port symbol without a
-            // name on no net that the problem shows, that no fact kept reaches: neither its
+            // terminal without a pin, named or not, that no fact kept reaches: neither its
             // position nor its orientation is decided (13.3, 11.1)
-            Position::Own { .. } if left_free(&structure, k) => {
-                if structure.objects[k].role == Role::Text {
-                    texts += 1;
-                } else {
-                    symbols += 1;
-                }
-            }
+            Position::Own { .. } if left_free(&structure, k) => texts += 1,
             // every position of its own, those the file fixes too (plan 3.2)
             Position::Own { .. } => {
                 let [x, y] = &placed.geometry.origin[k];
@@ -379,15 +370,6 @@ fn solve_exact_mode(
             "{} that no fact kept reaches {is} left free, attached to a wire, a net or anything else the solver has no \
              point for: the viewer places such a text next to what it is attached to (13.3)",
             count(texts, "text")
-        ));
-    }
-    if symbols > 0 {
-        let is = if symbols == 1 { "is" } else { "are" };
-        notes.push(format!(
-            "{} without a name that no fact kept reaches {is} left free, a supply, ground or port symbol on no net \
-             with a pin that the problem shows, as no ROUTE or wire written draws one: the solver has no pin to put it \
-             beside, and a viewer leaves it unplaced (11.1)",
-            count(symbols, "symbol")
         ));
     }
     // the other groups of the facts of priority low, when asked for, once the level is laid out

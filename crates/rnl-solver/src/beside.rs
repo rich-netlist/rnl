@@ -1,9 +1,8 @@
-//! Turn a symbol whose pin a fact puts on another's to match it, and the boxes such symbols take.
+//! Turn a symbol whose pin a fact puts on another's to match it.
 
 use rnl_runtime::geom::Orient;
 use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef};
 
-use crate::rational::Q;
 use crate::search::preference;
 use crate::structure::{PinKey, Structure};
 
@@ -60,17 +59,4 @@ pub(crate) fn on_pin(problem: &LevelProblem, kept: &[usize], k: usize) -> Option
     };
     let ys: Vec<(PinKey, usize)> = pins(Axis::Y).collect();
     pins(Axis::X).find(|x| ys.contains(x))
-}
-
-pub(crate) fn held(s: &Structure, host: PinKey, ori: &[Orient]) -> Vec<[Q; 4]> {
-    let Some(hp) = s.pin_offset(host.0, host.1, ori[host.0]) else { return Vec::new() };
-    let mut out = Vec::new();
-    for (&j, &(h, own)) in &s.pinned {
-        let Some(op) = s.pin_offset(j, own, ori[j]).filter(|_| h == host) else { continue };
-        let at = [&hp[0] - &op[0], &hp[1] - &op[1]];
-        for b in [s.box_offset(j, ori[j]), s.label_offset(j, ori[j])].into_iter().flatten() {
-            out.push([&b[0] + &at[0], &b[1] + &at[1], &b[2] + &at[0], &b[3] + &at[1]]);
-        }
-    }
-    out
 }

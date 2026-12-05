@@ -1,7 +1,7 @@
 {
   "stdout_replay_lines": [
-    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:35558539;report_hints=false;tree_work=false;junction_utf8=244a554e4354494f4e",
-    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;tree_work=30527178;junction_utf8=244a554e4354494f4e"
+    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:35553331;report_hints=false;tree_work=false;junction_utf8=244a554e4354494f4e",
+    "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:99999956;report_hints=false;tree_work=30527178;junction_utf8=244a554e4354494f4e"
   ],
   "profile_options_canonical": [
     "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;budget=astar_expansions:200000;time_limit=none;run=work:100000000;report_hints=false;junction_utf8=244a554e4354494f4e",
@@ -12,12 +12,12 @@
     "sig2:e339f989289e9cee.e332b23fea2239be"
   ],
   "record_hashes": [
-    "sig2:e339f989289e9cee.a85ad362f668bc85",
-    "sig2:7c6786db3408ead6.7623b2eb0a8fadc5"
+    "sig2:e339f989289e9cee.f48d73bf98d76055",
+    "sig2:7c6786db3408ead6.6c41d9e4491f63f4"
   ],
   "provenance": {
     "case_id": "reviewed-0.4/ota5t.scs",
-    "source_head": "17edf01b0c75bc90388b355d64d6897e1527c5a2",
+    "source_head": "203340e42308a1de91a53a573c3a135351029d2e",
     "build": "release, x86_64-pc-windows-msvc, the source head with the change that writes this file",
     "arguments": [
       "--solver-options",
@@ -25,7 +25,7 @@
       "--solver-config",
       "limit=\"work\",work=100000000,safety_seconds=600"
     ],
-    "stdout_sha256": "3a7971de43619436f234b8775b84161e4062b92e5307f7601b3076030965e592",
-    "profile_sha256": "7cb7492b2dcc64f4c807b85895199cdd4892eca6784eac47d43890b865e785c4"
+    "stdout_sha256": "73c3605cbc74148d993f94c80112e408a118d635463b7bb07eb2763bfe6b7a20",
+    "profile_sha256": "5d1622dcbd698179a91300af77249f16156032dbbbf308c6553be50c4bd333af"
   }
 }

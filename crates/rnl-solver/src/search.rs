@@ -13,11 +13,10 @@
 //! it in after the facts kept ([`with_relations`]), and one that does not fit with them is dropped,
 //! never a fact.
 //!
-//! The module also has what the layouts share to place a port or a free supply or ground symbol
-//! beside the pin it connects to ([`attachments`]), the boxes of the objects with what hangs on them
+//! The module also has what the layouts share: the boxes of the objects with what hangs on them
 //! ([`effective_box`]), the gaps between them, and the domain of a free class ([`domain`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use num_traits::Zero;
 use rnl_runtime::geom::Orient;
@@ -27,38 +26,15 @@ use crate::orient::inverse;
 use crate::rational::{from_f64, int, Q};
 use crate::resolve::{Limits, Outcome, Resolver};
 use crate::simplex::LinExpr;
-use crate::structure::{FreeClass, PinKey, PortKind, Role, Source, Structure};
+use crate::structure::{FreeClass, Role, Source, Structure};
 use crate::{SolverOptions, Work};
 
 /// The gap between neighbours in a row, and between blocks, in units.
 pub(crate) const HGAP: i64 = 2;
 /// The gap between neighbouring rows.
 pub(crate) const VGAP: i64 = 2;
-/// How far a port is from the box of what it connects to, and a supply or ground symbol from its
-/// pin.
+/// How far a stub hangs from its pin, as far as its facts let it.
 pub(crate) const ATTACH_GAP: i64 = 2;
-
-/// Where a port or a free supply or ground symbol goes: beside a pin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Side {
-    Left,
-    Right,
-    Below,
-    Above,
-}
-
-/// A port or a supply or ground symbol that no fact places, put beside the pin it connects to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Attach {
-    pub aside: i64,
-    pub host: PinKey,
-    pub side: Side,
-    /// For a port that the router joins to a pin that leaves up or down: the pin on its net, in
-    /// the next row that way, that leaves back towards the host's. The port hangs in the gap
-    /// between the two rows, beside the wire that joins those pins, and that pin is kept beyond
-    /// it, so that the port's wire meets that one in its middle (quality review SE-13).
-    pub facing: Option<PinKey>,
-}
 
 /// A candidate: the discrete decisions of a layout (see the module).
 #[derive(Clone, Debug, PartialEq)]
@@ -352,11 +328,6 @@ pub(crate) fn with_relations<R>(
     out
 }
 
-/// The point that is an object's origin in the model: its own, or the point it is drawn at.
-fn origin(s: &Structure, k: usize) -> Option<PointId> {
-    s.model.origin_point.get(k).copied().flatten()
-}
-
 /// A box with nothing in it, at the origin.
 pub(crate) fn empty_box() -> [Q; 4] {
     [Q::zero(), Q::zero(), Q::zero(), Q::zero()]
@@ -390,113 +361,6 @@ pub(crate) fn grid_of(options: &SolverOptions) -> Option<Q> {
     options.grid.and_then(from_f64).filter(|g| g.is_positive())
 }
 
-/// Where each port and free supply or ground symbol goes (see the module): a port beside the pin
-/// it connects to, on the side the pin leaves when it leaves sideways, otherwise beside the pin
-/// of the topmost element on its net, on the right for an output and on the left otherwise, with
-/// the pin that faces that one from the next row, if any, when the router joins them
-/// ([`Attach::facing`]); a supply above and a ground below the first pin on their net. Objects
-/// that a fact kept reaches are left where the facts put them. One on no net with a pin of an
-/// element that the problem shows has no pin to go beside ([`Structure::attach_pins`]); without
-/// a name, the solution leaves it free (`crate::structure::ObjectInfo::left_free`).
-pub(crate) fn attachments(s: &Structure, rows: &[Vec<usize>], ori: &[Orient]) -> BTreeMap<usize, Attach> {
-    let row_of: BTreeMap<usize, usize> =
-        rows.iter().enumerate().flat_map(|(r, row)| row.iter().map(move |&k| (k, r))).collect();
-    let mut out = BTreeMap::new();
-    for (k, info) in s.objects.iter().enumerate() {
-        if !info.own || info.fact_touched || info.stub.is_some() || origin(s, k).is_none() || s.pins(k).is_empty() {
-            continue;
-        }
-        match info.role {
-            Role::Port => {
-                let pins = s.attach_pins(k);
-                let sideways = pins.iter().find_map(|&p| match s.exit(p.0, p.1, ori[p.0]) {
-                    Some((-1, 0)) => Some((p, Side::Left)),
-                    Some((1, 0)) => Some((p, Side::Right)),
-                    _ => None,
-                });
-                let attach = sideways.or_else(|| {
-                    let kind = s.ports.iter().find(|p| p.object == k).map_or(PortKind::Unknown, |p| p.kind);
-                    let side = if kind == PortKind::Output { Side::Right } else { Side::Left };
-                    pins.iter()
-                        .min_by_key(|p| (row_of.get(&p.0).copied().unwrap_or(usize::MAX), **p))
-                        .map(|&p| (p, side))
-                });
-                if let Some((host, side)) = attach {
-                    // only the router leaves a pin by its lead: a port that its net's wires
-                    // written, or nothing, join to the host stays at the host's pin
-                    let facing = if s.connections.routed((k, 0), host) {
-                        facing_pin(s, &row_of, &pins, host, ori)
-                    } else {
-                        None
-                    };
-                    out.insert(k, Attach { host, side, facing, aside: 0 });
-                }
-            }
-            Role::Supply | Role::Ground => {
-                if let Some(&host) = s.attach_pins(k).first() {
-                    let side = if info.role == Role::Supply { Side::Above } else { Side::Below };
-                    out.insert(k, Attach { host, side, facing: None, aside: 0 });
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// The pin on a port's net that faces its host's pin across the gap between two rows (see
-/// [`Attach::facing`]): when the host's pin leaves up or down, the first pin of the net, in the
-/// next row that way, that leaves the other way.
-fn facing_pin(
-    s: &Structure,
-    row_of: &BTreeMap<usize, usize>,
-    pins: &[PinKey],
-    host: PinKey,
-    ori: &[Orient],
-) -> Option<PinKey> {
-    let (0, ey) = s.exit(host.0, host.1, ori[host.0])? else { return None };
-    let row = *row_of.get(&host.0)?;
-    // the rows are listed from the top down
-    let next = if ey < 0 { row.checked_add(1)? } else { row.checked_sub(1)? };
-    pins.iter().copied().find(|&f| row_of.get(&f.0) == Some(&next) && s.exit(f.0, f.1, ori[f.0]) == Some((0, -ey)))
-}
-
-/// Where an attached object's origin is from its host's origin, tight against its gap. A port
-/// that the router joins to a pin that leaves up or down goes `ATTACH_GAP` beyond the pin that
-/// way, not at its height, which the router reaches only by a jog, as it leaves the pin by its
-/// lead (13.7): its wire is then an L to the pin's lead, or a T on the wire the pin leads to
-/// (quality review SE-13). A port on a net that wires written draw, or that nothing draws, stays
-/// at the pin's height: the wires written are drawn by their mode (13.1), not by the router.
-pub(crate) fn attach_offset(s: &Structure, k: usize, a: &Attach, ori: &[Orient]) -> Option<[Q; 2]> {
-    let (h, hp) = a.host;
-    let hpin = s.pin_offset(h, hp, ori[h])?;
-    let ppin = s.pin_offset(k, 0, ori[k])?;
-    let gap = int(ATTACH_GAP);
-    Some(match a.side {
-        Side::Left | Side::Right => {
-            // clear of the host's texts too
-            let mut hb = dressed_box(s, h, ori[h]).unwrap_or_else(empty_box);
-            for b in s.labels_on_pin(h, hp, ori[h]).into_iter().chain(crate::beside::held(s, a.host, ori)) {
-                union(&mut hb, &b);
-            }
-            let pb = s.box_offset(k, ori[k]).unwrap_or_else(empty_box);
-            let x = if a.side == Side::Left { &hb[0] - &gap - &pb[2] } else { &hb[2] + &gap - &pb[0] };
-            let rise = match s.exit(h, hp, ori[h]) {
-                Some((0, ey)) if ey != 0 && s.connections.routed((k, 0), a.host) => int(ATTACH_GAP * ey.signum()),
-                _ => Q::zero(),
-            };
-            [x, &hpin[1] + rise - &ppin[1]]
-        }
-        Side::Below => [&hpin[0] - &ppin[0], &hpin[1] - &gap - &ppin[1]],
-        Side::Above => [&hpin[0] - &ppin[0], &hpin[1] + &gap - &ppin[1]],
-    })
-    .map(|mut at| {
-        let across = usize::from(matches!(a.side, Side::Left | Side::Right));
-        at[across] += int(a.aside);
-        at
-    })
-}
-
 /// The box of a symbol with the texts it places.
 pub(crate) fn dressed_box(s: &Structure, k: usize, o: Orient) -> Option<[Q; 4]> {
     let mut b = s.box_offset(k, o)?;
@@ -509,9 +373,8 @@ pub(crate) fn dressed_box(s: &Structure, k: usize, o: Orient) -> Option<[Q; 4]> 
 /// The parts of the box of an element with what hangs from it ([`effective_box`]), each about the
 /// element's origin: its symbol's box, the box of its texts, each text that offsets place from its
 /// origin (`Structure::offset_labels`), each of its stubs with its texts where their facts put
-/// them, and each object attached to it with its texts; a port in the gap between two rows only as
-/// wide as it is, and no higher than the parts before it.
-fn parts(s: &Structure, k: usize, ori: &[Orient], attach: &BTreeMap<usize, Attach>) -> Vec<[Q; 4]> {
+/// them.
+fn parts(s: &Structure, k: usize, ori: &[Orient]) -> Vec<[Q; 4]> {
     let mut out: Vec<[Q; 4]> = match s.box_offset(k, ori[k]) {
         Some(body) => [Some(body), s.label_offset(k, ori[k])].into_iter().flatten().collect(),
         None => vec![empty_box()],
@@ -524,28 +387,13 @@ fn parts(s: &Structure, k: usize, ori: &[Orient], attach: &BTreeMap<usize, Attac
         let (Some(at), Some(sb)) = (s.stub_at(j, ori[k], ori[j]), dressed_box(s, j, ori[j])) else { continue };
         out.push(shifted(&sb, &at));
     }
-    for (&j, a) in attach.iter().filter(|(_, a)| a.host.0 == k) {
-        if let (Some(at), Some(sb)) = (attach_offset(s, j, a, ori), dressed_box(s, j, ori[j])) {
-            let mut sb = shifted(&sb, &at);
-            if a.facing.is_some() {
-                // a port in the gap between two rows widens its host, and leaves its height alone
-                let mut b = out[0].clone();
-                for p in &out[1..] {
-                    union(&mut b, p);
-                }
-                sb[1] = b[1].clone();
-                sb[3] = b[3].clone();
-            }
-            out.push(sb);
-        }
-    }
     out
 }
 
 /// The box of an element with what hangs from it, the texts of each symbol included: its stubs
 /// where their facts put them, and what is attached to it; the union of its [`parts`].
-pub(crate) fn effective_box(s: &Structure, k: usize, ori: &[Orient], attach: &BTreeMap<usize, Attach>) -> [Q; 4] {
-    let parts = parts(s, k, ori, attach);
+pub(crate) fn effective_box(s: &Structure, k: usize, ori: &[Orient]) -> [Q; 4] {
+    let parts = parts(s, k, ori);
     let mut b = parts[0].clone();
     for p in &parts[1..] {
         union(&mut b, p);
@@ -616,13 +464,7 @@ fn domain_of(s: &Structure, class: &FreeClass) -> Vec<Orient> {
     let ok = |v: Orient| {
         class.members.iter().all(|&(m, label)| {
             let o = v.then(label);
-            if stub_on_body(s, m, o) {
-                return false;
-            }
-            if s.has(Source::SourcesDown) && s.against_current(m, o) > 0 {
-                return false;
-            }
-            !s.has(Source::GroundsDown) || (grounded_end_down(s, m, o) && crate::tree_hang::hangs_upright(s, m, o))
+            !stub_on_body(s, m, o) && !(s.has(Source::SourcesDown) && s.against_current(m, o) > 0)
         })
     };
     let allowed: Vec<Orient> = Orient::ALL.into_iter().filter(|v| ok(*v)).collect();
@@ -646,19 +488,6 @@ pub(crate) fn stub_on_body(s: &Structure, m: usize, o: Orient) -> bool {
                 && b[1].clone().max(body[1].clone()) < b[3].clone().min(body[3].clone())
         })
     })
-}
-
-/// Whether a two-terminal element turned by `o` hangs each end it has on the ground down, towards
-/// the ground: the ground direction asks it with or without the current direction, so that a
-/// load to the ground stands up even where it would lie across with one turn less (quality review
-/// SE-7, its first half). Other objects, and pins without a direction, are not judged.
-pub(crate) fn grounded_end_down(s: &Structure, m: usize, o: Orient) -> bool {
-    let info = &s.objects[m];
-    if info.role != Role::Element || s.pins(m).len() != 2 {
-        return true;
-    }
-    (0..2).filter(|&j| s.power.ground_pins.contains(&(m, j))).all(|j| s.exit(m, j, o).is_none_or(|e| e == (0, -1)))
-        && (0..2).filter(|&j| s.power.supply_up.contains(&(m, j))).all(|j| s.exit(m, j, o).is_none_or(|e| e == (0, 1)))
 }
 
 /// The order in which equally good orientations are preferred: unturned, then mirrored, then
@@ -688,9 +517,6 @@ fn facing(s: &Structure, at: &[[Q; 2]], ori: &[Orient], class: &FreeClass, value
             let p = [&at[m][0] + &off[0], &at[m][1] + &off[1]];
             for t in s.connections.targets_of((m, pin)) {
                 let info = &s.objects[t.0];
-                if info.role == Role::Port {
-                    continue;
-                }
                 let v = match &info.stub {
                     Some(stub) if stub.host == (m, pin) => [s.stub_run(t.0, o), stub.rise.clone()],
                     _ => match s.pin_at(at, ori, t.0, t.1) {
@@ -771,7 +597,7 @@ pub(crate) fn ranked_values(
     rows: &[Vec<usize>],
     class: &FreeClass,
 ) -> Vec<Orient> {
-    let domain = varied_values(s, class);
+    let domain = domain(s, class);
     let places: Vec<_> = domain.iter().map(|&v| pin_places(s, class, v)).collect();
     // each value by the most preferred of the values that put the pins where it does
     let first: Vec<u8> = places
@@ -789,30 +615,6 @@ pub(crate) fn ranked_values(
     values.into_iter().map(|(_, _, _, _, v)| v).collect()
 }
 
-/// The values of a free class that the ranking varies over: its domain, but for a port alone in its
-/// class, which keeps no value unless a fact touches it, and then those that turn its pin left and
-/// right, the preferred first.
-fn varied_values(s: &Structure, class: &FreeClass) -> Vec<Orient> {
-    let (root, label) = match class.members.as_slice() {
-        [(m, label)] if s.objects[*m].role == Role::Port => (*m, *label),
-        _ => return domain(s, class),
-    };
-    if !s.objects[root].fact_touched {
-        return Vec::new();
-    }
-    let mut values = domain(s, class);
-    values.sort_by_key(|v| preference(*v));
-    let mut out: Vec<Orient> = Vec::new();
-    for way in [(1, 0), (-1, 0)] {
-        out.extend(values.iter().copied().find(|v| s.exit(root, 0, v.then(label)) == Some(way)));
-    }
-    if out.is_empty() {
-        values
-    } else {
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,43 +629,8 @@ mod tests {
         let resolved = crate::resolve(&p, &options);
         let mut s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         s.pin_texts.insert((0, 0), vec![[int(0), int(0), int(10), int(2)]]);
-        assert_eq!(effective_box(&s, 0, &[Orient::R0], &BTreeMap::new())[2], int(7));
-        assert_eq!(effective_box(&s, 0, &[Orient::MY], &BTreeMap::new())[2], int(13));
-    }
-
-    #[test]
-    fn modern_row_orientation_choices_leave_free_ports_and_keep_touched_ports_horizontal() {
-        let mut p = problem_of(vec![instance()], Vec::new());
-        p.version = "0.4".into();
-        let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve(&p, &options);
-        let mut s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        s.objects[0].role = Role::Port;
-        let class = &s.open.classes[0];
-        let ranked = |s: &Structure| ranked_values(s, &s.origins(&p, &s.witness), &s.witness.orient, &[vec![0]], class);
-        assert!(ranked(&s).is_empty());
-        s.objects[0].fact_touched = true;
-        let values = ranked(&s);
-        assert_eq!(values.len(), 2);
-        assert_eq!(values.iter().filter_map(|&o| s.exit(0, 0, o)).collect::<BTreeSet<_>>(), [(-1, 0), (1, 0)].into());
-    }
-
-    #[test]
-    fn modern_rows_keep_a_free_supply_upright_above_its_host() {
-        let mut p = problem_of(vec![instance(), instance()], Vec::new());
-        p.version = "0.4".into();
-        let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve(&p, &options);
-        let mut s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        s.objects[0].role = Role::Supply;
-        s.objects[1].role = Role::Element;
-        s.connections.written_targets.insert((0, 0), vec![(1, 0)]);
-        s.power.supply_up.insert((1, 0));
-        s.sources = vec![Source::GroundsDown];
-        let class = s.open.classes.iter().find(|c| c.members.iter().any(|m| m.0 == 0)).unwrap();
-        let values = domain(&s, class);
-        assert!(!values.is_empty());
-        assert!(values.iter().all(|&o| crate::tree_hang::hangs_upright(&s, 0, o)));
+        assert_eq!(effective_box(&s, 0, &[Orient::R0])[2], int(7));
+        assert_eq!(effective_box(&s, 0, &[Orient::MY])[2], int(13));
     }
 
     #[test]
