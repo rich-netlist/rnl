@@ -31,8 +31,14 @@ fn levels_of(doc: &HostDocument, file: &str) -> Vec<LevelId> {
 /// The files a reading of `file` may report about: the file, the files above its levels, and the
 /// files of the subcircuits its levels instantiate.
 fn reported_files(doc: &HostDocument, file: &str) -> HashSet<String> {
+    reported_files_of(doc, file, &levels_of(doc, file))
+}
+
+/// The files a reading of the levels `levels` of `file` may report about: the file, the files above
+/// those levels, and the files of the subcircuits they instantiate.
+fn reported_files_of(doc: &HostDocument, file: &str, levels: &[LevelId]) -> HashSet<String> {
     let mut out = HashSet::from([file.to_string()]);
-    for lv in levels_of(doc, file) {
+    for &lv in levels {
         out.extend(doc.ancestors(lv).into_iter().map(|a| doc.levels[a].file.clone()));
         for inst in &doc.levels[lv].instances {
             if let Some(child) = doc.subckt_of(inst) {
@@ -59,9 +65,31 @@ pub fn reported(r: &Interpretation) -> BTreeSet<String> {
 /// How the reading of `file` alone, `part`, differs from the whole reading, `whole`: each a line;
 /// none when it reads as it must.
 pub fn differences(whole: &Interpretation, part: &Interpretation, file: &str) -> Vec<String> {
+    let mine = levels_of(&whole.doc, file);
+    differences_in(whole, part, &mine, &reported_files(&whole.doc, file))
+}
+
+/// [`differences`] for a reading of the level `level` alone ([`crate::Options::only_level`]): it
+/// builds the level as the whole reading does, and reports nothing the whole reading does not, nor
+/// about a file other than the level's own, those above it and those of the subcircuits it
+/// instantiates.
+pub fn level_differences(whole: &Interpretation, part: &Interpretation, level: LevelId) -> Vec<String> {
+    let Some(file) = whole.doc.levels.get(level).map(|l| l.file.as_str()) else {
+        return vec![format!("no level {level}")];
+    };
+    differences_in(whole, part, &[level], &reported_files_of(&whole.doc, file, &[level]))
+}
+
+/// [`differences`] for the levels `mine`, which may report about the files `allowed`.
+fn differences_in(
+    whole: &Interpretation,
+    part: &Interpretation,
+    mine: &[LevelId],
+    allowed: &HashSet<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     let doc = &whole.doc;
-    let mine: HashSet<LevelId> = levels_of(doc, file).into_iter().collect();
+    let mine: HashSet<LevelId> = mine.iter().copied().collect();
     if whole.model.failed != part.model.failed {
         out.push(format!("failed: {:?} against {:?}", part.model.failed, whole.model.failed));
     }
@@ -149,7 +177,6 @@ pub fn differences(whole: &Interpretation, part: &Interpretation, file: &str) ->
 
     // what it reports: among the whole reading's, and about the files it reads
     let all = reported(whole);
-    let allowed = reported_files(doc, file);
     let sources: HashSet<&str> = doc.sources.iter().map(|(name, _)| name.as_str()).collect();
     // what reading the document reports is the document's, about any file
     let read: HashSet<*const Diag> = part.sink.all()[..part.read].iter().map(|d| d as *const Diag).collect();

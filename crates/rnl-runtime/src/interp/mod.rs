@@ -124,6 +124,12 @@ pub struct Options {
     /// the file give themselves (9.2.6), [`Interpretation::block_symbols`]: what the levels that
     /// instantiate them use of them. Off by default.
     pub symbols_only: bool,
+    /// Build only this level, by its index in the document ([`crate::host::HostDocument::levels`]),
+    /// and the circuits above it, as [`Options::only_file`] builds the levels of a file: everything
+    /// else is read as for the whole document, so the level is the one the whole document builds.
+    /// It is given alone. It takes the place of [`Options::only_file`] when both are set, and is
+    /// not taken with [`Options::symbols_only`]. None, as by default: every level.
+    pub only_level: Option<LevelId>,
 }
 
 impl Default for Options {
@@ -138,6 +144,7 @@ impl Default for Options {
             tolerance: crate::geom::TOL,
             only_file: None,
             symbols_only: false,
+            only_level: None,
         }
     }
 }
@@ -160,6 +167,7 @@ impl Options {
             tolerance: self.tolerance,
             only_file: self.only_file.clone(),
             symbols_only: self.symbols_only,
+            only_level: self.only_level,
             junction: self.solver_config.iter().filter(|s| s.key == "junction").cloned().collect(),
         }
     }
@@ -185,6 +193,7 @@ pub struct ReadOptions {
     pub tolerance: f64,
     pub only_file: Option<String>,
     pub symbols_only: bool,
+    pub only_level: Option<LevelId>,
     /// The tool's settings for the solver ([`Options::solver_config`]) that a reading takes: those of
     /// `junction` (13.2). The others are the solver's alone.
     pub junction: Vec<crate::problem::SolverSetting>,
@@ -376,8 +385,10 @@ pub struct Interp<'p> {
     pub(crate) want_problems: bool,
     /// How many diagnostics reading the document gave ([`Interpretation::read`]).
     pub(crate) read: usize,
-    /// With [`Options::only_file`], the levels built: those of the file and the circuits above them,
-    /// whose scenes find the rules that reach below (10.1); and the levels given, the file's.
+    /// With [`Options::only_file`] or [`Options::only_level`], the levels built: those of the file,
+    /// or the level, and the circuits above them,
+    /// whose scenes find the rules that reach below (10.1); and the levels given, the file's or the
+    /// level.
     pub(crate) only_levels: Option<OnlyLevels>,
     /// [`Options::symbols_only`].
     symbols_only: bool,
@@ -459,7 +470,8 @@ pub struct Interp<'p> {
     pub(crate) conflicts: conflicts::Conflicts,
 }
 
-/// The levels a reading of one file builds and gives ([`Options::only_file`]).
+/// The levels a reading of one file builds and gives ([`Options::only_file`]), or of one level
+/// ([`Options::only_level`]).
 #[derive(Clone, Debug)]
 pub(crate) struct OnlyLevels {
     /// The levels of the file and the circuits above them.
@@ -475,6 +487,17 @@ impl OnlyLevels {
     /// The levels of `file`, built with the circuits above them, or none built when `symbols_only`.
     fn new(doc: &HostDocument, file: &str, symbols_only: bool) -> OnlyLevels {
         let given: HashSet<LevelId> = (0..doc.levels.len()).filter(|&lv| doc.levels[lv].file == file).collect();
+        OnlyLevels::of(doc, given, symbols_only)
+    }
+
+    /// The level `level`, built with the circuits above it, as the levels of its file are
+    /// ([`OnlyLevels::new`]); none when the document has no such level.
+    fn level(doc: &HostDocument, level: LevelId) -> OnlyLevels {
+        OnlyLevels::of(doc, (level < doc.levels.len()).then_some(level).into_iter().collect(), false)
+    }
+
+    /// The levels `given`, built with the circuits above them, or none built when `symbols_only`.
+    fn of(doc: &HostDocument, given: HashSet<LevelId>, symbols_only: bool) -> OnlyLevels {
         let mut built = HashSet::new();
         if !symbols_only {
             built.clone_from(&given);
@@ -530,7 +553,11 @@ impl<'p> Interp<'p> {
         numbers: NumberRun,
     ) -> Interp<'p> {
         let nlevels = doc.levels.len();
-        let only_levels = options.only_file.as_ref().map(|f| OnlyLevels::new(&doc, f, options.symbols_only));
+        let only_levels = match (options.only_level, &options.only_file) {
+            (Some(level), _) => Some(OnlyLevels::level(&doc, level)),
+            (None, Some(f)) => Some(OnlyLevels::new(&doc, f, options.symbols_only)),
+            (None, None) => None,
+        };
         let mut it = Interp {
             doc,
             provider,
@@ -589,7 +616,8 @@ impl<'p> Interp<'p> {
             want_problems: options.problems,
             read: 0,
             only_levels,
-            symbols_only: options.symbols_only,
+            // a reading of one level builds it, whatever `symbols_only` says
+            symbols_only: options.symbols_only && options.only_level.is_none(),
             tol: options.tolerance,
             tool_junction: options.junction.clone(),
             std_units: HashMap::new(),
@@ -863,7 +891,8 @@ impl<'p> Interp<'p> {
     }
 
     /// Whether this reading builds the level `lv`: every level, or with [`Options::only_file`]
-    /// those of the file and the circuits above them.
+    /// those of the file and the circuits above them ([`Options::only_level`]: the level and the
+    /// circuits above it).
     fn builds(&self, lv: LevelId) -> bool {
         self.only_levels.as_ref().is_none_or(|o| o.built.contains(&lv))
     }
@@ -878,7 +907,7 @@ impl<'p> Interp<'p> {
     }
 
     /// Whether this reading gives the level `lv`: every level, or with [`Options::only_file`] those
-    /// of the file.
+    /// of the file ([`Options::only_level`]: the level).
     fn gives(&self, lv: LevelId) -> bool {
         self.only_levels.as_ref().is_none_or(|o| o.given.contains(&lv))
     }
@@ -1514,20 +1543,27 @@ pub(crate) fn interpret_numbering(
     interpret_counted(doc, provider, &options.read_options(), Sink::new(), counts, how, false)
 }
 
-/// The options that a count of the objects of the authored records is made with.
+/// The options that a count of the objects of the authored records is made with. A reading of one
+/// level ([`Options::only_level`]) takes no file and no `symbols_only`, which it does not read with.
 fn counting_options(options: &ReadOptions) -> ReadOptions {
-    ReadOptions { generated: false, problems: false, ..options.clone() }
+    let (only_file, symbols_only) = match options.only_level {
+        Some(_) => (None, false),
+        None => (options.only_file.clone(), options.symbols_only),
+    };
+    ReadOptions { generated: false, problems: false, only_file, symbols_only, ..options.clone() }
 }
 
 /// Whether a reading with `options` takes a count made with `of`: one made as it would make it,
-/// or, for a reading of one file ([`Options::only_file`]), one made of the whole document. Each
-/// level such a reading builds is the one the whole document builds, so it counts the same objects
-/// of the authored records of each level it reads as the whole document does.
+/// or, for a reading of one file ([`Options::only_file`]) or of one level ([`Options::only_level`]),
+/// one made of the whole document. Each level such a reading builds is the one the whole document
+/// builds, so it counts the same objects of the authored records of each level it reads as the
+/// whole document does.
 fn takes_count_of(of: &ReadOptions, options: &ReadOptions) -> bool {
-    *of == counting_options(options)
-        || (options.only_file.is_some()
+    let options = counting_options(options);
+    *of == options
+        || ((options.only_file.is_some() || options.only_level.is_some())
             && !options.symbols_only
-            && *of == counting_options(&ReadOptions { only_file: None, ..options.clone() }))
+            && *of == ReadOptions { only_file: None, only_level: None, ..options })
 }
 
 /// [`interpret`], the objects of the authored records taken from `counts` and given to it as `how`
@@ -1842,7 +1878,7 @@ fn check_taken(
         .run_settled(|x| Interp::new_run(x.doc, provider, &without, host.clone(), counting.clone()))
         .counted;
     // a reading of one file may take the count of the whole document: the same for the levels it counts
-    let same = if options.only_file.is_some() {
+    let same = if options.only_file.is_some() || options.only_level.is_some() {
         counted.iter().all(|(level, count)| taken.get(level) == Some(count))
     } else {
         *taken == counted
