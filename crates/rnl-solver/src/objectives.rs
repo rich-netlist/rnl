@@ -12,8 +12,7 @@
 //!
 //! **Inert objectives.** An objective that is on but has nothing to work with, such as the
 //! current direction in a level without a CURRENT on a pin with a direction, is treated as off, and the report says
-//! so in one sentence ([`Active::inert`]). So are the three this version does not compute,
-//! `terminal_wire_alignment`, `labels` and `bend_alignment`.
+//! so in one sentence ([`Active::inert`]).
 //!
 //! **Values.** Every value is an exact rational ([`Q`]), so that candidates compare alike on
 //! every platform. A layer's value is the weighted sum of its objectives; layers rank
@@ -36,14 +35,30 @@ use crate::model::PointId;
 use crate::rational::{frac, from_f64, int, Q};
 use crate::route::CLEARANCE;
 use crate::structure::Structure;
-use crate::{Objectives, OBJECTIVES};
+use crate::Objectives;
 
-/// An objective, as [`OBJECTIVES`] names it.
+/// The names of the objectives, in the order of [`Objective`]: those of the group-tree layout
+/// (`crate::options::TREE_LAYERS`), then those a solve may be given (`crate::OBJECTIVES`).
+pub(crate) const NAMES: [&str; 13] = [
+    "current_direction",
+    "component_alignment",
+    "distribution",
+    "symmetry",
+    "turns",
+    "crossings",
+    "wire_length",
+    "area",
+    "aspect",
+    "overlaps",
+    "crowding",
+    "misleading",
+    "wire_over_symbol",
+];
+
+/// An objective, as [`NAMES`] names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Objective {
     CurrentDirection,
-    GroundDirection,
-    SignalFlow,
     ComponentAlignment,
     Distribution,
     Symmetry,
@@ -52,9 +67,6 @@ pub(crate) enum Objective {
     WireLength,
     Area,
     Aspect,
-    TerminalWireAlignment,
-    Labels,
-    BendAlignment,
     Overlaps,
     Crowding,
     Misleading,
@@ -76,17 +88,8 @@ pub(crate) enum Scope {
 /// What an objective needs from the level to have anything to measure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Need {
-    /// A supply symbol, which the solver does not tell: a symbol attached to a net is an object as
-    /// any other.
-    Supply,
-    /// A ground symbol, which the solver does not tell either.
-    Ground,
-    /// A port whose kind, input or output, can be told, which the solver does not tell either.
-    PortKinds,
     /// Something drawn as wires: a ROUTE (13.7) or a wire (13.1).
     Wires,
-    /// Routing templates, which this version does not make.
-    Templates,
 }
 
 /// One row of the table of objectives.
@@ -97,124 +100,43 @@ pub(crate) struct Entry {
     pub needs: &'static [Need],
     /// Whether it makes candidates as well as ranking them (`crate::structure::Source`).
     pub structural: bool,
-    /// Whether this version computes it; one it does not is inert when configured.
-    pub implemented: bool,
 }
 
-/// The table, in the order of [`OBJECTIVES`].
-pub(crate) const TABLE: [Entry; 18] = [
-    // MOS and BJT whose source (emitter) is not on the side of the ground; rows by current depth
-    Entry {
-        objective: Objective::CurrentDirection,
-        scope: Scope::Level,
-        needs: &[Need::Supply, Need::Ground],
-        structural: true,
-        implemented: true,
-    },
-    // ground symbols whose pin is not above their body; they hang below their pins
-    Entry {
-        objective: Objective::GroundDirection,
-        scope: Scope::Level,
-        needs: &[Need::Ground],
-        structural: true,
-        implemented: true,
-    },
-    // pairs of an input port right of an output port; inputs left, outputs right
-    Entry {
-        objective: Objective::SignalFlow,
-        scope: Scope::Level,
-        needs: &[Need::PortKinds],
-        structural: true,
-        implemented: true,
-    },
+/// The table, in the order of [`NAMES`].
+pub(crate) const TABLE: [Entry; 13] = [
+    // pins whose wire leaves other than along their CURRENT; rows by current depth
+    Entry { objective: Objective::CurrentDirection, scope: Scope::Level, needs: &[], structural: true },
     // distinct x plus distinct y of the components' origins; who shares a row or a column
-    Entry {
-        objective: Objective::ComponentAlignment,
-        scope: Scope::Group,
-        needs: &[],
-        structural: true,
-        implemented: true,
-    },
+    Entry { objective: Objective::ComponentAlignment, scope: Scope::Group, needs: &[], structural: true },
     // kinds of gaps between adjacent component coordinates (the prototype's gap kinds); even rows
-    Entry { objective: Objective::Distribution, scope: Scope::Group, needs: &[], structural: true, implemented: true },
+    Entry { objective: Objective::Distribution, scope: Scope::Group, needs: &[], structural: true },
     // mirror pairs not symmetric; mirrored orientations
-    Entry { objective: Objective::Symmetry, scope: Scope::Group, needs: &[], structural: true, implemented: true },
+    Entry { objective: Objective::Symmetry, scope: Scope::Group, needs: &[], structural: true },
     // bends of the wires; no structural side without routing templates
-    Entry {
-        objective: Objective::Turns,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: false,
-        implemented: true,
-    },
+    Entry { objective: Objective::Turns, scope: Scope::Level, needs: &[Need::Wires], structural: false },
     // crossings of wires of different nets; the order of the columns
-    Entry {
-        objective: Objective::Crossings,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: true,
-        implemented: true,
-    },
+    Entry { objective: Objective::Crossings, scope: Scope::Level, needs: &[Need::Wires], structural: true },
     // the length of the wires; what is connected is put side by side
-    Entry {
-        objective: Objective::WireLength,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: true,
-        implemented: true,
-    },
+    Entry { objective: Objective::WireLength, scope: Scope::Level, needs: &[Need::Wires], structural: true },
     // the area of the envelope; blocks side by side or stacked
-    Entry { objective: Objective::Area, scope: Scope::Level, needs: &[], structural: true, implemented: true },
+    Entry { objective: Objective::Area, scope: Scope::Level, needs: &[], structural: true },
     // |width / height − 16/9| of the envelope
-    Entry { objective: Objective::Aspect, scope: Scope::Level, needs: &[], structural: true, implemented: true },
-    Entry {
-        objective: Objective::TerminalWireAlignment,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: false,
-        implemented: false,
-    },
-    Entry {
-        objective: Objective::Labels,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: false,
-        implemented: false,
-    },
-    Entry {
-        objective: Objective::BendAlignment,
-        scope: Scope::Group,
-        needs: &[Need::Templates],
-        structural: true,
-        implemented: false,
-    },
-    Entry { objective: Objective::Overlaps, scope: Scope::Level, needs: &[], structural: false, implemented: true },
-    Entry { objective: Objective::Crowding, scope: Scope::Level, needs: &[], structural: false, implemented: true },
-    Entry {
-        objective: Objective::Misleading,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: false,
-        implemented: true,
-    },
-    Entry {
-        objective: Objective::WireOverSymbol,
-        scope: Scope::Level,
-        needs: &[Need::Wires],
-        structural: false,
-        implemented: true,
-    },
+    Entry { objective: Objective::Aspect, scope: Scope::Level, needs: &[], structural: true },
+    Entry { objective: Objective::Overlaps, scope: Scope::Level, needs: &[], structural: false },
+    Entry { objective: Objective::Crowding, scope: Scope::Level, needs: &[], structural: false },
+    Entry { objective: Objective::Misleading, scope: Scope::Level, needs: &[Need::Wires], structural: false },
+    Entry { objective: Objective::WireOverSymbol, scope: Scope::Level, needs: &[Need::Wires], structural: false },
 ];
 
 impl Objective {
-    /// Its name in the options ([`OBJECTIVES`]).
+    /// Its name ([`NAMES`]).
     pub(crate) fn name(self) -> &'static str {
-        OBJECTIVES[self as usize]
+        NAMES[self as usize]
     }
 
-    /// The objective of a name in the options.
+    /// The objective of a name.
     pub(crate) fn from_name(name: &str) -> Option<Objective> {
-        let i = OBJECTIVES.iter().position(|n| *n == name)?;
+        let i = NAMES.iter().position(|n| *n == name)?;
         Some(TABLE[i].objective)
     }
 
@@ -236,7 +158,6 @@ impl Inputs {
     fn has(&self, need: Need) -> bool {
         match need {
             Need::Wires => self.wires,
-            Need::Supply | Need::Ground | Need::PortKinds | Need::Templates => false,
         }
     }
 }
@@ -267,11 +188,6 @@ impl Active {
             let mut items = Vec::new();
             for (name, weight) in &layer.items {
                 let Some(o) = Objective::from_name(name) else { continue };
-                // a level of 0.4 tells no ground symbol: ground_direction is neither in force nor said
-                // to be inert there
-                if o == Objective::GroundDirection {
-                    continue;
-                }
                 match inert_reason(o, inputs) {
                     Some(reason) => inert.push(reason),
                     None => items.push((o, *weight)),
@@ -364,19 +280,12 @@ fn inert_reason(o: Objective, inputs: &Inputs) -> Option<String> {
     }
     let entry = o.entry();
     let name = o.name();
-    if !entry.implemented {
-        return Some(format!("{name} is not computed by this version of the solver (solver v1): it is treated as off"));
-    }
     let missing: Vec<&str> = entry
         .needs
         .iter()
         .filter(|n| !inputs.has(**n))
         .map(|n| match n {
-            Need::Supply => "no supply symbol (a symbol attached to a net or a terminal that hangs above its pin)",
-            Need::Ground => "no ground symbol (a symbol attached to a net or a terminal that hangs below its pin)",
-            Need::PortKinds => "no port whose kind, input or output, can be told",
             Need::Wires => "nothing drawn as wires (no ROUTE and no wire)",
-            Need::Templates => "no routing templates",
         })
         .collect();
     if missing.is_empty() {
@@ -472,15 +381,7 @@ pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
             Some(e) => aspect(&(&e[2] - &e[0]), &(&e[3] - &e[1])),
             None => Q::zero(),
         },
-        Objective::GroundDirection
-        | Objective::SignalFlow
-        | Objective::TerminalWireAlignment
-        | Objective::Labels
-        | Objective::BendAlignment
-        | Objective::Overlaps
-        | Objective::Crowding
-        | Objective::Misleading
-        | Objective::WireOverSymbol => Q::zero(),
+        Objective::Overlaps | Objective::Crowding | Objective::Misleading | Objective::WireOverSymbol => Q::zero(),
     }
 }
 
@@ -871,15 +772,21 @@ mod tests {
 
     #[test]
     fn the_table_follows_the_names_of_the_options() {
-        assert_eq!(TABLE.len(), OBJECTIVES.len());
+        assert_eq!(TABLE.len(), NAMES.len());
         for (i, entry) in TABLE.iter().enumerate() {
             assert_eq!(entry.objective as usize, i);
-            assert_eq!(entry.objective.name(), OBJECTIVES[i]);
-            assert_eq!(Objective::from_name(OBJECTIVES[i]), Some(entry.objective));
+            assert_eq!(entry.objective.name(), NAMES[i]);
+            assert_eq!(Objective::from_name(NAMES[i]), Some(entry.objective));
         }
         assert_eq!(Objective::from_name("beauty"), None);
-        let off: Vec<&str> = TABLE.iter().filter(|e| !e.implemented).map(|e| e.objective.name()).collect();
-        assert_eq!(off, ["terminal_wire_alignment", "labels", "bend_alignment"]);
+        // the group tree's layers, then the objectives a solve may be given
+        let given = crate::options::TREE_LAYERS.len();
+        let mut tree: Vec<&str> = crate::options::TREE_LAYERS.to_vec();
+        tree.sort_unstable();
+        let mut first: Vec<&str> = NAMES[..given].to_vec();
+        first.sort_unstable();
+        assert_eq!(first, tree);
+        assert_eq!(NAMES[given..], crate::OBJECTIVES);
         assert!(!Objective::Turns.entry().structural && Objective::CurrentDirection.entry().structural);
         assert_eq!(Objective::Symmetry.entry().scope, Scope::Group);
     }
@@ -888,28 +795,23 @@ mod tests {
     fn objectives_without_their_inputs_are_inert_and_said_so() {
         let options = SolverOptions::without_time_limit();
         let all = Inputs { wires: true, currents: true };
-        let active = Active::new(&options.objectives, &all);
-        // the default layers less terminal_wire_alignment, which this version does not compute, and
-        // ground_direction, which no level takes
+        let active = Active::new(&options.objectives.in_force(), &all);
+        // the group tree's layers, then crowding
         assert_eq!(active.layers.len(), 10);
-        assert_eq!(active.inert.len(), 1);
-        assert!(active.inert[0].starts_with("terminal_wire_alignment is not computed"));
+        assert!(active.inert.is_empty(), "{:?}", active.inert);
         assert_eq!(active.in_order()[0], Objective::CurrentDirection);
+        assert_eq!(active.in_order()[9], Objective::Crowding);
         let none = Inputs::default();
-        let active = Active::new(&options.objectives, &none);
+        let active = Active::new(&options.objectives.in_force(), &none);
         assert!(!active.is_on(Objective::CurrentDirection) && !active.is_on(Objective::Turns));
         assert!(active.is_on(Objective::ComponentAlignment) && active.is_on(Objective::Area));
         let current = active.inert.iter().find(|s| s.starts_with("current_direction")).unwrap();
         assert!(current.contains("no CURRENT on a pin with a direction"), "{current}");
-        // one sentence per objective configured but inert: current, turns, terminal wire alignment,
-        // crossings, wire length
-        assert_eq!(active.inert.len(), 5, "{:?}", active.inert);
+        // one sentence per objective in force but inert: current, turns, crossings, wire length
+        assert_eq!(active.inert.len(), 4, "{:?}", active.inert);
         // an objective off is neither in force nor inert
-        assert!(!active.is_on(Objective::SignalFlow));
-        assert!(!active.inert.iter().any(|s| s.starts_with("signal_flow")));
-        // ground_direction is neither in force nor said to be inert
-        assert!(!active.is_on(Objective::GroundDirection));
-        assert!(!active.inert.iter().any(|s| s.starts_with("ground_direction")), "{:?}", active.inert);
+        assert!(!active.is_on(Objective::Misleading));
+        assert!(!active.inert.iter().any(|s| s.starts_with("misleading")));
     }
 
     fn ranked(active: &Active, entries: &[(Vec<Q>, Vec<u32>)]) -> Vec<usize> {

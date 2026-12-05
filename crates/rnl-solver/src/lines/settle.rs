@@ -4724,7 +4724,6 @@ pub(super) mod tests {
         // A real full solve also has to return promptly, including its initial
         // tree candidate and deterministic materialization after search stops.
         let mut options = options;
-        options.settings.layout = crate::Layout::Lines;
         options.run_limit = Some(RunLimit::Time(1.));
         let clock = Wall(std::time::Instant::now());
         let _ = crate::solve_with_clock(&p, &options, &clock);

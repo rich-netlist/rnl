@@ -8,7 +8,7 @@ const MAIN: &str = r#"* settings from everywhere
 * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="fixture",version="1.0"); @SOLVER-CONFIG(spacing_x=2, virtual_weight=0.8, seconds=3, tolerance=-1) }
 .subckt amp a b
 R1 a b 1k
-* @RNL { @SOLVER-CONFIG(virtual_weight=0.6, layout="tree", grid="x") }
+* @RNL { @SOLVER-CONFIG(virtual_weight=0.6, grid="x") }
 .ends
 X1 n1 n2 amp
 R2 n2 0 1k
@@ -61,8 +61,6 @@ fn each_setting_says_where_it_comes_from_in_the_order_of_14_10() {
     // the level after the header
     let amp = level(&c, "amp");
     assert_eq!(setting(amp, "virtual_weight"), "virtual_weight=0.6 (level)");
-    assert_eq!(setting(amp, "layout"), "layout=\"tree\" (level)");
-    assert_eq!(setting(top, "layout"), "layout=\"lines\" (default)");
 }
 
 /// The weights of a crossing and a bend of `lines` are an array of two whole numbers, as JSON too,
@@ -116,7 +114,6 @@ fn a_bad_value_of_the_file_is_an_error_for_its_key_and_the_value_before_it_stays
     assert_eq!((refused.from.as_str(), refused.at.as_deref()), ("level", Some("main.sp:5")));
     // the other settings of the same SOLVER-CONFIG apply
     assert_eq!(setting(amp, "virtual_weight"), "virtual_weight=0.6 (level)");
-    assert_eq!(setting(amp, "layout"), "layout=\"tree\" (level)");
     // and so it reads in the text
     let lines = rnl_cli::solve::check_lines(&c);
     assert!(lines.contains(&"  grid=2 (package:fixture, fixture.rnl:1)".to_string()), "{lines:?}");
@@ -142,12 +139,15 @@ fn every_bad_value_of_the_command_line_is_an_error_not_only_the_first() {
         keyed(&l.errors),
         [
             "grid: the grid must be a number above 0, not 0",
-            "layout: layout must be \"tree\" or \"lines\"",
             "spacing_x: spacing_x must be an integer from -1 to 20",
             "limit: limit=\"work\" requires work=COUNT",
         ]
     );
-    assert_eq!(keyed(&l.warnings), ["unknown: unknown solver setting unknown; ignored"]);
+    // the layout is no setting since the group-tree layout's choice went: an unknown key
+    assert_eq!(
+        keyed(&l.warnings),
+        ["layout: unknown solver setting layout; ignored", "unknown: unknown solver setting unknown; ignored"]
+    );
     // a text that does not read is one error, of no key
     let c =
         check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &[ToolSettings::Config("grid=".into())])
@@ -158,7 +158,7 @@ fn every_bad_value_of_the_command_line_is_an_error_not_only_the_first() {
     assert_eq!(setting(l, "grid"), "grid=1 (default)");
     // with a file, the command line's errors are every level's
     let c = check(MAIN, &tool);
-    assert!(c.levels.iter().all(|l| l.errors.iter().filter(|e| e.refused.is_none()).count() == 4), "{c:?}");
+    assert!(c.levels.iter().all(|l| l.errors.iter().filter(|e| e.refused.is_none()).count() == 3), "{c:?}");
 }
 
 #[test]
@@ -179,13 +179,14 @@ fn the_old_options_text_is_checked_item_by_item() {
 
 #[test]
 fn the_old_options_text_takes_a_string_in_double_quotes_before_another_key() {
-    // `layout="tree"` as the named syntax writes it, or `layout=tree`, followed by another key
-    for text in ["layout=\"tree\";grid=2", "layout=tree;grid=2", "grid=2;layout=\"tree\""] {
+    // `objectives="crowding"` as the named syntax writes it, or `objectives=crowding`, followed by
+    // another key
+    for text in ["objectives=\"crowding\";grid=2", "objectives=crowding;grid=2", "grid=2;objectives=\"crowding\""] {
         let tool = [ToolSettings::Options(text.into())];
         let c = check_settings(None, &MemoryProvider::new(), &SolveOptions::default(), &tool).unwrap();
         let l = &c.levels[0];
         assert!(l.errors.is_empty(), "{text}: {:?}", l.errors);
-        assert_eq!(setting(l, "layout"), "layout=\"tree\" (command-line)", "{text}");
+        assert_eq!(setting(l, "objectives"), "objectives=\"crowding\" (command-line)", "{text}");
         assert_eq!(setting(l, "grid"), "grid=2 (command-line)", "{text}");
     }
 }
@@ -218,55 +219,27 @@ fn a_solver_config_that_the_reading_fails_is_an_error_of_its_level() {
 }
 
 #[test]
-fn a_spacing_is_warned_of_only_where_the_layout_does_not_space_by_it() {
-    let main = "* t\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a 0 1k\n.end\n";
-    let unused = |c: &Checked| {
-        keyed(&c.levels[0].warnings)
-            .iter()
-            .any(|w| w.starts_with("spacing_x: spacing_x is used only by the lines layout"))
-    };
-    assert!(!unused(&check(main, &[ToolSettings::Config("spacing_x=2".into())])));
-    assert!(!unused(&check(main, &[ToolSettings::Config("spacing_x=2,layout=\"lines\"".into())])));
-    assert!(unused(&check(main, &[ToolSettings::Config("spacing_x=2,layout=\"tree\"".into())])));
-}
-
-#[test]
-fn each_level_says_its_layout_and_the_settings_it_does_not_use() {
+fn each_level_says_the_settings_it_does_not_use() {
     let c = check(MAIN, &[]);
-    // the top level lays out in lines, by default; amp in a tree, as its own SOLVER-CONFIG says
+    // safety_seconds is shown only under the limits work and seed
     let (top, amp) = (level(&c, "main.sp"), level(&c, "amp"));
-    assert_eq!((top.layout.as_str(), amp.layout.as_str()), ("lines", "tree"));
-    // the spacings, the weights and nudge_wires are of lines only; safety_seconds is shown only
-    // under the limits work and seed
     assert_eq!(top.unused, ["safety_seconds"]);
-    assert_eq!(
-        amp.unused,
-        ["lines_order", "lines_weights", "nudge_wires", "safety_seconds", "spacing_x", "spacing_y", "virtual_weight"]
-    );
-    // the settings a layout does not use are still in effect, as the solver reads them
-    assert!(amp.settings.contains_key("virtual_weight"));
-    let tree = check(MAIN, &[ToolSettings::Config("layout=\"tree\"".into())]);
-    assert_eq!(level(&tree, "main.sp").layout, "tree");
-    assert_eq!(
-        level(&tree, "main.sp").unused,
-        ["lines_order", "lines_weights", "nudge_wires", "safety_seconds", "spacing_x", "spacing_y", "virtual_weight"]
-    );
+    assert_eq!(amp.unused, ["safety_seconds"]);
     let work = check(MAIN, &[ToolSettings::Config("limit=\"work\",work=100".into())]);
     assert!(!level(&work, "main.sp").unused.contains(&"safety_seconds".to_string()));
 }
 
 #[test]
-fn the_text_names_the_layout_first_and_leaves_out_what_it_does_not_use() {
+fn the_text_leaves_out_what_is_shown_only_for_other_values() {
     let lines = rnl_cli::solve::check_lines(&check(MAIN, &[]));
     let at = |title: &str| lines.iter().position(|l| l == &format!("level {title}:")).unwrap();
-    assert_eq!(lines[at("main.sp") + 1], "  layout=\"lines\" (default)");
-    assert!(lines[at("amp") + 1].starts_with("  layout=\"tree\" (level, "), "{lines:?}");
-    // amp's virtual_weight=0.6 and the header's spacing_x=2 are left out of its settings, and
-    // warned of
+    assert_eq!(lines[at("main.sp") + 1], "  astar_expansions=200000 (default)");
+    // amp's virtual_weight=0.6 and the header's spacing_x=2 are in its settings, safety_seconds,
+    // shown only under the limits work and seed, is not
     let amp: Vec<&String> = lines[at("amp") + 1..].iter().take_while(|l| l.starts_with("  ")).collect();
-    assert!(!amp.iter().any(|l| l.starts_with("  virtual_weight=") || l.starts_with("  spacing_x=")), "{amp:?}");
-    let warned = "  warning: virtual_weight: virtual_weight is used only by the lines layout";
-    assert!(amp.iter().any(|l| l.starts_with(warned)), "{amp:?}");
+    assert!(amp.iter().any(|l| l.starts_with("  virtual_weight=0.6 (level, ")), "{amp:?}");
+    assert!(amp.iter().any(|l| l.starts_with("  spacing_x=2 (header, ")), "{amp:?}");
+    assert!(!amp.iter().any(|l| l.starts_with("  safety_seconds=")), "{amp:?}");
     assert!(amp.iter().any(|l| l.starts_with("  grid=")), "{amp:?}");
 }
 

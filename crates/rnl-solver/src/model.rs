@@ -980,11 +980,11 @@ mod tests {
         let p = problem_of(vec![point(), point(), point()], vec![fact(FactKind::Table { axis: Axis::X, rows })]);
         let m = Model::new(&p, tol());
         assert!(!m.units[0].fixed.is_empty());
-        for layout in ["lines", "tree"] {
-            let options =
-                crate::SolverOptions::without_time_limit().with_config(&format!("layout=\"{layout}\"")).unwrap();
-            let solved = crate::solve(&p, &options);
-            assert!(solved.report.failed.is_empty(), "{layout}: {:?}", solved.report);
+        let options = crate::SolverOptions::without_time_limit();
+        for tree in [false, true] {
+            let solve = || crate::solve(&p, &options);
+            let solved = if tree { crate::driver::tree_only(solve) } else { solve() };
+            assert!(solved.report.failed.is_empty(), "tree {tree}: {:?}", solved.report);
         }
     }
 

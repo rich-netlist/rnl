@@ -55,7 +55,7 @@ pub struct BudgetProgress {
     /// The kind of step that last admitted work, such as "coordinates" or "search"; "complete"
     /// when the budget closed.
     pub stage: &'static str,
-    /// The stage of the solver: "resolve", "structure", "tree", "lines" or "respace"; empty before
+    /// The stage of the solver: "resolve", "structure", "lines" or "respace"; empty before
     /// the first.
     pub solver_stage: &'static str,
     /// The arrangements admitted so far in this level.

@@ -11,7 +11,7 @@ rnl solve circuit.sp -o solved --solver-config 'limit="time",seconds=10' --progr
 rnl solve circuit.sp -o replay --solver-config 'limit="work",work=243750'
 ```
 
-`rnl solver-defaults` prints the defaults a line for each layout, the default first, with the settings that layout uses; `--layout NAME` prints one layout's line. `rnl solver-defaults --json` prints the table of the settings, with their kinds, bounds, defaults, what they do and the layouts they apply to, from which a tool draws its page of them ([the table of the solver's settings](solver-settings-table.md)). `rnl solve FILE --check` says each level's layout and the settings it takes.
+`rnl solver-defaults` prints the defaults as RNL named parameters. `rnl solver-defaults --json` prints the table of the settings, with their kinds, bounds, defaults and what they do, from which a tool draws its page of them ([the table of the solver's settings](solver-settings-table.md)). `rnl solve FILE --check` says the settings each level takes.
 
 Under the line layout the replay command also gives `tree_work`, as in
 `limit="work",work=243750,tree_work=81000` or `tree_work=false`: the work at which the
@@ -101,7 +101,6 @@ its previous semicolon syntax is also accepted during the transition.
 
 | Key | Value | Default | Allowed in a file |
 | --- | --- | --- | --- |
-| `layout` | `"tree"`, `"lines"` | `"lines"` | yes |
 | `spacing_x`, `spacing_y` | integer from -1 through 20; the line layout spaces by them | 0 | yes |
 | `lines_weights` | two integers from 0 through 1000, `[crossing, bend]`, not both 0; the line layout ranks by crossing × crossings + bend × bends | `[1, 4]` | yes |
 | `virtual_weight` | number from 0 through 1; in the line layout's `symbol_lines`, a row or column of the symbols that only virtual symbols take counts this: the objects of usages, such as supply, ground or port symbols, whatever joins them; one an instance of the netlist or a bundle takes counts 1 | 0.5 | yes |
@@ -111,7 +110,7 @@ its previous semicolon syntax is also accepted during the transition.
 | `junction` | definition name as a string; empty disables dots | unset | yes |
 | `tolerance` | finite nonnegative number | 0.000001 | yes |
 | `grid` | positive number, or `false` | 1 | yes |
-| `objectives` | layered objectives as a string | existing layered objectives | yes |
+| `objectives` | layered objectives as a string, of `overlaps`, `crowding`, `misleading` and `wire_over_symbol`; the line layout ranks by them after its fixed ranks and before `lines_order` | `"crowding"` | yes |
 | `limit` | `"time"`, `"work"`, or `"seed"` (initial heuristic candidates only) | `"time"` | no |
 | `seconds` | finite nonnegative number | 10 | no |
 | `work` | exact nonnegative integer count | required for work mode | no |
@@ -127,9 +126,8 @@ a limit of work and in its estimate of nanoseconds for a limit of time, and neve
 estimate of five seconds. A solve reports where the start stopped in its replay command. Under
 a limit of `"seed"` the start refines without an allowance, and `tree_work` is not read.
 
-The line layout spaces by a nonzero spacing. Under the row and the group-tree layouts it is
-parsed and hashed, with a warning by its key that it is ignored under that layout, as for every
-setting the layout in effect does not use ([the table's `applies`](solver-settings-table.md)).
+The line layout spaces by a nonzero spacing. The setting `layout` went with the group-tree
+layout's choice: a file or a tool that still gives it is warned that the key is unknown.
 
 Run settings in a file warn and are ignored. Unknown keys warn and are ignored. A value of
 a known key that is not taken is an error for that key (14.10): in the file, it leaves the value

@@ -5,11 +5,11 @@
 //! The defaults are those of a 0.4 level, read from [`SolverOptions::defaults_config`] and
 //! [`DEFAULT_LAYERS`], so that the table cannot say another default than the solver takes.
 //!
-//! Each setting, objective and stage says the layouts it applies to (`applies`), none when it
-//! applies to every layout; and the table says how the line layout ranks its drawings, an order
-//! no setting changes ([`LINES_ORDER`]), for a page to show.
+//! The table says how the line layout ranks its drawings, an order no setting changes
+//! ([`LINES_ORDER`]), for a page to show.
 //!
-//! Fields are only ever added: a tool takes a kind it does not know for text. A row goes when the
+//! Fields are added, and a tool takes a kind it does not know for text; a field that goes, as
+//! `applies` went with the group-tree layout's choice, changes the version. A row goes when the
 //! solver drops its setting, which a file or a tool that still gives it is then warned of.
 //! The lines are English; their translations are kept apart from the solver.
 
@@ -17,8 +17,9 @@ use rnl_runtime::interp::obj::{Lit, WStr};
 
 use crate::{Layer, SolverOptions, DEFAULT_LAYERS, OBJECTIVES};
 
-/// The version of the table's form. It changes only if a field changes its meaning.
-pub const SETTINGS_TABLE_VERSION: u32 = 1;
+/// The version of the table's form. It changes if a field goes or changes its meaning: 2 since
+/// `applies` and the objectives' `implemented` went.
+pub const SETTINGS_TABLE_VERSION: u32 = 2;
 
 /// The kind of a setting's value: how a page draws its field and reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +88,6 @@ pub struct SettingRow {
     pub what: &'static str,
     /// For [`SettingKind::NumberOrFalse`], what `false` means.
     pub false_what: Option<&'static str>,
-    /// Where the solver uses it: a page may grey it out elsewhere. Empty when everywhere.
-    pub applies: When,
     /// Where a page shows it. Empty when always.
     pub shown_when: When,
     /// Where it must be given.
@@ -112,17 +111,11 @@ pub struct SettingGroup {
     pub what: &'static str,
 }
 
-/// An objective (plan 5.4).
+/// An objective a solve may be given (plan 5.4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectiveRow {
     pub name: &'static str,
     pub what: &'static str,
-    /// Whether this version computes it: one it does not is inert when given.
-    pub implemented: bool,
-    /// The layouts that take it, as [`SettingRow::applies`]: empty when every layout does. The
-    /// line layout takes only overlaps, crowding, misleading and wire_over_symbol, and another
-    /// objective only in a layer with one of them, which it takes whole.
-    pub applies: When,
 }
 
 /// A rank of the line layout's order ([`LINES_ORDER`]).
@@ -141,7 +134,7 @@ pub struct SettingsTable {
     pub version: u32,
     pub groups: Vec<SettingGroup>,
     pub settings: Vec<SettingRow>,
-    /// Every objective, in the order of [`OBJECTIVES`].
+    /// Every objective a solve may be given, in the order of [`OBJECTIVES`].
     pub objectives: Vec<ObjectiveRow>,
     /// The objectives a solve takes when none are given, layer by layer.
     pub default_objectives: Vec<Layer>,
@@ -157,14 +150,6 @@ const GROUPS: [SettingGroup; 5] = [
     SettingGroup { name: "report", what: "Report" },
 ];
 
-const LAYOUTS: [SettingChoice; 2] = [
-    SettingChoice { value: "tree", what: "Groups arranged in nested rows and columns, the wires routed between them." },
-    SettingChoice {
-        value: "lines",
-        what: "Components placed along the lines of their wires, then the drawing compacted on the grid.",
-    },
-];
-
 const LIMITS: [SettingChoice; 3] = [
     SettingChoice { value: "time", what: "Each level stops after the given seconds." },
     SettingChoice { value: "work", what: "Each level stops after the given work: the same result on every machine." },
@@ -174,15 +159,10 @@ const LIMITS: [SettingChoice; 3] = [
     },
 ];
 
-const LINES: When = &[("layout", &["lines"])];
-const TREE: When = &[("layout", &["tree"])];
-/// What the line layout leaves out: an objective it does not take.
-const NOT_LINES: When = &[("layout", &["tree"])];
-
 /// What the line layout's order is, for a page to show beside it.
 pub const LINES_ORDER_WHAT: &str = "The lines layout ranks the drawings it makes in this order, the first rank \
-     deciding first. Up to its rules the order is fixed, but for the objectives it takes: overlaps, crowding, \
-     misleading and wire_over_symbol, with the layers that hold them, in the order of those layers. After them it \
+     deciding first. Up to its rules the order is fixed, but for the objectives given: overlaps, crowding, \
+     misleading and wire_over_symbol, layer by layer. After them it \
      ranks by the layers of lines_order, from current to area, each the weighted sum of its items; an item left out \
      of lines_order does not rank. The same order ranks the group-tree layout it starts from and chooses between the \
      two drawings.";
@@ -228,37 +208,11 @@ pub static LINES_ORDER: [OrderRow; 17] = [
     OrderRow { name: "area", fixed: false, what: "A smaller drawing." },
 ];
 
-/// The layouts that pass through a stage of a solve's progress, by its name, as
-/// [`SettingRow::applies`]: each of the group tree and the line layout has a stage of its own. The
-/// others, empty, are not of one layout: every solve's, and `respace`, that of a respace whatever
-/// the layout.
-pub fn stage_applies(name: &str) -> When {
-    match name {
-        "tree" => TREE,
-        "lines" => LINES,
-        _ => &[],
-    }
-}
-
 /// The largest count a setting may give: the integers a number of RNL holds exactly.
 const MOST: f64 = 9_007_199_254_740_992.0;
 
 /// The objectives' lines, in the order of [`OBJECTIVES`].
-const OBJECTIVE_WHAT: [&str; 18] = [
-    "Transistors with their source or emitter toward the ground, the current running down.",
-    "Ground symbols below their pins.",
-    "Inputs on the left and outputs on the right.",
-    "Components sharing rows and columns.",
-    "Even gaps between neighbouring components of a group.",
-    "Mirror pairs drawn symmetric.",
-    "Wires with fewer bends.",
-    "Fewer crossings of wires of different nets.",
-    "Shorter wires.",
-    "A smaller drawing.",
-    "A drawing near 16:9.",
-    "Wires leaving terminals in line.",
-    "Labels clear of the drawing.",
-    "Bends of different wires in line.",
+const OBJECTIVE_WHAT: [&str; 4] = [
     "No symbols overlapping.",
     "Nothing drawn too close, and no text over another symbol.",
     "No wires that seem to connect what they do not.",
@@ -282,7 +236,6 @@ pub fn settings_table() -> SettingsTable {
         in_file: !crate::is_run_setting(key),
         what,
         false_what: None,
-        applies: &[],
         shown_when: &[],
         required_when: &[],
         length: None,
@@ -290,20 +243,14 @@ pub fn settings_table() -> SettingsTable {
         items: &[],
         tolerance: true,
     };
-    let spacing = |key, what| SettingRow {
-        min: Some(-1.0),
-        max: Some(20.0),
-        applies: LINES,
-        ..row(key, "layout", SettingKind::Integer, what)
-    };
+    let spacing =
+        |key, what| SettingRow { min: Some(-1.0), max: Some(20.0), ..row(key, "layout", SettingKind::Integer, what) };
     let settings = vec![
-        SettingRow { choices: &LAYOUTS, ..row("layout", "layout", SettingKind::Choice, "How the level is laid out.") },
-        spacing("spacing_x", "Grid units added to the gaps between columns of the line layout, -1 to close them up; respacing uses it in every layout."),
-        spacing("spacing_y", "Grid units added to the gaps between rows of the line layout, -1 to close them up; respacing uses it in every layout."),
+        spacing("spacing_x", "Grid units added to the gaps between columns of the line layout, -1 to close them up; respacing uses it too."),
+        spacing("spacing_y", "Grid units added to the gaps between rows of the line layout, -1 to close them up; respacing uses it too."),
         SettingRow {
             min: Some(0.0),
             max: Some(crate::LinesWeights::MAX as f64),
-            applies: LINES,
             length: Some(2),
             labels: &["crossing", "bend"],
             ..row(
@@ -319,7 +266,6 @@ pub fn settings_table() -> SettingsTable {
         SettingRow {
             min: Some(0.0),
             max: Some(1.0),
-            applies: LINES,
             ..row(
                 "virtual_weight",
                 "layout",
@@ -330,7 +276,6 @@ pub fn settings_table() -> SettingsTable {
             )
         },
         SettingRow {
-            applies: LINES,
             items: &LINES_ORDER[LINES_ORDER.iter().position(|r| !r.fixed).unwrap_or(LINES_ORDER.len())..],
             tolerance: false,
             ..row(
@@ -359,7 +304,6 @@ pub fn settings_table() -> SettingsTable {
              where the net then has fewer crossings and bends, or as many and is shorter. It takes longer.",
         ),
         SettingRow {
-            applies: LINES,
             ..row(
                 "nudge_wires",
                 "layout",
@@ -381,9 +325,9 @@ pub fn settings_table() -> SettingsTable {
                 "objectives",
                 "search",
                 SettingKind::Objectives,
-                "What the solver prefers among layouts that keep every fact, the most important first: layers \
-                 separated by commas, the objectives of a layer joined by +, a weight as name*2, a tolerance of a \
-                 layer as ~0.5; none for no preference.",
+                "What the line layout prefers among the drawings that keep every fact, after its fixed ranks and \
+                 before lines_order, the most important first: layers separated by commas, the objectives of a \
+                 layer joined by +, a weight as name*2, a tolerance of a layer as ~0.5; none for no preference.",
             )
         },
         SettingRow {
@@ -440,7 +384,6 @@ pub fn settings_table() -> SettingsTable {
             min: Some(0.0),
             max: Some(MOST),
             false_what: Some("The group-tree start refines until its search ends or the budget runs out."),
-            applies: LINES,
             shown_when: &[("limit", &["time", "work"])],
             ..row(
                 "tree_work",
@@ -461,16 +404,7 @@ pub fn settings_table() -> SettingsTable {
             )
         },
     ];
-    let objectives = OBJECTIVES
-        .iter()
-        .zip(OBJECTIVE_WHAT)
-        .zip(crate::objectives::TABLE.iter())
-        .map(|((name, what), entry)| {
-            let lines = crate::objectives::Objective::from_name(name)
-                .is_some_and(|o| crate::config::LINES_OBJECTIVES.contains(&o));
-            ObjectiveRow { name, what, implemented: entry.implemented, applies: if lines { &[] } else { NOT_LINES } }
-        })
-        .collect();
+    let objectives = OBJECTIVES.iter().zip(OBJECTIVE_WHAT).map(|(name, what)| ObjectiveRow { name, what }).collect();
     SettingsTable {
         version: SETTINGS_TABLE_VERSION,
         groups: GROUPS.to_vec(),
@@ -506,7 +440,6 @@ mod tests {
         let t = settings_table();
         let keys: Vec<&str> = t.settings.iter().map(|s| s.key).collect();
         for key in [
-            "layout",
             "spacing_x",
             "spacing_y",
             "junction",
@@ -530,7 +463,7 @@ mod tests {
             assert_eq!(s.in_file, !crate::is_run_setting(s.key), "{}", s.key);
             assert!(!s.what.is_empty() && s.what.ends_with('.'), "{}", s.key);
             assert_eq!(s.kind == SettingKind::Choice, !s.choices.is_empty(), "{}", s.key);
-            for (key, values) in s.applies.iter().chain(s.shown_when).chain(s.required_when) {
+            for (key, values) in s.shown_when.iter().chain(s.required_when) {
                 let other = t.settings.iter().find(|o| o.key == *key).unwrap();
                 assert!(values.iter().all(|v| other.choices.iter().any(|c| c.value == *v)), "{} {key}", s.key);
             }
@@ -549,8 +482,6 @@ mod tests {
             .join(",");
         let o = SolverOptions::default().with_config(&text).unwrap();
         let d = SolverOptions::default();
-        assert_eq!(o.settings.layout, d.settings.layout);
-        assert_eq!(o.settings.layout, crate::Layout::Lines);
         assert_eq!((o.settings.spacing, o.grid, o.tolerance), (d.settings.spacing, d.grid, d.tolerance));
         assert_eq!(
             (o.budget, o.objectives.clone(), o.hints_for_low, o.safety_seconds),
@@ -594,34 +525,24 @@ mod tests {
     }
 
     #[test]
-    fn every_objective_has_a_line_and_says_whether_it_is_computed() {
+    fn every_objective_has_a_line() {
         let t = settings_table();
         assert_eq!(t.objectives.iter().map(|o| o.name).collect::<Vec<_>>(), OBJECTIVES);
-        let off: Vec<&str> = t.objectives.iter().filter(|o| !o.implemented).map(|o| o.name).collect();
-        assert_eq!(off, ["terminal_wire_alignment", "labels", "bend_alignment"]);
         assert!(t.objectives.iter().all(|o| o.what.ends_with('.')));
         let names: Vec<&str> =
             t.default_objectives.iter().flat_map(|l| l.items.iter().map(|(n, _)| n.as_str())).collect();
         assert_eq!(names, DEFAULT_LAYERS);
     }
 
-    /// The line layout takes four objectives, which every layout takes, and none of the others;
-    /// its own order is said, a line for each rank.
+    /// The line layout's own order is said, a line for each rank.
     #[test]
-    fn the_objectives_say_the_layouts_that_take_them() {
+    fn the_order_of_the_line_layout_is_said() {
         let t = settings_table();
-        let every: Vec<&str> = t.objectives.iter().filter(|o| o.applies.is_empty()).map(|o| o.name).collect();
-        assert_eq!(every, ["overlaps", "crowding", "misleading", "wire_over_symbol"]);
-        assert!(t.objectives.iter().all(|o| o.applies.is_empty() || o.applies == NOT_LINES));
         assert_eq!(t.lines_order.len(), LINES_ORDER.len());
         let mut names: Vec<&str> = t.lines_order.iter().map(|r| r.name).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), LINES_ORDER.len());
         assert!(t.lines_order.iter().all(|r| r.what.ends_with('.')));
-        assert!(stage_applies("search").is_empty());
-        assert_eq!(stage_applies("tree"), TREE);
-        assert_eq!(stage_applies("lines"), LINES);
-        assert!(stage_applies("resolve").is_empty());
     }
 }

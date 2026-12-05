@@ -71,13 +71,7 @@ fn record(case: u32, work: u32) -> (String, u64) {
     }
     let mut options = SolverOptions { run_limit: Some(RunLimit::Work(u64::from(work))), ..SolverOptions::default() };
     if case >= 2 {
-        options.settings.layout = rnl_solver::Layout::Tree;
-        options = options
-            .with_overrides("objectives=overlaps,crowding,misleading,wire_over_symbol,crossings,turns,wire_length,area")
-            .unwrap();
-    }
-    if case >= 8 {
-        options.settings.layout = rnl_solver::Layout::Lines;
+        options = options.with_overrides("objectives=overlaps,crowding,misleading,wire_over_symbol").unwrap();
     }
     if case >= 10 {
         options.run_limit = Some(RunLimit::Seed);

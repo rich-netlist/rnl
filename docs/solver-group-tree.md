@@ -1,8 +1,7 @@
-# Group-tree layout
+# Group tree
 
-A 0.4 level can select `@SOLVER-CONFIG(layout="tree")`, or a caller can pass
-`--solver-config 'layout="tree"'`. The default is the [line layout](solver-lines.md).
-The tree engine arranges whole groups in nested rows and columns, aligns adjacent
+The [line layout](solver-lines.md) starts from the group tree's arrangement; no setting lays a
+level out in the group tree alone since the setting `layout` went. The tree engine arranges whole groups in nested rows and columns, aligns adjacent
 pins, routes each candidate, then searches list edits, turns and mirrors. It can
 bind straight pin pairs and release a recent binding when the search stalls.
 

@@ -229,7 +229,6 @@ mod tests {
             complete.report.notes
         );
         assert!(complete.report.canonical_options.as_ref().unwrap().ends_with(";experimental=skeleton:1"));
-        assert!(SolverOptions::default().with_config("layout=\"skeleton\"").is_err());
         assert!(solve_skeleton_with_clock(&problem, &options, 4, &StoppedClock).is_err());
         for seconds in [0., 1., 5., 20., 50., 100., 300., 1000.] {
             let options = SolverOptions { run_limit: Some(RunLimit::Time(seconds)), ..options.clone() };

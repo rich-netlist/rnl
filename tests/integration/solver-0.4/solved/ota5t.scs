@@ -52,7 +52,7 @@ M4 (out x vdd vdd) pch w=10u l=0.5u
 //   /* the block symbol drawn for the instances of ota5t */
 //   # @SET-SYMBOL(terminals=[[1, "inp"], [2, "inn"], [3, "out"], [4, "vp"], [5, "vn"]]) $OPAMP_SUPPLY
 // }
-// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:e339f989289e9cee.f48d73bf98d76055", numbering="23ee3fac098544e7") {
+// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:e339f989289e9cee.d00e3e904bd12f8c", numbering="23ee3fac098544e7") {
 //   %ground_stub_M6_s = $GROUND_STUB @ATTACH(gap=3) #M6::s;
 //   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 //   %supply_stub_IREF_p = $SUPPLY_STUB @ATTACH(gap=3) #IREF::p;
@@ -153,7 +153,7 @@ CL (out 0) capacitor c=1p
 //   /* only the sources and the load are turned */
 //   %upright_parts = {#VDD #VIP #VIN #CL} @ORIENT("R0");
 // }
-// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7c6786db3408ead6.6c41d9e4491f63f4") {
+// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7c6786db3408ead6.166d583b790c4d03") {
 //   %ground_stub_VDD_n = $GROUND_STUB @ATTACH(gap=3) #VDD::n;
 //   %ground_stub_VIP_n = $GROUND_STUB @ATTACH(gap=3) #VIP::n;
 //   %ground_stub_VIN_n = $GROUND_STUB @ATTACH(gap=3) #VIN::n;

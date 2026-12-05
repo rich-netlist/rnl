@@ -27,12 +27,8 @@ const USAGE: &str = concat!(
                                     holds directly
   rnl problem FILE [options]        print what a solver reads of each level, with its hash, as JSON
   rnl solve FILE -o DIR [options]   solve each drawing level and write its record of the solver back
-  rnl solver-defaults [--json] [--layout NAME]
-                                    print the 0.4 solver's defaults as RNL named parameters, a line
-                                    for each layout with the settings it uses, the default layout
-                                    first; with --json the table of the solver's settings, objectives
-                                    and stages, each with the layouts it applies to; --layout NAME
-                                    gives those of one layout, lines or tree
+  rnl solver-defaults [--json]      print the 0.4 solver's defaults as RNL named parameters; with
+                                    --json the table of the solver's settings, objectives and stages
   rnl preview FILE [options]        print the solve as the desktop viewer previews it, as JSON; writes nothing
   rnl snapshot FILE [options]       print the editor interface's snapshot, as JSON
   rnl catalog [options]             print the symbols, definitions and sets of the packages, as JSON
@@ -206,8 +202,6 @@ struct Args {
     /// `explain`'s REF, and `--json`.
     reference: Option<String>,
     json: bool,
-    /// `solver-defaults`' `--layout`.
-    layout: Option<String>,
     /// `groups`' `--all`: name every virtual part.
     all: bool,
     /// `view`'s `--bind` and `--param`.
@@ -309,7 +303,6 @@ fn parse_args() -> Result<Args, Said> {
     let mut json = false;
     let mut all = false;
     let mut request = false;
-    let mut layout = None;
     let mut constraints = false;
     let mut bind_subckt: Option<String> = None;
     let mut bind_params: BTreeMap<String, String> = BTreeMap::new();
@@ -431,15 +424,6 @@ fn parse_args() -> Result<Args, Said> {
             "--each-file" => each_file = true,
             "--all" => all = true,
             "--request" => request = true,
-            "--layout" => {
-                let layouts = rnl_cli::solver_table::layouts();
-                let named = layouts.join(", ");
-                let name = it.next().ok_or_else(|| needs(&format!("--layout needs a layout: {named}")))?;
-                if !layouts.contains(&name.as_str()) {
-                    return Err(needs(&format!("--layout needs a layout: {named}; not {name}")));
-                }
-                layout = Some(name);
-            }
             "--bind" => bind_subckt = Some(it.next().ok_or_else(|| needs("--bind needs a subcircuit name"))?),
             "--param" => {
                 let set = it.next().ok_or_else(|| needs("--param needs NAME=VALUE, such as w=2u"))?;
@@ -476,7 +460,6 @@ fn parse_args() -> Result<Args, Said> {
             "--progress" | "--check" | "--external-solver" | "--external-arg" | "--external-timeout" => &["solve"],
             "--previous" | "--solver-input" => &["problem"],
             "--png" | "--scale" | "--font" | "--net-names" => &["render"],
-            "--layout" => &["solver-defaults"],
             "--all" => &["groups"],
             "--file" => &["dump", "view", "solve", "preview"],
             "--each-file" => &["dump"],
@@ -595,7 +578,6 @@ fn parse_args() -> Result<Args, Said> {
         encoding: encoding.unwrap_or_default(),
         reference,
         json,
-        layout,
         all,
         bind,
         only_file,
@@ -821,12 +803,11 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
     check_formats(args, &input)?;
     match args.command.as_str() {
         "solver-defaults" => {
-            let layout = args.layout.as_deref();
             if args.json {
-                let table = rnl_cli::solver_table::settings_table_json_for(layout);
+                let table = rnl_cli::solver_table::settings_table_json();
                 println!("{}", serde_json::to_string_pretty(&table).unwrap());
             } else {
-                println!("{}", rnl_cli::solver_table::defaults_text(layout));
+                println!("{}", rnl_cli::solver_table::defaults_text());
             }
             Ok(ExitCode::SUCCESS)
         }

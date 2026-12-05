@@ -40,8 +40,7 @@ and shows an event or a stage it does not know by its name.
 - **How often:** the solver's `stage` and `work` events come at most every quarter of a second
   in a level. A stage left sooner is not told, and the next `work` event names the stage then.
 - **`tried`:** the candidates the solver has taken up so far in the level. It never goes down.
-- **`best` and layouts:** the tree and lines layouts tell their result once, at the end of the
-  layout.
+- **`best`:** the line layout tells its result once, at the end of the layout.
 
 ## Stages
 
@@ -51,7 +50,6 @@ and shows an event or a stage it does not know by its name.
 | --- | --- |
 | `resolve` | Checking the facts against each other |
 | `structure` | Reading the circuit's structure and groups |
-| `tree` | Laying out the groups |
 | `lines` | Laying out along the signal lines |
 | `respace` | Spacing the drawing again, with `--respace` |
 | `junctions` | Placing the junction dots, outside the solver's budget |

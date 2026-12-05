@@ -478,9 +478,8 @@ mod tests {
                     * @RNL { #R1 @PLACE(10, 20) => @ORIENT(\"R0\") }\n.end\n";
         let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", text);
         let p = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap().problems.remove(0);
-        let mut options = SolverOptions::without_time_limit();
-        options.settings.layout = crate::Layout::Tree;
-        let s = solve(&p, &options);
+        let options = SolverOptions::without_time_limit();
+        let s = crate::driver::tree_only(|| solve(&p, &options));
         assert!(s.report.notes.iter().any(|n| n == crate::tree::FIXED_NOTE), "{:?}", s.report.notes);
         assert_eq!(at(&s, object(&p, "#R1")), (10.0, 20.0));
     }

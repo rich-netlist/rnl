@@ -34,7 +34,7 @@ fn run(input: &InputDocument) -> Output {
 
 #[test]
 fn independent_lines_returns_the_native_solution_and_skeleton() {
-    let input = input(SolverOptions::default().with_config("layout=\"lines\",limit=\"seed\"").unwrap());
+    let input = input(SolverOptions::default().with_config("limit=\"seed\"").unwrap());
     let output = run(&input);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let p = &input.levels[0].problem;

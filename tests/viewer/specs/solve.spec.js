@@ -313,7 +313,7 @@ test.describe("on the desktop", () => {
   });
 
   test.describe("with settings that differ from the defaults, which are read against the solver's table before the solve", () => {
-    test.use({ keptSettings: { "solve-config": { beam: 6, layout: "rows" } } });
+    test.use({ keptSettings: { "solve-config": { astar_expansions: 6000, spacing_x: 2 } } });
 
     test("a Cancel pressed while they are read stops the solve before the shell is asked for one", async ({ page, viewer }) => {
       const before = await page.evaluate(() => window.viewer.doc.files[0].text);
@@ -336,7 +336,7 @@ test.describe("on the desktop", () => {
       // and the next solve, whose table is kept, begins and gives its result
       await page.evaluate(() => (window.fakeShell.holdTable = false));
       await solve(page);
-      expect(await solves(viewer)).toEqual([[T4, { config: 'beam=6,layout="rows",reroute_nets=true', timeall: null, level: `${T4}.sp` }]]);
+      expect(await solves(viewer)).toEqual([[T4, { config: "astar_expansions=6000,reroute_nets=true,spacing_x=2", timeall: null, level: `${T4}.sp` }]]);
     });
 
     test("a solve whose table is read without a Cancel goes on to the shell with what the settings take", async ({ page, viewer }) => {
@@ -346,7 +346,7 @@ test.describe("on the desktop", () => {
       expect(await solves(viewer)).toEqual([]);
       await page.evaluate(() => window.fakeShell.releaseTable());
       await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"));
-      expect(await solves(viewer)).toEqual([[T4, { config: 'beam=6,layout="rows",reroute_nets=true', timeall: null, level: `${T4}.sp` }]]);
+      expect(await solves(viewer)).toEqual([[T4, { config: "astar_expansions=6000,reroute_nets=true,spacing_x=2", timeall: null, level: `${T4}.sp` }]]);
     });
   });
 });

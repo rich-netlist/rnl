@@ -17,7 +17,7 @@ assert.ok(wasm, "usage: node solve.mjs RNL_SOLVER_WASM [RNL]");
 const solver = await loadSolver(readFileSync(wasm), { now: () => 0 });
 
 const source = `* wasm
-* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(layout="lines") }
+* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(lines_weights=[1, 4]) }
 R1 in a 1k
 R2 a b 1k
 R3 b 0 1k
@@ -49,15 +49,16 @@ assert.notEqual(respaced.files["/w/main.sp"], written);
 
 // the table of the settings, as the CLI prints it
 const table = solver.settings();
-assert.equal(table.version, 1);
-assert.equal(table.settings.find((s) => s.key === "layout").default, "lines");
+assert.equal(table.version, 2);
+assert.ok(!table.settings.some((s) => s.key === "layout"));
+assert.deepEqual(table.settings.find((s) => s.key === "lines_weights").default, [1, 4]);
 assert.ok(table.objectives.length > 0 && table.stages.length > 0 && table.groups.length > 0);
 
 // the settings checked, nothing solved: of each level, and of the solver_config alone
 const checked = solver.check({ ...request, solver_config: 'spacing_x=6,grid="x"' });
 assert.equal(checked.ok, false, JSON.stringify(checked));
-assert.equal(checked.levels[0].settings.layout.from, "header");
-assert.equal(checked.levels[0].settings.layout.at, "main.sp:2");
+assert.equal(checked.levels[0].settings.lines_weights.from, "header");
+assert.equal(checked.levels[0].settings.lines_weights.at, "main.sp:2");
 assert.equal(checked.levels[0].settings.spacing_x.value, 6);
 assert.equal(checked.levels[0].settings.spacing_x.from, "command-line");
 assert.deepEqual(checked.levels[0].errors.map((e) => e.key), ["grid"]);
@@ -186,7 +187,6 @@ if (rnl) {
         'limit="work",work=200000',
         'limit="work",work=50000000',
         'limit="work",work=300000000',
-        'layout="tree",limit="work",work=300000000',
       ]) {
         const here = solver.solve({ ...request, files: { "/w/main.sp": text }, solver_config: config });
         const there = native(text, config);
@@ -213,7 +213,7 @@ if (rnl) {
       ['spacing_x=6,grid="x"', 1, true],
       ["", 0, true],
       ["grid=0", 1, false],
-      ['layout="tree",spacing_x=8', 0, false],
+      ['nudge_wires=false,spacing_x=8', 0, false],
     ]) {
       const args = ["solve", ...(file ? [join(dir, "main.sp"), "--no-std"] : []), "--check", "--json"];
       const cli = spawnSync(rnl, [...args, ...(config ? ["--solver-config", config] : [])], { encoding: "utf8" });

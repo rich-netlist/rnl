@@ -10,28 +10,26 @@ let written = rnl_runtime::solution::write_record(problem, &solved.solution, rnl
 
 `rnl solve FILE -o DIR` of [`rnl-cli`](../rnl-cli/README.md#solve) does this for every drawing level of a document: it reads the files as a solver reads them, solves each level, writes its record back at the end of the level's text, and reads the document again before the next level.
 
-**Status.** The crate, its options, its exact arithmetic, the resolution of 8.5, the structure of a level, two layouts, the coordinates, the routing and the layered score are in place: `resolve` keeps or discards each fact, exactly, with all its minimal conflict groups and the hints by statement; `solve` then lays the level out in the layout its settings ask for, every fact kept holding exactly, routes its ROUTEs around the symbols, with branch points and junctions, and takes the best drawing by the layout's order. `rnl solve` writes the results back into the files, and the viewer's tests open files it solved (`tests/viewer/specs/solved.spec.js`). [Not yet done](#not-yet-done) lists what is left out.
+**Status.** The crate, its options, its exact arithmetic, the resolution of 8.5, the structure of a level, the line layout, the coordinates, the routing and the layered score are in place: `resolve` keeps or discards each fact, exactly, with all its minimal conflict groups and the hints by statement; `solve` then lays the level out in the line layout, every fact kept holding exactly, routes its ROUTEs around the symbols, with branch points and junctions, and takes the best drawing by the layout's order. `rnl solve` writes the results back into the files, and the viewer's tests open files it solved (`tests/viewer/specs/solved.spec.js`). [Not yet done](#not-yet-done) lists what is left out.
 
 ## Pipeline
 
-The solver solves RNL 0.4 levels; a level of another version is refused with an error. Every solve resolves the facts and reads the structure of the level, then lays it out in one of two layouts, which the setting `layout` chooses (14.10):
+The solver solves RNL 0.4 levels; a level of another version is refused with an error. Every solve resolves the facts and reads the structure of the level, then lays it out in the line layout, which starts from an arrangement of the group tree:
 
 ```text
 LevelProblem
   → resolve (8.5)    fail each fact that has no solution on its own; keep or discard the others in their
                      order, exactly; a witness that satisfies those kept
   → structure        nets, stubs, current depth, groups, rows, what is left to decide
-  → one layout
-      lines          the default: a start arranged by the group tree, the groups settled
-                     from the inside out on tables of lines, the nets routed on those lines (13.7), the
-                     drawing compacted; the best by the line layout's order, compared with the group-tree
-                     layout's drawing
-      tree           the groups in nested rows and columns, each arrangement placed by the lexicographic LP
-                     and routed, the arrangements searched by list edits, turns and mirrors
+  → lines            a start arranged by the group tree (the groups in nested rows and columns, each
+                     arrangement placed by the lexicographic LP and routed, searched by list edits, turns
+                     and mirrors), the groups settled from the inside out on tables of lines, the nets
+                     routed on those lines (13.7), the drawing compacted; the best by the line layout's
+                     order, compared with the group tree's drawing
 Solution, SolveReport
 ```
 
-The first note of the report says which layout solved the level. The [line layout](../../docs/solver-lines.md) and the [group-tree layout](../../docs/solver-group-tree.md) have pages of their own; the sections below describe the resolution, the structure, the coordinates, the routing and the scoring they share, and [Modules](#modules) lists the modules. Every decision is exact. The whole solve shares one budget of work, which a limit of time, of work or of the seed bounds ([solver budgets](../../docs/solver-budgets.md)); a solve reports the work it took, and the same problem, options and work give the same solution on every machine.
+The first note of the report says how the level was solved. The [line layout](../../docs/solver-lines.md) and the [group tree](../../docs/solver-group-tree.md) it starts from have pages of their own; the sections below describe the resolution, the structure, the coordinates, the routing and the scoring they share, and [Modules](#modules) lists the modules. Every decision is exact. The whole solve shares one budget of work, which a limit of time, of work or of the seed bounds ([solver budgets](../../docs/solver-budgets.md)); a solve reports the work it took, and the same problem, options and work give the same solution on every machine.
 
 ## Interface
 
@@ -54,9 +52,9 @@ The 0.4 `current_direction` objective reads declared `CURRENT` directions, even 
 
 ### Objectives
 
-The objectives are configured in layers. Within a layer the objectives add up with their weights; layers rank lexicographically, the first first. A tolerance applies where candidates are ranked: the best is chosen layer by layer, the candidates within the layer's tolerance of its least value kept and the next layer deciding among them, the canonical code breaking what is left tied; then the best of the rest, and so on. Each layer is held against its least value, never one candidate against another, as "within a tolerance" is not transitive, so the order is well defined whatever the tolerances. The coordinate LP has linear layers of its own and keeps their optima exactly. An objective left out is off: it is not computed, does not order candidates and breaks no ties. In the canonical text the layers are separated by `,`, the objectives of a layer by `+`, a weight other than 1 follows `*`, and a tolerance other than 0 ends the layer after `~`, as in `signal_flow,area+wire_length*2~0.5`; `none` is no objective at all.
+The objectives are configured in layers. Within a layer the objectives add up with their weights; layers rank lexicographically, the first first. A tolerance applies where candidates are ranked: the best is chosen layer by layer, the candidates within the layer's tolerance of its least value kept and the next layer deciding among them, the canonical code breaking what is left tied; then the best of the rest, and so on. Each layer is held against its least value, never one candidate against another, as "within a tolerance" is not transitive, so the order is well defined whatever the tolerances. The coordinate LP has linear layers of its own and keeps their optima exactly. An objective left out is off: it is not computed, does not order candidates and breaks no ties. In the canonical text the layers are separated by `,`, the objectives of a layer by `+`, a weight other than 1 follows `*`, and a tolerance other than 0 ends the layer after `~`, as in `wire_over_symbol,crowding+overlaps*2~0.5`; `none` is no objective at all.
 
-The objectives are `current_direction`, `ground_direction`, `signal_flow`, `component_alignment`, `distribution`, `symmetry`, `turns`, `crossings`, `wire_length`, `area`, `aspect`, `terminal_wire_alignment`, `labels` and `bend_alignment`. The default is one layer each, weight 1, in the prototype's order: `current_direction`, `turns`, `ground_direction`, `component_alignment`, `distribution`, `symmetry`, `terminal_wire_alignment`, `area`, `crossings`, `wire_length`, `aspect`.
+The objectives a solve may be given are those the line layout ranks its drawings by, after its fixed ranks and before `lines_order`: `overlaps`, `crowding`, `misleading` and `wire_over_symbol`; the default is `crowding`. The group tree that the line layout starts from ranks its arrangements by fixed layers before them, one objective each, weight 1, in the prototype's order: `current_direction`, `turns`, `component_alignment`, `distribution`, `symmetry`, `area`, `crossings`, `wire_length`, `aspect`. No setting changes those.
 
 ### Budget
 
@@ -110,13 +108,11 @@ The tests compare the simplex with complete deciders on systems made by a fixed 
 
 ## Objectives
 
-Each objective has a row in a table (`objectives`): its default scope, within groups (11.5) or over the level, the inputs it needs, and how it is measured. Every value is an exact rational.
+Each objective has a row in a table (`objectives`): its default scope, within groups (11.5) or over the level, the inputs it needs, and how it is measured. Every value is an exact rational. Those of the group tree's layers are:
 
 | Objective | Measures (smaller is better) | Needs |
 | --- | --- | --- |
 | `current_direction` | pins that CURRENT marks which do not leave the way the current runs | a CURRENT on a pin with a direction |
-| `ground_direction` | never in force: the solver tells no ground symbol, and does not say it inert either | – |
-| `signal_flow` | inert: the solver tells no port, nor its kind | a port whose kind can be told |
 | `component_alignment` | distinct x plus distinct y of the components, per group | |
 | `distribution` | the prototype's gap kinds of the components' coordinates, per group | |
 | `symmetry` | mirror pairs not symmetric | |
@@ -125,7 +121,7 @@ Each objective has a row in a table (`objectives`): its default scope, within gr
 | `wire_length` | the length of the wires; without wires, of a minimum spanning tree of each net | something drawn as wires |
 | `area`, `aspect` | the envelope's area; the distance of its width over height from 16/9 | |
 
-The objectives measured per group are measured in the groups only: the components in no group are not a group, and their alignment and spacing are not judged (the algorithm synthesis 9.3, decided on 2026-10-17); a level without groups gives them 0. `terminal_wire_alignment`, `labels` and `bend_alignment` are not computed by this version. An objective configured but inert in a level, one this version does not compute or one whose inputs the level lacks, is treated as off, and `inert_objectives` says why in one sentence. An objective that is off ranks nothing and breaks no tie.
+The objectives measured per group are measured in the groups only: the components in no group are not a group, and their alignment and spacing are not judged (the algorithm synthesis 9.3, decided on 2026-10-17); a level without groups gives them 0. An objective in force but inert in a level, one whose inputs the level lacks, is treated as off; of the objectives given, `inert_objectives` says why in one sentence. An objective that is off ranks nothing and breaks no tie.
 
 ## Structure and coordinates
 
@@ -150,12 +146,12 @@ The objectives measured per group are measured in the groups only: the component
 | `objectives` | The table of objectives: scope, inputs, structural side, estimate, score; the layers in force and the inert ones | S3 |
 | `structure` | Objects, nets, stubs, current depth, the tree of groups (11.5), what is left to decide, rows and precedences | S3 |
 | `search` | A drawing's discrete decisions (`Candidate`), the solver's own relations, the orientations a class may take, the boxes of symbols with their texts | S3 |
-| `coords` | Taking a drawing in, the lexicographic LP of its coordinates, rounding to the grid (11.7), putting overlapping symbols apart, and in the tree layout a symbol apart from a free text it was put on | S3 |
+| `coords` | Taking a drawing in, the lexicographic LP of its coordinates, rounding to the grid (11.7), putting overlapping symbols apart, and in the group tree a symbol apart from a free text it was put on | S3 |
 | `route` | Rectilinear routing of the ROUTEs by A* on a lattice, branch points and junctions (13.2, 13.7) | S4 |
 | `score` | The wires a drawing is drawn with, the layered score, the order of drawings | S4 |
 | `driver` | The flow of a solve, its limits, the report | S1 stub, S2 placeholder, S3, S4 |
 | `group_tree` | The tree of the level's groups (11.5), by the rules a viewer applies too | 0.4 |
-| `tree`, `tree_hang` | The group-tree layout: nested rows and columns of whole groups, its search; unmarked elements placed by the direction of the current | 0.4 |
+| `tree`, `tree_hang` | The group tree the line layout starts from: nested rows and columns of whole groups, its search; unmarked elements placed by the direction of the current | 0.4 |
 | `lines` | The line layout: the group-tree start, the groups settled on tables of lines, the track router, compaction, the order of drawings | 0.4 |
 | `skeleton` | A drawing rebuilt from the identities of its lines and compacted axis by axis; the experiment of the independent solver (`experimental`) | 0.4 |
 | `search_choices`, `bound`, `beside`, `fixed` | What a layout reads of the facts: orientation alternatives, mirror pairs, symbols turned to match a pin they are put on, whether the facts fix the placement | 0.4 |

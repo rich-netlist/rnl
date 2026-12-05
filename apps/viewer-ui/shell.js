@@ -222,7 +222,7 @@
 
 /**
  * The settings of a solve: `config` are the settings that differ from the solver's defaults, written as RNL named
- * parameters as `rnl solve --solver-config` takes them, such as `layout="tree",grid=2`, empty for the defaults;
+ * parameters as `rnl solve --solver-config` takes them, such as `spacing_x=2,grid=2`, empty for the defaults;
  * `level` is the title of the one level to solve, the circuit shown (Solve > Solve), and null or absent for every
  * level (Solve > Solve All Circuits).
  *
@@ -231,18 +231,18 @@
 
 /**
  * The table of the solver's settings (docs/solver-settings-table.md): `groups`, each setting with its `key`, `group`,
- * `type`, bounds, `default`, `in_file` and a line that says what it does, and the conditions `applies`, `shown_when`
- * and `required_when`; every objective, with whether it is computed; the objectives a solve takes by default,
- * layer by layer; and the stages of a solve's progress. Fields are only ever added.
+ * `type`, bounds, `default`, `in_file` and a line that says what it does, and the conditions `shown_when` and
+ * `required_when`; the objectives a solve may be given; the objectives a solve takes by default, layer by layer; and
+ * the stages of a solve's progress.
  *
  * @typedef {object} SettingsTable
  * @property {number} version
  * @property {{ name: string, what: string }[]} groups
  * @property {{ key: string, group: string, type: string, choices?: { value: string, what: string }[], min?: number,
  *   min_exclusive?: number, max?: number, default?: number | string | boolean, in_file: boolean, what: string,
- *   false_what?: string, applies?: Record<string, string[]>, shown_when?: Record<string, string[]>,
+ *   false_what?: string, shown_when?: Record<string, string[]>,
  *   required_when?: Record<string, string[]>, items?: { name: string, what: string }[], tolerance?: boolean }[]} settings
- * @property {{ name: string, what: string, implemented: boolean }[]} objectives
+ * @property {{ name: string, what: string }[]} objectives
  * @property {{ items: { name: string, weight: number }[], tolerance: number }[]} default_objectives
  * @property {{ name: string, what: string }[]} stages
  * @property {{ what: string, ranks: { name: string, what: string, fixed?: boolean }[] }} [lines_order] how the lines layout

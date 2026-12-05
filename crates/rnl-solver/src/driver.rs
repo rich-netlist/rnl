@@ -1,8 +1,8 @@
 //! The flow of a solve, its budget and its report (plan 5.9).
 //!
 //! ```text
-//! resolve (8.5) → structure → the layout: lines (`crate::lines`), or the group tree
-//! (`crate::tree`) by `layout="tree"` → the record's wires, branch points and junctions
+//! resolve (8.5) → structure → the lines layout (`crate::lines`), which starts from the group
+//! tree (`crate::tree`) → the record's wires, branch points and junctions
 //! ```
 //!
 //! The layout places, routes and scores its drawings of the level and gives the best of them, by
@@ -50,13 +50,7 @@ use crate::search::{Candidate, RelKind};
 use crate::structure::{analyse, Structure};
 use crate::{Clock, SolveReport, Solved, SolverOptions, StoppedClock, Unrouted};
 
-/// The note of a solve in the group-tree layout (`layout="tree"`), the first of its report: how it
-/// solves the level.
-pub(crate) const TREE_NOTE: &str = "the facts are resolved (8.5), the groups arranged in nested rows and columns, \
-     each arrangement placed by the lexicographic LP, rounded to the grid and routed (13.7), the arrangements searched \
-     by list edits, turns and mirrors, and the best by the layered objectives on their wires taken";
-
-/// The note of a solve in the line layout, the default of a level of 0.4.
+/// The note of a solve in the line layout, the first of its report: how it solves the level.
 pub(crate) const LINES_NOTE: &str = "the facts are resolved (8.5), the groups started from the arrangement of the \
      group tree and settled from the inside out on tables of lines, the nets routed on those lines (13.7) and the \
      drawing compacted, every fact kept holding; the best by the line layout's order taken, compared with the \
@@ -68,16 +62,38 @@ pub(crate) const SKELETON_NOTE: &str = "the facts are resolved (8.5), the groups
      drawing rebuilt from the identities of its lines and compacted axis by axis, its orientations and the topology \
      of its wires kept";
 
-/// The note that says how a level is solved: that of the layout the solve takes, as
-/// [`solve_exact_mode`] chooses it.
-fn method_note(options: &SolverOptions, skeleton: Option<u8>) -> &'static str {
+#[cfg(test)]
+thread_local! {
+    static TREE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// For the tests of the group tree on its own: `f`, with the levels it solves laid out by the
+/// group tree that the lines layout starts from, and not by the lines layout.
+#[cfg(test)]
+pub(crate) fn tree_only<R>(f: impl FnOnce() -> R) -> R {
+    TREE_ONLY.with(|t| t.set(true));
+    let out = f();
+    TREE_ONLY.with(|t| t.set(false));
+    out
+}
+
+#[cfg(test)]
+fn tree_alone() -> bool {
+    TREE_ONLY.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn tree_alone() -> bool {
+    false
+}
+
+/// The note that says how a level is solved: that of the lines layout, or of the skeleton
+/// experiment where [`solve_exact_mode`] runs it.
+fn method_note(skeleton: Option<u8>) -> &'static str {
     if skeleton.is_some() {
         SKELETON_NOTE
     } else {
-        match options.settings.layout {
-            crate::Layout::Lines => LINES_NOTE,
-            crate::Layout::Tree => TREE_NOTE,
-        }
+        LINES_NOTE
     }
 }
 
@@ -174,7 +190,7 @@ fn solve_exact_mode(
     skeleton: Option<u8>,
     previous: Option<&Respace<'_>>,
 ) -> (Solved, Exact) {
-    let note = if previous.is_some() { RESPACE_NOTE } else { method_note(options, skeleton) };
+    let note = if previous.is_some() { RESPACE_NOTE } else { method_note(skeleton) };
     let mut notes = vec![note.to_string()];
     if let Err(e) = options.validate() {
         notes.push(format!("the options are not valid: {e}"));
@@ -193,8 +209,6 @@ fn solve_exact_mode(
     let mut work = resolved.work;
     let phase = crate::profile::stage("structure");
     let structure = analyse(problem, &resolved, options, caps, &mut work);
-    // the layout, as `method_note` says it
-    let use_lines = skeleton.is_none() && options.settings.layout == crate::Layout::Lines;
     let mut layout_skeleton = None;
     let structure = crate::search_choices::for_layout(&structure, &mut work);
     notes.extend(structure.notes.iter().cloned());
@@ -202,17 +216,17 @@ fn solve_exact_mode(
     let (candidate, placed, routing, entry) = if let Some(previous) = previous {
         respaced(problem, &structure, previous, options, &mut work, &mut notes)
     } else {
-        let laid = if use_lines {
+        // the layout, as `method_note` says it
+        let laid = if let Some(rounds) = skeleton {
+            crate::skeleton::lay_out(problem, &structure, options, &mut work, rounds)
+        } else if tree_alone() {
+            crate::tree::lay_out(problem, &structure, options, &mut work, &crate::tree::Stop::default())
+        } else {
             let phase = crate::profile::stage("lines");
             let (laid, description) = crate::lines::lay_out(problem, &structure, options, &mut work);
             drop(phase);
             layout_skeleton = Some(description);
             laid
-        } else if let Some(rounds) = skeleton {
-            crate::skeleton::lay_out(problem, &structure, options, &mut work, rounds)
-        } else {
-            let _phase = crate::profile::stage("tree");
-            crate::tree::lay_out(problem, &structure, options, &mut work, &crate::tree::Stop::default())
         };
         notes.extend(laid.notes);
         crate::budget::best(cost(&laid.entry));
@@ -388,7 +402,14 @@ fn solve_exact_mode(
         discarded: resolved.discarded.clone(),
         failed: resolved.failed.clone(),
         statements: resolved.statements.clone(),
-        inert_objectives: structure.active.inert.clone(),
+        // of the objectives given: the group-tree layers are the solver's own
+        inert_objectives: structure
+            .active
+            .inert
+            .iter()
+            .filter(|s| crate::OBJECTIVES.iter().any(|n| s.starts_with(&format!("{n} "))))
+            .cloned()
+            .collect(),
         unrouted,
         work,
         errors: {

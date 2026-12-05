@@ -35,18 +35,13 @@ function changed() {
   return stored !== null && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
 }
 
-// The table's `applies` says which layouts take a setting, an objective or a stage (docs/solver-settings-table.md). The
-// dialog hides what the layout shown does not take, and keeps its values; what a solve, the check and the command line
-// get is only what the layout takes, so the solver is never given a key it ignores.
-
 let tableKept = null;
 
 // The viewers have defaults of their own over the solver's, the same in every shell: each net is routed again
 // (`reroute_nets=true`), which `rnl solve` and the solver do not do by default. The dialog shows them as the defaults, so
 // what is kept is what differs from them; what a solve, the check and the command line get is what differs from the
 // solver's own defaults, the viewers' defaults among it where the user did not change them. So a netlist that sets such
-// a setting itself is overridden only where the viewers' default is still in effect. Each is one the default layout
-// takes.
+// a setting itself is overridden only where the viewers' default is still in effect.
 const VIEWER_DEFAULTS = Object.freeze({ reroute_nets: true });
 
 /** The solver's table with the viewers' defaults as the defaults, the solver's own kept as `solverDefault`. */
@@ -72,7 +67,7 @@ async function solverTable() {
 
 /**
  * What a solve is given of `kept` (what differs from the dialog's defaults): the viewers' defaults with `kept` over them,
- * less what is the solver's own default, of what the layout takes.
+ * less what is the solver's own default.
  */
 function forSolver(table, kept) {
   const values = { ...kept };
@@ -82,34 +77,7 @@ function forSolver(table, kept) {
     if (JSON.stringify(value) === JSON.stringify(setting.solverDefault)) delete values[setting.key];
     else values[setting.key] = value;
   }
-  return takenValues(table, values);
-}
-
-/** The text a value counts as in a condition of the table (`applies` and the like). */
-function textOf(value) {
-  if (value === undefined || value === null) return "";
-  if (typeof value === "object") return typeof value.literal === "string" ? value.literal : "";
-  return String(value);
-}
-
-/** Whether a row of the table (a setting, an objective) is taken where `of(key)` says; a row with no `applies` is taken everywhere. */
-function takenWhere(row, of) {
-  return row?.applies === undefined || holds(row.applies, of);
-}
-
-/**
- * The layers of an objectives text that the layout in effect takes: a layer that holds an objective the layout takes, whole,
- * and no other (the layout takes a layer whole, its other objectives with it). The text itself where all are taken or none
- * is given; "" where no layer is, which is the setting left out.
- */
-function takenObjectives(table, setting, text, of) {
-  if (typeof text !== "string" || text.trim() === "none") return text;
-  const known = new Map(itemsOf(table, setting).map((o) => [o.name, o]));
-  const layers = parseObjectives(text);
-  // an objective the table does not know is the solver's to judge
-  const kept = layers.filter((layer) => layer.items.some((item) => takenWhere(known.get(item.name), of)));
-  if (kept.length === layers.length) return text;
-  return kept.length === 0 ? "" : objectivesText(kept, sortedLayers(setting));
+  return values;
 }
 
 /** The objectives a setting of the type chooses among: its own `items`, or the table's objectives where it names none. */
@@ -123,29 +91,7 @@ function sortedLayers(setting) {
 }
 
 /**
- * The changed settings that the layout in effect takes, from `values` (a value by key, as kept): those the table's
- * `applies` leaves in, and of the objectives the layers the layout takes. `values` may name the layout; it is the
- * table's default where it does not.
- */
-export function takenValues(table, values) {
-  const of = (key) => textOf(values[key] !== undefined ? values[key] : table.settings.find((s) => s.key === key)?.default);
-  const out = {};
-  for (const [key, value] of Object.entries(values)) {
-    const setting = table.settings.find((s) => s.key === key);
-    if (setting && !takenWhere(setting, of)) continue;
-    if (setting?.type === "objectives") {
-      const text = takenObjectives(table, setting, value, of);
-      if (text === "") continue;
-      out[key] = text;
-      continue;
-    }
-    out[key] = value;
-  }
-  return out;
-}
-
-/**
- * The settings a solve gets from the page: the settings changed that the layout takes, as RNL named parameters, such as
+ * The settings a solve gets from the page: the settings changed, as RNL named parameters, such as
  * `spacing_x=2,grid=2`, empty when none is changed.
  *
  * @returns {Promise<{ config: string, timeall: number | null }>} `timeall`: the seconds that all levels of a time limit
@@ -156,7 +102,7 @@ export async function solverSettings() {
   const values = changed();
   // (nothing differs from the defaults: nothing to take from, and the table, which the browser reads from the solver's
   // module, is not asked for before the solve, which a Cancel could not stop yet; the viewers' defaults are then given
-  // as they are, for the default layout, which takes them)
+  // as they are)
   const table = Object.keys(values).length === 0 ? null : await solverTable();
   return { config: configText(table ? forSolver(table, values) : VIEWER_DEFAULTS), timeall: keptTimeall() };
 }
@@ -199,7 +145,7 @@ export function noteReport(report) {
 
 // ---- objectives -------------------------------------------------------------------------------------------------
 
-/** The layers of objectives a text writes: `area+wire_length*2~0.5,turns`, `none` for no layer. */
+/** The layers of objectives a text writes: `overlaps+misleading*2~0.5,crowding`, `none` for no layer. */
 function parseObjectives(text) {
   if (typeof text !== "string" || text.trim() === "none") return [];
   return text.split(",").map((part) => {
@@ -215,7 +161,7 @@ function parseObjectives(text) {
 }
 
 /**
- * Layers of objectives as the solver writes them: `area+wire_length*2~0.5,turns`, `none` for no layer. With `sorted`, the
+ * Layers of objectives as the solver writes them: `overlaps+misleading*2~0.5,crowding`, `none` for no layer. With `sorted`, the
  * items of a layer by name, as the solver writes a setting of its own items, so that one that differs from the default
  * only in the order of a layer is no change.
  */
@@ -431,7 +377,7 @@ function textControl(setting, raw) {
   };
 }
 
-/** Whether the values of other settings are as a condition of the table (`applies` and the like) says; `of(key)` is a setting's. */
+/** Whether the values of other settings are as a condition of the table (`shown_when`, `required_when`) says; `of(key)` is a setting's. */
 function holds(when, of) {
   return Object.entries(when).every(([key, values]) => values.includes(of(key)));
 }
@@ -485,9 +431,6 @@ function objectiveRows(objectives, { order = null, withTolerance = true, sorted 
   const after = firstFree < 0 ? [] : ranks.slice(firstFree).filter((r) => r.fixed).map(fixedRow);
   const info = new Map(objectives.map((o) => [o.name, o]));
   let rows = []; // { name, el, on, together, weight, tolerance, ... } in the order shown
-  // what the layout shown takes: `of(key)` is a setting's value; a row it does not take is hidden, or greyed with `showOther`
-  let context = { of: null, showOther: false };
-  let hiddenRows = 0;
 
   /** A row's element, with the controls that set its state. */
   function make(state) {
@@ -502,12 +445,6 @@ function objectiveRows(objectives, { order = null, withTolerance = true, sorted 
     const name = span("objective-name", r.name);
     const about = info.get(r.name);
     const what = span("objective-what", about?.what ?? "");
-    // under a layout that takes a tier whole, an objective it does not take counts with the one it does
-    const tag = span("objective-tag", "");
-    setText(tag, m("taken with its tier"));
-    setAttr(tag, "title", m("This layout takes a tier whole, so this objective counts with the one in it that the layout uses."));
-    tag.hidden = true;
-    if (about?.implemented === false) append(what, " ", m("(not computed by this version)"));
     const label = document.createElement("label");
     label.className = "objective-on";
     append(label, on, name);
@@ -522,7 +459,7 @@ function objectiveRows(objectives, { order = null, withTolerance = true, sorted 
     append(moves, up, down);
     const top = document.createElement("div");
     top.className = "objective-top";
-    append(top, badge, label, tag, what, moves);
+    append(top, badge, label, what, moves);
     const more = document.createElement("div");
     more.className = "objective-more";
     append(more, together.caption, weight.caption, ...(withTolerance ? [tolerance.caption] : []));
@@ -539,7 +476,7 @@ function objectiveRows(objectives, { order = null, withTolerance = true, sorted 
     tolerance.input.addEventListener("input", () => (r.tolerance = tolerance.input.value));
     up.addEventListener("click", () => move(r, -1, up));
     down.addEventListener("click", () => move(r, 1, down));
-    Object.assign(r, { el: li, badge, tag, on_: on, together_: together, weight_: weight, tolerance_: tolerance, up, down });
+    Object.assign(r, { el: li, badge, on_: on, together_: together, weight_: weight, tolerance_: tolerance, up, down });
     on.checked = r.on;
     together.input.checked = r.together;
     weight.input.value = String(r.weight);
@@ -590,37 +527,14 @@ function objectiveRows(objectives, { order = null, withTolerance = true, sorted 
     (button.disabled ? (by < 0 ? r.down : r.up) : button).focus();
   }
 
-  /** Show each row as what it is now: its level, and what applies to it. */
+  /** Show each row as what it is now: its level. */
   function refresh() {
-    // the tiers the rows make, and which of them hold an objective the layout takes (a tier is taken whole)
-    const tierOf = [];
-    let tier = -1;
-    let anyOn = false;
-    for (const r of rows) {
-      if (r.on && !(r.together && anyOn)) tier++;
-      tierOf.push(r.on ? tier : -1);
-      anyOn = anyOn || r.on;
-    }
-    const takes = (r) => !context.of || takenWhere(info.get(r.name), context.of);
-    const taken = new Set(rows.flatMap((r, k) => (tierOf[k] >= 0 && takes(r) ? [tierOf[k]] : [])));
-    hiddenRows = 0;
-    rows.forEach((r, k) => {
-      const withTier = tierOf[k] >= 0 && taken.has(tierOf[k]);
-      const used = takes(r) || withTier;
-      if (!used) hiddenRows++;
-      r.el.hidden = !used && !context.showOther;
-      r.el.classList.toggle("unused", !used);
-      r.tag.hidden = takes(r) || !withTier;
-      setAttr(r.el, "title", used ? "" : m("The layout shown does not use this objective."));
-    });
     let level = 0;
-    anyOn = false;
+    let anyOn = false;
     rows.forEach((r, k) => {
       const leader = r.on && !(r.together && anyOn);
       r.el.classList.toggle("off", !r.on);
-      // a tier the layout does not use, shown greyed, is not counted
-      const unused = r.el.classList.contains("unused");
-      setText(r.badge, !r.on ? m("off") : leader ? (unused ? "–" : String(++level)) : "+");
+      setText(r.badge, !r.on ? m("off") : leader ? String(++level) : "+");
       setAttr(r.badge, "title", !r.on ? m("Not computed") : leader ? m`Tier ${level}` : m("Added to the tier above"));
       r.together_.caption.hidden = !(r.on && anyOn);
       r.weight_.input.disabled = !r.on;
@@ -634,13 +548,6 @@ function objectiveRows(objectives, { order = null, withTolerance = true, sorted 
   return {
     el,
     first: null,
-    /** Show the rows as the layout the values of `of` name takes them; `showOther` shows the others greyed. */
-    take(of, showOther) {
-      context = { of, showOther };
-      refresh();
-    },
-    /** How many objectives the layout shown does not use, with the tiers that hold none it uses. */
-    hidden: () => hiddenRows,
     set(text) {
       rows = rowsOf(parseObjectives(text), objectives).map(make);
       show();
@@ -726,19 +633,6 @@ function fieldsOf(table) {
     append(el, set);
     sets.push({ set, group });
   }
-  // what the layout shown does not use is hidden, and shown greyed on request: its values are kept either way
-  let showOther = false;
-  const other = checkField(m("Show"));
-  const otherText = span("settings-other-text", "");
-  const otherNote = document.createElement("p");
-  otherNote.className = "dialog-note settings-other";
-  append(otherNote, otherText, " ", other.caption);
-  otherNote.hidden = true;
-  other.input.addEventListener("change", () => {
-    showOther = other.input.checked;
-    refresh();
-  });
-  append(el, otherNote);
 
   /** What each setting counts as in a condition: the text of its value, empty when it is not given. */
   const of = (key) => {
@@ -746,20 +640,10 @@ function fieldsOf(table) {
     if (!field || (field.use && !field.use.input.checked)) return "";
     return field.kind.shown();
   };
-  /** Show each setting as what it is now: hidden where the layout shown does not use it, or greyed with the others, or required. */
+  /** Show each setting as what it is now: hidden where it is shown only for other values of the others, or required. */
   function refresh() {
-    let hiddenSettings = 0;
-    let keeping = 0; // hidden ones that hold a value other than the default
-    for (const { setting, kind, line, use } of fields.values()) {
-      const taken = takenWhere(setting, of);
-      const when = setting.shown_when ? holds(setting.shown_when, of) : true;
-      line.hidden = !when || (!taken && !showOther);
-      line.classList.toggle("unused", !taken);
-      setAttr(line, "title", taken ? "" : m("The layout shown does not use this setting."));
-      if (!taken && when) {
-        hiddenSettings++;
-        if (use ? use.input.checked : differences(table, { [setting.key]: kind.get().value })[setting.key] !== undefined) keeping++;
-      }
+    for (const { setting, line, use } of fields.values()) {
+      line.hidden = setting.shown_when ? !holds(setting.shown_when, of) : false;
       if (setting.required_when && use) {
         const required = holds(setting.required_when, of);
         if (required) use.input.checked = true;
@@ -767,25 +651,7 @@ function fieldsOf(table) {
         toggleUse(fields.get(setting.key));
       }
     }
-    // the objectives are rows of one setting: the layout takes tiers whole
-    let hiddenObjectives = 0;
-    for (const { setting, kind } of fields.values()) {
-      if (setting.type !== "objectives") continue;
-      kind.take(of, showOther);
-      hiddenObjectives += kind.hidden();
-    }
     for (const { set, group } of sets) set.hidden = group.every((f) => f.line.hidden);
-    otherNote.hidden = hiddenSettings + hiddenObjectives === 0;
-    const parts = [];
-    if (hiddenSettings > 0) parts.push(hiddenSettings === 1 ? m("1 setting") : m`${hiddenSettings} settings`);
-    if (hiddenObjectives > 0) parts.push(hiddenObjectives === 1 ? m("1 objective") : m`${hiddenObjectives} objectives`);
-    const kept = keeping === 0 ? "" : ` ${keeping === 1 ? m("1 of the settings keeps a value you set.") : m`${keeping} of the settings keep values you set.`}`;
-    const what = parts.join(m(" and "));
-    // (one setting or objective is, more are)
-    const one = hiddenSettings + hiddenObjectives === 1;
-    setText(otherText, showOther
-      ? (one ? m`${what} of other layouts is shown greyed.${kept}` : m`${what} of other layouts are shown greyed.${kept}`)
-      : (one ? m`${what} of other layouts is hidden.${kept}` : m`${what} of other layouts are hidden.${kept}`));
   }
   el.addEventListener("input", refresh);
   el.addEventListener("change", refresh);

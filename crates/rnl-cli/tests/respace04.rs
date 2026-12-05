@@ -8,7 +8,7 @@ use rnl_solver::{SolverOptions, StoppedClock};
 use std::path::Path;
 
 const SOURCE: &str = r#"* respace
-* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(layout="lines") }
+* @RNL(type="header") { @VERSION("0.4") }
 R1 in a 1k
 R2 a b 1k
 R3 b out 1k
