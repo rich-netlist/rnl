@@ -10,7 +10,6 @@ use crate::rational::{to_f64, Q};
 use crate::resolve::{point_value, Geometry};
 use crate::route::{written_path, Routing};
 
-const NEAR: f64 = 1e-9;
 type AnchoredPath = Vec<(WirePoint, [Q; 2])>;
 
 /// Coordinate compaction and port cleanup can change which core default applies.
@@ -113,7 +112,8 @@ fn anchor_key(point: &WirePoint) -> Option<AnchorKey> {
     }
 }
 
-pub(crate) fn branch_at_points(problem: &LevelProblem, g: &Geometry, routing: Routing) -> Routing {
+/// A branch point within `tolerance` of a point a wire is written through is at it (11.7).
+pub(crate) fn branch_at_points(problem: &LevelProblem, g: &Geometry, routing: Routing, tolerance: f64) -> Routing {
     let _span = crate::profile::span("output", "branch-at-points");
     let at = |k: usize| {
         Some((
@@ -130,7 +130,7 @@ pub(crate) fn branch_at_points(problem: &LevelProblem, g: &Geometry, routing: Ro
             let point =
                 route.wires.iter().filter_map(|&x| problem.wires.get(x)).flat_map(|x| &x.anchors).find_map(|r| {
                     let PointRef::Origin(k) = *r else { return None };
-                    at(k).filter(|q| (q.0 - b.at.0).abs() < NEAR && (q.1 - b.at.1).abs() < NEAR).map(|_| k)
+                    at(k).filter(|q| (q.0 - b.at.0).abs() <= tolerance && (q.1 - b.at.1).abs() <= tolerance).map(|_| k)
                 });
             if let Some(k) = point {
                 same.insert(i, k);

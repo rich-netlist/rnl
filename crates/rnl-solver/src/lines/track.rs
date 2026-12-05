@@ -608,9 +608,11 @@ fn route_part(
         }
     }
     let (sx, sy) = here.iter().fold((0i64, 0i64), |(x, y), &a| (x + i64::from(at[a].0), y + i64::from(at[a].1)));
-    let mid = (sx as f64 / here.len() as f64, sy as f64 / here.len() as f64);
-    let d = |p: Pt| (f64::from(p.0) - mid.0).abs() + (f64::from(p.1) - mid.1).abs();
-    let first = here.iter().copied().min_by(|&a, &b| d(at[a]).total_cmp(&d(at[b])).then(a.cmp(&b))).expect("pins");
+    // the distance from the mean of the pins times their number, in integers: exact, so that the
+    // pin nearest the mean is the same wherever the level is
+    let n = i64::try_from(here.len()).unwrap_or(i64::MAX);
+    let d = |p: Pt| (n * i64::from(p.0) - sx).unsigned_abs() + (n * i64::from(p.1) - sy).unsigned_abs();
+    let first = here.iter().copied().min_by(|&a, &b| d(at[a]).cmp(&d(at[b])).then(a.cmp(&b))).expect("pins");
     let mut tree: BTreeMap<Pt, Option<usize>> = BTreeMap::new();
     let add = |tree: &mut BTreeMap<Pt, Option<usize>>, (anchors, points): &(Vec<usize>, BTreeSet<Pt>)| {
         for &a in anchors {

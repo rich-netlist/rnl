@@ -221,10 +221,16 @@ impl EvalCtx<'_> {
                     .abs()
                     .min(scaled_delta(q.1, self.mid.1, self.scale).abs());
             }
+            // from the middle of the ends, as the deviation is: the routes compared have as many
+            // inner points, so this orders them as the coordinates themselves would, and a drawing
+            // moved far from the origin is ranked alike
             let side = self.ccw.map_or(0.0, |d| {
                 -inner
                     .iter()
-                    .map(|q| (q.0 / self.scale) * f64::from(d.0) + (q.1 / self.scale) * f64::from(d.1))
+                    .map(|q| {
+                        scaled_delta(q.0, self.mid.0, self.scale) * f64::from(d.0)
+                            + scaled_delta(q.1, self.mid.1, self.scale) * f64::from(d.1)
+                    })
                     .sum::<f64>()
             });
             if !length.is_finite() || !deviation.is_finite() || !side.is_finite() {
@@ -847,6 +853,22 @@ mod tests {
             auto_wire(&[(m, 0.0), (m, 4.0)], Some(Direction::Right), None),
             Some(vec![vec![(m, 0.0), (m, 4.0)]])
         );
+    }
+    #[test]
+    fn a_wire_moved_far_from_the_origin_is_routed_alike() {
+        // at 2^52 + 4 every coordinate here is a float, but the sum of two inner points is not:
+        // the routes are ranked by their side from the middle of the ends, so the one chosen is
+        // the same wherever the wire is
+        let t = 4_503_599_627_370_500.0;
+        let cases = (2..=5)
+            .map(|d| (Direction::Right, (f64::from(d), 0.0)))
+            .chain((2..=5).map(|d| (Direction::Down, (0.0, -f64::from(d)))));
+        for (dir, (bx, by)) in cases {
+            let near = auto_wire(&[(0.0, 0.0), (bx, by)], Some(dir), Some(dir));
+            let far = auto_wire(&[(t, t), (t + bx, t + by)], Some(dir), Some(dir));
+            let moved = near.map(|w| w.iter().map(|s| s.iter().map(|q| (q.0 + t, q.1 + t)).collect()).collect());
+            assert_eq!(far, moved, "{dir:?} to ({bx}, {by})");
+        }
     }
     #[test]
     fn common_scale_compares_global_lengths_without_overflow() {

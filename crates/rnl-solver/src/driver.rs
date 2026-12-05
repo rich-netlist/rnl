@@ -263,7 +263,7 @@ fn solve_exact_mode(
     // Materialize the chosen drawing for writeback, including authored auto-wire bends.
     // This deterministic output conversion also runs after search has reached its limit.
     let (routing, wire_routes, junctions) = if entry.written_path_error.is_none() && entry.annotation_error.is_none() {
-        let routing = crate::lines::written::branch_at_points(problem, &placed.geometry, routing);
+        let routing = crate::lines::written::branch_at_points(problem, &placed.geometry, routing, options.tolerance);
         crate::lines::written::finish(problem, &placed.geometry, routing)
     } else {
         (routing, Vec::new(), Vec::new())
