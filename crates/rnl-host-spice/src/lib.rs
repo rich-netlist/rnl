@@ -607,7 +607,7 @@ impl Format for Spice {
     }
 
     fn read_file(&self, cx: &mut Reading, file: &FileRead) {
-        Reader { cx }.read_file(file.path, file.level, file.circ, file.main, file.stack, file.section);
+        Reader { cx }.read_file(file.path, file.text, file.level, file.circ, file.main, file.stack, file.section);
     }
 
     fn finish(&self, cx: &mut Reading) {
@@ -645,23 +645,22 @@ impl Reader<'_, '_> {
         self.cx.doc.add_level(lv, Some(parent))
     }
 
-    /// Read one host file into `level`; elements outside subcircuits go to `circ` (6.1).
-    /// `section`: read only this `.lib` section of the file.
+    /// Read one host file, of the path `path` and the text `text`, into `level`; elements outside
+    /// subcircuits go to `circ` (6.1). `section`: read only this `.lib` section of the file.
+    #[allow(clippy::too_many_arguments)]
     fn read_file(
         &mut self,
         path: &str,
+        text: &str,
         level: LevelId,
         circ: LevelId,
         main: bool,
         stack: &[String],
         section: Option<&str>,
     ) {
-        let Some(text) = self.cx.provider.read(path) else {
-            return;
-        };
         let fname = self.cx.display(path);
         if !self.cx.doc.sources.iter().any(|(f, _)| *f == fname) {
-            self.cx.doc.sources.push((fname.clone(), text.clone()));
+            self.cx.doc.sources.push((fname.clone(), text.to_string()));
         }
         let lines: Vec<&str> = text.lines().collect();
         let mut cur = level;
@@ -1386,6 +1385,31 @@ mod tests {
         assert!(sink.all().is_empty(), "{:?}", sink.all());
         let sources: Vec<(&str, &str)> = doc.sources.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
         assert_eq!(sources, [("top.sp", top), ("a/x.inc", a), ("b/x.inc", b)]);
+    }
+
+    /// Files in memory, with the number of times each is read.
+    struct Counting(MemoryProvider, std::cell::RefCell<std::collections::BTreeMap<String, usize>>);
+
+    impl Provider for Counting {
+        fn read(&self, path: &str) -> Option<String> {
+            *self.1.borrow_mut().entry(path.to_string()).or_default() += 1;
+            self.0.read(path)
+        }
+    }
+
+    #[test]
+    fn each_file_is_read_once() {
+        // an include by a bare name is found beside the including file by reading it; that text is
+        // the one its format is chosen by and the one read, not read again for each
+        let top = "* top\n.include child.sp\nX1 a 0 cell\n.end\n";
+        let child = "* child\n.subckt cell p n\nR1 p n 1k\n.ends\n";
+        let p = Counting(MemoryProvider::new().with("/w/top.sp", top).with("/w/child.sp", child), Default::default());
+        let mut sink = Sink::new();
+        let doc = read("/w/top.sp", &p, &mut sink).unwrap();
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
+        assert!(doc.levels.iter().any(|l| l.name == "cell"));
+        let reads: Vec<(String, usize)> = p.1.into_inner().into_iter().collect();
+        assert_eq!(reads, [("/w/child.sp".to_string(), 1), ("/w/top.sp".to_string(), 1)]);
     }
 
     #[test]

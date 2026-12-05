@@ -62,12 +62,9 @@ impl Format for Package {
     /// Keep the file's text; a package file that a netlist includes is an error at its include, as
     /// it is not loaded so (2.7).
     fn read_file(&self, cx: &mut Reading, file: &FileRead) {
-        let Some(text) = cx.provider.read(file.path) else {
-            return;
-        };
         let fname = cx.display(file.path);
         if !cx.doc.sources.iter().any(|(f, _)| *f == fname) {
-            cx.doc.sources.push((fname.clone(), text));
+            cx.doc.sources.push((fname.clone(), file.text.to_string()));
         }
         if let Some(site) = cx.doc.levels[file.level].include_site.clone() {
             let shown = file_name(&fname);

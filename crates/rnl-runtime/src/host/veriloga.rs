@@ -80,8 +80,8 @@ pub fn read(cx: &mut Reading, h: &HdlInclude) {
     if file_name(&h.target).to_lowercase().ends_with(".osdi") {
         return;
     }
-    let full = resolve_include(cx.provider, &h.path, &h.target, cx.sink, at.clone());
-    let Some(text) = cx.provider.read(&full) else {
+    let (full, text) = resolve_include(cx.provider, &h.path, &h.target, cx.sink, at.clone());
+    let Some(text) = text.or_else(|| cx.provider.read(&full)) else {
         cx.sink.warning(
             codes::HOST_VERILOGA_NOT_FOUND,
             format!("the Verilog-A file {} cannot be found; its modules give no block symbol (2.9)", h.target),
