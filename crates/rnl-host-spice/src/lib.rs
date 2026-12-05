@@ -445,11 +445,13 @@ fn behavioural(tail: &[String]) -> Option<(Vec<String>, Option<String>)> {
             Some(inner) => (inner.trim_end_matches(')'), 3),
             None => (tail.get(3)?.trim_matches(['(', ')']), 4),
         };
+        // the end of the control nodes, when the line has that many words: a count too large for
+        // them, however large, reads as no POLY, as one a word short does
         let pairs: usize = count.parse().ok()?;
-        let controls = tail.get(from..from + 2 * pairs)?;
+        let end = pairs.checked_mul(2).and_then(|n| n.checked_add(from)).filter(|end| *end <= tail.len())?;
         let mut nodes = tail[..2].to_vec();
-        nodes.extend(controls.iter().cloned());
-        let coefficients = &tail[from + 2 * pairs..];
+        nodes.extend(tail[from..end].iter().cloned());
+        let coefficients = &tail[end..];
         let value = tail[2..from].iter().chain(coefficients).cloned().collect::<Vec<_>>().join(" ");
         return Some((nodes, Some(value)));
     }
@@ -1535,7 +1537,8 @@ mod tests {
     fn behavioural_sources_keep_their_nodes_and_show_their_expression() {
         let net = "* t\nE1 o1 0 VOL='2*V(in)'\nE2 o2 0 VALUE = { 2*V(in) }\nG1 o3 0 TABLE {V(in)} = (0, 0) (1, 1m)\n\
                    E3 o4 0 POLY(2) a 0 b 0 0 1.0 1.0\nE4 o5 0 LAPLACE {V(in)} = {1/(1+s)}\nE5 o6 0 CUR='I(v1)'\n\
-                   E6 o7 0 c 0 2.5\nG2 o8 0 vol_in 0 1m\nE7 o9 0 POLY (1) c 0 0 1\n.end\n";
+                   E6 o7 0 c 0 2.5\nG2 o8 0 vol_in 0 1m\nE7 o9 0 POLY (1) c 0 0 1\n\
+                   E8 o10 0 POLY(9223372036854775808) c 0 0 1\nE9 o11 0 POLY(18446744073709551615) c 0 0 1\n.end\n";
         let (i, _) = read_all(net);
         let got = |n: &str| (nodes(find(&i, n)), find(&i, n).value.clone().unwrap_or_default());
         assert_eq!(got("E1"), ("o1 0".into(), "VOL='2*V(in)'".into()));
@@ -1543,6 +1546,8 @@ mod tests {
         assert_eq!(got("G1"), ("o3 0".into(), "TABLE {V(in)} = (0, 0) (1, 1m)".into()));
         assert_eq!(got("E3"), ("o4 0 a 0 b 0".into(), "POLY(2) 0 1.0 1.0".into()));
         assert_eq!(got("E4"), ("o5 0".into(), "LAPLACE {V(in)} = {1/(1+s)}".into()));
+        // a POLY count whose control nodes would end past any line is read, with no overflow
+        assert!(["E8", "E9"].iter().all(|n| i.iter().any(|x| x.name == *n)));
         assert_eq!(got("E5"), ("o6 0".into(), "CUR='I(v1)'".into()));
         // a gain of four nodes, whatever the names of the nodes
         assert_eq!(got("E6"), ("o7 0 c 0".into(), "2.5".into()));
