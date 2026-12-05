@@ -1,5 +1,4 @@
 //! Additional junctions keep existing point identities (13.2).
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Severity},
     problem::{Filler, PointRef, Reference},
@@ -7,6 +6,7 @@ use rnl_runtime::{
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const DOT: &str = r#"$DOT = @DEFINE(roles=[["p","point"]]) {};"#;

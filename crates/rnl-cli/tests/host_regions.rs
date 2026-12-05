@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::writeback::{append_record, record_line, replace_generated_with_header, strip_generated};
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(file: &str, text: &str) -> Interpretation {
     let files = MemoryProvider::new().with(file, text);

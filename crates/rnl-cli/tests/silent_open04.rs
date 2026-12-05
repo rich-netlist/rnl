@@ -1,6 +1,6 @@
 //! Visually joined but electrically separate connections have one severity in 0.4.
-use rnl_cli::interpret_file;
 use rnl_runtime::{diag::Severity, source::MemoryProvider, Interpretation, Options};
+use rnl_solve::interpret_file;
 use rnl_view::hints::{interpretation_hints, level_hints, Kind};
 use std::path::Path;
 

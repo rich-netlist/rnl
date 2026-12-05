@@ -1,5 +1,4 @@
 //! Authored strict wires retain their complete path when a routing tree branches from them.
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::Severity,
     problem::{LevelProblem, PointRef, RouteIntent},
@@ -7,6 +6,7 @@ use rnl_runtime::{
     source::MemoryProvider,
     Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn problem(version: &str, mode: &str, body: &str, points: &str) -> LevelProblem {

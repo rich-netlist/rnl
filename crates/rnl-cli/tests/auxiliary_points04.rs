@@ -3,13 +3,13 @@
 //! rule makes, that is not written out and that has a symbol still counts.
 use std::path::Path;
 
-use rnl_cli::interpret_file;
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::diag::codes;
 use rnl_runtime::problem::{LevelProblem, PointRef, Position};
 use rnl_runtime::solution::{auxiliary_points, write_record, Placement, Solution};
 use rnl_runtime::source::{Layered, MemoryProvider};
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
+use rnl_solve::solve::{solve, SolveOptions};
 use rnl_solver::SolverOptions;
 
 /// The body of the column: its point and the instances in one column.

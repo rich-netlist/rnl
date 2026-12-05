@@ -1,9 +1,9 @@
 //! TABLE preserves nesting and ranks the entire table as one fact (14.11).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::problem::{input_digest, Axis, FactKind, LevelProblem, TableCell};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const SYMBOLS: &str = r#"$S = @DEFINE-SYMBOL { %p = (-1,0) @PIN(terminal=1) => %q; (1,0) @PIN(terminal=2); (-0.5,-0.5) (0.5,0.5) @RECTANGLE }; # @SELECT-INSTANCE => @SET-SYMBOL $S"#;

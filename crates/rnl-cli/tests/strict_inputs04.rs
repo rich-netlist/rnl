@@ -5,11 +5,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::problem::{FactKind, LevelProblem};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version` with R1 to R4 and M1, M2, whose last record writes `body`; there is no R9.
 fn read(version: &str, body: &str) -> Interpretation {

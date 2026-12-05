@@ -4,8 +4,8 @@
 //! 2, after the bare marker, as for any such file, though the section has a header of its own.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 
 const MAIN: &str = "* main\n\
     * @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n\

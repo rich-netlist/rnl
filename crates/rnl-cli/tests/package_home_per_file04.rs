@@ -4,10 +4,10 @@
 //! levels read as in the whole document, and its solve reads back.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::per_file;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::solve::{solve, SolveOptions};
 
 /// How `other` writes its USE-PACKAGE statements.
 #[derive(Clone, Copy)]
@@ -75,7 +75,7 @@ fn files(how: Uses) -> MemoryProvider {
 
 fn read(files: &MemoryProvider, only_file: Option<String>) -> Interpretation {
     let options = Options { problems: true, only_file, ..Options::default() };
-    rnl_cli::interpret_file(Path::new("/w/top.sp"), None, files, &options).expect("read")
+    rnl_solve::interpret_file(Path::new("/w/top.sp"), None, files, &options).expect("read")
 }
 
 /// The keys of the texts of `dep` that `target` draws, `k1` or `k2`.

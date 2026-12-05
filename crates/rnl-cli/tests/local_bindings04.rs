@@ -9,7 +9,7 @@ use std::path::Path;
 fn read(version: &str, roles: &str, body: &str, calls: &str) -> Interpretation {
     let calls = calls.replace("$D", "$D => @PLACE(0,0)");
     let source=format!("* local names\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\nR2 a b 2k\n* @RNL {{ #R1 @PLACE(1,0); #R2 @PLACE(8,0); $D = @DEFINE(roles={roles},parameters=[[\"v\",1]]) {{ {body} }}; {calls} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("names.sp"),
         None,
         &MemoryProvider::new().with("names.sp", &source),
@@ -238,7 +238,7 @@ fn wire_creation_does_not_inherit_the_identity_of_invalid_input() {
 fn a_static_pipe_conflict_points_to_the_later_written_binding() {
     let line = "* @RNL { $D = @DEFINE(roles=[\"r\"]) { %x = (0,0) => %x => @CIRCLE(radius=1) } }";
     let source = format!("* static pipe\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n{line}\n");
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("pipe.sp"),
         None,
         &MemoryProvider::new().with("pipe.sp", &source),
@@ -405,7 +405,7 @@ fn definitions_require_a_written_body() {
             let source = format!(
                 "* bodies\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n* @RNL {{ $S = {keyword}{body} }}\n"
             );
-            let r = rnl_cli::interpret_file(
+            let r = rnl_solve::interpret_file(
                 Path::new("body.sp"),
                 None,
                 &MemoryProvider::new().with("body.sp", &source),
@@ -558,7 +558,7 @@ fn solver_setting_aliases_share_the_static_duplicate_key_check() {
 * @RNL(type="header") { @VERSION("0.4"); @ALIAS("horizontal_gap", "spacing_x") }
 * @RNL { $D = @DEFINE(roles=[]) { @SOLVER-CONFIG(horizontal_gap=1,spacing_x=2); (5,0) @CIRCLE(radius=1) }; $D @ATTACH => @PLACE(0,0); $D @ATTACH => @PLACE(0,0) }
 "#;
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("settings.sp"),
         None,
         &MemoryProvider::new().with("settings.sp", source),

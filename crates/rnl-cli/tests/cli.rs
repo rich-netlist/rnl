@@ -21,7 +21,7 @@ fn case(name: &str) -> String {
 fn version_names_the_core_and_build_commit() {
     let (code, out) = rnl(&["--version"]);
     assert_eq!(code, 0);
-    assert_eq!(out, format!("rnl {} ({})\n", rnl_cli::CORE_VERSION, rnl_cli::BUILD_COMMIT));
+    assert_eq!(out, format!("rnl {} ({})\n", rnl_solve::CORE_VERSION, rnl_solve::BUILD_COMMIT));
     assert_eq!(rnl(&["-V"]), (code, out));
 }
 
@@ -217,7 +217,7 @@ fn catalog_prints_the_packages_the_core_has() {
     let default = Some(rnl_runtime::interp::unit::DEFAULT_VERSION);
     assert_eq!((resistor["package"].as_str(), resistor["version"].as_str()), (Some("rnl-std-basic"), default));
     // what rnl-view lists, read back from the same text
-    let native = rnl_view::catalog(&rnl_cli::FsProvider::new(&[]), &rnl_view::CatalogOptions::default());
+    let native = rnl_view::catalog(&rnl_files::FsProvider::new(&[]), &rnl_view::CatalogOptions::default());
     assert_eq!(c, json(&serde_json::to_string_pretty(&native).unwrap()));
 
     // the names asked for, every version of each

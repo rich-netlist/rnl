@@ -10,14 +10,3 @@ pub mod explain;
 pub mod groups;
 #[cfg(feature = "png")]
 pub mod png;
-
-// the files on disk, from `rnl-files`, and the solve, from `rnl-solve`, where they were before
-// those crates under these names
-pub use rnl_files::{codec, path_str, provider, walk, FsProvider};
-#[cfg(not(target_arch = "wasm32"))]
-pub use rnl_solve::external_solver;
-pub use rnl_solve::{
-    bundled, interpret_file, interpret_file_with, is_spectre, junction_completion, junction_completion_driver,
-    junction_completion_problem, level_status, preview, problem, profile, progress, read_host, replace, respace, solve,
-    solver_table, status_lines, BUILD_COMMIT, CORE_VERSION,
-};

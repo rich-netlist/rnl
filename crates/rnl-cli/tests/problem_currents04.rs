@@ -1,9 +1,9 @@
 //! Final current directions for solver consumers (8.2, 15.2).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::{input_digest, PointRef};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn source(text: &str) -> Interpretation {
@@ -38,7 +38,7 @@ fn exports_final_terminal_directions_once_and_omits_unspecified() {
     assert_eq!(p.currents.len(), 1);
     assert_eq!(p.currents[0].direction, "out");
     assert_eq!(p.ids.objects[p.currents[0].pin.pin_key().unwrap().0], "#R1");
-    let json = rnl_cli::problem::level(p, "");
+    let json = rnl_solve::problem::level(p, "");
     assert_eq!(json["currents"][0]["direction"], "out");
     assert_eq!(json["currents"][0]["pin"]["terminal"], "p");
 }
@@ -64,7 +64,7 @@ fn omitted_pins_and_unspecified_currents_do_not_change_the_input() {
         clean(&marked);
         assert!(marked.problems[0].currents.is_empty());
         assert_eq!(input_digest(&plain.problems[0]), input_digest(&marked.problems[0]));
-        assert!(rnl_cli::problem::level(&marked.problems[0], "").get("currents").is_none());
+        assert!(rnl_solve::problem::level(&marked.problems[0], "").get("currents").is_none());
     }
     let empty = read("0.4", &format!(r#"{PINS}; #R1:1 @CURRENT("unspecified")"#));
     clean(&empty);

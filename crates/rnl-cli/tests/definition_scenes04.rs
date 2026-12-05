@@ -11,7 +11,7 @@ const TWO: &str = "$D @ATTACH => @PLACE(0,0); $D @ATTACH => @PLACE(10,0)";
 
 fn read(version: &str, setup: &str, body: &str, after: &str) -> Interpretation {
     let source=format!("* scene references\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ {setup} $D = @DEFINE(roles=[]) {{ {body}; (5,0) @CIRCLE(radius=2) }}; {after} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("scenes.sp"),
         None,
         &MemoryProvider::new().with("scenes.sp", &source),
@@ -71,7 +71,7 @@ fn private_package_points_are_not_visible_from_bodies() {
         .with("p.rnl", "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"p\",version=\"1.0\") }\n@RNL { %q=%p; $D = @DEFINE(roles=[]) { %q @CIRCLE(radius=1) }; %p=(1,2) }\n")
         .with("main.sp", "* private point\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"p\",path=\"p.rnl\") }\n* @RNL { %q = @DEFINE(roles=[]) {}; $D @ATTACH; $D @ATTACH }\n");
     for path in ["p.rnl", "main.sp"] {
-        let r = rnl_cli::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
+        let r = rnl_solve::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
             .unwrap();
         assert_eq!(errors(&r), [SCENE], "{path}: {:?}", r.diagnostics());
         let diagnostic = r.diagnostics().into_iter().find(|d| d.code == SCENE).unwrap();
@@ -112,8 +112,9 @@ fn included_bodies_check_their_scene_references() {
     let files=MemoryProvider::new()
         .with("main.sp","* includes\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.include \"defs.sp\"\n")
         .with("defs.sp","* definitions\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { %p=(1,2); $D = @DEFINE(roles=[]) { %p @CIRCLE(radius=1) } }\n");
-    let r = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
-        .unwrap();
+    let r =
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+            .unwrap();
     assert_eq!(errors(&r), [SCENE], "{:?}", r.diagnostics());
 }
 
@@ -156,7 +157,7 @@ X1 a b child
 * @RNL {{ $S = @DEFINE-SYMBOL {{ (0,0) @PIN(terminal=1) }}; # @SELECT-INSTANCE(name="R*",recursive=true) => @SET-SYMBOL $S; $items={set}; $D = @DEFINE(roles=[]) {{ $items @TEXT("mark",key="mark") }}; $D @ATTACH }}
 "#
         );
-        let r = rnl_cli::interpret_file(
+        let r = rnl_solve::interpret_file(
             Path::new("main.sp"),
             None,
             &MemoryProvider::new().with("main.sp", &source),

@@ -1,11 +1,11 @@
 //! Two physically distinct pins at the same point still need a zero-length ROUTE wire.
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::Severity,
     solution::{write_record, WirePoint},
     source::MemoryProvider,
     Options,
 };
+use rnl_solve::interpret_file;
 use rnl_solver::solve;
 use std::{collections::BTreeSet, path::Path};
 

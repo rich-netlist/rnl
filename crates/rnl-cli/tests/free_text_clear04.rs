@@ -3,8 +3,8 @@
 //! of an object is that object's, not a free text, and asks nothing of it.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions, SolveRun};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions, SolveRun};
 
 /// The level of `devices` with the record `body` solved, and the text written.
 fn solved(devices: &str, body: &str) -> (SolveRun, String) {

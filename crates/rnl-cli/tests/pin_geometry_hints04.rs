@@ -9,7 +9,7 @@ fn read(devices: &str, body: &str, generated: &str) -> Interpretation {
         "* pin hints\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n{devices}\n* @RNL {{\n* {}\n* }}\n{generated}.end\n",
         body.replace('\n', "\n* ")
     );
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("pins.sp"),
         None,
         &MemoryProvider::new().with("pins.sp", &text),

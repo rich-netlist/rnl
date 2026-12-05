@@ -1,11 +1,11 @@
 //! Junction numbering must use the same package format overrides as the original solve.
-use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
 use rnl_runtime::{
     problem::{ObjectKind, Position, Reference, Slot},
     solution::{write_record, Branch, Placement, Solution},
     source::MemoryProvider,
     Options,
 };
+use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
 use std::{collections::BTreeMap, path::Path};
 
 const MAIN: &str = r#"* custom-format package and an anonymous point

@@ -9,11 +9,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::LevelProblem;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A file with M1, M2, R1, R2 and R3 and `statements` in one record, the statement `k` on line
 /// `line(k)`, at column 5.

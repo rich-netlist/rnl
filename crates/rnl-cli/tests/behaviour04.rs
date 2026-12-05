@@ -2,10 +2,10 @@
 //! examples of errors of 4.4, a path of attributes through a set role (13.6), CURRENT on a net
 //! (15.2), an assertion on a group (15.3), a usage taken as a black box (15.4), a malformed version
 //! (16.1), and a hash whose algorithm a tool does not know (17).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read_with(text: &str, std: bool) -> Interpretation {

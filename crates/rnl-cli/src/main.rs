@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rnl_cli::codec::{decode, encode, OutputEncoding};
-use rnl_cli::solve::Target;
-use rnl_cli::{dump, FsProvider};
+use rnl_cli::dump;
+use rnl_files::codec::{decode, encode, OutputEncoding};
+use rnl_files::FsProvider;
 use rnl_runtime::diag::{codes, Code, Severity, Sink};
 use rnl_runtime::source::{Layered, MemoryProvider, Provider};
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::solve::Target;
 use rnl_view::BuildOptions;
 
 mod solver_args;
@@ -588,7 +589,7 @@ fn parse_args() -> Result<Args, Said> {
 fn main() -> ExitCode {
     let argv: Vec<_> = std::env::args().skip(1).collect();
     if argv == ["--version"] || argv == ["-V"] {
-        println!("rnl {} ({})", rnl_cli::CORE_VERSION, rnl_cli::BUILD_COMMIT);
+        println!("rnl {} ({})", rnl_solve::CORE_VERSION, rnl_solve::BUILD_COMMIT);
         return ExitCode::SUCCESS;
     }
     // asked for, the usage is the answer, not an error
@@ -617,7 +618,7 @@ fn options(args: &Args) -> Options {
 }
 
 fn interpret(args: &Args, provider: &FsProvider) -> Result<Interpretation, String> {
-    rnl_cli::interpret_file_with(&args.file, args.dialect.as_deref(), &args.formats, provider, &options(args))
+    rnl_solve::interpret_file_with(&args.file, args.dialect.as_deref(), &args.formats, provider, &options(args))
 }
 
 /// The path of a `--format` as the reading names the files of `file`: an include resolves against
@@ -630,17 +631,17 @@ fn format_path(path: &str, file: &std::path::Path) -> String {
         std::path::absolute(&p).unwrap_or(p)
     } else {
         // the current directory compared as the file system compares paths, by case or not
-        let key = |p: &std::path::Path| rnl_cli::FsProvider::new(&[]).path_key(&rnl_cli::path_str(p));
+        let key = |p: &std::path::Path| rnl_files::FsProvider::new(&[]).path_key(&rnl_files::path_str(p));
         let cwd = std::env::current_dir().map(|d| format!("{}/", key(&d).trim_end_matches('/')));
         match cwd {
             Ok(dir) if key(&p).starts_with(&dir) => {
-                let skip = rnl_cli::path_str(&p).chars().take(dir.chars().count()).map(char::len_utf8).sum::<usize>();
-                PathBuf::from(&rnl_cli::path_str(&p)[skip..])
+                let skip = rnl_files::path_str(&p).chars().take(dir.chars().count()).map(char::len_utf8).sum::<usize>();
+                PathBuf::from(&rnl_files::path_str(&p)[skip..])
             }
             _ => p,
         }
     };
-    rnl_cli::path_str(&p)
+    rnl_files::path_str(&p)
 }
 
 /// What `--request` reads: a solve request as the WebAssembly solver takes it, the files in it
@@ -705,7 +706,7 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
     let mut formats = args.formats.clone();
     formats.extend(request.formats);
     let dialect = request.dialect.or_else(|| args.dialect.clone());
-    let asked = rnl_cli::preview::request_paths(request.workspace.files.keys()).map_err(cannot)?;
+    let asked = rnl_solve::preview::request_paths(request.workspace.files.keys()).map_err(cannot)?;
     let opened = request.workspace.open(&formats);
     Ok(OpenedInput {
         entry: request.entry,
@@ -804,10 +805,10 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
     match args.command.as_str() {
         "solver-defaults" => {
             if args.json {
-                let table = rnl_cli::solver_table::settings_table_json();
+                let table = rnl_solve::solver_table::settings_table_json();
                 println!("{}", serde_json::to_string_pretty(&table).unwrap());
             } else {
-                println!("{}", rnl_cli::solver_table::defaults_text());
+                println!("{}", rnl_solve::solver_table::defaults_text());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -838,7 +839,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             };
             let (e, v) = (count(Severity::Error), count(Severity::Violation));
             let (w, h) = (count(Severity::Warning), count(Severity::Hint));
-            for line in rnl_cli::status_lines(&r) {
+            for line in rnl_solve::status_lines(&r) {
                 println!("{line}");
             }
             println!("{}", diagnostic_summary(&r, e, v, w, h));
@@ -1077,14 +1078,14 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 args.out.clone().ok_or_else(|| Said::new(codes::CLI_NEEDS_OUT, "strip-generated needs -o OUT"))?;
             // Preserve the origin of the text actually read, not the adapter's display name
             // (which can be a basename). Disk wins over an exact virtual-package lookup.
-            let entry = rnl_cli::path_str(&args.file);
+            let entry = rnl_files::path_str(&args.file);
             let (original, input) = match std::fs::read(&args.file) {
                 Ok(bytes) => {
                     let text = decode(&bytes);
                     (Some(bytes), text)
                 }
                 Err(e) => {
-                    let text = if args.file.exists() { None } else { rnl_cli::bundled().read(&entry) };
+                    let text = if args.file.exists() { None } else { rnl_solve::bundled().read(&entry) };
                     let cannot =
                         || Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", args.file.display()));
                     let text = text.ok_or_else(cannot)?;
@@ -1103,7 +1104,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             };
             // Read the captured entry, so a file changed or removed during parsing cannot change
             // which encoding belongs to its text. Includes still use the normal disk provider.
-            let held = MemoryProvider::new().with(&rnl_cli::path_str(&read_path), &input);
+            let held = MemoryProvider::new().with(&rnl_files::path_str(&read_path), &input);
             let files = Layered { layers: vec![&held, &provider] };
             let mut sink = Sink::new();
             let read = read_path.to_string_lossy();
@@ -1197,12 +1198,12 @@ fn replace_records(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said>
     };
     let bytes = std::fs::read(records)
         .map_err(|e| Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", records.display())))?;
-    let options = rnl_cli::replace::ReplaceOptions {
+    let options = rnl_solve::replace::ReplaceOptions {
         dialect: args.dialect.clone(),
         formats: args.formats.clone(),
         runtime: options(args),
     };
-    let done = match rnl_cli::replace::replace_records(&args.file, provider, &options, level, &decode(&bytes)) {
+    let done = match rnl_solve::replace::replace_records(&args.file, provider, &options, level, &decode(&bytes)) {
         Ok(done) => done,
         Err(rnl_edit::replace::Failure::Refused(refused)) => {
             eprintln!("error: {refused}");
@@ -1210,17 +1211,17 @@ fn replace_records(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said>
         }
         Err(rnl_edit::replace::Failure::Unreadable(why)) => return Err(why.into()),
     };
-    let writing = rnl_cli::solve::write_with_encoding(&done.run, &target, args.encoding);
+    let writing = rnl_solve::solve::write_with_encoding(&done.run, &target, args.encoding);
     if let Some(path) = writing.written.first() {
         let was = &done.run.files[0].path;
         let line = format!("replaced the records of {level} in {was}: {} removed, {} added", done.removed, done.added);
         match target {
             Target::InPlace => println!("{line}"),
-            Target::Dir(_) => println!("{line}; wrote {}", rnl_cli::path_str(path)),
+            Target::Dir(_) => println!("{line}; wrote {}", rnl_files::path_str(path)),
         }
     }
     for path in &writing.copied {
-        println!("copied {}", rnl_cli::path_str(path));
+        println!("copied {}", rnl_files::path_str(path));
     }
     if let Target::Dir(dir) = &target {
         for path in &writing.outside {
@@ -1228,7 +1229,7 @@ fn replace_records(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said>
                 "warning: {}: {} reads {path}, which is outside its directory and is not copied under {}",
                 codes::CLI_SOLVE_OUTSIDE_NOT_COPIED,
                 done.run.entry,
-                rnl_cli::path_str(dir)
+                rnl_files::path_str(dir)
             );
         }
     }
@@ -1284,7 +1285,7 @@ mod count_tests {
             for problems in [false, true] {
                 let source = format!("* counts\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n");
                 let provider = rnl_runtime::source::MemoryProvider::new().with("counts.sp", &source);
-                let r = rnl_cli::interpret_file(
+                let r = rnl_solve::interpret_file(
                     std::path::Path::new("counts.sp"),
                     None,
                     &provider,

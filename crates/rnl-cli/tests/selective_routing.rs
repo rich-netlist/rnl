@@ -1,10 +1,10 @@
 //! Selective routing retains independent trees and phase snapshots (10.2, 10.4, 13.7).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 const DRAW: &str = r#"
 $S = @DEFINE-SYMBOL { %p=(0,0) @PIN(terminal=1) };

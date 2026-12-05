@@ -1,5 +1,4 @@
 //! Junction identity and writeback use the configured definition in the target level (13.2).
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Severity},
     problem::LevelProblem,
@@ -7,6 +6,7 @@ use rnl_runtime::{
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 fn source(version: &str, header: &str, body: &str) -> String {
     let body = body.replace('\n', "\n* ");

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rnl_cli::path_str;
+use rnl_files::path_str;
 
 fn rnl(args: &[&str]) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_rnl")).args(args).output().unwrap();

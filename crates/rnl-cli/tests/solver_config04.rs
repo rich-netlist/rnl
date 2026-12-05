@@ -1,10 +1,10 @@
 //! Effective literal solver settings and context boundaries (14.10).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::interp::obj::Lit;
 use rnl_runtime::problem::input_digest;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -240,7 +240,7 @@ fn public_problem_and_viewer_constraints_keep_typed_values_and_sources() {
     let header = "@SOLVER-CONFIG(spacing_x=-2,layout=\"lines\",weights=[1,true,\"two\"])";
     let r = read(header, "");
     clean(&r);
-    let problem = rnl_cli::problem::level(&r.problems[0], "");
+    let problem = rnl_solve::problem::level(&r.problems[0], "");
     let files = MemoryProvider::new().with("/w/main.sp", &source("0.4", header, ""));
     let doc = rnl_view::build(
         "/w/main.sp",
@@ -277,7 +277,7 @@ fn public_problem_and_viewer_constraints_keep_typed_values_and_sources() {
     let view = serde_json::to_value(doc.levels[0].constraints.as_ref().unwrap()).unwrap();
     assert!(view.get("solver_config").is_none());
     let r = read_files(&MemoryProvider::new().with("main.sp", &source("0.4", "", "")));
-    assert!(rnl_cli::problem::level(&r.problems[0], "").get("solver_config").is_none());
+    assert!(rnl_solve::problem::level(&r.problems[0], "").get("solver_config").is_none());
 }
 
 #[test]

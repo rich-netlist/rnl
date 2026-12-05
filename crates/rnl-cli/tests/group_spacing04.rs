@@ -1,9 +1,9 @@
 //! Group spacing is solver input, never a geometric fact (11.5).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::problem::input_digest;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn source(version: &str, body: &str) -> String {

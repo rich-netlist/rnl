@@ -4,13 +4,13 @@
 use std::path::Path;
 use std::process::Command;
 
-use rnl_cli::{interpret_file, read_host};
 use rnl_runtime::diag::{Severity, Sink};
 use rnl_runtime::numbering::{check, level_check};
 use rnl_runtime::problem::{LevelProblem, Position, Reference, Slot};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::writeback::replace_generated;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::{interpret_file, read_host};
 
 fn read(text: &str, options: &Options) -> Interpretation {
     read_files(MemoryProvider::new().with("t.sp", text), options)
@@ -475,7 +475,7 @@ fn what_rules_make_and_what_names_reach_is_not_numbered() {
     assert!(p.usages.iter().filter(|u| u.rule_made).all(|u| matches!(u.reference, Reference::Generated { .. })));
     assert_eq!(numbered(p).len(), 2);
     // as `rnl problem` prints them
-    let json = rnl_cli::problem::level(p, "tolerance=0.000001");
+    let json = rnl_solve::problem::level(p, "tolerance=0.000001");
     let stub = json["wires"].as_array().unwrap().iter().find(|w| w["generated"] == true).unwrap();
     let usage = stub["reference"]["generated_by"].as_u64().unwrap() as usize;
     assert_eq!(stub["reference"], serde_json::json!({"generated_by": usage, "number": 1, "path": ""}));

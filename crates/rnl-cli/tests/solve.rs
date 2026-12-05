@@ -12,8 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rnl_cli::solve::{describe_fact, destinations, lines, solve, write, SolveOptions, SolveRun, Target};
-use rnl_cli::{interpret_file, path_str, FsProvider};
+use rnl_files::{path_str, FsProvider};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::geom::{Orient, Pt};
 use rnl_runtime::problem::{
@@ -22,6 +21,8 @@ use rnl_runtime::problem::{
 use rnl_runtime::solution::{write_record, Decision, Solution};
 use rnl_runtime::source::{normalize, Layered, MemoryProvider, Provider};
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
+use rnl_solve::solve::{describe_fact, destinations, lines, solve, write, SolveOptions, SolveRun, Target};
 use rnl_solver::SolverOptions;
 
 /// The options of `rnl solve` without a time limit: the resolution of 8.5 exactly, the same on every
@@ -458,7 +459,7 @@ fn the_discarded_facts_of_t4_are_those_of_its_reference() {
     let t4 = case("T4-miller-conflicts");
     let run = solve(&t4, &FsProvider::new(&[]), &for_case(&t4)).unwrap();
     let level = &run.levels[0];
-    let lines = rnl_cli::solve::report(level, false);
+    let lines = rnl_solve::solve::report(level, false);
     let discarded: Vec<&str> = lines.iter().filter(|l| l.starts_with("  discarded ")).map(String::as_str).collect();
     // each with its one minimal group (8.5); the low ones without their hints (7.6)
     assert_eq!(
@@ -506,7 +507,7 @@ fn the_discarded_facts_of_t4_are_those_of_its_reference() {
                 (hints_for_low), as its hints may be left out (8.5, 7.6): [59] and [70] have their first group \
                 only, and are in no hint by statement";
     assert!(lines.iter().any(|l| l == note), "{lines:#?}");
-    let every = rnl_cli::solve::report(level, true);
+    let every = rnl_solve::solve::report(level, true);
     let unsought = "    discarded [59] ALIGN y {#VIP #VIN} (low, T4-miller-conflicts.sp:45): of priority low, \
                     which is expected; the solver did not seek what it conflicts with (hints_for_low, which \
                     --report sets; 8.5)";
@@ -520,12 +521,12 @@ fn the_discarded_facts_of_t4_are_those_of_its_reference() {
     let reported = solve(&t4, &FsProvider::new(&[]), &options).unwrap();
     // the same drawing, under a hash of its own, as the hints asked for are among the options of
     // the hash
-    let unhashed = |r: &rnl_cli::solve::SolveRun| r.files[0].text.replace(&r.levels[0].hash, "");
+    let unhashed = |r: &rnl_solve::solve::SolveRun| r.files[0].text.replace(&r.levels[0].hash, "");
     assert_ne!(reported.levels[0].hash, run.levels[0].hash);
     assert_eq!(unhashed(&reported), unhashed(&run));
     let level = &reported.levels[0];
     assert!(level.solved.report.discarded.iter().all(|d| d.complete), "{:?}", level.solved.report.discarded);
-    let all = rnl_cli::solve::report(level, true);
+    let all = rnl_solve::solve::report(level, true);
     assert!(!all.iter().any(|l| l == note), "{all:#?}");
     assert_eq!(all.iter().filter(|l| l.starts_with("    kept [")).count(), 100);
     assert_eq!(all.iter().filter(|l| l.starts_with("    discarded [")).count(), 4);
@@ -567,7 +568,7 @@ fn the_discarded_facts_of_t4_are_those_of_its_reference() {
 #[test]
 fn an_orientation_is_described_once() {
     let run = solve(&corpus("10-constraints-and-priority.sp"), &FsProvider::new(&[]), &unlimited()).unwrap();
-    let all = rnl_cli::solve::report(&run.levels[0], true);
+    let all = rnl_solve::solve::report(&run.levels[0], true);
     let orient: Vec<&String> = all.iter().filter(|l| l.contains(" the orientation ")).collect();
     assert!(!orient.is_empty(), "{all:#?}");
     for l in orient {
@@ -1278,7 +1279,7 @@ fn a_free_text_goes_beside_what_it_is_attached_to() {
     );
     let run = solve(Path::new("/w/t.sp"), &files, &unlimited()).unwrap();
     let level = &run.levels[0];
-    let report = rnl_cli::solve::report(level, true);
+    let report = rnl_solve::solve::report(level, true);
     assert!(report.iter().any(|l| l.starts_with("    kept [0] ALIGN x {%t #C1} (normal, t.sp:10)")), "{report:#?}");
     let p = &level.problem;
     let placed = Placed { p, s: &level.solved.solution };
@@ -1871,10 +1872,10 @@ fn alternatives(p: &LevelProblem, k: usize) -> Vec<FactKind> {
 
 /// What the report of a level says of the facts its resolution did not decide: a line for each,
 /// discarded for want of time, and its warning on a line of its own (7.6).
-fn check_undecided(level: &rnl_cli::solve::SolvedLevel, what: &str) {
+fn check_undecided(level: &rnl_solve::solve::SolvedLevel, what: &str) {
     let p = &level.problem;
     let r = &level.solved.report;
-    let lines = rnl_cli::solve::report(level, false);
+    let lines = rnl_solve::solve::report(level, false);
     let undecided: Vec<usize> = r.discarded.iter().filter(|d| d.undecided).map(|d| d.fact).collect();
     assert_eq!(r.warnings.len(), undecided.len(), "{what}: {:?}", r.warnings);
     for (k, w) in undecided.iter().zip(&r.warnings) {
@@ -1925,7 +1926,7 @@ fn every_minimal_group_is_named() {
     assert_eq!(whole.discarded.len(), 1, "{whole:?}");
     let d = &whole.discarded[0];
     assert_eq!((d.fact, &d.groups, d.complete), (align, &groups, true));
-    let lines = rnl_cli::solve::report(level, false);
+    let lines = rnl_solve::solve::report(level, false);
     let listed: Vec<String> = groups.iter().map(|g| format!("[{}] and [{}]", g[0], g[1])).collect();
     let line = format!("  discarded {}: it conflicts with {}", describe_fact(p, align), listed.join("; or with "));
     assert!(lines.contains(&line), "{line}\n{lines:#?}");
@@ -2025,7 +2026,7 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
     assert!(r.statements.values().all(|h| h.facts.iter().all(|k| !failed.contains(k))), "{:?}", r.statements);
     assert_eq!(r.kept.len() + r.discarded.len() + r.failed.len(), p.facts.len());
     // an error for each, on a line of its own
-    let lines = rnl_cli::solve::report(level, false);
+    let lines = rnl_solve::solve::report(level, false);
     assert_eq!(r.errors.len(), 4);
     for (e, &k) in r.errors.iter().zip(&failed) {
         let line = p.facts[k].source.as_ref().unwrap().line;
@@ -2040,7 +2041,7 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
         "{}",
         lines[0]
     );
-    let all = rnl_cli::solve::report(level, true);
+    let all = rnl_solve::solve::report(level, true);
     for &k in &failed {
         let line = format!("    failed {}: it contradicts itself (8.5, 7.6)", describe_fact(p, k));
         assert!(all.contains(&line), "{line}\n{all:#?}");
@@ -2122,7 +2123,7 @@ fn a_coordinate_too_far_out_to_hold_fails_with_a_limit_of_the_implementation() {
     assert!(r.discarded.is_empty(), "{:?}", r.discarded);
     assert_eq!(r.errors.len(), 1);
     assert!(r.errors[0].contains("9007199254740993") && r.errors[0].contains("a limit of the implementation, 3.7"));
-    let lines = rnl_cli::solve::report(level, true);
+    let lines = rnl_solve::solve::report(level, true);
     let line = format!(
         "    failed {}: the drawing it puts would be too far out for the solver to hold (3.7)",
         describe_fact(p, place)

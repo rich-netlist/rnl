@@ -1,7 +1,7 @@
 //! `rnl solve --check`: the solver's settings of each level, with where each comes from, checked
 //! without solving or writing anything (14.10).
-use rnl_cli::solve::{check_settings, Checked, CheckedLevel, SolveOptions, ToolSettings};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{check_settings, Checked, CheckedLevel, SolveOptions, ToolSettings};
 use std::path::Path;
 
 const MAIN: &str = r#"* settings from everywhere
@@ -38,7 +38,7 @@ fn setting(l: &CheckedLevel, key: &str) -> String {
     format!("{key}={} ({})", s.value, s.from)
 }
 
-fn keyed(problems: &[rnl_cli::solve::CheckedProblem]) -> Vec<String> {
+fn keyed(problems: &[rnl_solve::solve::CheckedProblem]) -> Vec<String> {
     problems.iter().map(|p| format!("{}: {}", p.key.as_deref().unwrap_or("-"), p.message)).collect()
 }
 
@@ -115,7 +115,7 @@ fn a_bad_value_of_the_file_is_an_error_for_its_key_and_the_value_before_it_stays
     // the other settings of the same SOLVER-CONFIG apply
     assert_eq!(setting(amp, "virtual_weight"), "virtual_weight=0.6 (level)");
     // and so it reads in the text
-    let lines = rnl_cli::solve::check_lines(&c);
+    let lines = rnl_solve::solve::check_lines(&c);
     assert!(lines.contains(&"  grid=2 (package:fixture, fixture.rnl:1)".to_string()), "{lines:?}");
     assert!(lines.contains(&format!("  error: {grid}")), "{lines:?}");
     // an error of the level stays with its level
@@ -231,7 +231,7 @@ fn each_level_says_the_settings_it_does_not_use() {
 
 #[test]
 fn the_text_leaves_out_what_is_shown_only_for_other_values() {
-    let lines = rnl_cli::solve::check_lines(&check(MAIN, &[]));
+    let lines = rnl_solve::solve::check_lines(&check(MAIN, &[]));
     let at = |title: &str| lines.iter().position(|l| l == &format!("level {title}:")).unwrap();
     assert_eq!(lines[at("main.sp") + 1], "  astar_expansions=200000 (default)");
     // amp's virtual_weight=0.6 and the header's spacing_x=2 are in its settings, safety_seconds,

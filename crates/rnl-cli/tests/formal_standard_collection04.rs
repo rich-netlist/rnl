@@ -18,7 +18,7 @@ fn files(language: &str, version: &str, header: &str, body: &str) -> MemoryProvi
 }
 
 fn read(files: &MemoryProvider, options: Options) -> Interpretation {
-    rnl_cli::interpret_file(Path::new("/t.sp"), None, files, &options).unwrap()
+    rnl_solve::interpret_file(Path::new("/t.sp"), None, files, &options).unwrap()
 }
 
 fn no_errors(r: &Interpretation) {

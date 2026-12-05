@@ -9,13 +9,13 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
-use rnl_cli::solve::{solve as solve_file, SolveOptions};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::interp::obj::Priority;
 use rnl_runtime::problem::LevelProblem;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
+use rnl_solve::solve::{solve as solve_file, SolveOptions};
 
 /// `$PAIR` groups its two roles and aligns them; `$OUTER` applies `$PAIR` as `%in`, with what
 /// `inner` adds to that statement, followed by the statements of `body`.

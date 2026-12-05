@@ -5,10 +5,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version` whose first record writes `statements`; the subcircuit `cell` has a
 /// record of its own, `inside`.

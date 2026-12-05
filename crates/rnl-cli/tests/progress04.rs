@@ -1,8 +1,8 @@
 //! The progress of a solve as events (docs/solver-progress.md): their order, that observing
 //! them changes nothing written, cancelling, and `rnl solve --progress=json`.
-use rnl_cli::progress::{solve_progress, Event};
-use rnl_cli::solve::{solve_with_clock, SolveOptions, CANCELLED};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::progress::{solve_progress, Event};
+use rnl_solve::solve::{solve_with_clock, SolveOptions, CANCELLED};
 use rnl_solver::{SolverOptions, StoppedClock};
 use std::{cell::RefCell, path::Path, process::Command};
 

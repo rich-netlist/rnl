@@ -1,11 +1,11 @@
 //! A usage without a symbol among the items of a constraint stands for its members (6.5, 11.5,
 //! 14.1).
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::problem::{FactKind, PointRef};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const SYMBOL: &str = "$S = @DEFINE-SYMBOL { (-1,-1) (1,1) @RECTANGLE }; # @SELECT-INSTANCE => @SET-SYMBOL $S;";

@@ -162,7 +162,7 @@ first, each with its key. `--json` prints
 `{"ok", "levels": [{"title", "settings": {KEY: {"value", "from", "at"}}, "warnings": [{"key", "message"}], "errors": [...]}]}`;
 without FILE, `levels` has one entry whose `title` is `null`, and a problem that is not about
 one key has the `key` `null`. It exits with 1 when a level has an error, and with 2 when the
-command line itself is wrong. `rnl_cli::solve::check_settings` gives the same result to a
+command line itself is wrong. `rnl_solve::solve::check_settings` gives the same result to a
 viewer.
 
 ## Work units and checks

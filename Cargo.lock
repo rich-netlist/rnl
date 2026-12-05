@@ -483,8 +483,8 @@ dependencies = [
 name = "rnl-solver-cli"
 version = "0.4.8"
 dependencies = [
- "rnl-cli",
  "rnl-runtime",
+ "rnl-solve",
  "rnl-solver",
  "rnl-solver-io",
  "rnl-view",

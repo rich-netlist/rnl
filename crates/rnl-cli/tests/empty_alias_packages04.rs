@@ -20,7 +20,8 @@ fn read(version: &str, keyword: &str, package: &str, inline: bool) -> Interpreta
     let source =
         format!("* alias boundary\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\"); {reference} }}\nR1 a b 1k\n");
     let files = MemoryProvider::new().with("main.sp", &source).with("empty.rnl", package);
-    rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() }).unwrap()
+    rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+        .unwrap()
 }
 
 #[test]

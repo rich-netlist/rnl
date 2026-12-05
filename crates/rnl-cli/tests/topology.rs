@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version`: a chain R1–R3, two resistors R4 and R5 on one net, a T network L1, C1,
 /// L2, a pi network C3, L3, C4, a pair M3 and M4, two branches R6–R7 and R8 between p and q, and

@@ -1,6 +1,6 @@
 //! A placed 0.4 auto wire that cannot be represented reports one error.
-use rnl_cli::interpret_file;
 use rnl_runtime::{diag::Severity, source::MemoryProvider, Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 const MAX: &str = "1.7976931348623157e308";

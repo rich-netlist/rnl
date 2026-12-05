@@ -1,11 +1,11 @@
 //! Existing junction point identities in generated writeback (13.2).
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     problem::{PointRef, Reference},
     solution::{write_record, Decision, Solution},
     source::MemoryProvider,
     Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(body: &str) -> rnl_runtime::Interpretation {
@@ -78,7 +78,7 @@ fn repeated_invalid_requests_each_remain_unsolved() {
 
 #[test]
 fn solver_routes_to_the_existing_dot_point_without_a_second_branch_dot() {
-    use rnl_cli::solve::{solve_with_clock, SolveOptions};
+    use rnl_solve::solve::{solve_with_clock, SolveOptions};
     use rnl_solver::{SolverOptions, StoppedClock};
     let text = r#"* reuse authored junction
 * @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(junction="$DOT") }

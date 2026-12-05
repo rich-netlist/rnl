@@ -9,11 +9,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::{FactKind, ProblemFact};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 const WARNING: &str = "this rule uses objects of the level it is written in, so it takes effect only there (10.5)";
 

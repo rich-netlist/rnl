@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use rnl_cli::{dump, interpret_file};
+use rnl_cli::dump;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::geom::{Orient, Pt};
 use rnl_runtime::problem::{Filler, LevelProblem, PointRef, Position, Slot};
@@ -11,6 +11,7 @@ use rnl_runtime::solution::{write_record, Placement, Solution, WirePoint, WireRo
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::writeback::{replace_generated, strip_generated};
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(file: &str, text: &str, solver: bool) -> Interpretation {
     let options = Options { std: false, problems: true, generated: !solver, ..Options::default() };

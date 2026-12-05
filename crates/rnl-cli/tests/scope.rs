@@ -7,13 +7,13 @@
 
 use std::path::Path;
 
-use rnl_cli::{interpret_file, read_host};
 use rnl_runtime::diag::{Severity, Sink};
 use rnl_runtime::problem::{sig2, LevelProblem, PointRef, Position, Reference, Slot};
 use rnl_runtime::solution::{write_record, Placement, Solution};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::writeback::replace_generated;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::{interpret_file, read_host};
 
 /// A main file whose subcircuit ota has `own` as its own record, and that writes `scope` into it.
 fn netlist(own: &str, scope: &str) -> String {
@@ -64,7 +64,7 @@ fn a_name_bound_in_a_scope_record_is_the_subcircuits() {
     assert_eq!(fixed_at(position), Some((1.0, 2.0)));
     assert_eq!(p.wires[0].anchors[1], PointRef::Origin(q));
     // as `rnl problem` prints it
-    let level = rnl_cli::problem::level(p, "tolerance=0.000001");
+    let level = rnl_solve::problem::level(p, "tolerance=0.000001");
     assert_eq!(level["objects"][q]["reference"], "%q");
 
     // drawn: with R1 placed, the wire ends at %q

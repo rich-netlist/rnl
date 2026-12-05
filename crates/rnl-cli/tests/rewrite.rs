@@ -6,7 +6,6 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::geom::Pt;
 use rnl_runtime::interp::obj::Lit;
@@ -14,6 +13,7 @@ use rnl_runtime::model::WireView;
 use rnl_runtime::problem::{ObjectKind, PointRef, Reference};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use rnl_view::{BuildOptions, Segment, Shape};
 
 fn read(text: &str, options: &Options) -> Interpretation {

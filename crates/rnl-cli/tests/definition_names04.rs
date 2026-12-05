@@ -8,7 +8,7 @@ use std::path::Path;
 
 fn read(version: &str, setup: &str, body: &str, calls: &str) -> Interpretation {
     let source=format!("* definition names\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\n* @RNL {{ {setup} $D = @DEFINE(roles=[]) {{ {body}; (5,0) @CIRCLE(radius=1) }}; {calls} }}\n");
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("names.sp"),
         None,
         &MemoryProvider::new().with("names.sp", &source),
@@ -90,7 +90,7 @@ fn unused_package_definitions_keep_their_own_name_environment_and_location() {
         .with("p.rnl", "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"p\",version=\"1.0\") }\n@RNL { $D = @DEFINE(roles=[]) { $Caller @ATTACH } }\n")
         .with("main.sp", "* package names\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"p\",path=\"p.rnl\") }\n* @RNL { $Caller = @DEFINE(roles=[]) {}; $D @ATTACH; $D @ATTACH }\n");
     for path in ["p.rnl", "main.sp"] {
-        let r = rnl_cli::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
+        let r = rnl_solve::interpret_file(Path::new(path), None, &files, &Options { std: false, ..Default::default() })
             .unwrap();
         assert_eq!(errors(&r), [codes::REF_NOT_FOUND], "{path}: {:?}", r.diagnostics());
         let diagnostic = r.diagnostics().into_iter().find(|d| d.code == codes::REF_NOT_FOUND).unwrap();
@@ -105,15 +105,16 @@ fn included_definitions_check_their_names() {
     let files = MemoryProvider::new()
         .with("main.sp", "* names\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.include \"defs.sp\"\n")
         .with("defs.sp", "* definitions\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { $D = @DEFINE(roles=[]) { $Missing @ATTACH } }\n");
-    let r = rnl_cli::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
-        .unwrap();
+    let r =
+        rnl_solve::interpret_file(Path::new("main.sp"), None, &files, &Options { std: false, ..Default::default() })
+            .unwrap();
     assert_eq!(errors(&r), [codes::REF_NOT_FOUND], "{:?}", r.diagnostics());
 }
 
 #[test]
 fn nested_definition_keyword_aliases_also_own_their_roles() {
     let source="* aliases\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @ALIAS(\"@INNER\",\"@DEFINE\") }\n* @RNL { $D = @DEFINE(roles=[]) { %inner = @INNER(roles=[\"t\"]) { ?t @PLACE(1,2) }; (0,0) @AS %inner }; $D @ATTACH }\n";
-    let r = rnl_cli::interpret_file(
+    let r = rnl_solve::interpret_file(
         Path::new("names.sp"),
         None,
         &MemoryProvider::new().with("names.sp", source),

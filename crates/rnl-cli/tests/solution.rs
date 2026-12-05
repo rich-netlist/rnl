@@ -6,7 +6,6 @@
 use std::path::Path;
 use std::process::Command;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::geom::{Orient, Pt};
 use rnl_runtime::numbering::level_check;
@@ -15,6 +14,7 @@ use rnl_runtime::solution::*;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::writeback::replace_generated;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 const OPTIONS: &str = "tolerance=0.000001";
 

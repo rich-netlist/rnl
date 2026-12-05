@@ -4,10 +4,10 @@
 //! subcircuit draws it so whatever the order of the files, and so does a reading of its file alone.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::per_file;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::solve::{solve, SolveOptions};
 
 const SYMBOL: &str =
     "$BLK = @DEFINE-SYMBOL { @RECTANGLE {(0,-1) (4,1)}; %myname = (0,0) @PIN(terminal=1, direction=\"left\"); \
@@ -39,7 +39,7 @@ fn files(form: &str, scope: bool, child_first: bool) -> MemoryProvider {
 
 fn read(files: &MemoryProvider, only_file: Option<String>) -> Interpretation {
     let options = Options { problems: true, only_file, ..Options::default() };
-    rnl_cli::interpret_file(Path::new("/w/top.sp"), None, files, &options).expect("read")
+    rnl_solve::interpret_file(Path::new("/w/top.sp"), None, files, &options).expect("read")
 }
 
 /// Whether `#X1` of `parent` is drawn with `$BLK`, the symbol that `top.sp` defines.

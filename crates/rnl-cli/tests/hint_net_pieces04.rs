@@ -1,7 +1,7 @@
 //! A net drawn in pieces that only its name joins (RNL7008 partly-named), with the pieces as a
 //! solver reads the level: the pins that one tree of a ROUTE joins are one piece (13.7), drawn or not.
-use rnl_cli::interpret_file;
 use rnl_runtime::{diag::Severity, problem::net_pieces, source::MemoryProvider, Interpretation, Options};
+use rnl_solve::interpret_file;
 use rnl_view::hints::{interpretation_hints, Hint, Kind};
 use std::path::Path;
 

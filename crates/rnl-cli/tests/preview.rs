@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use rnl_cli::preview::{one_file, preview, save_copy, OVER_A_FILE_READ};
-use rnl_cli::solve::{Progress, SolveOptions, WallClock, CANCELLED};
-use rnl_cli::FsProvider;
+use rnl_files::FsProvider;
+use rnl_solve::preview::{one_file, preview, save_copy, OVER_A_FILE_READ};
+use rnl_solve::solve::{Progress, SolveOptions, WallClock, CANCELLED};
 use rnl_solver::SolverOptions;
 
 fn unlimited() -> SolveOptions {
@@ -320,7 +320,7 @@ fn the_measure_reads_the_text_written_and_not_the_solution() {
 fn a_stopped_clock_is_past_the_time_limit() {
     // cancelled while a level is being solved, the clock is past the limit: the facts still to be
     // checked are discarded undecided (8.5); before, it runs as the wall clock
-    use rnl_cli::preview::{Clock, StoppableClock};
+    use rnl_solve::preview::{Clock, StoppableClock};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     let stop = Arc::new(AtomicBool::new(false));

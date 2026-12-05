@@ -1,10 +1,10 @@
 //! A statically invalid body member is omitted as a whole; independent members still work.
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Code, Severity},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn source(version: &str, body: &str, tail: &str) -> String {

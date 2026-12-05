@@ -4,8 +4,8 @@
 //! and between two pins on a line of other pins.
 use std::path::Path;
 
-use rnl_cli::solve::{solve, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::solve::{solve, SolveOptions};
 use rnl_view::hints::{interpretation_hints, Kind};
 
 const HEADER: &str =
@@ -18,7 +18,7 @@ fn joined(body: &str) -> Vec<String> {
     let solver = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
     let run = solve(Path::new("/w/t.sp"), &files, &SolveOptions { solver, ..SolveOptions::default() }).expect("solved");
     let written = &run.files.iter().find(|f| f.path.ends_with("t.sp")).expect("t.sp written").text;
-    let read = rnl_cli::interpret_file(
+    let read = rnl_solve::interpret_file(
         Path::new("/w/t.sp"),
         None,
         &MemoryProvider::new().with("/w/t.sp", written),

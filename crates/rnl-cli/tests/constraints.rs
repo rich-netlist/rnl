@@ -5,10 +5,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use rnl_cli::path_str;
-use rnl_cli::preview::preview;
-use rnl_cli::solve::SolveOptions;
+use rnl_files::path_str;
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::preview::preview;
+use rnl_solve::solve::SolveOptions;
 use rnl_solver::{Clock, SolverOptions};
 use rnl_view::{BuildOptions, ConstraintKind, ConstraintPoint, Document, LevelConstraints};
 use serde_json::Value;
@@ -245,7 +245,7 @@ fn a_preview_has_the_positions_of_the_drawing_as_solved() {
     assert!(objects.iter().all(|o| o.pins.is_empty()), "{objects:?}");
     assert!(unsolved.levels[0].hits.iter().all(|h| h.origin.is_none()));
     let options = SolveOptions { solver: crate::untimed(), ..SolveOptions::default() };
-    let shown = preview("/w/a.sp", &files, &options, &rnl_cli::solve::WallClock::new(), &|_| true).unwrap();
+    let shown = preview("/w/a.sp", &files, &options, &rnl_solve::solve::WallClock::new(), &|_| true).unwrap();
     let level = &shown.document.levels[0];
     let c = level.constraints.as_ref().unwrap();
     let boxes: Vec<_> = level.hits.iter().filter(|h| h.kind == "box").collect();

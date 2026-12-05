@@ -458,8 +458,8 @@ fn the_command_line_sets_formats_and_lists_them() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("top.sp"), TOP).unwrap();
     std::fs::write(dir.join("cells.scs"), CELLS).unwrap();
-    let top = rnl_cli::path_str(&dir.join("top.sp"));
-    let cells = rnl_cli::path_str(&dir.join("cells.scs"));
+    let top = rnl_files::path_str(&dir.join("top.sp"));
+    let cells = rnl_files::path_str(&dir.join("cells.scs"));
     let (code, out, err) = rnl(&["view", &top, "--no-svg", "--format", &format!("{cells}=spice")]);
     assert_eq!(code, 0, "{err}");
     let d: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -487,7 +487,7 @@ fn the_command_line_sets_formats_and_lists_them() {
     let (_, _, err) = rnl(&["check", &top, "--format", "nowhere.inc=spectre"]);
     assert!(err.contains("nowhere.inc=spectre:") && err.contains("reads no such file"), "{err}");
     // a package file checks the names too
-    let package = rnl_cli::path_str(&dir.join("p.rnl"));
+    let package = rnl_files::path_str(&dir.join("p.rnl"));
     std::fs::write(&package, "@RNL(type=\"header\") { @VERSION(\"0.3\"); @PACKAGE(name=\"p\", version=\"1.0\")}\n")
         .unwrap();
     let (code, _, err) = rnl(&["check", &package, "--format", "x.inc=bogus"]);
@@ -606,7 +606,7 @@ fn check_of_a_verilog_a_file_prints_the_hint_and_succeeds() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rnl-formats-text");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("res.va"), MODEL_VA).unwrap();
-    let va = rnl_cli::path_str(&dir.join("res.va"));
+    let va = rnl_files::path_str(&dir.join("res.va"));
     let (code, out, err) = rnl(&["check", &va]);
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(
@@ -747,7 +747,7 @@ fn check_of_a_package_file_of_any_suffix() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = |name: &str, text: &str| {
         std::fs::write(dir.join(name), text).unwrap();
-        rnl_cli::path_str(&dir.join(name))
+        rnl_files::path_str(&dir.join(name))
     };
     let (rnl_file, pkg) = (file("acme.rnl", ACME), file("acme.pkg", ACME));
     let (code, by_suffix, _) = rnl(&["check", &rnl_file]);

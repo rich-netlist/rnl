@@ -1,12 +1,12 @@
 //! Annotation layout, transport, failure reporting and writeback contracts.
-use rnl_cli::{
-    interpret_file,
-    solve::{solve_using, BackendResult, SolveOptions},
-};
 use rnl_runtime::{
     problem::{ObjectKind, PointRef, Position},
     source::MemoryProvider,
     Options,
+};
+use rnl_solve::{
+    interpret_file,
+    solve::{solve_using, BackendResult, SolveOptions},
 };
 use rnl_solver::Solved;
 use std::path::Path;
@@ -157,8 +157,8 @@ fn named_point_follower_does_not_make_a_second_point() {
 
 #[test]
 fn literal_anchor_write_reread_resolve_replaces_record_without_orphans() {
-    use rnl_cli::solve::{solve_with_clock, SolveOptions};
     use rnl_runtime::problem::input_digest;
+    use rnl_solve::solve::{solve_with_clock, SolveOptions};
     use rnl_solver::StoppedClock;
     let text = "* roundtrip\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n* @RNL { $S = @DEFINE-SYMBOL { @RECTANGLE {(0,0) (2,1)} }; %a = (_,_) @ANNOTATION $S }\n.end\n";
     let options = SolveOptions { std: false, solver: crate::untimed(), ..Default::default() };
@@ -188,7 +188,7 @@ fn literal_anchor_write_reread_resolve_replaces_record_without_orphans() {
 
 #[test]
 fn anonymous_literal_anchor_roundtrip_preserves_numbering() {
-    use rnl_cli::solve::{solve_with_clock, SolveOptions};
+    use rnl_solve::solve::{solve_with_clock, SolveOptions};
     use rnl_solver::StoppedClock;
     let text="* anonymous annotation\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a b 1k\n* @RNL { $S = @DEFINE-SYMBOL { @RECTANGLE {(0,0) (2,1)} }; (_,_) @ANNOTATION $S }\n.end\n";
     let files = MemoryProvider::new().with("test.sp", text);

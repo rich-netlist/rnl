@@ -1,11 +1,11 @@
 //! Bundle terminals follow member names, independently of their electrical order (11.8).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::problem::{Filler, PointRef};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn source(version: &str, second_names: &str, value: &str, reference: &str) -> String {
     format!(

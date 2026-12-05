@@ -7,12 +7,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::interp::obj::Priority;
 use rnl_runtime::problem::LevelProblem;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 
 /// What a solver is given of the main level, and the errors shown.
 struct Outcome {

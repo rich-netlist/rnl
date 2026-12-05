@@ -1,5 +1,5 @@
 //! Search order shared by the CLI and both viewer providers.
-use rnl_cli::{path_str, FsProvider};
+use rnl_files::{path_str, FsProvider};
 use rnl_runtime::source::{FilePool, MemoryProvider, Provider};
 use rnl_view::{build, BuildOptions};
 use std::path::{Path, PathBuf};
@@ -106,7 +106,7 @@ fn memory_pool_resolves_packages_includes_and_overrides_bundled_standard() {
         .with("/pool/rnl-std-all.rnl", &package("rnl-std-all", "0.4", "MY_STD"));
     let paths = vec!["/pool/different.rnl".into(), "/pool/rnl-std-all.rnl".into()];
     let pool = FilePool { files: &files, paths: &paths };
-    let r = rnl_cli::interpret_file(Path::new("/work/top.sp"), None, &pool, &Default::default()).unwrap();
+    let r = rnl_solve::interpret_file(Path::new("/work/top.sp"), None, &pool, &Default::default()).unwrap();
     let names: Vec<_> = r.model.levels[0].packages.iter().map(|p| p.name.as_str()).collect();
     assert!(names.contains(&"acme") && names.contains(&"rnl-std-all"));
     assert!(!names.contains(&"rnl-std-basic"), "the user standard replaces the bundled collection: {names:?}");

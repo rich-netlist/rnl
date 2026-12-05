@@ -186,7 +186,7 @@ pub fn each_file(
 ) -> Result<Value, String> {
     let options = &Options { problems: true, ..options.clone() };
     let start = Instant::now();
-    let whole = crate::interpret_file_with(entry, dialect, formats, provider, options)?;
+    let whole = rnl_solve::interpret_file_with(entry, dialect, formats, provider, options)?;
     let whole_ms = start.elapsed().as_secs_f64() * 1000.0;
     let mut found: HashSet<String> = HashSet::new();
     let mut files = Vec::new();
@@ -194,7 +194,7 @@ pub fn each_file(
     for file in per_file::files(&whole.doc) {
         let alone = Options { only_file: Some(file.clone()), ..options.clone() };
         let start = Instant::now();
-        let part = crate::interpret_file_with(entry, dialect, formats, provider, &alone)?;
+        let part = rnl_solve::interpret_file_with(entry, dialect, formats, provider, &alone)?;
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         let differences = per_file::differences(&whole, &part, &file);
         count += differences.len();

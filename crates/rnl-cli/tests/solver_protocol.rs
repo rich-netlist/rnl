@@ -1,5 +1,6 @@
-use rnl_cli::{interpret_file, FsProvider};
+use rnl_files::FsProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 use rnl_solver::SolverOptions;
 use std::{
     path::PathBuf,
@@ -57,7 +58,7 @@ fn readable_problem_output_keeps_its_original_bytes() {
         let levels: Vec<_> = read
             .problems
             .iter()
-            .map(|p| rnl_cli::problem::level(p, &SolverOptions::default().for_problem(p).0.canonical()))
+            .map(|p| rnl_solve::problem::level(p, &SolverOptions::default().for_problem(p).0.canonical()))
             .collect();
         let expected = format!("{}\n", serde_json::to_string_pretty(&serde_json::json!({"levels":levels})).unwrap());
         assert_eq!(output.stdout, expected.as_bytes());
@@ -137,7 +138,7 @@ fn external_process_options_are_explicit_and_scoped() {
 
 #[test]
 fn absent_external_report_does_not_claim_zero_facts_or_work() {
-    use rnl_cli::solve::{report, solve_using, BackendResult, SolveOptions};
+    use rnl_solve::solve::{report, solve_using, BackendResult, SolveOptions};
     let file = InputFile::new("0.4");
     let run = solve_using(
         &file.0,
@@ -160,7 +161,7 @@ fn absent_external_report_does_not_claim_zero_facts_or_work() {
 fn a_result_without_a_report_that_loses_pin_texts_is_not_written() {
     // the report of facts is optional in the protocol; whether the record reads back with the
     // objects it was solved with does not depend on it, and a level without dots is checked too
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     let file = InputFile::new("0.4");
     let source = "* pin notes\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 a 0 1k\nR2 a 0 2k\n* @RNL {\n\
                   * $S = @DEFINE-SYMBOL { (-1,0) @PIN(terminal=1); (1,0) @PIN(terminal=2); (-0.5,-0.5) (0.5,0.5) @RECTANGLE };\n\
@@ -188,7 +189,7 @@ fn a_result_without_a_report_that_loses_pin_texts_is_not_written() {
 
 #[test]
 fn later_backend_failure_discards_earlier_in_memory_writebacks() {
-    use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
+    use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
     let file = InputFile::new("0.4");
     let source = std::fs::read_to_string(&file.0)
         .unwrap()

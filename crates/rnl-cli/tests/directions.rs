@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::geom::Orient;
 use rnl_runtime::problem::{input_digest, Axis, FactKind, LevelProblem, Sense};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// A netlist of `version` with R1 to R4 and M1 to M4, and `body` as its last record.
 fn netlist(version: &str, body: &str) -> String {

@@ -1,13 +1,13 @@
 //! A no-connect union role retains the kind and identity of its filler (0.4, 12.6).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Severity},
     problem::Filler,
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 
 const SYMBOL: &str = r#"
     $S = @DEFINE-SYMBOL {

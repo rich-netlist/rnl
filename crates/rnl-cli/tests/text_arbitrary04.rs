@@ -6,7 +6,7 @@ fn read(version: &str, body: &str) -> rnl_runtime::Interpretation {
     let src = format!(
         "* text\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\n* @RNL {{ {body} }}\n.end\n"
     );
-    rnl_cli::interpret_file(
+    rnl_solve::interpret_file(
         Path::new("text.sp"),
         None,
         &MemoryProvider::new().with("text.sp", &src),

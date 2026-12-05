@@ -1,10 +1,10 @@
 //! 0.4 ANNOTATION (§13.5): public interpretation and drawing regressions.
 //! Private regressions for the 0.4 implementation and its public outputs.
-use rnl_cli::interpret_file;
 use rnl_render::{primitives, Kind, RenderOptions};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn source(body: &str) -> String {

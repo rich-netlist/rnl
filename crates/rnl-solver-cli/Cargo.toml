@@ -19,5 +19,5 @@ rnl-solver-io = { path = "../rnl-solver-io" }
 serde_json.workspace = true
 
 [dev-dependencies]
-rnl-cli = { default-features = false, path = "../rnl-cli" }
+rnl-solve.workspace = true
 rnl-view.workspace = true

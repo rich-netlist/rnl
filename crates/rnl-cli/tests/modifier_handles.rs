@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(version: &str, body: &str) -> Interpretation {
     let source = format!("* modifiers\n* @RNL(type=\"header\") {{ @VERSION(\"{version}\") }}\nR1 a b 1k\nR2 a b 2k\n* @RNL {{ #R1 @PLACE(0,0); #R2 @PLACE(10,0); {body} }}\n.end\n");

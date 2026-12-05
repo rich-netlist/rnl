@@ -1,5 +1,5 @@
-use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
 use rnl_runtime::source::{MemoryProvider, Provider};
+use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
 use rnl_solver::Solved;
 use std::path::Path;
 
@@ -60,8 +60,8 @@ fn ordinary_report_errors_keep_existing_writeback_behavior() {
 
 #[test]
 fn fatal_write_in_place_leaves_existing_bytes_untouched() {
-    use rnl_cli::solve::{write, Target};
-    use rnl_cli::FsProvider;
+    use rnl_files::FsProvider;
+    use rnl_solve::solve::{write, Target};
     let dir = std::env::temp_dir().join(format!("rnl-auto-fatal-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("existing.sp");

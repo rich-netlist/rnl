@@ -172,7 +172,7 @@ fn written(name: &str, text: &str) -> String {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rnl-explain-{n}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(name), text).unwrap();
-    rnl_cli::path_str(&dir.join(name))
+    rnl_files::path_str(&dir.join(name))
 }
 
 fn netlist() -> String {
@@ -243,7 +243,7 @@ fn explain_refuses_an_unknown_reference_with_the_names_close_to_it() {
 
 #[test]
 fn explain_on_the_five_transistor_ota() {
-    let ota = rnl_cli::path_str(&solved_ota());
+    let ota = rnl_files::path_str(&solved_ota());
     let (code, out, _) = rnl(&["explain", &ota, "#M1"]);
     assert_eq!(code, 0);
     // the usages written in the file, and those the bodies of the standard package's

@@ -3,9 +3,10 @@
 
 use std::path::Path;
 
-use rnl_cli::{interpret_file, FsProvider};
+use rnl_files::FsProvider;
 use rnl_runtime::model::RefTarget;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn interpret(name: &str) -> (Interpretation, Vec<String>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/cases-0.4/from-0.2").join(name);

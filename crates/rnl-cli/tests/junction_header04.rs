@@ -1,13 +1,13 @@
 //! Headers sharing a physical line with an authored record must preserve source identities.
-use rnl_cli::solve::{solve_using, BackendResult, SolveOptions};
 use rnl_runtime::{
     solution::{Branch, Solution},
     source::MemoryProvider,
     Options,
 };
+use rnl_solve::solve::{solve_using, BackendResult, SolveOptions};
 use std::path::Path;
 
-fn solve(files: &MemoryProvider, level: Option<&str>) -> Result<rnl_cli::solve::SolveRun, String> {
+fn solve(files: &MemoryProvider, level: Option<&str>) -> Result<rnl_solve::solve::SolveRun, String> {
     solve_using(
         Path::new("main.sp"),
         files,
@@ -42,7 +42,7 @@ R1 a b 1k
     let saved = &result.files.iter().find(|file| file.path == "main.sp").unwrap().text;
     assert!(saved.contains("$DOT @ATTACH") && saved.contains("@PLACE(0, 0)"), "{saved}");
     let again = MemoryProvider::new().with("main.sp", saved);
-    let read = rnl_cli::interpret_file(
+    let read = rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &again,
@@ -69,7 +69,7 @@ R1 a b 1k
 .ends cell
 "#;
     let files = MemoryProvider::new().with("main.sp", main).with("child.inc", child);
-    let original = rnl_cli::interpret_file(
+    let original = rnl_solve::interpret_file(
         Path::new("main.sp"),
         None,
         &files,

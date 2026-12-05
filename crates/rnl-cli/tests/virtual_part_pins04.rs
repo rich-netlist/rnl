@@ -1,10 +1,10 @@
 //! The pin of a virtual part whose role takes a net, such as a label or a supply stub, is on that
 //! net in the problem (`ProblemNet::pins`), as the pins of instances are on theirs.
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::LevelProblem;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(name: &str, text: &str, std: bool) -> Interpretation {

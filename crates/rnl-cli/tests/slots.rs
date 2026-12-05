@@ -6,10 +6,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// R1 to R3, two definitions, a style, a set, and `statements` in the same record, from line 11.
 fn read(statements: &[&str]) -> Interpretation {

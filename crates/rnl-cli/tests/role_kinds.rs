@@ -6,10 +6,10 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 
 /// The errors of declaring and applying the definitions below, in a file with a label `#R1::name`,
 /// a text `%t` at a point, a bundle `%b`, and the `extra` statements. The label comes from the

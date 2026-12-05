@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rnl_cli::{path_str, FsProvider};
+use rnl_files::{path_str, FsProvider};
 use rnl_view::{build, BuildOptions, Document};
 
 /// What the desktop viewer's `open_document` does with a path.

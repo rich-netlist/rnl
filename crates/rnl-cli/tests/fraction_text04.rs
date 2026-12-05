@@ -1,9 +1,9 @@
 //! Malformed text fractions remain visible and valid text in draft 0.4 (13.6).
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::markup::{self, plain, Run};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn source(version: &str, markup: &str) -> String {

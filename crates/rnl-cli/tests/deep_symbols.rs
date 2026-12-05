@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_render::{primitives, Kind, RenderOptions};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{markup, Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(body: &str) -> Interpretation {
     let text = format!(

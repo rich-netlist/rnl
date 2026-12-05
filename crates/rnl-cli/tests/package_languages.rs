@@ -1,10 +1,10 @@
 //! A package written in a language before 0.4 is not read, wherever a file of 0.4 refers to it,
 //! and the names it would give cannot be found (16.1, 16.2).
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn package(language: &str, name: &str, version: &str, references: &str, body: &str) -> String {

@@ -1,12 +1,12 @@
 //! Fixed text direction keeps the transformed anchor (13.3).
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_render::{primitives, Kind, RenderOptions, TextPrim};
 use rnl_runtime::diag::Severity;
 use rnl_runtime::geom::Orient;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(version: &str, body: &str) -> Interpretation {
     let source = format!(

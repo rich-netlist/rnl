@@ -1,10 +1,10 @@
 //! Usage definition identity and set membership assertions (15.3).
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Code, Severity},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read_version(version: &str, body: &str) -> Interpretation {

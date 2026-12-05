@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::Severity;
 use rnl_runtime::problem::{FactKind, ProblemFact};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 /// The body of `$F`: the source and the drain of its device, aligned.
 const BODY: &str = r#"%c = ?device @SELECT-TERMINAL(terminal="s"); ?device @SELECT-TERMINAL(terminal="d") => @ADD-TO %c; %c @ALIGN("y", priority="low")"#;

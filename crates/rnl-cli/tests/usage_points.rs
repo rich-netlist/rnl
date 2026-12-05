@@ -1,10 +1,10 @@
 //! Own usage points and general body coordinates in 0.4 (9.4, 11.1, 12.1, 14.1).
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::problem::{FactKind, ObjectKind, Position, Slot};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn netlist(version: &str, body: &str) -> String {

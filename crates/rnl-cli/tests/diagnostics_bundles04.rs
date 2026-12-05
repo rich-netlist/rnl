@@ -1,9 +1,9 @@
 //! The diagnostics of bundles, markup and aliases (chapters 11-17), each given where its text is,
 //! in a file of 0.4.
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Code, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::Options;
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 /// The kinds, severities and lines of the reading of a netlist of 0.4 with `header` in its header

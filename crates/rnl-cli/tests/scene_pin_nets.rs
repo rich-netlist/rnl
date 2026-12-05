@@ -2,13 +2,13 @@
 
 use std::path::Path;
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::markup::Run;
 use rnl_runtime::model::TextTarget;
 use rnl_runtime::problem::Filler;
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 
 fn read(body: &str) -> Interpretation {
     let body = body.replace('\n', "\n* ");

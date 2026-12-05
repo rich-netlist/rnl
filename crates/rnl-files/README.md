@@ -1,6 +1,6 @@
 # rnl-files
 
-The files of RNL documents on disk, for the `rnl` command ([`rnl-cli`](../rnl-cli/README.md)) and the viewers that read and write the user's files ([`rnl-viewer-files`](../rnl-viewer-files/src/lib.rs), the desktop app and the local program). What reads no files comes from [`rnl-view`](../rnl-view/README.md) and [`rnl-runtime`](../rnl-runtime/README.md). `rnl-cli` gives these modules under its own name too (`rnl_cli::codec`, `rnl_cli::walk`, `rnl_cli::provider`, `rnl_cli::FsProvider`, `rnl_cli::path_str`), as it did before they moved here.
+The files of RNL documents on disk, for the `rnl` command ([`rnl-cli`](../rnl-cli/README.md)) and the viewers that read and write the user's files ([`rnl-viewer-files`](../rnl-viewer-files/src/lib.rs), the desktop app and the local program). What reads no files comes from [`rnl-view`](../rnl-view/README.md) and [`rnl-runtime`](../rnl-runtime/README.md).
 
 - `codec`: the text encodings of a netlist (§3.1): UTF-8, with or without a BOM, or Latin-1, read as they are and written back in the encoding they were read in unless UTF-8 is asked for. See [Native output encoding](../../docs/output-encoding.md).
 - `provider`: `FsProvider`, the files of the file system and the package directories given on the command line (16.2), searched as [`rnl-cli`](../rnl-cli/README.md) describes the lookup; with `confined_to`, files only within one folder, links followed. `path_str` is a path as text, with `/` between its parts on every system.

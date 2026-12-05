@@ -1,9 +1,9 @@
 //! Per-assignment terminal mappings in language 0.4 (6.4, 11.3).
 
-use rnl_cli::interpret_file;
 use rnl_runtime::diag::{codes, Severity};
 use rnl_runtime::source::MemoryProvider;
 use rnl_runtime::{Interpretation, Options};
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn read(path: &str, source: &str) -> Interpretation {

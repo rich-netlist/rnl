@@ -1,9 +1,9 @@
 //! Respacing (`rnl solve --respace`): a level as its record of the solver last drew it, spaced
 //! again, nothing searched; a level without a record that fits the netlist as it is now is left
 //! as it is, with the reason.
-use rnl_cli::respace::respace;
-use rnl_cli::solve::{solve_with_clock, SolveOptions};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::respace::respace;
+use rnl_solve::solve::{solve_with_clock, SolveOptions};
 use rnl_solver::{SolverOptions, StoppedClock};
 use std::path::Path;
 
@@ -73,14 +73,14 @@ fn the_preview_says_respace_and_draws_the_level_spaced_again() {
     let before = solved();
     let files = MemoryProvider::new().with("main.sp", &before);
     let config = "spacing_x=4,limit=\"work\",work=100000000000";
-    let shown = rnl_cli::preview::respace("main.sp", &files, &options(config), &StoppedClock, &|_| true).unwrap();
+    let shown = rnl_solve::preview::respace("main.sp", &files, &options(config), &StoppedClock, &|_| true).unwrap();
     assert_eq!(shown.report.mode, "respace");
     // as many files as `solve --respace` writes
     let run = respace(Path::new("main.sp"), &files, &options(config), &StoppedClock).unwrap();
     assert_eq!(shown.report.files.len(), run.files.len());
     // a solve's preview says solve
     let plain = MemoryProvider::new().with("main.sp", SOURCE);
-    let solved = rnl_cli::preview::preview("main.sp", &plain, &options("limit=\"seed\""), &StoppedClock, &|_| true);
+    let solved = rnl_solve::preview::preview("main.sp", &plain, &options("limit=\"seed\""), &StoppedClock, &|_| true);
     assert_eq!(solved.unwrap().report.mode, "solve");
 }
 

@@ -1,10 +1,10 @@
 //! Limits on math markup must fail 0.4 statements without affecting siblings.
-use rnl_cli::interpret_file;
 use rnl_runtime::{
     diag::{codes, Severity},
     source::MemoryProvider,
     Interpretation, Options,
 };
+use rnl_solve::interpret_file;
 use std::path::Path;
 
 fn formula(depth: usize) -> String {
