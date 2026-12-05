@@ -128,7 +128,9 @@ pub struct SolveReport {
     /// has no solution on its own, whatever orientations the objects it reaches take and whatever
     /// way it holds in, and fails (7.6). They take no part in the resolution: neither kept nor
     /// discarded, in no group and in no hint by statement; the level is solved as if they were
-    /// not written, and the report has an error for each.
+    /// not written, and the report has an error for each. So do the absolute coordinates on an
+    /// axis that put a coordinate of the drawing where no float holds it within the tolerance, as
+    /// 2^53 + 1, which the solver cannot write back (3.7, `gauge`).
     pub failed: Vec<usize>,
     /// The hints of 8.5 by statement (the draft 0.3, 8.5): each statement whose facts are in a
     /// minimal conflict group of a fact discarded, with those facts and the facts discarded because
@@ -147,7 +149,10 @@ pub struct SolveReport {
     /// The errors of the solve (7.6), one sentence each: a fact that contradicts itself and fails
     /// (the draft 0.3, 8.5), one for each fact of `failed`, in order, naming it by its index, its
     /// label, where its statement is written and the definitions it was expanded from, such as
-    /// `the fact [3] ALIGN (amp.sp:12) contradicts itself and fails (8.5, 7.6)`.
+    /// `the fact [3] ALIGN (amp.sp:12) contradicts itself and fails (8.5, 7.6)`, or that puts
+    /// the drawing too far out for the solver to hold, which says it is a limit of the
+    /// implementation (3.7). A drawing solved as written with a coordinate that no float holds
+    /// within the tolerance has an error that says how many there are and the first of them.
     pub errors: Vec<String>,
     /// The warnings of the solve (7.6), one sentence each: a fact discarded because the check for
     /// it did not finish within the time limit (the draft 0.3, 8.5), one for each such fact, in
@@ -383,8 +388,14 @@ pub fn solve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: 
     for single in [true, false] {
         let Some((p, gauge)) = gauge::of(problem, options, single) else { break };
         let mut solved = budget::without(|| solve_isolated(&p, Some(problem), options, clock, true, driver::solve));
-        if gauge.restore(&mut solved) {
-            return solved;
+        match gauge.restore(&mut solved, options.tolerance) {
+            gauge::Restored::Done => return solved,
+            // too far out to hold, the absolute coordinates of an axis fail, and the level is
+            // solved without them: it has none left on that axis, so this is not reached again
+            gauge::Restored::Far(far) => {
+                return gauge::failing_far(problem, &far, |p| solve_with_clock(p, options, clock));
+            }
+            gauge::Restored::Unplaced => {}
         }
         // a fatal error is the level's, in the gauge or not: solved again, it would be again
         if solved.report.fatal_written_wire.is_some() || solved.report.fatal_annotation.is_some() {

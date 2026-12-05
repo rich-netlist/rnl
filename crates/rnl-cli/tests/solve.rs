@@ -2107,6 +2107,31 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
 }
 
 #[test]
+fn a_coordinate_too_far_out_to_hold_fails_with_a_limit_of_the_implementation() {
+    // R2 exactly 1 from R1 at x 2^53, where the next float is 2: the PLACE of R1 fails, and the
+    // level is drawn as if it were not written (3.7)
+    let text = "* t\n* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); \
+                @VERSION(\"0.4\") }\nR1 a b 1k\nR2 b c 1k\n* @RNL {\n*   #R1 @PLACE(x=9007199254740992);\n\
+                *   #R1 #R2 @DISTANCE(\"left-to-right\", exact=1)\n* }\n.end\n";
+    let files = MemoryProvider::new().with("/w/far.sp", text);
+    let run = solve(Path::new("/w/far.sp"), &files, &unlimited()).unwrap();
+    let level = &run.levels[0];
+    let (p, r) = (&level.problem, &level.solved.report);
+    let place = (0..p.facts.len()).find(|&k| describe_fact(p, k).contains("9007199254740992")).unwrap();
+    assert_eq!(r.failed, vec![place]);
+    assert!(r.discarded.is_empty(), "{:?}", r.discarded);
+    assert_eq!(r.errors.len(), 1);
+    assert!(r.errors[0].contains("9007199254740993") && r.errors[0].contains("a limit of the implementation, 3.7"));
+    let lines = rnl_cli::solve::report(level, true);
+    let line = format!(
+        "    failed {}: the drawing it puts would be too far out for the solver to hold (3.7)",
+        describe_fact(p, place)
+    );
+    assert!(lines.contains(&line), "{line}\n{lines:#?}");
+    assert!(lines.contains(&format!("  error: {}", r.errors[0])), "{lines:#?}");
+}
+
+#[test]
 fn a_fact_that_the_runtime_sees_contradict_itself_never_reaches_the_solver() {
     // two ORIENT-RELATIONs that each have an object on both of their sides, mirrored and turned
     // against itself: from what is written, no orientation holds them (14.9). The runtime fails
