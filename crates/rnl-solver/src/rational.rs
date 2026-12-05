@@ -543,7 +543,7 @@ mod tests {
         for _ in 0..3000 {
             let n = (rng.next() >> (11 + rng.next() % 50)) as i64;
             let d = ((rng.next() >> (11 + rng.next() % 50)) as i64).max(1);
-            let n = if rng.next() % 2 == 0 { n } else { -n };
+            let n = if rng.next().is_multiple_of(2) { n } else { -n };
             assert_eq!(to_f64(&frac(n, d)).to_bits(), (n as f64 / d as f64).to_bits(), "{n}/{d}");
         }
     }

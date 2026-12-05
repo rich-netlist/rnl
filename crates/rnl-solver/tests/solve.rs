@@ -280,7 +280,7 @@ fn placed_grid_netlist(n: usize, unplaced_every: usize, conflicts: usize) -> Str
             continue;
         }
         let row = i / cols;
-        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        let col = if row.is_multiple_of(2) { i % cols } else { cols - 1 - (i % cols) };
         stmts.push(format!(r#"#R{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 12, row * 10));
     }
     for i in 0..conflicts {
@@ -323,7 +323,7 @@ fn shared_net_mos_netlist(n: usize, unplaced_every: usize) -> String {
             continue;
         }
         let row = i / cols;
-        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        let col = if row.is_multiple_of(2) { i % cols } else { cols - 1 - (i % cols) };
         stmts.push(format!(r#"#M{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 14, row * 12));
     }
     for i in 0..n {

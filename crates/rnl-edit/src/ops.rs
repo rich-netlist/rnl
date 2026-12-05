@@ -940,7 +940,7 @@ fn shape_op(obj: &Map<String, Value>) -> Result<ShapeOp, Refusal> {
     let ok = match shape.as_str() {
         "line" => n >= 2,
         "arc" => n == 3,
-        "bezier" => n >= 4 && (n - 1) % 3 == 0,
+        "bezier" => n >= 4 && (n - 1).is_multiple_of(3),
         // the centre and a size, or two points (9.2.5)
         "rectangle" | "ellipse" => {
             (n == 1 && has("width") && has("height")) || (n == 2 && !has("width") && !has("height"))

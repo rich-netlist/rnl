@@ -1442,7 +1442,7 @@ fn search(
     for k in 1..states.len() {
         let j = (states[k] / 5) as usize;
         let e = (states[k] % 5) as u8;
-        let horizontal = e % 2 == 0;
+        let horizontal = e.is_multiple_of(2);
         let across = if horizontal { &win.along_y } else { &win.along_x };
         if across[j] >= 0 && across[j] != me {
             crossings += 1;

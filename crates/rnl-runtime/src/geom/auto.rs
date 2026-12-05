@@ -186,7 +186,7 @@ struct EvalCtx<'a> {
 impl EvalCtx<'_> {
     fn visit(&mut self, bends: usize, first_h: bool, k: usize, pts: &mut [Pt; 6], x: f64, y: f64) {
         if k == bends {
-            let last_h = (bends % 2 == 0) == first_h;
+            let last_h = bends.is_multiple_of(2) == first_h;
             if (last_h && y != self.b.1) || (!last_h && x != self.b.0) {
                 return;
             }
@@ -259,7 +259,7 @@ impl EvalCtx<'_> {
             }
             return;
         }
-        let horiz = (k % 2 == 0) == first_h;
+        let horiz = k.is_multiple_of(2) == first_h;
         if k + 1 == bends {
             let v = if horiz { self.b.0 } else { self.b.1 };
             let (nx, ny) = if horiz { (v, y) } else { (x, v) };
