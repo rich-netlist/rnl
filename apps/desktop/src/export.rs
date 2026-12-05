@@ -54,7 +54,7 @@ pub async fn export_svg(
         let provider =
             rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
         let doc = match &solved {
-            // the solve's files over the others, as the preview was built (rnl_cli::preview)
+            // the solve's files over the others, as the preview was built (rnl_solve::preview)
             Some(written) => rnl_view::build(&entry, &Layered { layers: vec![written, &provider] }, &options)?,
             // the file shown, read alone in the context of its entry, as it was opened
             None => {
@@ -108,7 +108,7 @@ pub async fn save_image(window: WebviewWindow, request: Request<'_>) -> Result<O
     tauri::async_runtime::spawn_blocking(move || rnl_viewer_files::save::write_chosen(&to, &bytes, true).map(|_| to))
         .await
         .map_err(|e| e.to_string())?
-        .map(|to| Some(rnl_cli::path_str(&to)))
+        .map(|to| Some(rnl_files::path_str(&to)))
         .map_err(|e| e.to_string())
 }
 

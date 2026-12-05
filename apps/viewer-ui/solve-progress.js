@@ -12,7 +12,7 @@
 import { m, setAttr, setText } from "./i18n.js";
 import { $, span } from "./util.js";
 
-/** What each stage of the solve does, as `rnl_cli::progress::STAGES` says it. */
+/** What each stage of the solve does, as `rnl_solve::progress::STAGES` says it. */
 const STAGES = {
   resolve: m("Checking the facts against each other"),
   structure: m("Reading the circuit's structure and groups"),

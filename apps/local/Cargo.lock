@@ -209,23 +209,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
-name = "rnl-cli"
-version = "0.6.5"
-dependencies = [
- "rnl-edit",
- "rnl-files",
- "rnl-render",
- "rnl-runtime",
- "rnl-solve",
- "rnl-solver",
- "rnl-solver-io",
- "rnl-view",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "rnl-edit"
 version = "0.6.5"
 dependencies = [
@@ -344,8 +327,9 @@ name = "rnl-viewer-local"
 version = "0.6.4"
 dependencies = [
  "mimalloc",
- "rnl-cli",
+ "rnl-files",
  "rnl-runtime",
+ "rnl-solve",
  "rnl-solver",
  "rnl-view",
  "rnl-viewer-files",

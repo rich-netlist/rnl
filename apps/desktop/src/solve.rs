@@ -2,16 +2,16 @@
 //! of the solver, with the options the user set in Solve > Settings, in memory on a thread of its
 //! own, its progress sent to the page, and cancelled at the user's word; the result drawn as a
 //! preview; and a copy of the files solved saved where the user says. The core does the work
-//! (`rnl_cli::preview`); nothing here writes a file the viewer opened.
+//! (`rnl_solve::preview`); nothing here writes a file the viewer opened.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rnl_cli::preview::{one_file, preview_progress, respace, save_copy_with_encoding, Copy, Report, StoppableClock};
-use rnl_cli::progress::Event;
-use rnl_cli::solve::{check_settings, SolveOptions, ToolSettings};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::preview::{one_file, preview_progress, respace, save_copy_with_encoding, Copy, Report, StoppableClock};
+use rnl_solve::progress::Event;
+use rnl_solve::solve::{check_settings, SolveOptions, ToolSettings};
 use rnl_solver::SolverOptions;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State, WebviewWindow};
@@ -52,7 +52,7 @@ struct SavedCopy {
 
 /// What a solve gives the page: the netlist drawn as solved, and the report. A level solved in its
 /// own file (`Settings::file`) is that file's Document, shaped as the reading of that file alone
-/// (`rnl_cli::preview::Preview::shown`).
+/// (`rnl_solve::preview::Preview::shown`).
 #[derive(Serialize)]
 pub struct Solved {
     document: serde_json::Value,
@@ -103,7 +103,7 @@ impl Settings {
 /// key, bound or default of its own (docs/solver-settings-table.md).
 #[tauri::command]
 pub fn solver_table() -> serde_json::Value {
-    rnl_cli::solver_table::settings_table_json()
+    rnl_solve::solver_table::settings_table_json()
 }
 
 /// What `rnl solve --check --json` says of settings written as RNL named parameters, with no file:
@@ -235,7 +235,7 @@ pub fn cancel_solve(solves: State<'_, Solves>) {
 pub async fn save_solved_copy(
     window: WebviewWindow,
     solves: State<'_, Solves>,
-    encoding: Option<rnl_cli::codec::OutputEncoding>,
+    encoding: Option<rnl_files::codec::OutputEncoding>,
 ) -> Result<Option<SavedSolve>, String> {
     let run = solves.last.lock().map_err(|e| e.to_string())?.clone();
     let Some(SavedCopy { copy: run, in_memory }) = run else {
@@ -243,7 +243,7 @@ pub async fn save_solved_copy(
     };
     // A clipboard source has no original bytes. Preserve means its native UTF-8 text; a named
     // disk source must remain distinguishable from one that has disappeared since the preview.
-    let encoding = if in_memory { rnl_cli::codec::OutputEncoding::Utf8 } else { encoding.unwrap_or_default() };
+    let encoding = if in_memory { rnl_files::codec::OutputEncoding::Utf8 } else { encoding.unwrap_or_default() };
     let entry = PathBuf::from(&run.entry);
     let dialog = window.dialog().file().set_parent(&window);
     let dialog = match entry.parent().filter(|p| p.is_dir()) {
@@ -296,7 +296,7 @@ pub struct SavedSolve {
 }
 
 impl SavedSolve {
-    fn of(w: &rnl_cli::solve::Writing, to: &Path) -> Self {
+    fn of(w: &rnl_solve::solve::Writing, to: &Path) -> Self {
         SavedSolve { to: to.display().to_string(), written: w.written.len(), copied: w.copied.len() }
     }
 }
@@ -320,9 +320,9 @@ mod tests {
     /// solve, and after one they are what a read of that file gives, not the file as written.
     #[test]
     fn the_files_the_last_solve_wrote_are_held_for_export_image() {
-        use rnl_cli::preview::Copy;
-        use rnl_cli::solve::SolvedFile;
         use rnl_runtime::source::Provider;
+        use rnl_solve::preview::Copy;
+        use rnl_solve::solve::SolvedFile;
 
         let solves = Solves::default();
         assert!(solves.written().unwrap().is_none());

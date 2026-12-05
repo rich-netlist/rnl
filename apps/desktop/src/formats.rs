@@ -3,7 +3,7 @@
 //! reading, solve and Library update, as `{ path: format }`.
 use std::collections::BTreeMap;
 
-use rnl_cli::FsProvider;
+use rnl_files::FsProvider;
 use rnl_runtime::source::Provider;
 use tauri::State;
 

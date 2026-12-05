@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use rnl_cli::codec::OutputEncoding;
+use rnl_files::codec::OutputEncoding;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -402,8 +402,8 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 return Err(bad("the path is not absolute"));
             }
             app.roots.allow_chosen(&path).map_err(forbidden)?;
-            // as the desktop lists it (rnl_cli::walk): its files, and the folders lookup searches for it, in order
-            let listing = rnl_cli::walk::path_listing(&path, subfolders).map_err(bad)?;
+            // as the desktop lists it (rnl_files::walk): its files, and the folders lookup searches for it, in order
+            let listing = rnl_files::walk::path_listing(&path, subfolders).map_err(bad)?;
             let names = |paths: &[std::path::PathBuf]| paths.iter().map(|p| files::page_path(p)).collect::<Vec<_>>();
             Ok(Response::json(
                 200,
@@ -412,7 +412,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
         }
         "/api/folder" if method == "POST" => {
             // a folder the user chose to include in the Library: allowed as /api/allow allows it, and its files listed as
-            // the desktop's Include Folder lists them (rnl_cli::walk::INCLUDE_FOLDER)
+            // the desktop's Include Folder lists them (rnl_files::walk::INCLUDE_FOLDER)
             #[derive(Deserialize)]
             struct Folder {
                 dir: String,
@@ -424,7 +424,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             }
             app.roots.allow_chosen(&dir).map_err(forbidden)?;
             // (as every viewer gives a folder's listing, rnl_view::folder::Listing: the folder by its name when it had more)
-            let listed = rnl_cli::walk::folder_files(&dir, rnl_cli::walk::INCLUDE_FOLDER).map_err(bad)?;
+            let listed = rnl_files::walk::folder_files(&dir, rnl_files::walk::INCLUDE_FOLDER).map_err(bad)?;
             let found = listed.files.iter().map(|p| files::page_path(p)).collect::<Vec<_>>();
             Ok(Response::json(200, &json!({ "files": found, "truncated": listed.truncated, "limit": listed.limit })))
         }
@@ -543,7 +543,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             }
             let asked: EncodeLike = json_body(request)?;
             let path = app.roots.check(&files::machine_path(&asked.path), true).map_err(forbidden)?;
-            let bytes = rnl_cli::codec::encode_file(Some(&path), &asked.text, OutputEncoding::Preserve)
+            let bytes = rnl_files::codec::encode_file(Some(&path), &asked.text, OutputEncoding::Preserve)
                 .map_err(|e| Failure(500, format!("{}: {e}", path.display())))?;
             Ok(Response::new(200, "application/octet-stream", bytes))
         }
@@ -1177,9 +1177,12 @@ mod tests {
         // no solve yet: nothing to save
         assert_eq!(call(&copy, false).0, 400);
         let entry = files::page_path(&dir.join("top.sp"));
-        *app.last_solve.lock().unwrap() = Some(rnl_cli::preview::Copy {
+        *app.last_solve.lock().unwrap() = Some(rnl_solve::preview::Copy {
             entry: entry.clone(),
-            files: vec![rnl_cli::solve::SolvedFile { path: entry.clone(), text: "R1 a b 1k\n* solved\n.end\n".into() }],
+            files: vec![rnl_solve::solve::SolvedFile {
+                path: entry.clone(),
+                text: "R1 a b 1k\n* solved\n.end\n".into(),
+            }],
             read: vec![entry],
         });
         let (status, said) = call(&copy, false);

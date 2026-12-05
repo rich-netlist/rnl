@@ -137,7 +137,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--settings" => o.settings = Some(PathBuf::from(value("--settings")?)),
             "--help" | "-h" => return Err(String::new()),
             "--version" | "-V" => {
-                println!("rnl-viewer-local {VERSION} (core {} {})", rnl_cli::CORE_VERSION, rnl_cli::BUILD_COMMIT);
+                println!("rnl-viewer-local {VERSION} (core {} {})", rnl_solve::CORE_VERSION, rnl_solve::BUILD_COMMIT);
                 std::process::exit(0);
             }
             flag if flag.starts_with("--") => return Err(format!("{flag} is not an option (--help lists them)")),
@@ -210,7 +210,7 @@ fn run(options: Options) -> Result<(), String> {
         initial,
         heartbeat: Mutex::new(None),
         unsaved: AtomicUsize::new(0),
-        version: format!("{VERSION} (core {} {})", rnl_cli::CORE_VERSION, rnl_cli::BUILD_COMMIT),
+        version: format!("{VERSION} (core {} {})", rnl_solve::CORE_VERSION, rnl_solve::BUILD_COMMIT),
         address_file: Mutex::new(None),
         run_dirs: Mutex::new(Vec::new()),
         bodies: AtomicUsize::new(0),

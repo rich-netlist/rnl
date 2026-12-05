@@ -1,5 +1,5 @@
 //! How every viewer lists a folder that the user includes in the Library: the walk of its files, once for all of them.
-//! The desktop app and the local program walk a folder on disk with it (`rnl_cli::walk::folder_files`), and the web
+//! The desktop app and the local program walk a folder on disk with it (`rnl_files::walk::folder_files`), and the web
 //! viewer walks the paths a browser gives it for a folder chosen or dropped ([`folders_listing`], which the core in the
 //! page answers as a `folders` request).
 //!

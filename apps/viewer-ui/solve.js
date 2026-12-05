@@ -30,7 +30,7 @@ import { oldLevelShown } from "./old-version.js";
 import { $, span } from "./util.js";
 import { sameEntry, sameSource } from "./visit-source.js";
 
-/** What a shell rejects with when the solve was cancelled (rnl_cli::solve::CANCELLED). */
+/** What a shell rejects with when the solve was cancelled (rnl_solve::solve::CANCELLED). */
 export const CANCELLED = "the solve was cancelled";
 
 // the preview shown: { source, report, all, respace, doc, files }, or null; `doc` the preview's Document, which another
@@ -397,7 +397,7 @@ function settingErrors(report) {
   return report.levels.reduce((n, l) => n + (l.check?.errors?.length ?? 0), 0);
 }
 
-/** The report of a solve, in the Solve view of the side panel (crates/rnl-cli/src/preview.rs). */
+/** The report of a solve, in the Solve view of the side panel (crates/rnl-solve/src/preview.rs). */
 function renderReport(report) {
   const box = $("solve-report");
   box.replaceChildren();

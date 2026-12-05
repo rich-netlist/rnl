@@ -23,7 +23,7 @@
 //! that is wrong is answered as it is without `stream`, as a 400 with `{"error"}`. The page going away stops the solve.
 //!
 //! The page sends the files of the netlist, with what it has applied over them, and the program solves them in memory
-//! with the core's own `rnl_cli::preview`, as the desktop viewer does (decision 0010): nothing is read from or written
+//! with the core's own `rnl_solve::preview`, as the desktop viewer does (decision 0010): nothing is read from or written
 //! to disk, and the core runs here, not in the browser, so that the solver has the machine's cores and its memory.
 
 use std::cell::RefCell;
@@ -33,10 +33,10 @@ use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rnl_cli::preview::{preview, preview_progress, respace, Copy, StoppableClock};
-use rnl_cli::progress::Event;
-use rnl_cli::solve::{check_settings, Progress, SolveOptions, ToolSettings};
 use rnl_runtime::source::MemoryProvider;
+use rnl_solve::preview::{preview, preview_progress, respace, Copy, StoppableClock};
+use rnl_solve::progress::Event;
+use rnl_solve::solve::{check_settings, Progress, SolveOptions, ToolSettings};
 use rnl_solver::SolverOptions;
 use serde::Deserialize;
 
@@ -94,7 +94,7 @@ pub struct Request {
 pub fn info() -> serde_json::Value {
     serde_json::json!({
         "service": "rnl-solver",
-        "version": format!("rnl {} ({})", rnl_cli::CORE_VERSION, rnl_cli::BUILD_COMMIT),
+        "version": format!("rnl {} ({})", rnl_solve::CORE_VERSION, rnl_solve::BUILD_COMMIT),
         "path": "built into the program",
         "config": "",
     })
@@ -102,7 +102,7 @@ pub fn info() -> serde_json::Value {
 
 /// The table of the solver's settings, which the page's settings dialog is drawn from.
 pub fn table() -> serde_json::Value {
-    rnl_cli::solver_table::settings_table_json()
+    rnl_solve::solver_table::settings_table_json()
 }
 
 /// What the page asks to check: settings as named parameters.
@@ -174,7 +174,7 @@ pub fn prepare(request: &Request) -> Result<Prepared, String> {
         formats: formats.collect(),
         ..SolveOptions::default()
     };
-    let asked = rnl_cli::preview::request_paths(workspace.files.keys())?;
+    let asked = rnl_solve::preview::request_paths(workspace.files.keys())?;
     let files = workspace.open(&options.formats);
     Ok(Prepared { entry: request.entry.clone(), files, options, respace: request.respace, asked })
 }
@@ -192,13 +192,13 @@ fn gone(peer: &TcpStream) -> bool {
 
 /// The JSON text of `{document, report, files}` of a solve that is done: `files` the texts it wrote, by the request's paths.
 fn solved_json(
-    shown: &rnl_cli::preview::Preview,
+    shown: &rnl_solve::preview::Preview,
     asked: &std::collections::BTreeMap<String, String>,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
     struct Solved<'a> {
-        document: rnl_cli::preview::Shown<'a>,
-        report: &'a rnl_cli::preview::Report,
+        document: rnl_solve::preview::Shown<'a>,
+        report: &'a rnl_solve::preview::Report,
         files: std::collections::BTreeMap<String, String>,
     }
     let files = shown.copy.written_by(asked);
