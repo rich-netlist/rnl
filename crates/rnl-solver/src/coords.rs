@@ -505,7 +505,7 @@ pub(crate) fn separation(
 /// rises, where the wire from its pin crosses the other symbol and reads as joined to its pins, and
 /// what takes its place, the other wholly behind the pin, with the stub wholly beyond it, which puts
 /// them apart too; the stub is held beyond its pin here, as no fact need hold it. None for any other
-/// pair, a stub that does not rise, or a language before 0.4.
+/// pair, or a stub that does not rise.
 fn behind(
     s: &Structure,
     origins: &[[Q; 2]],
@@ -513,9 +513,6 @@ fn behind(
     (a, pa, ba): (usize, PointId, &[Q; 4]),
     (b, pb, bb): (usize, PointId, &[Q; 4]),
 ) -> Option<(usize, SideBound, Bound)> {
-    if !s.language04 {
-        return None;
-    }
     let one = Q::one;
     for (stub, ps, bs, other, po, bo, first) in [(a, pa, ba, b, pb, bb, true), (b, pb, bb, a, pa, ba, false)] {
         let Some(info) = &s.objects[stub].stub else { continue };
@@ -812,28 +809,22 @@ fn layers(
     // d ≥ e − c and d ≥ c − e, for e = v or e = v − base
     let mut objective = LinExpr::default();
     let mut coupled_targets = BTreeSet::new();
-    if s.language04 {
-        let mut seen = BTreeSet::new();
-        for (_, v) in own {
-            if !seen.insert(*v) {
-                coupled_targets.insert(*v);
-            }
+    let mut seen = BTreeSet::new();
+    for (_, v) in own {
+        if !seen.insert(*v) {
+            coupled_targets.insert(*v);
         }
-        for target in targets {
-            if let Target::From(bases, _) = target {
-                coupled_targets.extend(bases.iter().copied());
-            }
+    }
+    for target in targets {
+        if let Target::From(bases, _) = target {
+            coupled_targets.extend(bases.iter().copied());
         }
     }
     for ((_, v), t) in own.iter().zip(targets) {
         // An isolated point already at its target contributes exactly zero.
         // Do not create auxiliary rows that every later check would scan. A
         // target added later may still couple it to another point or text.
-        if s.language04
-            && !coupled_targets.contains(v)
-            && matches!(t, Target::At(c) if sx.value(*v) == c)
-            && sx.is_isolated(*v)
-        {
+        if !coupled_targets.contains(v) && matches!(t, Target::At(c) if sx.value(*v) == c) && sx.is_isolated(*v) {
             // Keep the same zero optimum until the normal layer rollback.
             let at = sx.value(*v).clone();
             sx.assert_bounds(*v, Some(at.clone()), Some(at), Tag::Def).map_err(fail)?;
@@ -1082,78 +1073,62 @@ mod tests {
     #[test]
     fn isolated_points_at_their_targets_add_no_auxiliary_rows() {
         for count in [0, 64] {
-            for modern in [false, true] {
-                let (mut s, mut sx, own) = point_layers(count);
-                s.language04 = modern;
-                let targets: Vec<_> = own.iter().map(|_| Target::At(int(0))).collect();
-                layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
-                assert!(sx.satisfied());
-                assert!(own.iter().all(|(_, v)| sx.value(*v) == &int(0)));
-                if modern || count == 0 {
-                    assert_eq!(sx.row_count(), 0);
-                } else {
-                    assert!(sx.row_count() > 0, "released versions retain their existing LP construction");
-                }
-            }
+            let (s, mut sx, own) = point_layers(count);
+            let targets: Vec<_> = own.iter().map(|_| Target::At(int(0))).collect();
+            layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
+            assert!(sx.satisfied());
+            assert!(own.iter().all(|(_, v)| sx.value(*v) == &int(0)));
+            assert_eq!(sx.row_count(), 0);
         }
     }
 
     #[test]
     fn isolated_fractional_origin_keeps_its_optimum_during_grid_rounding() {
-        for modern in [false, true] {
-            let (mut s, mut sx, own) = point_layers(1);
-            s.language04 = modern;
-            let v = own[0].1;
-            let at = frac(1, 2);
-            let cp = sx.checkpoint();
-            sx.assert_bounds(v, Some(at.clone()), Some(at.clone()), Tag::Def).unwrap();
-            sx.check().unwrap();
-            sx.backtrack(cp);
-            assert_eq!(sx.value(v), &at);
-            layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &[Target::At(at.clone())], 0, None).unwrap();
-            round_to_grid(&mut sx, &[(0, v, false)], &int(1), &BTreeSet::new());
-            assert_eq!(sx.value(v), &at);
-        }
+        let (s, mut sx, own) = point_layers(1);
+        let v = own[0].1;
+        let at = frac(1, 2);
+        let cp = sx.checkpoint();
+        sx.assert_bounds(v, Some(at.clone()), Some(at.clone()), Tag::Def).unwrap();
+        sx.check().unwrap();
+        sx.backtrack(cp);
+        assert_eq!(sx.value(v), &at);
+        layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &[Target::At(at.clone())], 0, None).unwrap();
+        round_to_grid(&mut sx, &[(0, v, false)], &int(1), &BTreeSet::new());
+        assert_eq!(sx.value(v), &at);
     }
 
     #[test]
     fn repeated_origin_targets_keep_their_combined_weight() {
-        for modern in [false, true] {
-            let (mut s, mut sx, own) = point_layers(1);
-            s.language04 = modern;
-            let v = own[0].1;
-            let own = vec![own[0]; 3];
-            let targets = vec![Target::At(int(0)), Target::At(int(0)), Target::At(int(10))];
-            layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
-            assert_eq!(sx.value(v), &int(0));
-        }
+        let (s, mut sx, own) = point_layers(1);
+        let v = own[0].1;
+        let own = vec![own[0]; 3];
+        let targets = vec![Target::At(int(0)), Target::At(int(0)), Target::At(int(10))];
+        layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
+        assert_eq!(sx.value(v), &int(0));
     }
 
     #[test]
     fn origin_distance_keeps_points_used_by_existing_rows_or_future_targets() {
         for future in [false, true] {
-            for modern in [false, true] {
-                let (mut s, mut sx, own) = point_layers(3);
-                s.language04 = modern;
-                let (a, b, c) = (own[0].1, own[1].1, own[2].1);
-                sx.assert_bounds(b, Some(int(0)), Some(int(0)), Tag::Def).unwrap();
-                let last = if future {
-                    sx.assert_bounds(c, Some(int(10)), Some(int(10)), Tag::Def).unwrap();
-                    Target::From(vec![a, b], int(0))
-                } else {
-                    let relation = LinExpr::from_terms([(c, int(2)), (a, int(-1))], int(0));
-                    sx.assert(&relation, Rel::Eq, &int(0), Tag::Def).unwrap();
-                    Target::At(int(10))
-                };
-                sx.check().unwrap();
-                let targets = vec![Target::At(int(0)), Target::At(int(0)), last];
-                layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
-                assert!(sx.satisfied());
-                // Omitting a's distance would move it to 20 and worsen the
-                // original objective from 10 to 20 in either construction.
-                assert_eq!(sx.value(a), &int(0), "future={future}, modern={modern}");
-                assert_eq!(sx.value(c), &int(if future { 10 } else { 0 }));
-            }
+            let (s, mut sx, own) = point_layers(3);
+            let (a, b, c) = (own[0].1, own[1].1, own[2].1);
+            sx.assert_bounds(b, Some(int(0)), Some(int(0)), Tag::Def).unwrap();
+            let last = if future {
+                sx.assert_bounds(c, Some(int(10)), Some(int(10)), Tag::Def).unwrap();
+                Target::From(vec![a, b], int(0))
+            } else {
+                let relation = LinExpr::from_terms([(c, int(2)), (a, int(-1))], int(0));
+                sx.assert(&relation, Rel::Eq, &int(0), Tag::Def).unwrap();
+                Target::At(int(10))
+            };
+            sx.check().unwrap();
+            let targets = vec![Target::At(int(0)), Target::At(int(0)), last];
+            layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
+            assert!(sx.satisfied());
+            // Omitting a's distance would move it to 20 and worsen the original objective from 10
+            // to 20.
+            assert_eq!(sx.value(a), &int(0), "future={future}");
+            assert_eq!(sx.value(c), &int(if future { 10 } else { 0 }));
         }
     }
 

@@ -238,9 +238,6 @@ pub(crate) fn problem(p: &LevelProblem) -> Result<()> {
     if !p.existing_junctions.is_empty() && p.junction.effective().definition.is_none() {
         return Err(error("$.existing_junctions", "junction metadata requires an effective definition"));
     }
-    if p.version != "0.4" && !p.existing_junctions.is_empty() {
-        return Err(error("$.existing_junctions", "junction metadata requires 0.4"));
-    }
     for (i, r) in p.existing_junctions.iter().enumerate() {
         let at = format!("$.existing_junctions[{i}]");
         point(r, p, &at, 0)?;

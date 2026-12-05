@@ -474,7 +474,7 @@ fn solve_isolated(
     // the trees of each net as one (`join_trees`), solved on a problem of its own; what refers to a
     // tree of it is given back by the first tree of the net in the problem
     let trees = problem.routes.len();
-    let joined = (options.settings.join_trees && problem.version == "0.4").then(|| join_trees(problem));
+    let joined = options.settings.join_trees.then(|| join_trees(problem));
     let (problem, first) = match &joined {
         Some((p, first)) => (p, Some(first)),
         None => (problem, None),
@@ -499,7 +499,7 @@ fn solve_isolated(
                 problem.objects.iter().filter(|o| o.kind == rnl_runtime::problem::ObjectKind::Instance).count() as u64,
             );
         }
-        let mut solved = if problem.version == "0.4" {
+        let mut solved = {
             let (limit, safety) = run_limits(options, clock);
             let ((mut solved, tree_stop), report) =
                 budget::with(clock, limit, safety, || (run(problem, options, clock), budget::tree_stop()));
@@ -541,8 +541,6 @@ fn solve_isolated(
                 )
             });
             solved
-        } else {
-            run(problem, options, clock)
         };
         solved.report.warnings.extend(warnings);
         // a value of SOLVER-CONFIG that is not taken is an error for its key; the solve went on
@@ -647,19 +645,11 @@ pub fn resolve(problem: &LevelProblem, options: &SolverOptions) -> Resolved {
 pub fn resolve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Resolved {
     budget::without(|| {
         let (options, warnings, errors) = options.for_problem(problem);
-        let mut resolved = if problem.version == "0.4" {
-            let (limit, safety) = run_limits(&options, clock);
-            let (mut resolved, report) =
-                budget::with(clock, limit, safety, || resolve::resolve(problem, &options, clock));
-            resolved.budget = Some(report);
-            // the groups of the facts of priority low asked for, in as much work again
-            resolve::seek_low_groups(problem, &options, clock, &mut resolved, Some(report.work));
-            resolved
-        } else {
-            let mut resolved = resolve::resolve(problem, &options, clock);
-            resolve::seek_low_groups(problem, &options, clock, &mut resolved, None);
-            resolved
-        };
+        let (limit, safety) = run_limits(&options, clock);
+        let (mut resolved, report) = budget::with(clock, limit, safety, || resolve::resolve(problem, &options, clock));
+        resolved.budget = Some(report);
+        // the groups of the facts of priority low asked for, in as much work again
+        resolve::seek_low_groups(problem, &options, clock, &mut resolved, Some(report.work));
         resolved.warnings.extend(warnings);
         resolved.errors.extend(errors);
         resolved

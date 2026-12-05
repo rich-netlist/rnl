@@ -748,12 +748,6 @@ fn tables_of(
     let label_of = |n: usize| -> Option<String> {
         match groups.nodes.get(n)?.kind {
             NodeKind::Group(i) => problem.groups.get(i).map(|g| g.label.clone()),
-            NodeKind::Union(a, b) => Some(format!(
-                "{} ∪ {}",
-                problem.groups.get(a).map_or("", |g| g.label.as_str()),
-                problem.groups.get(b).map_or("", |g| g.label.as_str())
-            )),
-            NodeKind::Part(..) => Some(format!("part {n}")),
             NodeKind::Attached(k) => problem.objects.get(k).map(|o| format!("{} with what is attached to it", o.label)),
             NodeKind::Root => None,
         }

@@ -52,8 +52,9 @@
 //! - **What cannot be routed** is reported, never an error: a part with no path to the rest, or a
 //!   net whose budget of expansions ran out ([`crate::Budget::astar_expansions`]), is left as it
 //!   is, and a viewer draws flight lines for it. A net without ROUTE is not routed at all.
-//! - **Several ROUTEs of one net** are one net to route; its wires take the style of the first of
-//!   them, and the report notes the net when the others give another ([`style_notes`]).
+//! - **Each ROUTE** is a tree of its own, routed on its own, with its own style, even where others
+//!   are on its net: matching net names do not join drawings (the setting `join_trees` makes the
+//!   trees of a net one before the solve).
 //!
 //! The nets are routed the smallest first, by the half perimeter of their points, so that short
 //! connections take the direct paths; the wires come out in the order of the ROUTEs. The search
@@ -91,10 +92,8 @@ pub(crate) const CROSSING_COST: i64 = 4;
 /// The cost of an end that does not leave its pin the way the symbol says (9.2.4).
 pub(crate) const EXIT_COST: i64 = 2;
 /// The cost of a lead that runs along the edge of its own symbol, on top of the violated exit:
-/// high, so that only a pin walled in its own way takes one (see the module).
-pub(crate) const ALONG_COST: i64 = 8;
-/// A lead along its own symbol is a last resort in 0.4.
-const MODERN_ALONG_COST: i64 = 1_000_000;
+/// so high that it is a last resort, which only a pin walled in its own way takes (see the module).
+pub(crate) const ALONG_COST: i64 = 1_000_000;
 /// The cost of crossing a text box on one lattice step.
 const TEXT_COST: i64 = 3;
 /// How far from a coordinate that matters (an edge of a box, a pin, a point of a wire written) the
@@ -215,9 +214,7 @@ pub(crate) struct NetIn {
 /// What the router sees of a placed candidate: plain geometry, exact.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Layout {
-    /// Selects 0.4 routing behavior; released inputs retain their existing paths.
-    pub modern: bool,
-    /// Text boxes are soft obstacles, charged only for 0.4 inputs.
+    /// Text boxes are soft obstacles.
     pub texts: Vec<[Q; 4]>,
     /// The box of each symbol, by its object: x1, y1, x2, y2, the smaller first.
     pub boxes: Vec<(usize, [Q; 4])>,
@@ -561,11 +558,9 @@ impl<'a> Grid<'a> {
         }
         // Candidate bends must be lattice vertices before any tree is routed, so
         // subsequent nets see the selected path in the very same occupancy grid.
-        if layout.modern {
-            for p in layout.nets.iter().filter_map(|n| n.preferred.as_ref()).flatten() {
-                grow(p);
-                add(p, &mut extra);
-            }
+        for p in layout.nets.iter().filter_map(|n| n.preferred.as_ref()).flatten() {
+            grow(p);
+            add(p, &mut extra);
         }
         let Some(extent) = extent else { return Err(Failure::Lattice) };
         let lat = Lattice::new(&extent, CLEARANCE + MARGIN, [&extra[0], &extra[1]], [&near[0], &near[1]])?;
@@ -1015,7 +1010,7 @@ impl<'a> Grid<'a> {
                         cost += EXIT_COST * unit;
                     }
                     if self.along(v, opposite(d)) {
-                        cost += (if self.layout.modern { MODERN_ALONG_COST } else { ALONG_COST }) * unit;
+                        cost += ALONG_COST * unit;
                     }
                 } else {
                     if !self.passable(v) {
@@ -1030,7 +1025,7 @@ impl<'a> Grid<'a> {
                 if edge & CROSSED != 0 {
                     cost += CROSSING_COST * unit;
                 }
-                if self.layout.modern && self.through_text(node, d) {
+                if self.through_text(node, d) {
                     cost += TEXT_COST * unit;
                 }
                 if din != NONE && d != din {
@@ -1040,7 +1035,7 @@ impl<'a> Grid<'a> {
                     cost += EXIT_COST * unit;
                 }
                 if din == NONE && self.along(node, d) {
-                    cost += (if self.layout.modern { MODERN_ALONG_COST } else { ALONG_COST }) * unit;
+                    cost += ALONG_COST * unit;
                 }
                 let sv = v * 5 + d;
                 let (s, old, _) = self.best[sv];
@@ -1253,7 +1248,7 @@ impl<'a> Grid<'a> {
         // Only replace an already successful unmerged two-anchor search. The same
         // grid that routed earlier trees certifies the shared candidate clear before
         // it is marked for later trees; on any uncertainty keep the A* result.
-        if self.layout.modern && out.failure.is_none() && branches.is_empty() && made.len() == 1 {
+        if out.failure.is_none() && branches.is_empty() && made.len() == 1 {
             if let (Some(preferred), End::Anchor(start), End::Anchor(end)) =
                 (&net.preferred, made[0].start, made[0].end)
             {
@@ -1350,15 +1345,10 @@ impl<'a> Grid<'a> {
         }
         for (a, node) in nodes.iter().enumerate() {
             let Some(n) = *node else { continue };
-            if routed[a] == 0
-                || usize::from(if self.layout.modern { net.anchors[a].connects_pin } else { self.pin[n] })
-                    + written[a]
-                    + routed[a]
-                    < 3
-            {
+            if routed[a] == 0 || usize::from(net.anchors[a].connects_pin) + written[a] + routed[a] < 3 {
                 continue;
             }
-            if self.layout.modern && net.anchors[a].existing_junction {
+            if net.anchors[a].existing_junction {
                 continue;
             }
             let b = branches.len();
@@ -1506,14 +1496,6 @@ pub(crate) fn meets_inside(b: &[Q; 4], a: &[Q; 2], c: &[Q; 2]) -> bool {
 /// Routes the nets of a layout, each with `budget` expansions, the smallest first; what each
 /// net became, in the order of `layout.nets`, and the expansions made.
 pub(crate) fn route_layout(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
-    if layout.modern {
-        route_layout04(layout, budget)
-    } else {
-        route_layout_legacy(layout, budget)
-    }
-}
-
-fn route_layout04(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
     let mut expansions = 0;
     let wanted = |n: &NetIn| n.anchors.len() >= 2;
     if !layout.nets.iter().any(wanted) {
@@ -1728,65 +1710,6 @@ fn route_in_order(layout: &Layout, order: &[usize], budget: u64, expansions: &mu
     Ok(outs)
 }
 
-fn route_layout_legacy(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
-    let mut expansions = 0;
-    let wanted = |n: &NetIn| n.anchors.len() >= 2;
-    if !layout.nets.iter().any(wanted) {
-        return (
-            layout.nets.iter().map(|n| NetOut { parts: n.anchors.len().min(1), ..NetOut::default() }).collect(),
-            0,
-        );
-    }
-    let mut grid = match Grid::new(layout) {
-        Ok(g) => g,
-        Err(f) => {
-            let outs = layout
-                .nets
-                .iter()
-                .map(|n| {
-                    let parts = parts_of(n);
-                    NetOut { parts, failure: (parts > 1).then_some(f), ..NetOut::default() }
-                })
-                .collect();
-            return (outs, 0);
-        }
-    };
-    crate::profile::set("grid_width", grid.lat.nx() as u64);
-    crate::profile::set("grid_height", grid.lat.ny() as u64);
-    crate::profile::set("grid_cells", grid.lat.len() as u64);
-    crate::profile::set("grid_states", grid.best.len() as u64);
-    // the smallest nets first: by the half perimeter of their points, then their number
-    let mut order: Vec<(Q, usize, usize)> = layout
-        .nets
-        .iter()
-        .enumerate()
-        .map(|(i, n)| {
-            let xs = n.anchors.iter().map(|a| &a.at[0]);
-            let ys = n.anchors.iter().map(|a| &a.at[1]);
-            let span = |v: Vec<&Q>| match (v.iter().min(), v.iter().max()) {
-                (Some(lo), Some(hi)) => *hi - *lo,
-                _ => Q::zero(),
-            };
-            (span(xs.collect()) + span(ys.collect()), n.anchors.len(), i)
-        })
-        .collect();
-    order.sort();
-    let mut outs: Vec<NetOut> = vec![NetOut::default(); layout.nets.len()];
-    for (_, _, i) in order {
-        let _net = crate::profile::span_lazy("route_net", || format!("net_{i}"));
-        crate::profile::add("nets", 1);
-        crate::profile::set("endpoints", layout.nets[i].anchors.len() as u64);
-        outs[i] = grid.route_net(i, budget, &mut expansions);
-        // its wires are other wires now: the leads it kept and did not take are free
-        for n in std::mem::take(&mut grid.kept_by[i]) {
-            if grid.kept[n] == i as u32 {
-                grid.kept[n] = FREE;
-            }
-        }
-    }
-    (outs, expansions)
-}
-
 /// The box of each text drawn: of the texts each symbol drawn places, and of each text with a
 /// position of its own.
 fn text_boxes(problem: &LevelProblem, s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> Vec<[Q; 4]> {
@@ -1854,8 +1777,8 @@ pub(crate) struct WrittenPathError {
 }
 
 /// The vertices a wire written is drawn through, exactly (13.1): its points, and the bends its mode
-/// adds between them. A 0.4 `"auto"` wire uses the shared obstacle-free default geometry;
-/// released versions keep their previous straight preview. Ok(None) means missing coordinates;
+/// adds between them. An `"auto"` wire of the default mode uses the shared obstacle-free default
+/// geometry. Ok(None) means missing coordinates;
 /// Err means coordinates exist but the exact path cannot be represented.
 pub(crate) fn written_path(
     problem: &LevelProblem,
@@ -1895,7 +1818,7 @@ pub(crate) fn written_path(
                     let y = &a[1] + &dy / &two;
                     out.extend([[a[0].clone(), y.clone()], [b[0].clone(), y]]);
                 }
-                "manhattan45" if problem.version == "0.4" && dx.abs() == dy.abs() => {}
+                "manhattan45" if dx.abs() == dy.abs() => {}
                 "manhattan45" if dx.abs() >= dy.abs() => {
                     let run = (dx.abs() - dy.abs()) / &two * dx.signum();
                     out.extend([[&a[0] + &run, a[1].clone()], [&b[0] - &run, b[1].clone()]]);
@@ -2083,7 +2006,7 @@ fn clear_static_default(layout: &Layout, index: usize, path: &[[Q; 2]]) -> bool 
 /// Callers check route mode and authored-wire merges before requesting it.
 pub(crate) fn default_candidate(layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>> {
     let n = layout.nets.get(i)?;
-    if !layout.modern || n.anchors.len() != 2 || !n.joined.is_empty() {
+    if n.anchors.len() != 2 || !n.joined.is_empty() {
         return None;
     }
     let obstacle_work = layout
@@ -2102,7 +2025,7 @@ pub(crate) fn default_candidate(layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>
 /// Geometry-only form for deterministic final materialization after the search stops.
 pub(crate) fn default_geometry(layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>> {
     let n = layout.nets.get(i)?;
-    if !layout.modern || n.anchors.len() != 2 || !n.joined.is_empty() {
+    if n.anchors.len() != 2 || !n.joined.is_empty() {
         return None;
     }
     let dir = |a: &AnchorIn| match a.exit {
@@ -2117,21 +2040,13 @@ pub(crate) fn default_geometry(layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>>
     candidate.filter(|path| clear_static_default(layout, i, path))
 }
 
-/// One job per route tree in 0.4; released inputs merge by net name in first-ROUTE order.
-/// The order matches `crate::structure::Connections::drawn`.
+/// One job per route tree, in the order of the ROUTEs, which is that of
+/// `crate::structure::Connections::drawn`.
 fn jobs(problem: &LevelProblem) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     for (i, r) in problem.routes.iter().enumerate() {
-        let j = match jobs
-            .iter()
-            .position(|j| problem.version != "0.4" && !r.tree && !problem.routes[j.route].tree && j.net == r.net)
-        {
-            Some(j) => j,
-            None => {
-                jobs.push(Job { route: i, net: r.net.clone(), points: Vec::new(), wires: Vec::new() });
-                jobs.len() - 1
-            }
-        };
+        jobs.push(Job { route: i, net: r.net.clone(), points: Vec::new(), wires: Vec::new() });
+        let j = jobs.len() - 1;
         for p in &r.pins {
             if let PointRef::Pin { object, pin, .. } | PointRef::SymbolPin { object, pin, .. } = p {
                 let key = PointKey::Pin(*object, *pin);
@@ -2147,37 +2062,6 @@ fn jobs(problem: &LevelProblem) -> Vec<Job> {
         }
     }
     jobs
-}
-
-/// A note for each net whose ROUTEs give different styles (13.7, 13.1): its wires take the style of
-/// the first of them, as [`crate::Unrouted::route`] and `RoutedWire::route` refer to it; the others'
-/// are not used, which the report says rather than leave it unsaid.
-pub(crate) fn style_notes(problem: &LevelProblem) -> Vec<String> {
-    if problem.version == "0.4" {
-        return Vec::new();
-    }
-    let mut out: Vec<String> = Vec::new();
-    let mut noted: Vec<&str> = Vec::new();
-    let sorted = |i: usize| {
-        let mut style: Vec<_> = problem.routes[i].style.iter().collect();
-        style.sort_by(|a, b| a.0.cmp(&b.0));
-        style
-    };
-    for (i, r) in problem.routes.iter().enumerate() {
-        if r.tree {
-            continue; // The interpreter has already resolved this tree's style (13.7).
-        }
-        let Some(first) = problem.routes.iter().position(|x| !x.tree && x.net == r.net) else { continue };
-        if first == i || noted.contains(&r.net.as_str()) || sorted(first) == sorted(i) {
-            continue;
-        }
-        noted.push(&r.net);
-        out.push(format!(
-            "the ROUTEs of &{} give different styles: its wires take the style of the first of them",
-            r.net
-        ));
-    }
-    out
 }
 
 /// The point of a wire written that a routed wire may end at: a pin, or a point object (13.1).
@@ -2213,7 +2097,7 @@ pub(crate) fn route(
     let jobs = jobs(problem);
     if jobs.is_empty() {
         for w in 0..problem.wires.len() {
-            if problem.version == "0.4" && !crate::budget::permit(crate::budget::Step::Route, 1) {
+            if !crate::budget::permit(crate::budget::Step::Route, 1) {
                 break;
             }
             if let Err(error) = written_path(problem, g, w) {
@@ -2222,7 +2106,7 @@ pub(crate) fn route(
         }
         return Routing::default();
     }
-    let mut layout = Layout { modern: problem.version == "0.4", ..Layout::default() };
+    let mut layout = Layout::default();
     layout.boxes.extend(
         annotation_boxes
             .into_iter()
@@ -2245,9 +2129,7 @@ pub(crate) fn route(
             Err(error) => return Routing { written_path_error: Some(error.wire), ..Routing::default() },
         }
     }
-    if layout.modern {
-        layout.texts = text_boxes(problem, s, origins, &g.orient);
-    }
+    layout.texts = text_boxes(problem, s, origins, &g.orient);
     let mut points: Vec<Vec<Point>> = Vec::new();
     for job in &jobs {
         let mut net = NetIn::default();
@@ -2262,12 +2144,11 @@ pub(crate) fn route(
                 PointKey::PinPosition(k, _) => (None, Some(k)),
                 PointKey::Object(_) => (None, None),
             };
-            let existing_junction = layout.modern
-                && problem.existing_junctions.iter().any(|existing| {
-                    rnl_runtime::problem::junction_point_identity(existing)
-                        == rnl_runtime::problem::junction_point_identity(&p.reference)
-                        && rnl_runtime::problem::junction_point_identity(existing).is_some()
-                });
+            let existing_junction = problem.existing_junctions.iter().any(|existing| {
+                rnl_runtime::problem::junction_point_identity(existing)
+                    == rnl_runtime::problem::junction_point_identity(&p.reference)
+                    && rnl_runtime::problem::junction_point_identity(existing).is_some()
+            });
             net.anchors.push(AnchorIn {
                 at,
                 exit,
@@ -2297,8 +2178,7 @@ pub(crate) fn route(
     // written-wire merges and other modes keep the ordinary router.
     for (i, job) in jobs.iter().enumerate() {
         let n = &layout.nets[i];
-        if !layout.modern
-            || problem.routes[job.route].mode != "auto"
+        if problem.routes[job.route].mode != "auto"
             || n.anchors.len() != 2
             || !n.joined.is_empty()
             || !job.wires.is_empty()

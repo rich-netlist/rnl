@@ -1825,7 +1825,6 @@ mod tests {
     use crate::route::{AnchorIn, NetIn};
     fn layout(electrical_middle: bool) -> Layout {
         Layout {
-            modern: true,
             nets: vec![NetIn {
                 anchors: (0..3)
                     .map(|i| AnchorIn {
@@ -1876,7 +1875,6 @@ mod tests {
         };
         let net = |a: AnchorIn, b: AnchorIn| NetIn { anchors: vec![a, b], joined: vec![], preferred: None };
         let layout = Layout {
-            modern: true,
             nets: vec![net(anchor(0, 0), anchor(8, 0)), net(anchor(4, -4), anchor(4, 4))],
             ..Default::default()
         };
@@ -2022,7 +2020,6 @@ mod tests {
             existing_junction: false,
         };
         let tail = |label: bool| Layout {
-            modern: true,
             texts: if label { vec![[int(8), int(-1), int(12), int(3)]] } else { vec![] },
             nets: vec![
                 NetIn {

@@ -12,15 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn root(elements: &[usize]) -> GroupTree {
     let members: Vec<_> = elements.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
-    GroupTree {
-        nodes: vec![GroupNode {
-            kind: NodeKind::Root,
-            own: members.clone(),
-            members,
-            children: Vec::new(),
-            fixed_order: false,
-        }],
-    }
+    GroupTree { nodes: vec![GroupNode { kind: NodeKind::Root, own: members.clone(), members, children: Vec::new() }] }
 }
 
 #[cfg(test)]
@@ -142,7 +134,6 @@ pub(crate) fn analyse(
             members: set.iter().copied().collect(),
             children: Vec::new(),
             own: Vec::new(),
-            fixed_order: false,
         });
         let parent = parents[i].map_or(0, |p| p + 1);
         tree.nodes[parent].children.push(i + 1);

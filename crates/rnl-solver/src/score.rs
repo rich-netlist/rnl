@@ -7,19 +7,16 @@
 //! (13.1), drawn by their mode. Before routing, the routing objectives measure the straight
 //! connections of each net.
 //!
-//! **The order of candidates** ([`order`]) has four counts ahead of the objectives, as the
-//! solver's own rules rank after every fact and before every objective (8.5, 11.7): first the
-//! pairs of symbols that overlap; then what crowds the drawing ([`crowding`]): the gaps between
-//! neighbours in a row that the facts kept left out of the candidate, and the texts drawn over
-//! another symbol; then the places where the wires mislead ([`misleading`]): lines that touch or
-//! overlap make no connection (13.2), so wires of different nets that do, a pin on a wire of
-//! another net, or a wire through a symbol read as what they are not; then the joins that routing
-//! left undone, a ROUTE (13.7) being a request of the file and the objectives only preferences of
-//! the solver. The wires routed avoid all of it by themselves; the count is there for the wires
-//! written (13.1), which the placement moves and their mode draws. Among candidates equal in the
-//! four, the layers decide as `crate::objectives::Active::rank` does: layer by layer, the
-//! candidates within the layer's tolerance of its least value kept, the canonical code breaking
-//! what is left tied. An objective that is off has no layer, so it neither ranks nor breaks ties.
+//! **The order of candidates** ([`order`]) has one count ahead of the objectives, as the solver's
+//! own rules rank after every fact and before every objective (8.5, 11.7): the false joins
+//! ([`false_joins`]). Lines that touch or overlap make no connection (13.2), so wires of different
+//! nets that do, a pin on a wire of another net ([`misleading`]), or a wire through a symbol
+//! ([`wire_over_symbol`]) read as what they are not. The wires routed avoid them by themselves;
+//! the count is there for the wires written (13.1), which the placement moves and their mode draws.
+//! Among candidates equal in it, the layers decide as `crate::objectives::Active::rank` does: layer
+//! by layer, the candidates within the layer's tolerance of its least value kept, the canonical
+//! code breaking what is left tied. An objective that is off has no layer, so it neither ranks nor
+//! breaks ties.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,8 +43,8 @@ pub(crate) struct Entry {
     /// What crowds the drawing ([`crowding`]): the gaps between neighbours left out, and the texts
     /// over another symbol.
     pub crowding: usize,
-    /// The false joins ([`false_joins`]): the places where the wires mislead, and in 0.4 the wires
-    /// through a symbol; before routing, those of the wires written.
+    /// The false joins ([`false_joins`]): the places where the wires mislead, and the wires through a
+    /// symbol; before routing, those of the wires written.
     pub misleading: usize,
     /// The joins routing left undone (`Routing::joins_left`); 0 before routing.
     pub joins_left: usize,
@@ -73,7 +70,7 @@ pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing
         routing.drawn.iter().zip(&routing.paths).map(|(d, path)| (net(*d), path.clone())).collect();
     let first_written = drawn.len().saturating_sub(problem.wires.len());
     for w in 0..problem.wires.len() {
-        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             break;
         }
         if let Some(path) = written_path(problem, g, w).map_err(|error| error.wire)? {
@@ -81,13 +78,6 @@ pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing
         }
     }
     Ok(Routed { paths })
-}
-
-/// The value of each layer of the objectives in force on a placed candidate: with `routed`, the
-/// routing objectives measure its wires; without, the straight connections of each net.
-pub(crate) fn layers(s: &Structure, origins: &[[Q; 2]], g: &Geometry, routed: Option<&Routed>) -> Vec<Q> {
-    let view = View { s, at: origins, orient: &g.orient };
-    s.active.score(&view, routed)
 }
 
 /// The places where the wires of a candidate, drawn as they will be (`routed`: the wires routed and
@@ -100,13 +90,13 @@ pub(crate) fn layers(s: &Structure, origins: &[[Q; 2]], g: &Geometry, routed: Op
 ///   them (where they meet inside both, they cross: that is the objective `crossings`);
 /// - a pin on a segment of a net it is not on: the net of a pin is known from its ROUTE, a wire
 ///   written on that one net that ends at it, or a usage that attaches its symbol to the net (12.1,
-///   `Connections::nets_of`), and in 0.4 from the netlist, which the problem holds
-///   ([`LevelProblem::nets`]), so that a wire over a pin of a net that nothing draws counts too.
-///   Before 0.4 the problem holds no connections of the netlist, and such a pin, or one that only
-///   the wire of a bus reaches, is on no net known. A pin of a symbol that the solution leaves free,
-///   which is not drawn, is not counted (`crate::structure::ObjectInfo::left_free`);
-/// - a segment through the inside of a symbol's box over some length, but one that ends at a pin
-///   of that symbol inside its box, which has no other way to the pin.
+///   `Connections::nets_of`), and from the netlist, which the problem holds
+///   ([`LevelProblem::nets`]), so that a wire over a pin of a net that nothing draws counts too. A
+///   pin of a symbol that the solution leaves free, which is not drawn, is not counted
+///   (`crate::structure::ObjectInfo::left_free`).
+///
+/// A segment through the inside of a symbol's box is the objective `wire_over_symbol`
+/// ([`wire_over_symbol`]); [`false_joins`] counts it with these.
 ///
 /// Nets are compared by name, a wire of a bus being on each of its nets: two wires are of
 /// different nets when they share none. A wire on no net is left out.
@@ -162,7 +152,7 @@ pub(crate) fn misleading(
         }
         h_max_len.insert(y, ml);
         for (m, &(_, hi_a, i)) in list.iter().enumerate() {
-            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for &(lo_c, _, j) in &list[m + 1..] {
@@ -187,7 +177,7 @@ pub(crate) fn misleading(
         }
         v_max_len.insert(x, ml);
         for (m, &(_, hi_a, i)) in list.iter().enumerate() {
-            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for &(lo_c, _, j) in &list[m + 1..] {
@@ -203,7 +193,7 @@ pub(crate) fn misleading(
     // H-V touches: Pass 1 checks H endpoints (hx0, y) and (hx1, y) against V segments at x == hx.
     for (&y, list) in &h_by_y {
         for &(hx0, hx1, i) in list {
-            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for hx in [hx0, hx1] {
@@ -226,7 +216,7 @@ pub(crate) fn misleading(
     // so corners (x == hx0 or x == hx1) counted in Pass 1 are never double-counted.
     for (&x, list) in &v_by_x {
         for &(vy0, vy1, j) in list {
-            if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for vy in [vy0, vy1] {
@@ -246,7 +236,7 @@ pub(crate) fn misleading(
         }
     }
     for (pos, &idx) in oblique.iter().enumerate() {
-        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, segments.len()) {
+        if !crate::budget::permit(crate::budget::Step::Structure, segments.len()) {
             return count;
         }
         let (i, a, b) = segments[idx];
@@ -291,7 +281,7 @@ pub(crate) fn misleading(
         pins_by_x.entry(&p[0]).or_default().push((&p[1], *names));
     }
     for &(i, a, b) in &segments {
-        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         let (lo_x, hi_x) = span(a, b, 0);
@@ -332,15 +322,12 @@ pub(crate) fn misleading(
             }
         }
     }
-    if !s.language04 {
-        count += wire_over_symbol(problem, s, origins, g, routed);
-    }
     count
 }
 
 /// The false joins of a candidate: the places where its wires read as connected where they are
-/// not ([`misleading`]), and in a level of 0.4, where [`misleading`] leaves them to the objective
-/// `wire_over_symbol`, the wires through a symbol ([`wire_over_symbol`]). A drawing with one is
+/// not ([`misleading`]), and the wires through a symbol, which [`misleading`] leaves to the objective
+/// `wire_over_symbol` ([`wire_over_symbol`]). A drawing with one is
 /// wrong, not a worse preference, so it ranks before every objective, configured or not ([`order`]).
 pub(crate) fn false_joins(
     problem: &LevelProblem,
@@ -349,8 +336,7 @@ pub(crate) fn false_joins(
     g: &Geometry,
     routed: &Routed,
 ) -> usize {
-    let through = if s.language04 { wire_over_symbol(problem, s, origins, g, routed) } else { 0 };
-    misleading(problem, s, origins, g, routed) + through
+    misleading(problem, s, origins, g, routed) + wire_over_symbol(problem, s, origins, g, routed)
 }
 
 /// Segments through symbol interiors, excluding leads ending at an internal pin.
@@ -413,7 +399,7 @@ pub(crate) fn wire_over_symbol(
     by_y.sort_by(|&a, &b| bodies[a].0[1].cmp(&bodies[b].0[1]));
     let mut count = 0;
     for &(lo_x, hi_x, p, q) in &segments {
-        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         if p[1] == q[1] {
@@ -476,9 +462,6 @@ pub(crate) fn measured_layers_with_joins(
     placed: &crate::coords::Placed,
     routed: Option<&Routed>,
 ) -> (Vec<Q>, usize) {
-    if !s.language04 {
-        return (layers(s, &placed.origins, &placed.geometry, routed), 0);
-    }
     if crate::budget::stopped() {
         return (vec![int(i64::MAX); s.active.layers.len()], 0);
     }
@@ -573,7 +556,7 @@ pub(crate) fn texts_on_texts(problem: &LevelProblem, s: &Structure, geometry: &G
     texts.sort_by(|a, b| a.2[0].cmp(&b.2[0]));
     let mut count = 0;
     for (i, (a, note_a, ta)) in texts.iter().enumerate() {
-        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         count += texts[i + 1..]
@@ -612,7 +595,7 @@ pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> u
     let owners: BTreeSet<usize> = s.labels.keys().chain(s.offset_labels.keys()).copied().collect();
     let mut count = 0;
     for k in owners.into_iter().filter(|&k| !s.objects[k].left_free) {
-        if s.language04 && !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         let (Some(at), Some(&o)) = (origins.get(k), ori.get(k)) else { continue };
@@ -727,9 +710,9 @@ pub(crate) fn through(bx: &[Q; 4], a: &[Q; 2], b: &[Q; 2]) -> bool {
     lo < hi
 }
 
-/// The order of some candidates, best first (see the module): the fewest overlaps, then the least
-/// crowding, then the fewest places where the wires mislead, then the fewest joins left undone,
-/// then the layers within their tolerances, then the code.
+/// The order of some candidates, best first (see the module): the fewest false joins
+/// (`Entry::misleading`, [`false_joins`]), then the layers configured within their tolerances,
+/// then the code. A candidate whose written wires or annotations cannot be drawn comes last.
 pub(crate) fn order(active: &Active, entries: &[Entry]) -> Vec<usize> {
     let valid: Vec<usize> = entries
         .iter()
@@ -749,30 +732,15 @@ pub(crate) fn order(active: &Active, entries: &[Entry]) -> Vec<usize> {
         );
         return result;
     }
-    if active.configured_only {
-        // the false joins first (`Entry::misleading`, [`false_joins`]), then the layers configured
-        let mut joins: Vec<usize> = entries.iter().map(|e| e.misleading).collect();
-        joins.sort_unstable();
-        joins.dedup();
-        let mut out = Vec::with_capacity(entries.len());
-        for j in joins {
-            let members: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].misleading == j).collect();
-            let refs: Vec<_> =
-                members.iter().map(|&i| (entries[i].layers.as_slice(), entries[i].code.as_slice())).collect();
-            out.extend(active.rank(&refs).into_iter().map(|k| members[k]));
-        }
-        return out;
-    }
-    let key = |e: &Entry| (e.overlaps, e.crowding, e.misleading, e.joins_left);
-    let mut keys: Vec<(usize, usize, usize, usize)> = entries.iter().map(key).collect();
-    keys.sort_unstable();
-    keys.dedup();
+    let mut joins: Vec<usize> = entries.iter().map(|e| e.misleading).collect();
+    joins.sort_unstable();
+    joins.dedup();
     let mut out = Vec::with_capacity(entries.len());
-    for k in keys {
-        let members: Vec<usize> = (0..entries.len()).filter(|&i| key(&entries[i]) == k).collect();
-        let refs: Vec<(&[Q], &[u32])> =
+    for j in joins {
+        let members: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].misleading == j).collect();
+        let refs: Vec<_> =
             members.iter().map(|&i| (entries[i].layers.as_slice(), entries[i].code.as_slice())).collect();
-        out.extend(active.rank(&refs).into_iter().map(|j| members[j]));
+        out.extend(active.rank(&refs).into_iter().map(|k| members[k]));
     }
     out
 }
@@ -883,56 +851,29 @@ mod tests {
         assert_eq!(order(&active, &[invalid]), vec![0]);
     }
 
+    /// The false joins first, then the layers, then the code; the overlaps, the crowding and the
+    /// joins left are objectives of their own, which rank only as layers do.
     #[test]
-    fn overlaps_then_joins_left_then_the_layers_then_the_code() {
+    fn false_joins_then_the_layers_then_the_code() {
         let active = Active::new(
             &Objectives { layers: vec![Layer::single("area"), Layer::single("aspect")] },
             &Inputs::default(),
         );
-        let entries = [
-            entry(1, 0, &[0, 0], 0),
-            entry(0, 2, &[0, 0], 1),
+        let mut entries = [
+            entry(0, 0, &[0, 0], 0),
             entry(0, 0, &[5, 0], 2),
             entry(0, 0, &[3, 9], 3),
             entry(0, 0, &[3, 1], 5),
             entry(0, 0, &[3, 1], 4),
-            entry(0, 1, &[0, 0], 6),
+            entry(1, 2, &[0, 0], 6),
         ];
-        assert_eq!(order(&active, &entries), vec![5, 4, 3, 2, 6, 1, 0]);
+        entries[0].misleading = 1;
+        entries[5].crowding = 3;
+        assert_eq!(order(&active, &entries), vec![5, 4, 3, 2, 1, 0]);
     }
 
     fn pt(x: i64, y: i64) -> [Q; 2] {
         [int(x), int(y)]
-    }
-
-    #[test]
-    fn what_misleads_ranks_after_the_overlaps_and_before_the_joins_left() {
-        let active = Active::new(&Objectives { layers: vec![Layer::single("area")] }, &Inputs::default());
-        let mut entries = [entry(0, 0, &[5], 0), entry(0, 0, &[1], 1), entry(1, 0, &[0], 2), entry(0, 1, &[0], 3)];
-        entries[1].misleading = 2;
-        entries[0].misleading = 1;
-        // the overlaps first, then what misleads, then the joins left, then the layers
-        assert_eq!(order(&active, &entries), vec![3, 0, 1, 2]);
-    }
-
-    /// What crowds the drawing ranks after the overlaps and before what misleads (review of phase
-    /// 2 of the quality review): a candidate that left a gap out, or draws a text over a symbol,
-    /// comes after one that did not, whatever its wires and its layers.
-    #[test]
-    fn what_crowds_ranks_after_the_overlaps_and_before_what_misleads() {
-        let active = Active::new(&Objectives { layers: vec![Layer::single("area")] }, &Inputs::default());
-        let mut entries = [
-            entry(0, 0, &[1], 0),
-            entry(0, 1, &[9], 1),
-            entry(1, 0, &[0], 2),
-            entry(0, 0, &[0], 3),
-            entry(0, 0, &[2], 4),
-        ];
-        entries[0].crowding = 1;
-        entries[3].crowding = 2;
-        entries[1].misleading = 3;
-        // 4 and 1 crowd nothing, 1 misleading more; then 0, then 3, crowding more; 2 overlaps
-        assert_eq!(order(&active, &entries), vec![4, 1, 0, 3, 2]);
     }
 
     #[test]
@@ -1050,7 +991,7 @@ mod tests {
     }
 
     /// Within a layer's tolerance the next layer decides, and an objective that is off breaks no
-    /// tie: with no objective at all, the code alone orders candidates equal in the counts.
+    /// tie: with no objective at all, the code alone orders candidates equal in their false joins.
     #[test]
     fn tolerances_and_objectives_off() {
         let active = Active::new(
@@ -1062,7 +1003,8 @@ mod tests {
         let entries = [entry(0, 0, &[1, 7], 0), entry(0, 0, &[2, 3], 1), entry(0, 0, &[4, 0], 2)];
         assert_eq!(order(&active, &entries), vec![1, 0, 2]);
         let none = Active::new(&Objectives::none(), &Inputs::default());
-        let entries = [entry(0, 0, &[], 3), entry(0, 0, &[], 1), entry(0, 1, &[], 0), entry(0, 0, &[], 2)];
+        let mut entries = [entry(0, 0, &[], 3), entry(0, 0, &[], 1), entry(0, 0, &[], 0), entry(0, 0, &[], 2)];
+        entries[2].misleading = 1;
         assert_eq!(order(&none, &entries), vec![1, 3, 0, 2]);
     }
 

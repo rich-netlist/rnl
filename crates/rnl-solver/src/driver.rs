@@ -46,7 +46,7 @@ use crate::coords::{Cause, Placed};
 use crate::options::{Caps, CAPS};
 use crate::rational::{to_f64, Q};
 use crate::resolve::Resolved;
-use crate::route::{route, style_notes, Failure, Routing};
+use crate::route::{route, Failure, Routing};
 use crate::score::{crowding, drawn, measured_layers, Entry};
 use crate::search::{Candidate, RelKind};
 use crate::structure::{analyse, Role, Structure};
@@ -302,7 +302,6 @@ fn solve_exact_mode(
         notes.push(format!("{} and {} overlap: {why}", problem.objects[o.a].label, problem.objects[o.b].label));
     }
     if !problem.routes.is_empty() {
-        notes.extend(style_notes(problem));
         let mut nets: Vec<usize> = routing.wires.iter().map(|w| w.route).collect();
         nets.sort_unstable();
         nets.dedup();
@@ -450,10 +449,7 @@ fn solve_exact_mode(
 /// reaches, attached to what has no coordinate point, a wire or a net ("Wires and nets have no
 /// coordinate point", 13.3), or to anything else that the solver has no point for, such as a
 /// terminal without a pin or a graphic, named or not, which the viewer places next to what it is
-/// attached to (13.3); and a supply, ground or port symbol without a name that no fact kept
-/// reaches and that is on no net with a pin of an element that the problem shows, so that the
-/// search has no pin to put it beside, which a viewer leaves unplaced, as a record of 0.2 did. A
-/// text that a fact kept reaches is the solver's to place, at its anchor on the axis that no fact
+/// attached to (13.3). A text that a fact kept reaches is the solver's to place, at its anchor on the axis that no fact
 /// reaches (`crate::structure::Anchor`); so is a text attached to a point or to an object with a
 /// coordinate point, at it or beside it, as the viewer puts it (13.3), and a point `(_, _)` that
 /// nothing else places (11.1).

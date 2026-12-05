@@ -1099,14 +1099,12 @@ impl Skeleton {
         // Its roles still describe a structure, including when another role names
         // that coordinate object instead of referring to the usage entry directly.
         let mut semantic = BTreeMap::new();
-        if problem.version == "0.4" {
-            for (u, usage) in problem.usages.iter().enumerate() {
-                if !self.meter(1) {
-                    return;
-                }
-                if let Some(k) = usage.object.filter(|&k| problem.objects[k].symbol.is_none()) {
-                    semantic.insert(k, u);
-                }
+        for (u, usage) in problem.usages.iter().enumerate() {
+            if !self.meter(1) {
+                return;
+            }
+            if let Some(k) = usage.object.filter(|&k| problem.objects[k].symbol.is_none()) {
+                semantic.insert(k, u);
             }
         }
         fn objects_of(
@@ -1520,16 +1518,6 @@ mod tests {
                 crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(budget.work), None, run);
             assert_eq!(timed, replayed);
         }
-        p.version = "0.3".into();
-        assert_eq!(
-            memberships(&p),
-            BTreeMap::from([
-                (0, BTreeSet::from([0])),
-                (1, BTreeSet::from([0])),
-                (2, BTreeSet::from([3])),
-                (3, BTreeSet::from([3])),
-            ]),
-        );
     }
 
     #[test]
