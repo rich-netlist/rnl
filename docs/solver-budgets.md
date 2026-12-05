@@ -75,6 +75,16 @@ result. It normalizes the time limit to the admitted work, so replay preserves t
 hash as well as its placements and wires. A caller must not hash its original time settings
 in place of this returned text. The CLI uses the returned text automatically.
 
+Under a limit of time that text follows the clock. The work at which the time stopped a level,
+and where the line layout's group-tree start stopped refining (`tree_work`, whose allowance a limit
+of time takes from the seconds the level is given), differ from one run to the next. So the
+options half of the record's `sig2` hash says how that run replays, and two runs of the same file
+may write different hashes; the drawing of a level that its time stopped may differ too. Whether a
+record still fits its input is decided by the input half alone (`same_input`), which a limit does
+not change. Output that is byte-identical from run to run holds under a limit of work or of
+`"seed"`: a test or a tool that compares the files of two runs solves them by work, or compares
+the input half of the hash only.
+
 Deterministic modes also have an emergency wall-clock ceiling, `safety_seconds=30` by default. A
 `Safety` stop explicitly reports that the requested deterministic work run was interrupted.
 It is not a successful completion of the requested work budget. The solver uses only the
