@@ -173,16 +173,20 @@ pub(crate) struct Routing {
     pub drawn: Vec<usize>,
     /// The nets left in parts.
     pub left: Vec<Left>,
-    /// Trees joined through obstacles after bounded routing could not connect them.
-    pub forced: Vec<String>,
+    /// The nets that the search left in parts, joined all the same through whatever is in the
+    /// way ([`finish_net`]): each with the parts the search left it in, and why.
+    pub forced: Vec<Left>,
     /// The cells the searches expanded.
     pub expansions: u64,
 }
 
 impl Routing {
-    /// The joins left undone: for each net left in parts, its parts less one.
+    /// The joins left undone: for each net left in parts, its parts less one; and for each net
+    /// joined through obstacles, the parts the search left it in less one, as a wire through a
+    /// symbol does not join a net as a wire routed does: a drawing that forces a join ranks as one
+    /// that leaves it undone.
     pub(crate) fn joins_left(&self) -> usize {
-        self.left.iter().map(|l| l.parts - 1).sum()
+        self.left.iter().chain(&self.forced).map(|l| l.parts - 1).sum()
     }
 }
 
@@ -253,7 +257,9 @@ pub(crate) struct NetOut {
     /// The parts the net is in once routed: 1 when it is one tree, 0 when it has no point.
     pub parts: usize,
     pub failure: Option<Failure>,
-    pub forced: bool,
+    /// For a net that the search left in parts and that is joined all the same through whatever is
+    /// in the way ([`finish_net`]): the parts the search left it in, and why.
+    pub forced: Option<(usize, Failure)>,
 }
 
 // ---------------------------------------------------------------------------------- the lattice
@@ -1553,9 +1559,10 @@ pub(crate) fn route_layout(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
 /// does, through whatever is in the way. Ends as the search's are: a pin or a point where a wire
 /// routed ends and two more meet goes to a branch point with a wire of length 0 (13.1, 13.2).
 fn finish_net(net: &NetIn, out: &mut NetOut) {
-    if out.failure.is_none() {
+    let Some(failure) = out.failure else {
         return;
-    }
+    };
+    let left_in = out.parts;
     let n = net.anchors.len();
     // which anchors are joined: by a wire written, or by the wires made, through their branch points
     let mut parent: Vec<usize> = (0..n + out.branches.len()).collect();
@@ -1608,7 +1615,7 @@ fn finish_net(net: &NetIn, out: &mut NetOut) {
         }
         out.wires.push(WireOut { start: End::Anchor(a), end: End::Branch(b), vertices: vec![at.clone(), at] });
     }
-    out.forced = true;
+    out.forced = Some((left_in, failure));
     out.parts = 1;
     out.failure = None;
 }
@@ -2216,8 +2223,8 @@ pub(crate) fn route(
             routing.paths.push(w.vertices);
             routing.drawn.push(drawn);
         }
-        if out.forced {
-            routing.forced.push(job.net.clone());
+        if let Some((parts, failure)) = out.forced {
+            routing.forced.push(Left { route: job.route, net: job.net.clone(), parts, failure });
         }
         if let Some(failure) = out.failure {
             routing.left.push(Left { route: job.route, net: job.net.clone(), parts: out.parts, failure });

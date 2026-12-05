@@ -4122,8 +4122,8 @@ pub(super) fn routing_of(problem: &LevelProblem, routed: &track::Routed, refs: &
             routing.paths.push(w.vertices.clone());
             routing.drawn.push(j);
         }
-        if out.forced {
-            routing.forced.push(problem.routes[j].net.clone());
+        if let Some((parts, failure)) = out.forced {
+            routing.forced.push(crate::route::Left { route: j, net: problem.routes[j].net.clone(), parts, failure });
         }
     }
     routing

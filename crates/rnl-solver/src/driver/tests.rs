@@ -416,7 +416,7 @@ fn check_wires_boxes(p: &LevelProblem, solved: &Solved, e: &Exact, what: &str, c
             })
         };
         // a tree that bounded routing could not join is joined through obstacles, which the report says
-        let forced = r.forced.contains(&p.routes[w.route].net);
+        let forced = r.forced.iter().any(|f| f.net == p.routes[w.route].net);
         assert!(!forced || sol_notes_forced(solved, &p.routes[w.route].net), "{what}");
         for seg in path.windows(2) {
             assert!(seg[0][0] == seg[1][0] || seg[0][1] == seg[1][1], "{what}: not along an axis");
