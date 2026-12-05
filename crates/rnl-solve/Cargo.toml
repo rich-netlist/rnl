@@ -1,0 +1,22 @@
+[package]
+name = "rnl-solve"
+description = "Solving an RNL document: its levels read, solved, written back and previewed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rnl-runtime.workspace = true
+rnl-view.workspace = true
+rnl-edit.workspace = true
+rnl-solver.workspace = true
+rnl-solver-io = { path = "../rnl-solver-io" }
+rnl-files.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = "3"

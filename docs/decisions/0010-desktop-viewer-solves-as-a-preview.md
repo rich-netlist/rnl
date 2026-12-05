@@ -23,7 +23,7 @@ Until now RNL Viewer, the desktop viewer ([`apps/desktop`](../../apps/desktop/RE
 ## Consequences
 
 - The viewer is no longer read-only, but only its memory changes: the files on disk stay as they were opened. Its README, its About box and the first lines of its code say so.
-- The work is in the core, as decision 0008 says: [`rnl_cli::preview`](../../crates/rnl-cli/src/preview.rs) solves in memory, builds the Document of the texts solved and the report, and saves a copy, refusing a place over a file that was read. `rnl preview FILE` prints the same as JSON. The app only runs it on a thread and asks for the place of a copy.
+- The work is in the core, as decision 0008 says: [`rnl_solve::preview`](../../crates/rnl-solve/src/preview.rs) solves in memory, builds the Document of the texts solved and the report, and saves a copy, refusing a place over a file that was read. `rnl preview FILE` prints the same as JSON. The app only runs it on a thread and asks for the place of a copy.
 - A solve cancelled stops before the next level, and the level it is in stops checking its facts, as the time limit stops them (8.5). With no time limit, it stops at the next level.
 - Writing the solve into the files themselves, and editing RNL in the viewer, remain open, as in decision 0008.
 

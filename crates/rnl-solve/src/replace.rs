@@ -14,8 +14,8 @@ use rnl_edit::replace::{Failure, Reading};
 use rnl_runtime::source::{normalize, Provider};
 use rnl_runtime::Options;
 
-use crate::provider::path_str;
 use crate::solve::{Noting, SolveRun, SolvedFile};
+use rnl_files::path_str;
 
 /// What `rnl replace-records` takes besides the file, the level and the records.
 #[derive(Clone, Debug, Default)]

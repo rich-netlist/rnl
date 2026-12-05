@@ -556,14 +556,14 @@ pub const OVER_A_FILE_READ: &str = "a copy is never saved over a file that was r
 /// relative to the file solved. Refused, with nothing written, when a file of the copy would be
 /// one that was read, the file solved or any other, and when there is nothing to save.
 pub fn save_copy(copy: &Copy, to: &Path) -> Result<Writing, String> {
-    save_copy_with_encoding(copy, to, crate::codec::OutputEncoding::Preserve)
+    save_copy_with_encoding(copy, to, rnl_files::codec::OutputEncoding::Preserve)
 }
 
 /// Save the copy with the user's explicit output encoding; other safety checks are unchanged.
 pub fn save_copy_with_encoding(
     copy: &Copy,
     to: &Path,
-    encoding: crate::codec::OutputEncoding,
+    encoding: rnl_files::codec::OutputEncoding,
 ) -> Result<Writing, String> {
     let run = &copy.run();
     if run.files.is_empty() {
@@ -577,7 +577,7 @@ pub fn save_copy_with_encoding(
             return Err(OVER_A_FILE_READ.to_string());
         }
         let f = &run.files[0];
-        let bytes = crate::codec::encode_file(Some(Path::new(&f.path)), &f.text, encoding)
+        let bytes = rnl_files::codec::encode_file(Some(Path::new(&f.path)), &f.text, encoding)
             .map_err(|e| format!("{}: {e}", f.path))?;
         if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
@@ -793,8 +793,8 @@ mod tests {
     fn counted_trial_respace_hands_on_a_whole_reading() {
         let entry = "/w/04-hierarchy.sp";
         let files = MemoryProvider::new()
-            .with(entry, include_str!("../tests/data/04-hierarchy.sp"))
-            .with("/w/04-hierarchy-lib.inc", include_str!("../tests/data/04-hierarchy-lib.inc"));
+            .with(entry, include_str!("../../rnl-cli/tests/data/04-hierarchy.sp"))
+            .with("/w/04-hierarchy-lib.inc", include_str!("../../rnl-cli/tests/data/04-hierarchy-lib.inc"));
         let run = respace_run(entry, &files, &SolveOptions::default(), &rnl_solver::StoppedClock, &|_| true).unwrap();
         assert_eq!(run.readings.written.unwrap().1.options.only_file, None);
     }
