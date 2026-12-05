@@ -348,8 +348,9 @@ fn sol_notes_forced(solved: &Solved, net: &str) -> bool {
 
 /// The wires of the ROUTEs (13.7, 13.2): each from a pin of its net, a point of a wire written on
 /// it or a branch point, to another, its bends between, as the exact paths have them; along the
-/// axes and through no symbol's box; every branch point the end of three wires or more, or of two
-/// on a pin or a point, one of them the wire of length 0 to it, with a junction; every net one
+/// axes and through no symbol's box; every branch point the end of a wire routed, where three ways
+/// or more meet, a written wire through it counting two, or two on a pin or a point, one of them
+/// the wire of length 0 to it, either way round, with a junction; every net one
 /// tree but those the report leaves in parts, in as many as it says. The wires are kept out of
 /// the boxes of the symbols but where `check_boxes` is false or the report says their tree was
 /// joined through obstacles after bounded routing.
@@ -367,7 +368,10 @@ fn check_wires_boxes(p: &LevelProblem, solved: &Solved, e: &Exact, what: &str, c
     let mut ends_at = vec![0usize; sol.branches.len()];
     let mut on_anchor = vec![false; sol.branches.len()];
     for (w, path) in sol.wires.iter().zip(&r.paths) {
-        if let [WirePoint::Branch(b), WirePoint::Anchor(_)] = w.points.as_slice() {
+        // a wire of length 0 between a branch point and the pin it is on, either way round
+        if let [WirePoint::Branch(b), WirePoint::Anchor(_)] | [WirePoint::Anchor(_), WirePoint::Branch(b)] =
+            w.points.as_slice()
+        {
             on_anchor[*b] |= path.len() == 2 && path[0] == path[1];
         }
         let what = format!("{what}: {w:?}");
@@ -425,10 +429,21 @@ fn check_wires_boxes(p: &LevelProblem, solved: &Solved, e: &Exact, what: &str, c
             }
         }
     }
-    for (b, n) in ends_at.iter().enumerate() {
+    // a written wire through a branch point is two of its ways, one that ends there one
+    let mut ways = ends_at.clone();
+    for route in &sol.wire_routes {
+        let n = route.points.len();
+        for (i, q) in route.points.iter().enumerate() {
+            if let WirePoint::Branch(b) = q {
+                ways[*b] += if i == 0 || i + 1 == n { 1 } else { 2 };
+            }
+        }
+    }
+    for (b, n) in ways.iter().enumerate() {
         assert!(
-            (*n >= 3 || (*n == 2 && on_anchor[b])) && sol.branches[b].junction,
-            "{what}: branch point {b} ends {n} wires"
+            ends_at[b] > 0 && (*n >= 3 || (*n == 2 && on_anchor[b])) && sol.branches[b].junction,
+            "{what}: branch point {b} ends {} wires routed and meets {n} ways",
+            ends_at[b]
         );
     }
     // no T without a junction: a pin at which a wire routed ends ends no other wire of its net,
@@ -521,6 +536,23 @@ fn check_wires_boxes(p: &LevelProblem, solved: &Solved, e: &Exact, what: &str, c
             };
             let (a, b) = (end(&w.points[0]).unwrap(), end(&w.points[w.points.len() - 1]).unwrap());
             unite(&mut parent, a, b);
+        }
+        // a written wire of the net joins the branch points its route passes too
+        for route in
+            sol.wire_routes.iter().filter(|r| p.routes.iter().any(|x| x.net == *net && x.wires.contains(&r.wire)))
+        {
+            let on: Vec<_> = route
+                .points
+                .iter()
+                .filter_map(|q| match q {
+                    WirePoint::Anchor(a) => key(a),
+                    WirePoint::Branch(b) => Some((2, *b, 0)),
+                    WirePoint::Bend(_) => None,
+                })
+                .collect();
+            for pair in on.windows(2) {
+                unite(&mut parent, pair[0], pair[1]);
+            }
         }
         let mut roots: Vec<_> = points.iter().map(|q| find(&mut parent, *q)).collect();
         roots.sort_unstable();
@@ -1131,7 +1163,6 @@ fn pins_of_two_nets_face_to_face_in_a_row_are_both_routed() {
 /// edges of their symbols; so too a ground drawn right at a pin alone (12.1) (review of S4). The
 /// stubs are written, as the fill gives none to the pins of a tree (10.2).
 #[test]
-#[ignore = "open bug of the line layout: it leaves a branch point with only two wires on the first level"]
 fn supply_and_ground_nets_with_stubs_are_routed() {
     let circuit = "V1 vdd 0 1\nR1 vdd out 1k\nC1 out 0 1n\nR2 out 0 1k\n";
     for (rnl, nets) in [

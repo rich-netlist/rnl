@@ -581,6 +581,45 @@ fn branch_at_bend(
             *rewrite = true;
         }
     }
+    // A piece of a wire routed that runs from the branch point to a pin the way a written wire
+    // through it does is drawn twice, and leaves the branch point with the ends of two wires routed
+    // where three ways meet: the written wire joins them, so the piece goes.
+    let along_written = |w: &RoutedWire, path: &[[Q; 2]]| {
+        let key = |p: &WirePoint| anchor_key(p);
+        let (first, last) = (w.points.first(), w.points.last());
+        let (anchor, from_branch) = match (first, last) {
+            (Some(a @ WirePoint::Anchor(_)), Some(e)) if *e == end => (a, false),
+            (Some(e), Some(a @ WirePoint::Anchor(_))) if *e == end => (a, true),
+            _ => return false,
+        };
+        let mut from: Vec<[Q; 2]> = path.to_vec();
+        if !from_branch {
+            from.reverse();
+        }
+        written.iter().any(|(wr, points, _)| {
+            if !problem.routes.get(route).is_some_and(|r| r.wires.contains(wr)) {
+                return false;
+            }
+            let Some(i) = points.iter().position(|p| p.0 == end) else { return false };
+            let ways = [points[i..].to_vec(), points[..=i].iter().rev().cloned().collect::<Vec<_>>()];
+            ways.iter().any(|way| {
+                way.last().is_some_and(|p| key(&p.0).is_some() && key(&p.0) == key(anchor))
+                    && way.iter().map(|p| p.1.clone()).collect::<Vec<_>>() == from
+            })
+        })
+    };
+    let mut k = 0;
+    while k < routing.wires.len() {
+        if routing.wires[k].route == route && along_written(&routing.wires[k], &routing.paths[k]) {
+            routing.wires.remove(k);
+            routing.paths.remove(k);
+            if k < routing.drawn.len() {
+                routing.drawn.remove(k);
+            }
+        } else {
+            k += 1;
+        }
+    }
 }
 
 #[cfg(test)]
