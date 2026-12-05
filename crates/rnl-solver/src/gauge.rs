@@ -18,10 +18,13 @@
 //!   decimal goes back as one, and when it is off the grid, so is the rest, by as much.
 //!   A level whose facts as written fix every object and orientation is kept as two or more are: it
 //!   is not searched, and solved without its coordinate it would be.
-//! - **Two or more, or one of a text or a point.** They are kept, all moved by the first one's value
-//!   rounded down to the grid (its value when there is no grid), and the solution is moved back by
-//!   as much. Moving every one of them by a number of steps of the grid gives the same drawing,
-//!   moved; moving one by less than a step may give another. A lone text or point is kept so,
+//! - **Two or more, or one of a text or a point.** They are kept, all moved by the least of them,
+//!   and the solution is moved back by as much. The least is taken of those of symbols, by their
+//!   origin or a pin, as it is: the symbols the solve places are on the grid of those written, and
+//!   moving every coordinate by any amount gives the same drawing, moved. With none of a symbol, the
+//!   least is rounded down to the grid (as it is when there is no grid): moving every one of them by
+//!   a number of steps of the grid gives the same drawing, moved; moving one by less than a step
+//!   may give another. The order the coordinates are written in changes nothing. A lone text or point is kept so,
 //!   rather than solved without it: the solve puts symbols on the grid, but not texts or points, so
 //!   moving the drawing to such an anchor would take every symbol off the grid, and moving the
 //!   anchor alone would take it from where the solve kept the symbols clear of it. Kept, the solve
@@ -95,6 +98,21 @@ fn anchored(p: &LevelProblem, f: usize, axis: Axis) -> Option<usize> {
     }
 }
 
+/// Whether the absolute coordinate `f` is of a symbol, by its origin or a pin: not of a text, a
+/// point or the centre of a set, which the solve does not put on the grid.
+fn of_symbol(p: &LevelProblem, f: usize) -> bool {
+    match &p.facts[f].kind {
+        FactKind::Place { at: PointRef::Origin(k), .. } => {
+            !matches!(p.objects[*k].kind, ObjectKind::Text | ObjectKind::Point)
+        }
+        FactKind::Place {
+            at: PointRef::Pin { .. } | PointRef::SymbolPin { .. } | PointRef::PinPosition { .. },
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
 /// The level `p` as if the absolute coordinate `f` on `axis` were not written. A fact of one member
 /// holds wherever it is: it stands in the fact's place, so that the facts keep their order and their
 /// numbers.
@@ -149,9 +167,27 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
                 continue;
             }
         }
-        let shift = match &grid {
-            Some(g) => (&value / g).floor() * g,
-            None => value,
+        // by the least coordinate, whatever the order the facts are written in; of the symbols, as it
+        // is, so that a symbol the solve places is on the grid of those written; of texts and points
+        // alone, rounded down to the grid, so that the symbols are on the grid itself
+        let Some(values) = absolute
+            .iter()
+            .map(|&f| on(&problem.facts[f].kind, axis).and_then(from_f64).map(|v| (v, of_symbol(problem, f))))
+            .collect::<Option<Vec<(Q, bool)>>>()
+        else {
+            continue;
+        };
+        let least = |symbols: bool| {
+            values.iter().filter(|(_, s)| *s || !symbols).map(|(v, _)| v).fold(None, |m: Option<&Q>, v| match m {
+                Some(m) if m <= v => Some(m),
+                _ => Some(v),
+            })
+        };
+        let shift = match (least(true), least(false), &grid) {
+            (Some(v), ..) => v.clone(),
+            (None, Some(v), Some(g)) => (v / g).floor() * g,
+            (None, Some(v), None) => v.clone(),
+            (None, None, _) => continue,
         };
         if shift.is_zero() {
             continue;
@@ -533,6 +569,36 @@ mod tests {
         assert_eq!(other.report.kept, first.report.kept);
     }
 
+    #[test]
+    fn the_order_of_the_absolute_coordinates_changes_nothing() {
+        // the facts of the later statement come first: either way the level is moved by the least
+        let (_, one) = solved(";\n*   #R1 @PLACE(0, 0);\n*   #C1 @PLACE(20, 0)");
+        let (_, other) = solved(";\n*   #C1 @PLACE(20, 0);\n*   #R1 @PLACE(0, 0)");
+        assert_eq!(other.solution, one.solution);
+        // and of texts and points alone, by the least rounded down to the grid
+        let (_, one) = solved(";\n*   (0.5, 0.25) @TEXT(\"a note\");\n*   (9.5, 3.25) @TEXT(\"b note\")");
+        let (_, other) = solved(";\n*   (9.5, 3.25) @TEXT(\"b note\");\n*   (0.5, 0.25) @TEXT(\"a note\")");
+        let placed = |s: &Solved| {
+            // the two points are numbered in the order they are written
+            let mut at: Vec<_> =
+                s.solution.placements.iter().map(|pl| format!("{:?}", (pl.x, pl.y, pl.orient))).collect();
+            at.sort();
+            at
+        };
+        assert_eq!(placed(&other), placed(&one));
+    }
+
+    #[test]
+    fn moving_every_absolute_coordinate_of_symbols_by_any_amount_moves_the_drawing_alone() {
+        // the symbols the solve places take the grid of those written: by half a step, all of them
+        let (_, first) = solved(";\n*   #R1 @PLACE(0, 0);\n*   #C1 @PLACE(20, 0)");
+        for (dx, dy) in [(0.5, 0.0), (-7.25, 0.5), (3.0, -2.0)] {
+            let (_, other) = solved(&format!(";\n*   #R1 @PLACE({dx}, {dy});\n*   #C1 @PLACE({}, {dy})", 20.0 + dx));
+            assert_eq!(other.solution, moved(&first.solution, (dx, dy)), "by ({dx}, {dy})");
+            assert_eq!(other.report.kept, first.report.kept);
+        }
+    }
+
     /// A clock that each reading moves on by a second.
     struct Ticks(std::cell::Cell<u64>);
     impl crate::Clock for Ticks {
@@ -644,14 +710,13 @@ mod tests {
 
     #[test]
     fn a_drawing_solved_as_written_too_far_out_to_hold_says_so() {
-        // the first coordinate, of C1, at 0 moves nothing: the axis is solved as written, and R2,
-        // 1 from R1 at -10^18, is not on a float
+        // the least coordinate, of R1, at 0 moves nothing: the axis is solved as written, and R2,
+        // 1 left of C1 at 10^18, is not on a float
         let p = level(
-            ";\n*   #R1 @PLACE(-1000000000000000000, 0);\n*   #C1 @PLACE(0, 0);\n\
-             *   #R1 #R2 @DISTANCE(\"left-to-right\", exact=1)",
+            ";\n*   #R1 @PLACE(0, 0);\n*   #C1 @PLACE(1000000000000000000, 0);\n\
+             *   #R2 #C1 @DISTANCE(\"left-to-right\", exact=1)",
         );
-        let first = &p.facts[on_x(&p)[0]].kind;
-        assert!(matches!(first, rnl_runtime::problem::FactKind::Place { value, .. } if *value == 0.0), "{first:?}");
+        assert!(super::of(&p, &SolverOptions::without_time_limit(), true).is_none());
         let s = solve(&p, &SolverOptions::without_time_limit());
         assert!(s.report.discarded.is_empty(), "{:?}", s.report.discarded);
         assert!(
