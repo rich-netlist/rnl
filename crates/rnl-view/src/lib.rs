@@ -27,8 +27,9 @@ mod snapshot;
 mod types;
 mod workspace;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 use rnl_runtime::diag::Sink;
 use rnl_runtime::host::format::Reading;
@@ -1069,12 +1070,19 @@ pub fn status_lines(r: &Interpretation) -> Vec<String> {
     r.model.levels.iter().filter_map(|lv| level_status(lv).map(|s| format!("status {}: {s}", lv.title))).collect()
 }
 
+/// The bundled packages ([`bundled`]), made once and shared by every workspace.
+static BUNDLED_FILES: LazyLock<MemoryProvider> = LazyLock::new(bundled);
+
 /// The frontend's files with the bundled packages under them. It notes the files asked for that
 /// the frontend does not have.
 struct Workspace<'a> {
     files: &'a dyn Provider,
-    bundled: MemoryProvider,
+    bundled: &'static MemoryProvider,
     missing: RefCell<Vec<String>>,
+    /// The first file of the frontend's read through the workspace, the entry of a call, with its
+    /// text: the entry is read to find whether it is there, its format and whether it is a
+    /// package, and to read it, and each time after the first it is taken from here.
+    first: OnceCell<(String, Option<String>)>,
     /// The files set to the format `rnl` ([`BuildOptions::formats`]): packages that USE-PACKAGE finds
     /// by name (16.2), before those of the package directories, whatever their suffix.
     packages: Vec<String>,
@@ -1109,7 +1117,15 @@ impl Workspace<'_> {
                 others.push(files.path_key(&path));
             }
         }
-        Workspace { files, bundled: bundled(), missing: RefCell::new(Vec::new()), packages, others, cache: None }
+        Workspace {
+            files,
+            bundled: &BUNDLED_FILES,
+            missing: RefCell::new(Vec::new()),
+            first: OnceCell::new(),
+            packages,
+            others,
+            cache: None,
+        }
     }
 
     /// Whether a package file of the frontend's package directories or pool stays one: not when
@@ -1131,7 +1147,14 @@ impl Provider for Workspace<'_> {
         if path.starts_with(BUNDLED_DIR) {
             return self.bundled.read(path);
         }
+        if let Some((first, text)) = self.first.get().filter(|(first, _)| first == path) {
+            debug_assert!(text.is_some() || self.missing.borrow().contains(first));
+            return text.clone();
+        }
         let text = self.files.read(path);
+        if self.first.get().is_none() {
+            let _ = self.first.set((path.to_string(), text.clone()));
+        }
         if text.is_none() {
             let mut missing = self.missing.borrow_mut();
             if !missing.iter().any(|m| m == path) {
@@ -1251,6 +1274,27 @@ C1 a 0 1p
         assert!(d.levels[0].svg.as_ref().is_some_and(|s| s.starts_with("<svg")) && !d.levels[0].empty);
         assert_eq!(d.levels[0].hits.iter().filter(|h| h.kind == "box").count(), 2);
         assert!(d.missing.is_empty(), "{:?}", d.missing);
+    }
+
+    /// Files in memory, with the number of times each is read.
+    struct Counting(MemoryProvider, RefCell<BTreeMap<String, usize>>);
+
+    impl Provider for Counting {
+        fn read(&self, path: &str) -> Option<String> {
+            *self.1.borrow_mut().entry(path.to_string()).or_default() += 1;
+            self.0.read(path)
+        }
+    }
+
+    #[test]
+    fn the_entry_is_read_once() {
+        // it is read to find whether it is there, its format and whether it is a package, and to
+        // read it: once from the frontend's files, then from the workspace
+        let files = Counting(MemoryProvider::new().with("a.sp", NETLIST), RefCell::default());
+        build("a.sp", &files, &BuildOptions::default()).unwrap();
+        outline("a.sp", &files, &BuildOptions::default()).unwrap();
+        interpret("a.sp", None, &files, &Options::default()).unwrap();
+        assert_eq!(files.1.into_inner().get("a.sp"), Some(&3));
     }
 
     #[test]
