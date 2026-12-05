@@ -2,9 +2,7 @@
 //! `rnl solver-defaults --json` prints it, and the solver's WebAssembly module gives it.
 //!
 //! It is [`rnl_solver::settings_table`] with the stages of a solve's progress
-//! ([`crate::progress::STAGES`]), each with the layouts it applies to. Fields are only ever added;
-//! a field that does not apply to a row is left out, `applies` among them where a row applies to
-//! every layout.
+//! ([`crate::progress::STAGES`]). A field that does not apply to a row is left out.
 
 use serde_json::{json, Map, Value};
 
@@ -44,8 +42,7 @@ pub fn settings_table_json() -> Value {
             if let Some(what) = s.false_what {
                 row.insert("false_what".into(), json!(what));
             }
-            for (name, w) in [("applies", s.applies), ("shown_when", s.shown_when), ("required_when", s.required_when)]
-            {
+            for (name, w) in [("shown_when", s.shown_when), ("required_when", s.required_when)] {
                 if !w.is_empty() {
                     row.insert(name.into(), when(w));
                 }
@@ -68,23 +65,7 @@ pub fn settings_table_json() -> Value {
             Value::Object(row)
         })
         .collect();
-    let applies = |row: &mut Map<String, Value>, w: rnl_solver::When| {
-        if !w.is_empty() {
-            row.insert("applies".into(), when(w));
-        }
-    };
-    let objectives: Vec<Value> = t
-        .objectives
-        .iter()
-        .map(|o| {
-            let mut row = Map::new();
-            row.insert("name".into(), json!(o.name));
-            row.insert("what".into(), json!(o.what));
-            row.insert("implemented".into(), json!(o.implemented));
-            applies(&mut row, o.applies);
-            Value::Object(row)
-        })
-        .collect();
+    let objectives: Vec<Value> = t.objectives.iter().map(|o| json!({"name": o.name, "what": o.what})).collect();
     let layers: Vec<Value> = t
         .default_objectives
         .iter()
@@ -95,16 +76,8 @@ pub fn settings_table_json() -> Value {
         })
         .collect();
     let groups: Vec<Value> = t.groups.iter().map(|g| json!({"name": g.name, "what": g.what})).collect();
-    let stages: Vec<Value> = crate::progress::STAGES
-        .iter()
-        .map(|(name, what)| {
-            let mut row = Map::new();
-            row.insert("name".into(), json!(name));
-            row.insert("what".into(), json!(what));
-            applies(&mut row, rnl_solver::stage_applies(name));
-            Value::Object(row)
-        })
-        .collect();
+    let stages: Vec<Value> =
+        crate::progress::STAGES.iter().map(|(name, what)| json!({"name": name, "what": what})).collect();
     let ranks: Vec<Value> =
         t.lines_order.iter().map(|r| json!({"name": r.name, "what": r.what, "fixed": r.fixed})).collect();
     json!({
@@ -118,31 +91,16 @@ pub fn settings_table_json() -> Value {
     })
 }
 
-/// The layouts, as the table's `layout` setting lists them, its default first.
-pub fn layouts() -> Vec<&'static str> {
-    let t = rnl_solver::settings_table();
-    let row = t.settings.iter().find(|s| s.key == "layout").expect("the table has a layout setting");
-    let default = match &row.default {
-        Some(rnl_runtime::interp::obj::Lit::Str(s)) => s.as_str().to_string(),
-        _ => String::new(),
-    };
-    let mut out: Vec<&'static str> = row.choices.iter().map(|c| c.value).collect();
-    out.sort_by_key(|l| *l != default);
-    out
-}
-
 /// Whether a setting with the key `key` is used, the value of each setting being `value`: its
-/// row's `applies` and `shown_when` each hold for it, every key they name having one of the
-/// values listed. A key the table does not list is taken as used.
+/// row's `shown_when` holds for it, every key it names having one of the values listed. A key the
+/// table does not list is taken as used.
 pub fn used(key: &str, value: &dyn Fn(&str) -> Option<String>) -> bool {
     let t = rnl_solver::settings_table();
     let Some(row) = t.settings.iter().find(|s| s.key == key) else { return true };
-    [row.applies, row.shown_when]
-        .iter()
-        .all(|w| w.iter().all(|(k, values)| value(k).is_none_or(|v| values.contains(&v.as_str()))))
+    row.shown_when.iter().all(|(k, values)| value(k).is_none_or(|v| values.contains(&v.as_str())))
 }
 
-/// A setting's value as `applies` and `shown_when` name it: a string as it is, another as JSON.
+/// A setting's value as `shown_when` names it: a string as it is, another as JSON.
 pub fn shown_value(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -150,61 +108,18 @@ pub fn shown_value(value: &Value) -> String {
     }
 }
 
-/// The defaults of the solver that the layout `layout` uses, as RNL named parameters, its layout
-/// first: those of [`rnl_solver::SolverOptions::defaults_config`], without the ones the table says
-/// apply to other layouts or are shown only for other values of the defaults, such as
-/// `safety_seconds` under the default `limit`.
-pub fn defaults_for(layout: &str) -> String {
+/// What `rnl solver-defaults` prints: the defaults of the solver as RNL named parameters, those
+/// of [`rnl_solver::SolverOptions::defaults_config`] without the ones the table shows only for
+/// other values of the defaults, such as `safety_seconds` under the default `limit`.
+pub fn defaults_text() -> String {
     let defaults = rnl_runtime::solver_settings::parse_overrides(&rnl_solver::SolverOptions::defaults_config())
         .unwrap_or_default();
     let value = |key: &str| -> Option<String> {
-        if key == "layout" {
-            return Some(layout.to_string());
-        }
         defaults.iter().find(|s| s.key == key).map(|s| shown_value(&crate::solve::setting_json(&s.value)))
     };
-    let mut items = vec![format!("layout=\"{layout}\"")];
-    for s in defaults.iter().filter(|s| s.key != "layout" && used(&s.key, &value)) {
-        items.push(format!("{}={}", s.key, s.value.show()));
-    }
+    let items: Vec<String> =
+        defaults.iter().filter(|s| used(&s.key, &value)).map(|s| format!("{}={}", s.key, s.value.show())).collect();
     items.join(", ")
-}
-
-/// What `rnl solver-defaults` prints: for each layout, the default first, or for `layout` alone,
-/// a line of the defaults it uses ([`defaults_for`]).
-pub fn defaults_text(layout: Option<&str>) -> String {
-    match layout {
-        Some(layout) => defaults_for(layout),
-        None => layouts().into_iter().map(defaults_for).collect::<Vec<_>>().join(
-            "
-",
-        ),
-    }
-}
-
-/// The table as [`settings_table_json`] gives it, for `layout` alone when one is given: its
-/// settings, objectives and stages that apply to that layout, the order of the lines layout only
-/// for it, and `layout`, the layout it is for.
-pub fn settings_table_json_for(layout: Option<&str>) -> Value {
-    let mut t = settings_table_json();
-    let Some(layout) = layout else { return t };
-    let applies = |row: &Value| {
-        row.get("applies")
-            .and_then(|a| a.get("layout"))
-            .and_then(Value::as_array)
-            .is_none_or(|layouts| layouts.iter().any(|l| l == layout))
-    };
-    for list in ["settings", "objectives", "stages"] {
-        if let Some(rows) = t[list].as_array_mut() {
-            rows.retain(applies);
-        }
-    }
-    let map = t.as_object_mut().unwrap();
-    if layout != "lines" {
-        map.remove("lines_order");
-    }
-    map.insert("layout".into(), json!(layout));
-    t
 }
 
 /// A whole number as an integer, as a page reads it, and another as it is.
@@ -219,12 +134,12 @@ mod tests {
     #[test]
     fn the_table_as_json() {
         let t = settings_table_json();
-        assert_eq!(t["version"], 1);
+        assert_eq!(t["version"], 2);
         let setting = |key: &str| t["settings"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap().clone();
-        assert_eq!(setting("layout")["default"], "lines");
-        assert_eq!(setting("layout")["type"], "choice");
-        assert_eq!(setting("layout")["choices"].as_array().unwrap().len(), 2);
-        assert_eq!(setting("spacing_x")["applies"], json!({"layout": ["lines"]}));
+        // the layout is no setting since the group-tree layout's choice went, and no row says the
+        // layouts it applies to
+        assert!(!t["settings"].as_array().unwrap().iter().any(|s| s["key"] == "layout"));
+        assert!(t["settings"].as_array().unwrap().iter().all(|s| s.get("applies").is_none()));
         assert_eq!((setting("spacing_x")["min"].clone(), setting("spacing_x")["max"].clone()), (json!(-1), json!(20)));
         assert_eq!(setting("grid")["type"], "number-or-false");
         assert_eq!(setting("grid")["min_exclusive"], 0);
@@ -247,29 +162,21 @@ mod tests {
         let nudge = setting("nudge_wires");
         assert_eq!((nudge["type"].clone(), nudge["default"].clone()), (json!("boolean"), json!(true)));
         assert_eq!((nudge["in_file"].clone(), nudge["group"].clone()), (json!(true), json!("layout")));
-        assert_eq!(nudge["applies"], json!({"layout": ["lines"]}));
         assert_eq!(setting("objectives")["default"], rnl_solver::DEFAULT_LAYERS.join(","));
         // an array of whole numbers says how many, and what each is
         let weights = setting("lines_weights");
         assert_eq!((weights["type"].clone(), weights["default"].clone()), (json!("integers"), json!([1, 4])));
         assert_eq!((weights["length"].clone(), weights["labels"].clone()), (json!(2), json!(["crossing", "bend"])));
         assert_eq!((weights["min"].clone(), weights["max"].clone()), (json!(0), json!(1000)));
-        assert_eq!(weights["applies"], json!({"layout": ["lines"]}));
         assert!(setting("grid").get("length").is_none() && setting("grid").get("labels").is_none());
         assert_eq!(t["objectives"].as_array().unwrap().len(), rnl_solver::OBJECTIVES.len());
-        assert_eq!(
-            t["default_objectives"][0],
-            json!({"items": [{"name": "current_direction", "weight": 1}], "tolerance": 0})
-        );
+        assert_eq!(t["default_objectives"], json!([{"items": [{"name": "crowding", "weight": 1}], "tolerance": 0}]));
         let objective =
             |name: &str| t["objectives"].as_array().unwrap().iter().find(|o| o["name"] == name).unwrap().clone();
-        assert!(objective("crowding").get("applies").is_none());
-        assert_eq!(objective("turns")["applies"], json!({"layout": ["tree"]}));
+        assert_eq!(objective("crowding"), json!({"name": "crowding", "what": objective("crowding")["what"]}));
         let stage = |name: &str| t["stages"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap().clone();
-        assert!(!t["stages"].as_array().unwrap().iter().any(|s| s["name"] == "search"));
-        assert_eq!(stage("tree")["applies"], json!({"layout": ["tree"]}));
-        assert_eq!(stage("lines")["applies"], json!({"layout": ["lines"]}));
-        assert!(stage("resolve").get("applies").is_none());
+        assert!(!t["stages"].as_array().unwrap().iter().any(|s| s["name"] == "search" || s["name"] == "tree"));
+        assert_eq!(stage("lines"), json!({"name": "lines", "what": "Laying out along the signal lines"}));
         assert_eq!(t["lines_order"]["ranks"].as_array().unwrap().len(), rnl_solver::LINES_ORDER.len());
         assert_eq!(
             t["lines_order"]["ranks"][0],
@@ -280,7 +187,6 @@ mod tests {
         assert_eq!(order["type"], json!("objectives"));
         assert_eq!(order["default"], json!(rnl_solver::SolverOptions::default().settings.lines_order.canonical()));
         assert_eq!(order["tolerance"], json!(false));
-        assert_eq!(order["applies"], json!({"layout": ["lines"]}));
         let movable: Vec<Value> = t["lines_order"]["ranks"]
             .as_array()
             .unwrap()

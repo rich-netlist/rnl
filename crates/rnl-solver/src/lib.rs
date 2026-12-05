@@ -25,16 +25,15 @@
 //!   `model`, `orient`, `resolve`);
 //! - the structure of the level: devices, nets, current depth, groups, what is left to decide
 //!   (`structure`, `group_tree`, `objectives`);
-//! - one of two layouts, which the setting `layout` chooses (14.10): the line layout, the default
-//!   (`lines`, which starts from the group tree's arrangement), and the group-tree layout (`tree`),
-//!   each placing its drawings by a lexicographic LP (`coords`), routing them (`route`) and
-//!   ranking them (`score`). The first note of the report says which one solved the level.
+//! - the line layout (`lines`), which starts from the arrangement of the group tree (`tree`), each
+//!   placing its drawings by a lexicographic LP (`coords`), routing them (`route`) and ranking
+//!   them (`score`). The first note of the report says how the level was solved.
 //!
 //! The solver solves RNL 0.4 levels: a level of another version is refused with an error.
 //!
 //! [`resolve()`] resolves the facts of a level as 8.5 says, exactly, and gives a witness, a
 //! placement that satisfies every fact kept. [`solve`] then analyses the structure of the level,
-//! lays it out in the layout its settings ask for, every fact kept holding exactly, routes its
+//! lays it out in the line layout, every fact kept holding exactly, routes its
 //! ROUTEs around the symbols (13.7), with branch points and junctions (13.2), and takes the best
 //! drawing by the layout's order. `rnl solve` (in `rnl-cli`) solves every level of a document and
 //! writes the records back.
@@ -81,9 +80,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rnl_runtime::problem::FactKind;
 
 pub use budget::{BudgetProgress, BudgetReport, ProgressKind, RunLimit, StopReason};
-pub use config::{
-    is_run_setting, Layout, LinesWeights, SettingFrom, SettingProblem, Settings, SettingsCheck, VirtualWeight,
-};
+pub use config::{is_run_setting, LinesWeights, SettingFrom, SettingProblem, Settings, SettingsCheck, VirtualWeight};
 pub use holds::{fact_holds, holds_as_drawn, problem_fact_holds_as_drawn};
 pub use lines::engine::{LayoutSkeleton, LineKind, SkeletonItem, SkeletonLine, SkeletonTable, SkeletonTree};
 pub use options::{
@@ -94,8 +91,8 @@ pub use resolve::Resolved;
 pub use rnl_runtime::problem::LevelProblem;
 pub use rnl_runtime::solution::Solution;
 pub use table::{
-    settings_table, stage_applies, ObjectiveRow, OrderRow, SettingChoice, SettingGroup, SettingKind, SettingRow,
-    SettingsTable, When, LINES_ORDER, LINES_ORDER_WHAT, SETTINGS_TABLE_VERSION,
+    settings_table, ObjectiveRow, OrderRow, SettingChoice, SettingGroup, SettingKind, SettingRow, SettingsTable, When,
+    LINES_ORDER, LINES_ORDER_WHAT, SETTINGS_TABLE_VERSION,
 };
 
 /// The `author` the solver writes in the head of its record (2.8, chapter 17).
@@ -139,9 +136,8 @@ pub struct SolveReport {
     /// priority low only when [`SolverOptions::hints_for_low`] asks for its hints. In the order of
     /// [`Statement`]: by where the statement is written, then by usage.
     pub statements: BTreeMap<Statement, StatementHint>,
-    /// The objectives that are on but have nothing to work with, such as the current direction
-    /// without a CURRENT on a pin with a direction, or that this version does not compute: one
-    /// sentence each.
+    /// The objectives given that are on but have nothing to work with, such as `misleading`
+    /// where nothing is drawn as wires: one sentence each.
     pub inert_objectives: Vec<String>,
     /// The ROUTEs whose nets the router could not join into one tree (13.7), in the order of the
     /// ROUTEs. The wires it made for them are in the solution all the same; a viewer draws flight
@@ -430,14 +426,12 @@ pub fn respace_with_clock(
         return Err("the record of the solver places nothing".into());
     }
     let from = driver::Respace { previous, refused: std::cell::RefCell::new(None) };
-    let mut solved = budget::without(|| {
+    let solved = budget::without(|| {
         solve_isolated(problem, None, options, clock, true, |p, o, c| driver::respace(p, o, c, &from))
     });
     if let Some(why) = from.refused.into_inner() {
         return Err(why);
     }
-    // the warning is of a solve, whose row and tree layouts keep their gaps; a respace spaces any of them
-    solved.report.warnings.retain(|w| !config::is_spacing_unused(w));
     Ok(solved)
 }
 
@@ -453,8 +447,8 @@ fn refused(problem: &LevelProblem) -> Option<Solved> {
     })
 }
 
-/// `by_layout` says that `run` lays the level out by the layout of the options, as a solve does:
-/// the skeleton experiment has an engine of its own, whatever the layout is.
+/// `by_layout` says that `run` lays the level out in the lines layout, as a solve does: the skeleton
+/// experiment has an engine of its own.
 /// `given` is the level as the caller gave it, when `problem` is that level in its gauge
 /// ([`gauge`]): the profile names the level by its hash.
 fn solve_isolated(
@@ -502,9 +496,9 @@ fn solve_isolated(
             let (limit, safety) = run_limits(options, clock);
             let ((mut solved, tree_stop), report) =
                 budget::with(clock, limit, safety, || (run(problem, options, clock), budget::tree_stop()));
-            // the lines layout keeps a seed or no limit as it is; the others replay by their work
-            let lines = by_layout && options.settings.layout == Layout::Lines;
-            let replay_limit = if lines && matches!(limit, RunLimit::Seed | RunLimit::Unlimited) {
+            // the lines layout keeps a seed or no limit as it is; the skeleton experiment replays by
+            // its work
+            let replay_limit = if by_layout && matches!(limit, RunLimit::Seed | RunLimit::Unlimited) {
                 limit
             } else {
                 RunLimit::Work(report.work)

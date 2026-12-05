@@ -91,10 +91,8 @@ export interface Checked {
   ok: boolean;
   levels: {
     title: string | null;
-    /** The layout in effect: "lines" or "tree". */
-    layout: string;
     settings: Record<string, CheckedSetting>;
-    /** The keys of `settings` that the layout does not use, or that are shown only for other values of the settings. */
+    /** The keys of `settings` that are shown only for other values of the settings. */
     unused: string[];
     warnings: CheckedProblem[];
     errors: CheckedProblem[];
@@ -120,8 +118,6 @@ export interface SettingRow {
   in_file: boolean;
   what: string;
   false_what?: string;
-  /** Where the solver uses it, by the values of other settings. */
-  applies?: Record<string, string[]>;
   shown_when?: Record<string, string[]>;
   required_when?: Record<string, string[]>;
 }
@@ -130,11 +126,11 @@ export interface SettingsTable {
   version: number;
   groups: { name: string; what: string }[];
   settings: SettingRow[];
-  /** Each with the layouts that take it, `applies`, left out when every layout does. */
-  objectives: { name: string; what: string; implemented: boolean; applies?: Record<string, string[]> }[];
+  /** The objectives a solve may be given. */
+  objectives: { name: string; what: string }[];
   default_objectives: { items: { name: string; weight: number }[]; tolerance: number }[];
-  /** Each with the layouts that pass through it, `applies`, left out when every solve does. */
-  stages: { name: string; what: string; applies?: Record<string, string[]> }[];
+  /** The stages of a solve's progress. */
+  stages: { name: string; what: string }[];
   /** How the line layout ranks its drawings, first rank first: shown, not set. */
   lines_order: { what: string; ranks: { name: string; what: string }[] };
 }

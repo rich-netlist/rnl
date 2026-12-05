@@ -310,10 +310,10 @@ R2 b c 1k
     let p = &interpreted.problems[0];
     assert_eq!(p.usages.iter().filter(|u| u.parent.is_some()).count(), 2);
     assert!(p.facts.iter().filter(|f| !f.chain.is_empty()).count() >= 12);
-    for layout in [crate::Layout::Lines, crate::Layout::Tree] {
-        let mut options = SolverOptions::without_time_limit();
-        options.settings.layout = layout;
-        let (solved, exact) = crate::driver::solve_exact(p, &options);
+    for tree in [false, true] {
+        let options = SolverOptions::without_time_limit();
+        let solve = || crate::driver::solve_exact(p, &options);
+        let (solved, exact) = if tree { crate::driver::tree_only(solve) } else { solve() };
         assert_eq!(solved.report.kept.len(), p.facts.len());
         let s = &exact.structure;
         let compacted = compact(p, s, &exact.placed, &exact.routing, &|_| true, &options, &mut Work::default());
@@ -338,7 +338,7 @@ R2 b c 1k
                         &Q::zero()
                     ),
                     Some(true),
-                    "{layout:?}: {:?}",
+                    "tree {tree}: {:?}",
                     p.facts[f]
                 );
             }

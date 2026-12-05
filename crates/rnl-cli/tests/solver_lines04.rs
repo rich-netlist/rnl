@@ -5,7 +5,7 @@ use rnl_solver::{Clock, SolverOptions, StoppedClock};
 use std::{cell::Cell, path::Path};
 
 const SOURCE: &str = r#"* line layout
-* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(layout="lines",limit="seed") }
+* @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(limit="seed") }
 R1 a shared 1k
 R2 shared b 2k
 * @RNL {
@@ -30,8 +30,7 @@ impl Clock for Ticks {
 }
 
 #[test]
-fn lines_is_the_default_and_its_seed_result_reopens_solved() {
-    assert_eq!(SolverOptions::default().settings.layout, rnl_solver::Layout::Lines);
+fn a_seed_result_of_the_lines_layout_reopens_solved() {
     let files = MemoryProvider::new().with("main.sp", SOURCE);
     let result = solve_with_clock(Path::new("main.sp"), &files, &options(""), &StoppedClock).unwrap();
     assert_eq!(result.errors, 0, "{result:?}");
@@ -117,9 +116,7 @@ fn line_results_complete_configured_junctions_and_replay_the_written_file() {
             )
         };
         let files = MemoryProvider::new().with("main.sp", &source);
-        let seed =
-            solve_with_clock(Path::new("main.sp"), &files, &options("layout=\"lines\",limit=\"seed\""), &StoppedClock)
-                .unwrap();
+        let seed = solve_with_clock(Path::new("main.sp"), &files, &options("limit=\"seed\""), &StoppedClock).unwrap();
         assert_eq!(seed.errors, 0, "{seed:?}");
         assert!(seed.levels[0].solved.report.skeleton.is_some());
         let file = seed.files.iter().find(|file| file.path == "main.sp").unwrap();

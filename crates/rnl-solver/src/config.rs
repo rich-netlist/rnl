@@ -12,14 +12,6 @@ use crate::objectives::Objective;
 use crate::{RunLimit, SolverOptions};
 use std::collections::BTreeMap;
 
-/// The layout engine used for a level: the lines layout unless another is asked for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Layout {
-    Tree,
-    #[default]
-    Lines,
-}
-
 /// The weights of a crossing and of a bend by which the lines layout ranks its drawings, the
 /// group-tree layout it starts from and the choice between the two, and routes its tracks:
 /// `crossing × crossings + bend × bends`, after the facts, the false joins, the annotations, the
@@ -101,7 +93,6 @@ impl VirtualWeight {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    pub layout: Layout,
     /// The definition literal, normalized after the runtime resolves it for writing.
     pub junction: Option<String>,
     pub legacy_alias: bool,
@@ -135,7 +126,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            layout: Layout::default(),
             junction: None,
             legacy_alias: false,
             spacing: [0, 0],
@@ -169,7 +159,6 @@ fn known(key: &str) -> bool {
         || matches!(
             key,
             "junction"
-                | "layout"
                 | "spacing_x"
                 | "spacing_y"
                 | "join_trees"
@@ -211,13 +200,6 @@ fn apply(o: &mut SolverOptions, s: &SolverSetting) -> Result<(), String> {
     match s.key.as_str() {
         "junction" => {
             o.settings.junction = Some(string(s)?.to_string());
-        }
-        "layout" => {
-            o.settings.layout = match string(s)? {
-                "tree" => Layout::Tree,
-                "lines" => Layout::Lines,
-                _ => return Err("layout must be \"tree\" or \"lines\"".into()),
-            }
         }
         "spacing_x" | "spacing_y" => {
             let n = number(s)?;
@@ -474,80 +456,11 @@ fn apply_tool(o: &mut SolverOptions, settings: &[SolverSetting]) -> Result<(), S
 pub(crate) const LINES_OBJECTIVES: [Objective; 4] =
     [Objective::Overlaps, Objective::Crowding, Objective::Misleading, Objective::WireOverSymbol];
 
-/// The name of a layout, as `layout` takes it.
-pub(crate) fn layout_name(layout: Layout) -> &'static str {
-    match layout {
-        Layout::Tree => "tree",
-        Layout::Lines => "lines",
-    }
-}
-
-/// Whether a warning of [`unused_by_layout`] is of a spacing, which respacing uses whatever the
-/// layout.
-pub(crate) fn is_spacing_unused(warning: &str) -> bool {
-    ["spacing_x", "spacing_y"].iter().any(|key| warning.starts_with(&format!("{key} is used only by")))
-}
-
-/// The settings in effect that the layout in effect does not use, each with its warning by its key:
-/// a setting the table says applies to other layouts (`applies`), with a value other than its
-/// default, and under the line layout, of objectives other than the default, the layers that hold
-/// none of [`LINES_OBJECTIVES`]: it takes a layer that holds one whole. Nothing is refused: a page
-/// that draws the table leaves out what does not apply to the layout it shows.
-pub(crate) fn unused_by_layout(o: &SolverOptions) -> Vec<SettingProblem> {
-    let d = SolverOptions::default();
-    let layout = layout_name(o.settings.layout);
-    let changed = [
-        ("spacing_x", o.settings.spacing[0] != d.settings.spacing[0]),
-        ("spacing_y", o.settings.spacing[1] != d.settings.spacing[1]),
-        ("tree_work", o.tree_work != d.tree_work),
-        ("lines_weights", o.settings.lines_weights != d.settings.lines_weights),
-        ("virtual_weight", o.settings.virtual_weight != d.settings.virtual_weight),
-        ("lines_order", o.settings.lines_order != d.settings.lines_order),
-        ("nudge_wires", o.settings.nudge_wires != d.settings.nudge_wires),
-    ];
-    let table = crate::table::settings_table();
-    let mut out = Vec::new();
-    for (key, changed) in changed {
-        let layouts = table.settings.iter().find(|r| r.key == key).and_then(|r| applies_to(r.applies));
-        let Some(layouts) = layouts.filter(|l| changed && !l.contains(&layout)) else { continue };
-        let by = format!("{} layout{}", layouts.join(" and "), if layouts.len() > 1 { "s" } else { "" });
-        let respace = if key.starts_with("spacing") { " and by respacing" } else { "" };
-        let message = format!("{key} is used only by the {by}{respace}; it is ignored under layout \"{layout}\"");
-        out.push(SettingProblem::new(Some(key), message));
-    }
-    if o.settings.layout == Layout::Lines && o.objectives != d.objectives {
-        // a layer that holds one of them is taken whole, its other objectives with it (`lines::Rank`)
-        let takes = |name: &str| Objective::from_name(name).is_some_and(|o| LINES_OBJECTIVES.contains(&o));
-        let mut ignored: Vec<&str> = Vec::new();
-        for layer in o.objectives.layers.iter().filter(|l| !l.items.iter().any(|(name, _)| takes(name))) {
-            for (name, _) in &layer.items {
-                if !ignored.contains(&name.as_str()) {
-                    ignored.push(name);
-                }
-            }
-        }
-        if !ignored.is_empty() {
-            let message = format!(
-                "the lines layout takes only overlaps, crowding, misleading and wire_over_symbol; ignored under \
-                 layout \"lines\": {}",
-                ignored.join(", ")
-            );
-            out.push(SettingProblem::new(Some("objectives"), message));
-        }
-    }
-    out
-}
-
-/// The layouts a condition of the table names, where it is one on `layout`.
-fn applies_to(when: crate::table::When) -> Option<&'static [&'static str]> {
-    when.iter().find(|(key, _)| *key == "layout").map(|(_, values)| *values)
-}
-
 impl SolverOptions {
     /// Defaults in the syntax accepted by --solver-config.
     pub fn defaults_config() -> String {
         let d = Self::default();
-        format!("layout=\"lines\", spacing_x=0, spacing_y=0, lines_weights=[1, 4], lines_order=\"{}\", virtual_weight=0.5, join_trees=false, reroute_nets=false, nudge_wires=true, limit=\"time\", seconds=10, safety_seconds=30, tolerance={}, grid=1, astar_expansions={}", d.settings.lines_order.canonical(), rnl_runtime::geom::fmt_num(d.tolerance), d.budget.astar_expansions)
+        format!("spacing_x=0, spacing_y=0, lines_weights=[1, 4], lines_order=\"{}\", virtual_weight=0.5, join_trees=false, reroute_nets=false, nudge_wires=true, limit=\"time\", seconds=10, safety_seconds=30, tolerance={}, grid=1, astar_expansions={}", d.settings.lines_order.canonical(), rnl_runtime::geom::fmt_num(d.tolerance), d.budget.astar_expansions)
     }
     /// Parse tool settings using RNL literal syntax; reject invalid values before solving.
     pub fn with_config(&self, text: &str) -> Result<Self, String> {
@@ -573,7 +486,6 @@ impl SolverOptions {
             let value = crate::options::string_value(key, value.trim());
             match key {
                 "budget" => settings.extend(value.split(',').map(|p| p.replace(':', "="))),
-                "layout" => settings.push(format!("layout=\"{value}\"")),
                 "objectives" | "lines_order" => settings
                     .push(format!("{key}={}", Lit::Str(rnl_runtime::interp::obj::WStr::new(value, None)).show())),
                 "grid" | "time_limit" if value == "none" => settings.push(format!("{key}=false")),
@@ -676,7 +588,6 @@ impl SolverOptions {
                 values.remove(unused);
             }
         }
-        warnings.extend(unused_by_layout(&o));
         // a value of the file that is not taken is an error for its key, as one of the tool's is
         refused.extend(errors);
         SettingsCheck { values, warnings, errors: refused }
@@ -713,7 +624,6 @@ impl SolverOptions {
             // actually selected for writeback, including an explicit choice to draw no dots.
             out.settings.junction = Some(p.junction.effective().definition.clone().unwrap_or_default());
         }
-        warnings.extend(unused_by_layout(&out).into_iter().map(|p| p.message));
         out.settings.overrides.clear();
         (out, warnings, errors)
     }
@@ -966,81 +876,12 @@ mod tests {
         assert_eq!(effective.settings.spacing, [3, 6]);
         assert_eq!(effective.grid, Some(1.0));
         assert_eq!(effective.run_limit, Some(RunLimit::Time(2.0)));
-        // the lines layout, the default, spaces by the spacing: no warning of it; grid=0 of the
-        // file is an error for its key (14.10)
+        // the lines layout spaces by the spacing: no warning of it; grid=0 of the file is an error
+        // for its key (14.10)
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(warnings.iter().filter(|w| w.contains("tool-only")).count() == 2);
         assert_eq!(SolverOptions::parse(&effective.canonical()).unwrap(), effective);
-        // the group tree keeps its gaps, and says so, each spacing by its key
-        for layout in ["tree"] {
-            let (_, warnings, _) = o.with_config(&format!("layout=\"{layout}\"")).unwrap().for_problem(&p);
-            assert_eq!(warnings.len(), 5, "{layout} {warnings:?}");
-            for key in ["spacing_x", "spacing_y"] {
-                let said = format!(
-                    "{key} is used only by the lines layout and by respacing; it is ignored under layout \"{layout}\""
-                );
-                assert!(warnings.contains(&said), "{layout} {warnings:?}");
-            }
-        }
-    }
-
-    /// A setting that the layout in effect does not use is warned of by its key, where its value is
-    /// not its default, as the table's `applies` says; under the line layout, objectives that name
-    /// more than it takes. Nothing is refused.
-    #[test]
-    fn a_setting_the_layout_does_not_use_is_warned_of_by_its_key() {
-        let given = [
-            ("spacing_x", "3"),
-            ("spacing_y", "2"),
-            ("tree_work", "1000"),
-            ("lines_weights", "[2, 3]"),
-            ("virtual_weight", "0.25"),
-            ("lines_order", "\"area\""),
-            ("nudge_wires", "false"),
-        ];
-        let table = crate::table::settings_table();
-        for row in table.settings.iter().filter(|r| applies_to(r.applies).is_some()) {
-            assert!(given.iter().any(|(key, _)| *key == row.key), "{} has no value in this test", row.key);
-        }
-        for (key, value) in given {
-            let layouts = applies_to(table.settings.iter().find(|r| r.key == key).unwrap().applies).unwrap();
-            for layout in ["tree", "lines"] {
-                let text = format!("{key}={value},layout=\"{layout}\"");
-                let tool: Vec<_> = rnl_runtime::solver_settings::parse_overrides(&text)
-                    .unwrap()
-                    .into_iter()
-                    .map(|s| (s, false))
-                    .collect();
-                let check = SolverOptions::check_settings(&tool, None);
-                assert!(check.errors.is_empty(), "{key} {layout} {:?}", check.errors);
-                let warned = check.warnings.iter().any(|w| w.key.as_deref() == Some(key));
-                assert_eq!(warned, !layouts.contains(&layout), "{key} {layout} {:?}", check.warnings);
-            }
-        }
-        // the settings of the tool, applied
-        let applied = |text: &str| {
-            let mut o = SolverOptions::default();
-            apply_tool(&mut o, &rnl_runtime::solver_settings::parse_overrides(text).unwrap()).unwrap();
-            o
-        };
-        // a default, given, is no warning
-        assert!(unused_by_layout(&applied("layout=\"tree\",spacing_x=0")).is_empty());
-        assert_eq!(unused_by_layout(&applied("layout=\"lines\",spacing_x=3")).len(), 0);
-        assert_eq!(unused_by_layout(&applied("layout=\"tree\",spacing_x=3")).len(), 1);
-        let objectives = |layout: &str, text: &str| {
-            let o = applied(&format!("layout=\"{layout}\",objectives=\"{text}\""));
-            unused_by_layout(&o).into_iter().filter(|w| w.key.as_deref() == Some("objectives")).collect::<Vec<_>>()
-        };
-        // turns, in a layer with crowding, is taken with it
-        let said = objectives("lines", "overlaps,turns+crowding,crossings,area+aspect");
-        assert_eq!(said.len(), 1);
-        let ignored = "ignored under layout \"lines\": crossings, area, aspect";
-        assert!(said[0].message.ends_with(ignored), "{}", said[0].message);
-        assert!(objectives("lines", "overlaps,crowding+misleading,wire_over_symbol").is_empty());
-        assert!(objectives("tree", "turns,crossings").is_empty());
-        // the default objectives are no warning, whatever they name
-        assert!(unused_by_layout(&SolverOptions::default()).is_empty());
     }
 
     #[test]
@@ -1059,8 +900,7 @@ mod tests {
             "seconds=-1",
             "limit=\"work\"",
             "spacing_x=21",
-            "layout=\"missing\"",
-            "layout=\"rows\"",
+            "objectives=\"turns\"",
             "grid=0",
         ] {
             assert!(d.with_config(bad).is_err(), "{bad}");
@@ -1075,11 +915,10 @@ mod tests {
         let mut p = problem_of(Vec::new(), Vec::new());
         p.version = "0.4".into();
         for (bare, quoted) in [
-            ("layout=tree;grid=2", "layout=\"tree\";grid=2"),
-            ("grid=2;layout=lines", "grid=2;layout=\"lines\""),
+            ("grid=2;objectives=crowding", "grid=2;objectives=\"crowding\""),
             ("run=time:5;grid=2", "run=\"time:5\";grid=2"),
             ("search=seed;grid=2", "search=\"seed\";grid=2"),
-            ("objectives=wire_length;grid=2", "objectives=\"wire_length\";grid=2"),
+            ("objectives=misleading;grid=2", "objectives=\"misleading\";grid=2"),
             ("lines_order=area,length+wire_lines*2;grid=2", "lines_order=\"area,length+wire_lines*2\";grid=2"),
             ("lines_order=none;grid=2", "lines_order=\"none\";grid=2"),
         ] {
@@ -1090,11 +929,17 @@ mod tests {
             assert!(problems.is_empty(), "{quoted}: {problems:?}");
             assert_eq!(settings, SolverOptions::legacy_settings(bare).0, "{quoted}");
         }
-        assert_eq!(SolverOptions::parse("layout=\"tree\";grid=2").unwrap().settings.layout, crate::Layout::Tree);
+        // the layout is no setting since the group-tree layout's choice went
+        assert!(SolverOptions::parse("layout=lines").is_err());
         let order = d.with_legacy_config("lines_order=area,length+wire_lines*2").unwrap().for_problem(&p).0;
         assert_eq!(order.settings.lines_order.canonical(), "area,length+wire_lines*2");
         // a quote that does not close, or a number in quotes, is still wrong
-        for bad in ["layout=\"tree;grid=2", "layout=\"tr\"ee\";grid=2", "grid=\"2\";layout=tree", "beam=4"] {
+        for bad in [
+            "objectives=\"crowding;grid=2",
+            "objectives=\"cr\"owding\";grid=2",
+            "grid=\"2\";objectives=crowding",
+            "beam=4",
+        ] {
             assert!(d.with_legacy_config(bad).is_err(), "{bad}");
         }
     }

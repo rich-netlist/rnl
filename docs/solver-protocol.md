@@ -135,6 +135,10 @@ Version 3 adds source-version auto-wire semantics, arbitrary text angles and upr
 
 Version 4 adds annotations, existing-junction identity, and fatal annotation reporting. Version 3 programs could silently ignore these fields in some inputs and cannot safely process them. Version 4 required the independent executable and its caller to be upgraded together. The five result decision arrays retain their previous shapes.
 
+## Version 8
+
+Version 8 changes no field. The setting `layout` goes, with the group tree as a layout of its own: the canonical text of the options never names it, and refuses `layout=tree`. Its `objectives` name only those the line layout ranks by, `overlaps`, `crowding`, `misleading` and `wire_over_symbol`, `crowding` by default; the group tree it starts from ranks by fixed layers before them. A program of version 7 writes the twelve default layers of before, which this one refuses, so version 7 programs and version 8 programs reject each other's requests and results.
+
 ## Version 7
 
 Version 7 changes no field. The solver has no rows layout any more: a problem of another version than 0.4 is refused, the setting `layout` takes `"lines"` or `"tree"`, and the canonical text of the options no longer has `beam` or the budget's `candidates`, which a program of version 6 writes and this one refuses. Version 6 programs and version 7 programs reject each other's requests and results.

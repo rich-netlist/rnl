@@ -34,7 +34,7 @@ fn interpret(text: &str) -> rnl_runtime::Interpretation {
     r
 }
 
-fn exercise(astar_expansions: u64, expect_forced: bool) {
+fn exercise(astar_expansions: u64) {
     let r = interpret(SOURCE);
     let p = &r.problems[0];
     assert_eq!(p.routes.len(), 1);
@@ -43,19 +43,11 @@ fn exercise(astar_expansions: u64, expect_forced: bool) {
     let keys: BTreeSet<_> = original.iter().map(|p| p.pin_key().expect("electrical pin")).collect();
     assert_eq!(keys.len(), 2, "coordinates must not merge the pin identities");
 
-    // the group-tree layout's router, whose join through obstacles this is about
     let mut options = crate::untimed();
-    options.settings.layout = rnl_solver::Layout::Tree;
     options.budget.astar_expansions = astar_expansions;
     let solved = solve(p, &options);
     assert!(solved.report.errors.is_empty(), "{:?}", solved.report.errors);
     assert!(solved.report.unrouted.is_empty(), "{:?}", solved.report.unrouted);
-    assert_eq!(
-        solved.report.notes.iter().any(|n| n.contains("ROUTE trees joined through obstacles")),
-        expect_forced,
-        "{:?}",
-        solved.report.notes
-    );
     assert_eq!(solved.solution.wires.len(), 1, "zero-length connection must not disappear");
     let wire = &solved.solution.wires[0];
     assert_eq!(wire.route, 0);
@@ -87,10 +79,10 @@ fn exercise(astar_expansions: u64, expect_forced: bool) {
 
 #[test]
 fn shared_default_keeps_two_coincident_pin_handles() {
-    exercise(200_000, false);
+    exercise(200_000);
 }
 
 #[test]
 fn exhausted_astar_fallback_keeps_two_coincident_pin_handles() {
-    exercise(0, true);
+    exercise(0);
 }

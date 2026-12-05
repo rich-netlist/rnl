@@ -1,6 +1,6 @@
 # Line layout
 
-The line layout is the default for an RNL 0.4 level. A file can ask for the group-tree layout with `@SOLVER-CONFIG(layout="tree")`, and callers can select it through the solver options. The linked library, `rnl solve`, and the independent solver use the same engine.
+The line layout lays out every RNL 0.4 level; it starts from the arrangement of the [group tree](solver-group-tree.md), which no setting chooses on its own. The linked library, `rnl solve`, and the independent solver use the same engine.
 
 | Group-tree layout | Line layout |
 | --- | --- |

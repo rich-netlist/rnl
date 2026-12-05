@@ -2758,9 +2758,7 @@ mod tests {
 
     fn options() -> SolverOptions {
         let mut o = SolverOptions::without_time_limit();
-        o.settings.layout = crate::Layout::Tree;
-        o.objectives =
-            o.with_overrides("objectives=overlaps,crowding,misleading,wire_over_symbol,area").unwrap().objectives;
+        o.objectives = o.with_overrides("objectives=overlaps,crowding,misleading,wire_over_symbol").unwrap().objectives;
         o.safety_seconds = None;
         o
     }
@@ -2903,22 +2901,19 @@ mod tests {
         let p = problem();
         let mut o = options();
         o.run_limit = Some(crate::RunLimit::Seed);
-        let solved = crate::solve(&p, &o);
+        let solve = || crate::driver::tree_only(|| crate::solve(&p, &o));
+        let solved = solve();
         assert_eq!(solved.report.kept.len(), p.facts.len());
         assert!(solved.report.notes.iter().any(|n| n.contains("tree: the search tried")));
         assert!(solved.report.notes.iter().any(|n| n.contains("none of the next ones better")));
-        assert_eq!(solved, crate::solve(&p, &o));
-        assert_eq!(
-            SolverOptions::parse(solved.report.canonical_options.as_deref().unwrap()).unwrap().settings.layout,
-            crate::Layout::Tree
-        );
+        assert_eq!(solved, solve());
     }
 
     #[test]
     fn an_interrupted_challenger_cannot_replace_a_complete_tree_drawing() {
         let p = problem();
         let mut o = options();
-        o.objectives = o.with_overrides("objectives=area").unwrap().objectives;
+        o.objectives = crate::Objectives::none();
         let resolved = crate::resolve(&p, &o);
         let s = crate::structure::analyse(&p, &resolved, &o, crate::options::CAPS, &mut Work::default());
         let tree = Tree::new(&p, &s, &o);
@@ -2975,10 +2970,10 @@ mod tests {
         };
         for seconds in [0, 1, 10, 50, 100, 250, 500, 1000, 4000] {
             let o = SolverOptions { run_limit: Some(crate::RunLimit::Time(f64::from(seconds))), ..options() };
-            let timed = crate::solve_with_clock(&p, &o, &Ticks::default());
+            let timed = crate::driver::tree_only(|| crate::solve_with_clock(&p, &o, &Ticks::default()));
             let budget = timed.report.budget.unwrap();
             let work = SolverOptions { run_limit: Some(crate::RunLimit::Work(budget.work)), ..o };
-            let replay = crate::solve(&p, &work);
+            let replay = crate::driver::tree_only(|| crate::solve(&p, &work));
             assert_eq!(record(&timed), record(&replay), "cutoff {seconds}, work {}", budget.work);
             assert_eq!(timed.report.kept, replay.report.kept);
             let mut drawn = vec![rnl_runtime::previous::Drawn { at: [None, None], orient: None }; p.objects.len()];

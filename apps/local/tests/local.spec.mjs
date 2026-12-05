@@ -175,7 +175,8 @@ test("Solve > Settings draws its dialog from the program's table of the solver's
   const dialog = page.locator("dialog.dialog");
   await expect(dialog.locator(".dialog-title")).toHaveText("Solver Settings");
   await expect(dialog.locator("fieldset")).not.toHaveCount(0);
-  await expect(dialog.getByLabel("layout", { exact: true }).locator("option")).toHaveText(["tree", "lines"]);
+  await expect(dialog.getByLabel("limit", { exact: true }).locator("option")).toHaveText(["time", "work", "seed"]);
+  await expect(dialog.getByLabel("layout", { exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
   // the program's own check says which setting it refuses, and does not call a check that found errors a failure

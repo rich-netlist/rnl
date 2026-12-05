@@ -5,8 +5,10 @@
 //! The objectives are configured in **layers**: the objectives of a layer add up with their
 //! weights, layers rank lexicographically, the first layer first, and a value of a layer within its
 //! tolerance of the least value of that layer counts as equal to it. An objective left out is off:
-//! it is not computed, does not order candidates and breaks no ties. The default order of the
-//! layers is the prototype's, one objective per layer with weight 1 ([`DEFAULT_LAYERS`]).
+//! it is not computed, does not order candidates and breaks no ties. A solve may be given the
+//! objectives by which the lines layout ranks its drawings ([`OBJECTIVES`]), `crowding` by default
+//! ([`DEFAULT_LAYERS`]); the group-tree layout it starts from ranks by fixed layers before them
+//! ([`TREE_LAYERS`]).
 //!
 //! [`SolverOptions::canonical`] writes every setting that changes the result in a fixed order,
 //! numbers by `fmt_num`, so the same options give the same text, and so the same hash, on every
@@ -14,7 +16,7 @@
 //! reads some of its settings over other options, as `rnl solve --solver-options` does:
 //!
 //! ```text
-//! tolerance=0.000001;grid=1;objectives=current_direction,turns,…;budget=astar_expansions:200000;time_limit=5
+//! tolerance=0.000001;grid=1;objectives=crowding;budget=astar_expansions:200000;time_limit=5
 //! ```
 //!
 //! - `objectives` lists the layers in order, separated by `,`; the objectives of a layer are
@@ -31,46 +33,29 @@ use rnl_runtime::geom::{fmt_num, TOL};
 /// The time limit of the toolkit, in seconds: the standard does not fix one (the draft 0.3, 8.5).
 pub const DEFAULT_TIME_LIMIT: f64 = 5.0;
 
-/// The objectives the solver knows, by the names of the prototype (plan 5.4).
-pub const OBJECTIVES: [&str; 18] = [
+/// The objectives a solve may be given (`objectives`): those by which the lines layout ranks its
+/// drawings, after its fixed ranks and before `lines_order` ([`crate::table::LINES_ORDER`]).
+pub const OBJECTIVES: [&str; 4] = ["overlaps", "crowding", "misleading", "wire_over_symbol"];
+
+/// The layers the group-tree layout that the lines layout starts from ranks its arrangements by,
+/// before the objectives given ([`Objectives::in_force`]), one objective each with weight 1: the
+/// prototype's order, which the user kept on 2026-10-16 (plan 5.4). No setting changes them.
+pub(crate) const TREE_LAYERS: [&str; 9] = [
     "current_direction",
-    "ground_direction",
-    "signal_flow",
+    "turns",
     "component_alignment",
     "distribution",
     "symmetry",
-    "turns",
+    "area",
     "crossings",
     "wire_length",
-    "area",
     "aspect",
-    "terminal_wire_alignment",
-    "labels",
-    "bend_alignment",
-    "overlaps",
-    "crowding",
-    "misleading",
-    "wire_over_symbol",
 ];
 
-/// The default layers, one objective each with weight 1, in this order: the prototype's order,
-/// which the user kept on 2026-10-16 (plan 5.4), then `crowding`, so that the texts a 0.4 level
-/// writes over symbols or other texts decide between arrangements that the layers before leave
-/// equal, and the lines layout ranks its trees by them after the joins left (13.3).
-pub const DEFAULT_LAYERS: [&str; 12] = [
-    "current_direction",
-    "turns",
-    "ground_direction",
-    "component_alignment",
-    "distribution",
-    "symmetry",
-    "terminal_wire_alignment",
-    "area",
-    "crossings",
-    "wire_length",
-    "aspect",
-    "crowding",
-];
+/// The default layers: `crowding`, so that the texts a 0.4 level writes over symbols or other
+/// texts decide between arrangements that the group-tree layers leave equal, and the lines layout
+/// ranks its trees by them after the joins left (13.3).
+pub const DEFAULT_LAYERS: [&str; 1] = ["crowding"];
 
 /// The largest weight of an item of `lines_order`: a layer weighs a few items against each other,
 /// and a drawing cut short still ranks after every whole one.
@@ -187,7 +172,8 @@ impl LinesOrder {
 /// One layer of objectives: their weighted sum is one component of a candidate's score.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
-    /// The objectives, by name ([`OBJECTIVES`]), with their weights. Their order means nothing:
+    /// The objectives, by name ([`OBJECTIVES`], or [`TREE_LAYERS`] inside the solver), with their
+    /// weights. Their order means nothing:
     /// [`SolverOptions::parse`] gives them sorted by name, and the canonical text writes them so.
     pub items: Vec<(String, u32)>,
     /// Where candidates are ranked, a value of this layer no more than this above the least value
@@ -232,6 +218,14 @@ impl Objectives {
     /// Whether an objective is on.
     pub fn is_on(&self, name: &str) -> bool {
         self.layer_of(name).is_some()
+    }
+
+    /// The layers a solve ranks by: those of the group-tree layout the lines layout starts from
+    /// ([`TREE_LAYERS`]), then these.
+    pub(crate) fn in_force(&self) -> Objectives {
+        let mut layers: Vec<Layer> = TREE_LAYERS.iter().map(|name| Layer::single(name)).collect();
+        layers.extend(self.layers.iter().cloned());
+        Objectives { layers }
     }
 
     fn canonical(&self) -> String {
@@ -491,14 +485,13 @@ impl Default for SolverOptions {
     }
 }
 
-const KEYS: [&str; 19] = [
+const KEYS: [&str; 18] = [
     "tolerance",
     "grid",
     "objectives",
     "budget",
     "time_limit",
     "run",
-    "layout",
     "spacing_x",
     "spacing_y",
     "join_trees",
@@ -513,11 +506,11 @@ const KEYS: [&str; 19] = [
     "lines_order",
 ];
 
-/// The value of a key of the `key=value;…` text that takes a string, `layout`, `objectives`,
-/// `run` or `search`, without the double quotes the named syntax writes around a string:
-/// `layout="lines"` is `layout=lines`. Another value is as it is.
+/// The value of a key of the `key=value;…` text that takes a string, `objectives`, `run`,
+/// `search` or `lines_order`, without the double quotes the named syntax writes around a string:
+/// `objectives="crowding"` is `objectives=crowding`. Another value is as it is.
 pub(crate) fn string_value<'a>(key: &str, value: &'a str) -> &'a str {
-    if !matches!(key, "layout" | "objectives" | "run" | "search" | "lines_order") {
+    if !matches!(key, "objectives" | "run" | "search" | "lines_order") {
         return value;
     }
     match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
@@ -561,11 +554,6 @@ impl SolverOptions {
         if let Some(tree) = self.tree_work {
             text.push(';');
             text.push_str(&tree.setting());
-        }
-        // the default is not named: the text of the defaults is as it was before the lines layout
-        // became the default
-        if self.settings.layout == crate::Layout::Tree {
-            text.push_str(";layout=tree");
         }
         if self.settings.spacing != [0, 0] {
             text.push_str(&format!(";spacing_x={};spacing_y={}", self.settings.spacing[0], self.settings.spacing[1]));
@@ -645,13 +633,6 @@ impl SolverOptions {
                         None if value == "seed" => crate::RunLimit::Seed,
                         _ => return Err("run must be time:SECONDS, work:COUNT, seed or unlimited".into()),
                     });
-                }
-                "layout" => {
-                    options.settings.layout = match value {
-                        "tree" => crate::Layout::Tree,
-                        "lines" => crate::Layout::Lines,
-                        _ => return Err("layout must be tree or lines".into()),
-                    }
                 }
                 "spacing_x" | "spacing_y" => {
                     options.settings.spacing[usize::from(key == "spacing_y")] =
@@ -770,9 +751,7 @@ fn number(what: &str, text: &str) -> Result<f64, String> {
 mod tests {
     use super::*;
 
-    const DEFAULT: &str = "tolerance=0.000001;grid=1;objectives=current_direction,turns,ground_direction,\
-        component_alignment,distribution,symmetry,terminal_wire_alignment,area,crossings,wire_length,aspect,crowding;\
-        budget=astar_expansions:200000;time_limit=5";
+    const DEFAULT: &str = "tolerance=0.000001;grid=1;objectives=crowding;budget=astar_expansions:200000;time_limit=5";
 
     #[test]
     fn the_defaults_in_their_canonical_text() {
@@ -786,14 +765,18 @@ mod tests {
         assert_eq!(unlimited.canonical(), DEFAULT.replace(";time_limit=5", ";time_limit=none"));
         // the safety limit of wall-clock time is not among the settings the hash covers
         assert_eq!(SolverOptions { safety_seconds: None, ..SolverOptions::default() }.canonical(), DEFAULT);
-        assert_eq!(options.objectives.layers.len(), 12);
+        assert_eq!(options.objectives.layers.len(), 1);
         assert!(options
             .objectives
             .layers
             .iter()
             .all(|l| l.items.len() == 1 && l.items[0].1 == 1 && l.tolerance == 0.0));
-        assert_eq!(options.objectives.layer_of("turns"), Some(1));
-        assert!(!options.objectives.is_on("signal_flow"));
+        assert_eq!(options.objectives.layer_of("crowding"), Some(0));
+        // the group tree's layers come first in force, and are no setting
+        assert!(!options.objectives.is_on("turns"));
+        assert_eq!(options.objectives.in_force().layer_of("turns"), Some(1));
+        assert_eq!(options.objectives.in_force().layer_of("crowding"), Some(TREE_LAYERS.len()));
+        assert!(SolverOptions::parse("objectives=turns").unwrap_err().contains("no objective is called `turns`"));
         assert_eq!(options.validate(), Ok(()));
         // the groups of the facts of priority low are not all sought by default; asking for them
         // changes only the report, so not the canonical text, and no setting reads it (8.5, 7.6)
@@ -810,9 +793,9 @@ mod tests {
             grid: None,
             objectives: Objectives {
                 layers: vec![
-                    Layer::single("signal_flow"),
-                    Layer { items: vec![("area".to_string(), 1), ("wire_length".to_string(), 2)], tolerance: 0.5 },
-                    Layer { items: vec![("crossings".to_string(), 3)], tolerance: 0.0 },
+                    Layer::single("wire_over_symbol"),
+                    Layer { items: vec![("crowding".to_string(), 1), ("overlaps".to_string(), 2)], tolerance: 0.5 },
+                    Layer { items: vec![("misleading".to_string(), 3)], tolerance: 0.0 },
                 ],
             },
             budget: Budget { astar_expansions: 8 },
@@ -823,7 +806,7 @@ mod tests {
         let text = options.canonical();
         assert_eq!(
             text,
-            "tolerance=0.001;grid=none;objectives=signal_flow,area+wire_length*2~0.5,crossings*3;\
+            "tolerance=0.001;grid=none;objectives=wire_over_symbol,crowding+overlaps*2~0.5,misleading*3;\
              budget=astar_expansions:8;time_limit=none"
         );
         assert_eq!(SolverOptions::parse(&text), Ok(options.clone()));
@@ -937,17 +920,17 @@ mod tests {
 
     #[test]
     fn the_order_within_a_layer_means_nothing() {
-        let a = SolverOptions::parse("objectives=area+wire_length*2~0.5,turns").unwrap();
-        let b = SolverOptions::parse("objectives=wire_length*2+area~0.5,turns").unwrap();
+        let a = SolverOptions::parse("objectives=crowding+overlaps*2~0.5,misleading").unwrap();
+        let b = SolverOptions::parse("objectives=overlaps*2+crowding~0.5,misleading").unwrap();
         assert_eq!(a, b);
         assert_eq!(a.canonical(), b.canonical());
-        assert!(a.canonical().contains(";objectives=area+wire_length*2~0.5,turns;"));
+        assert!(a.canonical().contains(";objectives=crowding+overlaps*2~0.5,misleading;"));
         // options made in code with the items in another order are written alike too
         let mut c = a.clone();
         c.objectives.layers[0].items.reverse();
         assert_eq!(c.canonical(), a.canonical());
         // the order of the layers does mean something
-        let d = SolverOptions::parse("objectives=turns,area+wire_length*2~0.5").unwrap();
+        let d = SolverOptions::parse("objectives=misleading,crowding+overlaps*2~0.5").unwrap();
         assert_ne!(d.canonical(), a.canonical());
     }
 
@@ -959,9 +942,13 @@ mod tests {
         assert_eq!(options.budget, Budget { astar_expansions: 500 });
         assert_eq!(options.objectives, Objectives::default());
         assert_eq!(options.time_limit, Some(DEFAULT_TIME_LIMIT));
-        let options = options.with_overrides("objectives=turns + wire_length*3, area ~ 1e-3; tolerance=1e-4").unwrap();
+        let options =
+            options.with_overrides("objectives=overlaps + misleading*3, crowding ~ 1e-3; tolerance=1e-4").unwrap();
         assert_eq!(options.tolerance, 0.0001);
-        assert_eq!(options.objectives.layers[0].items, vec![("turns".to_string(), 1), ("wire_length".to_string(), 3)]);
+        assert_eq!(
+            options.objectives.layers[0].items,
+            vec![("misleading".to_string(), 3), ("overlaps".to_string(), 1)]
+        );
         assert_eq!(options.objectives.layers[1].tolerance, 0.001);
         assert_eq!(options.budget, Budget { astar_expansions: 500 });
         assert_eq!(SolverOptions::parse(""), Ok(SolverOptions::default()));
@@ -982,11 +969,11 @@ mod tests {
             "grid=x",
             "objectives=",
             "objectives=beauty",
-            "objectives=turns,turns",
-            "objectives=turns*0",
-            "objectives=turns*x",
-            "objectives=turns~-1",
-            "objectives=turns+",
+            "objectives=crowding,crowding",
+            "objectives=crowding*0",
+            "objectives=crowding*x",
+            "objectives=crowding~-1",
+            "objectives=crowding+",
             "budget=astar_expansions",
             "budget=speed:3",
             "budget=candidates:256",

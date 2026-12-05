@@ -603,7 +603,7 @@ fn a_new_dropped_constraint_is_not_excused_by_an_existing_drop() {
     let files = MemoryProvider::new().with("main.sp", &source);
     let options = SolveOptions {
         std: false,
-        solver: rnl_solver::SolverOptions::default().with_config("layout=\"lines\",limit=\"seed\"").unwrap(),
+        solver: rnl_solver::SolverOptions::default().with_config("limit=\"seed\"").unwrap(),
         ..Default::default()
     };
     // the new drop is the dot's, as the constraint names the dots: the dot is left out
@@ -642,7 +642,7 @@ fn existing_assertion_violation_is_preserved_but_a_new_one_is_rejected() {
         );
         let options = SolveOptions {
             std: false,
-            solver: rnl_solver::SolverOptions::default().with_config("layout=\"lines\",limit=\"seed\"").unwrap(),
+            solver: rnl_solver::SolverOptions::default().with_config("limit=\"seed\"").unwrap(),
             ..Default::default()
         };
         let result = solve_with_clock(Path::new("main.sp"), &files, &options, &rnl_solver::StoppedClock);

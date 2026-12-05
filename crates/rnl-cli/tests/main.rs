@@ -185,7 +185,6 @@ mod solver_config04;
 mod solver_lines04;
 mod solver_profile;
 mod solver_protocol;
-mod solver_tree04;
 mod solver_written04;
 mod specific_inclusions04;
 mod spectre_terminal_defaults;

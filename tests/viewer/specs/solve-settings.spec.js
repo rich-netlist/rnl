@@ -19,7 +19,6 @@ const listed = (key) => {
 };
 const DEFAULT_ORDER = listed("default_objectives");
 const OFF = listed("objectives").filter((n) => !DEFAULT_ORDER.includes(n));
-const LEVELS = DEFAULT_ORDER.length;
 
 /** The dialog shown. */
 const dialog = (page) => page.locator("dialog.dialog");
@@ -104,35 +103,32 @@ test.describe("on the desktop", () => {
       "Layout", "Search and preferences", "Limit of each level's solve", "Caps on the search and the router", "Report", "Time for the whole file",
     ]);
     // the defaults of the table
-    await expect(field(page, "layout")).toHaveValue("lines");
     await expect(field(page, "spacing_x")).toHaveValue("0");
     await expect(field(page, "spacing_y")).toHaveValue("0");
-    await expect(field(page, "beam")).toHaveValue("4");
     await expect(field(page, "grid")).toHaveValue("1");
     await expect(field(page, "tolerance")).toHaveValue("0.000001");
     await expect(field(page, "limit")).toHaveValue("time");
     await expect(field(page, "seconds")).toHaveValue("10");
-    await expect(field(page, "candidates")).toHaveValue("256");
     await expect(field(page, "astar_expansions")).toHaveValue("200000");
     await expect(field(page, "report_hints")).not.toBeChecked();
     // what the solver says of a setting and of a choice
-    await expect(setting(page, "beam").locator(".settings-hint")).toContainText("How many partial candidates the row search keeps");
-    await expect(setting(page, "layout").locator(".choice-what")).toHaveText("Components placed along the lines of their wires, then the drawing compacted on the grid.");
+    await expect(setting(page, "astar_expansions").locator(".settings-hint")).toContainText("The most cells the router expands for one net.");
+    await expect(setting(page, "limit").locator(".choice-what")).toHaveText("Each level stops after the given seconds.");
+    // there is one layout: no setting chooses it, and none is hidden for another
+    await expect(setting(page, "layout")).toHaveCount(0);
+    await expect(dialog(page).locator(".settings-other")).toHaveCount(0);
     // a setting with no default is given or not: junction is not, and its box waits until it is
     await expect(setting(page, "junction").getByLabel("set")).not.toBeChecked();
     await expect(field(page, "junction")).toBeDisabled();
     // the priority of a constraint is written in the netlist
     await expect(dialog(page).locator(".settings-note")).toContainText("priority of a constraint, low, normal or high, is written in the netlist");
     await expect(dialog(page).locator(".settings-note")).toContainText("not set here");
-    // the objectives: the default layers in order, then those that are off
+    // the objectives: the default layers in order, then those that are off, each shown
     expect(await order(page)).toEqual([...DEFAULT_ORDER.map((n) => [n, true]), ...OFF.map((n) => [n, false])]);
-    // (the default layout is lines: it takes four objectives, crowding of them on, and the rest are hidden, their tiers not counted)
-    await expect(setting(page, "objectives").locator(".objective:not([hidden])")).toHaveCount(4);
+    await expect(setting(page, "objectives").locator(".objective:not([hidden])")).toHaveCount(DEFAULT_ORDER.length + OFF.length);
     await expect(objective(page, "crowding").locator(".objective-level")).toHaveText("1");
-    await expect(objective(page, "turns").locator(".objective-level")).toHaveText("–");
-    // an objective that this version does not compute says so
-    await expect(objective(page, "labels").locator(".objective-what")).toContainText("(not computed by this version)");
-    await expect(objective(page, "turns").locator(".objective-what")).not.toContainText("not computed");
+    await expect(objective(page, "overlaps").locator(".objective-level")).toHaveText("off");
+    await expect(objective(page, "overlaps").locator(".objective-what")).toHaveText("No symbols overlapping.");
     await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --solver-config 'reroute_nets=true'");
     // Cancel keeps nothing, and a solve gets the defaults
     await dialog(page).getByRole("button", { name: "Cancel" }).click();
@@ -141,17 +137,8 @@ test.describe("on the desktop", () => {
     expect(await solved(page, viewer)).toEqual({ config: "reroute_nets=true", timeall: null });
   });
 
-  test("a setting's conditions: the spacing is not used outside the lines layout, the work and the seconds follow the limit", async ({ page }) => {
+  test("a setting's conditions: the work and the seconds follow the limit", async ({ page }) => {
     await open(page);
-    // the lines layout uses the spacing; the beam is the rows': hidden, and shown greyed on request
-    await expect(setting(page, "spacing_x")).toBeVisible();
-    await expect(setting(page, "spacing_x")).not.toHaveClass(/unused/);
-    await expect(setting(page, "beam")).toBeHidden();
-    await field(page, "layout").selectOption("rows");
-    await expect(setting(page, "spacing_x")).toBeHidden();
-    await expect(setting(page, "beam")).toBeVisible();
-    await expect(setting(page, "beam")).not.toHaveClass(/unused/);
-    await expect(setting(page, "candidates")).toBeVisible();
     // a time limit has seconds; the work is shown only for a limit of work, where it is required
     await expect(setting(page, "seconds")).toBeVisible();
     await expect(setting(page, "work")).toBeHidden();
@@ -167,21 +154,19 @@ test.describe("on the desktop", () => {
   test("the settings reach the solve as named parameters, and the solver is asked whether it takes them", async ({ page, viewer }) => {
     await open(page);
     await field(page, "spacing_x").fill("3");
-    await field(page, "layout").selectOption("rows");
-    await field(page, "beam").fill("8");
-    // the spacing is the lines layout's: kept, but not given to the solver under rows
-    await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --solver-config 'beam=8,layout="rows",reroute_nets=true'`);
+    await field(page, "astar_expansions").fill("8000");
+    await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --solver-config 'astar_expansions=8000,reroute_nets=true,spacing_x=3'");
     await ok(page);
-    expect(await viewer.stored("solve-config")).toEqual({ beam: 8, layout: "rows", spacing_x: 3 });
-    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(['beam=8,layout="rows",reroute_nets=true']);
-    expect(await solved(page, viewer)).toEqual({ config: 'beam=8,layout="rows",reroute_nets=true', timeall: null });
+    expect(await viewer.stored("solve-config")).toEqual({ astar_expansions: 8000, spacing_x: 3 });
+    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(["astar_expansions=8000,reroute_nets=true,spacing_x=3"]);
+    expect(await solved(page, viewer)).toEqual({ config: "astar_expansions=8000,reroute_nets=true,spacing_x=3", timeall: null });
     // what was kept shows again
     await open(page);
-    await expect(field(page, "layout")).toHaveValue("rows");
+    await expect(field(page, "astar_expansions")).toHaveValue("8000");
     await expect(field(page, "spacing_x")).toHaveValue("3");
     // Restore Defaults sets the fields, and OK keeps no change at all
     await dialog(page).getByRole("button", { name: "Restore Defaults" }).click();
-    await expect(field(page, "layout")).toHaveValue("lines");
+    await expect(field(page, "astar_expansions")).toHaveValue("200000");
     await expect(field(page, "spacing_x")).toHaveValue("0");
     await ok(page);
     expect(await viewer.stored("solve-config")).toEqual({});
@@ -212,7 +197,7 @@ test.describe("on the desktop", () => {
     expect(await viewer.stored("solve-config")).toEqual({ grid: 0.5, limit: "work", work: 5000 });
   });
 
-  test("the group-tree start's work is a number, false, or left out; it follows the lines layout and a limit of time or work", async ({ page, viewer }) => {
+  test("the group-tree start's work is a number, false, or left out; it follows a limit of time or work", async ({ page, viewer }) => {
     await open(page);
     const row = setting(page, "tree_work");
     const set = row.getByLabel("set");
@@ -247,14 +232,6 @@ test.describe("on the desktop", () => {
     await field(page, "limit").selectOption("work");
     await expect(row).toBeVisible();
     await expect(field(page, "tree_work")).toHaveValue("81000");
-    // rows does not have a group-tree start
-    await field(page, "layout").selectOption("rows");
-    await expect(row).toBeHidden();
-    await expect(asText(page)).not.toContainText("tree_work");
-    await dialog(page).locator(".settings-other").getByLabel("Show").check();
-    await expect(row).toBeVisible();
-    await expect(row).toHaveClass(/unused/);
-    await field(page, "layout").selectOption("lines");
     await ok(page);
     expect(await viewer.stored("solve-config")).toEqual({ limit: "work", tree_work: 81000, work: 243750 });
     expect(await solved(page, viewer)).toEqual({ config: 'limit="work",reroute_nets=true,tree_work=81000,work=243750', timeall: null });
@@ -268,7 +245,7 @@ test.describe("on the desktop", () => {
     expect(await viewer.stored("solve-config")).toEqual({ limit: "work", work: 243750 });
   });
 
-  test("the weights of a crossing and of a bend are two boxes of one array that follows the lines layout, as does the ranking", async ({ page, viewer }) => {
+  test("the weights of a crossing and of a bend are two boxes of one array", async ({ page, viewer }) => {
     await open(page);
     const row = setting(page, "lines_weights");
     const crossing = field(page, "lines_weights crossing");
@@ -304,13 +281,6 @@ test.describe("on the desktop", () => {
     await page.evaluate(() => (window.fakeShell.settingErrors = []));
     await crossing.fill("2");
     await bend.fill("3");
-    await expect(setting(page, "lines_order")).toBeVisible();
-    // rows has neither the weights nor the ranking, and keeps what was set
-    await field(page, "layout").selectOption("rows");
-    await expect(row).toBeHidden();
-    await expect(setting(page, "lines_order")).toBeHidden();
-    await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --solver-config 'layout="rows",reroute_nets=true'`);
-    await field(page, "layout").selectOption("lines");
     await expect(crossing).toHaveValue("2");
     await ok(page);
     expect(await viewer.stored("solve-config")).toEqual({ lines_weights: [2, 3] });
@@ -336,29 +306,30 @@ test.describe("on the desktop", () => {
 
   test("the objectives move up and down, and the order is what the solver gets", async ({ page, viewer }) => {
     await open(page);
-    await field(page, "layout").selectOption("rows");
-    await expect(objective(page, "current_direction").getByRole("button", { name: "Move up: current_direction" })).toBeDisabled();
+    await expect(objective(page, "crowding").getByRole("button", { name: "Move up: crowding" })).toBeDisabled();
     await expect(objective(page, "wire_over_symbol").getByRole("button", { name: "Move down: wire_over_symbol" })).toBeDisabled();
-    // area, the eighth, goes up past terminal_wire_alignment and symmetry, and keeps the focus
-    const up = objective(page, "area").getByRole("button", { name: "Move up: area" });
-    await up.click();
+    // misleading, turned on where it is, the third, goes up past overlaps, keeping the focus, and then past crowding to the
+    // top, where it goes up no further
+    await objective(page, "misleading").getByLabel("misleading is on").check();
+    await expect(asText(page)).toContainText('objectives="crowding,misleading"');
+    const up = objective(page, "misleading").getByRole("button", { name: "Move up: misleading" });
     await up.click();
     await expect(up).toBeFocused();
-    const moved = [...DEFAULT_ORDER];
-    moved.splice(7, 1);
-    moved.splice(5, 0, "area");
-    expect((await order(page)).slice(0, LEVELS).map(([n]) => n)).toEqual(moved);
-    await expect(asText(page)).toContainText(`objectives="${moved.join(",")}"`);
-    // an objective that is off can move too: signal_flow goes to the top
-    for (let k = 0; k < LEVELS; k++) await objective(page, "signal_flow").getByRole("button", { name: "Move up: signal_flow" }).click();
-    expect((await order(page))[0]).toEqual(["signal_flow", false]);
+    await up.click();
+    await expect(up).toBeDisabled();
+    expect(await order(page)).toEqual([["misleading", true], ["crowding", true], ["overlaps", false], ["wire_over_symbol", false]]);
+    await expect(asText(page)).toContainText('objectives="misleading,crowding"');
+    // an objective that is off can move too: wire_over_symbol goes to the top
+    for (let k = 0; k < 3; k++) await objective(page, "wire_over_symbol").getByRole("button", { name: "Move up: wire_over_symbol" }).click();
+    expect((await order(page))[0]).toEqual(["wire_over_symbol", false]);
     await ok(page);
-    expect(await viewer.stored("solve-config")).toEqual({ layout: "rows", objectives: moved.join(",") });
-    expect((await solved(page, viewer)).config).toBe(`layout="rows",objectives="${moved.join(",")}",reroute_nets=true`);
+    expect(await viewer.stored("solve-config")).toEqual({ objectives: "misleading,crowding" });
+    expect((await solved(page, viewer)).config).toBe('objectives="misleading,crowding",reroute_nets=true');
     // moved back, they are the defaults again, and nothing is kept for them
     await open(page);
-    await expect(objective(page, "signal_flow")).toHaveClass(/off/);
-    await expect(objective(page, "area").locator(".objective-level")).toHaveText("6");
+    await expect(objective(page, "wire_over_symbol")).toHaveClass(/off/);
+    await expect(objective(page, "misleading").locator(".objective-level")).toHaveText("1");
+    await expect(objective(page, "crowding").locator(".objective-level")).toHaveText("2");
     await dialog(page).getByRole("button", { name: "Restore Defaults" }).click();
     await ok(page);
     expect(await viewer.stored("solve-config")).toEqual({});
@@ -366,56 +337,56 @@ test.describe("on the desktop", () => {
 
   test("objectives are turned on and off, and the solver gets those that are on", async ({ page, viewer }) => {
     await open(page);
-    await field(page, "layout").selectOption("rows");
-    await objective(page, "turns").getByLabel("turns is on").uncheck();
-    await objective(page, "signal_flow").getByLabel("signal_flow is on").check();
-    await expect(objective(page, "turns")).toHaveClass(/off/);
-    await expect(objective(page, "turns").locator(".objective-level")).toHaveText("off");
-    // the levels count the objectives that are on; signal_flow is where it was, after the others
-    await expect(objective(page, "ground_direction").locator(".objective-level")).toHaveText("2");
-    await expect(objective(page, "signal_flow").locator(".objective-level")).toHaveText(String(LEVELS));
-    const on = DEFAULT_ORDER.filter((n) => n !== "turns").concat("signal_flow");
+    await objective(page, "crowding").getByLabel("crowding is on").uncheck();
+    await objective(page, "overlaps").getByLabel("overlaps is on").check();
+    await objective(page, "misleading").getByLabel("misleading is on").check();
+    await expect(objective(page, "crowding")).toHaveClass(/off/);
+    await expect(objective(page, "crowding").locator(".objective-level")).toHaveText("off");
+    // the levels count the objectives that are on, where they are
+    await expect(objective(page, "overlaps").locator(".objective-level")).toHaveText("1");
+    await expect(objective(page, "misleading").locator(".objective-level")).toHaveText("2");
+    const on = ["overlaps", "misleading"];
     await expect(asText(page)).toContainText(`objectives="${on.join(",")}"`);
     await ok(page);
-    expect((await solved(page, viewer)).config).toBe(`layout="rows",objectives="${on.join(",")}",reroute_nets=true`);
-    // all of them off is no objective at all: the solver only satisfies the facts
+    expect((await solved(page, viewer)).config).toBe(`objectives="${on.join(",")}",reroute_nets=true`);
+    // all of them off is no objective at all: the line layout ranks by its fixed ranks and lines_order alone
     await open(page);
     for (const name of on) await objective(page, name).getByLabel(`${name} is on`).uncheck();
     await expect(asText(page)).toContainText('objectives="none"');
     await ok(page);
-    expect((await solved(page, viewer)).config).toBe('layout="rows",objectives="none",reroute_nets=true');
+    expect((await solved(page, viewer)).config).toBe('objectives="none",reroute_nets=true');
   });
 
   test("objectives share a level with weights, and the level has a tolerance", async ({ page, viewer }) => {
     await open(page);
-    await field(page, "layout").selectOption("rows");
     // the first objective has no level above to join, and an objective that is off has no weight to set
-    await expect(objective(page, "current_direction").getByLabel("with the one above")).toBeHidden();
-    await expect(objective(page, "signal_flow").getByLabel("weight")).toBeDisabled();
-    // wire_length joins crossings, the objective above it, with the weight 2; the level has a tolerance
-    await objective(page, "wire_length").getByLabel("with the one above").check();
-    await objective(page, "wire_length").getByLabel("weight").fill("2");
-    await objective(page, "crossings").getByLabel("equal within").fill("0.5");
-    await expect(objective(page, "wire_length").locator(".objective-level")).toHaveText("+");
-    await expect(objective(page, "aspect").locator(".objective-level")).toHaveText("10");
+    await expect(objective(page, "crowding").getByLabel("with the one above")).toBeHidden();
+    await expect(objective(page, "overlaps").getByLabel("weight")).toBeDisabled();
+    for (const name of OFF) await objective(page, name).getByLabel(`${name} is on`).check();
+    // misleading joins overlaps, the objective above it, with the weight 2; the level has a tolerance
+    await objective(page, "misleading").getByLabel("with the one above").check();
+    await objective(page, "misleading").getByLabel("weight").fill("2");
+    await objective(page, "overlaps").getByLabel("equal within").fill("0.5");
+    await expect(objective(page, "misleading").locator(".objective-level")).toHaveText("+");
+    await expect(objective(page, "wire_over_symbol").locator(".objective-level")).toHaveText("3");
     // only the objective that begins a level has a tolerance of the level
-    await expect(objective(page, "wire_length").getByLabel("equal within")).toBeHidden();
-    const shared = [...DEFAULT_ORDER.slice(0, 8), "crossings+wire_length*2~0.5", ...DEFAULT_ORDER.slice(10)].join(",");
+    await expect(objective(page, "misleading").getByLabel("equal within")).toBeHidden();
+    const shared = "crowding,overlaps+misleading*2~0.5,wire_over_symbol";
     await expect(asText(page)).toContainText(`objectives="${shared}"`);
     await ok(page);
     expect((await viewer.stored("solve-config")).objectives).toBe(shared);
     // shown again as it was kept
     await open(page);
-    await expect(objective(page, "wire_length").getByLabel("with the one above")).toBeChecked();
-    await expect(objective(page, "wire_length").getByLabel("weight")).toHaveValue("2");
-    await expect(objective(page, "crossings").getByLabel("equal within")).toHaveValue("0.5");
-    await objective(page, "wire_length").getByRole("button", { name: "Move up: wire_length" }).click();
-    await expect(objective(page, "wire_length").locator(".objective-level")).toHaveText("+");
-    await expect(objective(page, "crossings").locator(".objective-level")).toHaveText("9");
+    await expect(objective(page, "misleading").getByLabel("with the one above")).toBeChecked();
+    await expect(objective(page, "misleading").getByLabel("weight")).toHaveValue("2");
+    await expect(objective(page, "overlaps").getByLabel("equal within")).toHaveValue("0.5");
+    await objective(page, "misleading").getByRole("button", { name: "Move up: misleading" }).click();
+    await expect(objective(page, "misleading").locator(".objective-level")).toHaveText("+");
+    await expect(objective(page, "overlaps").locator(".objective-level")).toHaveText("2");
     await dialog(page).getByRole("button", { name: "Cancel" }).click();
     await dialogGone(page);
     // Cancel kept the first order
-    expect((await viewer.stored("solve-config")).objectives).toContain("crossings+wire_length*2~0.5");
+    expect((await viewer.stored("solve-config")).objectives).toContain("overlaps+misleading*2~0.5");
   });
 
   test("the ranking of the lines layout is a list of its own: the fixed ranks stay, the items are turned on and off and ordered", async ({ page, viewer }) => {
@@ -468,13 +439,14 @@ test.describe("on the desktop", () => {
     expect(await viewer.stored("solve-config")).toEqual({});
   });
 
-  test("the layout shown decides the lists: rows has the objectives and not the ranking", async ({ page }) => {
+  test("with one layout, both lists are shown, and no setting is hidden but by the values of the others", async ({ page }) => {
     await open(page);
     await expect(setting(page, "lines_order")).toBeVisible();
     await expect(setting(page, "objectives")).toBeVisible();
-    await field(page, "layout").selectOption("rows");
-    await expect(setting(page, "lines_order")).toBeHidden();
-    await expect(setting(page, "objectives")).toBeVisible();
+    for (const key of ["spacing_x", "spacing_y", "lines_weights", "virtual_weight", "join_trees", "reroute_nets", "junction", "grid", "tolerance", "limit", "seconds", "astar_expansions", "tree_work", "report_hints"]) {
+      await expect(setting(page, key)).toBeVisible();
+    }
+    await expect(dialog(page).locator(".setting.unused, .objective.unused")).toHaveCount(0);
   });
 
   test("the time for the whole file is beside the settings, not one of them: kept on its own, given to a solve as timeall and not to the check", async ({ page, viewer }) => {
@@ -489,15 +461,14 @@ test.describe("on the desktop", () => {
     await expect(dialog(page).locator(".dialog-error")).toHaveText("timeall must be a positive number of seconds.");
     await field(page, "timeall").fill("90");
     await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --timeall 90 --solver-config 'reroute_nets=true'");
-    await field(page, "layout").selectOption("rows");
-    await field(page, "beam").fill("8");
-    await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --timeall 90 --solver-config 'beam=8,layout="rows",reroute_nets=true'`);
+    await field(page, "spacing_x").fill("2");
+    await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --timeall 90 --solver-config 'reroute_nets=true,spacing_x=2'");
     await ok(page);
     expect(await viewer.stored("solve-timeall")).toBe(90);
-    expect(await viewer.stored("solve-config")).toEqual({ beam: 8, layout: "rows" });
+    expect(await viewer.stored("solve-config")).toEqual({ spacing_x: 2 });
     // the solver is asked about the settings alone (rnl solve --check refuses a time for the file)
-    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(['beam=8,layout="rows",reroute_nets=true']);
-    expect(await solved(page, viewer)).toEqual({ config: 'beam=8,layout="rows",reroute_nets=true', timeall: 90 });
+    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(["reroute_nets=true,spacing_x=2"]);
+    expect(await solved(page, viewer)).toEqual({ config: "reroute_nets=true,spacing_x=2", timeall: 90 });
     // what was kept shows again, and Restore Defaults takes it away
     await open(page);
     await expect(field(page, "timeall")).toHaveValue("90");
@@ -510,19 +481,15 @@ test.describe("on the desktop", () => {
 
   test("a value out of the bounds the table gives is refused where it is, and the solver's refusal is shown at its setting", async ({ page, viewer }) => {
     await open(page);
-    await field(page, "layout").selectOption("rows");
-    await field(page, "beam").fill("");
+    await field(page, "spacing_x").fill("");
     await dialog(page).getByRole("button", { name: "OK" }).click();
-    await expect(dialog(page).locator(".dialog-error")).toHaveText("beam must be a number.");
-    await field(page, "beam").fill("2.5");
+    await expect(dialog(page).locator(".dialog-error")).toHaveText("spacing_x must be a number.");
+    await field(page, "spacing_x").fill("2.5");
     await dialog(page).getByRole("button", { name: "OK" }).click();
-    await expect(dialog(page).locator(".dialog-error")).toHaveText("beam must be a whole number.");
-    await field(page, "beam").fill("0");
+    await expect(dialog(page).locator(".dialog-error")).toHaveText("spacing_x must be a whole number.");
+    await field(page, "spacing_x").fill("-2");
     await dialog(page).getByRole("button", { name: "OK" }).click();
-    await expect(dialog(page).locator(".dialog-error")).toHaveText("beam must be at least 1.");
-    await field(page, "beam").fill("4");
-    // (the spacing is the lines layout's, shown greyed under rows on request: its bounds hold all the same)
-    await dialog(page).locator(".settings-other").getByLabel("Show").check();
+    await expect(dialog(page).locator(".dialog-error")).toHaveText("spacing_x must be at least -1.");
     await field(page, "spacing_x").fill("21");
     await dialog(page).getByRole("button", { name: "OK" }).click();
     await expect(dialog(page).locator(".dialog-error")).toHaveText("spacing_x must be at most 20.");
@@ -532,10 +499,10 @@ test.describe("on the desktop", () => {
     await dialog(page).getByRole("button", { name: "OK" }).click();
     await expect(dialog(page).locator(".dialog-error")).toHaveText("grid must be more than 0.");
     await field(page, "grid").fill("1");
-    await objective(page, "area").getByLabel("weight").fill("1.5");
+    await objective(page, "crowding").getByLabel("weight").fill("1.5");
     await dialog(page).getByRole("button", { name: "OK" }).click();
-    await expect(dialog(page).locator(".dialog-error")).toHaveText("Weight of area must be a whole number.");
-    await objective(page, "area").getByLabel("weight").fill("1");
+    await expect(dialog(page).locator(".dialog-error")).toHaveText("Weight of crowding must be a whole number.");
+    await objective(page, "crowding").getByLabel("weight").fill("1");
     // nothing reached the solver or was kept while it would not do
     expect(await viewer.calls("checkSettings")).toEqual([]);
     expect(await viewer.stored("solve-config")).toBeNull();
@@ -545,41 +512,40 @@ test.describe("on the desktop", () => {
     await dialog(page).getByRole("button", { name: "OK" }).click();
     await expect(dialog(page).locator(".dialog-error")).toHaveText("the tolerance is not a number the solver takes");
     await expect(setting(page, "tolerance")).toHaveClass(/refused/);
-    await expect(setting(page, "beam")).not.toHaveClass(/refused/);
+    await expect(setting(page, "spacing_x")).not.toHaveClass(/refused/);
     await expect(dialog(page)).toHaveCount(1);
-    expect(await viewer.calls("checkSettings")).toEqual([['layout="rows",reroute_nets=true,tolerance=0.5']]);
+    expect(await viewer.calls("checkSettings")).toEqual([["reroute_nets=true,tolerance=0.5"]]);
     expect(await viewer.stored("solve-config")).toBeNull();
     // and the dialog is usable again: a value that will do keeps it
     await page.evaluate(() => (window.fakeShell.settingErrors = []));
     await field(page, "tolerance").fill("0.001");
     await ok(page);
-    expect(await viewer.stored("solve-config")).toEqual({ layout: "rows", tolerance: 0.001 });
+    expect(await viewer.stored("solve-config")).toEqual({ tolerance: 0.001 });
   });
 
   test("the settings stay for the next start", async ({ page, viewer }) => {
     await open(page);
-    await field(page, "layout").selectOption("rows");
-    await field(page, "beam").fill("6");
+    await field(page, "astar_expansions").fill("6000");
     await ok(page);
     await page.reload();
     await viewer.started();
     await viewer.idle();
     await open(page);
-    await expect(field(page, "beam")).toHaveValue("6");
+    await expect(field(page, "astar_expansions")).toHaveValue("6000");
     await dialog(page).getByRole("button", { name: "Cancel" }).click();
     await dialogGone(page);
-    expect(await solved(page, viewer)).toEqual({ config: 'beam=6,layout="rows",reroute_nets=true', timeall: null });
+    expect(await solved(page, viewer)).toEqual({ config: "astar_expansions=6000,reroute_nets=true", timeall: null });
   });
 
   test("the dialog says what the netlist and its packages give, from the last solve, which a value set here wins over", async ({ page, viewer }) => {
     await page.evaluate(() => {
       window.fakeShell.levelCheck = {
         settings: {
-          layout: { value: "lines", from: "default" },
+          grid: { value: 1, from: "default" },
           spacing_x: { value: 2, from: "header", at: "t4.sp:3" },
-          objectives: { value: "turns", from: "package:style" },
+          objectives: { value: "overlaps", from: "package:style" },
           lines_weights: { value: [2, 3], from: "header", at: "t4.sp:4" },
-          beam: { value: 8, from: "command-line" },
+          astar_expansions: { value: 8000, from: "command-line" },
         },
         warnings: [],
         errors: [],
@@ -594,11 +560,12 @@ test.describe("on the desktop", () => {
     await open(page);
     await expect(dialog(page).locator(".settings-given-list li")).toHaveText([
       "spacing_x = 2 (header, t4.sp:3)",
-      'objectives = "turns" (package:style)',
+      'objectives = "overlaps" (package:style)',
       "lines_weights = [2,3] (header, t4.sp:4)",
     ]);
     // the settings of the default and of the command line are not the netlist's
-    await expect(dialog(page).locator(".settings-given")).not.toContainText("layout");
+    await expect(dialog(page).locator(".settings-given")).not.toContainText("grid");
+    await expect(dialog(page).locator(".settings-given")).not.toContainText("astar_expansions");
   });
 
   test("a setting the solver does not take is an error of the solve, told apart from a solve that failed", async ({ page, viewer }) => {
@@ -606,7 +573,7 @@ test.describe("on the desktop", () => {
       window.fakeShell.levelCheck = {
         settings: {},
         warnings: [{ key: "tolerance", message: "ignored" }],
-        errors: [{ key: "beam", message: "the beam must be at least 1", refused: 0 }],
+        errors: [{ key: "seconds", message: "the seconds must be a number", refused: 0 }],
       };
     });
     await solved(page, viewer);
@@ -616,8 +583,8 @@ test.describe("on the desktop", () => {
     await expect(page.locator("#solve-counts")).toContainText("1 error in the settings");
     // the report lists them under Settings, each with the key it is about
     const group = page.locator("#solve-report .solve-group", { hasText: "Settings (2)" });
-    await expect(group.locator(".solve-line .st")).toHaveText(["beam", "tolerance"]);
-    await expect(group.locator(".solve-line.error .msg")).toHaveText("the beam must be at least 1");
+    await expect(group.locator(".solve-line .st")).toHaveText(["seconds", "tolerance"]);
+    await expect(group.locator(".solve-line.error .msg")).toHaveText("the seconds must be a number");
     await expect(group.locator(".solve-line.warning .msg")).toHaveText("ignored");
     // a solve that failed is another thing: no preview, and a dialog says why
     await page.evaluate(() => (window.fakeShell.solveFail = "nothing was solved"));
@@ -626,56 +593,6 @@ test.describe("on the desktop", () => {
     await expect(page.locator("body")).not.toHaveClass(/busy/);
     await page.evaluate(() => window.viewer.command("solve"));
     await expect(dialog(page)).toContainText("The netlist could not be solved: nothing was solved");
-  });
-
-  test("the layout decides what the dialog shows: what others take is hidden, its values are kept, and it is shown greyed on request", async ({ page, viewer }) => {
-    await open(page);
-    const names = () => setting(page, "objectives").locator(".objective:not([hidden])").evaluateAll((rows) => rows.map((r) => r.dataset.name));
-    const other = dialog(page).locator(".settings-other");
-    // lines, the default: its spacing, and four objectives; the rows' beam and caps and the other objectives are hidden
-    await expect(setting(page, "spacing_x")).toBeVisible();
-    await expect(setting(page, "beam")).toBeHidden();
-    await expect(setting(page, "candidates")).toBeHidden();
-    expect(await names()).toEqual(["crowding", "overlaps", "misleading", "wire_over_symbol"]);
-    await expect(other).toContainText("2 settings and 14 objectives of other layouts are hidden.");
-    // on request they are shown, greyed
-    await other.getByLabel("Show").check();
-    await expect(setting(page, "beam")).toBeVisible();
-    await expect(setting(page, "beam")).toHaveClass(/unused/);
-    await expect(objective(page, "turns")).toBeVisible();
-    await expect(objective(page, "turns")).toHaveClass(/unused/);
-    await expect(other).toContainText("of other layouts are shown greyed.");
-    await other.getByLabel("Show").uncheck();
-    await expect(setting(page, "beam")).toBeHidden();
-    // rows: the spacing is hidden, the beam and the caps are there, and all the objectives
-    await field(page, "layout").selectOption("rows");
-    await expect(setting(page, "spacing_x")).toBeHidden();
-    await expect(setting(page, "spacing_y")).toBeHidden();
-    await expect(setting(page, "beam")).toBeVisible();
-    await expect(setting(page, "candidates")).toBeVisible();
-    expect((await names()).length).toBe(OFF.length + LEVELS);
-    await expect(other).toContainText("6 settings of other layouts are hidden.");
-    // a value set for one layout is kept while another is shown, and the dialog says so
-    await field(page, "beam").fill("9");
-    await field(page, "layout").selectOption("lines");
-    await expect(setting(page, "beam")).toBeHidden();
-    await expect(other).toContainText("1 of the settings keeps a value you set.");
-    await field(page, "layout").selectOption("rows");
-    await expect(field(page, "beam")).toHaveValue("9");
-    await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --solver-config 'beam=9,layout="rows",reroute_nets=true'`);
-    // and under lines it is not what the solver or the command line gets, though it is kept
-    await field(page, "layout").selectOption("lines");
-    await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --solver-config 'reroute_nets=true'");
-    await ok(page);
-    expect(await viewer.stored("solve-config")).toEqual({ beam: 9 });
-    expect(await solved(page, viewer)).toEqual({ config: "reroute_nets=true", timeall: null });
-    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(["reroute_nets=true"]);
-    // rows again: what was kept is there, and now given
-    await open(page);
-    await field(page, "layout").selectOption("rows");
-    await expect(field(page, "beam")).toHaveValue("9");
-    await ok(page);
-    expect((await solved(page, viewer)).config).toBe('beam=9,layout="rows",reroute_nets=true');
   });
 
   test.describe("a ranking kept with a layer in another order", () => {
@@ -701,35 +618,20 @@ test.describe("on the desktop", () => {
     });
   });
 
-  test.describe("a tier of objectives that a layout takes whole", () => {
-    // lines takes a tier whole that holds one of its four objectives: turns counts with crowding, crossings is no one's
-    test.use({ keptSettings: { "solve-config": { objectives: "overlaps,turns+crowding,crossings" } } });
+  test.describe("objectives kept in tiers", () => {
+    test.use({ keptSettings: { "solve-config": { objectives: "overlaps,misleading+crowding" } } });
 
-    test("is shown with the objective that is the layout's, and what the solver gets leaves out the tiers that hold none", async ({ page, viewer }) => {
+    test("are shown as kept, and given as kept", async ({ page, viewer }) => {
       await open(page);
-      const names = () => setting(page, "objectives").locator(".objective:not([hidden])").evaluateAll((rows) => rows.map((r) => r.dataset.name));
-      expect(await names()).toEqual(["overlaps", "turns", "crowding", "misleading", "wire_over_symbol"]);
-      await expect(objective(page, "turns").locator(".objective-tag")).toBeVisible();
-      await expect(objective(page, "turns").locator(".objective-tag")).toHaveText("taken with its tier");
-      await expect(objective(page, "crowding").locator(".objective-tag")).toBeHidden();
+      expect(await order(page)).toEqual([["overlaps", true], ["misleading", true], ["crowding", true], ["wire_over_symbol", false]]);
       await expect(objective(page, "overlaps").locator(".objective-level")).toHaveText("1");
-      await expect(objective(page, "turns").locator(".objective-level")).toHaveText("2");
+      await expect(objective(page, "misleading").locator(".objective-level")).toHaveText("2");
       await expect(objective(page, "crowding").locator(".objective-level")).toHaveText("+");
-      // crossings is in a tier of its own that lines does not take: hidden, but where the user put it
-      await expect(objective(page, "crossings")).toBeHidden();
-      await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --solver-config 'objectives="overlaps,turns+crowding",reroute_nets=true'`);
+      await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --solver-config 'objectives="overlaps,misleading+crowding",reroute_nets=true'`);
       await ok(page);
-      // kept whole, given without the tier that holds none
-      expect(await viewer.stored("solve-config")).toEqual({ objectives: "overlaps,turns+crowding,crossings" });
-      expect((await solved(page, viewer)).config).toBe('objectives="overlaps,turns+crowding",reroute_nets=true');
-      expect((await viewer.calls("checkSettings")).at(-1)).toEqual(['objectives="overlaps,turns+crowding",reroute_nets=true']);
-      // rows takes them all, crossings too
-      await open(page);
-      await field(page, "layout").selectOption("rows");
-      await expect(objective(page, "crossings")).toBeVisible();
-      await expect(objective(page, "turns").locator(".objective-tag")).toBeHidden();
-      await ok(page);
-      expect((await solved(page, viewer)).config).toBe('layout="rows",objectives="overlaps,turns+crowding,crossings",reroute_nets=true');
+      expect(await viewer.stored("solve-config")).toEqual({ objectives: "overlaps,misleading+crowding" });
+      expect((await solved(page, viewer)).config).toBe('objectives="overlaps,misleading+crowding",reroute_nets=true');
+      expect((await viewer.calls("checkSettings")).at(-1)).toEqual(['objectives="overlaps,misleading+crowding",reroute_nets=true']);
     });
   });
 });
@@ -748,13 +650,13 @@ test.describe("the viewers route each net again, which rnl solve does not do by 
     await expect(field(page, "reroute_nets")).toBeVisible();
     await expect(field(page, "reroute_nets")).toBeChecked();
     await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --solver-config 'reroute_nets=true'");
-    await field(page, "layout").selectOption("rows");
-    await expect(asText(page)).toHaveText(`Equivalent CLI command: rnl solve --solver-config 'layout="rows",reroute_nets=true'`);
+    await field(page, "spacing_x").fill("2");
+    await expect(asText(page)).toHaveText("Equivalent CLI command: rnl solve --solver-config 'reroute_nets=true,spacing_x=2'");
     await ok(page);
     // kept: what differs from the dialog's defaults; given: the viewers' default with it
-    expect(await viewer.stored("solve-config")).toEqual({ layout: "rows" });
-    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(['layout="rows",reroute_nets=true']);
-    expect(await solved(page, viewer)).toEqual({ config: 'layout="rows",reroute_nets=true', timeall: null });
+    expect(await viewer.stored("solve-config")).toEqual({ spacing_x: 2 });
+    expect((await viewer.calls("checkSettings")).at(-1)).toEqual(["reroute_nets=true,spacing_x=2"]);
+    expect(await solved(page, viewer)).toEqual({ config: "reroute_nets=true,spacing_x=2", timeall: null });
   });
 
   test("turned off, it is kept off and the solver's own default is given, as nothing; Restore Defaults turns it on again", async ({ page, viewer }) => {
@@ -776,9 +678,9 @@ test.describe("the viewers route each net again, which rnl solve does not do by 
   });
 
   test("settings kept before keep their values, and the viewers' default joins them", async ({ page, viewer }) => {
-    await viewer.keep({ "solve-config": { beam: 6, layout: "rows" } });
+    await viewer.keep({ "solve-config": { astar_expansions: 6000, spacing_x: 2 } });
     await viewer.open(T4, DESKTOP);
-    expect(await solved(page, viewer)).toEqual({ config: 'beam=6,layout="rows",reroute_nets=true', timeall: null });
-    expect(await viewer.stored("solve-config")).toEqual({ beam: 6, layout: "rows" });
+    expect(await solved(page, viewer)).toEqual({ config: "astar_expansions=6000,reroute_nets=true,spacing_x=2", timeall: null });
+    expect(await viewer.stored("solve-config")).toEqual({ astar_expansions: 6000, spacing_x: 2 });
   });
 });

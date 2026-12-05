@@ -893,7 +893,7 @@ pub(crate) fn analyse(
     });
     let inputs =
         Inputs { currents: has_current_direction, wires: !problem.routes.is_empty() || !problem.wires.is_empty() };
-    let active = Active::new(&options.objectives, &inputs);
+    let active = Active::new(&options.objectives.in_force(), &inputs);
     let sources = sources(&active);
     let mut hanging: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (k, o) in objects.iter().enumerate() {

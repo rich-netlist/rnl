@@ -18,19 +18,15 @@ fn an_empty_level_gives_an_empty_solution_and_says_what_is_done() {
     assert_eq!(solved, crate::solve(&p, &SolverOptions::without_time_limit()));
 }
 
-/// The first note of a report says how the level was solved: by the layout the solve took.
+/// The first note of a report says how the level was solved: by the lines layout, or by the
+/// skeleton experiment.
 #[test]
-fn the_first_note_says_the_layout_the_solve_took() {
+fn the_first_note_says_how_the_level_was_solved() {
     let mut p = problem_of(vec![point(), point()], Vec::new());
     p.version = "0.4".into();
-    for (layout, note) in [("lines", LINES_NOTE), ("tree", TREE_NOTE)] {
-        let options = SolverOptions::without_time_limit().with_config(&format!("layout=\"{layout}\"")).unwrap();
-        assert_eq!(crate::solve(&p, &options).report.notes[0], note, "{layout}");
-    }
+    assert_eq!(crate::solve(&p, &SolverOptions::without_time_limit()).report.notes[0], LINES_NOTE);
     let skeleton = solve_skeleton(&p, &SolverOptions::without_time_limit(), &StoppedClock, 1);
     assert_eq!(skeleton.report.notes[0], SKELETON_NOTE);
-    // the default of a level of 0.4 is the line layout
-    assert_eq!(crate::solve(&p, &SolverOptions::without_time_limit()).report.notes[0], LINES_NOTE);
 }
 
 #[test]
@@ -772,7 +768,8 @@ fn options_change_the_search_and_never_the_facts() {
         run_limit: Some(crate::RunLimit::Work(20_000_000)),
         ..SolverOptions::without_time_limit().with_overrides(text).unwrap()
     };
-    for text in ["objectives=none", "grid=none", "budget=astar_expansions:100", "grid=0.5;objectives=area,wire_length"]
+    for text in
+        ["objectives=none", "grid=none", "budget=astar_expansions:100", "grid=0.5;objectives=misleading,overlaps"]
     {
         let options = limited(text);
         for p in &ps {
@@ -804,9 +801,8 @@ fn options_change_the_search_and_never_the_facts() {
 #[test]
 fn layers_with_tolerances_rank_the_candidates_in_a_well_defined_order() {
     let texts = [
-        "objectives=component_alignment~2,distribution~1,area~50,wire_length~10,symmetry~1",
-        "objectives=current_direction~1,turns~3,ground_direction~1,component_alignment~4,distribution~2,symmetry~1,\
-         area~20,crossings~2,wire_length~8,aspect~0.5",
+        "objectives=crowding~2,overlaps~1,misleading~3,wire_over_symbol~1",
+        "objectives=crowding+misleading*2~4,overlaps+wire_over_symbol~0.5",
     ];
     for (i, text) in texts.into_iter().enumerate() {
         let options = SolverOptions::without_time_limit().with_overrides(text).unwrap();

@@ -2178,21 +2178,23 @@ test("the settings dialog of the web viewer is drawn from the solver's module, w
   expect(await page.evaluate(() => window.__solver.started)).toBe(0);
   await page.evaluate(() => window.viewer.command("solve-settings"));
   const dialog = page.locator("dialog.dialog");
-  await expect(dialog.getByLabel("layout", { exact: true }).locator("option")).toHaveText(["tree", "lines"]);
+  // the solver has one layout: no setting chooses it
+  await expect(dialog.getByLabel("spacing_x", { exact: true })).toHaveValue("0");
+  await expect(dialog.getByLabel("layout", { exact: true })).toHaveCount(0);
   // the web viewer routes each net again by default, as the solver does not
   await expect(dialog.getByLabel("reroute_nets", { exact: true })).toBeChecked();
-  await dialog.getByLabel("layout", { exact: true }).selectOption("tree");
+  await dialog.getByLabel("spacing_x", { exact: true }).fill("2");
   await dialog.getByLabel("join_trees", { exact: true }).check();
   await dialog.locator("fieldset", { hasText: "Time for the whole file" }).getByLabel("set").check();
   await dialog.getByLabel("timeall", { exact: true }).fill("45");
   await dialog.getByRole("button", { name: "OK" }).click();
   await expect(dialog).toHaveCount(0);
   // the solver's module gave the table and checked the settings before they were kept
-  expect(await page.evaluate(() => [window.__solver.started, window.__solver.tables, window.__solver.checks])).toEqual([1, 1, ['join_trees=true,layout="tree",reroute_nets=true']]);
+  expect(await page.evaluate(() => [window.__solver.started, window.__solver.tables, window.__solver.checks])).toEqual([1, 1, ["join_trees=true,reroute_nets=true,spacing_x=2"]]);
   await page.keyboard.press("F9");
   await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 90000 });
   const [request] = await page.evaluate(() => window.__solver.requests);
-  expect(request.solver_config).toBe('join_trees=true,layout="tree",reroute_nets=true');
+  expect(request.solver_config).toBe("join_trees=true,reroute_nets=true,spacing_x=2");
   expect(request.timeall).toBe(45); // beside the settings, not among them
 });
 
