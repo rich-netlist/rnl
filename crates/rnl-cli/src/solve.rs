@@ -46,7 +46,9 @@
 //! is solved and written back without it, as if it were not written ([`errors`]). The runtime fails
 //! those it sees from what is written alone, with an error of the netlist, and leaves them out of
 //! the problem (8.5, 9.5); the solver gets those that only the pins of a symbol and the
-//! orientations tie. `rnl solve` exits with 1 when any error was reported, of the netlist as a
+//! orientations tie. So does an absolute coordinate that would put the drawing too far out for the
+//! solver to hold, as 2^53 + 1, with an error that says it is a limit of the implementation (3.7).
+//! `rnl solve` exits with 1 when any error was reported, of the netlist as a
 //! solver reads it ([`SolveRun::errors`]) or of the solver, once the files are written.
 //!
 //! A level whose own file has an effective language version that the reading does not
@@ -1500,8 +1502,14 @@ pub fn report(level: &SolvedLevel, all: bool) -> Vec<String> {
         for k in 0..p.facts.len() {
             if r.kept.contains(&k) {
                 out.push(format!("    kept {}", describe_fact(p, k)));
-            } else if r.failed.contains(&k) {
-                out.push(format!("    failed {}: it contradicts itself (8.5, 7.6)", describe_fact(p, k)));
+            } else if let Some(i) = r.failed.iter().position(|&f| f == k) {
+                // its error is the one of the same place (rnl_solver::SolveReport::errors)
+                let why = if r.errors.get(i).is_some_and(|e| e.contains("a limit of the implementation")) {
+                    "the drawing it puts would be too far out for the solver to hold (3.7)"
+                } else {
+                    "it contradicts itself (8.5, 7.6)"
+                };
+                out.push(format!("    failed {}: {why}", describe_fact(p, k)));
             } else {
                 discarded(&mut out, k, "    ");
             }

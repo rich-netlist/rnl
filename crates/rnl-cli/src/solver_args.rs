@@ -93,6 +93,8 @@ solve options (the levels are read without their type=\"generated\" records; -o 
                       minimal conflict groups the solver then seeks all, not only the first
   a fact that has no solution on its own contradicts itself and fails (8.5): solve prints an error line
   for it, and solves the level and writes it back without it
+  so does an absolute coordinate that would put the drawing too far out for the solver to hold, as
+  2^53 + 1, which its error says is a limit of the implementation (3.7)
   solve exits with 1 when an error was reported, once the files are written: one of the netlist as a
   solver reads it, whose number it gives on the standard error as rnl check --no-generated counts
   them, or one of the solver

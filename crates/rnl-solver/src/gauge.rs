@@ -32,6 +32,13 @@
 //! value moved, as 0.1 less 1e16: it is solved as written, and a drawing moved on it is not the
 //! same drawing, moved.
 //!
+//! **A drawing too far out to hold.** A solution is held in floats. Moved back, a coordinate far
+//! from the origin may have no float within the tolerance of it, as 2^53 + 1, which is 2^53 as a
+//! float: the drawing written would not keep the facts it was solved to keep. The value is not
+//! changed silently (3.7): the absolute coordinates on that axis fail, each with an error that says
+//! it is a limit of the implementation, and the level is solved as if they were not written. An axis
+//! solved as written is not moved back: a coordinate of it that no float holds is said in an error.
+//!
 //! **An annotation that shows a coordinate.** A text of an annotation written `${x}` or `${y}` shows
 //! the coordinate of its anchor, and is measured with it: in the gauge it would show another, of
 //! another width. An axis whose coordinate a text shows is solved as written, and a drawing moved on
@@ -88,6 +95,23 @@ fn anchored(p: &LevelProblem, f: usize, axis: Axis) -> Option<usize> {
     }
 }
 
+/// The level `p` as if the absolute coordinate `f` on `axis` were not written. A fact of one member
+/// holds wherever it is: it stands in the fact's place, so that the facts keep their order and their
+/// numbers.
+fn unwritten(p: &mut LevelProblem, f: usize, axis: Axis) {
+    let member = match &p.facts[f].kind {
+        FactKind::Place { at, .. } => at.clone(),
+        FactKind::PointCoordinate { point, .. } => PointRef::Origin(*point),
+        _ => return,
+    };
+    p.facts[f].kind = FactKind::Align { axis, members: vec![member] };
+    slots_on(p, axis, |_, slot| {
+        if matches!(slot, Slot::Fixed { fact, .. } if *fact == f) {
+            *slot = Slot::Free;
+        }
+    });
+}
+
 /// The level in its gauge, and how to move its solution back; None when it has no absolute
 /// coordinate that moves anything. With `single` false, an axis of one absolute coordinate keeps
 /// it, moved as two or more are.
@@ -120,15 +144,7 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
             // a text or a point keeps its coordinate, as two or more do
             let symbol = |k: usize| !matches!(problem.objects[k].kind, ObjectKind::Text | ObjectKind::Point);
             if let Some(k) = anchored(problem, first, axis).filter(|&k| symbol(k)) {
-                let p = p.get_or_insert_with(|| problem.clone());
-                // A fact of one member holds wherever it is: it stands in the fact's place, so that
-                // the facts keep their order and their numbers.
-                p.facts[first].kind = FactKind::Align { axis, members: vec![PointRef::Origin(k)] };
-                slots_on(p, axis, |_, slot| {
-                    if matches!(slot, Slot::Fixed { fact, .. } if *fact == first) {
-                        *slot = Slot::Free;
-                    }
-                });
+                unwritten(p.get_or_insert_with(|| problem.clone()), first, axis);
                 gauge.anchor[a] = Some((k, value));
                 continue;
             }
@@ -186,59 +202,131 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
     p.map(|p| (p, gauge))
 }
 
+/// What became of a solution moved back from the gauge.
+#[derive(Debug)]
+pub(crate) enum Restored {
+    /// Moved back, every coordinate held within the tolerance.
+    Done,
+    /// The solution does not place the object of a coordinate solved without it on its axis, so
+    /// that it cannot be made to hold: the level is then solved again with the coordinate kept.
+    Unplaced,
+    /// Per axis, a coordinate that, moved back, no float holds within the tolerance, the first
+    /// found: the solution is left as it is, and the level is solved as if the absolute
+    /// coordinates on that axis were not written ([`failing_far`]).
+    Far([Option<Q>; 2]),
+}
+
+/// Calls `each` with every coordinate of the drawing of `solved`, and its axis; with `report`, of
+/// its report too, the tables and lines of its skeleton.
+fn coordinates(solved: &mut Solved, report: bool, mut each: impl FnMut(&mut f64, usize)) {
+    let Solution { placements, branches, wires, wire_routes, .. } = &mut solved.solution;
+    for pl in placements {
+        if let Some(x) = &mut pl.x {
+            each(x, 0);
+        }
+        if let Some(y) = &mut pl.y {
+            each(y, 1);
+        }
+    }
+    for b in branches {
+        each(&mut b.at.0, 0);
+        each(&mut b.at.1, 1);
+    }
+    for points in wires.iter_mut().map(|w| &mut w.points).chain(wire_routes.iter_mut().map(|w| &mut w.points)) {
+        for p in points {
+            if let WirePoint::Bend(pt) = p {
+                each(&mut pt.0, 0);
+                each(&mut pt.1, 1);
+            }
+        }
+    }
+    if let Some(skeleton) = solved.report.skeleton.as_mut().filter(|_| report) {
+        for t in &mut skeleton.tables {
+            t.xs.iter_mut().for_each(|x| each(x, 0));
+            t.ys.iter_mut().for_each(|y| each(y, 1));
+        }
+        for l in &mut skeleton.lines {
+            each(&mut l.at, usize::from(l.axis));
+        }
+    }
+}
+
 impl Gauge {
-    /// Moves the solution, and the coordinates of its report, back from the gauge. False when the
-    /// solution does not place the object of a coordinate solved without it on its axis, so that
-    /// it cannot be made to hold: the level is then solved again with the coordinate kept.
-    pub(crate) fn restore(&self, solved: &mut Solved) -> bool {
+    /// Moves the solution, and the coordinates of its report, back from the gauge, when every
+    /// coordinate moved back has a float within `tolerance` of it.
+    pub(crate) fn restore(&self, solved: &mut Solved, tolerance: f64) -> Restored {
         let mut by: [Option<Q>; 2] = self.shift.clone();
         for (a, anchor) in self.anchor.iter().enumerate() {
             let Some((k, value)) = anchor else { continue };
             let at = solved.solution.placements.iter().find(|pl| pl.object == *k).and_then(|pl| [pl.x, pl.y][a]);
-            let Some(at) = at.and_then(from_f64) else { return false };
+            let Some(at) = at.and_then(from_f64) else { return Restored::Unplaced };
             by[a] = Some(value - &at);
         }
         let by = by.map(|d| d.filter(|d| !d.is_zero()));
         if by.iter().all(Option::is_none) {
-            return true;
+            return Restored::Done;
         }
-        let moved = |v: &mut f64, a: usize| {
+        let tolerance = from_f64(tolerance).unwrap_or_else(Q::zero);
+        let mut far: [Option<Q>; 2] = [None, None];
+        // the skeleton is a report of how the level was laid out, not the drawing: its tables may
+        // be cut between columns at any fraction
+        coordinates(solved, false, |v, a| {
+            if let (Some(d), Some(q), None) = (&by[a], from_f64(*v), &far[a]) {
+                let exact = q + d;
+                let held = to_f64(&exact);
+                if !(held.is_finite() && from_f64(held).is_some_and(|h| (h - &exact).abs() <= tolerance)) {
+                    far[a] = Some(exact);
+                }
+            }
+        });
+        if far.iter().any(Option::is_some) {
+            return Restored::Far(far);
+        }
+        coordinates(solved, true, |v, a| {
             if let (Some(d), Some(q)) = (&by[a], from_f64(*v)) {
                 *v = to_f64(&(q + d));
             }
-        };
-        let Solution { placements, branches, wires, wire_routes, .. } = &mut solved.solution;
-        for pl in placements {
-            if let Some(x) = &mut pl.x {
-                moved(x, 0);
-            }
-            if let Some(y) = &mut pl.y {
-                moved(y, 1);
-            }
-        }
-        for b in branches {
-            moved(&mut b.at.0, 0);
-            moved(&mut b.at.1, 1);
-        }
-        for points in wires.iter_mut().map(|w| &mut w.points).chain(wire_routes.iter_mut().map(|w| &mut w.points)) {
-            for p in points {
-                if let WirePoint::Bend(pt) = p {
-                    moved(&mut pt.0, 0);
-                    moved(&mut pt.1, 1);
-                }
-            }
-        }
-        if let Some(skeleton) = &mut solved.report.skeleton {
-            for t in &mut skeleton.tables {
-                t.xs.iter_mut().for_each(|x| moved(x, 0));
-                t.ys.iter_mut().for_each(|y| moved(y, 1));
-            }
-            for l in &mut skeleton.lines {
-                moved(&mut l.at, usize::from(l.axis));
-            }
-        }
-        true
+        });
+        Restored::Done
     }
+}
+
+/// The level solved by `solve` as if its absolute coordinates on each axis of `far` were not
+/// written: each fails, with an error that says the coordinate of `far` on its axis is beyond what
+/// the solver holds (3.7), in `failed` and its error in `errors` in the order of the facts.
+pub(crate) fn failing_far(
+    problem: &LevelProblem,
+    far: &[Option<Q>; 2],
+    solve: impl FnOnce(&LevelProblem) -> Solved,
+) -> Solved {
+    let mut p = problem.clone();
+    let mut failing = Vec::new();
+    for (a, axis) in [(0usize, Axis::X), (1, Axis::Y)] {
+        let Some(value) = &far[a] else { continue };
+        for f in (0..problem.facts.len()).filter(|&f| on(&problem.facts[f].kind, axis).is_some()) {
+            unwritten(&mut p, f, axis);
+            failing.push((f, a, value));
+        }
+    }
+    let mut solved = solve(&p);
+    failing.sort_by_key(|&(f, ..)| f);
+    let report = &mut solved.report;
+    for (f, a, value) in failing {
+        report.kept.retain(|&k| k != f);
+        let at = report.failed.partition_point(|&g| g < f);
+        report.failed.insert(at, f);
+        report.errors.insert(
+            at,
+            format!(
+                "the fact {} fails: kept, it puts a coordinate of the drawing at {} = {value}, which the solver cannot \
+                 hold within the tolerance (a limit of the implementation, 3.7); the level is solved as if it were \
+                 not written",
+                crate::resolve::fact_name(problem, f),
+                ["x", "y"][a]
+            ),
+        );
+    }
+    solved
 }
 
 #[cfg(test)]
@@ -512,5 +600,64 @@ mod tests {
         };
         let (gauged, once) = (readings(";\n*   #R1 @PLACE(0, 0)"), readings(""));
         assert!(gauged * 2 < once * 3, "{gauged} readings of the clock, against {once} for one solve");
+    }
+
+    /// The facts of `p` that give an absolute coordinate on x.
+    fn on_x(p: &LevelProblem) -> Vec<usize> {
+        (0..p.facts.len()).filter(|&f| super::on(&p.facts[f].kind, rnl_runtime::problem::Axis::X).is_some()).collect()
+    }
+
+    #[test]
+    fn a_drawing_too_far_out_to_hold_fails_its_one_absolute_coordinate() {
+        // at x 10^18 a float is a multiple of 128: moved there, the drawing would not keep its
+        // facts, so the coordinate fails, and the level is drawn as if it were not written
+        let p = level(";\n*   #R1 @PLACE(1000000000000000000, 0)");
+        let s = solve(&p, &SolverOptions::without_time_limit());
+        let x = on_x(&p);
+        assert_eq!(x.len(), 1);
+        assert_eq!(s.report.failed, x);
+        assert!(!s.report.kept.contains(&x[0]));
+        assert_eq!(s.report.errors.len(), 1, "{:?}", s.report.errors);
+        assert!(s.report.errors[0].contains("1000000000000000000") && s.report.errors[0].contains("3.7"));
+        let (_, without) = solved(";\n*   #R1 @PLACE(y=0)");
+        assert_eq!(s.solution, without.solution);
+        // where a float holds every coordinate, the drawing is moved there
+        let (_, near) = solved(";\n*   #R1 @PLACE(1000000000000000, 0)");
+        let (x0, _) = at(&without, object(&p, "#R1"));
+        assert_eq!(near.solution, moved(&without.solution, (1e15 - x0, 0.0)));
+        assert!(near.report.failed.is_empty() && near.report.errors.is_empty(), "{:?}", near.report.errors);
+    }
+
+    #[test]
+    fn a_drawing_too_far_out_to_hold_fails_every_absolute_coordinate_of_the_axis() {
+        // two coordinates on x, each a float, 256 apart: the drawing between them is not
+        let p = level(";\n*   #R1 @PLACE(1000000000000000000, 0);\n*   #C1 @PLACE(1000000000000000256, 0)");
+        let s = solve(&p, &SolverOptions::without_time_limit());
+        let x = on_x(&p);
+        assert_eq!(x.len(), 2);
+        assert_eq!(s.report.failed, x);
+        assert_eq!(s.report.errors.len(), 2, "{:?}", s.report.errors);
+        assert!(x.iter().all(|f| !s.report.kept.contains(f)));
+        let (_, without) = solved(";\n*   #R1 @PLACE(y=0);\n*   #C1 @PLACE(y=0)");
+        assert_eq!(s.solution, without.solution);
+    }
+
+    #[test]
+    fn a_drawing_solved_as_written_too_far_out_to_hold_says_so() {
+        // the first coordinate, of C1, at 0 moves nothing: the axis is solved as written, and R2,
+        // 1 from R1 at -10^18, is not on a float
+        let p = level(
+            ";\n*   #R1 @PLACE(-1000000000000000000, 0);\n*   #C1 @PLACE(0, 0);\n\
+             *   #R1 #R2 @DISTANCE(\"left-to-right\", exact=1)",
+        );
+        let first = &p.facts[on_x(&p)[0]].kind;
+        assert!(matches!(first, rnl_runtime::problem::FactKind::Place { value, .. } if *value == 0.0), "{first:?}");
+        let s = solve(&p, &SolverOptions::without_time_limit());
+        assert!(s.report.discarded.is_empty(), "{:?}", s.report.discarded);
+        assert!(
+            s.report.errors.iter().any(|e| e.contains("cannot be held within the tolerance") && e.contains("3.7")),
+            "{:?}",
+            s.report.errors
+        );
     }
 }

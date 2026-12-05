@@ -2178,7 +2178,7 @@ pub(crate) fn statement_hints(problem: &LevelProblem, discarded: &[Discarded]) -
 
 /// A fact as a warning names it: its index, its label, where its statement is written and the
 /// definitions whose usages expanded to it, outermost first (8.5, 7.6).
-fn fact_name(problem: &LevelProblem, f: usize) -> String {
+pub(crate) fn fact_name(problem: &LevelProblem, f: usize) -> String {
     let fact = &problem.facts[f];
     let mut place = Vec::new();
     if let Some(l) = &fact.source {
