@@ -662,7 +662,7 @@ impl SolverOptions {
                     options.settings.nudge_wires = value.parse().map_err(|_| "nudge_wires must be true or false")?
                 }
                 "junction_utf8" => {
-                    if value.len() % 2 != 0 || !value.is_ascii() {
+                    if !value.len().is_multiple_of(2) || !value.is_ascii() {
                         return Err("junction_utf8 must be UTF-8 bytes in hex".into());
                     }
                     let bytes = (0..value.len())

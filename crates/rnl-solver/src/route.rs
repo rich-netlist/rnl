@@ -116,7 +116,7 @@ fn opposite(d: usize) -> usize {
 }
 
 fn horizontal(d: usize) -> bool {
-    d % 2 == 0
+    d.is_multiple_of(2)
 }
 
 fn dir_of(v: (i64, i64)) -> Option<usize> {
@@ -975,7 +975,7 @@ impl<'a> Grid<'a> {
             *budget -= 1;
             *expansions += 1;
             crate::profile::add("astar_expansions", 1);
-            if *expansions % 256 == 0 {
+            if (*expansions).is_multiple_of(256) {
                 crate::profile::checkpoint();
             }
             if self.has(node, TARGET) {

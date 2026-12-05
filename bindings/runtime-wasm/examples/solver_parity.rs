@@ -13,7 +13,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 const LINES_WORK: u32 = 3_000_000;
 
 fn record(case: u32, work: u32) -> (String, u64) {
-    let n = if case % 2 == 0 { 2 } else { 4 };
+    let n = if case.is_multiple_of(2) { 2 } else { 4 };
     let mut text = "* solver parity\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n".to_string();
     for k in 1..=n {
         text.push_str(&format!("R{k} shared n{k} 1k\n"));

@@ -109,7 +109,7 @@ fn graphic_point_count_is_valid(shape: Shape, count: usize) -> bool {
         Shape::Line => count >= 2,
         Shape::Rectangle | Shape::Circle | Shape::Ellipse => count == 2,
         Shape::Arc => count == 3,
-        Shape::Bezier => count >= 4 && (count - 1) % 3 == 0,
+        Shape::Bezier => count >= 4 && (count - 1).is_multiple_of(3),
         Shape::Text => false,
     }
 }

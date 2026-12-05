@@ -181,6 +181,8 @@ fn replaced_by_rename(at: &Path, bytes: &[u8], old: &std::fs::Metadata) -> Resul
         file.write_all(bytes)?;
         file.sync_all()
     })();
+    // (closed before the rename; on wasm32 a File holds nothing to close)
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::drop_non_drop))]
     drop(file);
     let renamed = done.and_then(|()| std::fs::rename(&temp, at));
     match renamed {

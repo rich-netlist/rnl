@@ -2503,7 +2503,7 @@ impl Map {
             }
             self.nodes += 1;
             crate::profile::add("resolve_nodes", 1);
-            if self.nodes % SEED_NODES_PER_READ == 0 {
+            if self.nodes.is_multiple_of(SEED_NODES_PER_READ) {
                 crate::profile::checkpoint();
             }
         }
@@ -2522,10 +2522,10 @@ impl Map {
             }
             self.nodes += 1;
             crate::profile::add("resolve_nodes", 1);
-            if self.nodes % SEED_NODES_PER_READ == 0 {
+            if self.nodes.is_multiple_of(SEED_NODES_PER_READ) {
                 crate::profile::checkpoint();
             }
-            if self.nodes % SEED_NODES_PER_READ == 0 && limits.out_of_time() {
+            if self.nodes.is_multiple_of(SEED_NODES_PER_READ) && limits.out_of_time() {
                 return Seed::Stopped;
             }
         }

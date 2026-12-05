@@ -60,7 +60,7 @@ fn grid_netlist(n: usize, unplaced_every: usize) -> String {
             continue;
         }
         let row = i / cols;
-        let col = if row % 2 == 0 { i % cols } else { cols - 1 - (i % cols) };
+        let col = if row.is_multiple_of(2) { i % cols } else { cols - 1 - (i % cols) };
         stmts.push(format!(r#"#R{i} @PLACE({}, {}) => @ORIENT("R0")"#, col * 12, row * 10));
     }
     for i in 0..n {

@@ -1275,6 +1275,8 @@ fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        // (closed before the rename; on wasm32 a File holds nothing to close)
+        #[cfg_attr(target_arch = "wasm32", allow(clippy::drop_non_drop))]
         drop(file);
         // the file it replaces keeps its permissions
         if let Ok(meta) = std::fs::metadata(path) {

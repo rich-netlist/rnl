@@ -772,7 +772,7 @@ impl<T: Clone + Ord> Simplex<T> {
             if self.out_of_budget(self.pivot_cost(Some((r, xj)))) {
                 return Err(Failure::Budget);
             }
-            if made > 0 && made % PIVOTS_PER_READ == 0 && out_of_time() {
+            if made > 0 && made.is_multiple_of(PIVOTS_PER_READ) && out_of_time() {
                 return Err(Failure::Time);
             }
             let s = &self.vars[xi];
@@ -924,7 +924,7 @@ impl<T: Clone + Ord> Simplex<T> {
                 }
                 self.pivots += 1;
                 crate::profile::add("pivots", 1);
-                if self.pivots % PIVOTS_PER_READ == 0 {
+                if self.pivots.is_multiple_of(PIVOTS_PER_READ) {
                     crate::profile::checkpoint();
                 }
             } else {
@@ -1099,7 +1099,7 @@ impl<T: Clone + Ord> Simplex<T> {
         self.sync_violated(xj);
         self.pivots += 1;
         crate::profile::add("pivots", 1);
-        if self.pivots % PIVOTS_PER_READ == 0 {
+        if self.pivots.is_multiple_of(PIVOTS_PER_READ) {
             crate::profile::checkpoint();
         }
     }

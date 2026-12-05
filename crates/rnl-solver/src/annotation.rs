@@ -182,7 +182,7 @@ pub(crate) fn with_estimated_work(count: usize, problem: &LevelProblem) -> u64 {
 // One comparison per annotation/component and unordered annotation pair. The object count is a
 // conservative upper bound on components. Halve before multiplication to preserve saturation.
 fn collision_estimate(n: usize, objects: usize) -> u64 {
-    let pair = if n % 2 == 0 {
+    let pair = if n.is_multiple_of(2) {
         crate::budget::product(n / 2, n.saturating_sub(1))
     } else {
         crate::budget::product(n, n.saturating_sub(1) / 2)
