@@ -17,7 +17,7 @@ mod line;
 mod svg;
 mod text;
 
-use rnl_runtime::geom::{fixed_text_alignment, Orient, Pt};
+use rnl_runtime::geom::{Orient, Pt};
 use rnl_runtime::interp::obj::{Lit, PrimParams, Shape};
 use rnl_runtime::markup::{self, Line};
 use rnl_runtime::model::{Layer, LevelView, Style, SymbolView, TextView};
@@ -1103,11 +1103,6 @@ impl Out {
             self.push(owner, layer, sub(&order, 0.9), Kind::Text(t), &[(bbox[0], bbox[1]), (bbox[2], bbox[3])]);
             return;
         }
-        let (halign, valign) = if baseline_mirrors && fix_rotate {
-            fixed_text_alignment(halign, valign, rotate, code)
-        } else {
-            (halign, valign)
-        };
         let code = if fix_rotate { Orient::R0 } else { code };
         let rot = rotate as i64;
         let u = code.apply(rot_vec((1.0, 0.0), rot));
@@ -1147,11 +1142,7 @@ impl Out {
             runs: Vec::new(),
             bars: Vec::new(),
         };
-        let [x0, y0, x1, y1] = if baseline_mirrors && flip_v && t.valign == "baseline" {
-            lay_out_reflected_baseline(&mut t, self.scale)
-        } else {
-            lay_out(&mut t, self.scale)
-        };
+        let [x0, y0, x1, y1] = lay_out(&mut t, self.scale);
         self.push(owner, layer, sub(&order, 0.9), Kind::Text(t), &[(x0, y0), (x1, y1)]);
     }
 

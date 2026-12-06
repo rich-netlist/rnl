@@ -410,13 +410,12 @@ pub enum Response {
     Folders(rnl_view::folder::Listing),
     /// Why there is none: the request is not a [`Request`], a [`WriteRequest`], a
     /// [`ReplaceRequest`], a [`CatalogRequest`] or a [`DrawingsRequest`], the entry cannot be read,
-    /// an op cannot be written, the records cannot be replaced (the message begins with the kind of
+    /// the records cannot be replaced (the message begins with the kind of
     /// the refusal, such as `RNL8405 writeback-replace-region-encrypted`), or no build kept the
     /// drawings asked for.
     Error(String),
-    /// Edit refusals of a write in a language version this implementation reads, the one it names
-    /// or, when it names none, the default, keep the existing error string and add
-    /// machine-readable fields.
+    /// The refusals of a write, whatever language version it names: the error string, with the
+    /// kind's number and name and the host diagnostics added as machine-readable fields.
     #[serde(untagged)]
     EditError {
         error: String,
@@ -482,17 +481,14 @@ pub fn respond(request: &[u8]) -> Response {
         };
     }
     if value.get("write").is_some() {
-        // a write without language_version is written in the default version, as rnl-edit writes it
-        let modern = value["write"]["language_version"].as_str().is_none_or(rnl_runtime::interp::unit::is_read_version);
         return match serde_json::from_value(value) {
             Ok(w) => write(w),
-            Err(e) if modern => Response::EditError {
+            Err(e) => Response::EditError {
                 error: format!("the request is not valid: {e}"),
                 code: rnl_runtime::diag::codes::EDIT_FIELD_INVALID.number(),
                 name: rnl_runtime::diag::codes::EDIT_FIELD_INVALID.name(),
                 diagnostics: Vec::new(),
             },
-            Err(e) => invalid(e),
         };
     }
     if value.get("replace_records").is_some() {
@@ -718,22 +714,16 @@ fn write(request: WriteRequest) -> Response {
         std_version: request.std_version.clone(),
         ..Options::default()
     };
-    let text = if request.write.language_version.as_deref().is_none_or(rnl_runtime::interp::unit::is_read_version) {
-        match rnl_edit::write_with_options_diagnosed(&request.write, &files, &runtime) {
-            Ok(written) => written.text,
-            Err(e) => {
-                return Response::EditError {
-                    error: e.message,
-                    code: e.code.number(),
-                    name: e.code.name(),
-                    diagnostics: e.diagnostics,
-                }
+    // a write that names a version this writer does not write is refused with its kind too
+    let text = match rnl_edit::write_with_options_diagnosed(&request.write, &files, &runtime) {
+        Ok(written) => written.text,
+        Err(e) => {
+            return Response::EditError {
+                error: e.message,
+                code: e.code.number(),
+                name: e.code.name(),
+                diagnostics: e.diagnostics,
             }
-        }
-    } else {
-        match rnl_edit::write_with_options(&request.write, &files, &runtime) {
-            Ok(text) => text,
-            Err(e) => return Response::Error(e),
         }
     };
     // the netlist built under the name it was written under, so that it reads the same
@@ -1748,6 +1738,26 @@ R1 a 0 1k
         );
         let v = answer(json!({ "write": { "dialect": "spice", "netlist": "" } }));
         assert!(v["error"].as_str().unwrap().starts_with("the request is not valid: missing field `author`"), "{v}");
+    }
+
+    #[test]
+    fn a_write_in_a_version_not_written_is_refused_with_its_kind() {
+        let mut write = json!({ "dialect": "spice", "netlist": "\nR1 a 0 1k\n", "author": "test",
+                                "ops": [{"level": "file", "op": "set", "object": "#R1", "at": [0, 0]}] });
+        write["language_version"] = json!("0.3");
+        let v = answer(json!({ "write": write }));
+        assert_eq!(
+            v["error"],
+            "unsupported output language version `0.3`: this writer writes only 0.4; core 0.5.7 writes 0.3"
+        );
+        assert_eq!(
+            (&v["code"], &v["name"], &v["diagnostics"]),
+            (&json!("RNL8603"), &json!("edit-field-invalid"), &json!([]))
+        );
+        // a request that cannot be read is refused with the same kind, whatever version it names
+        let v = answer(json!({ "write": { "dialect": "spice", "netlist": "", "language_version": "0.3" } }));
+        assert!(v["error"].as_str().unwrap().starts_with("the request is not valid: missing field `author`"), "{v}");
+        assert_eq!(v["code"], "RNL8603");
     }
 
     #[test]
