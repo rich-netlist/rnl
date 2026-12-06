@@ -2182,6 +2182,15 @@
    ]
   },
   {
+   "number": "RNL9106",
+   "name": "evaluation-too-deep",
+   "severity": "error",
+   "message": "names forced before their statements and applications of definitions are evaluated more than {limit} deep, a limit of this implementation; this {reference|application} fails (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
    "number": "RNL3214",
    "name": "ref-no-circuit",
    "severity": "error",

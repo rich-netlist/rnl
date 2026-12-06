@@ -660,6 +660,10 @@ pub struct SetData {
     pub reach_site: Option<Rc<Ctx>>,
     /// Inputs of a generation rule, retained only for its reach.
     pub reach_sources: Vec<ObjId>,
+    /// How many sets deep it is: one more than the deepest set among its items (5.2); `new_obj`
+    /// sets it, and a set written in a statement deeper than [`crate::syntax::NESTING_LIMIT`]
+    /// fails (1.6).
+    pub depth: u32,
 }
 
 impl SetData {
@@ -682,6 +686,7 @@ impl SetData {
             kind: SetKind::Plain,
             reach_site: None,
             reach_sources: Vec::new(),
+            depth: 0,
         }
     }
 

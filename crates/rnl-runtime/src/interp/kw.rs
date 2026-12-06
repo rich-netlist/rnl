@@ -2270,7 +2270,13 @@ impl Interp<'_> {
         self.scene_add_usage(s, a, ctx.pos.clone(), ctx);
         let at = app.seg.call.as_ref().map_or(app.seg_start, |c| c.start);
         self.note_birth(s, a, ctx, at, each);
-        self.expand(a, ctx, generated, app.seg_start)?;
+        if self.evaluation_depth >= super::eval::MOST_EVALUATION_DEPTH {
+            return self.fail(ctx, codes::EVALUATION_TOO_DEEP, super::eval::too_deep("application"), app.seg_start);
+        }
+        self.evaluation_depth += 1;
+        let expanded = self.expand(a, ctx, generated, app.seg_start);
+        self.evaluation_depth -= 1;
+        expanded?;
         Ok(a)
     }
 
