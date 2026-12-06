@@ -21,9 +21,9 @@
 //!
 //! - `objectives` lists the layers in order, separated by `,`; the objectives of a layer are
 //!   separated by `+`, each with `*` and its weight when the weight is not 1, and a layer with a
-//!   tolerance other than 0 ends with `~` and the tolerance: `area+wire_length*2~0.5`. A layer is
+//!   tolerance other than 0 ends with `~` and the tolerance: `crowding+overlaps*2~0.5`. A layer is
 //!   a sum, so the order of its objectives means nothing: the text writes them sorted by name,
-//!   and `wire_length*2+area` reads as the same layer. `none` is no objective at all.
+//!   and `overlaps*2+crowding` reads as the same layer. `none` is no objective at all.
 //! - `grid` is a number, or `none` to leave free coordinates where the LP puts them.
 //! - `budget` lists `name:count` pairs separated by `,`, now only `astar_expansions`.
 //! - `time_limit` is a number of seconds, or `none` for no limit.
