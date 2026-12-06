@@ -51,7 +51,7 @@ RL out 0 10k
 *   %supply_distance = #VDD #VSIG @DISTANCE("left-to-right", min=4);
 *   %supply_row = {#VDD #VSIG} @ALIGN("y")
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9cb590bda7db1851.c80166168c498cbc", numbering="633eed71fc10acdf") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9cb590bda7db1851.9daa8123ddf8a47b", numbering="fd1dd81e771d9a9e") {
 *   %ground_stub_VDD_n = $GROUND_STUB @ATTACH(gap=3) #VDD::n;
 *   %ground_stub_VSIG_n = $GROUND_STUB @ATTACH(gap=3) #VSIG::n;
 *   %ground_stub_RG2_n = $GROUND_STUB @ATTACH(gap=3) #RG2::n;
@@ -71,11 +71,11 @@ RL out 0 10k
 *   #RG2 @PLACE(0, 3) => @ORIENT("R0");
 *   #M1 @PLACE(9, 6) => @ORIENT("R0");
 *   #RD @PLACE(9, 13) => @ORIENT("R0");
-*   #RS @PLACE(9, 0) => @ORIENT("R0");
-*   #CS @PLACE(16, 0) => @ORIENT("R0");
-*   #COUT @PLACE(24, 9) => @ORIENT("R90");
-*   #RL @PLACE(27, 0) => @ORIENT("R0");
-*   %degen @PLACE(12.5, 0);
+*   #RS @PLACE(9, 0) => @ORIENT("MY");
+*   #CS @PLACE(15, 0) => @ORIENT("R0");
+*   #COUT @PLACE(23, 9) => @ORIENT("R90");
+*   #RL @PLACE(26, 0) => @ORIENT("R0");
+*   %degen @PLACE(12, 0);
 *   %#1 @PLACE(0, 0);
 *   %amp @PLACE(0, 0);
 *   %#2 @PLACE(0, 0);
@@ -98,9 +98,9 @@ RL out 0 10k
 *   %ground_stub_RS_n @PLACE(0, 0);
 *   %ground_stub_RS_n::g @PLACE(9, -4) => @ORIENT("R0");
 *   %ground_stub_CS_n @PLACE(0, 0);
-*   %ground_stub_CS_n::g @PLACE(16, -4) => @ORIENT("R0");
+*   %ground_stub_CS_n::g @PLACE(15, -4) => @ORIENT("R0");
 *   %ground_stub_RL_n @PLACE(0, 0);
-*   %ground_stub_RL_n::g @PLACE(27, -4) => @ORIENT("R0");
+*   %ground_stub_RL_n::g @PLACE(26, -4) => @ORIENT("R0");
 *   %supply_stub_VDD_p @PLACE(0, 0);
 *   %supply_stub_VDD_p::s @PLACE(-21, 4) => @ORIENT("R0");
 *   %supply_stub_RG1_p @PLACE(0, 0);
@@ -117,8 +117,8 @@ RL out 0 10k
 *   &d @WIRE(mode="straight") {#COUT::p %rt2};
 *   &s @WIRE(mode="straight") {#RS::p %rt3};
 *   &s @WIRE(mode="straight") {%rt3 #M1::s};
-*   &s @WIRE(mode="straight") {#CS::p (16, 3) %rt3};
-*   &out @WIRE(mode="straight") {#COUT::n (27, 9) #RL::p};
+*   &s @WIRE(mode="straight") {#CS::p (15, 3) %rt3};
+*   &out @WIRE(mode="straight") {#COUT::n (26, 9) #RL::p};
 *   $JUNCTION @ATTACH %rt1 => @PLACE(0, 6);
 *   $JUNCTION @ATTACH %rt2 => @PLACE(9, 9);
 *   $JUNCTION @ATTACH %rt3 => @PLACE(9, 3)

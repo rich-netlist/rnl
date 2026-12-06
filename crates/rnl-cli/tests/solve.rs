@@ -1943,16 +1943,16 @@ fn every_minimal_group_is_named() {
 
 #[test]
 fn a_case_whose_resolution_runs_out_of_time_keeps_what_it_decided() {
-    // T4 within a work of 61 000, of which the resolution of 8.5 takes about 62 000: the facts
+    // T4 within a work of 60 000, of which the resolution of 8.5 takes about 61 000: the facts
     // decided by then are those of 8.5 as far as they go, its four discarded, each later fact that
     // needs a check is undecided, and every fact kept holds; a level of 0.4 is resolved within the
     // work of its solve, which the clock of the solve does not cut (7.6). The window is narrow:
-    // within 59 000 no fact is discarded yet. So the search, of which the resolution is a part, is
+    // within 58 500 no fact is discarded yet. So the search, of which the resolution is a part, is
     // given the whole limit, none of it kept for the finish of the drawing (`finish_reserve`)
     let fs = FsProvider::new(&[]);
     let t4 = case("T4-miller-conflicts");
     let mut cut = for_case(&t4);
-    cut.solver.run_limit = Some(rnl_solver::RunLimit::Work(61_000));
+    cut.solver.run_limit = Some(rnl_solver::RunLimit::Work(60_000));
     cut.solver.finish_reserve = 0.;
     let run = solve(&t4, &fs, &cut).unwrap();
     let level = &run.levels[0];
