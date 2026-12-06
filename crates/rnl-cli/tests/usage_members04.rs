@@ -154,7 +154,7 @@ fn the_constraints_split_off_a_named_one_keep_its_name_and_priority() {
 fn the_limit_of_expanded_constraints_holds_once_usages_stand_for_their_members() {
     let set = (1..=11).map(|i| format!("#R{i}")).collect::<Vec<_>>().join(" ");
     let r = read(&format!(
-        "$ONE = @DEFINE(roles=[\"a\"]) {{}}; %u = {{{set}}}(a) @AS $ONE; %v = {{{set}}}(a) @AS $ONE; %w = {{{set}}}(a) @AS $ONE; {{%u %v %w}} @ALIGN(\"x\")"
+        "$ONE = @DEFINE(roles=[\"a\"]) {{}}; %u = {{{set}}}(a) @AS $ONE; %v = {{{set}}}(a) @AS $ONE; %w = {{{set}}}(a) @AS $ONE; %x = {{{set}}}(a) @AS $ONE; {{%u %v %w %x}} @ALIGN(\"x\")"
     ));
     assert_eq!(errors(&r), [codes::CONSTRAINT_EXPANSION_TOO_MANY], "{:?}", r.diagnostics());
 }

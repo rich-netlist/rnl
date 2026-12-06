@@ -132,6 +132,8 @@ impl Interp<'_> {
         self.resolve_geometry(s);
         self.scenes[s].phase = 8;
         self.run_tasks(s, 8);
+        // the members of the groups are known: they count toward the limits (1.6)
+        self.count_group_members(s);
         // a reading that counts the objects of the authored records stops here: what follows
         // only reads the scene, once no constraint of it waits to be made (5.9, `NumberRun::cut`)
         if self.cuts() && !self.constraint_pending_in(s) {
@@ -156,7 +158,11 @@ impl Interp<'_> {
         }
     }
 
-    fn site_loc(&self, site: &Option<std::rc::Rc<super::ctx::Ctx>>, off: usize) -> (Option<Loc>, String, String) {
+    pub(super) fn site_loc(
+        &self,
+        site: &Option<std::rc::Rc<super::ctx::Ctx>>,
+        off: usize,
+    ) -> (Option<Loc>, String, String) {
         match site {
             Some(c) => (self.rec_loc(c.rec, off), c.origin.to_string(), self.ctx_pkg(c)),
             None => (None, String::new(), String::new()),

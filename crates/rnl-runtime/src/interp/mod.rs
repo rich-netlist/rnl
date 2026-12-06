@@ -31,6 +31,7 @@ mod junction;
 pub mod kw;
 mod languages;
 mod layer_kinds;
+pub mod limits;
 mod modifier_handles;
 mod numbers;
 pub mod obj;
@@ -310,6 +311,9 @@ pub struct Interp<'p> {
     /// Late failures retain object data needed by earlier phases (7.2, 8.2).
     pub(crate) inactive_objects: HashSet<(SceneId, ObjId)>,
     pub(crate) late_failures: HashMap<ObjId, DiagId>,
+    /// The limits this run keeps (1.6), and what it has made toward them.
+    pub(crate) limits: limits::Limits,
+    pub(crate) made: limits::Made,
     /// Per-input views for typed roles; original objects and written set handles are unchanged.
     pub(crate) role_inputs: HashMap<ObjId, conversions::RoleInput>,
     /// How many times something that the resolution of a named sub-object reads has changed:
@@ -571,6 +575,8 @@ impl<'p> Interp<'p> {
             sink,
             objs: Vec::new(),
             late_failures: HashMap::new(),
+            limits: limits::Limits::of_run(),
+            made: limits::Made::default(),
             inactive_objects: HashSet::new(),
             role_inputs: HashMap::new(),
             subobject_inputs: 0,

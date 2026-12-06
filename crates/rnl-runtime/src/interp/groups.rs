@@ -31,14 +31,52 @@ impl Interp<'_> {
                 return true;
             }
         }
-        self.failed_body(&group.site) || self.is_failed(group.set)
+        group.too_many || self.failed_body(&group.site) || self.is_failed(group.set)
+    }
+
+    /// The members of the groups of a level, once they are known, counted toward the limits of the
+    /// run (1.6): a group with more members than one statement may stand for, or whose members
+    /// would make more facts than a run may, fails with an error at its statement.
+    pub(super) fn count_group_members(&mut self, scene: SceneId) {
+        for k in 0..self.scenes[scene].groups.len() {
+            let group = self.scenes[scene].groups[k].clone();
+            if self.failed_group(&group) || self.group_disabled(scene, &group) {
+                continue;
+            }
+            let most = self.limits.per_statement;
+            let n = self.members_upto(scene, &group, most).len();
+            if n > most {
+                let site = Some(group.site.clone());
+                self.diag_site(
+                    crate::diag::Severity::Error,
+                    crate::diag::codes::CONSTRAINT_EXPANSION_TOO_MANY,
+                    &site,
+                    group.off,
+                    format!("GROUP exceeds this implementation's limit of {most} members in one statement (3.7, 11.5)"),
+                );
+            } else if self.facts_over(n) {
+                self.facts_error_site(&Some(group.site.clone()), group.off, n);
+            } else {
+                self.made.facts += n;
+                continue;
+            }
+            self.scenes[scene].groups[k].too_many = true;
+        }
     }
 
     pub(super) fn group_members(&mut self, scene: SceneId, group: &GroupFact) -> Vec<ObjId> {
+        self.members_upto(scene, group, usize::MAX)
+    }
+
+    /// The members of a group, `most` and one more at most.
+    fn members_upto(&mut self, scene: SceneId, group: &GroupFact, most: usize) -> Vec<ObjId> {
         let mut out = Vec::new();
         let mut active = HashSet::new();
         let mut stack = vec![(group.set, false)];
         while let Some((written, leaving)) = stack.pop() {
+            if out.len() > most {
+                break;
+            }
             let object = self.scene_value(written);
             if leaving {
                 active.remove(&object);

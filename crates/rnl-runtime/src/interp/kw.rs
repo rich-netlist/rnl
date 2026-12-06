@@ -386,6 +386,7 @@ impl Interp<'_> {
                     table: None,
                     spacing_x,
                     spacing_y,
+                    too_many: false,
                 });
                 Ok((obj, self.is_lazy(obj)))
             }
@@ -2261,6 +2262,10 @@ impl Interp<'_> {
             frame: None,
             ctx_origin: ctx.origin.clone(),
         };
+        if let Some(past) = self.usages_over(ctx, app.seg_start) {
+            return Err(Stop::Fail(Some(past)));
+        }
+        self.made.usages += 1;
         let a = self.new_obj(ObjData::Usage(Box::new(u)));
         self.scene_add_usage(s, a, ctx.pos.clone(), ctx);
         let at = app.seg.call.as_ref().map_or(app.seg_start, |c| c.start);
@@ -2538,6 +2543,10 @@ impl Interp<'_> {
             frame: None,
             ctx_origin: ctx.origin.clone(),
         };
+        if let Some(past) = self.usages_over(ctx, seg.start) {
+            return Err(Stop::Fail(Some(past)));
+        }
+        self.made.usages += 1;
         let a = self.new_obj(ObjData::Usage(Box::new(u)));
         self.symbol_mut(symbol).push_usage(a);
         Ok((a, false))
@@ -4409,7 +4418,7 @@ impl Interp<'_> {
             name_owner: None,
         };
         let id = self.new_obj(ObjData::Constraint(Box::new(c)));
-        self.scene_add_constraint(s, id, ctx.pos.clone(), ctx);
+        self.scene_add_constraint(s, id, ctx.pos.clone(), None, ctx);
         self.scenes[s].groups.push(GroupFact {
             pos: ctx.pos.clone(),
             set: rows,
@@ -4419,6 +4428,7 @@ impl Interp<'_> {
             table: Some(id),
             spacing_x: None,
             spacing_y: None,
+            too_many: false,
         });
         if selected {
             self.note_rule(ctx);

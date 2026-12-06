@@ -1180,6 +1180,10 @@ impl<'p> Interp<'p> {
                 e.start,
             );
         }
+        let n = usize::from(x.is_some()) + usize::from(y.is_some());
+        if ctx.scene.is_some() && !local && self.facts_over(n) {
+            return Err(Stop::Fail(Some(self.facts_error(ctx, e.start, n))));
+        }
         let p = self.new_obj(ObjData::Point { x, y, local });
         if let (Some(s), false) = (ctx.scene, local) {
             self.scene_add_point(s, p, ctx.pos.clone(), ctx);
