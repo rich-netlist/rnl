@@ -20,6 +20,12 @@ use crate::diag::Loc;
 
 pub type LevelId = usize;
 
+/// How deep subcircuit definitions may nest, one written inside another (1.6). A definition
+/// deeper than that is read in the level above the deepest one, with an error: the time a reading
+/// takes grows with the cube of the nesting, and real netlists nest definitions a few deep, if at
+/// all. Instances nest without this limit.
+pub const MOST_SUBCKT_NESTING: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelKind {
     /// The main file level or an included file's level.
@@ -615,13 +621,50 @@ impl HostDocument {
         out
     }
 
+    /// The levels below `lv`, each before the levels below it and after its earlier siblings and
+    /// theirs.
     pub fn descendants(&self, lv: LevelId) -> Vec<LevelId> {
         let mut out = Vec::new();
-        for &c in &self.levels[lv].children {
+        let mut stack: Vec<LevelId> = self.levels[lv].children.iter().rev().copied().collect();
+        while let Some(c) = stack.pop() {
             out.push(c);
-            out.extend(self.descendants(c));
+            stack.extend(self.levels[c].children.iter().rev());
         }
         out
+    }
+
+    /// Where a subcircuit whose definition is written in the level `parent` is read: `None` when
+    /// in `parent` itself; else, when definitions would nest more than [`MOST_SUBCKT_NESTING`]
+    /// deep, the level above the deepest definition they may nest to, which it is read in instead.
+    pub fn subckt_nested_too_deep(&self, parent: LevelId) -> Option<LevelId> {
+        let mut chain = self.ancestors(parent);
+        chain.reverse();
+        chain.push(parent);
+        let mut depth = 0;
+        for (k, &l) in chain.iter().enumerate() {
+            if self.levels[l].kind == LevelKind::Subckt {
+                depth += 1;
+                if depth == MOST_SUBCKT_NESTING {
+                    return Some(chain[k.checked_sub(1)?]);
+                }
+            }
+        }
+        None
+    }
+
+    /// The error of a subcircuit `name`, defined at `loc`, whose definition nests deeper than
+    /// [`MOST_SUBCKT_NESTING`] and which is read in the level `instead`
+    /// ([`HostDocument::subckt_nested_too_deep`]).
+    pub fn subckt_too_deep_message(&self, name: &str, instead: LevelId) -> String {
+        let lv = &self.levels[instead];
+        let place = match lv.kind {
+            LevelKind::Subckt => format!("subcircuit {}", lv.name),
+            _ => format!("file {}", lv.file),
+        };
+        format!(
+            "subcircuit definitions nest more than {MOST_SUBCKT_NESTING} deep, a limit of this implementation; \
+             {name} is read as if it were defined in {place} (1.6)"
+        )
     }
 
     pub fn source(&self, file: &str) -> Option<&str> {

@@ -1,6 +1,6 @@
 //! Literal solver settings: every value of each key, in the order of 14.10.
 use super::ctx::Ctx;
-use super::eval::{ArgV, R};
+use super::eval::{ArgV, MOST_COORDINATE, R};
 use super::obj::{Lit, ObjId, Pos, RecId, SceneId, UnitId, WStr, NOTHING};
 use super::unit::UnitKind;
 use super::Interp;
@@ -80,8 +80,23 @@ fn spacing_taken(key: &str, value: &Lit) -> bool {
     !matches!(key, "spacing_x" | "spacing_y") || matches!(value, Lit::Num(n) if n.is_finite() && n.fract() == 0.0)
 }
 
+/// Whether a value of `spacing_x` or `spacing_y` is no longer than [`MOST_COORDINATE`] (1.6).
+fn spacing_within(key: &str, value: &Lit) -> bool {
+    !matches!(key, "spacing_x" | "spacing_y") || matches!(value, Lit::Num(n) if n.abs() <= MOST_COORDINATE)
+}
+
 /// The error of a value of `spacing_x` or `spacing_y` that the core does not take: it fails its
 /// key alone, and the statement's other keys apply (14.10).
+/// The error of a value of `spacing_x` or `spacing_y` longer than [`MOST_COORDINATE`]: it fails
+/// its key alone, as one that is not whole does.
+fn spacing_too_long(key: &str, value: &Lit) -> String {
+    let shown = value.num().unwrap_or_default();
+    format!(
+        "{key}={shown} of @SOLVER-CONFIG is longer than this implementation's limit of {MOST_COORDINATE} units; \
+         the value is left out, and the one before it stays in effect (1.6, 14.10)"
+    )
+}
+
 fn spacing_error(key: &str) -> String {
     format!(
         "the {key} of @SOLVER-CONFIG must be a finite whole number of grid units (11.5); the value is left out, \
@@ -191,6 +206,17 @@ impl Interp<'_> {
                 );
                 continue;
             }
+            if !spacing_within(&item.name, &value) {
+                let at = Some(self.recs[rec].loc(item.off));
+                self.diag_in(
+                    Severity::Error,
+                    codes::LENGTH_TOO_LARGE,
+                    spacing_too_long(&item.name, &value),
+                    at,
+                    &package,
+                );
+                continue;
+            }
             values.push(SolverSetting {
                 key: item.name.clone(),
                 value,
@@ -236,6 +262,10 @@ impl Interp<'_> {
             set_unit(&mut value, unit);
             if !spacing_taken(&key, &value) {
                 self.err(ctx, codes::SOLVER_CONFIG_SPACING_NOT_WHOLE, spacing_error(&key), item.off);
+                continue;
+            }
+            if !spacing_within(&key, &value) {
+                self.err(ctx, codes::LENGTH_TOO_LARGE, spacing_too_long(&key, &value), item.off);
                 continue;
             }
             values.push(SolverSetting {

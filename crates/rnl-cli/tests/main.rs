@@ -57,6 +57,7 @@ mod diagnostics_definitions04;
 mod diagnostics_records04;
 mod directions;
 mod distance_bounds;
+mod distance_limit04;
 mod drawing;
 mod eda_style;
 mod editor_diagnostics;

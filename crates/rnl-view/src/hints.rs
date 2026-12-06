@@ -323,17 +323,31 @@ struct Seg {
 /// One coordinate of a point.
 type Axis = fn(Pt) -> f64;
 
-/// The size of a cell of the grid the segments and texts are found by.
+/// The size of a cell of the grids the segments and texts are found by, while their items are
+/// short; a grid of long items has larger cells ([`Grid::of`]).
 const CELL: f64 = 4.0;
 
-fn cell(p: Pt) -> (i64, i64) {
-    ((p.0 / CELL).floor() as i64, (p.1 / CELL).floor() as i64)
+/// How many cells a grid holds its items in at most, all items together: the memory of a grid
+/// follows the number of its items, not how far their coordinates reach.
+const MOST_ENTRIES: usize = 4_000_000;
+
+/// The cell `size` wide a point is in. Coordinates past a million billion cells are taken as that
+/// far, so the index of a cell and of the next one are always numbers.
+fn cell(p: Pt, size: f64) -> (i64, i64) {
+    let at = |v: f64| (v / size).clamp(-1e15, 1e15).floor() as i64;
+    (at(p.0), at(p.1))
 }
 
 /// The cells a box covers, a little widened.
-fn cells(b: [f64; 4]) -> impl Iterator<Item = (i64, i64)> {
-    let (lo, hi) = (cell((b[0] - 1e-6, b[1] - 1e-6)), cell((b[2] + 1e-6, b[3] + 1e-6)));
+fn cells(b: [f64; 4], size: f64) -> impl Iterator<Item = (i64, i64)> {
+    let (lo, hi) = (cell((b[0] - 1e-6, b[1] - 1e-6), size), cell((b[2] + 1e-6, b[3] + 1e-6), size));
     (lo.0..=hi.0).flat_map(move |x| (lo.1..=hi.1).map(move |y| (x, y)))
+}
+
+/// How many cells [`cells`] gives for a box.
+fn cells_count(b: [f64; 4], size: f64) -> u64 {
+    let (lo, hi) = (cell((b[0] - 1e-6, b[1] - 1e-6), size), cell((b[2] + 1e-6, b[3] + 1e-6), size));
+    (hi.0.abs_diff(lo.0) + 1).saturating_mul(hi.1.abs_diff(lo.1) + 1)
 }
 
 fn seg_box(s: &Seg) -> [f64; 4] {
@@ -342,8 +356,9 @@ fn seg_box(s: &Seg) -> [f64; 4] {
 
 /// The cells of the points near a segment, in the order of [`cells`]: those of each point
 /// [`on_segment`] takes as on it, and a little more. They are some of the cells of its box: a long
-/// slanted segment covers a band along itself, not its whole box.
-fn cells_along(a: Pt, b: Pt) -> Vec<(i64, i64)> {
+/// slanted segment covers a band along itself, not its whole box. None when there are more than
+/// `most` of them.
+fn cells_along(a: Pt, b: Pt, size: f64, most: usize) -> Option<Vec<(i64, i64)>> {
     let len = dist(a, b);
     let far = a.0.abs().max(a.1.abs()).max(b.0.abs()).max(b.1.abs());
     // how far from the line, along either axis, a point on_segment takes can be, and some: its
@@ -356,19 +371,112 @@ fn cells_along(a: Pt, b: Pt) -> Vec<(i64, i64)> {
     let (lo, hi) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
     let across = |x: f64| if b.0 == a.0 { a.1 } else { a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1) };
     let mut out = Vec::new();
-    for c in cell((lo.0 - 1e-6, 0.0)).0..=cell((hi.0 + 1e-6, 0.0)).0 {
+    for c in cell((lo.0 - 1e-6, 0.0), size).0..=cell((hi.0 + 1e-6, 0.0), size).0 {
         // the stretch of the segment over the cells of this step, a little widened
-        let x0 = (c as f64 * CELL - off).clamp(lo.0, hi.0);
-        let x1 = ((c + 1) as f64 * CELL + off).clamp(lo.0, hi.0);
+        let x0 = (c as f64 * size - off).clamp(lo.0, hi.0);
+        let x1 = ((c + 1) as f64 * size + off).clamp(lo.0, hi.0);
         let (y0, y1) = (across(x0), across(x1));
         let below = (y0.min(y1) - off).max(lo.1 - 1e-6);
         let above = (y0.max(y1) + off).min(hi.1 + 1e-6);
-        for r in cell((below, 0.0)).0..=cell((above, 0.0)).0 {
+        for r in cell((below, 0.0), size).0..=cell((above, 0.0), size).0 {
             out.push(if swap { (r, c) } else { (c, r) });
+            if out.len() > most {
+                return None;
+            }
         }
     }
     out.sort_unstable();
-    out
+    Some(out)
+}
+
+/// What a grid holds an item by: a box, or the points near a segment.
+#[derive(Clone, Copy)]
+enum Shape {
+    Box([f64; 4]),
+    Along(Pt, Pt),
+}
+
+impl Shape {
+    /// How far it reaches on the axis it reaches the farther on.
+    fn span(self) -> f64 {
+        match self {
+            Shape::Box(b) => (b[2] - b[0]).max(b[3] - b[1]),
+            Shape::Along(a, b) => (b.0 - a.0).abs().max((b.1 - a.1).abs()),
+        }
+    }
+}
+
+/// Items found by the cells of a grid, each item by its place in the list the grid was made of.
+/// An item that would take more cells than its share of [`MOST_ENTRIES`] is kept apart, and every
+/// query tries it; a query over more cells than a share tries every item. So a grid holds
+/// [`MOST_ENTRIES`] cells at most, however far its items reach.
+struct Grid {
+    size: f64,
+    share: usize,
+    items: usize,
+    cells: HashMap<(i64, i64), Vec<usize>>,
+    apart: Vec<usize>,
+}
+
+impl Grid {
+    /// The grid of `shapes`: of cells [`CELL`] wide, or of cells doubled until nine shapes in ten
+    /// reach across 16 cells at most.
+    fn of(shapes: &[Shape]) -> Grid {
+        let mut spans: Vec<f64> = shapes.iter().map(|s| s.span()).filter(|s| s.is_finite()).collect();
+        spans.sort_by(f64::total_cmp);
+        let most = spans.get(spans.len() * 9 / 10).copied().unwrap_or(0.0);
+        let mut size = CELL;
+        while most > 16.0 * size && size < 1e15 {
+            size *= 2.0;
+        }
+        let share = (MOST_ENTRIES / shapes.len().max(1)).max(64);
+        let mut grid = Grid { size, share, items: shapes.len(), cells: HashMap::new(), apart: Vec::new() };
+        for (i, &shape) in shapes.iter().enumerate() {
+            match grid.cells_of(shape) {
+                Some(cells) => {
+                    for c in cells {
+                        grid.cells.entry(c).or_default().push(i);
+                    }
+                }
+                None => grid.apart.push(i),
+            }
+        }
+        grid
+    }
+
+    /// The cells of a shape, none when it would take more than a share of them.
+    fn cells_of(&self, shape: Shape) -> Option<Vec<(i64, i64)>> {
+        match shape {
+            Shape::Box(b) => (cells_count(b, self.size) <= self.share as u64).then(|| cells(b, self.size).collect()),
+            Shape::Along(a, b) => cells_along(a, b, self.size, self.share),
+        }
+    }
+
+    /// The items that share a cell with a shape, and those kept apart, each once, in order.
+    fn near(&self, shape: Shape) -> Vec<usize> {
+        match self.cells_of(shape) {
+            Some(cells) => self.gather(cells.into_iter()),
+            None => (0..self.items).collect(),
+        }
+    }
+
+    /// The items whose cells hold a point, and those kept apart, each once, in order.
+    fn at(&self, q: Pt) -> Vec<usize> {
+        self.gather(std::iter::once(cell(q, self.size)))
+    }
+
+    fn gather(&self, cells: impl Iterator<Item = (i64, i64)>) -> Vec<usize> {
+        let held = cells.flat_map(|c| self.cells.get(&c).into_iter().flatten().copied());
+        let mut out: Vec<usize> = held.chain(self.apart.iter().copied()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    #[cfg(test)]
+    fn entries(&self) -> usize {
+        self.cells.values().map(Vec::len).sum()
+    }
 }
 
 /// What the hints read of a level, with what finds it by place.
@@ -386,10 +494,10 @@ struct Drawing<'a> {
     pin_at: HashMap<(i64, i64), Vec<usize>>,
     /// The points of the wires by their point: the wire and the point's index in it.
     vertex_at: HashMap<(i64, i64), Vec<(usize, usize)>>,
-    /// The segments by the cells their boxes cover.
-    seg_cells: HashMap<(i64, i64), Vec<usize>>,
+    /// The segments by the cells of the points near them.
+    seg_grid: Grid,
     /// The texts by the cells their boxes cover.
-    text_cells: HashMap<(i64, i64), Vec<usize>>,
+    text_grid: Grid,
     /// The pieces of the nets as a solver reads the level (`problem::net_pieces`), by the objects
     /// and places of their pins: the pins that a tree of a ROUTE joins are one piece before the
     /// solver draws it.
@@ -735,8 +843,8 @@ impl<'a> Drawing<'a> {
             level_loc,
             pin_at: HashMap::new(),
             vertex_at: HashMap::new(),
-            seg_cells: HashMap::new(),
-            text_cells: HashMap::new(),
+            seg_grid: Grid::of(&[]),
+            text_grid: Grid::of(&[]),
             pieces: problem.map(problem_pieces).unwrap_or_default(),
         };
         // the ports of the level, for what each object is (`classify`)
@@ -927,11 +1035,7 @@ impl<'a> Drawing<'a> {
                 d.vertex_at.entry(key(*p)).or_default().push((k, i));
             }
             for s in points.windows(2) {
-                let seg = Seg { wire: k, a: s[0], b: s[1] };
-                for c in cells_along(seg.a, seg.b) {
-                    d.seg_cells.entry(c).or_default().push(d.segs.len());
-                }
-                d.segs.push(seg);
+                d.segs.push(Seg { wire: k, a: s[0], b: s[1] });
             }
             d.wires.push(WireAt {
                 nets: w.nets.clone(),
@@ -972,11 +1076,12 @@ impl<'a> Drawing<'a> {
             };
             let loc = site(&t.object_id).filter(|l| !(in_package(&l.file) && !in_package(&lv.file))).or(owner_loc);
             let clear = clear.unwrap_or(bbox);
-            for c in cells(clear) {
-                d.text_cells.entry(c).or_default().push(d.texts.len());
-            }
             d.texts.push(TextAt { name, bbox, clear, loc, pin });
         }
+        let segs: Vec<Shape> = d.segs.iter().map(|s| Shape::Along(s.a, s.b)).collect();
+        d.seg_grid = Grid::of(&segs);
+        let texts: Vec<Shape> = d.texts.iter().map(|t| Shape::Box(t.clear)).collect();
+        d.text_grid = Grid::of(&texts);
         d
     }
 
@@ -1012,12 +1117,7 @@ impl<'a> Drawing<'a> {
 
     /// The segments that hold a point, their ends included.
     fn segs_at(&self, q: Pt) -> impl Iterator<Item = usize> + '_ {
-        self.seg_cells
-            .get(&cell(q))
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(move |&i| on_segment(q, self.segs[i].a, self.segs[i].b))
+        self.seg_grid.at(q).into_iter().filter(move |&i| on_segment(q, self.segs[i].a, self.segs[i].b))
     }
 
     /// The wires whose drawing holds a point, a wire of one point included.
@@ -1034,12 +1134,12 @@ impl<'a> Drawing<'a> {
 
     /// The segments whose cells a box covers, each once, in order.
     fn segs_near(&self, b: [f64; 4]) -> BTreeSet<usize> {
-        cells(b).flat_map(|c| self.seg_cells.get(&c).into_iter().flatten().copied()).collect()
+        self.seg_grid.near(Shape::Box(b)).into_iter().collect()
     }
 
     /// The segments that share a cell with the points near a segment, each once, in order.
     fn segs_along(&self, s: &Seg) -> BTreeSet<usize> {
-        cells_along(s.a, s.b).into_iter().flat_map(|c| self.seg_cells.get(&c).into_iter().flatten().copied()).collect()
+        self.seg_grid.near(Shape::Along(s.a, s.b)).into_iter().collect()
     }
 
     // ---------------------------------------------------------------- the hints
@@ -1772,15 +1872,12 @@ impl<'a> Drawing<'a> {
         }
         for (n, ws) in by_net {
             // the special points: the ends of the segments and the pins of the net, by their place
-            let mut special: HashMap<(i64, i64), Vec<Pt>> = HashMap::new();
+            let mut special: Vec<Pt> = Vec::new();
             for &w in &ws {
-                for p in &self.wires[w].points {
-                    special.entry(cell(*p)).or_default().push(*p);
-                }
+                special.extend(self.wires[w].points.iter().copied());
             }
-            for p in pins_of.get(n).into_iter().flatten() {
-                special.entry(cell(*p)).or_default().push(*p);
-            }
+            special.extend(pins_of.get(n).into_iter().flatten().copied());
+            let special_at = Grid::of(&special.iter().map(|p| Shape::Box([p.0, p.1, p.0, p.1])).collect::<Vec<_>>());
             let mut nodes: HashMap<(i64, i64), (usize, Pt)> = HashMap::new();
             let mut up: Vec<usize> = Vec::new();
             let mut node = |p: Pt, up: &mut Vec<usize>| -> usize {
@@ -1796,9 +1893,10 @@ impl<'a> Drawing<'a> {
             let mut looped: Option<(usize, Pt)> = None;
             'net: for &w in &ws {
                 for s in self.wires[w].points.windows(2) {
-                    let mut cut: Vec<Pt> = cells_along(s[0], s[1])
+                    let mut cut: Vec<Pt> = special_at
+                        .near(Shape::Along(s[0], s[1]))
                         .into_iter()
-                        .flat_map(|c| special.get(&c).into_iter().flatten().copied())
+                        .map(|i| special[i])
                         .filter(|q| inside_segment(*q, s[0], s[1]))
                         .collect();
                     cut.sort_by(|p, q| dist(s[0], *p).total_cmp(&dist(s[0], *q)));
@@ -1852,23 +1950,16 @@ impl<'a> Drawing<'a> {
                 );
             }
         }
-        // Each box can occur in several cells. Mark its first visit for this text so each
-        // overlapping pair is counted once, without keeping the edges of a dense pile.
+        // Each overlapping pair is counted once, without keeping the edges of a dense pile: the
+        // grid gives each text near another once.
         let n = self.texts.len();
-        let mut seen = vec![usize::MAX; n];
         let mut up: Vec<usize> = (0..n).collect();
         let mut later = vec![0u64; n];
         for (i, a) in self.texts.iter().enumerate() {
-            for c in cells(a.clear) {
-                for &j in self.text_cells.get(&c).into_iter().flatten() {
-                    if j <= i || seen[j] == i {
-                        continue;
-                    }
-                    seen[j] = i;
-                    if boxes_overlap(a.clear, self.texts[j].clear, EPS) {
-                        later[i] += 1;
-                        union(&mut up, i, j);
-                    }
+            for j in self.text_grid.near(Shape::Box(a.clear)) {
+                if j > i && boxes_overlap(a.clear, self.texts[j].clear, EPS) {
+                    later[i] += 1;
+                    union(&mut up, i, j);
                 }
             }
         }
@@ -2129,8 +2220,9 @@ R1 a 0 1k
             ((3.9999995, 1.0), (3.9999995, -30.0)),
         ];
         for (a, b) in segments {
-            let along = cells_along(a, b);
-            let boxed: Vec<(i64, i64)> = cells([a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]).collect();
+            let along = cells_along(a, b, CELL, usize::MAX).unwrap();
+            let boxed: Vec<(i64, i64)> =
+                cells([a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)], CELL).collect();
             assert!(along.iter().all(|c| boxed.contains(c)), "{a:?} {b:?}");
             if a.0 == b.0 || a.1 == b.1 {
                 assert_eq!(along, boxed, "{a:?} {b:?}");
@@ -2146,14 +2238,16 @@ R1 a 0 1k
                     for e in [(0.0, 0.0), (0.99 * EPS, 0.0), (0.0, -0.99 * EPS), (-0.99 * EPS, 0.99 * EPS)] {
                         let q = (p.0 + k * off * across.0 + e.0, p.1 + k * off * across.1 + e.1);
                         if on_segment(q, a, b) {
-                            assert!(along.contains(&cell(q)), "{q:?} on {a:?} {b:?}");
+                            assert!(along.contains(&cell(q, CELL)), "{q:?} on {a:?} {b:?}");
                         }
                     }
                 }
             }
         }
         // a long slanted segment covers a band along itself, not its box of a million cells
-        assert!(cells_along((0.0, 0.0), (4000.0, 4000.0)).len() < 3100);
+        assert!(cells_along((0.0, 0.0), (4000.0, 4000.0), CELL, usize::MAX).unwrap().len() < 3100);
+        // and past a number of cells, none: the segment is kept apart
+        assert!(cells_along((0.0, 0.0), (4000.0, 4000.0), CELL, 3000).is_none());
     }
 
     #[test]
@@ -2174,13 +2268,71 @@ R1 a b 1k
         let lv = &r.model.levels[0];
         let d = Drawing::new(lv, None);
         // about 3000 for each diagonal; their boxes are a million cells each
-        let entries: usize = d.seg_cells.values().map(Vec::len).sum();
+        let entries = d.seg_grid.entries();
         assert!(entries < 20_000, "{entries}");
         let hints = level_hints(lv, None);
         assert_eq!(hints.crossings, 1);
         let said: Vec<&str> = hints.hints.iter().map(|h| h.message.as_str()).collect();
         assert!(said.iter().any(|m| m.contains("1 crossing of wires") && m.contains("(2000, 2000)")), "{said:?}");
         assert!(hints.hints.iter().any(|h| h.kind == Kind::Loop), "{said:?}");
+    }
+
+    #[test]
+    fn a_wire_however_far_takes_a_bounded_part_of_the_grid() {
+        // a wire across, a long one through it, and a short one near the origin: the long one is
+        // kept apart once it would take more than its share of cells, and still found; a reading
+        // takes coordinates up to 1e6 (1.6)
+        for far in [1e5, 1e6] {
+            let netlist = format!(
+                "* x
+R1 a b 1k
+* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-spice\", version=\"0.4\")}}
+* @RNL {{
+*   #R1 @PLACE(-20, -20);
+*   &a @WIRE(mode=\"straight\") {{(0, -4) (0, 4)}};
+*   &b @WIRE(mode=\"straight\") {{(-4, 0) ({far:e}, 0)}};
+* }}
+.end
+"
+            );
+            let files = crate::MemoryProvider::new().with("/w/x.sp", &netlist);
+            let r = crate::interpret("/w/x.sp", None, &files, &rnl_runtime::Options::default()).unwrap();
+            let lv = &r.model.levels[0];
+            let d = Drawing::new(lv, None);
+            assert!(d.seg_grid.entries() <= MOST_ENTRIES, "{far}: {}", d.seg_grid.entries());
+            let hints = level_hints(lv, None);
+            assert_eq!(hints.crossings, 1, "{far}");
+        }
+    }
+
+    #[test]
+    fn a_shape_however_far_takes_a_bounded_part_of_the_grid() {
+        // past what a reading takes, and up to what a float holds: the long segment is kept apart
+        for far in [1e9, 1e15, 1e300, f64::MAX] {
+            let shapes = [Shape::Along((0.0, -4.0), (0.0, 4.0)), Shape::Along((-4.0, 0.0), (far, 0.0))];
+            let grid = Grid::of(&shapes);
+            assert!(grid.entries() <= MOST_ENTRIES, "{far}: {}", grid.entries());
+            assert_eq!(grid.near(shapes[0]), vec![0, 1], "{far}");
+            assert_eq!(grid.at((0.0, 0.0)), vec![0, 1], "{far}");
+        }
+    }
+
+    #[test]
+    fn many_long_wires_share_the_entries_of_the_grid() {
+        // 2,000 wires, each 1e6 long: larger cells take them in a few cells each
+        let mut records = String::new();
+        for k in 0..2000 {
+            records += &format!("*   &a @WIRE(mode=\"straight\") {{(0, {k}) (1e6, {k})}};\n");
+        }
+        let netlist = format!(
+            "* x\nR1 a b 1k\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\")}}\n* @RNL {{\n*   #R1 @PLACE(-20, -20);\n{records}* }}\n.end\n"
+        );
+        let files = crate::MemoryProvider::new().with("/w/x.sp", &netlist);
+        let r = crate::interpret("/w/x.sp", None, &files, &rnl_runtime::Options::default()).unwrap();
+        let d = Drawing::new(&r.model.levels[0], None);
+        assert!(d.seg_grid.size > CELL);
+        assert!(d.seg_grid.apart.is_empty());
+        assert!(d.seg_grid.entries() <= 100_000, "{}", d.seg_grid.entries());
     }
 
     #[test]

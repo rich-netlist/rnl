@@ -4709,6 +4709,13 @@
    "sections": []
   },
   {
+   "number": "RNL8717",
+   "name": "view-params-too-deep",
+   "severity": "hint",
+   "message": "the parameters {names} of subcircuit {subckt} are evaluated more than {limit} deep, in the parameters they refer to and the parentheses of their expressions, a limit of this implementation, so they have no number",
+   "sections": []
+  },
+  {
    "number": "RNL9000",
    "name": "host-element-defined-twice",
    "severity": "error",
@@ -4799,6 +4806,15 @@
    "message": "{directive} needs {operand}; the directive is ignored (2.2)",
    "sections": [
     "2.2"
+   ]
+  },
+  {
+   "number": "RNL9013",
+   "name": "host-subckt-too-deep",
+   "severity": "error",
+   "message": "subcircuit definitions nest more than {limit} deep, a limit of this implementation; {name} is read as if it were defined in {subcircuit|file} {where} (1.6)",
+   "sections": [
+    "1.6"
    ]
   },
   {
@@ -4954,6 +4970,25 @@
    "message": "the default auto wire path exceeds this implementation's finite geometry limits (13.1)",
    "sections": [
     "13.1"
+   ]
+  },
+  {
+   "number": "RNL9408",
+   "name": "coordinate-too-large",
+   "severity": "error",
+   "message": "the coordinate {value} lies past this implementation's limit of {limit} units from 0, and the statement fails (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
+   "number": "RNL9409",
+   "name": "length-too-large",
+   "severity": "error",
+   "message": "{name}={value} of {keyword} is longer than this implementation's limit of {limit} units{, and the statement fails|; the value is left out, and the one before it stays in effect} (1.6[, 14.10])",
+   "sections": [
+    "1.6",
+    "14.10"
    ]
   },
   {
