@@ -532,19 +532,55 @@ impl Interp<'_> {
 
     /// 0.4 counts host terminals and routing trees. A virtual part alone never makes its net
     /// wired; generated explicit wires are already excluded by wire_ends (10.2).
-    pub(super) fn routing_net_wired(&mut self, scene: SceneId, net: ObjId, ends: &HashMap<ObjId, Vec<ObjId>>) -> bool {
+    pub(super) fn routing_net_wired(
+        &mut self,
+        scene: SceneId,
+        net: ObjId,
+        ends: &HashMap<ObjId, Vec<ObjId>>,
+        terminals: &mut NetTerminals,
+    ) -> bool {
         if self.scenes[scene].condition_trees.iter().any(|tree| tree.net == net) {
             return true;
         }
-        for owner in self.inst_like(scene) {
+        if terminals.owners.is_none() {
+            terminals.owners = Some(self.inst_like(scene));
+        }
+        // the terminals on the net of the owners gone through, then those of the next owners, in
+        // the order of the owners and of their terminals, until one is wired
+        for terminal in terminals.by_net.get(&net).cloned().unwrap_or_default() {
+            if self.wired(scene, terminal, ends) {
+                return true;
+            }
+        }
+        while let Some(&owner) = terminals.owners.as_ref().and_then(|owners| owners.get(terminals.next)) {
+            terminals.next += 1;
+            let mut wired = false;
             for terminal in self.terms_of(scene, owner) {
-                if self.tnet_has(scene, terminal, net) && self.wired(scene, terminal, ends) {
-                    return true;
+                let nets = self.tnets_once(scene, terminal);
+                if !wired && nets.contains(&net) {
+                    wired = self.wired(scene, terminal, ends);
                 }
+                for on in nets {
+                    terminals.by_net.entry(on).or_default().push(terminal);
+                }
+            }
+            if wired {
+                return true;
             }
         }
         false
     }
+}
+
+/// The terminals on each net of the owners of a scene gone through so far, for reading whether
+/// the nets are wired one after another (10.2): the instances and bundles of the scene, taken
+/// when first needed, the next to go through, and the terminals on each net in the order of the
+/// owners and of their terminals.
+#[derive(Default)]
+pub(super) struct NetTerminals {
+    owners: Option<Vec<ObjId>>,
+    next: usize,
+    by_net: HashMap<ObjId, Vec<ObjId>>,
 }
 
 struct RankedCover {

@@ -346,6 +346,20 @@ fn identity_mapping(
     let ids = rnl_runtime::previous::document_ids(original, read);
     let mut objects = unique_ids(&ids.objects, &trial.ids.objects)?;
     let mut usages = unique_ids(&ids.usages, &trial.ids.usages)?;
+    // the usages of the trial that `usages` maps an original usage to, and the original objects
+    // that `objects` maps to each object of the trial, kept as the two change
+    let mut usage_taken = vec![false; trial.usages.len()];
+    for &j in &usages {
+        if let Some(taken) = usage_taken.get_mut(j) {
+            *taken = true;
+        }
+    }
+    let mut object_holders: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for (a, &b) in objects.iter().enumerate() {
+        if b != usize::MAX {
+            object_holders.entry(b).or_default().push(a);
+        }
+    }
     // A rule usage not written into the generated record can still exist in both
     // readings. Its source, semantic parent and typed role identities must prove it.
     // In particular, Other is display text, not an identity.
@@ -369,7 +383,7 @@ fn identity_mapping(
                 _ => false,
             };
             let mut found = trial.usages.iter().enumerate().filter(|(j, new)| {
-                !usages.contains(j)
+                !usage_taken[*j]
                     && new.rule_made
                     && equivalent_source(old.source.as_ref(), new.source.as_ref(), host_file, line_map)
                     && old.definition == new.definition
@@ -390,15 +404,19 @@ fn identity_mapping(
             if let (Some(a), Some(b)) = (old.object, new.object) {
                 if original.objects.get(a).zip(trial.objects.get(b)).is_none_or(|(x, y)| x.kind != y.kind)
                     || (objects[a] != usize::MAX && objects[a] != b)
-                    || objects.iter().enumerate().any(|(k, x)| k != a && *x == b)
+                    || object_holders.get(&b).is_some_and(|holders| holders.iter().any(|&k| k != a))
                 {
                     continue;
+                }
+                if objects[a] != b {
+                    object_holders.entry(b).or_default().push(a);
                 }
                 objects[a] = b;
             } else if old.object.is_some() != new.object.is_some() {
                 continue;
             }
             usages[i] = j;
+            usage_taken[j] = true;
             changed = true;
         }
         if !changed {
