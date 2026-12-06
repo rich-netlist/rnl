@@ -1222,6 +1222,22 @@ fn orientations_that_give_the_same_constants_are_tried_once() {
     assert!(main.work.resolve_nodes < 2000, "{} nodes", main.work.resolve_nodes);
 }
 
+#[test]
+fn a_search_deeper_than_the_most_leaves_its_fact_undecided_with_a_warning() {
+    // the last PLACE conflicts with every orientation of the chain: its search decides them one
+    // under another, more than it may, and stops there; the fact is undecided, said so, and the
+    // facts before it are kept
+    let p = chain(MAX_SEARCH_DEPTH + 12);
+    let last = p.facts.len() - 1;
+    let r = resolve(&p, &SolverOptions::without_time_limit());
+    assert_eq!(r.kept, (0..last).collect::<Vec<_>>());
+    assert_eq!(r.discarded.len(), 1);
+    let d = &r.discarded[0];
+    assert!(d.fact == last && d.undecided && d.groups.is_empty(), "{d:?}");
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains(&format!("its search went {MAX_SEARCH_DEPTH} choices deep")), "{:?}", r.warnings);
+}
+
 // ---------------------------------------------------------------------------- the time limit
 
 /// Options without a time limit but `seconds`, which [`Ticks`] counts in readings.
