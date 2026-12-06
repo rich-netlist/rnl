@@ -1139,6 +1139,66 @@ fn within_the_tolerance_the_witness_keeps_the_constants_of_the_facts_that_rank_f
     assert!(r.as_written && r.placing.exact.is_empty() && r.placing.tol.is_zero());
 }
 
+/// The facts held as written one at a time, in the order of 8.5, each tried with every fact kept:
+/// what [`held_as_written`] finds by trying many at once.
+fn held_one_at_a_time(problem: &LevelProblem, model: &Model, kept: &[usize]) -> BTreeSet<usize> {
+    let n = problem.objects.len();
+    let mut exact = BTreeSet::new();
+    for &f in kept {
+        let widened = matches!(
+            problem.facts[f].kind,
+            FactKind::Place { .. }
+                | FactKind::PointCoordinate { .. }
+                | FactKind::Offset { .. }
+                | FactKind::Order { .. }
+                | FactKind::Table { .. }
+                | FactKind::Distance { .. }
+        );
+        if !widened {
+            continue;
+        }
+        exact.insert(f);
+        let trial = Model::with_exact(problem, model.tol.clone(), exact.clone(), model.left_out.clone());
+        let mut t = Resolver::new(&trial, n, Limits::Caps(CAPS));
+        if !kept.iter().all(|&g| t.add(g) == Outcome::Kept) {
+            exact.remove(&f);
+        }
+    }
+    exact
+}
+
+#[test]
+fn the_facts_held_as_written_are_those_one_at_a_time_would_hold() {
+    // points on a row 4 apart, some of them written a second time 0.4 off, which holds only within
+    // the tolerance: the second PLACE of each cannot be held as written, wherever it is, alone or in
+    // a run, first or last
+    let options = SolverOptions { tolerance: 0.5, ..SolverOptions::without_time_limit() };
+    let n = 12;
+    let runs: [&[usize]; 7] =
+        [&[], &[0], &[11], &[0, 11], &[3, 4, 5], &[1, 4, 7, 10], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
+    for twice in runs {
+        let mut facts = Vec::new();
+        for k in 0..n {
+            facts.push(place(o(k), Axis::X, 4.0 * k as f64));
+            if twice.contains(&k) {
+                facts.push(place(o(k), Axis::X, 4.0 * k as f64 + 0.4));
+            }
+            facts.push(place(o(k), Axis::Y, 0.0));
+        }
+        let p = problem_of(points(n), facts);
+        let r = check(&p, &options);
+        assert_eq!(r.kept.len(), p.facts.len(), "{twice:?}");
+        let mut work = Work::default();
+        let held = held_as_written(&p, &r.model, &r.kept, &mut work);
+        assert_eq!(held, held_one_at_a_time(&p, &r.model, &r.kept), "{twice:?}");
+        assert_eq!(held.len(), p.facts.len() - twice.len(), "{twice:?}");
+        assert_eq!(r.as_written, twice.is_empty(), "{twice:?}");
+        if !twice.is_empty() {
+            assert_eq!(r.placing.exact, held, "{twice:?}");
+        }
+    }
+}
+
 /// Instances chained gate to origin on x, the first origin at 0, the last at 1: each link adds
 /// −3, 0 or 3, so no orientations reach 1.
 fn chain(n: usize) -> LevelProblem {

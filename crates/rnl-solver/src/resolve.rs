@@ -2250,34 +2250,81 @@ fn taken_as_written(
 /// so when the facts kept still hold together with it and those before it held so, the others
 /// within the tolerance of `model`. A fact without a constant to widen is the same either way.
 /// Bounded by the caps of work ([`CAPS`]): a trial that reaches one does not hold its fact so.
+///
+/// Holding more facts as written only takes solutions away, so the facts that one at a time would
+/// hold so are found by trying many at once: all that are left, and when they do not hold together,
+/// a run of them from the first that doubles until it does not hold, then halves to the first fact
+/// that cannot be held so. Each trial resolves every fact kept again, so a level with `k` such facts
+/// among `m` takes about `k` times the logarithm of `m` trials instead of `m`.
 fn held_as_written(problem: &LevelProblem, model: &Model, kept: &[usize], work: &mut Work) -> BTreeSet<usize> {
     let n = problem.objects.len();
+    let widened: Vec<usize> = kept
+        .iter()
+        .copied()
+        .filter(|&f| {
+            matches!(
+                problem.facts[f].kind,
+                FactKind::Place { .. }
+                    | FactKind::PointCoordinate { .. }
+                    | FactKind::Offset { .. }
+                    | FactKind::Order { .. }
+                    | FactKind::Table { .. }
+                    | FactKind::Distance { .. }
+            )
+        })
+        .collect();
     let mut exact = BTreeSet::new();
-    for &f in kept {
+    // whether the facts kept hold with those of `exact` and `more` as written; none when the
+    // budget does not allow the trial
+    let holds = |exact: &BTreeSet<usize>, more: &[usize], work: &mut Work| -> Option<bool> {
         if !crate::budget::permit_size(crate::budget::Step::Resolve, crate::budget::product(problem.facts.len(), n)) {
-            break;
+            return None;
         }
-        let widened = matches!(
-            problem.facts[f].kind,
-            FactKind::Place { .. }
-                | FactKind::PointCoordinate { .. }
-                | FactKind::Offset { .. }
-                | FactKind::Order { .. }
-                | FactKind::Table { .. }
-                | FactKind::Distance { .. }
-        );
-        if !widened {
-            continue;
-        }
-        exact.insert(f);
-        let trial = Model::with_exact(problem, model.tol.clone(), exact.clone(), model.left_out.clone());
+        let mut with = exact.clone();
+        with.extend(more.iter().copied());
+        let trial = Model::with_exact(problem, model.tol.clone(), with, model.left_out.clone());
         let mut t = Resolver::new(&trial, n, Limits::Caps(CAPS));
-        let holds = kept.iter().all(|&g| t.add(g) == Outcome::Kept);
+        let all = kept.iter().all(|&g| t.add(g) == Outcome::Kept);
         work.resolve_nodes += t.nodes;
         work.pivots += t.pivots();
-        if !holds {
-            exact.remove(&f);
+        Some(all)
+    };
+    let mut start = 0;
+    while start < widened.len() {
+        let rest = &widened[start..];
+        match holds(&exact, rest, work) {
+            None => break,
+            Some(true) => {
+                exact.extend(rest.iter().copied());
+                break;
+            }
+            Some(false) => {}
         }
+        // `rest[..held]` holds with `exact`, `rest[..failed]` does not
+        let (mut held, mut failed) = (0, rest.len());
+        let mut size = 1;
+        while size < failed {
+            match holds(&exact, &rest[..size], work) {
+                None => return exact,
+                Some(true) => held = size,
+                Some(false) => failed = size,
+            }
+            if failed == size {
+                break;
+            }
+            size *= 2;
+        }
+        while failed - held > 1 {
+            let mid = held + (failed - held) / 2;
+            match holds(&exact, &rest[..mid], work) {
+                None => return exact,
+                Some(true) => held = mid,
+                Some(false) => failed = mid,
+            }
+        }
+        // the facts before `rest[held]` hold so, one at a time as together; it does not
+        exact.extend(rest[..held].iter().copied());
+        start += held + 1;
     }
     exact
 }
