@@ -783,7 +783,7 @@ impl<T: Clone + Ord> Simplex<T> {
             let Some(xj) = self.entering(r, below, repeats >= self.bland_after) else {
                 return Err(Failure::Conflict(self.explain(r, below)));
             };
-            if self.out_of_budget(self.pivot_cost(Some((r, xj)))) {
+            if self.out_of_budget(self.pivot_cost(self.rows[r].terms.len(), xj, Some(r))) {
                 return Err(Failure::Budget);
             }
             if made > 0 && made.is_multiple_of(PIVOTS_PER_READ) && out_of_time() {
@@ -921,8 +921,8 @@ impl<T: Clone + Ord> Simplex<T> {
                 }
             }
             let Some((theta, xl)) = step else { return Err(Failure::Unbounded) };
-            let exchange = (xl != xk).then(|| (self.vars[xl].row.expect("basic"), xk));
-            if self.out_of_budget(self.pivot_cost(exchange)) {
+            let exchange = (xl != xk).then(|| self.vars[xl].row.expect("basic"));
+            if self.out_of_budget(self.pivot_cost(self.cols[xk].len(), xk, exchange)) {
                 return Err(Failure::Budget);
             }
             if xl == xk {
@@ -998,16 +998,23 @@ impl<T: Clone + Ord> Simplex<T> {
             || !crate::budget::permit_size(crate::budget::Step::Pivot, cost)
     }
 
-    /// The work of the next step of [`Simplex::check`] or [`Simplex::minimize`]: a pass over the
-    /// rows, which it takes to choose its row and to set the values of the basic variables, and,
-    /// when the variable `xj` enters the basis in row `r`, the terms its pivot writes: the row
-    /// made from `r` again into each other row that `xj` occurs in. Not the size of the tableau:
-    /// a row holds a few of its variables, and a pivot touches the rows of one.
-    fn pivot_cost(&self, exchange: Option<(usize, Var)>) -> u64 {
-        let rewritten = exchange.map_or(0, |(r, xj)| {
-            crate::budget::product(self.cols[xj].len(), self.rows[r].terms.len().saturating_add(1))
-        });
-        (self.rows.len() as u64).saturating_add(rewritten)
+    /// The work of the next step of [`Simplex::check`] or [`Simplex::minimize`]: the elements it
+    /// touches. `scanned` is what it reads to choose the step, the terms of the row whose
+    /// variable [`Simplex::check`] brings within its bounds, or the rows of the entering variable
+    /// that the ratio test of [`Simplex::minimize`] reads. When the variable `xj` enters the
+    /// basis in row `r`, the step writes the row made from `r` into each row that `xj` occurs
+    /// in, and the values of their basic variables with it; when it only moves `xj` to a bound
+    /// (`r` none), the values of the basic variables of those rows. Not the size of the tableau:
+    /// the basic variable out of its bounds is the first of a set kept as bounds change, and a
+    /// step touches the rows of one variable. Not the search of an objective's row for the
+    /// variable that enters, which stops at the first that lowers it, or, for a long row, reads
+    /// a set kept as pivots change it.
+    fn pivot_cost(&self, scanned: usize, xj: Var, r: Option<usize>) -> u64 {
+        let written = match r {
+            Some(r) => crate::budget::product(self.cols[xj].len(), self.rows[r].terms.len().saturating_add(1)),
+            None => self.cols[xj].len() as u64,
+        };
+        (scanned as u64).saturating_add(written)
     }
 
     /// The tags of the bounds that keep the basic variable of row `r` out of its bounds: its own

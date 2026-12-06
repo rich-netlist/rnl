@@ -793,7 +793,7 @@ fn object(p: &LevelProblem, label: &str) -> usize {
 fn options_change_the_search_and_never_the_facts() {
     let ps = problems(&repo().join("tests/integration/solver-0.4/ota5t.scs"));
     let limited = |text: &str| SolverOptions {
-        run_limit: Some(crate::RunLimit::Work(40_000_000)),
+        run_limit: Some(crate::RunLimit::Work(20_000_000)),
         ..SolverOptions::without_time_limit().with_overrides(text).unwrap()
     };
     for text in
@@ -822,6 +822,28 @@ fn options_change_the_search_and_never_the_facts() {
     // with no objective, the inert ones are not reported either: nothing is configured
     let solved = crate::solve(&ps[0], &limited("objectives=none"));
     assert!(solved.report.inert_objectives.is_empty());
+}
+
+/// What the facts leave free is on the grid also when the work runs out. It is not yet: with the
+/// grid at 0.5 and a work of 4·10^7, the Lines drawing of ota5t, stopped before it moves the ends
+/// of bent wires, leaves `%p_out` at x 21.3. Other work limits stop there too (5 and 6·10^7 before
+/// the simplex charged only what a step touches), so it is not the limit itself.
+#[test]
+#[ignore = "known bug: a Lines drawing stopped by its work can leave an origin off the grid"]
+fn a_drawing_stopped_by_its_work_keeps_what_is_free_on_the_grid() {
+    let options = SolverOptions {
+        run_limit: Some(crate::RunLimit::Work(40_000_000)),
+        ..SolverOptions::without_time_limit().with_overrides("grid=0.5;objectives=misleading,overlaps").unwrap()
+    };
+    let g = from_f64(0.5).unwrap();
+    for p in &problems(&repo().join("tests/integration/solver-0.4/ota5t.scs")) {
+        let (_, e) = solve_bounded(p, &options, &StoppedClock, CAPS);
+        for &k in &e.structure.elements {
+            for v in &e.placed.geometry.origin[k] {
+                assert!((v / &g).is_integer(), "{} {} at {v}", p.title, p.objects[k].label);
+            }
+        }
+    }
 }
 
 /// Tolerances on the layers make "equal" not transitive (0 ≈ 0.6 t ≈ 1.2 t, yet 0 < 1.2 t): the

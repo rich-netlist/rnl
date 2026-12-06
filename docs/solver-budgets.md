@@ -202,7 +202,7 @@ Weights are integers, multiplied by at least one input unit per checkpoint:
 | Operation | Weight | Size multiplier |
 | --- | --- | --- |
 | Resolution/model encoding | 8 | objects, model reconstruction size, or one encoded pair |
-| Simplex pivot | 2 | tableau rows, plus the terms the pivot writes: the rows the entering variable occurs in × (the terms of its row + 1) |
+| Simplex pivot | 2 | the elements a step touches: the terms of the row a check fixes, or the rows the ratio test of a minimization reads; plus the terms the pivot writes, the rows the entering variable occurs in × (the terms of its row + 1), or those rows alone when the variable only moves to a bound |
 | Candidate estimate | 32 | elements |
 | Placement | 32 | objects |
 | Routing | 1 | A* expansion, grid cells, per-tree anchor pairs, or route count at a candidate boundary |
