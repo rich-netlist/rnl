@@ -93,6 +93,17 @@ pub struct Formats<'a> {
 
 /// One reading of a netlist: the document its files are read into, and what the formats share
 /// while they read.
+/// How many files deep includes may nest, the main file counting as one (1.6). Each file read
+/// inside another takes stack, and a chain of a few hundred distinct files ran out of it; real
+/// netlists and model libraries nest includes some ten deep.
+pub const MOST_INCLUDE_DEPTH: usize = 64;
+
+/// How many files and library sections one reading reads in all, the main file counting as one
+/// (1.6). A file included twice is read twice, so library sections that each include the next
+/// twice read files twice as often for each one: 16 such sections read 65,536 files. The largest
+/// real netlists read a few hundred.
+pub const MOST_FILE_READINGS: usize = 10_000;
+
 pub struct Reading<'a> {
     pub provider: &'a dyn Provider,
     pub sink: &'a mut Sink,
@@ -114,6 +125,10 @@ pub struct Reading<'a> {
     /// The Verilog-A files the netlist brings in, read once the version of the file that brings
     /// each in is known (2.9).
     pending_hdl: Vec<HdlInclude>,
+    /// How many files and sections have been read ([`MOST_FILE_READINGS`]), the main file one.
+    readings: usize,
+    /// Whether an include past [`MOST_FILE_READINGS`] has been told of: only the first is.
+    told_too_many: bool,
 }
 
 impl<'a> Reading<'a> {
@@ -152,9 +167,11 @@ impl<'a> Reading<'a> {
             state: HashMap::new(),
             pending_records: Vec::new(),
             pending_hdl: Vec::new(),
+            readings: 1,
+            told_too_many: false,
         };
         cx.note_format(&fname, k, default);
-        let stack = [format!("{path}#")];
+        let stack = [format!("{}#", provider.path_key(&path))];
         format.read_file(
             &mut cx,
             &FileRead { path: &path, text: &text, level: 0, circ: 0, main: main_file, stack: &stack, section: None },
@@ -227,8 +244,10 @@ impl<'a> Reading<'a> {
     /// Read the file that `target` names, included from the line `no` of the file `fname` (path
     /// `path`) into the level `cur`, its elements outside subcircuits into `circ`, with the format
     /// chosen for it: a file level for it, below `cur`; `section`, only that library section of it.
-    /// `explicit`: an include directive, not an automatic include. A file that includes itself, or
-    /// that cannot be found, is an error.
+    /// `explicit`: an include directive, not an automatic include. A file that includes itself, as
+    /// the provider compares paths ([`Provider::path_key`]), that cannot be found, that is larger
+    /// than [`crate::source::MOST_FILE_BYTES`], or that would be read more than
+    /// [`MOST_INCLUDE_DEPTH`] deep or past [`MOST_FILE_READINGS`], is an error.
     #[allow(clippy::too_many_arguments)]
     pub fn include(
         &mut self,
@@ -243,13 +262,38 @@ impl<'a> Reading<'a> {
         explicit: bool,
     ) {
         let (full, text) = resolve_include(self.provider, path, target, self.sink, Loc::line(fname, no));
-        let key = format!("{}#{}", full, section.unwrap_or("").to_lowercase());
+        let key = format!("{}#{}", self.provider.path_key(&full), section.unwrap_or("").to_lowercase());
         if stack.contains(&key) {
             self.sink.error(
                 codes::HOST_INCLUDE_CYCLE,
                 format!("the include of {target} forms a cycle"),
                 Some(Loc::line(fname, no)),
             );
+            return;
+        }
+        if stack.len() >= MOST_INCLUDE_DEPTH {
+            self.sink.error(
+                codes::HOST_INCLUDE_TOO_DEEP,
+                format!(
+                    "the include of {target} nests files more than {MOST_INCLUDE_DEPTH} deep, a limit of this \
+                     implementation; it is not read (1.6)"
+                ),
+                Some(Loc::line(fname, no)),
+            );
+            return;
+        }
+        if self.readings >= MOST_FILE_READINGS {
+            if !self.told_too_many {
+                self.told_too_many = true;
+                self.sink.error(
+                    codes::HOST_INCLUDE_TOO_MANY,
+                    format!(
+                        "the include of {target} would read more than {MOST_FILE_READINGS} files and sections in \
+                         all, a limit of this implementation; it and the includes after it are not read (1.6)"
+                    ),
+                    Some(Loc::line(fname, no)),
+                );
+            }
             return;
         }
         let Some(text) = text.or_else(|| self.provider.read(&full)) else {
@@ -281,6 +325,7 @@ impl<'a> Reading<'a> {
         lv.section = section.map(String::from);
         lv.include_site = explicit.then(|| Loc::line(fname, no));
         let child = self.doc.add_level(lv, Some(cur));
+        self.readings += 1;
         let (k, default) = (self.formats.choose)(&full, &text, false);
         self.note_format(&display, k, default);
         let mut st = stack.to_vec();

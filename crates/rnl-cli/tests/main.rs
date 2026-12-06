@@ -92,6 +92,7 @@ mod host_diagnostics04;
 mod host_input_diagnostics04;
 mod host_regions;
 mod hosts;
+mod include_limits04;
 mod include_versions;
 mod included_dots04;
 mod indented_first_comment04;

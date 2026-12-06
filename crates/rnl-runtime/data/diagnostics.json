@@ -4818,6 +4818,24 @@
    ]
   },
   {
+   "number": "RNL9014",
+   "name": "host-include-too-deep",
+   "severity": "error",
+   "message": "the include of {target} nests files more than {limit} deep, a limit of this implementation; it is not read (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
+   "number": "RNL9015",
+   "name": "host-include-too-many",
+   "severity": "error",
+   "message": "the include of {target} would read more than {limit} files and sections in all, a limit of this implementation; it and the includes after it are not read (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
    "number": "RNL9016",
    "name": "host-file-too-large",
    "severity": "error",
