@@ -265,7 +265,9 @@ Every point of one item precedes every point of the next by at least one unit.
 Empty lists are omitted without splitting single-item lists. Final set edits and
 symbol-dependent pin conversions are resolved before checking the whole table.
 Failed, unlocatable or repeated cells fail the whole fact. The implementation
-limits nesting to 64 lists and the resulting adjacent-point orders to 4096.
+limits nesting to 100 lists, written or through the names of sets, as it limits
+every nesting of sets and arrays (`syntax::NESTING_LIMIT`, RNL9103
+`nesting-too-deep`), and the resulting adjacent-point orders to 4096.
 
 `FactKind::Table { axis, rows }` carries the complete `TableCell<PointRef>` tree.
 Its point orders belong to one solver unit, with one priority and conflict result.

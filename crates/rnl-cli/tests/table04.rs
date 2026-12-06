@@ -141,9 +141,24 @@ fn priority_can_disable_and_reenable_the_whole_table() {
 }
 
 #[test]
-fn nesting_limits_fail_without_partial_facts() {
-    let body = format!("@TABLE {}#R1{}", "{".repeat(65), "}".repeat(65));
-    has_error(&read(&body), codes::TABLE_TOO_DEEP);
+fn lists_nest_as_deep_as_the_limit_written_or_through_names_and_no_deeper() {
+    // on a stack of its own: a debug build reads about 56 levels a MiB
+    let test = || {
+        let limit = rnl_runtime::syntax::NESTING_LIMIT;
+        let written = |d: usize| format!("@TABLE {}#R1 #R2{}", "{".repeat(d), "}".repeat(d));
+        clean(&read(&written(limit)));
+        has_error(&read(&written(limit + 1)), codes::NESTING_TOO_DEEP);
+        // each list a set of its own, named, holding the one before it
+        let named = |d: usize| {
+            let sets: String = (2..=d).map(|k| format!("%s{k} = {{%s{}}}; ", k - 1)).collect();
+            format!("%s1 = {{#R1 #R2}}; {sets}@TABLE %s{d}")
+        };
+        clean(&read(&named(limit)));
+        let r = read(&named(limit + 1));
+        has_error(&r, codes::NESTING_TOO_DEEP);
+        assert!(tables(&r.problems[0]).is_empty());
+    };
+    std::thread::Builder::new().stack_size(16 << 20).spawn(test).unwrap().join().unwrap();
 }
 
 #[test]

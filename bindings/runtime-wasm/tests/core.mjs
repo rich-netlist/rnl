@@ -341,6 +341,29 @@ test("the core runs in a Worker", async () => {
   await assert.rejects(worker.build(untitled), { message: "The core was stopped." });
 });
 
+test("sets and arrays nest as deep as the limit, through the core and through the Worker, and no deeper", async () => {
+  // rnl_runtime::syntax::NESTING_LIMIT, the same on every shell (1.6)
+  const limit = 100;
+  const request = (body) => ({
+    entry: "/w/deep.sp",
+    files: { "/w/deep.sp": `* deep\n* @RNL(type="header") { @VERSION("0.4") }\nR1 a 0 1k\n* @RNL { ${body} }\n.end\n` },
+  });
+  const set = (d) => request("%s = " + "{ ".repeat(d) + "#R1" + " }".repeat(d));
+  const array = (d) => request("$D = @DEFINE(roles=" + "[".repeat(d) + '"a"' + "]".repeat(d) + ") {}");
+  const deep = (document) => document.diagnostics.filter((d) => d.name === "nesting-too-deep").map((d) => [d.severity, d.line]);
+  const worker = startCore();
+  try {
+    for (const nested of [set, array]) {
+      assert.deepEqual(deep(core.build(nested(limit))), []);
+      assert.deepEqual(deep(core.build(nested(limit + 1))), [["error", 4]]);
+      assert.deepEqual(deep(await worker.build(nested(limit))), []);
+      assert.deepEqual(deep(await worker.build(nested(limit + 1))), [["error", 4]]);
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
 const RC = "\n.subckt rc VSS\nR1 in VSS 1k\n.ends rc\n";
 const rcWrite = (ops) => ({ write: { dialect: "spice", netlist: RC, author: "test", ops }, svg: false });
 const placeR1 = { level: "subckt:rc", op: "set", object: "#R1", at: [2, 0] };

@@ -4814,6 +4814,15 @@
    "sections": []
   },
   {
+   "number": "RNL9103",
+   "name": "nesting-too-deep",
+   "severity": "error",
+   "message": "{sets and arrays nest|the lists of TABLE nest} more than 100 deep, a limit of this implementation; the {member|TABLE} fails (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
    "number": "RNL9200",
    "name": "std-version-not-found",
    "severity": "error",
@@ -4994,15 +5003,6 @@
    ]
   },
   {
-   "number": "RNL5806",
-   "name": "table-too-deep",
-   "severity": "error",
-   "message": "the lists of TABLE nest more than 64 deep, a limit of this implementation; the TABLE fails (3.7, 14.11)",
-   "sections": [
-    "14.11"
-   ]
-  },
-  {
    "number": "RNL5807",
    "name": "table-too-many-orders",
    "severity": "error",
@@ -5156,6 +5156,11 @@
   }
  ],
  "retired": [
+  {
+   "number": "RNL5806",
+   "name": "table-too-deep",
+   "last": "0.6.5"
+  },
   {
    "number": "RNL8111",
    "name": "solve-preview-notice",
