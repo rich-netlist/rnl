@@ -15,10 +15,6 @@ use super::obj::*;
 use super::scene::{Fact, FactData};
 use super::Interp;
 
-// Shared upper bounds for diagnostic conflict-set enumeration only.
-const MOST_FACTS: usize = 16;
-const MOST_CHECKS: usize = 4096;
-
 /// The conflicts found while the geometry of a level is resolved, whose hints
 /// name every set of facts taken in that a discarded fact conflicts with (8.5): they are given
 /// once the level's geometry is resolved, when the facts kept are known (`report_discards`).
@@ -66,16 +62,111 @@ fn named_at(what: String, at: Option<Loc>, origin: &str) -> String {
     }
 }
 
-/// The next combination of `idx.len()` of the numbers below `n`, in lexicographic order; false
-/// after the last.
-fn next_combination(idx: &mut [usize], n: usize) -> bool {
-    let k = idx.len();
-    let Some(i) = (0..k).rev().find(|&i| idx[i] < n - k + i) else { return false };
-    let first = idx[i] + 1;
-    for (d, v) in idx[i..].iter_mut().enumerate() {
-        *v = first + d;
+/// A set of facts, each by its place in a list of facts.
+#[derive(Clone, PartialEq, Eq)]
+struct FactSet(Vec<u64>);
+
+impl FactSet {
+    /// No fact of a list of `n`.
+    fn none(n: usize) -> FactSet {
+        FactSet(vec![0; n.div_ceil(64)])
     }
-    true
+
+    fn add(&mut self, i: usize) {
+        self.0[i / 64] |= 1 << (i % 64);
+    }
+
+    fn union(&self, other: &FactSet) -> FactSet {
+        FactSet(self.0.iter().zip(&other.0).map(|(a, b)| a | b).collect())
+    }
+
+    /// Whether every fact of this set is in `other`.
+    fn within(&self, other: &FactSet) -> bool {
+        self.0.iter().zip(&other.0).all(|(a, b)| a & !b == 0)
+    }
+
+    fn places(&self) -> Vec<usize> {
+        let words = self.0.iter().enumerate();
+        words.flat_map(|(w, &bits)| (0..64).filter(move |b| bits >> b & 1 == 1).map(move |b| w * 64 + b)).collect()
+    }
+}
+
+/// Of the sets of facts found to conflict, those from which no fact can be left out, each by the
+/// places of its facts: the smallest first and, of one size, in the order of their places.
+fn minimal(found: Vec<FactSet>) -> Vec<Vec<usize>> {
+    let mut found: Vec<(Vec<usize>, FactSet)> = found.into_iter().map(|f| (f.places(), f)).collect();
+    found.sort_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
+    found.dedup_by(|a, b| a.0 == b.0);
+    let mut kept: Vec<(Vec<usize>, FactSet)> = Vec::new();
+    for (places, set) in found {
+        if !kept.iter().any(|(_, k)| k.within(&set)) {
+            kept.push((places, set));
+        }
+    }
+    kept.into_iter().map(|(places, _)| places).collect()
+}
+
+/// The sets of facts with which the members of a constraint conflict, from the facts that fix
+/// each member, `fixing`, and whether the constraint holds while the facts of a set keep their
+/// values, `holds`, which fails for a set whenever it fails for a smaller one. A failure shows
+/// in `most` members at most, whatever the others do, so each set from which no fact can be left
+/// out is the facts of at most `most` members: groups of members are tried, the facts of a group
+/// that fails are kept, and a group is not grown past a failure.
+fn conflicting(fixing: &[FactSet], most: usize, holds: &dyn Fn(&FactSet) -> bool, found: &mut Vec<FactSet>) {
+    fn grow(
+        fixing: &[FactSet],
+        from: usize,
+        facts: &FactSet,
+        left: usize,
+        holds: &dyn Fn(&FactSet) -> bool,
+        found: &mut Vec<FactSet>,
+    ) {
+        for (i, member) in fixing.iter().enumerate().skip(from) {
+            let facts = facts.union(member);
+            if !holds(&facts) {
+                found.push(facts);
+            } else if left > 1 {
+                grow(fixing, i + 1, &facts, left - 1, holds, found);
+            }
+        }
+    }
+    if let Some(first) = fixing.first() {
+        grow(fixing, 0, &FactSet::none(first.0.len() * 64), most, holds, found);
+    }
+}
+
+/// The sets of lists of orientations taken in with which a list `own` has no orientation in
+/// common, from the orientations of `own` that each list taken in leaves out, `excluded`: those
+/// sets of lists that leave out every orientation of `own`, and from which no list can be left
+/// out. Each is found by taking, for the first orientation of `own` not yet left out, each list
+/// that leaves it out, so a set holds at most as many lists as `own` has orientations, eight.
+fn covering(own: &[Orient], excluded: &[Vec<Orient>]) -> Vec<Vec<usize>> {
+    fn take(own: &[Orient], excluded: &[Vec<Orient>], chosen: &mut Vec<usize>, found: &mut Vec<FactSet>) {
+        let Some(open) = own.iter().find(|&o| !chosen.iter().any(|&i| excluded[i].contains(o))) else {
+            let mut set = FactSet::none(excluded.len());
+            chosen.iter().for_each(|&i| set.add(i));
+            found.push(set);
+            return;
+        };
+        for (i, out) in excluded.iter().enumerate() {
+            if !out.contains(open) || chosen.contains(&i) {
+                continue;
+            }
+            chosen.push(i);
+            // each list of a set from which none can be left out leaves out an orientation that no
+            // other list of it does
+            let needed = chosen
+                .iter()
+                .all(|&j| excluded[j].iter().any(|o| chosen.iter().all(|&k| k == j || !excluded[k].contains(o))));
+            if needed {
+                take(own, excluded, chosen, found);
+            }
+            chosen.pop();
+        }
+    }
+    let mut found = Vec::new();
+    take(own, excluded, &mut Vec::new(), &mut found);
+    minimal(found)
 }
 
 impl Interp<'_> {
@@ -213,46 +304,23 @@ impl Interp<'_> {
                     if self.fact_priority(s, &f) == Priority::Low || f.ctx.is_none() {
                         continue;
                     }
-                    // Lists contain only eight possible orientations. Enumerate minimal
-                    // conflicting sets with the same limits used for constraint hints.
-                    let complete_input = taken.len() <= MOST_FACTS;
-                    let n = taken.len().min(MOST_FACTS);
-                    let mut sets = Vec::new();
-                    let mut masks = Vec::<u64>::new();
-                    let mut checks = 0usize;
-                    let mut complete = complete_input;
-                    'sizes: for size in 1..=n {
-                        let mut indices: Vec<usize> = (0..size).collect();
-                        loop {
-                            checks += 1;
-                            if checks > MOST_CHECKS {
-                                complete = false;
-                                break 'sizes;
-                            }
-                            let mask = indices.iter().fold(0u64, |m, i| m | (1u64 << i));
-                            // skip a set that holds a smaller conflicting set: a mask in `masks`
-                            // that is a subset of `mask`, having no bit outside it
-                            if !masks.iter().any(|m| m & !mask == 0) {
-                                let mut remaining = own.clone();
-                                for &i in &indices {
-                                    let other = values(taken[i].0, &taken[i].1);
-                                    remaining.retain(|c| other.contains(c));
-                                }
-                                if remaining.is_empty() {
-                                    masks.push(mask);
-                                    sets.push(indices.iter().map(|&i| taken[i].clone()).collect());
-                                }
-                            }
-                            if !next_combination(&mut indices, n) {
-                                break;
-                            }
-                        }
-                    }
+                    // the orientations of the list discarded that each list taken in leaves out
+                    let excluded: Vec<Vec<Orient>> = taken
+                        .iter()
+                        .map(|(k, t)| {
+                            let other = values(*k, t);
+                            own.iter().copied().filter(|c| !other.contains(c)).collect()
+                        })
+                        .collect();
+                    let sets: Vec<Vec<(usize, Fact)>> = covering(&own, &excluded)
+                        .into_iter()
+                        .map(|set| set.into_iter().map(|i| taken[i].clone()).collect())
+                        .collect();
                     self.scenes[s].dropped += 1;
                     if let Some(c) = &f.ctx {
                         self.note_failed_at(c.rec, f.off, true);
                     }
-                    self.discard_orientation_hint(s, k, &f, &sets, complete, &mut notes);
+                    self.discard_orientation_hint(s, k, &f, &sets, &mut notes);
                 }
                 continue;
             }
@@ -383,7 +451,6 @@ impl Interp<'_> {
         index: usize,
         fact: &Fact,
         sets: &[Vec<(usize, Fact)>],
-        complete: bool,
         notes: &mut Notes,
     ) {
         let what = self.orientation_fact_text(s, index, fact);
@@ -404,7 +471,7 @@ impl Interp<'_> {
                 }
             })
             .collect();
-        let (code, mut msg) = if named.is_empty() {
+        let (code, msg) = if named.is_empty() {
             (
                 codes::CONFLICT_FACT_DISCARDED,
                 format!("{what} conflicts with the facts taken in and is discarded in the order of 8.5"),
@@ -418,9 +485,6 @@ impl Interp<'_> {
                 ),
             )
         };
-        if !complete {
-            msg.push_str("; not every such set could be found, so this list may not be complete");
-        }
         let (at, origin) = self.fact_site(fact);
         let extra = Extra { cause: None, origin: origin.clone(), in_package: String::new() };
         self.sink.add(Severity::Hint, code, format!("{msg} (8.5)"), at.clone(), extra);
@@ -437,9 +501,9 @@ impl Interp<'_> {
     /// its members on its axis, or orient them, a set is named when the constraint has no solution
     /// while the facts of the set keep their values and the members they do not fix are free, and
     /// when no fact can be left out of it; a member that no such fact fixes stays where it is
-    /// drawn. The sets are searched smallest first, up to a limit. When the limit stops the
-    /// search, or nothing is found that a fact could be left out of, the facts are named as one
-    /// set, and the search is reported as not finished.
+    /// drawn. All the sets are found, the smallest first (`conflicting`). When nothing is found
+    /// that a fact could be left out of, the facts are named as one set, and the search is
+    /// reported as not finished.
     fn constraint_sets(
         &mut self,
         s: SceneId,
@@ -466,9 +530,9 @@ impl Interp<'_> {
         }
         let axis = cd.params.axis.unwrap_or('x');
         // the facts that fix the members, by index in `at`, or in `orient` for ORIENT-RELATION;
-        // a member's bits are those of its facts
+        // a member is fixed by the facts at its places in `units`
         let mut units: Vec<usize> = Vec::new();
-        let mut bit = |it: &Self, m: ObjId| -> u64 {
+        let mut unit = |it: &Self, m: ObjId| -> Option<usize> {
             let k = if relation {
                 it.scenes[s].ori_best.get(&m).map(|b| b.2)
             } else {
@@ -478,21 +542,17 @@ impl Interp<'_> {
                 };
                 it.scenes[s].at_best.get(&(target, axis)).map(|b| b.2)
             };
-            let Some(k) = k else { return 0 };
-            let i = units.iter().position(|&u| u == k).unwrap_or_else(|| {
+            let k = k?;
+            Some(units.iter().position(|&u| u == k).unwrap_or_else(|| {
                 units.push(k);
                 units.len() - 1
-            });
-            if i < 64 {
-                1 << i
-            } else {
-                0
-            }
+            }))
         };
-        // the members, each with its coordinate on the axis, or its orientation, and its bits
-        let mut items: Vec<(f64, u64)> = Vec::new();
-        let mut sides: Vec<Vec<(f64, u64)>> = Vec::new();
-        let mut oriented: Vec<Vec<(Option<Orient>, u64)>> = Vec::new();
+        // the members, each with its coordinate on the axis, or its orientation, and the places
+        // of the facts that fix it
+        let mut items: Vec<(f64, Vec<usize>)> = Vec::new();
+        let mut sides: Vec<Vec<(f64, Vec<usize>)>> = Vec::new();
+        let mut oriented: Vec<Vec<(Option<Orient>, Vec<usize>)>> = Vec::new();
         if matches!(cd.kind, ConstraintKind::Distance | ConstraintKind::OrientRelation) {
             for &a in &cd.args {
                 let side = if self.is_set(a) { self.flatten(s, a, 7, None) } else { vec![a] };
@@ -500,10 +560,10 @@ impl Interp<'_> {
                 for m in side {
                     if relation {
                         let code = self.scenes[s].ori.get(&m).copied();
-                        codes.push((code, bit(self, m)));
+                        codes.push((code, unit(self, m).into_iter().collect()));
                     } else {
                         let v = self.point_of(s, m).map_or(0.0, |p| if axis == 'x' { p.0 } else { p.1 });
-                        coords.push((v, bit(self, m)));
+                        coords.push((v, unit(self, m).into_iter().collect()));
                     }
                 }
                 sides.push(coords);
@@ -513,23 +573,30 @@ impl Interp<'_> {
             for &m in members {
                 let at = if self.is_set(m) { self.set_center(s, m) } else { self.point_of(s, m) };
                 let v = at.map_or(0.0, |p| if axis == 'x' { p.0 } else { p.1 });
-                let mut bits = 0;
-                for l in self.leaves(s, &[m]) {
-                    bits |= bit(self, l);
-                }
-                items.push((v, bits));
+                let places = self.leaves(s, &[m]).into_iter().filter_map(|l| unit(self, l)).collect();
+                items.push((v, places));
             }
         }
         let n = units.len();
+        let fixing = |places: &[usize]| {
+            let mut set = FactSet::none(n);
+            places.iter().for_each(|&i| set.add(i));
+            set
+        };
+        let items: Vec<(f64, FactSet)> = items.into_iter().map(|(v, p)| (v, fixing(&p))).collect();
+        let sides: Vec<Vec<(f64, FactSet)>> =
+            sides.into_iter().map(|side| side.into_iter().map(|(v, p)| (v, fixing(&p))).collect()).collect();
+        let oriented: Vec<Vec<(Option<Orient>, FactSet)>> =
+            oriented.into_iter().map(|side| side.into_iter().map(|(o, p)| (o, fixing(&p))).collect()).collect();
         let tol = self.tol;
         // whether the constraint can hold while the facts of `set` keep their values: as
         // `satisfied` checks it, with the members that these facts do not fix free
-        let holds = |set: u64| -> bool {
-            let fixed = |bits: u64| bits & !set == 0;
+        let holds = |set: &FactSet| -> bool {
+            let fixed = |bits: &FactSet| bits.within(set);
             match cd.kind {
                 ConstraintKind::Table => unreachable!("TABLE uses the solver conflict search"),
                 ConstraintKind::Align => {
-                    let mut vals = items.iter().filter(|it| fixed(it.1)).map(|it| it.0);
+                    let mut vals = items.iter().filter(|it| fixed(&it.1)).map(|it| it.0);
                     let Some(first) = vals.next() else { return true };
                     let (lo, hi) = vals.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)));
                     hi - lo <= tol
@@ -539,7 +606,7 @@ impl Interp<'_> {
                     let at: Vec<(f64, f64)> = items
                         .iter()
                         .enumerate()
-                        .filter(|(_, it)| fixed(it.1))
+                        .filter(|(_, it)| fixed(&it.1))
                         .map(|(i, it)| (i as f64, it.0))
                         .collect();
                     if cd.kind == ConstraintKind::Order {
@@ -575,10 +642,10 @@ impl Interp<'_> {
                 ConstraintKind::Distance => {
                     // the extent of each side from its members fixed (14.5), which a free member
                     // can widen: the sides can come closer, not farther apart
-                    let extent = |side: &[(f64, u64)]| {
+                    let extent = |side: &[(f64, FactSet)]| {
                         let mut range: Option<(f64, f64)> = None;
                         let mut free = false;
-                        for &(v, bits) in side {
+                        for &(v, ref bits) in side {
                             if fixed(bits) {
                                 range = Some(range.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))));
                             } else {
@@ -602,7 +669,7 @@ impl Interp<'_> {
                     let mut codes = Vec::new();
                     for side in &oriented {
                         let mut code = None;
-                        for &(o, bits) in side {
+                        for &(o, ref bits) in side {
                             let Some(o) = o.filter(|_| fixed(bits)) else { continue };
                             if code.is_some_and(|c| c != o) {
                                 return false;
@@ -620,40 +687,49 @@ impl Interp<'_> {
                 }
             }
         };
-        let mut found: Vec<u64> = Vec::new();
-        let mut complete = n <= MOST_FACTS;
-        let mut checks = 0;
-        if complete {
-            'search: for size in 0..=n {
-                let mut idx: Vec<usize> = (0..size).collect();
-                loop {
-                    let set = idx.iter().fold(0u64, |m, &i| m | 1 << i);
-                    // one that holds a set found is not one from which no fact can be left out
-                    if !found.iter().any(|&f| f & !set == 0) {
-                        checks += 1;
-                        if checks > MOST_CHECKS {
-                            complete = false;
-                            break 'search;
-                        }
-                        if !holds(set) {
-                            found.push(set);
-                            if set == 0 {
-                                break 'search; // it does not hold where the members are drawn
-                            }
-                        }
-                    }
-                    if !next_combination(&mut idx, n) {
-                        break;
-                    }
+        let none = FactSet::none(n);
+        let mut found = Vec::new();
+        // it does not hold where the members are drawn: no fact can be left out of none
+        let drawn = !holds(&none);
+        if !drawn {
+            // the members, each by the facts that fix it, once each, those that no fact fixes aside
+            let mut members: Vec<FactSet> = Vec::new();
+            for (_, set) in items.iter().chain(sides.iter().flatten()) {
+                if *set != none && !members.contains(set) {
+                    members.push(set.clone());
+                }
+            }
+            for (_, set) in oriented.iter().flatten() {
+                if *set != none && !members.contains(set) {
+                    members.push(set.clone());
+                }
+            }
+            // how many members show a failure at most: two that ALIGN, an ORDER in a sense, a
+            // DISTANCE kept at least apart or ORIENT-RELATION cannot hold together; the two steps
+            // of DISTRIBUTE that differ the most, between four members at most; for an ORDER in
+            // either sense, two members out of order each way
+            let sense = matches!(cd.params.sense, Some("increasing" | "decreasing"));
+            let most = match cd.kind {
+                ConstraintKind::Distribute => 4,
+                ConstraintKind::Order if !sense => 4,
+                _ => 2,
+            };
+            conflicting(&members, most, &holds, &mut found);
+            if cd.kind == ConstraintKind::Distance {
+                // a DISTANCE kept at most apart fails only once every member is fixed, since a
+                // free member can widen its side
+                let every = members.iter().fold(none.clone(), |all, m| all.union(m));
+                if !holds(&every) {
+                    found.push(every);
                 }
             }
         }
         let fact =
             |it: &Self, k: usize| if relation { it.scenes[s].orient[k].clone() } else { it.scenes[s].at[k].clone() };
         let mut sets: Vec<Vec<Fact>> = Vec::new();
-        if !found.contains(&0) {
-            for &set in &found {
-                sets.push((0..n).filter(|i| set >> i & 1 == 1).map(|i| fact(self, units[i])).collect());
+        if !drawn {
+            for set in minimal(found) {
+                sets.push(set.into_iter().map(|i| fact(self, units[i])).collect());
             }
         }
         if sets.is_empty() {
@@ -661,6 +737,6 @@ impl Interp<'_> {
             let all = if n == 0 { involved.to_vec() } else { units.iter().map(|&k| fact(self, k)).collect() };
             return (vec![all], false);
         }
-        (sets, complete)
+        (sets, true)
     }
 }
