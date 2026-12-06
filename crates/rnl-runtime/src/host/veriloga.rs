@@ -14,7 +14,7 @@
 use crate::diag::{codes, Code, Loc};
 use crate::host::format::Reading;
 use crate::host::{file_name, Dialect, FileFormat, Instance, Level, LevelId, LevelKind};
-use crate::records::{scan_run_0_4, CarrierLine};
+use crate::records::{scan_run, CarrierLine};
 use crate::source::resolve_include;
 
 /// The name of the format of Verilog-A files, as the document gives it.
@@ -137,7 +137,7 @@ pub fn read(cx: &mut Reading, h: &HdlInclude) {
     for run in &parsed.runs {
         let first = run[0].line;
         let level = modules.iter().find(|(a, b, _)| *a <= first && first <= *b).map_or(file, |m| m.2);
-        let records = scan_run_0_4(run, &display, cx.sink);
+        let records = scan_run(run, &display, cx.sink);
         cx.doc.levels[level].records.extend(records);
     }
 }

@@ -23,29 +23,9 @@ fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// Cut the records out of a run of consecutive carrier lines of `file`.
+/// Cut the records out of a run of consecutive carrier lines of `file`, by the rules of the
+/// language this implementation reads (2.4): in a host file, a package or a Verilog-A file alike.
 pub fn scan_run(run: &[CarrierLine], file: &str, sink: &mut Sink) -> Vec<Record> {
-    scan_run_with(run, file, sink, false)
-}
-
-/// Scan a package by the language version declared by its first header record (16.1): by the
-/// rules of the versions this implementation reads when it declares one of them or none, as a
-/// package without VERSION is read in the default version, else by those of the earlier versions.
-pub fn scan_package_run(run: &[CarrierLine], file: &str, sink: &mut Sink) -> Vec<Record> {
-    let candidate = scan_run_with(run, file, &mut Sink::new(), true);
-    let modern = candidate
-        .first()
-        .and_then(|record| crate::interp::unit::declared_record_version(&record.text))
-        .is_none_or(|(version, _)| crate::interp::unit::is_read_version(&version));
-    scan_run_with(run, file, sink, modern)
-}
-
-/// Scan a run of a file that only a reading of version 0.4 reads: a Verilog-A file (2.9).
-pub(crate) fn scan_run_0_4(run: &[CarrierLine], file: &str, sink: &mut Sink) -> Vec<Record> {
-    scan_run_with(run, file, sink, true)
-}
-
-fn scan_run_with(run: &[CarrierLine], file: &str, sink: &mut Sink, modern: bool) -> Vec<Record> {
     let mut segs = Vec::new();
     let mut chars: Vec<char> = Vec::new();
     for (k, cl) in run.iter().enumerate() {
@@ -112,7 +92,7 @@ fn scan_run_with(run: &[CarrierLine], file: &str, sink: &mut Sink, modern: bool)
                 i += 4;
                 continue;
             }
-            match record_extent(&t, i, &mut unclosed, modern) {
+            match record_extent(&t, i, &mut unclosed) {
                 Err((code, msg, pos)) => {
                     sink.error(code, msg, Some(line_of(pos)));
                     if pos > i {
@@ -179,8 +159,9 @@ fn scan_run_with(run: &[CarrierLine], file: &str, sink: &mut Sink, modern: bool)
 
 /// The end of the record starting at `start`, or why it is incomplete (2.4). No `*/` starts at
 /// `unclosed` or after it; a comment found not closed moves `unclosed` back to that comment, so
-/// that the records of a run that each leave a comment open do not each look to its end.
-fn record_extent(t: &[char], start: usize, unclosed: &mut usize, modern: bool) -> Result<usize, (Code, String, usize)> {
+/// that the records of a run that each leave a comment open do not each look to its end. Once the
+/// record's body has begun, its braces count within parentheses too.
+fn record_extent(t: &[char], start: usize, unclosed: &mut usize) -> Result<usize, (Code, String, usize)> {
     let n = t.len();
     let mut i = start + 4;
     let mut depth = 0i64;
@@ -237,11 +218,11 @@ fn record_extent(t: &[char], start: usize, unclosed: &mut usize, modern: bool) -
         match c {
             '(' => paren += 1,
             ')' => paren = (paren - 1).max(0),
-            '{' if paren == 0 || modern && seen_brace => {
+            '{' if paren == 0 || seen_brace => {
                 depth += 1;
                 seen_brace = true;
             }
-            '}' if paren == 0 || modern && seen_brace => {
+            '}' if paren == 0 || seen_brace => {
                 depth -= 1;
                 if depth == 0 && seen_brace {
                     return Ok(i + 1);

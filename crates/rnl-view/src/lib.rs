@@ -1249,11 +1249,8 @@ C1 a 0 1p
             }
         }
         for (path, text) in bundled().files {
-            let records = rnl_runtime::records::scan_package_run(
-                &rnl_runtime::records::package_lines(&text),
-                &path,
-                &mut Sink::new(),
-            );
+            let records =
+                rnl_runtime::records::scan_run(&rnl_runtime::records::package_lines(&text), &path, &mut Sink::new());
             texts.extend(records.into_iter().map(|r| r.text));
         }
         assert!(texts.len() > 200, "{}", texts.len());

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use crate::diag::{codes, Code, Extra, Loc, Severity};
 use crate::host::language::Languages;
 use crate::host::{file_name, Level, LevelId, LevelKind};
-use crate::records::{package_lines, scan_package_run};
+use crate::records::{package_lines, scan_run};
 use crate::source::{dirname, join, normalize};
 use crate::syntax::{self, Member, ObjExpr, Params, RecordAst, SetExpr, Value};
 use crate::words::{words, ParamType};
@@ -523,7 +523,7 @@ pub(super) fn version_ok(want: Option<&str>, have: &str) -> bool {
 /// comment, declares nothing; the first VERSION stands, and the first PACKAGE, when its version is
 /// well formed (16.2).
 fn header_decls(text: &str) -> (Option<(String, String)>, Option<String>) {
-    let recs = scan_package_run(&package_lines(text), "", &mut crate::diag::Sink::new());
+    let recs = scan_run(&package_lines(text), "", &mut crate::diag::Sink::new());
     let Some(first) = recs.first() else { return (None, None) };
     let ast = syntax::parse_record(&first.text);
     let header = ast.header.as_ref().and_then(|h| h.get("type"));
@@ -2505,7 +2505,7 @@ impl Interp<'_> {
         let language = scan_language_decl(&text).unwrap_or_else(|| DEFAULT_VERSION.to_string());
         let fname = file_name(path).to_string();
         let mut lv = Level::new(LevelKind::Package, &fname, &fname, normalize(path));
-        let recs = scan_package_run(&package_lines(&text), &fname, &mut self.sink);
+        let recs = scan_run(&package_lines(&text), &fname, &mut self.sink);
         lv.records = recs.clone();
         let pl = self.pkg_levels.len();
         self.pkg_levels.push(lv);

@@ -8,7 +8,7 @@ use rnl_runtime::diag::{Diag, Sink};
 use rnl_runtime::host::{dialect_key, file_name, package, HostDocument, LevelKind, Record};
 use rnl_runtime::interp::unit::{header_packages, is_package_named, is_read_version, package_paths, PackagePath};
 use rnl_runtime::numbering::{hex, sha256};
-use rnl_runtime::records::{package_lines, scan_package_run};
+use rnl_runtime::records::{package_lines, scan_run};
 use rnl_runtime::source::{dirname, join, relative_to, Provider};
 use rnl_runtime::syntax::{parse_record_head, Value};
 use serde::Serialize;
@@ -312,7 +312,7 @@ pub(crate) fn read_named_packages(doc: &HostDocument, versions: &[Option<String>
             continue;
         }
         // a package file names the packages it refers to in its header record, its first (16.2)
-        let records = scan_package_run(&package_lines(&text), &target, &mut Sink::new());
+        let records = scan_run(&package_lines(&text), &target, &mut Sink::new());
         if let Some(head) = records.first().filter(|r| is_header(&r.text)) {
             let dir = dirname(&target);
             named.extend(package_paths(&head.text).into_iter().map(|p| (dir.clone(), p)));
@@ -341,8 +341,7 @@ fn file_level(doc: &HostDocument, level: usize) -> usize {
 
 /// The outline of a package file, which is checked on its own and has no netlist: the file alone.
 pub(crate) fn package_outline(entry: &str, path: &str, text: &str, format: &str, default: &str) -> Outline {
-    let records =
-        rnl_runtime::records::scan_package_run(&rnl_runtime::records::package_lines(text), path, &mut Sink::new());
+    let records = rnl_runtime::records::scan_run(&rnl_runtime::records::package_lines(text), path, &mut Sink::new());
     let recs: String = records.iter().map(|r| format!("{}\n", r.text)).collect();
     Outline {
         path: entry.to_string(),

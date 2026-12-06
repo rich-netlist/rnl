@@ -82,8 +82,17 @@ fn an_include_uses_its_own_explicit_version() {
         let child = source(inner, "#R1 @PLACE(1,2");
         let result = read(&MemoryProvider::new().with("t.sp", &main).with("inc.sp", &child), "t.sp");
         let child_records = result.doc.levels.iter().find(|level| level.file == "inc.sp").unwrap().records.len();
-        assert_eq!(child_records, if inner == "0.4" { 3 } else { 2 }, "{outer}/{inner}: {:?}", result.diagnostics());
+        // the records of a file are cut alike whatever its version; its own version decides
+        // whether it is read
+        assert_eq!(child_records, 3, "{outer}/{inner}: {:?}", result.diagnostics());
+        assert_eq!(unread(&result), [if outer == "0.3" { "t.sp" } else { "inc.sp" }], "{outer}/{inner}");
     }
+}
+
+/// The files reported as of a version not read (16.1).
+fn unread(result: &Interpretation) -> Vec<String> {
+    let unread = result.diagnostics().into_iter().filter(|d| d.code == codes::VERSION_UNSUPPORTED);
+    unread.map(|d| d.loc.as_ref().unwrap().file.clone()).collect()
 }
 #[test]
 fn package_records_use_the_same_member_boundary() {
@@ -111,8 +120,10 @@ fn two_readings_of_one_file_can_have_different_inherited_versions() {
     let result = read(&files, "t.sp");
     let counts: Vec<_> =
         result.doc.levels.iter().filter(|level| level.file == "shared.sp").map(|level| level.records.len()).collect();
-    assert_eq!(counts, [1, 2], "{:?}", result.diagnostics());
-    assert_eq!(result.diagnostics().iter().filter(|d| d.code == codes::RECORD_NEW_BEFORE_END).count(), 1);
+    assert_eq!(counts, [2, 2], "{:?}", result.diagnostics());
+    assert!(!result.diagnostics().iter().any(|d| d.code == codes::RECORD_NEW_BEFORE_END));
+    // the reading under the old file inherits its version, which is not read; the other does not
+    assert_eq!(unread(&result), ["old.sp", "shared.sp"]);
 }
 #[test]
 fn valid_nested_sets_and_parameter_strings_keep_their_record_boundaries() {
