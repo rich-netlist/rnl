@@ -56,8 +56,10 @@ use rnl_runtime::solution::{Solution, WirePoint};
 use crate::rational::{from_f64, int, to_f64, Q};
 use crate::{Solved, SolverOptions};
 
-/// How far from 0 this implementation lets a coordinate of a drawing be, on either axis (1.6).
-pub(crate) const MOST_COORDINATE: i64 = 1_000_000;
+/// How far from 0 this implementation lets a coordinate of a drawing be, on either axis (1.6): the
+/// limit of written coordinates, as a whole number so the comparison stays exact.
+pub(crate) const MOST_COORDINATE: i64 = rnl_runtime::interp::eval::MOST_COORDINATE as i64;
+const _: () = assert!(MOST_COORDINATE as f64 == rnl_runtime::interp::eval::MOST_COORDINATE);
 
 /// Whether a coordinate is farther from 0 than [`MOST_COORDINATE`].
 pub(crate) fn beyond(q: &Q) -> bool {

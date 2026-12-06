@@ -18,6 +18,14 @@ use super::obj::*;
 use super::unit::{closest, Binding, Place, UnitKind};
 use super::{Interp, Memo};
 
+/// How far from 0 a coordinate written in a point or in PLACE may lie, in units, on either axis,
+/// and how long a length written in a statement may be, such as a bound of DISTANCE or a spacing
+/// (1.6); the solver holds the coordinates it solves to the same limit. The largest real drawings
+/// measured reach a few hundred units, so this leaves a margin
+/// of more than a thousand, and it keeps the solver's exact arithmetic and the drawing's grids
+/// within numbers they hold exactly.
+pub const MOST_COORDINATE: f64 = 1_000_000.0;
+
 /// Why evaluation stopped.
 #[derive(Clone, Debug)]
 pub enum Stop {
@@ -1195,10 +1203,10 @@ impl<'p> Interp<'p> {
     pub(super) fn coord(&mut self, v: &Coord, ctx: &Ctx, off: usize) -> R<Option<f64>> {
         match v {
             Coord::Free => Ok(None),
-            Coord::Num(x) => Ok(Some(*x)),
+            Coord::Num(x) => self.coordinate_within(*x, ctx, off).map(Some),
             Coord::Hole(name) => match self.hole_value(name, ctx, off)? {
                 None => Ok(None),
-                Some(Lit::Num(x)) => Ok(Some(x)),
+                Some(Lit::Num(x)) => self.coordinate_within(x, ctx, off).map(Some),
                 Some(_) => self.fail(
                     ctx,
                     codes::PARAM_HOLE_NOT_NUMBER,
@@ -1207,6 +1215,34 @@ impl<'p> Interp<'p> {
                 ),
             },
         }
+    }
+
+    /// A coordinate written in a point or in PLACE, or an error at `off` when it lies past
+    /// [`MOST_COORDINATE`] (1.6).
+    pub(super) fn coordinate_within(&mut self, x: f64, ctx: &Ctx, off: usize) -> R<f64> {
+        if x.abs() <= MOST_COORDINATE {
+            return Ok(x);
+        }
+        self.fail(
+            ctx,
+            codes::COORDINATE_TOO_LARGE,
+            format!("the coordinate {x} lies past this implementation's limit of {MOST_COORDINATE} units from 0, and the statement fails (1.6)"),
+            off,
+        )
+    }
+
+    /// A length written in a statement, such as a bound of DISTANCE, or an error at `off` when it
+    /// is longer than [`MOST_COORDINATE`] (1.6). `what` names it, as `min=2000000 of DISTANCE`.
+    pub(super) fn length_within(&mut self, what: &str, x: f64, ctx: &Ctx, off: usize) -> R<f64> {
+        if x.abs() <= MOST_COORDINATE {
+            return Ok(x);
+        }
+        self.fail(
+            ctx,
+            codes::LENGTH_TOO_LARGE,
+            format!("{what} is longer than this implementation's limit of {MOST_COORDINATE} units, and the statement fails (1.6)"),
+            off,
+        )
     }
 
     fn hole_value(&mut self, name: &str, ctx: &Ctx, off: usize) -> R<Option<Lit>> {

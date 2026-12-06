@@ -168,3 +168,22 @@ fn spacing_aliases_of_an_alias_package_reach_the_file() {
     clean(&r);
     assert_eq!(spacings(&r), [(Some(1.), Some(2.))]);
 }
+
+#[test]
+fn a_spacing_longer_than_the_limit_fails_that_modification() {
+    let r = read("0.4", "%s={#R1 #R2}; %s @GROUP(spacing_x=1000001) => @GROUP(spacing_y=-1000000)");
+    let error = r.diagnostics().into_iter().find(|d| d.code == codes::LENGTH_TOO_LARGE).unwrap();
+    assert!(error.message.starts_with("spacing_x=1000001 of @GROUP is longer than"), "{}", error.message);
+    assert!(error.loc.is_some());
+    assert_eq!(spacings(&r), [(None, Some(-1000000.0))]);
+}
+
+#[test]
+fn a_solver_spacing_longer_than_the_limit_is_left_out() {
+    let text = source("0.4", "@SOLVER-CONFIG(spacing_x=3); @SOLVER-CONFIG(spacing_x=-2000000, spacing_y=1000000)");
+    let r = read_files(&MemoryProvider::new().with("main.sp", &text));
+    let errors: Vec<_> = r.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, codes::LENGTH_TOO_LARGE);
+    assert!(errors[0].message.contains("spacing_x=-2000000 of @SOLVER-CONFIG"), "{}", errors[0].message);
+}

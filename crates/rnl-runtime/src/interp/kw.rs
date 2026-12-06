@@ -272,12 +272,14 @@ impl Interp<'_> {
                     return self.fail(ctx, codes::PARAM_PLACE_NEEDS_X_OR_Y, "PLACE takes x, y or both (11.1)", at);
                 }
                 let priority = priority_of(&p, ctx);
-                let op = TargetOp::Place {
-                    x: get(&p, "x").and_then(Lit::num),
-                    y: get(&p, "y").and_then(Lit::num),
-                    priority,
-                    off: seg.start,
+                let at = seg.call.as_ref().map_or(seg.start, |call| call.start);
+                let mut within = |value: Option<f64>| match value {
+                    Some(v) => self.coordinate_within(v, ctx, at).map(Some),
+                    None => Ok(None),
                 };
+                let x = within(get(&p, "x").and_then(Lit::num))?;
+                let y = within(get(&p, "y").and_then(Lit::num))?;
+                let op = TargetOp::Place { x, y, priority, off: seg.start };
                 self.target_each(kw, &args, seg, ctx, 7, op, "target")
             }
             "ORIENT" => {
@@ -357,6 +359,9 @@ impl Interp<'_> {
                             format!("the {name} of @GROUP must be a finite whole number of grid units (11.5)"),
                             seg.start,
                         );
+                    }
+                    if let Some(value) = value {
+                        self.length_within(&format!("{name}={value} of @GROUP"), value, ctx, seg.start)?;
                     }
                 }
                 let mapped = self.map_args(kw, &args, seg, ctx, sig_positions(kw))?;
@@ -4497,6 +4502,9 @@ impl Interp<'_> {
                 );
             }
             for name in ["min", "max", "exact"] {
+                if let Some(value) = get(&p, name).and_then(Lit::num) {
+                    self.length_within(&format!("{name}={value} of DISTANCE"), value, ctx, call_start)?;
+                }
                 if let Some(value) = get(&p, name).and_then(Lit::num).filter(|v| *v < 0.0) {
                     return self.fail(
                         ctx,

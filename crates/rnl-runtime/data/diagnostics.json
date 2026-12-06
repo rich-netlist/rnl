@@ -4930,6 +4930,25 @@
    ]
   },
   {
+   "number": "RNL9408",
+   "name": "coordinate-too-large",
+   "severity": "error",
+   "message": "the coordinate {value} lies past this implementation's limit of {limit} units from 0, and the statement fails (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
+   "number": "RNL9409",
+   "name": "length-too-large",
+   "severity": "error",
+   "message": "{name}={value} of {keyword} is longer than this implementation's limit of {limit} units{, and the statement fails|; the value is left out, and the one before it stays in effect} (1.6[, 14.10])",
+   "sections": [
+    "1.6",
+    "14.10"
+   ]
+  },
+  {
    "number": "RNL9406",
    "name": "crowded-node",
    "severity": "hint",
