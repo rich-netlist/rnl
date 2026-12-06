@@ -161,6 +161,10 @@ pub struct Scene {
     pub usages: Vec<ObjId>,
     pub prims: Vec<ObjId>,
     pub texts: Vec<ObjId>,
+    /// The texts of each object they are attached to, in the order of `texts`, of the first
+    /// `texts_by_attach_len` of them. `texts` only grows, and a text stays attached to its object.
+    pub(super) texts_by_attach: HashMap<ObjId, Vec<ObjId>>,
+    pub(super) texts_by_attach_len: usize,
     /// The key texts already in `texts`.
     pub listed_keytexts: HashSet<ObjId>,
     pub wires: Vec<ObjId>,
@@ -327,6 +331,8 @@ impl Scene {
             usages: Vec::new(),
             prims: Vec::new(),
             texts: Vec::new(),
+            texts_by_attach: HashMap::new(),
+            texts_by_attach_len: 0,
             listed_keytexts: HashSet::new(),
             wires: Vec::new(),
             wires_by_net: HashMap::new(),
@@ -1585,6 +1591,9 @@ impl Interp<'_> {
                         // A terminal gives its device, a net the devices with a terminal on it,
                         // drawn or not (10.1).
                         let mut cands = Vec::new();
+                        // the terminals on each net, found once for a pool of several nets
+                        let several = pool.iter().filter(|&&o| matches!(self.o(o), ObjData::Net { .. })).count() > 1;
+                        let mut on_nets = None;
                         for &o in pool {
                             match self.o(o).clone() {
                                 ObjData::Inst { .. } | ObjData::Bundle { .. } => cands.push(self.bundle_of(o)),
@@ -1593,11 +1602,21 @@ impl Interp<'_> {
                                 {
                                     cands.push(self.bundle_of(owner));
                                 }
+                                ObjData::Net { .. } if several => {
+                                    let on_nets = on_nets.get_or_insert_with(|| self.terminals_by_net(s));
+                                    let mut last = None;
+                                    for &(ow, _) in on_nets.get(&o).into_iter().flatten() {
+                                        if last != Some(ow) {
+                                            cands.push(ow);
+                                            last = Some(ow);
+                                        }
+                                    }
+                                }
                                 ObjData::Net { .. } => {
                                     for ow in self.inst_like(s) {
                                         let mut hit = false;
                                         for t in self.terms_of(s, ow) {
-                                            if self.tnet_has(s, t, o) {
+                                            if self.tnets(s, t).contains(&o) {
                                                 hit = true;
                                                 break;
                                             }
@@ -1635,12 +1654,19 @@ impl Interp<'_> {
                     }
                     Some(pool) => {
                         let mut out = Vec::new();
+                        // the terminals on each net, found once for a pool of several nets
+                        let several = pool.iter().filter(|&&o| matches!(self.o(o), ObjData::Net { .. })).count() > 1;
+                        let mut on_nets = None;
                         for &o in pool {
                             match self.o(o).clone() {
+                                ObjData::Net { .. } if several => {
+                                    let on_nets = on_nets.get_or_insert_with(|| self.terminals_by_net(s));
+                                    out.extend(on_nets.get(&o).into_iter().flatten().map(|&(_, t)| t));
+                                }
                                 ObjData::Net { .. } => {
                                     for ow in self.inst_like(s) {
                                         for t in self.terms_of(s, ow) {
-                                            if self.tnet_has(s, t, o) {
+                                            if self.tnets(s, t).contains(&o) {
                                                 out.push(t);
                                             }
                                         }
@@ -1741,6 +1767,7 @@ impl Interp<'_> {
                 let ports: Vec<String> =
                     self.doc.levels[lv].ports.iter().map(|p| self.doc.net_key_in(lv, p, file)).collect();
                 let ends = if params.contains_key("wired") { self.wire_ends(s) } else { HashMap::new() };
+                let mut terminals = super::routes::NetTerminals::default();
                 let mut out = Vec::new();
                 for n in cands {
                     let key = match self.o(n) {
@@ -1763,7 +1790,7 @@ impl Interp<'_> {
                         }
                     }
                     if let Some(w) = params.get("wired").and_then(Lit::boolean) {
-                        if self.routing_net_wired(s, n, &ends) != w {
+                        if self.routing_net_wired(s, n, &ends, &mut terminals) != w {
                             continue;
                         }
                     }
@@ -2045,8 +2072,28 @@ impl Interp<'_> {
         true
     }
 
-    pub(crate) fn tnet_has(&mut self, s: SceneId, t: ObjId, net: ObjId) -> bool {
-        self.tnets(s, t).contains(&net)
+    /// The terminals on each net of the scene's instances and bundles, with their owners, in the
+    /// order of the owners and of their terminals. Every net of the scene exists before any
+    /// selection, so this makes no net; it makes the terminals of every owner, in the order a
+    /// selection that goes through the terminals of a net makes them.
+    fn terminals_by_net(&mut self, s: SceneId) -> HashMap<ObjId, Vec<(ObjId, ObjId)>> {
+        let mut by_net: HashMap<ObjId, Vec<(ObjId, ObjId)>> = HashMap::new();
+        for owner in self.inst_like(s) {
+            for t in self.terms_of(s, owner) {
+                for net in self.tnets_once(s, t) {
+                    by_net.entry(net).or_default().push((owner, t));
+                }
+            }
+        }
+        by_net
+    }
+
+    /// The nets of a terminal, each once, in order.
+    pub(super) fn tnets_once(&mut self, s: SceneId, t: ObjId) -> Vec<ObjId> {
+        let mut nets = self.tnets(s, t);
+        let mut seen = HashSet::new();
+        nets.retain(|net| seen.insert(*net));
+        nets
     }
 
     /// The terminals that explicit wires touch, by owner: what `wired` looks among (10.2). A
