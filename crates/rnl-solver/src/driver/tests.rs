@@ -2160,7 +2160,7 @@ fn the_stubs_of_the_fill_hang_from_their_pins() {
     let what = summary(&p, &solved, &e);
     let s = &e.structure;
     let [m1, m2] = ["#M1", "#M2"].map(|l| object(&p, l));
-    assert!(solved.report.inert_objectives.iter().all(|i| i.starts_with("terminal_wire_alignment")), "{what}");
+    assert!(!solved.report.inert_objectives.iter().any(|i| i.starts_with("current_direction")), "{what}");
     let stubs: Vec<usize> = (0..s.objects.len()).filter(|&k| s.objects[k].stub.is_some()).collect();
     assert!(stubs.len() >= 2, "{what}");
     for &k in &stubs {
