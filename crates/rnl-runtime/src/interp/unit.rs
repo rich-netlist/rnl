@@ -2768,15 +2768,42 @@ pub fn type_name(t: &ParamType) -> &'static str {
     }
 }
 
-/// How much record text [`parsed`] keeps, in bytes: past it, what it keeps is dropped and it starts
-/// again. The records of a large design are a few megabytes.
-const PARSED_TEXT_LIMIT: usize = 64 << 20;
+/// How much record text a generation of [`parsed`] holds, in bytes ([`ParsedRecords`]): it keeps at
+/// most twice as much. The records of a large design are a few megabytes.
+const PARSED_TEXT_LIMIT: usize = 16 << 20;
 
-/// The records parsed on a thread, by their whole text, and how many bytes of text they are.
+/// The records parsed on a thread, by their whole text, in two generations: those taken since the
+/// newer one began, and how many bytes of text they are, and those of the generation before it.
+/// When the newer one would hold more than its limit of text, it becomes the older one and the
+/// older one is dropped. A parse of the older one taken again moves to the newer one, so the
+/// records each reading reads stay, and those no reading reads any more, such as the trials of a
+/// solve or the records of a document no longer read, go within two generations.
 #[derive(Default)]
 struct ParsedRecords {
-    by_text: HashMap<Rc<str>, Rc<RecordAst>>,
+    newer: HashMap<Rc<str>, Rc<RecordAst>>,
     bytes: usize,
+    older: HashMap<Rc<str>, Rc<RecordAst>>,
+}
+
+impl ParsedRecords {
+    /// The parse of `text`, the one kept when there is one, a generation holding at most `limit`
+    /// bytes of text.
+    fn take(&mut self, text: &str, limit: usize) -> Rc<RecordAst> {
+        if let Some(a) = self.newer.get(text) {
+            return a.clone();
+        }
+        let (key, a) = match self.older.remove_entry(text) {
+            Some(kept) => kept,
+            None => (Rc::from(text), Rc::new(syntax::parse_record_language(text, true, true))),
+        };
+        if self.bytes + text.len() > limit {
+            self.older = std::mem::take(&mut self.newer);
+            self.bytes = 0;
+        }
+        self.bytes += text.len();
+        self.newer.insert(key, a.clone());
+        a
+    }
 }
 
 thread_local! {
@@ -2849,22 +2876,10 @@ fn package_prefix(text: &str) -> Option<String> {
 /// of a document, a second reading of it that counts the objects of the records (5.9), and later
 /// readings in the same Worker parse each text once. Parsing depends on the text alone, and a
 /// reading never changes what it gets: it changes a copy. A text that differs in any character is
-/// another key. A reading takes a kept parse for one record only ([`Interp::parse`]).
+/// another key. A reading takes a kept parse for one record only ([`Interp::parse`]). What is kept
+/// is bounded ([`ParsedRecords`]).
 pub(crate) fn parsed(text: &str) -> Rc<RecordAst> {
-    PARSED.with(|cell| {
-        let mut kept = cell.borrow_mut();
-        if let Some(a) = kept.by_text.get(text) {
-            return a.clone();
-        }
-        let a = Rc::new(syntax::parse_record_language(text, true, true));
-        if kept.bytes + text.len() > PARSED_TEXT_LIMIT {
-            kept.by_text.clear();
-            kept.bytes = 0;
-        }
-        kept.bytes += text.len();
-        kept.by_text.insert(Rc::from(text), a.clone());
-        a
-    })
+    PARSED.with(|cell| cell.borrow_mut().take(text, PARSED_TEXT_LIMIT))
 }
 
 #[cfg(test)]
@@ -2918,6 +2933,29 @@ mod tests {
             syntax::parse_record_language("@RNL { #R1 @PLACE(0, 1); %#3 @SET-STYLE $grey }", true, true)
         );
         assert_ne!(*first, *other);
+    }
+
+    #[test]
+    fn a_parse_taken_again_stays_and_one_not_taken_for_a_generation_goes() {
+        let text = |n: usize| format!("@RNL {{ #R{n} @PLACE(0, 0) }}");
+        let len = text(1).len();
+        // a generation of three texts
+        let mut kept = ParsedRecords::default();
+        let first = kept.take(&text(1), 3 * len);
+        let second = kept.take(&text(2), 3 * len);
+        kept.take(&text(3), 3 * len);
+        // the fourth begins a new generation; the first is taken again and moves to it
+        kept.take(&text(4), 3 * len);
+        assert!(Rc::ptr_eq(&first, &kept.take(&text(1), 3 * len)));
+        kept.take(&text(5), 3 * len);
+        // the sixth begins another: the second, not taken in the last one, is parsed again
+        kept.take(&text(6), 3 * len);
+        let again = kept.take(&text(2), 3 * len);
+        assert!(!Rc::ptr_eq(&second, &again));
+        assert_eq!(*second, *again);
+        assert!(Rc::ptr_eq(&first, &kept.take(&text(1), 3 * len)));
+        // never more than two generations of text
+        assert!(kept.newer.keys().chain(kept.older.keys()).map(|t| t.len()).sum::<usize>() <= 6 * len);
     }
 
     #[test]

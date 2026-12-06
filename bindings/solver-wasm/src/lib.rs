@@ -192,6 +192,7 @@ fn read_options(request: &mut SolveRequest, solver: SolverOptions) -> SolveOptio
         solver,
         total_seconds: request.timeall,
         whole_readings: false,
+        check_whole: false,
     }
 }
 

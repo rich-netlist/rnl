@@ -122,6 +122,12 @@ pub struct SolveOptions {
     /// a reading of the level's file alone (`rnl_runtime::solution::level_file_scope`), as its
     /// numbers are finished: the same check, without reading the levels of the other files.
     pub whole_readings: bool,
+    /// Check each level read alone, and each record of the solver finished, against a reading of
+    /// the whole document ([`rnl_runtime::Options::check_whole`]): for the tests that prove a
+    /// reading of a level, or of its file, alone gives what the whole document gives. Off by
+    /// default; a debug build checks the levels read alone anyway.
+    #[doc(hidden)]
+    pub check_whole: bool,
 }
 
 impl Default for SolveOptions {
@@ -136,6 +142,7 @@ impl Default for SolveOptions {
             solver: SolverOptions::default(),
             total_seconds: None,
             whole_readings: false,
+            check_whole: false,
         }
     }
 }
@@ -155,6 +162,7 @@ impl SolveOptions {
                 .cloned()
                 .collect(),
             only_file: self.level.as_ref().and(self.file.clone()),
+            check_whole: self.check_whole,
             ..Options::solver()
         }
     }
@@ -758,7 +766,7 @@ fn pass(
                 let reading = clock.elapsed();
                 let r = Rc::new(read(&memory, &Options { only_level: alone, ..runtime.clone() })?);
                 read_seconds = clock.elapsed() - reading;
-                if alone.is_some() && (cfg!(debug_assertions) || rnl_runtime::solution::checking_whole_now()) {
+                if alone.is_some() && (cfg!(debug_assertions) || runtime.check_whole) {
                     same_problem_as_whole(&r, &read(&memory, &runtime)?, level, &title);
                 }
                 (r, alone)
@@ -1059,8 +1067,8 @@ fn pass(
 }
 
 /// That the problem of the level `level`, titled `title`, read with the level alone (`alone`) is the
-/// one the whole document (`whole`) gives it: in a debug build and within
-/// `rnl_runtime::solution::checking_whole`.
+/// one the whole document (`whole`) gives it: in a debug build and with
+/// [`SolveOptions::check_whole`].
 fn same_problem_as_whole(alone: &Interpretation, whole: &Interpretation, level: usize, title: &str) {
     let of = |r: &Interpretation| r.problems.iter().find(|p| p.level == level && p.title == title).cloned();
     assert_eq!(of(alone), of(whole), "the problem of {title} read alone");
