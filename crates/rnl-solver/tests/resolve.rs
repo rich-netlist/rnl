@@ -156,9 +156,60 @@ fn holds(p: &LevelProblem, r: &Resolved, kind: &FactKind, tol: f64) -> bool {
     }
 }
 
-/// The level with only some of its facts, in the order given.
+/// The level with only some of its facts, in the order given, and what refers to a fact by its
+/// index numbered as they are: the lists of codes of an ORIENT go with their facts, and a slot
+/// that a fact fixes is fixed, as the problem gives it, by the first of these facts that writes
+/// that coordinate of the object or its orientation, or is free.
 fn with_facts(p: &LevelProblem, facts: &[usize]) -> LevelProblem {
-    LevelProblem { facts: facts.iter().map(|&f| p.facts[f].clone()).collect(), ..p.clone() }
+    let mut q = LevelProblem { facts: facts.iter().map(|&f| p.facts[f].clone()).collect(), ..p.clone() };
+    q.orient_lists = facts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &f)| p.orient_lists.iter().find(|(g, _)| *g == f).map(|(_, codes)| (i, codes.clone())))
+        .collect();
+    let coord = |k: usize, axis: Axis| {
+        q.facts.iter().enumerate().find_map(|(i, f)| match f.kind {
+            FactKind::Place { at: PointRef::Origin(o), axis: a, value }
+            | FactKind::PointCoordinate { point: o, axis: a, value }
+                if o == k && a == axis =>
+            {
+                Some(Slot::Fixed { value, fact: i })
+            }
+            _ => None,
+        })
+    };
+    let orient = |k: usize| {
+        q.facts.iter().enumerate().find_map(|(i, f)| match f.kind {
+            FactKind::Orient { object, code } if object == k => Some(OrientSlot::Fixed { code, fact: i }),
+            _ => None,
+        })
+    };
+    let refixed = |k: usize, axis: Axis, slot: &Slot| match slot {
+        Slot::Fixed { .. } => coord(k, axis).unwrap_or(Slot::Free),
+        Slot::Free => Slot::Free,
+    };
+    let objects: Vec<ProblemObject> = q
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(k, o)| {
+            let mut o = o.clone();
+            match &mut o.position {
+                Position::Own { x, y } => {
+                    *x = refixed(k, Axis::X, x);
+                    *y = refixed(k, Axis::Y, y);
+                }
+                Position::InSymbol { replaced: Some((axis, slot)), .. } => *slot = refixed(k, *axis, slot),
+                Position::InSymbol { replaced: None, .. } | Position::At(_) => {}
+            }
+            if let Some(OrientSlot::Fixed { .. }) = o.orient {
+                o.orient = Some(orient(k).unwrap_or(OrientSlot::Free));
+            }
+            o
+        })
+        .collect();
+    q.objects = objects;
+    q
 }
 
 /// Resolves a level and checks everything the module says.
@@ -275,6 +326,61 @@ fn every_case_of_the_solver_resolves() {
             eprintln!("{}", summary(&p, &r));
         }
     }
+}
+
+/// [`with_facts`] gives a level with all its facts as the problem has it, and with some of them,
+/// lists and slots that name the facts kept by their new index: the groups checked above resolve
+/// the facts they name, not others whose index those took.
+#[test]
+fn a_level_with_some_of_its_facts_numbers_what_names_them_anew() {
+    let mut files = netlists("tests/integration/solver", "T");
+    files.extend(netlists("tests/integration/solver-0.4", ""));
+    files.extend(netlists("tests/conformance/cases-0.4/from-0.2", ""));
+    let (mut lists, mut slots) = (0, 0);
+    for f in files {
+        for p in problems(&f) {
+            let what = format!("{} / {}", f.to_string_lossy(), p.title);
+            let all: Vec<usize> = (0..p.facts.len()).collect();
+            assert_eq!(with_facts(&p, &all), p, "{what}");
+            // without the first fact, and without every other one
+            for rest in [all.iter().copied().skip(1).collect::<Vec<_>>(), all.iter().copied().step_by(2).collect()] {
+                let q = with_facts(&p, &rest);
+                for (i, codes) in &q.orient_lists {
+                    assert!(p.orient_lists.contains(&(rest[*i], codes.clone())), "{what}");
+                    lists += 1;
+                }
+                let listed = p.orient_lists.iter().filter(|(f, _)| rest.contains(f)).count();
+                assert_eq!(q.orient_lists.len(), listed, "{what}");
+                for (k, o) in q.objects.iter().enumerate() {
+                    let mut fixed: Vec<(Axis, &Slot)> = Vec::new();
+                    match &o.position {
+                        Position::Own { x, y } => fixed.extend([(Axis::X, x), (Axis::Y, y)]),
+                        Position::InSymbol { replaced: Some((axis, slot)), .. } => fixed.push((*axis, slot)),
+                        _ => {}
+                    }
+                    for (axis, slot) in fixed {
+                        if let Slot::Fixed { value, fact } = slot {
+                            let writes = match q.facts[*fact].kind {
+                                FactKind::Place { at: PointRef::Origin(j), axis: a, value: v }
+                                | FactKind::PointCoordinate { point: j, axis: a, value: v } => {
+                                    (j, a, v) == (k, axis, *value)
+                                }
+                                _ => false,
+                            };
+                            assert!(writes, "{what}: {} on {axis:?} by {:?}", o.label, q.facts[*fact]);
+                            slots += 1;
+                        }
+                    }
+                    if let Some(OrientSlot::Fixed { code, fact }) = &o.orient {
+                        let writes = matches!(q.facts[*fact].kind, FactKind::Orient { object, code: c } if object == k && c == *code);
+                        assert!(writes, "{what}: {} by {:?}", o.label, q.facts[*fact]);
+                        slots += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(lists > 0 && slots > 0, "{lists} lists, {slots} slots");
 }
 
 #[test]
