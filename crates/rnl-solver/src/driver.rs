@@ -389,36 +389,6 @@ fn solve_exact_mode(
             Position::At(_) | Position::InSymbol { .. } => {}
         }
     }
-    // a coordinate that no float holds within the tolerance, as 2^53 + 1, is not changed silently
-    // (3.7): in the gauge it is not reached (`gauge::failing_far`); solved as written, it is said,
-    // the first of them with their number
-    let tolerance = crate::rational::from_f64(options.tolerance).unwrap_or_else(<Q as num_traits::Zero>::zero);
-    let unheld = |q: &Q| {
-        let held = to_f64(q);
-        !(held.is_finite() && crate::rational::from_f64(held).is_some_and(|h| (h - q).abs() <= tolerance))
-    };
-    let far: Vec<(usize, usize, &Q)> = problem
-        .objects
-        .iter()
-        .enumerate()
-        .filter_map(|(k, o)| match &o.position {
-            Position::Own { .. } if !left_free(&structure, k) => Some((k, &placed.geometry.origin[k])),
-            Position::InSymbol { replaced: Some(_), .. } => Some((k, &placed.origins[k])),
-            _ => None,
-        })
-        .flat_map(|(k, at)| (0..2).map(move |a| (k, a, &at[a])))
-        .filter(|(_, _, q)| unheld(q))
-        .collect();
-    let far_error = far.first().map(|&(k, a, q)| {
-        format!(
-            "{} of the drawing cannot be held within the tolerance, the first the {} of {}, {q}, written {} (a \
-             limit of the implementation, 3.7)",
-            count(far.len(), "coordinate"),
-            ["x", "y"][a],
-            problem.objects[k].label,
-            to_f64(q)
-        )
-    });
     if texts > 0 {
         let is = if texts == 1 { "is" } else { "are" };
         notes.push(format!(
@@ -467,7 +437,6 @@ fn solve_exact_mode(
                     error.reason.message()
                 ));
             }
-            errors.extend(far_error);
             errors
         },
         warnings: resolved.warnings.clone(),

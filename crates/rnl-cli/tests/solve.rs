@@ -2110,24 +2110,24 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
 }
 
 #[test]
-fn a_coordinate_too_far_out_to_hold_fails_with_a_limit_of_the_implementation() {
-    // R2 exactly 1 from R1 at x 2^53, where the next float is 2: the PLACE of R1 fails, and the
-    // level is drawn as if it were not written (3.7)
+fn a_coordinate_too_far_out_fails_with_the_implementation_limit() {
+    // R2 exactly 2 right of R1 at x 999999, past this implementation's limit of 10^6 units from 0:
+    // the PLACE of R1 fails, and the level is drawn as if it were not written (1.6)
     let text = "* t\n* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); \
-                @VERSION(\"0.4\") }\nR1 a b 1k\nR2 b c 1k\n* @RNL {\n*   #R1 @PLACE(x=9007199254740992);\n\
-                *   #R1 #R2 @DISTANCE(\"left-to-right\", exact=1)\n* }\n.end\n";
+                @VERSION(\"0.4\") }\nR1 a b 1k\nR2 b c 1k\n* @RNL {\n*   #R1 @PLACE(x=999999);\n\
+                *   #R1 #R2 @DISTANCE(\"left-to-right\", exact=2)\n* }\n.end\n";
     let files = MemoryProvider::new().with("/w/far.sp", text);
     let run = solve(Path::new("/w/far.sp"), &files, &unlimited()).unwrap();
     let level = &run.levels[0];
     let (p, r) = (&level.problem, &level.solved.report);
-    let place = (0..p.facts.len()).find(|&k| describe_fact(p, k).contains("9007199254740992")).unwrap();
+    let place = (0..p.facts.len()).find(|&k| describe_fact(p, k).contains("999999")).unwrap();
     assert_eq!(r.failed, vec![place]);
     assert!(r.discarded.is_empty(), "{:?}", r.discarded);
     assert_eq!(r.errors.len(), 1);
-    assert!(r.errors[0].contains("9007199254740993") && r.errors[0].contains("a limit of the implementation, 3.7"));
+    assert!(r.errors[0].contains("x = 1000001, past this implementation's limit of 1000000 units from 0 (1.6)"));
     let lines = rnl_solve::solve::report(level, true);
     let line = format!(
-        "    failed {}: the drawing it puts would be too far out for the solver to hold (3.7)",
+        "    failed {}: the drawing it puts would lie past this implementation's limit of 1000000 units from 0 (1.6)",
         describe_fact(p, place)
     );
     assert!(lines.contains(&line), "{line}\n{lines:#?}");

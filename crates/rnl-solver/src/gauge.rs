@@ -32,15 +32,16 @@
 //!   coordinate is.
 //!
 //! An axis is not moved when a coordinate on it would not stay a finite float that is exactly its
-//! value moved, as 0.1 less 1e16: it is solved as written, and a drawing moved on it is not the
-//! same drawing, moved.
+//! value moved, as 0.1000000000000001 less -999999.7: it is solved as written, and a drawing moved
+//! on it is not the same drawing, moved.
 //!
-//! **A drawing too far out to hold.** A solution is held in floats. Moved back, a coordinate far
-//! from the origin may have no float within the tolerance of it, as 2^53 + 1, which is 2^53 as a
-//! float: the drawing written would not keep the facts it was solved to keep. The value is not
-//! changed silently (3.7): the absolute coordinates on that axis fail, each with an error that says
-//! it is a limit of the implementation, and the level is solved as if they were not written. An axis
-//! solved as written is not moved back: a coordinate of it that no float holds is said in an error.
+//! **A drawing too far out.** This implementation reads a coordinate at most 10^6 units from 0
+//! (1.6), and a drawing written beyond it would not be read back. Solved, a drawing may still
+//! reach past it, as R2 2·10^5 right of R1 at x 9·10^5. The value is not changed silently (3.7):
+//! the absolute coordinates on that axis fail, each with an error that says so, and the level is
+//! solved as if they were not written, moved back or solved as written alike ([`held`]). A drawing
+//! whose own extent reaches past the limit with no absolute coordinate on that axis is said in an
+//! error.
 //!
 //! **An annotation that shows a coordinate.** A text of an annotation written `${x}` or `${y}` shows
 //! the coordinate of its anchor, and is measured with it: in the gauge it would show another, of
@@ -52,8 +53,16 @@ use rnl_runtime::model::AnnotationTextRef;
 use rnl_runtime::problem::{Axis, FactKind, LevelProblem, ObjectKind, OrientSlot, PointRef, Position, Slot};
 use rnl_runtime::solution::{Solution, WirePoint};
 
-use crate::rational::{from_f64, to_f64, Q};
+use crate::rational::{from_f64, int, to_f64, Q};
 use crate::{Solved, SolverOptions};
+
+/// How far from 0 this implementation lets a coordinate of a drawing be, on either axis (1.6).
+pub(crate) const MOST_COORDINATE: i64 = 1_000_000;
+
+/// Whether a coordinate is farther from 0 than [`MOST_COORDINATE`].
+pub(crate) fn beyond(q: &Q) -> bool {
+    q.abs() > int(MOST_COORDINATE)
+}
 
 /// How a level was taken: per axis, the amount its absolute coordinates were moved by, and the
 /// symbol of its one absolute coordinate solved without it, with that coordinate.
@@ -192,9 +201,9 @@ pub(crate) fn of(problem: &LevelProblem, options: &SolverOptions, single: bool) 
         if shift.is_zero() {
             continue;
         }
-        // a coordinate that the shift does not keep exactly, as 0.1 less 1e16, or carries past the
-        // range of a float, as 1e308 less -1e308, would be solved somewhere else, and its fact
-        // given up: the axis keeps its coordinates as they are
+        // a coordinate that the shift does not keep exactly, as 0.1000000000000001 less -999999.7,
+        // would be solved somewhere else, and its fact given up: the axis keeps its coordinates as
+        // they are
         let exact = |v: f64| {
             from_f64(v).is_some_and(|q| {
                 let d = q - &shift;
@@ -246,9 +255,9 @@ pub(crate) enum Restored {
     /// The solution does not place the object of a coordinate solved without it on its axis, so
     /// that it cannot be made to hold: the level is then solved again with the coordinate kept.
     Unplaced,
-    /// Per axis, a coordinate that, moved back, no float holds within the tolerance, the first
-    /// found: the solution is left as it is, and the level is solved as if the absolute
-    /// coordinates on that axis were not written ([`failing_far`]).
+    /// Per axis, a coordinate that, moved back, is beyond [`MOST_COORDINATE`], the first found:
+    /// the solution is left as it is, and the level is solved as if the absolute coordinates on
+    /// that axis were not written ([`failing_far`]).
     Far([Option<Q>; 2]),
 }
 
@@ -289,8 +298,8 @@ fn coordinates(solved: &mut Solved, report: bool, mut each: impl FnMut(&mut f64,
 
 impl Gauge {
     /// Moves the solution, and the coordinates of its report, back from the gauge, when every
-    /// coordinate moved back has a float within `tolerance` of it.
-    pub(crate) fn restore(&self, solved: &mut Solved, tolerance: f64) -> Restored {
+    /// coordinate moved back is within [`MOST_COORDINATE`] of the origin.
+    pub(crate) fn restore(&self, solved: &mut Solved) -> Restored {
         let mut by: [Option<Q>; 2] = self.shift.clone();
         for (a, anchor) in self.anchor.iter().enumerate() {
             let Some((k, value)) = anchor else { continue };
@@ -302,16 +311,14 @@ impl Gauge {
         if by.iter().all(Option::is_none) {
             return Restored::Done;
         }
-        let tolerance = from_f64(tolerance).unwrap_or_else(Q::zero);
         let mut far: [Option<Q>; 2] = [None, None];
         // the skeleton is a report of how the level was laid out, not the drawing: its tables may
         // be cut between columns at any fraction
         coordinates(solved, false, |v, a| {
             if let (Some(d), Some(q), None) = (&by[a], from_f64(*v), &far[a]) {
-                let exact = q + d;
-                let held = to_f64(&exact);
-                if !(held.is_finite() && from_f64(held).is_some_and(|h| (h - &exact).abs() <= tolerance)) {
-                    far[a] = Some(exact);
+                let back = q + d;
+                if beyond(&back) {
+                    far[a] = Some(back);
                 }
             }
         });
@@ -327,9 +334,52 @@ impl Gauge {
     }
 }
 
+/// `solved`, the level solved, when no coordinate of its drawing is beyond [`MOST_COORDINATE`] on
+/// an axis that an absolute coordinate fixes; otherwise the level solved by `solve` without the
+/// absolute coordinates of those axes ([`failing_far`]). Solved again, it has none on them, so it
+/// is not failed again. A coordinate beyond the limit on an axis that none fixes is the extent of
+/// the drawing itself: it is written all the same, with an error that says how many there are and
+/// the first of them.
+pub(crate) fn held(problem: &LevelProblem, mut solved: Solved, solve: impl FnOnce(&LevelProblem) -> Solved) -> Solved {
+    let fixed = [Axis::X, Axis::Y].map(|axis| problem.facts.iter().any(|f| on(&f.kind, axis).is_some()));
+    let mut far: [Option<Q>; 2] = [None, None];
+    let mut extent = 0usize;
+    let mut first: Option<(usize, f64)> = None;
+    coordinates(&mut solved, false, |v, a| {
+        let Some(q) = from_f64(*v).filter(beyond) else { return };
+        if !fixed[a] {
+            extent += 1;
+            first.get_or_insert((a, *v));
+        } else if far[a].is_none() {
+            far[a] = Some(q);
+        }
+    });
+    if far.iter().any(Option::is_some) {
+        return failing_far(problem, &far, solve);
+    }
+    if let Some((a, v)) = first {
+        // the object it places, when it is not a point of a wire
+        let of = solved
+            .solution
+            .placements
+            .iter()
+            .find(|pl| [pl.x, pl.y][a] == Some(v))
+            .and_then(|pl| problem.objects.get(pl.object))
+            .map_or(String::new(), |o| format!(" of {}", o.label));
+        let lie = if extent == 1 { "lies" } else { "lie" };
+        solved.report.errors.push(format!(
+            "{} of the drawing {lie} past this implementation's limit of {MOST_COORDINATE} units from 0, the first \
+             the {}{of} at {v} (1.6)",
+            crate::driver::count(extent, "coordinate"),
+            ["x", "y"][a]
+        ));
+    }
+    solved
+}
+
 /// The level solved by `solve` as if its absolute coordinates on each axis of `far` were not
-/// written: each fails, with an error that says the coordinate of `far` on its axis is beyond what
-/// the solver holds (3.7), in `failed` and its error in `errors` in the order of the facts.
+/// written: each fails, with an error that says the coordinate of `far` on its axis is beyond
+/// [`MOST_COORDINATE`] (1.6), in `failed` and its error in `errors` in the order of the facts.
 pub(crate) fn failing_far(
     problem: &LevelProblem,
     far: &[Option<Q>; 2],
@@ -354,11 +404,12 @@ pub(crate) fn failing_far(
         report.errors.insert(
             at,
             format!(
-                "the fact {} fails: kept, it puts a coordinate of the drawing at {} = {value}, which the solver cannot \
-                 hold within the tolerance (a limit of the implementation, 3.7); the level is solved as if it were \
+                "the fact {} fails: kept, it would put a coordinate of the drawing at {} = {}, past this \
+                 implementation's limit of {MOST_COORDINATE} units from 0 (1.6); the level is solved as if it were \
                  not written",
                 crate::resolve::fact_name(problem, f),
-                ["x", "y"][a]
+                ["x", "y"][a],
+                to_f64(value)
             ),
         );
     }
@@ -674,55 +725,101 @@ mod tests {
     }
 
     #[test]
-    fn a_drawing_too_far_out_to_hold_fails_its_one_absolute_coordinate() {
-        // at x 10^18 a float is a multiple of 128: moved there, the drawing would not keep its
-        // facts, so the coordinate fails, and the level is drawn as if it were not written
-        let p = level(";\n*   #R1 @PLACE(1000000000000000000, 0)");
+    fn a_drawing_too_far_out_fails_its_one_absolute_coordinate() {
+        // R1 at x 999999 puts R2 and C1, right of it, past this implementation's limit of 10^6
+        // units from 0 (1.6): the coordinate fails, and the level is drawn as if it were not
+        // written
+        let p = level(";\n*   #R1 @PLACE(999999, 0)");
         let s = solve(&p, &SolverOptions::without_time_limit());
         let x = on_x(&p);
         assert_eq!(x.len(), 1);
         assert_eq!(s.report.failed, x);
         assert!(!s.report.kept.contains(&x[0]));
         assert_eq!(s.report.errors.len(), 1, "{:?}", s.report.errors);
-        assert!(s.report.errors[0].contains("1000000000000000000") && s.report.errors[0].contains("3.7"));
+        assert!(
+            s.report.errors[0].contains("past this implementation's limit of 1000000 units from 0")
+                && s.report.errors[0].contains("(1.6)")
+        );
         let (_, without) = solved(";\n*   #R1 @PLACE(y=0)");
         assert_eq!(s.solution, without.solution);
-        // where a float holds every coordinate, the drawing is moved there
-        let (_, near) = solved(";\n*   #R1 @PLACE(1000000000000000, 0)");
+        // where every coordinate is within the limit, the drawing is moved there
+        let (_, near) = solved(";\n*   #R1 @PLACE(900000, 0)");
         let (x0, _) = at(&without, object(&p, "#R1"));
-        assert_eq!(near.solution, moved(&without.solution, (1e15 - x0, 0.0)));
+        assert_eq!(near.solution, moved(&without.solution, (900000.0 - x0, 0.0)));
         assert!(near.report.failed.is_empty() && near.report.errors.is_empty(), "{:?}", near.report.errors);
     }
 
     #[test]
-    fn a_drawing_too_far_out_to_hold_fails_every_absolute_coordinate_of_the_axis() {
-        // two coordinates on x, each a float, 256 apart: the drawing between them is not
-        let p = level(";\n*   #R1 @PLACE(1000000000000000000, 0);\n*   #C1 @PLACE(1000000000000000256, 0)");
+    fn a_drawing_too_far_out_fails_every_absolute_coordinate_of_the_axis() {
+        // two coordinates on x, each within the limit, put C1, right of both, beyond it
+        let p = level(";\n*   #R1 @PLACE(999000, 0);\n*   #R2 @PLACE(999998, 0)");
         let s = solve(&p, &SolverOptions::without_time_limit());
         let x = on_x(&p);
         assert_eq!(x.len(), 2);
         assert_eq!(s.report.failed, x);
         assert_eq!(s.report.errors.len(), 2, "{:?}", s.report.errors);
+        assert!(s
+            .report
+            .errors
+            .iter()
+            .all(|e| e.contains("past this implementation's limit of 1000000 units from 0") && e.contains("(1.6)")));
         assert!(x.iter().all(|f| !s.report.kept.contains(f)));
-        let (_, without) = solved(";\n*   #R1 @PLACE(y=0);\n*   #C1 @PLACE(y=0)");
+        let (_, without) = solved(";\n*   #R1 @PLACE(y=0);\n*   #R2 @PLACE(y=0)");
         assert_eq!(s.solution, without.solution);
     }
 
     #[test]
-    fn a_drawing_solved_as_written_too_far_out_to_hold_says_so() {
-        // the least coordinate, of R1, at 0 moves nothing: the axis is solved as written, and R2,
-        // 1 left of C1 at 10^18, is not on a float
+    fn a_drawing_that_its_distances_put_too_far_out_fails_its_absolute_coordinate() {
+        // R1 at 0 and C1 1.2 10^6 right of it: the PLACE of R1 fails, and the level, solved again
+        // without it, is laid out around the origin, within the limit
         let p = level(
-            ";\n*   #R1 @PLACE(0, 0);\n*   #C1 @PLACE(1000000000000000000, 0);\n\
-             *   #R2 #C1 @DISTANCE(\"left-to-right\", exact=1)",
+            ";\n*   #R1 @PLACE(0, 0);\n*   #R1 #R2 @DISTANCE(\"left-to-right\", exact=600000);\n\
+             *   #R2 #C1 @DISTANCE(\"left-to-right\", exact=600000)",
         );
-        assert!(super::of(&p, &SolverOptions::without_time_limit(), true).is_none());
         let s = solve(&p, &SolverOptions::without_time_limit());
         assert!(s.report.discarded.is_empty(), "{:?}", s.report.discarded);
+        assert_eq!(s.report.failed, on_x(&p));
+        assert_eq!(s.report.errors.len(), 1, "{:?}", s.report.errors);
         assert!(
-            s.report.errors.iter().any(|e| e.contains("cannot be held within the tolerance") && e.contains("3.7")),
-            "{:?}",
-            s.report.errors
+            s.report.errors[0].contains("x = 1200000, past this implementation's limit of 1000000 units from 0")
+                && s.report.errors[0].contains("(1.6)")
         );
+        let (x1, _) = at(&s, object(&p, "#R1"));
+        let (x3, _) = at(&s, object(&p, "#C1"));
+        assert!(x3 - x1 == 1_200_000.0 && x1.abs().max(x3.abs()) <= 1e6, "{x1} {x3}");
+    }
+
+    #[test]
+    fn a_drawing_too_far_out_with_no_absolute_coordinate_says_so() {
+        // with no absolute coordinate on x, the extent of the drawing itself is too far out: it is
+        // written as it is, with an error
+        let (p, s) = solved("");
+        assert!(on_x(&p).is_empty());
+        let far = Solved { solution: moved(&s.solution, (2e6, 0.0)), report: s.report.clone() };
+        let held = super::held(&p, far.clone(), |_| unreachable!("no absolute coordinate to fail"));
+        assert_eq!(held.solution, far.solution);
+        assert_eq!(held.report.errors.len(), 1, "{:?}", held.report.errors);
+        assert!(
+            held.report.errors[0]
+                .contains("coordinates of the drawing lie past this implementation's limit of 1000000 units from 0")
+                && held.report.errors[0].contains("the first the x of ")
+                && held.report.errors[0].contains("(1.6)"),
+            "{:?}",
+            held.report.errors
+        );
+        // within the limit, nothing is said
+        let near = Solved { solution: moved(&s.solution, (9e5, 0.0)), report: s.report.clone() };
+        assert!(super::held(&p, near, |_| unreachable!()).report.errors.is_empty());
+    }
+
+    #[test]
+    fn an_axis_that_its_shift_would_round_is_not_moved() {
+        // 0.1000000000000001 less the least, -999999.7, is not a float: x keeps its coordinates as
+        // written, and y, all 0, moves nothing; 0.1 less -999999.7 is
+        let opts = SolverOptions::without_time_limit();
+        let p = level(";\n*   #R1 @PLACE(-999999.7, 0);\n*   #R2 @PLACE(0.1000000000000001, 0)");
+        assert!(super::of(&p, &opts, true).is_none());
+        let p = level(";\n*   #R1 @PLACE(-999999.7, 0);\n*   #R2 @PLACE(0.1, 0)");
+        assert!(super::of(&p, &opts, true).is_some());
     }
 }
