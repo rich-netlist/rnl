@@ -1,7 +1,7 @@
 //! A level whose absolute coordinates on an axis are solved in a frame shifted by the first of them
 //! keeps the others where they are written: an axis whose coordinates the shift does not keep
-//! exactly is solved as written, and coordinates at the most RNL allows, 10^6 from the origin (1.6),
-//! are moved back where they are written.
+//! exactly is solved as written, and coordinates at this implementation's limit, 10^6 units from 0
+//! (1.6), are moved back where they are written.
 use std::path::Path;
 
 use rnl_runtime::source::MemoryProvider;
@@ -58,7 +58,7 @@ fn a_distance_that_a_large_shift_would_round_away_holds() {
 }
 
 #[test]
-fn coordinates_at_the_most_rnl_allows_are_kept() {
+fn coordinates_at_the_implementation_limit_are_kept() {
     let (at, _) = placed("#R1 @PLACE(1e6, 0); #R2 @PLACE(-1e6, 0)", &["#R1", "#R2"]);
     assert_eq!(at, vec!["1000000, 0".to_string(), "-1000000, 0".to_string()]);
 }

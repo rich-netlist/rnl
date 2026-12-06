@@ -137,8 +137,8 @@ pub struct SolveReport {
     /// way it holds in, and fails (7.6). They take no part in the resolution: neither kept nor
     /// discarded, in no group and in no hint by statement; the level is solved as if they were
     /// not written, and the report has an error for each. So do the absolute coordinates on an
-    /// axis that put a coordinate of the drawing farther than 10^6 from the origin, more than RNL
-    /// lets a file write (1.6, `gauge`).
+    /// axis that put a coordinate of the drawing past this implementation's limit of 10^6 units
+    /// from 0 (1.6, `gauge`).
     pub failed: Vec<usize>,
     /// The hints of 8.5 by statement (the draft 0.3, 8.5): each statement whose facts are in a
     /// minimal conflict group of a fact discarded, with those facts and the facts discarded because
@@ -158,9 +158,9 @@ pub struct SolveReport {
     /// (the draft 0.3, 8.5), one for each fact of `failed`, in order, naming it by its index, its
     /// label, where its statement is written and the definitions it was expanded from, such as
     /// `the fact [3] ALIGN (amp.sp:12) contradicts itself and fails (8.5, 7.6)`, or that puts
-    /// the drawing farther than 10^6 from the origin, which says it is the most a coordinate of
-    /// RNL may be (1.6). A drawing with a coordinate that far out and no absolute coordinate on
-    /// its axis has an error that says how many there are and the first of them.
+    /// the drawing past this implementation's limit of 10^6 units from 0, which says so (1.6). A
+    /// drawing with a coordinate that far out and no absolute coordinate on its axis has an error
+    /// that says how many there are and the first of them.
     pub errors: Vec<String>,
     /// The warnings of the solve (7.6), one sentence each: a fact discarded because the check for
     /// it did not finish within the time limit (the draft 0.3, 8.5), one for each such fact, in

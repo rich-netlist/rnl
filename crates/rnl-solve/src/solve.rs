@@ -46,8 +46,8 @@
 //! is solved and written back without it, as if it were not written ([`errors`]). The runtime fails
 //! those it sees from what is written alone, with an error of the netlist, and leaves them out of
 //! the problem (8.5, 9.5); the solver gets those that only the pins of a symbol and the
-//! orientations tie. So does an absolute coordinate that would put the drawing farther than 10^6
-//! from the origin, the most a coordinate of RNL may be, with an error that says so (1.6).
+//! orientations tie. So does an absolute coordinate that would put the drawing past this
+//! implementation's limit of 10^6 units from 0, with an error that says so (1.6).
 //! `rnl solve` exits with 1 when any error was reported, of the netlist as a
 //! solver reads it ([`SolveRun::errors`]) or of the solver, once the files are written.
 //!

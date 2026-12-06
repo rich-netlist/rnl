@@ -2110,10 +2110,9 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
 }
 
 #[test]
-fn a_coordinate_too_far_out_fails_with_the_most_rnl_allows() {
-    // R2 exactly 2 right of R1 at x 999999, farther than 10^6 from the origin, the most a
-    // coordinate of RNL may be: the PLACE of R1 fails, and the level is drawn as if it were not
-    // written (1.6)
+fn a_coordinate_too_far_out_fails_with_the_implementation_limit() {
+    // R2 exactly 2 right of R1 at x 999999, past this implementation's limit of 10^6 units from 0:
+    // the PLACE of R1 fails, and the level is drawn as if it were not written (1.6)
     let text = "* t\n* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); \
                 @VERSION(\"0.4\") }\nR1 a b 1k\nR2 b c 1k\n* @RNL {\n*   #R1 @PLACE(x=999999);\n\
                 *   #R1 #R2 @DISTANCE(\"left-to-right\", exact=2)\n* }\n.end\n";

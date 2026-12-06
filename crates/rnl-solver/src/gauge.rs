@@ -35,12 +35,13 @@
 //! value moved, as 0.1000000000000001 less -999999.7: it is solved as written, and a drawing moved
 //! on it is not the same drawing, moved.
 //!
-//! **A drawing too far out.** A coordinate of RNL is at most 10^6 from the origin (1.6), and a
-//! drawing written beyond it would not be read back. Solved, a drawing may still reach past it,
-//! as R2 2·10^5 right of R1 at x 9·10^5. The value is not changed silently (3.7): the absolute
-//! coordinates on that axis fail, each with an error that says so, and the level is solved as if
-//! they were not written, moved back or solved as written alike ([`held`]). A drawing whose own
-//! extent reaches past the limit with no absolute coordinate on that axis is said in an error.
+//! **A drawing too far out.** This implementation reads a coordinate at most 10^6 units from 0
+//! (1.6), and a drawing written beyond it would not be read back. Solved, a drawing may still
+//! reach past it, as R2 2·10^5 right of R1 at x 9·10^5. The value is not changed silently (3.7):
+//! the absolute coordinates on that axis fail, each with an error that says so, and the level is
+//! solved as if they were not written, moved back or solved as written alike ([`held`]). A drawing
+//! whose own extent reaches past the limit with no absolute coordinate on that axis is said in an
+//! error.
 //!
 //! **An annotation that shows a coordinate.** A text of an annotation written `${x}` or `${y}` shows
 //! the coordinate of its anchor, and is measured with it: in the gauge it would show another, of
@@ -55,10 +56,10 @@ use rnl_runtime::solution::{Solution, WirePoint};
 use crate::rational::{from_f64, int, to_f64, Q};
 use crate::{Solved, SolverOptions};
 
-/// How far from the origin a coordinate of a drawing may be, on either axis (1.6).
+/// How far from 0 this implementation lets a coordinate of a drawing be, on either axis (1.6).
 pub(crate) const MOST_COORDINATE: i64 = 1_000_000;
 
-/// Whether a coordinate is farther from the origin than [`MOST_COORDINATE`].
+/// Whether a coordinate is farther from 0 than [`MOST_COORDINATE`].
 pub(crate) fn beyond(q: &Q) -> bool {
     q.abs() > int(MOST_COORDINATE)
 }
@@ -725,9 +726,9 @@ mod tests {
 
     #[test]
     fn a_drawing_too_far_out_fails_its_one_absolute_coordinate() {
-        // R1 at x 999999 puts R2 and C1, right of it, farther than 10^6 from the origin, the most
-        // a coordinate of RNL may be (1.6): the coordinate fails, and the level is drawn as if it
-        // were not written
+        // R1 at x 999999 puts R2 and C1, right of it, past this implementation's limit of 10^6
+        // units from 0 (1.6): the coordinate fails, and the level is drawn as if it were not
+        // written
         let p = level(";\n*   #R1 @PLACE(999999, 0)");
         let s = solve(&p, &SolverOptions::without_time_limit());
         let x = on_x(&p);
