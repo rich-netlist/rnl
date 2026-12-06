@@ -701,6 +701,42 @@ pub fn is_alias_package(u: &Unit) -> bool {
         && u.header_kws.iter().all(|k| matches!(k.as_str(), "VERSION" | "PACKAGE" | "ALIAS"))
 }
 
+/// The local names visible at a member, for the free-word check (3.3): those that each nested
+/// set or definition body adds over the names of the sets around it, less those it hides (a
+/// definition's own name in its body, 6.9). A name added in a layer is visible there even if the
+/// same layer hides it, as one put back after it was taken away.
+#[derive(Default)]
+struct Names<'a> {
+    added: HashSet<String>,
+    hidden: HashSet<String>,
+    outer: Option<&'a Names<'a>>,
+}
+
+impl<'a> Names<'a> {
+    fn within(outer: &'a Names<'a>) -> Names<'a> {
+        Names { added: HashSet::new(), hidden: HashSet::new(), outer: Some(outer) }
+    }
+
+    fn add(&mut self, name: String) {
+        self.added.insert(name);
+    }
+
+    fn hide(&mut self, name: &str) {
+        self.added.remove(name);
+        self.hidden.insert(name.to_string());
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        if self.added.contains(name) {
+            return true;
+        }
+        if self.hidden.contains(name) {
+            return false;
+        }
+        self.outer.is_some_and(|outer| outer.contains(name))
+    }
+}
+
 impl Interp<'_> {
     // ------------------------------------------------------------------ records and diagnostics
 
@@ -1156,21 +1192,14 @@ impl Interp<'_> {
                     continue;
                 }
                 if let Some(rec) = m.rec {
-                    self.free_word_warnings(u, rec, &m.m, &HashSet::new(), &HashSet::new());
+                    self.free_word_warnings(u, rec, &m.m, &Names::default(), &Names::default());
                 }
             }
         }
     }
 
     /// 3.3 recommended warning: a free word equal to an instance, a visible RNL name or keyword.
-    fn free_word_warnings(
-        &mut self,
-        u: UnitId,
-        rec: RecId,
-        m: &Member,
-        local: &HashSet<String>,
-        defining: &HashSet<String>,
-    ) {
+    fn free_word_warnings(&mut self, u: UnitId, rec: RecId, m: &Member, local: &Names, defining: &Names) {
         if m.error.is_some() {
             return;
         }
@@ -1218,14 +1247,14 @@ impl Interp<'_> {
             if keyword.as_deref() == Some("USE-PACKAGE") {
                 continue;
             }
-            let mut nested = local.clone();
-            let mut hidden = defining.clone();
+            let mut nested = Names::within(local);
+            let mut hidden = Names::within(defining);
             if matches!(keyword.as_deref(), Some("DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE")) {
                 // A definition's own binding is not visible inside its body (6.9); an outer
                 // binding with that spelling can still be visible through lookup_unit.
                 for binding in m.binds.iter().filter(|b| b.after == index) {
-                    nested.remove(&binding.name);
-                    hidden.insert(binding.name.clone());
+                    nested.hide(&binding.name);
+                    hidden.add(binding.name.clone());
                 }
             }
             if keyword.as_deref() == Some("DEFINE") {
@@ -1245,7 +1274,7 @@ impl Interp<'_> {
                                     _ => None,
                                 };
                                 if let Some(name) = name {
-                                    nested.insert(name.trim_matches(['{', '}']).to_string());
+                                    nested.add(name.trim_matches(['{', '}']).to_string());
                                 }
                             }
                         }
@@ -1254,13 +1283,12 @@ impl Interp<'_> {
             }
             for arg in &segment.args {
                 if let ObjExpr::Set(body) = &arg.obj {
-                    let mut visible = nested.clone();
-                    visible.extend(
-                        body.members
-                            .iter()
-                            .filter(|m| m.error.is_none())
-                            .flat_map(|m| m.binds.iter().map(|b| b.name.clone())),
-                    );
+                    let mut visible = Names::within(&nested);
+                    for name in
+                        body.members.iter().filter(|m| m.error.is_none()).flat_map(|m| m.binds.iter().map(|b| &b.name))
+                    {
+                        visible.add(name.clone());
+                    }
                     for member in &body.members {
                         self.free_word_warnings(u, rec, member, &visible, &hidden);
                     }

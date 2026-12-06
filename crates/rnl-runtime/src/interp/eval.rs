@@ -456,7 +456,7 @@ impl<'p> Interp<'p> {
         let key = (prefix, name.to_string());
         let defining = ctx.defining.as_ref().and_then(|d| d.get(&key).cloned());
         if let Some(nested) = &ctx.nested {
-            let hit = nested.borrow().get(&key).cloned();
+            let hit = nested.borrow().get(&key);
             if let Some(hit) = hit {
                 let is_defining = match (&defining, &hit) {
                     (Some((dm, _)), Nested::Member(m, _)) => m.same(dm),
@@ -1236,8 +1236,7 @@ impl<'p> Interp<'p> {
     pub(crate) fn make_set(&mut self, e: &Rc<SetExpr>, ctx: &Ctx) -> R<(ObjId, bool)> {
         let mut items: Vec<(ObjId, bool)> = Vec::new();
         let mut item_dependencies = Vec::new();
-        let nested: super::ctx::NestedRef =
-            Rc::new(RefCell::new(ctx.nested.as_ref().map(|n| n.borrow().clone()).unwrap_or_default()));
+        let nested: super::ctx::NestedRef = Rc::new(RefCell::new(super::ctx::NestedNames::within(ctx.nested.as_ref())));
         let mut lazy = false;
         // names bound inside a nested set are local to it (D4)
         for (k, m) in e.members.iter().enumerate() {
@@ -1409,7 +1408,7 @@ impl<'p> Interp<'p> {
                     let nested = ctx.nested.clone().unwrap();
                     let last = self.nested_member(&m.m, ctx, &nested)?;
                     let _ = k;
-                    let hit = nested.borrow().get(&(e.prefix, name.clone())).cloned();
+                    let hit = nested.borrow().get(&(e.prefix, name.clone()));
                     obj = match hit {
                         Some(Nested::Val(v, dependencies)) => {
                             ctx.depend_on(&dependencies);

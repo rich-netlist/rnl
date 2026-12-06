@@ -87,7 +87,44 @@ pub enum Nested {
     Val(ObjId, Vec<ObjId>),
 }
 
-pub type NestedRef = Rc<RefCell<HashMap<(char, String), Nested>>>;
+pub type NestedRef = Rc<RefCell<NestedNames>>;
+
+/// The names bound inside a nested `{…}`: its own, and those of the set around it as they were
+/// when this one was begun (D4), as a copy of them taken then would hold them. Each name keeps
+/// every value this set gave it, with the count of this set's writes at the time, so that what
+/// the set around it wrote later stays out of sight.
+#[derive(Debug, Default)]
+pub struct NestedNames {
+    own: HashMap<(char, String), Vec<(u64, Nested)>>,
+    writes: u64,
+    outer: Option<(NestedRef, u64)>,
+}
+
+impl NestedNames {
+    /// The names of a set begun inside the set of `outer`, which it sees as they are now.
+    pub fn within(outer: Option<&NestedRef>) -> NestedNames {
+        NestedNames { own: HashMap::new(), writes: 0, outer: outer.map(|o| (o.clone(), o.borrow().writes)) }
+    }
+
+    pub fn get(&self, key: &(char, String)) -> Option<Nested> {
+        self.get_as_of(key, self.writes)
+    }
+
+    /// The value of a name after the first `writes` writes of this set.
+    fn get_as_of(&self, key: &(char, String), writes: u64) -> Option<Nested> {
+        let given = self.own.get(key).and_then(|values| values.iter().rev().find(|(at, _)| *at <= writes));
+        if let Some((_, value)) = given {
+            return Some(value.clone());
+        }
+        let (outer, seen) = self.outer.as_ref()?;
+        outer.borrow().get_as_of(key, *seen)
+    }
+
+    pub fn insert(&mut self, key: (char, String), value: Nested) {
+        self.writes += 1;
+        self.own.entry(key).or_default().push((self.writes, value));
+    }
+}
 
 /// The names whose definition bodies are being read: a body does not see the name it defines,
 /// it means the outer definition of that name (6.9). (prefix, name) -> (member that binds it, unit).

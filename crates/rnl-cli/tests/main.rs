@@ -116,6 +116,7 @@ mod math_markup;
 mod member_places;
 mod modifier_handles;
 mod nested_definitions04;
+mod nested_scopes;
 mod nets;
 mod no_connect_roles04;
 mod numbering_per_file04;
