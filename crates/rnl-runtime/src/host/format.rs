@@ -253,6 +253,17 @@ impl<'a> Reading<'a> {
             return;
         }
         let Some(text) = text.or_else(|| self.provider.read(&full)) else {
+            if self.provider.too_large(&full) {
+                self.sink.error(
+                    codes::HOST_FILE_TOO_LARGE,
+                    format!(
+                        "the included file {target} is not read: {}",
+                        crate::source::too_large(crate::source::MOST_FILE_BYTES)
+                    ),
+                    Some(Loc::line(fname, no)),
+                );
+                return;
+            }
             self.sink.error(
                 codes::HOST_INCLUDE_NOT_FOUND,
                 format!("the included file {target} cannot be found"),

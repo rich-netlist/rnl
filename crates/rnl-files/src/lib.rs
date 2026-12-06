@@ -9,4 +9,4 @@ pub mod codec;
 pub mod provider;
 pub mod walk;
 
-pub use provider::{path_str, FsProvider};
+pub use provider::{path_str, read_bounded, read_text_bounded, FsProvider};

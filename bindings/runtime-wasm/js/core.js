@@ -218,6 +218,29 @@ export function requestText(request) {
 }
 
 /**
+ * How large a file the core reads may be, in bytes, as the core's `MOST_FILE_BYTES` (1.6). A request
+ * is copied several times while the core reads it, so one with a larger file would run the module
+ * out of memory.
+ */
+const MOST_FILE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * The path of a file of `request` larger than the core reads, if it has one. A text's UTF-16 length
+ * is at most its length in UTF-8, the core's measure, so a text longer than the limit is too large.
+ *
+ * @param {Request} request
+ * @returns {string | undefined}
+ */
+function tooLarge(request) {
+  const files = request?.files;
+  if (files === null || typeof files !== "object") return undefined;
+  for (const [path, text] of Object.entries(files)) {
+    if (typeof text === "string" && text.length > MOST_FILE_BYTES) return path;
+  }
+  return undefined;
+}
+
+/**
  * Load the core.
  *
  * @param {string | URL | Response | BufferSource | WebAssembly.Module} wasm The module: where it is,
@@ -243,6 +266,11 @@ export async function loadCore(wasm) {
 
   function respond(request) {
     if (!instance) throw new Error("The core is starting again after a failure; build again in a moment.");
+    const large = typeof request === "string" ? undefined : tooLarge(request);
+    if (large !== undefined) {
+      const limit = `${MOST_FILE_BYTES / 2 ** 20} MiB`;
+      return { error: `cannot read ${large}: it is larger than ${limit}, a limit of this implementation (1.6)` };
+    }
     const exports = instance.exports;
     const bytes = encoder.encode(typeof request === "string" ? request : requestText(request));
     let answer;

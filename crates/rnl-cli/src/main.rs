@@ -357,7 +357,7 @@ fn parse_args() -> Result<Args, Said> {
             "--overlay-style" => {
                 overlay_args = true;
                 let path = it.next().ok_or_else(|| needs("--overlay-style needs a JSON file"))?;
-                let text = std::fs::read_to_string(&path)
+                let text = rnl_files::read_text_bounded(&path)
                     .map_err(|e| Said::new(codes::CLI_OVERLAY_STYLE_UNREADABLE, format!("{path}: {e}")))?;
                 overlays.style = serde_json::from_str(&text)
                     .map_err(|e| Said::new(codes::CLI_OVERLAY_STYLE_UNREADABLE, format!("{path}: {e}")))?;
@@ -713,7 +713,7 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
         });
     }
     let cannot = |e: String| Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", args.file.display()));
-    let text = std::fs::read_to_string(&args.file).map_err(|e| cannot(e.to_string()))?;
+    let text = rnl_files::read_text_bounded(&args.file).map_err(|e| cannot(e.to_string()))?;
     let request: SolveRequest = serde_json::from_str(&text).map_err(|e| cannot(e.to_string()))?;
     let mut formats = args.formats.clone();
     formats.extend(request.formats);
@@ -1091,7 +1091,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             // Preserve the origin of the text actually read, not the adapter's display name
             // (which can be a basename). Disk wins over an exact virtual-package lookup.
             let entry = rnl_files::path_str(&args.file);
-            let (original, input) = match std::fs::read(&args.file) {
+            let (original, input) = match rnl_files::read_bounded(&args.file) {
                 Ok(bytes) => {
                     let text = decode(&bytes);
                     (Some(bytes), text)
@@ -1149,7 +1149,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
         }
         "write" => {
             let out = args.out.clone().ok_or_else(|| Said::new(codes::CLI_NEEDS_OUT, "write needs -o OUT"))?;
-            let text = std::fs::read_to_string(&args.file)
+            let text = rnl_files::read_text_bounded(&args.file)
                 .map_err(|e| Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", args.file.display())))?;
             let mut request: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|e| Said::new(codes::CLI_REQUEST_NOT_JSON, format!("{}: {e}", args.file.display())))?;
@@ -1204,7 +1204,7 @@ fn replace_records(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said>
         let text = format!("{command} needs --records FILE, the RNL source of the new records");
         return Err(Said::new(codes::CLI_COMMAND_NEEDS_OPTION, text));
     };
-    let bytes = std::fs::read(records)
+    let bytes = rnl_files::read_bounded(records)
         .map_err(|e| Said::new(codes::CLI_CANNOT_READ, format!("cannot read {}: {e}", records.display())))?;
     let options = rnl_solve::replace::ReplaceOptions {
         dialect: args.dialect.clone(),

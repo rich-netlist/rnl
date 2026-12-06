@@ -42,13 +42,50 @@ pub fn path_str(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
+/// The bytes of the file at `path`, reading at most one byte past
+/// [`rnl_runtime::source::MOST_FILE_BYTES`]: a larger file, or a device that does not end, is an
+/// error of the kind `FileTooLarge` that says so.
+pub fn read_bounded(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let limit = rnl_runtime::source::MOST_FILE_BYTES;
+    let too_large = || std::io::Error::new(std::io::ErrorKind::FileTooLarge, rnl_runtime::source::too_large(limit));
+    let file = std::fs::File::open(path)?;
+    // a file whose size says so is not read at all; one that does not say, such as a device, is
+    // read one byte past the limit
+    if file.metadata().is_ok_and(|m| m.is_file() && m.len() > limit as u64) {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+/// The text of the file at `path` in UTF-8, as [`std::fs::read_to_string`] reads it, bounded as
+/// [`read_bounded`] is.
+pub fn read_text_bounded(path: impl AsRef<Path>) -> std::io::Result<String> {
+    String::from_utf8(read_bounded(path)?)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
+}
+
 impl Provider for FsProvider {
     fn read(&self, path: &str) -> Option<String> {
         if !self.readable(path) {
             return None;
         }
-        let bytes = std::fs::read(path).ok()?;
-        Some(crate::codec::decode(&bytes))
+        Some(crate::codec::decode(&read_bounded(path).ok()?))
+    }
+
+    /// Larger than the limit, or a device or pipe, which may not end: [`FsProvider::read`] reads
+    /// at most one byte past the limit of either.
+    fn too_large(&self, path: &str) -> bool {
+        if !self.readable(path) {
+            return false;
+        }
+        let limit = rnl_runtime::source::MOST_FILE_BYTES as u64;
+        std::fs::metadata(path).is_ok_and(|m| m.len() > limit || (!m.is_file() && !m.is_dir()))
     }
 
     /// The package directories given on the command line (16.2).
@@ -123,6 +160,26 @@ pub fn directory_packages(dir: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_larger_than_the_limit_is_not_read_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("rnl-too-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let limit = rnl_runtime::source::MOST_FILE_BYTES as u64;
+        let (at, past) = (dir.join("at.inc"), dir.join("past.inc"));
+        std::fs::File::create(&at).unwrap().set_len(limit).unwrap();
+        std::fs::File::create(&past).unwrap().set_len(limit + 1).unwrap();
+        let p = FsProvider::new(&[]);
+        assert_eq!(p.read(&path_str(&at)).map(|t| t.len()), Some(limit as usize));
+        assert!(!p.too_large(&path_str(&at)));
+        assert_eq!(p.read(&path_str(&past)), None);
+        assert!(p.too_large(&path_str(&past)));
+        // a file that is not there, or a folder, is not too large
+        assert!(!p.too_large(&path_str(&dir.join("none.inc"))));
+        assert!(!p.too_large(&path_str(&dir)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_confined_provider_reads_nothing_outside_its_folder() {
