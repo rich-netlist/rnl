@@ -74,3 +74,78 @@ fn arrays_count_with_the_sets_around_them() {
         assert_eq!(texts(&r), ["before", "after"]);
     });
 }
+
+#[test]
+fn sets_nested_through_names_count_as_written_ones() {
+    on_a_large_stack(|| {
+        let deep = |r: &Interpretation| r.diagnostics().iter().filter(|d| d.code == codes::NESTING_TOO_DEEP).count();
+        let named = |d: usize| {
+            let mut body = String::from("%s0 = {#R1}");
+            for k in 0..d {
+                body += &format!("; %s{} = {{%s{k}}}", k + 1);
+            }
+            body + &format!("; %s{d} @GROUP")
+        };
+        // %s0 is one set deep, %s<k> is k + 1
+        let r = read(&named(NESTING_LIMIT - 1));
+        assert_eq!(errors(&r), []);
+        let r = read(&named(NESTING_LIMIT));
+        assert_eq!(deep(&r), 1, "{:?}", errors(&r));
+        assert_eq!(texts(&r), ["before", "after"]);
+        // a written set inside a named one counts both
+        let r = read(&format!(
+            "%a = {}#R1{}; %b = {{ {{ %a }} }}",
+            "{ ".repeat(NESTING_LIMIT - 2),
+            " }".repeat(NESTING_LIMIT - 2)
+        ));
+        assert_eq!(errors(&r), []);
+        let r = read(&format!(
+            "%a = {}#R1{}; %b = {{ {{ {{ %a }} }} }}",
+            "{ ".repeat(NESTING_LIMIT - 2),
+            " }".repeat(NESTING_LIMIT - 2)
+        ));
+        assert_eq!(deep(&r), 1, "{:?}", errors(&r));
+    });
+}
+
+#[test]
+fn names_and_applications_are_evaluated_as_deep_as_the_limit_together() {
+    use rnl_runtime::interp::eval::MOST_EVALUATION_DEPTH as MOST;
+    on_a_large_stack(|| {
+        let too_deep =
+            |r: &Interpretation| r.diagnostics().iter().filter(|d| d.code == codes::EVALUATION_TOO_DEEP).count();
+        // a statement and the names it forces before their statements, one inside another
+        let names = |n: usize| {
+            let chain: Vec<String> = (0..n).map(|k| format!("%a{k} = %a{}", k + 1)).collect();
+            format!("{}; %a{n} = #R1; %a0 @PLACE(0, 0)", chain.join("; "))
+        };
+        assert_eq!(too_deep(&read(&names(MOST - 1))), 0);
+        let r = read(&names(MOST));
+        assert_eq!(too_deep(&r), 1, "{:?}", errors(&r));
+        assert_eq!(texts(&r), ["before", "after"]);
+        // a statement and the applications of definitions inside it
+        let definitions = |n: usize, last: &str| {
+            let chain: Vec<String> =
+                (0..n).map(|k| format!("$D{k} = @DEFINE(roles=[\"x\"]) {{ ?x @AS $D{} }}", k + 1)).collect();
+            format!("{}; $D{n} = @DEFINE(roles=[\"x\"]) {{ {last} }}; #R1 @AS $D0", chain.join("; "))
+        };
+        assert_eq!(too_deep(&read(&definitions(MOST - 2, "?x @PLACE(0, 0)"))), 0);
+        let r = read(&definitions(MOST - 1, "?x @PLACE(0, 0)"));
+        assert_eq!(too_deep(&r), 1, "{:?}", errors(&r));
+        assert_eq!(texts(&r), ["before", "after"]);
+        // counted together: names forced inside the deepest application
+        let first_too_deep = |body: &str| (MOST - 8..MOST).find(|&n| too_deep(&read(&definitions(n, body))) > 0);
+        let two = first_too_deep("%b0 @GROUP; %b0 = %b1; %b1 = ?x");
+        let three = first_too_deep("%b0 @GROUP; %b0 = %b1; %b1 = %b2; %b2 = ?x");
+        // without them the first too deep is MOST - 1 definitions; each forced name takes a level
+        assert_eq!((two, three), (Some(MOST - 3), Some(MOST - 4)));
+        // and names forced inside a set
+        let in_set = |n: usize| {
+            let chain: Vec<String> = (0..n).map(|k| format!("%c{k} = %c{}", k + 1)).collect();
+            format!("{{ %c0 @PLACE(0, 0); {}; %c{n} = #R1 }} @GROUP", chain.join("; "))
+        };
+        let set_first = (MOST - 8..MOST + 4).find(|&n| too_deep(&read(&in_set(n))) > 0);
+        // the statement and n + 1 names, as with names outside a set
+        assert_eq!(set_first, Some(MOST - 1));
+    });
+}

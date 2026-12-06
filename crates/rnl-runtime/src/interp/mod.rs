@@ -352,6 +352,9 @@ pub struct Interp<'p> {
     bindings: bindings::Bindings,
     pub(crate) bound_memo: HashMap<(MemberKey, Option<SceneId>), Bound>,
     pub(crate) in_progress: HashSet<(MemberKey, Option<SceneId>)>,
+    /// How many names forced before their statement and applications of definitions are being
+    /// evaluated, one inside another ([`eval::MOST_EVALUATION_DEPTH`]).
+    pub(crate) evaluation_depth: usize,
     pub(crate) nested_memo: HashMap<(usize, usize, Option<SceneId>), CachedMember>,
     pub(crate) tm_memo: HashMap<(usize, ObjId, Option<SceneId>), ObjId>,
     pub(crate) tm_in_progress: HashSet<(usize, ObjId, Option<SceneId>)>,
@@ -601,6 +604,7 @@ impl<'p> Interp<'p> {
             bindings: Default::default(),
             bound_memo: HashMap::new(),
             in_progress: HashSet::new(),
+            evaluation_depth: 0,
             nested_memo: HashMap::new(),
             tm_memo: HashMap::new(),
             tm_in_progress: HashSet::new(),

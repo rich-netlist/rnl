@@ -18,6 +18,22 @@ use super::obj::*;
 use super::unit::{closest, Binding, Place, UnitKind};
 use super::{Interp, Memo};
 
+/// How many names forced before their statement (6.6), at a level, in a definition's body or in a
+/// set, and applications of definitions (9.4) may be evaluated one inside another, counted
+/// together; the statement evaluated first counts as one. Each takes stack, most of all in the
+/// WebAssembly module, where 195 applications or 458 names ran out of it; 64 leaves a margin of
+/// three, and real designs nest a few levels.
+pub const MOST_EVALUATION_DEPTH: usize = 64;
+
+/// The error of an evaluation that would go deeper than [`MOST_EVALUATION_DEPTH`]: `what` is
+/// "reference" or "application".
+pub(crate) fn too_deep(what: &str) -> String {
+    format!(
+        "names forced before their statements and applications of definitions are evaluated more than \
+         {MOST_EVALUATION_DEPTH} deep, a limit of this implementation; this {what} fails (1.6)"
+    )
+}
+
 /// Why evaluation stopped.
 #[derive(Clone, Debug)]
 pub enum Stop {
@@ -82,9 +98,27 @@ impl<'p> Interp<'p> {
         if let ObjData::Set(s) = &mut data {
             // the members of a set never change, so one none of whose members can be lazy never is (10.3)
             s.not_lazy = matches!(s.kind, SetKind::Plain) && s.items.iter().all(|(o, _)| self.stays_not_lazy(*o));
+            s.depth = 1 + self.deepest_set(&s.items);
         }
         self.objs.push(Obj { data, name: String::new() });
         ObjId(self.objs.len() as u32 - 1)
+    }
+
+    /// Evaluates a member of a definition's body or of a set that a name forces before its
+    /// statement, one level deeper ([`MOST_EVALUATION_DEPTH`]); past the limit it fails at `off`.
+    fn forced(&mut self, off: usize, ctx: &Ctx, evaluate: impl FnOnce(&mut Self) -> R<ObjId>) -> R<ObjId> {
+        if self.evaluation_depth >= MOST_EVALUATION_DEPTH {
+            return self.fail(ctx, codes::EVALUATION_TOO_DEEP, too_deep("reference"), off);
+        }
+        self.evaluation_depth += 1;
+        let r = evaluate(self);
+        self.evaluation_depth -= 1;
+        r
+    }
+
+    /// How many sets deep the deepest set among `items` is, 0 when none is a set.
+    pub(crate) fn deepest_set(&self, items: &[(ObjId, bool)]) -> u32 {
+        items.iter().map(|(o, _)| if let ObjData::Set(s) = self.o(*o) { s.depth } else { 0 }).max().unwrap_or(0)
     }
 
     pub(crate) fn o(&self, id: ObjId) -> &ObjData {
@@ -751,6 +785,11 @@ impl<'p> Interp<'p> {
             let d = self.sink.error(codes::REF_NAME_CYCLE, "the name refers to itself in a cycle (6.6)", loc);
             return Err(Stop::Fail(Some(d)));
         }
+        if self.evaluation_depth >= MOST_EVALUATION_DEPTH {
+            let loc = self.rec_loc(rec, m.text_start());
+            let d = self.sink.error(codes::EVALUATION_TOO_DEEP, too_deep("reference"), loc);
+            return Err(Stop::Fail(Some(d)));
+        }
         self.in_progress.insert(skey.clone());
         let pos = match pos {
             Some(p) => p,
@@ -782,7 +821,9 @@ impl<'p> Interp<'p> {
             reference_dependencies: Default::default(),
             language_inputs: Vec::new(),
         };
+        self.evaluation_depth += 1;
         let (r, bound) = self.eval_member(m, &ctx);
+        self.evaluation_depth -= 1;
         self.in_progress.remove(&skey);
         let val = match r {
             Ok(v) => v,
@@ -1319,6 +1360,16 @@ impl<'p> Interp<'p> {
             item_dependencies.push(sub.reference_dependencies.borrow().clone());
         }
         self.check_closing(ctx, e.start)?;
+        // sets nested through names count as written ones do (1.6)
+        let most = crate::syntax::NESTING_LIMIT;
+        if self.deepest_set(&items) as usize >= most {
+            return self.fail(
+                ctx,
+                codes::NESTING_TOO_DEEP,
+                format!("sets and arrays nest more than {most} deep, a limit of this implementation; the member fails (1.6)"),
+                e.start,
+            );
+        }
         let mut sd = SetData::plain(items, true);
         sd.reach_site = Some(Rc::new(ctx.clone()));
         sd.item_dependencies = item_dependencies;
@@ -1410,7 +1461,7 @@ impl<'p> Interp<'p> {
                 None => return self.missing_reference(e, ctx),
                 Some(Found::Nested(Nested::Member(m, k))) => {
                     let nested = ctx.nested.clone().unwrap();
-                    let last = self.nested_member(&m.m, ctx, &nested)?;
+                    let last = self.forced(e.start, ctx, |s| s.nested_member(&m.m, ctx, &nested))?;
                     let _ = k;
                     let hit = nested.borrow().get(&(e.prefix, name.clone()));
                     obj = match hit {
@@ -1962,7 +2013,7 @@ impl<'p> Interp<'p> {
             if !seen.insert(k) {
                 continue;
             }
-            last = self.definition_member(&member.m, k, ctx)?;
+            last = self.forced(member.m.text_start(), ctx, |s| s.definition_member(&member.m, k, ctx))?;
             let frame = fr.borrow();
             if frame.local_bindings.get(name).is_some_and(|(first, _, valid)| *valid && *first <= k) {
                 return Ok(frame.local(name).unwrap_or(last));
