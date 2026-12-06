@@ -260,14 +260,20 @@ impl Interp<'_> {
         // with a selection found before the edits, the edits are not made and the read fails, as
         // with a plan that has the selection
         let selected = selection;
+        let mut edits: Vec<_> = Vec::new();
         if !plan.selection && !selection {
-            let mut edits: Vec<_> = plan.edits.difference(&already).cloned().collect();
+            edits = plan.edits.difference(&already).cloned().collect();
             edits.sort_by(|a, b| (&a.pos, &a.member).cmp(&(&b.pos, &b.member)));
+        }
+        // with no edit made, what the set depends on is as it was
+        let (seen, selection) = if edits.is_empty() {
+            (already, selection)
+        } else {
             for edit in edits {
                 self.place_edit(&edit, ctx, off)?;
             }
-        }
-        let (seen, selection) = self.place_dependencies(source, ctx.scene, false, false);
+            self.place_dependencies(source, ctx.scene, false, false)
+        };
         self.places.reads.push(Read { key, source, seen, deep: false, selected });
         if plan.selection || selection {
             return self.fail(
@@ -321,15 +327,21 @@ impl Interp<'_> {
         let key =
             Query { site: Site::of(ctx), rec: ctx.rec, off, constraint_arg: Some(arg), selection_only, ordinary_only };
         let plan = self.places.plans.get(&key).cloned().unwrap_or_default();
-        let (already, _) = self.place_dependencies(source, ctx.scene, true, ordinary_only);
-        let mut edits: Vec<_> = plan.edits.difference(&already).cloned().collect();
-        edits.sort_by(|a, b| (&a.pos, &a.member).cmp(&(&b.pos, &b.member)));
+        let (already, selection) = self.place_dependencies(source, ctx.scene, true, ordinary_only);
+        let mut edits: Vec<_> = Vec::new();
         if !selection_only || plan.selection {
+            edits = plan.edits.difference(&already).cloned().collect();
+            edits.sort_by(|a, b| (&a.pos, &a.member).cmp(&(&b.pos, &b.member)));
+        }
+        // with no edit made, what the set depends on is as it was
+        let (seen, selection) = if edits.is_empty() {
+            (already, selection)
+        } else {
             for edit in edits {
                 self.place_edit(&edit, ctx, off)?;
             }
-        }
-        let (seen, selection) = self.place_dependencies(source, ctx.scene, true, ordinary_only);
+            self.place_dependencies(source, ctx.scene, true, ordinary_only)
+        };
         // the edits are made whatever the plan says unless only selections are replayed, and the
         // answer has the selection found here
         let selected = !selection_only && selection;
@@ -382,78 +394,186 @@ impl Interp<'_> {
         self.written_inputs(obj, scene, busy).into_iter().map(|member| member.object).collect()
     }
 
+    /// The members of `obj` as written, with what each depends on: the items of a set, those of a
+    /// set spread or written without braces in its place, then its edits in order of position, each
+    /// set expanded as it is now. A set already being expanded, `busy`, gives none. The sets are
+    /// expanded on a stack of their own, not by recursion, so that a long chain of sets added to one
+    /// another does not overflow the call stack; each [`Expanding`] is a set in the state recursion
+    /// would leave it in.
     pub(super) fn written_inputs(
         &self,
         obj: ObjId,
         scene: Option<SceneId>,
         busy: &mut HashSet<ObjId>,
     ) -> Vec<InputMember> {
-        if self.is_empty_node(obj) {
+        if let Some(out) = self.written_leaf(obj, scene) {
+            return out;
+        }
+        // the edits of each set in order of position, sorted once: a set added to several others is
+        // expanded once for each
+        let mut in_order = HashMap::new();
+        let Some(first) = self.expanding(obj, scene, busy, &mut in_order) else {
             return Vec::new();
-        }
-        if obj == LEVEL {
-            return vec![InputMember::plain(scene.map_or(LEVEL, |s| self.scenes[s].levelobj))];
-        }
-        if !self.is_set(obj) {
-            return if self.is_failed(obj) && !self.late_input(obj) {
-                Vec::new()
-            } else {
-                vec![InputMember::plain(obj)]
-            };
-        }
-        if !busy.insert(obj) {
-            return Vec::new();
-        }
-        let set = self.set(obj);
-        let mut out = match set.kind {
-            SetKind::Constraints { ref members, .. } => members.iter().copied().map(InputMember::plain).collect(),
-            SetKind::Union { source } => {
-                let mut unique = HashSet::new();
-                self.written_inputs(source, scene, busy)
-                    .into_iter()
-                    .filter(|m| unique.insert(self.written_input(m.object)))
-                    .collect()
+        };
+        let mut stack = vec![first];
+        // the members of the set or object last finished, for the set below it on the stack
+        let mut given: Option<Vec<InputMember>> = None;
+        loop {
+            let frame = stack.last_mut().expect("a set is being expanded");
+            let set = self.set(frame.obj);
+            if let Some(members) = given.take() {
+                match frame.step {
+                    Step::Union => {
+                        let mut unique = HashSet::new();
+                        frame.out =
+                            members.into_iter().filter(|m| unique.insert(self.written_input(m.object))).collect();
+                        frame.step = Step::Edits(0);
+                    }
+                    Step::Items(next) => {
+                        let dependencies = set.item_dependencies.get(next - 1).cloned().unwrap_or_default();
+                        for mut child in members {
+                            child.depend_on(&dependencies);
+                            frame.out.push(child);
+                        }
+                    }
+                    Step::Edits(next) => {
+                        let edit = &set.mods[frame.edits[next - 1]];
+                        let mut members = members;
+                        for member in &mut members {
+                            member.depend_on(&edit.ctx.reference_dependencies.borrow());
+                        }
+                        if edit.add {
+                            frame.out.extend(members);
+                        } else {
+                            let removed: HashSet<_> =
+                                members.into_iter().map(|member| self.written_input(member.object)).collect();
+                            frame.out.retain(|member| !removed.contains(&self.written_input(member.object)));
+                        }
+                    }
+                }
             }
-            _ => {
-                let mut out = Vec::new();
-                for (index, &(o, spread)) in set.items.iter().enumerate() {
+            // the next set or object whose members this one takes, if any
+            let mut next = None;
+            if let (Step::Union, SetKind::Union { source }) = (frame.step, &set.kind) {
+                next = Some(*source);
+            }
+            if let Step::Items(ref mut index) = frame.step {
+                while let Some(&(o, spread)) = set.items.get(*index) {
+                    *index += 1;
                     if self.is_empty_node(o) || (self.is_failed(o) && !self.late_input(o)) {
                         continue;
                     }
-                    let dependencies = set.item_dependencies.get(index).cloned().unwrap_or_default();
                     if o == LEVEL || (self.is_set(o) && (spread || !self.set(o).explicit)) {
-                        for mut child in self.written_inputs(o, scene, busy) {
-                            child.depend_on(&dependencies);
-                            out.push(child);
-                        }
-                    } else {
-                        out.push(InputMember { object: o, dependencies });
+                        next = Some(o);
+                        break;
+                    }
+                    let dependencies = set.item_dependencies.get(*index - 1).cloned().unwrap_or_default();
+                    frame.out.push(InputMember { object: o, dependencies });
+                }
+                if next.is_none() {
+                    frame.step = Step::Edits(0);
+                }
+            }
+            if next.is_none() {
+                if let Step::Edits(ref mut index) = frame.step {
+                    if let Some(&k) = frame.edits.get(*index) {
+                        *index += 1;
+                        next = Some(set.mods[k].source);
                     }
                 }
-                out
             }
-        };
-        let mut edits = set.mods_by_scene.get(&scene).cloned().unwrap_or_default();
-        edits.sort_by_cached_key(|&k| {
-            let m = &set.mods[k];
-            (order_pos(&m.pos, &m.ctx.segments), m.ctx.member_key.clone(), m.off)
-        });
-        for k in edits {
-            let edit = &set.mods[k];
-            let mut members = self.written_inputs(edit.source, scene, busy);
-            for member in &mut members {
-                member.depend_on(&edit.ctx.reference_dependencies.borrow());
-            }
-            if edit.add {
-                out.extend(members);
-            } else {
-                let removed: HashSet<_> = members.into_iter().map(|member| self.written_input(member.object)).collect();
-                out.retain(|member| !removed.contains(&self.written_input(member.object)));
+            match next {
+                Some(o) => match self.written_leaf(o, scene) {
+                    Some(out) => given = Some(out),
+                    None => match self.expanding(o, scene, busy, &mut in_order) {
+                        Some(frame) => stack.push(frame),
+                        None => given = Some(Vec::new()),
+                    },
+                },
+                None => {
+                    let done = stack.pop().expect("a set is being expanded");
+                    busy.remove(&done.obj);
+                    if stack.is_empty() {
+                        return done.out;
+                    }
+                    given = Some(done.out);
+                }
             }
         }
-        busy.remove(&obj);
-        out
     }
+
+    /// The members of `obj` when it is not a set: none for an empty node or a failed object that is
+    /// no late input; the level object of the scene for `LEVEL`; the object itself for any other
+    /// object. None for a set.
+    fn written_leaf(&self, obj: ObjId, scene: Option<SceneId>) -> Option<Vec<InputMember>> {
+        if self.is_empty_node(obj) {
+            return Some(Vec::new());
+        }
+        if obj == LEVEL {
+            return Some(vec![InputMember::plain(scene.map_or(LEVEL, |s| self.scenes[s].levelobj))]);
+        }
+        if !self.is_set(obj) {
+            return Some(if self.is_failed(obj) && !self.late_input(obj) {
+                Vec::new()
+            } else {
+                vec![InputMember::plain(obj)]
+            });
+        }
+        None
+    }
+
+    /// The set `obj` begun: noted as being expanded, its members of a set of constraints taken, and
+    /// its edits in `scene` in order of position. None for a set already being expanded, which
+    /// gives no members.
+    fn expanding(
+        &self,
+        obj: ObjId,
+        scene: Option<SceneId>,
+        busy: &mut HashSet<ObjId>,
+        in_order: &mut HashMap<ObjId, Rc<[usize]>>,
+    ) -> Option<Expanding> {
+        if !busy.insert(obj) {
+            return None;
+        }
+        let set = self.set(obj);
+        let (out, step) = match set.kind {
+            SetKind::Constraints { ref members, .. } => {
+                (members.iter().copied().map(InputMember::plain).collect(), Step::Edits(0))
+            }
+            SetKind::Union { .. } => (Vec::new(), Step::Union),
+            _ => (Vec::new(), Step::Items(0)),
+        };
+        let edits = in_order
+            .entry(obj)
+            .or_insert_with(|| {
+                let mut edits = set.mods_by_scene.get(&scene).cloned().unwrap_or_default();
+                edits.sort_by_cached_key(|&k| {
+                    let m = &set.mods[k];
+                    (order_pos(&m.pos, &m.ctx.segments), m.ctx.member_key.clone(), m.off)
+                });
+                edits.into()
+            })
+            .clone();
+        Some(Expanding { obj, out, step, edits })
+    }
+}
+
+/// A set being expanded by [`Interp::written_inputs`]: its members so far, where it is, and its
+/// edits in order of position.
+struct Expanding {
+    obj: ObjId,
+    out: Vec<InputMember>,
+    step: Step,
+    edits: Rc<[usize]>,
+}
+
+/// Where the expansion of a set is: the source of a union asked for; its items from an index, the
+/// one before it asked for when it is a set; its edits from an index, the one before it asked for.
+#[derive(Clone, Copy)]
+enum Step {
+    Union,
+    Items(usize),
+    Edits(usize),
 }
 
 #[cfg(test)]

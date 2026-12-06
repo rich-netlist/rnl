@@ -95,6 +95,19 @@ fn a_single_place_preserves_a_nested_sets_identity_but_a_range_copies_members() 
 }
 
 #[test]
+fn places_of_sets_nested_through_items_and_edits_keep_written_order() {
+    // %a spreads %b, whose members are its item, then %c added to it, then #R3, less the removed
+    // #R2; %c has an edit of its own, made after it was added
+    assert_eq!(
+        order(
+            "%c = {#R4}; %b = {#R2}; %c @ADD-TO %b; #R3 @ADD-TO %b; %a = {#R1 %b}; #R2 @REMOVE-FROM %b; \
+             #R2 @ADD-TO %c; %a{1:end} @ORDER(\"left-to-right\")"
+        ),
+        ["#R1", "#R4", "#R3"]
+    );
+}
+
+#[test]
 fn selection_dependencies_through_items_union_and_edits_are_errors() {
     for body in [
         "%s = # @SELECT-INSTANCE; %s{1}",

@@ -711,7 +711,7 @@ impl SetData {
     /// The objects written in the statement that makes it, among which are the sets it depends on
     /// (5.2.2): its members, the sets of a UNION, the scope of a selection. A generated set is made
     /// of usages and depends on no set.
-    pub fn made_of(&self) -> impl Iterator<Item = ObjId> + '_ {
+    pub fn made_of(&self) -> impl DoubleEndedIterator<Item = ObjId> + '_ {
         let (items, other) = match &self.kind {
             SetKind::Plain | SetKind::Constraints { .. } => (&self.items[..], None),
             SetKind::Union { source } => (&[][..], Some(*source)),
