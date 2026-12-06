@@ -1162,7 +1162,7 @@ MN2 c b vss vss nch
 fn solved_pairs(extra: &str) -> String {
     let files = MemoryProvider::new().with("t.sp", &complementary_pairs(extra));
     let mut options = rnl_solve::solve::SolveOptions { solver: crate::untimed(), ..Default::default() };
-    options.solver.run_limit = Some(rnl_solver::RunLimit::Work(100_000_000));
+    options.solver.run_limit = Some(rnl_solver::RunLimit::Work(rnl_solver::TEST_WORK));
     options.solver.safety_seconds = None;
     let run = rnl_solve::solve::solve(Path::new("t.sp"), &files, &options).unwrap();
     assert_eq!(rnl_solve::solve::errors(&run), 0, "{:?}", rnl_solve::solve::lines(&run, true));

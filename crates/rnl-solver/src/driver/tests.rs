@@ -579,16 +579,11 @@ fn check_with(file: &str, p: &LevelProblem, options: &SolverOptions) -> (Solved,
     check_capped(file, p, options, &StoppedClock, CAPS)
 }
 
-/// The work a level of 0.4 is solved within here: its lines layout searches on as long as nothing
-/// stops it, so a fixed work keeps it short and the same on every run, as `rnl solve` with
-/// `limit="work"` (17).
-const WORK_04: u64 = 100_000_000;
-
-/// [`solve_exact_with`], within the limit of the options, or [`WORK_04`] when they give none,
-/// unless a limit runs already.
+/// [`solve_exact_with`], within the limit of the options, or [`crate::TEST_WORK`] when they give
+/// none, unless a limit runs already.
 fn solve_bounded(p: &LevelProblem, options: &SolverOptions, clock: &dyn Clock, caps: Caps) -> (Solved, Exact) {
     if crate::budget::current_limit().is_none() {
-        let limit = options.run_limit.unwrap_or(crate::RunLimit::Work(WORK_04));
+        let limit = options.run_limit.unwrap_or(crate::RunLimit::Work(crate::TEST_WORK));
         crate::budget::with(clock, limit, None, || solve_exact_with(p, options, clock, caps)).0
     } else {
         solve_exact_with(p, options, clock, caps)
@@ -797,7 +792,7 @@ fn object(p: &LevelProblem, label: &str) -> usize {
 fn options_change_the_search_and_never_the_facts() {
     let ps = problems(&repo().join("tests/integration/solver-0.4/ota5t.scs"));
     let limited = |text: &str| SolverOptions {
-        run_limit: Some(crate::RunLimit::Work(20_000_000)),
+        run_limit: Some(crate::RunLimit::Work(40_000_000)),
         ..SolverOptions::without_time_limit().with_overrides(text).unwrap()
     };
     for text in

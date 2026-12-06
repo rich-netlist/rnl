@@ -52,7 +52,7 @@ M4 (out x vdd vdd) pch w=10u l=0.5u
 //   /* the block symbol drawn for the instances of ota5t */
 //   # @SET-SYMBOL(terminals=[[1, "inp"], [2, "inn"], [3, "out"], [4, "vp"], [5, "vn"]]) $OPAMP_SUPPLY
 // }
-// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:e339f989289e9cee.d00e3e904bd12f8c", numbering="23ee3fac098544e7") {
+// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:e339f989289e9cee.3dd82d97d26d3365", numbering="23ee3fac098544e7") {
 //   %ground_stub_M6_s = $GROUND_STUB @ATTACH(gap=3) #M6::s;
 //   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 //   %supply_stub_IREF_p = $SUPPLY_STUB @ATTACH(gap=3) #IREF::p;
@@ -102,8 +102,8 @@ M4 (out x vdd vdd) pch w=10u l=0.5u
 //   %supply_stub_M3_s::s @PLACE(20, 30) => @ORIENT("R0");
 //   %supply_stub_M4_s @PLACE(20, 16);
 //   %supply_stub_M4_s::s @PLACE(32, 30) => @ORIENT("R0");
-//   %io_port_vdd @PLACE(2, 4) => @ORIENT("R0");
-//   %io_port_vss @PLACE(2, 0) => @ORIENT("R0");
+//   %io_port_vdd @PLACE(2, 30) => @ORIENT("R0");
+//   %io_port_vss @PLACE(2, 26) => @ORIENT("R0");
 //   &inp @WIRE(mode="straight") {%p_inp::pin #M1::g};
 //   &inn @WIRE(mode="straight") {#M2::g %p_inn::pin};
 //   &out @WIRE(mode="straight") {#M2::d %rt1};

@@ -31,10 +31,9 @@ fn unlimited() -> SolveOptions {
     SolveOptions { solver: crate::untimed(), ..SolveOptions::default() }
 }
 
-/// The work a level of 0.4 of a case written for the solver is solved within: its lines layout
-/// searches on as long as nothing stops it, so a fixed work keeps the solve short and the same on
-/// every run, as `--solver-config limit="work"` (17).
-const WORK_04: u64 = 100_000_000;
+/// The work a level of 0.4 of a case written for the solver is solved within: the tests' shared
+/// work, [`rnl_solver::TEST_WORK`].
+const WORK_04: u64 = rnl_solver::TEST_WORK;
 
 /// The options of [`unlimited`] within `work`, and with no safety limit: a debug build on a slow
 /// machine may take longer than the default safety limit of 30 seconds to spend the work, and a
@@ -351,9 +350,10 @@ const REVIEWED: [&str; 12] = [
 /// levels with an op-amp subcircuit.
 const REVIEWED_SNAPSHOTS: [&str; 4] = ["cs-amplifier.sp", "ota5t.scs", "lc-ladder-lowpass.scs", "tow-thomas-biquad.sp"];
 
-/// The work the release check solves each reviewed case within: about five seconds of a release
-/// build, enough for the lines layout of every level.
-const REVIEWED_WORK: u64 = 300_000_000;
+/// The work the release check solves each reviewed case within: about ten seconds of a release
+/// build, enough for the lines layout of every level, and above [`WORK_04`], which a level need
+/// not finish within.
+const REVIEWED_WORK: u64 = 600_000_000;
 
 fn reviewed_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/integration/solver-0.4")

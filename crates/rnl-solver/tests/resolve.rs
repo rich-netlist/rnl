@@ -234,7 +234,7 @@ fn check_with(file: &str, p: &LevelProblem, options: &SolverOptions) -> Resolved
     // with no safety limit, which a debug build on a slow machine may reach before the work
     let solved = if p.version == "0.4" {
         let within = SolverOptions {
-            run_limit: Some(rnl_solver::RunLimit::Work(100_000_000)),
+            run_limit: Some(rnl_solver::RunLimit::Work(rnl_solver::TEST_WORK)),
             safety_seconds: None,
             ..options.clone()
         };

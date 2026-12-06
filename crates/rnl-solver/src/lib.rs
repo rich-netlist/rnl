@@ -98,6 +98,14 @@ pub use table::{
 /// The `author` the solver writes in the head of its record (2.8, chapter 17).
 pub const AUTHOR: &str = "rnl-solver 0.1";
 
+/// The work a test solves a level of 0.4 within when it wants the level drawn, not stopped at a
+/// work of its own: the lines layout of a level of 0.4 searches on as long as nothing stops it, so a
+/// fixed work keeps a test short and the same on every run, as `limit="work"` does (17). The tests
+/// of the workspace share it, so that one change moves them all, and the snapshots solved within it
+/// with them.
+#[doc(hidden)]
+pub const TEST_WORK: u64 = 200_000_000;
+
 /// What [`solve`] gives: the solution, and the report of how it was reached.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Solved {

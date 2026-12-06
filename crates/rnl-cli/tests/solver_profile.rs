@@ -10,7 +10,7 @@ use std::path::Path;
 fn within_work() -> SolveOptions {
     let mut options = SolveOptions::default();
     options.solver.time_limit = None;
-    options.solver.run_limit = Some(rnl_solver::RunLimit::Work(100_000_000));
+    options.solver.run_limit = Some(rnl_solver::RunLimit::Work(rnl_solver::TEST_WORK));
     options.solver.safety_seconds = None;
     options
 }

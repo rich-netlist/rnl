@@ -950,7 +950,7 @@ mod tests {
         let tree = crate::tree::Tree::new(&p, &s, &options).with_line_rank();
         let first = tree.first(&mut Work::default());
         let (expected, _) = tree.evaluate_rounds(&first, 3, &mut Work::default());
-        let (laid, report) = crate::budget::with(&StoppedClock, RunLimit::Work(100_000_000), None, || {
+        let (laid, report) = crate::budget::with(&StoppedClock, RunLimit::Work(crate::TEST_WORK), None, || {
             let none = crate::tree::Allowance { ns: 0, work: None };
             super::super::tree_start(&p, &s, &options, &mut Work::default(), &Stop::default(), Some(none))
         });
