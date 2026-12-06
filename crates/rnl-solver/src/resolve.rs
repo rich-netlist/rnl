@@ -360,10 +360,20 @@ enum Node {
     Stopped,
 }
 
+/// How many literals a search decides one under another at most: each is a level of
+/// [`Resolver::node`] on the stack, about 0.9 KB in a release build and 3.3 KB in a debug build, so
+/// 128 of them stay far inside a stack of 1 MiB, the smallest the solver runs on (the main thread
+/// of Windows, and WebAssembly). The resolutions of the corpus go 7 deep at most. A search that
+/// would go deeper stops, and its fact is discarded undecided with a warning that says why
+/// (7.6), as when the work runs out; the facts after it are resolved as before.
+const MAX_SEARCH_DEPTH: usize = 128;
+
 /// The state of one search.
 struct Search {
     nodes: u64,
     limit: u64,
+    /// Whether it stopped for going deeper than [`MAX_SEARCH_DEPTH`].
+    too_deep: bool,
     /// The values of the literals at the solution found.
     solution: Option<Vec<u32>>,
     /// Index of each `LitBody::Class` literal by its class root for O(log L) lookup.
@@ -457,6 +467,8 @@ pub(crate) struct Resolver<'a> {
     fixed_cp: [usize; 2],
     /// The nodes searched.
     pub(crate) nodes: u64,
+    /// The units left undecided because their search went deeper than [`MAX_SEARCH_DEPTH`].
+    pub(crate) too_deep: BTreeSet<usize>,
 }
 
 impl<'a> Resolver<'a> {
@@ -510,6 +522,7 @@ impl<'a> Resolver<'a> {
             fixed_kept: 0,
             fixed_cp: base,
             nodes: 0,
+            too_deep: BTreeSet::new(),
         }
     }
 
@@ -1065,7 +1078,14 @@ impl<'a> Resolver<'a> {
                 predicate_roots.insert(self.classes.find(object).0);
             }
         }
-        let mut search = Search { nodes: 0, limit: self.limits.nodes(), solution: None, lit_of_root, predicate_roots };
+        let mut search = Search {
+            nodes: 0,
+            limit: self.limits.nodes(),
+            too_deep: false,
+            solution: None,
+            lit_of_root,
+            predicate_roots,
+        };
         let result = self.node(&lits, &mut Vec::new(), &mut search);
         self.nodes += search.nodes;
         match result {
@@ -1086,6 +1106,9 @@ impl<'a> Resolver<'a> {
             Node::Stopped => {
                 self.restore(saved);
                 let _ = self.rebuild(None, true);
+                if search.too_deep {
+                    self.too_deep.insert(u);
+                }
                 Outcome::Undecided
             }
         }
@@ -1370,6 +1393,10 @@ impl<'a> Resolver<'a> {
     /// One node of the search: the literals in `decided` hold their values; the others take the
     /// witness's (see the module).
     fn node(&mut self, lits: &[Lit], decided: &mut Vec<(usize, u32)>, search: &mut Search) -> Node {
+        if decided.len() >= MAX_SEARCH_DEPTH {
+            search.too_deep = true;
+            return Node::Stopped;
+        }
         if search.nodes >= search.limit || self.limits.out_of_time() {
             return Node::Stopped;
         }
@@ -1980,6 +2007,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
     }
     work.resolve_nodes += alone.nodes;
     work.pivots += alone.pivots();
+    let mut too_deep = std::mem::take(&mut alone.too_deep);
     drop(alone);
     drop(phase);
     let phase = crate::profile::span("resolve_phase", "ordered_selection");
@@ -2000,6 +2028,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
             Outcome::Undecided => undecided.push(f),
         }
     }
+    too_deep.append(&mut r.too_deep);
     work.resolve_nodes += r.nodes;
     work.pivots += r.pivots();
     drop(phase);
@@ -2008,6 +2037,13 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
     let warnings = undecided
         .iter()
         .map(|&f| {
+            if too_deep.contains(&f) {
+                return format!(
+                    "the fact {} was not decided: its search went {MAX_SEARCH_DEPTH} choices deep, the most the \
+                     solver goes, and it is discarded (8.5)",
+                    fact_name(problem, f)
+                );
+            }
             if crate::budget::active() {
                 return format!(
                     "the fact {} was not decided within the shared solve budget and is discarded (8.5)",
