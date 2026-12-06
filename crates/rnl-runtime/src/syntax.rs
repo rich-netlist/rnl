@@ -17,6 +17,13 @@ pub type Off = usize;
 pub type NodeId = u32;
 
 const NOT_FREE: &str = "@#&%$?\";={}()[]<>";
+
+/// How deep sets and arrays may nest in a record, a limit of this implementation (1.6): the sets
+/// written in a member, `{…}`, and the arrays of a parameter, `[…]`, counted together; the body of
+/// the record is not one of them. A member that nests deeper fails, and the record's other members
+/// are read. The lists of a TABLE, which may also nest through the names of sets, are held to it
+/// too (14.11). Every shell reads this depth on the stack it gives the core.
+pub const NESTING_LIMIT: usize = 100;
 /// Glued to a reference these are probably part of a host name that needs quotes, such as `vdd!` (3.3).
 const GLUED_NOTE: &str = "-!'+/*\\^~|";
 
@@ -438,6 +445,8 @@ struct Parser {
     numbers: bool,
     member_places: bool,
     parameter_errors: bool,
+    /// How many sets and arrays the parser is in, the body of the record aside ([`NESTING_LIMIT`]).
+    depth: usize,
 }
 
 impl Parser {
@@ -450,7 +459,25 @@ impl Parser {
             numbers,
             member_places: false,
             parameter_errors: false,
+            depth: 0,
         }
+    }
+
+    /// `read`, one level of sets and arrays deeper ([`NESTING_LIMIT`]); an error at this point when
+    /// that is deeper than the limit.
+    fn nested<T>(&mut self, read: impl FnOnce(&mut Parser) -> PResult<T>) -> PResult<T> {
+        if self.depth >= NESTING_LIMIT {
+            return self.err(
+                codes::NESTING_TOO_DEEP,
+                format!(
+                    "sets and arrays nest more than {NESTING_LIMIT} deep here, a limit of this implementation; the member fails (1.6)"
+                ),
+            );
+        }
+        self.depth += 1;
+        let read = read(self);
+        self.depth -= 1;
+        read
     }
 
     fn id(&mut self) -> NodeId {
@@ -943,7 +970,7 @@ impl Parser {
 
     fn obj(&mut self) -> PResult<ObjExpr> {
         match self.peek() {
-            Some('{') => Ok(ObjExpr::Set(Rc::new(self.set_expr()?))),
+            Some('{') => Ok(ObjExpr::Set(Rc::new(self.nested(Parser::set_expr)?))),
             Some('(') => Ok(ObjExpr::Point(self.point()?)),
             Some(c) if "#&%$?".contains(c) => Ok(ObjExpr::Ref(self.reference()?)),
             _ => self.expected(codes::SYNTAX_EXPECTED_OBJECT, "expected an object here"),
@@ -1418,27 +1445,7 @@ impl Parser {
         self.skip_ws()?;
         match self.peek() {
             Some('"') => Ok(Value::Str(self.string()?)),
-            Some('[') => {
-                self.i += 1;
-                let mut items = Vec::new();
-                self.skip_ws()?;
-                if self.peek() == Some(']') {
-                    self.i += 1;
-                    return Ok(Value::Arr(items));
-                }
-                loop {
-                    items.push(self.value()?);
-                    self.skip_ws()?;
-                    match self.peek() {
-                        Some(',') => self.i += 1,
-                        Some(']') => {
-                            self.i += 1;
-                            return Ok(Value::Arr(items));
-                        }
-                        _ => return self.err(codes::SYNTAX_ARRAY_NOT_CLOSED, "the array is not closed"),
-                    }
-                }
-            }
+            Some('[') => self.nested(Parser::array),
             Some('?') => {
                 self.i += 1;
                 let (name, _q) = self.rnl_name()?;
@@ -1461,6 +1468,29 @@ impl Parser {
                 "parameters hold literals only; objects are written outside the parentheses (4.4)",
             ),
             _ => self.expected(codes::SYNTAX_EXPECTED_VALUE, "expected a value here"),
+        }
+    }
+
+    /// An array, `[value, value, …]`, read from its `[` (3.7).
+    fn array(&mut self) -> PResult<Value> {
+        self.i += 1;
+        let mut items = Vec::new();
+        self.skip_ws()?;
+        if self.peek() == Some(']') {
+            self.i += 1;
+            return Ok(Value::Arr(items));
+        }
+        loop {
+            items.push(self.value()?);
+            self.skip_ws()?;
+            match self.peek() {
+                Some(',') => self.i += 1,
+                Some(']') => {
+                    self.i += 1;
+                    return Ok(Value::Arr(items));
+                }
+                _ => return self.err(codes::SYNTAX_ARRAY_NOT_CLOSED, "the array is not closed"),
+            }
         }
     }
 

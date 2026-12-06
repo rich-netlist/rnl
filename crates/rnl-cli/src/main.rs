@@ -586,7 +586,19 @@ fn parse_args() -> Result<Args, Said> {
     })
 }
 
+/// The stack the command runs on: the same on every platform, whatever the main thread has, such
+/// as 1 MiB on Windows, so that a record nested as deep as the runtime reads
+/// (`rnl_runtime::syntax::NESTING_LIMIT`) reads in a debug build too.
+const STACK: usize = 8 << 20;
+
 fn main() -> ExitCode {
+    // named as the main thread is, so that what a panic or an overflow says reads the same
+    let thread = std::thread::Builder::new().name("main".into()).stack_size(STACK).spawn(command);
+    let thread = thread.expect("the thread of the command starts");
+    thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn command() -> ExitCode {
     let argv: Vec<_> = std::env::args().skip(1).collect();
     if argv == ["--version"] || argv == ["-V"] {
         println!("rnl {} ({})", rnl_solve::CORE_VERSION, rnl_solve::BUILD_COMMIT);

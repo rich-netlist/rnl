@@ -8,7 +8,6 @@ use super::ctx::Ctx;
 use super::obj::*;
 use super::Interp;
 
-const MAX_DEPTH: usize = 64;
 const MAX_ORDERS: usize = 4096;
 
 struct Failure {
@@ -126,9 +125,10 @@ impl Interp<'_> {
             }
             return Ok(TableCell::Point(object));
         }
-        if depth >= MAX_DEPTH {
-            return Err(Failure { cause: None, code: codes::TABLE_TOO_DEEP,
-                message: format!("the lists of TABLE nest more than {MAX_DEPTH} deep, a limit of this implementation; the TABLE fails (3.7, 14.11)") });
+        // written, the lists are held to the limit as they are read; through the names of sets, here
+        if depth >= crate::syntax::NESTING_LIMIT {
+            return Err(Failure { cause: None, code: codes::NESTING_TOO_DEEP,
+                message: format!("the lists of TABLE nest more than {} deep, a limit of this implementation; the TABLE fails (1.6, 14.11)", crate::syntax::NESTING_LIMIT) });
         }
         let mut items = Vec::new();
         for member in self.written_items_with_failures(scene, object, 7, site, true) {

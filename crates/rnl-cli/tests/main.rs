@@ -117,6 +117,7 @@ mod member_places;
 mod modifier_handles;
 mod nested_definitions04;
 mod nested_scopes;
+mod nesting_limit;
 mod net_pools;
 mod nets;
 mod no_connect_roles04;
