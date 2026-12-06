@@ -1526,10 +1526,7 @@ impl Interp<'_> {
         let (at, items) = self.column_label(s, t)?;
         let owner = self.text_attach(t);
         let mut column = Vec::new();
-        for other in self.scenes[s].texts.clone() {
-            if self.text_attach(other) != owner {
-                continue;
-            }
+        for other in self.texts_attached_to(s, owner) {
             let Some((pos, it)) = self.column_label(s, other) else { continue };
             if pos.0 == at.0
                 && it.halign.as_deref().unwrap_or("start") == items.halign.as_deref().unwrap_or("start")
@@ -1545,6 +1542,18 @@ impl Interp<'_> {
         let index = column.iter().position(|(id, _)| *id == t)?;
         let other = column[column.len() - 1 - index].1;
         (other != at).then_some(other)
+    }
+
+    /// The texts of the scene attached to `owner`, in the order of the scene's texts.
+    fn texts_attached_to(&mut self, s: SceneId, owner: ObjId) -> Vec<ObjId> {
+        let from = self.scenes[s].texts_by_attach_len;
+        for k in from..self.scenes[s].texts.len() {
+            let text = self.scenes[s].texts[k];
+            let attach = self.text_attach(text);
+            self.scenes[s].texts_by_attach.entry(attach).or_default().push(text);
+        }
+        self.scenes[s].texts_by_attach_len = self.scenes[s].texts.len();
+        self.scenes[s].texts_by_attach.get(&owner).cloned().unwrap_or_default()
     }
 
     pub(crate) fn text_anchor(&mut self, s: SceneId, t: ObjId) -> Option<Pt> {

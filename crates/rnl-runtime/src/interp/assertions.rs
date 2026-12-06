@@ -480,7 +480,8 @@ impl Interp<'_> {
                     // as SELECT-NET reads it (10.2)
                     "wired" => {
                         let ends = self.wire_ends(s);
-                        ("is wired", "is not wired", self.routing_net_wired(s, m, &ends))
+                        let mut terminals = super::routes::NetTerminals::default();
+                        ("is wired", "is not wired", self.routing_net_wired(s, m, &ends, &mut terminals))
                     }
                     _ => return None,
                 };

@@ -41,6 +41,7 @@
 //!   has them written all the same, with the record's priority (14.8).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::diag::{codes, Code};
@@ -591,8 +592,9 @@ fn shape(points: &[Pt]) -> Option<Vec<Pt>> {
 }
 
 /// A strict wire may gain branch points, but its mode's complete geometric path stays (13.1).
-fn keeps_shape(p: &LevelProblem, s: &Solution, wire: &ProblemWire, points: &[WirePoint]) -> bool {
-    let at = |point: &PointRef| coordinate(p, s, point, Axis::X, 0).zip(coordinate(p, s, point, Axis::Y, 0));
+fn keeps_shape(located: &Located, wire: &ProblemWire, points: &[WirePoint]) -> bool {
+    let s = located.s;
+    let at = |point: &PointRef| located.coordinate(point, Axis::X, 0).zip(located.coordinate(point, Axis::Y, 0));
     let Some(anchors) = wire.anchors.iter().map(at).collect::<Option<Vec<_>>>() else {
         return false;
     };
@@ -718,6 +720,7 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
     // positions and orientations, a text keeping the axes that the file places it on by what it is
     // attached to, where the solution has it there (13.3)
     let mut placements: Vec<(Reference, [Option<f64>; 2], Option<Orient>)> = Vec::new();
+    let located = Located::new(p, solution);
     let mut sorted: Vec<&Placement> = solution.placements.iter().collect();
     sorted.sort_by_key(|pl| pl.object);
     let auxiliary = auxiliary_points(p);
@@ -764,7 +767,7 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
             orient = None;
         }
         let at = [(Axis::X, at[0]), (Axis::Y, at[1])]
-            .map(|(axis, v)| v.filter(|&v| !follows(p, solution, o, pl.object, axis, v)));
+            .map(|(axis, v)| v.filter(|&v| !located.follows(o, pl.object, axis, v)));
         let placed = at.iter().any(Option::is_some);
         if !placed && orient.is_none() {
             continue;
@@ -846,7 +849,7 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
             && wr.points.iter().any(|p| matches!(p, WirePoint::Branch(_)))
             && p.routes.iter().any(|route| wire.nets.contains(&route.net));
         let ordered = keeps_points(wire, &wr.points, splitting);
-        let strict_split = splitting && ordered && keeps_shape(p, solution, wire, &wr.points);
+        let strict_split = splitting && ordered && keeps_shape(&located, wire, &wr.points);
         if wire.mode != "auto" && !strict_split {
             notes.push(format!(
                 "the route of {}: the wire is not \"auto\" but {}, so its route was not the solver's to choose (13.1); written as given",
@@ -1008,83 +1011,107 @@ fn fixed(slot: &Slot) -> Option<f64> {
     }
 }
 
-/// The orientation of an object once the record is read: the solution's, or the one an ORIENT of
-/// the file gives, or `"R0"` (11.2).
-fn orientation(p: &LevelProblem, s: &Solution, k: usize) -> Orient {
-    let solved = s.placements.iter().find(|pl| pl.object == k).and_then(|pl| pl.orient);
-    let written = match p.objects.get(k).and_then(|o| o.orient.as_ref()) {
-        Some(OrientSlot::Fixed { code, .. }) => Some(*code),
-        _ => None,
-    };
-    solved.or(written).unwrap_or(Orient::R0)
+/// A solution with the problem it solves, its placements and the offsets of the problem's texts
+/// found by object: the first placement of each object, and the first offset of each text on each
+/// axis, as a search of them in order finds them.
+struct Located<'a> {
+    p: &'a LevelProblem,
+    s: &'a Solution,
+    placed: HashMap<usize, &'a Placement>,
+    offsets: HashMap<(usize, Axis), (&'a PointRef, f64)>,
 }
 
-/// Where a point of the problem is on an axis once the record is read (14.1): an object where the
-/// solution places it, or else where the facts of the file fix it, a text that its owner's symbol
-/// places with its owner (13.3), an object drawn at the point of its main object there (12.1); a
-/// pin turned with its object (9.2.4); the middle of the extent of a set (6.5). None for a point
-/// that neither the solution nor the file places.
-fn coordinate(p: &LevelProblem, s: &Solution, r: &PointRef, axis: Axis, depth: usize) -> Option<f64> {
-    if depth > MAX_DEPTH {
-        return None;
+impl<'a> Located<'a> {
+    fn new(p: &'a LevelProblem, s: &'a Solution) -> Located<'a> {
+        let mut placed = HashMap::new();
+        for pl in &s.placements {
+            placed.entry(pl.object).or_insert(pl);
+        }
+        let mut offsets = HashMap::new();
+        for f in &p.facts {
+            if let FactKind::Offset { text, from, axis, value } = &f.kind {
+                offsets.entry((*text, *axis)).or_insert((from, *value));
+            }
+        }
+        Located { p, s, placed, offsets }
     }
-    match r {
-        PointRef::Origin(k) => {
-            let o = p.objects.get(*k)?;
-            if let Position::At(main) = &o.position {
-                return coordinate(p, s, main, axis, depth + 1);
-            }
-            if let Some(v) = s.placements.iter().find(|pl| pl.object == *k).and_then(|pl| pl.on(axis)) {
-                return Some(v);
-            }
-            match &o.position {
-                Position::Own { x, y } => fixed(if axis == Axis::X { x } else { y }),
-                Position::InSymbol { replaced: Some((a, slot)), .. } if *a == axis => fixed(slot),
-                Position::InSymbol { owner, .. } => {
-                    let base = coordinate(p, s, &PointRef::Origin(*owner), axis, depth + 1)?;
-                    let turn = orientation(p, s, *owner);
-                    Some(base + along(turn.apply(o.symbol_local(turn)?), axis))
+
+    /// The orientation of an object once the record is read: the solution's, or the one an ORIENT
+    /// of the file gives, or `"R0"` (11.2).
+    fn orientation(&self, k: usize) -> Orient {
+        let solved = self.placed.get(&k).and_then(|pl| pl.orient);
+        let written = match self.p.objects.get(k).and_then(|o| o.orient.as_ref()) {
+            Some(OrientSlot::Fixed { code, .. }) => Some(*code),
+            _ => None,
+        };
+        solved.or(written).unwrap_or(Orient::R0)
+    }
+
+    /// Where a point of the problem is on an axis once the record is read (14.1): an object where
+    /// the solution places it, or else where the facts of the file fix it, a text that its owner's
+    /// symbol places with its owner (13.3), an object drawn at the point of its main object there
+    /// (12.1); a pin turned with its object (9.2.4); the middle of the extent of a set (6.5). None
+    /// for a point that neither the solution nor the file places.
+    fn coordinate(&self, r: &PointRef, axis: Axis, depth: usize) -> Option<f64> {
+        let p = self.p;
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match r {
+            PointRef::Origin(k) => {
+                let o = p.objects.get(*k)?;
+                if let Position::At(main) = &o.position {
+                    return self.coordinate(main, axis, depth + 1);
                 }
-                Position::At(_) => None,
+                if let Some(v) = self.placed.get(k).and_then(|pl| pl.on(axis)) {
+                    return Some(v);
+                }
+                match &o.position {
+                    Position::Own { x, y } => fixed(if axis == Axis::X { x } else { y }),
+                    Position::InSymbol { replaced: Some((a, slot)), .. } if *a == axis => fixed(slot),
+                    Position::InSymbol { owner, .. } => {
+                        let base = self.coordinate(&PointRef::Origin(*owner), axis, depth + 1)?;
+                        let turn = self.orientation(*owner);
+                        Some(base + along(turn.apply(o.symbol_local(turn)?), axis))
+                    }
+                    Position::At(_) => None,
+                }
+            }
+            PointRef::Pin { object, pin, .. }
+            | PointRef::SymbolPin { object, pin, .. }
+            | PointRef::PinPosition { object, pin, .. } => {
+                let o = p.objects.get(*object)?;
+                let pos = p.symbols.get(o.symbol?)?.pins.get(*pin)?.pos;
+                let base = self.coordinate(&PointRef::Origin(*object), axis, depth + 1)?;
+                Some(base + along(self.orientation(*object).apply(pos), axis))
+            }
+            PointRef::Centre(members) => {
+                let mut values = members.iter().map(|m| self.coordinate(m, axis, depth + 1));
+                let first = values.next()??;
+                let (lo, hi) = values.try_fold((first, first), |(lo, hi), v| v.map(|v| (lo.min(v), hi.max(v))))?;
+                Some((lo + hi) / 2.0)
             }
         }
-        PointRef::Pin { object, pin, .. }
-        | PointRef::SymbolPin { object, pin, .. }
-        | PointRef::PinPosition { object, pin, .. } => {
-            let o = p.objects.get(*object)?;
-            let pos = p.symbols.get(o.symbol?)?.pins.get(*pin)?.pos;
-            let base = coordinate(p, s, &PointRef::Origin(*object), axis, depth + 1)?;
-            Some(base + along(orientation(p, s, *object).apply(pos), axis))
-        }
-        PointRef::Centre(members) => {
-            let mut values = members.iter().map(|m| coordinate(p, s, m, axis, depth + 1));
-            let first = values.next()??;
-            let (lo, hi) = values.try_fold((first, first), |(lo, hi), v| v.map(|v| (lo.min(v), hi.max(v))))?;
-            Some((lo + hi) / 2.0)
-        }
     }
-}
 
-/// Whether the solution has object `k`, `o`, at `v` on an axis on which the file places it by
-/// what it is attached to (13.3): a text by its offset on that axis, or by its owner's symbol on an
-/// axis that the scene does not replace (9.2.5), within [`TOL`]. The record then writes no PLACE
-/// there, which would replace it. A text attached to a point that neither the solution nor the
-/// file places follows it all the same.
-fn follows(p: &LevelProblem, s: &Solution, o: &ProblemObject, k: usize, axis: Axis, v: f64) -> bool {
-    let offset = p.facts.iter().find_map(|f| match &f.kind {
-        FactKind::Offset { text, from, axis: a, value } if *text == k && *a == axis => Some((from, *value)),
-        _ => None,
-    });
-    let target = match (&o.position, offset) {
-        (_, Some((from, value))) => coordinate(p, s, from, axis, 0).map(|c| c + value),
-        (position @ Position::InSymbol { owner, .. }, None) if position.from_symbol(axis) => {
-            let base = coordinate(p, s, &PointRef::Origin(*owner), axis, 0);
-            let turn = orientation(p, s, *owner);
-            base.zip(o.symbol_local(turn)).map(|(c, local)| c + along(turn.apply(local), axis))
-        }
-        _ => return false,
-    };
-    target.is_none_or(|t| (v - t).abs() <= TOL)
+    /// Whether the solution has object `k`, `o`, at `v` on an axis on which the file places it by
+    /// what it is attached to (13.3): a text by its offset on that axis, or by its owner's symbol on
+    /// an axis that the scene does not replace (9.2.5), within [`TOL`]. The record then writes no
+    /// PLACE there, which would replace it. A text attached to a point that neither the solution
+    /// nor the file places follows it all the same.
+    fn follows(&self, o: &ProblemObject, k: usize, axis: Axis, v: f64) -> bool {
+        let offset = self.offsets.get(&(k, axis)).copied();
+        let target = match (&o.position, offset) {
+            (_, Some((from, value))) => self.coordinate(from, axis, 0).map(|c| c + value),
+            (position @ Position::InSymbol { owner, .. }, None) if position.from_symbol(axis) => {
+                let base = self.coordinate(&PointRef::Origin(*owner), axis, 0);
+                let turn = self.orientation(*owner);
+                base.zip(o.symbol_local(turn)).map(|(c, local)| c + along(turn.apply(local), axis))
+            }
+            _ => return false,
+        };
+        target.is_none_or(|t| (v - t).abs() <= TOL)
+    }
 }
 
 /// Whether a fact of the file fixes the coordinate of an object on an axis at `v`, within [`TOL`]
