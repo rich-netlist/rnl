@@ -56,8 +56,11 @@ impl Core {
     /// Start the thread; it ends when the last handle is dropped.
     pub fn new() -> Core {
         let (jobs, queue) = channel::<Job>();
+        // the stack the core reads on, larger than the command line's and a thread's 2 MiB: the
+        // core's limits of nesting and evaluation keep it well within (1.6)
         std::thread::Builder::new()
             .name("rnl-core".into())
+            .stack_size(64 << 20)
             .spawn(move || {
                 let mut drawn = Drawn::default();
                 for job in queue {
