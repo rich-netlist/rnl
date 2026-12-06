@@ -941,7 +941,15 @@ impl Reader<'_, '_> {
             lv.ignores_case = true;
         }
         lv.ports = ports;
-        let id = self.cx.doc.add_level(lv, Some(st.cur));
+        let parent = match self.cx.doc.subckt_nested_too_deep(st.cur) {
+            Some(instead) => {
+                let message = self.cx.doc.subckt_too_deep_message(name, instead);
+                self.cx.sink.error(codes::HOST_SUBCKT_TOO_DEEP, message, Some(Loc::line(fname, no)));
+                instead
+            }
+            None => st.cur,
+        };
+        let id = self.cx.doc.add_level(lv, Some(parent));
         self.cx.doc.add_subckt(id);
         st.stack.push((st.cur, st.circ, st.mode));
         st.cur = id;

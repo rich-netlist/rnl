@@ -50,6 +50,13 @@ pub struct ParamValue {
     pub number: Option<f64>,
 }
 
+/// How deep the number of a parameter is evaluated at most: the parameters whose values refer to
+/// others, one inside another, and the parentheses, signs, powers and function calls of the
+/// expressions they are written in, counted together. Each level takes stack, most of all in the
+/// WebAssembly module, where a chain of 10,000 parameters or 10,000 parentheses ran out of it;
+/// hand-written values nest a few levels. A value deeper than this has no number, with a hint.
+pub(crate) const MOST_DEPTH: usize = 64;
+
 #[derive(Clone, Debug)]
 enum Entry {
     Text(String),
@@ -67,6 +74,8 @@ struct Env {
     /// The values being evaluated, each one needed by the one before it.
     busy: Vec<(usize, usize)>,
     cycles: BTreeSet<String>,
+    /// Whether an evaluation went deeper than [`MOST_DEPTH`] since it was last cleared.
+    too_deep: bool,
 }
 
 impl Env {
@@ -80,15 +89,20 @@ impl Env {
 
     /// The value `name` has, looked for from the scope `from` outwards; a later one of a scope
     /// hides an earlier one.
-    fn lookup(&mut self, from: usize, name: &str) -> Option<f64> {
+    fn lookup(&mut self, from: usize, name: &str, depth: usize) -> Option<f64> {
         let (f, k) = (from..self.frames.len())
             .find_map(|f| self.frames[f].iter().rposition(|(n, _)| self.same(n, name)).map(|k| (f, k)))?;
-        self.get(f, k)
+        self.get(f, k, depth)
     }
 
-    fn get(&mut self, f: usize, k: usize) -> Option<f64> {
+    /// The number of the value `k` of the scope `f`, needed `depth` deep.
+    fn get(&mut self, f: usize, k: usize, depth: usize) -> Option<f64> {
         if let Some(v) = self.memo[f][k] {
             return v;
+        }
+        if depth >= MOST_DEPTH {
+            self.too_deep = true;
+            return None;
         }
         if let Some(start) = self.busy.iter().position(|b| *b == (f, k)) {
             let cycle: Vec<String> = self.busy[start..].iter().map(|(f, k)| self.frames[*f][*k].0.clone()).collect();
@@ -99,7 +113,10 @@ impl Env {
         let v = match self.frames[f][k].1.clone() {
             Entry::Text(t) => {
                 let spectre = self.spectre;
-                evaluate(&t, spectre, &mut |n| self.lookup(f, n))
+                let mut deep = false;
+                let v = evaluate(&t, spectre, depth, &mut |n, d| self.lookup(f, n, d), &mut deep);
+                self.too_deep |= deep;
+                v
             }
             Entry::Fixed(v) => v,
             Entry::Unset => None,
@@ -121,7 +138,10 @@ impl Env {
 
     fn evaluate(&mut self, text: &str) -> Option<f64> {
         let spectre = self.spectre;
-        evaluate(text, spectre, &mut |n| self.lookup(0, n)).filter(|x| x.is_finite())
+        let mut deep = false;
+        let v = evaluate(text, spectre, 0, &mut |n, d| self.lookup(0, n, d), &mut deep);
+        self.too_deep |= deep;
+        v.filter(|x| x.is_finite())
     }
 }
 
@@ -181,11 +201,30 @@ impl<'d> Params<'d> {
             Some((lv, &b.params))
         });
         let mut params = Params { doc, bound, globals, envs: HashMap::new() };
-        // parameters whose defaults refer to each other have no number
+        // parameters whose defaults refer to each other, or nest too deep, have no number
         for (lv, level) in doc.levels.iter().enumerate().filter(|(_, l)| l.kind == LevelKind::Subckt) {
             let env = params.env(lv);
-            for k in 0..level.params.len() {
-                env.get(0, k);
+            let mut deep = Vec::new();
+            for (k, (name, _)) in level.params.iter().enumerate() {
+                env.too_deep = false;
+                env.get(0, k, 0);
+                if env.too_deep {
+                    deep.push(name.clone());
+                }
+            }
+            if !deep.is_empty() {
+                notes.push((
+                    "hint",
+                    codes::VIEW_PARAMS_TOO_DEEP,
+                    format!(
+                        "the parameters {} of subcircuit {} are evaluated more than {MOST_DEPTH} deep, in the \
+                         parameters they refer to and the parentheses of their expressions, a limit of this \
+                         implementation, so they have no number",
+                        deep.join(", "),
+                        level.name
+                    ),
+                    Some(Loc::line(&level.file, level.line)),
+                ));
             }
             if !env.cycles.is_empty() {
                 let names: Vec<String> = env.cycles.iter().cloned().collect();
@@ -227,7 +266,7 @@ impl<'d> Params<'d> {
                     (None, Some(d)) => (Some(d.clone()), "default"),
                     (None, None) => (None, "unset"),
                 };
-                SubcktParam { name: name.clone(), default, value, number: env.get(0, k), from }
+                SubcktParam { name: name.clone(), default, value, number: env.get(0, k, 0), from }
             })
             .collect()
     }
@@ -278,7 +317,7 @@ impl<'d> Params<'d> {
                     (None, Some(d)) => (Some(d.clone()), "default"),
                     (None, None) => (None, "unset"),
                 };
-                SubcktParam { name: name.clone(), default, value, number: env.get(0, k), from }
+                SubcktParam { name: name.clone(), default, value, number: env.get(0, k, 0), from }
             })
             .collect();
         if subckt {
@@ -329,6 +368,7 @@ fn scopes(
         memo,
         busy: Vec::new(),
         cycles: BTreeSet::new(),
+        too_deep: false,
     }
 }
 
@@ -360,8 +400,16 @@ fn distance(a: &str, b: &str) -> usize {
 
 /// The number `text` comes to, names looked up with `lookup`; none when it does not come to one.
 /// `spectre` reads scale factors as Spectre does, by case (`M` is mega, `m` milli); otherwise as
-/// SPICE does, without case (`meg` is mega, `m` milli).
-pub(crate) fn evaluate(text: &str, spectre: bool, lookup: &mut dyn FnMut(&str) -> Option<f64>) -> Option<f64> {
+/// SPICE does, without case (`meg` is mega, `m` milli). It is evaluated `depth` deep, and goes at
+/// most [`MOST_DEPTH`] deep, its names looked up as deep as they are written; past that it has no
+/// number, and `too_deep` is set.
+pub(crate) fn evaluate(
+    text: &str,
+    spectre: bool,
+    depth: usize,
+    lookup: &mut dyn FnMut(&str, usize) -> Option<f64>,
+    too_deep: &mut bool,
+) -> Option<f64> {
     let mut t = text.trim();
     // a SPICE expression in braces or single quotes; a double-quoted text is a string
     loop {
@@ -375,9 +423,10 @@ pub(crate) fn evaluate(text: &str, spectre: bool, lookup: &mut dyn FnMut(&str) -
         }
     }
     let tokens = lex(t, spectre)?;
-    let mut p = Parser { tokens, at: 0, lookup };
-    let v = p.sum()?;
-    (p.at == p.tokens.len()).then_some(v)
+    let mut p = Parser { tokens, at: 0, lookup, depth, too_deep: false };
+    let v = p.sum();
+    *too_deep |= p.too_deep;
+    (p.at == p.tokens.len()).then_some(v?)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -486,7 +535,10 @@ fn scale(unit: &str, spectre: bool) -> f64 {
 struct Parser<'l> {
     tokens: Vec<Tok>,
     at: usize,
-    lookup: &'l mut dyn FnMut(&str) -> Option<f64>,
+    lookup: &'l mut dyn FnMut(&str, usize) -> Option<f64>,
+    /// How deep it is: every nesting of the grammar goes through [`Parser::unary`].
+    depth: usize,
+    too_deep: bool,
 }
 
 impl Parser<'_> {
@@ -530,6 +582,17 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Option<f64> {
+        if self.depth >= MOST_DEPTH {
+            self.too_deep = true;
+            return None;
+        }
+        self.depth += 1;
+        let v = self.signed();
+        self.depth -= 1;
+        v
+    }
+
+    fn signed(&mut self) -> Option<f64> {
         if self.eat(&Tok::Op('-')) {
             return Some(-self.unary()?);
         }
@@ -577,7 +640,7 @@ impl Parser<'_> {
                     }
                     return function(&name.to_lowercase(), &args);
                 }
-                (self.lookup)(&name)
+                (self.lookup)(&name, self.depth)
             }
             _ => None,
         }
@@ -705,11 +768,20 @@ Xc n3 0 cyc
     }
 
     fn eval(text: &str, spectre: bool) -> Option<f64> {
-        evaluate(text, spectre, &mut |n| match n {
-            "w" | "W" => Some(2e-6),
-            "l" => Some(1e-7),
-            _ => None,
-        })
+        let mut deep = false;
+        let v = evaluate(
+            text,
+            spectre,
+            0,
+            &mut |n, _| match n {
+                "w" | "W" => Some(2e-6),
+                "l" => Some(1e-7),
+                _ => None,
+            },
+            &mut deep,
+        );
+        assert!(!deep, "{text}");
+        v
     }
 
     fn close(a: Option<f64>, b: f64) -> bool {
@@ -759,5 +831,79 @@ Xc n3 0 cyc
         assert_eq!(eval("myfunc(1)", false), None);
         assert_eq!(eval("(1 + 2", false), None);
         assert_eq!(eval("", false), None);
+    }
+
+    /// The number of `text` with no names, and whether it went too deep.
+    fn deep(text: &str) -> (Option<f64>, bool) {
+        let mut deep = false;
+        let v = evaluate(text, false, 0, &mut |_, _| None, &mut deep);
+        (v, deep)
+    }
+
+    #[test]
+    fn expressions_are_evaluated_as_deep_as_the_limit() {
+        // the expression is one level, and each pair of parentheses, sign and power one more
+        let parens = |n: usize| format!("'{}1{}'", "(".repeat(n), ")".repeat(n));
+        assert_eq!(deep(&parens(MOST_DEPTH - 1)), (Some(1.0), false));
+        assert_eq!(deep(&parens(MOST_DEPTH)), (None, true));
+        let signs = |n: usize| format!("{}1", "-".repeat(n));
+        assert_eq!(deep(&signs(MOST_DEPTH - 1)), (Some(-1.0), false));
+        assert_eq!(deep(&signs(MOST_DEPTH)), (None, true));
+        let powers = |n: usize| vec!["1"; n + 1].join("^");
+        assert_eq!(deep(&powers(MOST_DEPTH - 1)), (Some(1.0), false));
+        assert_eq!(deep(&powers(MOST_DEPTH)), (None, true));
+        // however deep, without running out of stack
+        assert_eq!(deep(&parens(100_000)), (None, true));
+        assert_eq!(deep(&signs(100_000)), (None, true));
+        // and a long flat expression is one level
+        assert_eq!(deep(&vec!["1"; 10_000].join("+")), (Some(10_000.0), false));
+    }
+
+    #[test]
+    fn parameters_are_evaluated_as_deep_as_the_limit_with_their_expressions() {
+        // a default that refers to a chain of `n` parameters, each written in `p` parentheses
+        let numbers = |n: usize, p: usize| {
+            let mut text = String::from(
+                "* t
+",
+            );
+            for k in 0..n {
+                text += &format!(
+                    ".param p{k}='{}p{}{}'
+",
+                    "(".repeat(p),
+                    k + 1,
+                    ")".repeat(p)
+                );
+            }
+            text += &format!(
+                ".param p{n}=1
+.subckt s a b w=p0 v=2
+R1 a b 1k
+.ends
+X1 n1 n2 s
+.end
+"
+            );
+            let files = crate::MemoryProvider::new().with("/w/n.sp", &text);
+            let doc = crate::read_host("/w/n.sp", None, &files, &mut rnl_runtime::diag::Sink::new()).unwrap();
+            let (mut params, notes) = Params::new(&doc, None);
+            let s = doc.levels.iter().position(|l| l.name == "s").unwrap();
+            let own: Vec<Option<f64>> = params.level(s).iter().map(|q| q.number).collect();
+            let told =
+                notes.iter().filter(|n| n.1 == codes::VIEW_PARAMS_TOO_DEEP).map(|n| n.2.clone()).collect::<Vec<_>>();
+            (own, told)
+        };
+        // w is one level, each parameter and each pair of parentheses one more, and the 1 at the end
+        assert_eq!(numbers(MOST_DEPTH - 2, 0), (vec![Some(1.0), Some(2.0)], vec![]));
+        let (own, told) = numbers(MOST_DEPTH - 1, 0);
+        assert_eq!(own, [None, Some(2.0)]);
+        assert_eq!(told.len(), 1);
+        assert!(told[0].starts_with("the parameters w of subcircuit s are evaluated more than 64 deep"), "{told:?}");
+        // counted together
+        assert_eq!(numbers(MOST_DEPTH / 2 - 1, 1).0, [Some(1.0), Some(2.0)]);
+        assert_eq!(numbers(MOST_DEPTH / 2, 1).0, [None, Some(2.0)]);
+        // a chain however long, without running out of stack
+        assert_eq!(numbers(20_000, 0).0, [None, Some(2.0)]);
     }
 }

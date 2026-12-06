@@ -885,7 +885,15 @@ impl Reader<'_, '_> {
                 let toks = subckt_tokens(stripped);
                 let toks: Vec<&str> = toks.iter().map(String::as_str).collect();
                 let name = toks.get(1).copied().unwrap_or("?");
-                let sub = self.new_level(LevelKind::Subckt, name, &fname, path, cur, true, no);
+                let parent = match self.cx.doc.subckt_nested_too_deep(cur) {
+                    Some(instead) => {
+                        let message = self.cx.doc.subckt_too_deep_message(name, instead);
+                        self.cx.sink.error(codes::HOST_SUBCKT_TOO_DEEP, message, Some(Loc::line(&fname, no)));
+                        instead
+                    }
+                    None => cur,
+                };
+                let sub = self.new_level(LevelKind::Subckt, name, &fname, path, parent, true, no);
                 let (ports, params) = subckt_ports(&toks[2.min(toks.len())..]);
                 self.cx.doc.levels[sub].ports = ports;
                 subckt_more = (!params).then_some(sub);

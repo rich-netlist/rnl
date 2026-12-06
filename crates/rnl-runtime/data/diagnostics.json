@@ -4709,6 +4709,13 @@
    "sections": []
   },
   {
+   "number": "RNL8717",
+   "name": "view-params-too-deep",
+   "severity": "hint",
+   "message": "the parameters {names} of subcircuit {subckt} are evaluated more than {limit} deep, in the parameters they refer to and the parentheses of their expressions, a limit of this implementation, so they have no number",
+   "sections": []
+  },
+  {
    "number": "RNL9000",
    "name": "host-element-defined-twice",
    "severity": "error",
@@ -4799,6 +4806,15 @@
    "message": "{directive} needs {operand}; the directive is ignored (2.2)",
    "sections": [
     "2.2"
+   ]
+  },
+  {
+   "number": "RNL9013",
+   "name": "host-subckt-too-deep",
+   "severity": "error",
+   "message": "subcircuit definitions nest more than {limit} deep, a limit of this implementation; {name} is read as if it were defined in {subcircuit|file} {where} (1.6)",
+   "sections": [
+    "1.6"
    ]
   },
   {

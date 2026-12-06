@@ -62,6 +62,69 @@ fn an_unclosed_subcircuit_is_named_at_its_declaration() {
 }
 
 #[test]
+fn subcircuit_definitions_nested_past_the_limit_are_read_in_the_deepest_one() {
+    use rnl_runtime::host::{LevelKind, MOST_SUBCKT_NESTING as MOST};
+    for spectre in [false, true] {
+        // `n` definitions, each written in the one before
+        let nest = |n: usize| {
+            let mut body = String::new();
+            for k in 0..n {
+                body += &if spectre {
+                    format!(
+                        "subckt s{k} (a)
+"
+                    )
+                } else {
+                    format!(
+                        ".subckt s{k} a
+"
+                    )
+                };
+            }
+            for k in (0..n).rev() {
+                body += &if spectre {
+                    format!(
+                        "ends s{k}
+"
+                    )
+                } else {
+                    format!(
+                        ".ends s{k}
+"
+                    )
+                };
+            }
+            one("0.4", &body, spectre)
+        };
+        let depth = |r: &Interpretation, name: &str| {
+            let lv = r.doc.levels.iter().position(|l| l.name == name).unwrap();
+            r.doc.ancestors(lv).iter().filter(|a| r.doc.levels[**a].kind == LevelKind::Subckt).count() + 1
+        };
+        let r = nest(MOST);
+        assert!(r.diagnostics().iter().all(|d| d.code != codes::HOST_SUBCKT_TOO_DEEP));
+        assert_eq!(depth(&r, &format!("s{}", MOST - 1)), MOST);
+        // the definitions past the limit are read in the deepest one's parent, each with an error
+        let r = nest(MOST + 2);
+        let deep: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::HOST_SUBCKT_TOO_DEEP).collect();
+        assert_eq!(deep.len(), 2, "{deep:?}");
+        assert_eq!(
+            deep[0].message,
+            format!(
+                "subcircuit definitions nest more than {MOST} deep, a limit of this implementation; s{MOST} is read \
+                 as if it were defined in subcircuit s{} (1.6)",
+                MOST - 2
+            )
+        );
+        assert_eq!(deep[0].loc.as_ref().unwrap().line, MOST as u32 + 3);
+        for k in [MOST - 1, MOST, MOST + 1] {
+            assert_eq!(depth(&r, &format!("s{k}")), MOST);
+        }
+        // and the ends still close the definitions they name: no error of a missing one
+        assert!(r.diagnostics().iter().all(|d| d.code != codes::HOST_SUBCKT_NO_ENDS));
+    }
+}
+
+#[test]
 fn nested_unclosed_subcircuits_are_all_identified() {
     for spectre in [false, true] {
         let r = one(
