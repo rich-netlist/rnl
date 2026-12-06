@@ -667,3 +667,62 @@ fn a_package_is_found_by_what_its_header_record_declares() {
         }
     }
 }
+
+/// The body of the packages of the tests of versions: a package with no body is an alias package (16.5).
+const BODY: &str = "%here = (0, 0)";
+
+/// The version of each package in effect at the root of `t.sp`, by name.
+fn versions_in_effect<'a>(r: &'a Interpretation, names: &[String]) -> Vec<&'a str> {
+    let top = level(r, "t.sp");
+    names.iter().map(|n| package(top, n).version.as_str()).collect()
+}
+
+#[test]
+fn the_versions_of_references_settle_however_many_rounds_they_take() {
+    // `t`, written in the file, references y 1.0, z 1.0 and n0 … n11 1.1; y references z 1.1, so
+    // z is 1.1 and z 1.0, which alone references n0 1.2, is not followed. n0 1.1 references n1 1.2,
+    // and each n(i) 1.2 the next n(i+1) 1.2. Following only the versions chosen, n0 settles on 1.1,
+    // then n1 on 1.2 a round later, and so on: a round a name (16.2).
+    let k = 12;
+    let n = |i: usize| format!("n{i}");
+    let mut files = MemoryProvider::new()
+        .with("y.rnl", &pk("y", "1.0", &[("z", "1.1", "z11.rnl")], BODY))
+        .with("z10.rnl", &pk("z", "1.0", &[("n0", "1.2", "n0-12.rnl")], BODY))
+        .with("z11.rnl", &pk("z", "1.1", &[], BODY));
+    for i in 0..k {
+        let (next, next_path) = (n(i + 1), format!("n{}-12.rnl", i + 1));
+        let to_next = [(next.as_str(), "1.2", next_path.as_str())];
+        let older: &[(&str, &str, &str)] = if i == 0 { &to_next } else { &[] };
+        let newer: &[(&str, &str, &str)] = if i + 1 < k { &to_next } else { &[] };
+        files.insert(&format!("n{i}-11.rnl"), &pk(&n(i), "1.1", older, BODY));
+        files.insert(&format!("n{i}-12.rnl"), &pk(&n(i), "1.2", newer, BODY));
+    }
+    let paths: Vec<String> = (0..k).map(|i| format!("n{i}-11.rnl")).collect();
+    let mut refs = vec![("y", "1.0", "y.rnl"), ("z", "1.0", "z10.rnl")];
+    let names: Vec<String> = (0..k).map(n).collect();
+    refs.extend(names.iter().zip(&paths).map(|(name, path)| (name.as_str(), "1.1", path.as_str())));
+    files.insert("t.rnl", &pk("t", "1.0", &refs, BODY));
+    files.insert("t.sp", &doc_with("@USE-PACKAGE(name=\"t\", version=\"1.0\", path=\"t.rnl\")", "", NETLIST));
+    let r = read(&files, "t.sp");
+    assert_eq!(errors(&r), "");
+    let mut want = vec!["1.1"];
+    want.extend(["1.2"; 11]);
+    assert_eq!(versions_in_effect(&r, &names), want);
+    assert_eq!(versions_in_effect(&r, &["z".to_string()]), ["1.1"]);
+}
+
+#[test]
+fn versions_of_references_that_go_round_without_settling_stop() {
+    // a 1.0 references b 1.1 and b 1.0 references a 1.1: with both newer versions chosen, neither
+    // older one is followed and both newer ones go; with both older ones chosen, both come back
+    let files = MemoryProvider::new()
+        .with("a10.rnl", &pk("a", "1.0", &[("b", "1.1", "b11.rnl")], BODY))
+        .with("a11.rnl", &pk("a", "1.1", &[], BODY))
+        .with("b10.rnl", &pk("b", "1.0", &[("a", "1.1", "a11.rnl")], BODY))
+        .with("b11.rnl", &pk("b", "1.1", &[], BODY))
+        .with("t.rnl", &pk("t", "1.0", &[("a", "1.0", "a10.rnl"), ("b", "1.0", "b10.rnl")], BODY))
+        .with("t.sp", &doc_with("@USE-PACKAGE(name=\"t\", version=\"1.0\", path=\"t.rnl\")", "", NETLIST));
+    let r = read(&files, "t.sp");
+    assert_eq!(errors(&r), "");
+    assert_eq!(versions_in_effect(&r, &["a".to_string(), "b".to_string()]), ["1.0", "1.0"]);
+}

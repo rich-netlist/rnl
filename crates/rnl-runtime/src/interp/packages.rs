@@ -481,12 +481,13 @@ impl Interp<'_> {
             eff.failed.extend(full[i].1.iter().copied());
         }
         // the version of each name brought in by references alone, until it stays the same: only
-        // the references of the version chosen are followed
+        // the references of the version chosen are followed. Choices that come back to one made
+        // before go round without settling: the last one is kept, with what its references bring in.
         let mut chosen: HashMap<String, UnitId> = HashMap::new();
-        let mut cands = Cands::default();
+        let mut tried: Vec<HashMap<String, UnitId>> = Vec::new();
         let mut seen: HashMap<usize, Vec<String>> = HashMap::new();
-        for _ in 0..8 {
-            cands = Cands::default();
+        let cands = loop {
+            let mut cands = Cands::default();
             seen.clear();
             for &i in &tops {
                 let mut path = vec![uses[i].name.clone()];
@@ -501,11 +502,11 @@ impl Interp<'_> {
                     next.insert(n.clone(), self.newest(&cands.by[n]));
                 }
             }
-            if next == chosen {
-                break;
+            if next == chosen || tried.contains(&next) {
+                break cands;
             }
-            chosen = next;
-        }
+            tried.push(std::mem::replace(&mut chosen, next));
+        };
         self.version_diagnostics(uses, &direct, &chosen, &cands, &mut eff);
         // what is in effect, in the order first met
         let mut order: Vec<&String> = Vec::new();
