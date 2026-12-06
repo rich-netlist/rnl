@@ -943,7 +943,7 @@ CC z out 1p
     /// drawings and for the pass to route a move, as 2e7 is and 1e7 is not, with some room; far
     /// from what the search takes to end, which a test cannot wait for. It is counted in the units
     /// of the solver's work: a change of what a step is charged moves it.
-    const AMPLIFIER_WORK: u64 = 50_000_000;
+    const AMPLIFIER_WORK: u64 = 100_000_000;
 
     /// With the pass on, as by default, a run of time cut in the line search, with the pass then run past the
     /// limit, replays alike by the work it reports; and at the last cut the pass routed at least

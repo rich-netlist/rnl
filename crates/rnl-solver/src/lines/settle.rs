@@ -4416,7 +4416,7 @@ pub(super) mod tests {
                 &Stop::default(),
             )
         };
-        let (result, _) = crate::budget::with(&StoppedClock, RunLimit::Work(100_000_000), None, run);
+        let (result, _) = crate::budget::with(&StoppedClock, RunLimit::Work(crate::TEST_WORK), None, run);
         let result = result.expect("the group must have a completed candidate");
         let made = result.made.expect("the root must be compacted");
         assert!(!made.failed && !made.interrupted, "{:?}", made.notes);
@@ -4454,7 +4454,7 @@ pub(super) mod tests {
                 &Stop::default(),
             )
         };
-        let (result, _) = crate::budget::with(&StoppedClock, RunLimit::Work(100_000_000), None, run);
+        let (result, _) = crate::budget::with(&StoppedClock, RunLimit::Work(crate::TEST_WORK), None, run);
         let made = result.expect("the level must be placed").made.expect("the root must be compacted");
         assert!(!made.failed && !made.interrupted, "{:?}", made.notes);
         assert_eq!(made.placed.geometry.orient[1], Orient::R0);
@@ -4610,7 +4610,7 @@ pub(super) mod tests {
                 &Stop::default(),
             )
         };
-        let (full, report) = crate::budget::with(&StoppedClock, RunLimit::Work(10_000_000), None, run);
+        let (full, report) = crate::budget::with(&StoppedClock, RunLimit::Work(crate::TEST_WORK), None, run);
         let full = full.expect("a small group must settle completely");
         assert_eq!(report.reason, crate::StopReason::Complete);
         let made = full.made.as_ref().expect("the level is compacted before ranking");

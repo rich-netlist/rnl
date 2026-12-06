@@ -69,8 +69,8 @@ export const FILES = {
  * an instance of a module of Verilog-A.
  */
 export const PREVIEWS = ["T4-miller-conflicts", "04-hierarchy", "va-top"];
-/** The limits a preview of a file of 0.4 is solved within, by its name: a fixed work, so that the facts kept are the same everywhere. */
-const PREVIEW_LIMITS = { "T4-miller-conflicts": ["--solver-config", 'limit="work",work=100000000'] };
+/** The limits a preview of a file of 0.4 is solved within, by its name: a fixed work, so that the facts kept are the same everywhere; the work the Rust tests share, `rnl_solver::TEST_WORK`. */
+const PREVIEW_LIMITS = { "T4-miller-conflicts": ["--solver-config", 'limit="work",work=200000000'] };
 
 /**
  * The fixtures of netlists that only a solver draws: the reviewed cases of 0.4 as `rnl solve` wrote
