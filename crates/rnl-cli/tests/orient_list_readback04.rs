@@ -108,7 +108,7 @@ fn higher_priority_scalar_still_rejects_disjoint_lower_list() {
 }
 
 #[test]
-fn truncated_conflict_enumeration_is_explicitly_incomplete() {
+fn a_conflict_with_many_lists_names_every_one() {
     let mut facts = String::from("#R1 @ORIENT(\"R90\");\n");
     for _ in 0..17 {
         facts.push_str("* #R1 @ORIENT([\"R0\",\"MY\"]);\n");
@@ -118,9 +118,9 @@ fn truncated_conflict_enumeration_is_explicitly_incomplete() {
     assert_eq!(drops(&r), 1, "{:?}", r.diagnostics());
     assert_eq!(direction(&r), Orient::R0);
     assert!(
-        r.diagnostics()
-            .iter()
-            .any(|d| d.message.contains("orientation [R0, MY]") && d.message.contains("this list may not be complete")),
+        r.diagnostics().iter().any(|d| d.message.contains("orientation [R0, MY]")
+            && d.message.matches(", nor with ").count() == 16
+            && !d.message.contains("may not be complete")),
         "{:?}",
         r.diagnostics()
     );

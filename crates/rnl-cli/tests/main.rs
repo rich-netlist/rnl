@@ -23,6 +23,7 @@ mod bundle_terminals;
 mod bus_taps04;
 mod cli;
 mod coincident_route04;
+mod conflict_sets;
 mod conflicts;
 mod conformance;
 mod constraint_members;
