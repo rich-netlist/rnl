@@ -301,16 +301,25 @@ impl Terms {
     }
 
     /// `self += a * x`, updating `cols[v]` for row `r` only where a variable enters or leaves
-    /// this row.
-    fn axpy_with_cols(&mut self, x: &[(Var, Q)], a: &Q, cols: &mut [BTreeSet<usize>], r: usize) {
+    /// this row. A small row is merged into `spare`, which then holds the row's old buffer, empty,
+    /// for the next row: the rows a pivot rewrites share two buffers instead of one each.
+    fn axpy_with_cols(
+        &mut self,
+        x: &[(Var, Q)],
+        a: &Q,
+        cols: &mut [BTreeSet<usize>],
+        r: usize,
+        spare: &mut Vec<(Var, Q)>,
+    ) {
         if a.is_zero() || x.is_empty() {
             return;
         }
         match self {
-            Self::Small(acc) => {
-                let old = std::mem::take(acc);
-                acc.reserve(old.len() + x.len());
-                let mut old = old.into_iter().peekable();
+            Self::Small(row) => {
+                let mut acc = std::mem::take(spare);
+                acc.clear();
+                acc.reserve(row.len() + x.len());
+                let mut old = row.drain(..).peekable();
                 let mut x = x.iter().peekable();
                 loop {
                     match (old.peek(), x.peek()) {
@@ -334,8 +343,10 @@ impl Terms {
                         (None, None) => break,
                     }
                 }
-                if acc.len() > LARGE_ROW_THRESHOLD {
-                    let map: BTreeMap<Var, Q> = std::mem::take(acc).into_iter().collect();
+                drop(old);
+                *spare = std::mem::replace(row, acc);
+                if row.len() > LARGE_ROW_THRESHOLD {
+                    let map: BTreeMap<Var, Q> = std::mem::take(row).into_iter().collect();
                     *self = Self::Large(map);
                 }
             }
@@ -405,6 +416,8 @@ pub(crate) struct Simplex<T> {
     /// [`Simplex::check`] chooses by Bland's rule once variables have left the basis again this
     /// many times within one check ([`BLAND_AFTER`]).
     bland_after: u64,
+    /// A buffer that the rows a pivot rewrites are merged into in turn ([`Terms::axpy_with_cols`]).
+    spare: Vec<(Var, Q)>,
 }
 
 /// How many times variables may leave the basis again within one [`Simplex::check`] before it
@@ -439,6 +452,7 @@ impl<T: Clone + Ord> Simplex<T> {
             pivots: 0,
             pivot_limit: None,
             bland_after: BLAND_AFTER,
+            spare: Vec::new(),
         }
     }
 
@@ -1079,7 +1093,7 @@ impl<T: Clone + Ord> Simplex<T> {
             if let Some(c) = row.terms.remove(xj) {
                 self.cols[xj].remove(&k);
                 self.total_terms -= row.terms.len() + 1;
-                row.terms.axpy_with_cols(&def, &c, &mut self.cols, k);
+                row.terms.axpy_with_cols(&def, &c, &mut self.cols, k, &mut self.spare);
                 self.total_terms += row.terms.len();
                 if let Some((wr, out)) = watch.as_mut() {
                     if *wr == k {

@@ -37,10 +37,23 @@ pub(crate) enum Q {
 }
 
 fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    // in 64 bits while both fit, as nearly always: the same steps, without 128-bit division
+    if let (Ok(mut a), Ok(mut b)) = (u64::try_from(a), u64::try_from(b)) {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        return u128::from(a);
+    }
     while b != 0 {
         (a, b) = (b, a % b);
     }
     a
+}
+
+/// The sum, difference or product of two integers, when it fits: what [`Q::reduced`] makes of it,
+/// without its gcd.
+fn small_int(r: Option<i64>) -> Option<Q> {
+    r.filter(|&n| n != i64::MIN).map(|n| Q::Small(n, 1))
 }
 
 impl Q {
@@ -48,6 +61,13 @@ impl Q {
     fn reduced(n: i128, d: i128) -> Q {
         assert!(d != 0, "denominator == 0");
         let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
+        if d == 1 {
+            if let Ok(a) = i64::try_from(n) {
+                if a != i64::MIN {
+                    return Q::Small(a, 1);
+                }
+            }
+        }
         let g = gcd_u128(n.unsigned_abs(), d as u128).max(1) as i128;
         let (n, d) = (n / g, d / g);
         match (i64::try_from(n), i64::try_from(d)) {
@@ -124,8 +144,16 @@ impl Q {
         }
     }
 
+    /// The nearest integer, a half away from zero, as `Ratio::round`.
     pub(crate) fn round(&self) -> Q {
-        Q::of_big(self.big().round())
+        match self {
+            Q::Small(n, d) => {
+                let (q, r) = (i128::from(n.div_euclid(*d)), i128::from(n.rem_euclid(*d)));
+                let up = 2 * r > i128::from(*d) || (2 * r == i128::from(*d) && *n > 0);
+                Q::reduced(q + i128::from(up), 1)
+            }
+            Q::Big(r) => Q::of_big(r.round()),
+        }
     }
 
     pub(crate) fn recip(&self) -> Q {
@@ -224,6 +252,9 @@ impl One for Q {
 
 fn add(x: &Q, y: &Q) -> Q {
     match (x, y) {
+        (Q::Small(a, 1), Q::Small(c, 1)) => {
+            small_int(a.checked_add(*c)).unwrap_or_else(|| Q::reduced(i128::from(*a) + i128::from(*c), 1))
+        }
         (Q::Small(a, b), Q::Small(c, d)) => {
             let (a, b, c, d) = (i128::from(*a), i128::from(*b), i128::from(*c), i128::from(*d));
             Q::reduced(a * d + c * b, b * d)
@@ -234,6 +265,9 @@ fn add(x: &Q, y: &Q) -> Q {
 
 fn sub(x: &Q, y: &Q) -> Q {
     match (x, y) {
+        (Q::Small(a, 1), Q::Small(c, 1)) => {
+            small_int(a.checked_sub(*c)).unwrap_or_else(|| Q::reduced(i128::from(*a) - i128::from(*c), 1))
+        }
         (Q::Small(a, b), Q::Small(c, d)) => {
             let (a, b, c, d) = (i128::from(*a), i128::from(*b), i128::from(*c), i128::from(*d));
             Q::reduced(a * d - c * b, b * d)
@@ -244,6 +278,9 @@ fn sub(x: &Q, y: &Q) -> Q {
 
 fn mul(x: &Q, y: &Q) -> Q {
     match (x, y) {
+        (Q::Small(a, 1), Q::Small(c, 1)) => {
+            small_int(a.checked_mul(*c)).unwrap_or_else(|| Q::reduced(i128::from(*a) * i128::from(*c), 1))
+        }
         (Q::Small(a, b), Q::Small(c, d)) => {
             Q::reduced(i128::from(*a) * i128::from(*c), i128::from(*b) * i128::from(*d))
         }
@@ -349,6 +386,10 @@ pub(crate) fn from_f64(v: f64) -> Option<Q> {
     if !v.is_finite() {
         return None;
     }
+    // an integer that an f64 holds exactly is itself, as its digits read back
+    if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+        return Some(Q::Small(v as i64, 1));
+    }
     // `Display` writes the shortest digits that read back as `v`, never with an exponent.
     parse_decimal(&format!("{v}"))
 }
@@ -403,6 +444,18 @@ pub(crate) fn parse_decimal(s: &str) -> Option<Q> {
 /// The `f64` nearest to `q`, ties to even, as IEEE 754 rounds; infinite beyond the largest
 /// `f64`. A number [`from_f64`] made comes back as the same `f64` (−0 as 0).
 pub(crate) fn to_f64(q: &Q) -> f64 {
+    // both exact as f64: their quotient is rounded once, to nearest, ties to even
+    const EXACT: u64 = 1 << 53;
+    if let Q::Small(n, d) = q {
+        if n.unsigned_abs() <= EXACT && d.unsigned_abs() <= EXACT {
+            return *n as f64 / *d as f64;
+        }
+    }
+    to_f64_big(q)
+}
+
+/// [`to_f64`] in big integers, for any value.
+fn to_f64_big(q: &Q) -> f64 {
     let (n, d) = (q.numer(), q.denom());
     if n.is_zero() {
         return 0.0;
@@ -667,6 +720,29 @@ mod fast_path {
                 }
                 assert_eq!(x.cmp(y), rx.cmp(ry));
             }
+        }
+    }
+
+    /// The `f64` of a fraction in machine integers is the one big integers give, near the edges of
+    /// where the quotient is exact too; an integer an `f64` holds reads as its digits do.
+    #[test]
+    fn the_f64_of_machine_integers_is_that_of_big_integers() {
+        let exact = 1i64 << 53;
+        let edges = [0, 1, 2, 3, 7, 10, 255, 1 << 31, exact - 1, exact, exact + 1, i64::MAX];
+        for &n in &edges {
+            for &d in &[1, 2, 3, 7, 10, 1 << 31, exact - 1, exact, exact + 1, i64::MAX] {
+                for n in [n, -n] {
+                    let q = frac(n, d);
+                    assert_eq!(to_f64(&q).to_bits(), to_f64_big(&q).to_bits(), "{n}/{d}");
+                }
+            }
+        }
+        for v in [0.0, -0.0, 1.0, -1.0, 3.0, 1e15, -1e15, 9_007_199_254_740_991.0, -9_007_199_254_740_991.0, 2.5] {
+            assert_eq!(from_f64(v), parse_decimal(&format!("{v}")), "{v}");
+        }
+        // 2^53 and above take the digits
+        for v in [9_007_199_254_740_992.0, 1e20] {
+            assert_eq!(from_f64(v), parse_decimal(&format!("{v}")), "{v}");
         }
     }
 }
