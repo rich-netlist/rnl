@@ -898,8 +898,8 @@ X0 n1 n2 top
 
 #[test]
 fn port_fill_of_many_ports_and_instances_stays_within_the_expansion_limit() {
-    // 10 port tags and 103 instances: 103 facts from the column's point, where a fact for each tag
-    // and instance would be 1030, beyond the limit of 1024 in one statement (RNL5004)
+    // 10 port tags and 103 instances: 103 facts from the column's point, not a fact for each tag
+    // and instance, 1030
     let ports: Vec<String> = (0..10).map(|k| format!("p{k}")).collect();
     let mut text = format!(
         "* ten ports

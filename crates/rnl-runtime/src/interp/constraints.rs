@@ -12,8 +12,6 @@ use super::obj::*;
 use super::places::Query;
 use super::Interp;
 
-const MAX_CONSTRAINTS: usize = 1024;
-
 pub(super) struct Pending {
     template: ConstraintData,
     args: Vec<ArgV>,
@@ -254,7 +252,7 @@ impl Interp<'_> {
             } else {
                 self.new_obj(ObjData::Constraint(Box::new(atom)))
             };
-            self.scene_add_constraint(s, root, ctx.pos.clone(), site.as_deref().unwrap_or(ctx));
+            self.scene_add_constraint(s, root, ctx.pos.clone(), site, ctx);
             return root;
         }
         let root = result.unwrap_or_else(|| self.new_obj(ObjData::Set(Box::new(SetData::plain(Vec::new(), true)))));
@@ -263,7 +261,7 @@ impl Interp<'_> {
             atom.name_owner = Some(root);
             let site = atom.site.clone();
             let c = self.new_obj(ObjData::Constraint(Box::new(atom)));
-            self.scene_add_constraint(s, c, ctx.pos.clone(), site.as_deref().unwrap_or(ctx));
+            self.scene_add_constraint(s, c, ctx.pos.clone(), site, ctx);
             members.push(c);
         }
         let mut data = SetData {
@@ -356,8 +354,12 @@ impl Interp<'_> {
         if count == 0 {
             return Ok(Expansion { atoms: Vec::new(), collection: true });
         }
-        if count > MAX_CONSTRAINTS {
-            return self.fail(ctx, codes::CONSTRAINT_EXPANSION_TOO_MANY, format!("{kw} exceeds this implementation's limit of {MAX_CONSTRAINTS} expanded constraints in one statement (3.7, 14.1)"), seg.start);
+        let most = self.limits.per_statement;
+        if count > most {
+            return self.fail(ctx, codes::CONSTRAINT_EXPANSION_TOO_MANY, format!("{kw} exceeds this implementation's limit of {most} expanded constraints in one statement (3.7, 14.1)"), seg.start);
+        }
+        if self.facts_over(count) {
+            return Err(Stop::Fail(Some(self.facts_error(ctx, seg.start, count))));
         }
         let mut combinations = vec![Vec::new()];
         for column in columns {
@@ -365,7 +367,8 @@ impl Interp<'_> {
                 .into_iter()
                 .flat_map(|row| {
                     column.iter().map(move |o| {
-                        let mut next = row.clone();
+                        let mut next = Vec::with_capacity(row.len() + 1);
+                        next.extend(row.iter().cloned());
                         next.push(o.clone());
                         next
                     })
@@ -392,7 +395,7 @@ impl Interp<'_> {
                 return Ok(Expansion { atoms: Vec::new(), collection: true });
             }
         }
-        let mut atoms = Vec::new();
+        let mut atoms = Vec::with_capacity(combinations.len());
         for row in combinations {
             let atom_ctx = ctx.with_dependencies(&[]);
             let row: Vec<_> = row
@@ -539,9 +542,15 @@ impl Interp<'_> {
             let columns: Vec<Vec<ObjId>> = columns.into_iter().filter(|c| !c.is_empty()).collect();
             let kw = cd.kind.as_str();
             let count = columns.iter().fold(1usize, |n, c| n.saturating_mul(c.len()));
-            if count > MAX_CONSTRAINTS {
+            let most = self.limits.per_statement;
+            if count > most {
                 self.diag_site(crate::diag::Severity::Error, codes::CONSTRAINT_EXPANSION_TOO_MANY, &cd.site, cd.off,
-                    format!("{kw} exceeds this implementation's limit of {MAX_CONSTRAINTS} expanded constraints in one statement once its usages stand for their members (3.7, 14.1)"));
+                    format!("{kw} exceeds this implementation's limit of {most} expanded constraints in one statement once its usages stand for their members (3.7, 14.1)"));
+                self.constraint_mut(c).failed = true;
+                continue;
+            }
+            if self.facts_over(count) {
+                self.facts_error_site(&cd.site, cd.off, count);
                 self.constraint_mut(c).failed = true;
                 continue;
             }

@@ -200,8 +200,32 @@ fn a_combination_that_takes_one_object_twice_is_left_out() {
 }
 
 #[test]
+fn a_statement_stands_for_as_many_constraints_as_the_limit() {
+    // 100 × 100 constraints, the limit of 10,000 in one statement
+    let column = std::iter::repeat_n("#R2", 100).collect::<Vec<_>>().join(" ");
+    let r = read("0.4", &format!("{{#R1 {{{column}}} {{{column}}}}} @ALIGN(\"y\")"));
+    assert_eq!(errors(&r), []);
+}
+
+#[test]
+fn a_group_has_as_many_members_as_the_limit_and_fails_past_it() {
+    // each set stands for the one before twice: %s12 has 8,192 members, %s13 16,384
+    let mut body = String::from("%s0 = {#R1 #R2};");
+    for k in 1..=14 {
+        body += &format!(" %s{k} = {{%s{} %s{}}};", k - 1, k - 1);
+    }
+    let r = read("0.4", &format!("{body} %s12 @GROUP"));
+    assert_eq!(errors(&r), []);
+    let r = read("0.4", &format!("{body} %s13 @GROUP"));
+    assert_eq!(errors(&r).len(), 1);
+    assert_eq!(errors(&r)[0].0, codes::CONSTRAINT_EXPANSION_TOO_MANY);
+    assert!(errors(&r)[0].1.contains("limit of 10000 members"), "{:?}", errors(&r));
+}
+
+#[test]
 fn the_expansion_limit_fails_the_whole_statement() {
-    let column = std::iter::repeat_n("#R2", 33).collect::<Vec<_>>().join(" ");
+    // 101 × 101 constraints, past the limit of 10,000 in one statement
+    let column = std::iter::repeat_n("#R2", 101).collect::<Vec<_>>().join(" ");
     let r = read("0.4", &format!("{{#R1 {{{column}}} {{{column}}}}} @ALIGN(\"y\")"));
     assert_eq!(errors(&r).len(), 1);
     assert_eq!(errors(&r)[0].0, codes::CONSTRAINT_EXPANSION_TOO_MANY);

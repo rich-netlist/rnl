@@ -3443,7 +3443,7 @@
    "number": "RNL5004",
    "name": "constraint-expansion-too-many",
    "severity": "error",
-   "message": "{constraint} exceeds this implementation's limit of {limit} expanded constraints in one statement (3.7, 14.1)",
+   "message": "{constraint|GROUP} exceeds this implementation's limit of {limit} {expanded constraints|members} in one statement (3.7, 14.1)",
    "sections": [
     "3.7",
     "14.1"
@@ -4818,6 +4818,24 @@
    "name": "nesting-too-deep",
    "severity": "error",
    "message": "{sets and arrays nest|the lists of TABLE nest} more than 100 deep, a limit of this implementation; the {member|TABLE} fails (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
+   "number": "RNL9104",
+   "name": "facts-too-many",
+   "severity": "error",
+   "message": "this statement's {n} facts would make the facts of this reading more than {limit}, a limit of this implementation; it fails, and so does each later statement that makes facts (1.6)",
+   "sections": [
+    "1.6"
+   ]
+  },
+  {
+   "number": "RNL9105",
+   "name": "usages-too-many",
+   "severity": "error",
+   "message": "this application would make the usages of this reading more than {limit}, a limit of this implementation; it fails, and so does each later application (1.6)",
    "sections": [
     "1.6"
    ]

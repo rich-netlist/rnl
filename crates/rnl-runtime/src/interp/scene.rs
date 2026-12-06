@@ -284,6 +284,8 @@ pub struct GroupFact {
     pub chain: Vec<ObjId>,
     pub site: Rc<Ctx>,
     pub off: usize,
+    /// Whether it has more members than the limits of the implementation allow (1.6): it fails.
+    pub too_many: bool,
 }
 
 /// An application of a definition that failed and made no usage ([`crate::model::FailedUsage`]).
@@ -301,8 +303,13 @@ impl Scene {
     /// Add a coordinate fact (PLACE, or the coordinates of a point).
     /// Note where an object is made, by the context of its statement.
     pub(crate) fn note_created(&mut self, o: ObjId, at: Pos, ctx: &Ctx) {
-        self.creation_sites.insert(o, Rc::new(ctx.clone()));
-        self.created_order.insert(o, order_pos(&at, &ctx.segments));
+        self.note_created_at(o, at, Rc::new(ctx.clone()));
+    }
+
+    /// The same, sharing a context already kept, such as an expanded constraint's own.
+    pub(crate) fn note_created_at(&mut self, o: ObjId, at: Pos, site: Rc<Ctx>) {
+        self.created_order.insert(o, order_pos(&at, &site.segments));
+        self.creation_sites.insert(o, site);
         self.created_phase.insert(o, self.phase.max(3));
         self.created.insert(o, at);
     }
@@ -856,6 +863,7 @@ impl Interp<'_> {
             ObjData::Point { x, y, .. } => (*x, *y),
             _ => return,
         };
+        self.made.facts += usize::from(x.is_some()) + usize::from(y.is_some());
         let base = self.coordinate_base(ctx);
         let chain = if base.is_some() { self.apply_chain(ctx) } else { Vec::new() };
         let sc = &mut self.scenes[s];
@@ -1152,9 +1160,12 @@ impl Interp<'_> {
         self.scenes[s].note_created(b, at, ctx);
     }
 
-    pub(crate) fn scene_add_constraint(&mut self, s: SceneId, c: ObjId, at: Pos, ctx: &Ctx) {
+    /// Add a constraint made at `at`, noted by its own context when it has one, else by `ctx`.
+    pub(crate) fn scene_add_constraint(&mut self, s: SceneId, c: ObjId, at: Pos, site: Option<Rc<Ctx>>, ctx: &Ctx) {
+        self.made.facts += 1;
         self.scenes[s].constraints.push(c);
-        self.scenes[s].note_created(c, at, ctx);
+        let site = site.unwrap_or_else(|| Rc::new(ctx.clone()));
+        self.scenes[s].note_created_at(c, at, site);
     }
 
     /// Apply a single-object statement to one object.
@@ -1193,6 +1204,11 @@ impl Interp<'_> {
                         *off,
                     );
                 }
+                let n = usize::from(x.is_some()) + usize::from(y.is_some());
+                if self.facts_over(n) {
+                    return Err(Stop::Fail(Some(self.facts_error(ctx, *off, n))));
+                }
+                self.made.facts += n;
                 let mut px = at.clone();
                 px.push(PosElem::Int(0));
                 let mut py = at;
@@ -1225,6 +1241,10 @@ impl Interp<'_> {
                 }
             }
             TargetOp::Orient { code, codes, priority, off } => {
+                if self.facts_over(1) {
+                    return Err(Stop::Fail(Some(self.facts_error(ctx, *off, 1))));
+                }
+                self.made.facts += 1;
                 if codes.len() > 1 {
                     let k = self.scenes[s].orient.len();
                     self.scenes[s].orient_codes.insert(k, codes.clone());
