@@ -31,6 +31,9 @@ pub(crate) fn lay_out(
     rounds: u8,
 ) -> crate::tree::Laid {
     let mut laid = crate::tree::lay_out(problem, s, options, work, &crate::tree::Stop::default());
+    // the drawing of the group-tree layout is taken: its compaction is its finish, within the rest
+    // of the limit (`budget::finish`)
+    crate::budget::finish();
     if laid.entry.written_path_error.is_some() || laid.entry.annotation_error.is_some() {
         laid.notes.push("skeleton: written wire geometry is unevaluable; compaction skipped".into());
         return laid;

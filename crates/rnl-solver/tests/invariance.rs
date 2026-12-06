@@ -189,6 +189,10 @@ fn the_order_the_places_are_written_in_changes_nothing() {
     }
 }
 
+/// A limit of work bounds the whole work of a level, its search and the finish of its drawing
+/// both; replayed by the canonical options it reports, its limit the work done and its search
+/// ending where it ended, the level is solved alike, with the same work and the same record written
+/// byte for byte.
 #[test]
 fn a_work_limit_bounds_the_work_and_the_work_replays_the_solve() {
     let mut rng = Rng(0xd1b5_4a32_d192_ed03);
@@ -208,6 +212,7 @@ fn a_work_limit_bounds_the_work_and_the_work_replays_the_solve() {
             let canonical = s.report.canonical_options.as_deref().expect("canonical options");
             let again = SolverOptions::parse(canonical).unwrap_or_else(|e| panic!("{e}: {canonical}"));
             assert_eq!(again.run_limit, Some(RunLimit::Work(budget.work)), "{canonical}");
+            assert!(again.search_work.is_some_and(|w| w <= budget.work), "{canonical}");
             let replayed = solve(&p, &again);
             assert_eq!(
                 replayed.solution, s.solution,
@@ -215,6 +220,9 @@ fn a_work_limit_bounds_the_work_and_the_work_replays_the_solve() {
                 budget.work
             );
             assert_eq!(facts(&replayed), facts(&s), "case {case}, limit {limit}");
+            assert_eq!(replayed.report.budget.map(|b| b.work), Some(budget.work), "case {case}, limit {limit}");
+            let written = |x: &Solved| rnl_runtime::solution::write_record(&p, &x.solution, "test", "").record;
+            assert_eq!(written(&replayed), written(&s), "case {case}, limit {limit}");
         }
     }
 }

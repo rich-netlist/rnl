@@ -415,8 +415,11 @@ fn line_annotation_geometry_and_description_replay_at_time_cutoffs() {
         let timed = rnl_solver::solve_with_clock(p, &options, &Ticks(Cell::new(0)));
         assert_eq!(timed.report.fatal_annotation, None, "{:?}", timed.report.errors);
         options.run_limit = Some(RunLimit::Work(timed.report.budget.unwrap().work));
-        // where the lines layout's group-tree start stopped, which the replay's work does not tell
-        options.tree_work = SolverOptions::parse(timed.report.canonical_options.as_deref().unwrap()).unwrap().tree_work;
+        // where the lines layout's group-tree start stopped and where the search ended, which the
+        // replay's work does not tell
+        let replayed = SolverOptions::parse(timed.report.canonical_options.as_deref().unwrap()).unwrap();
+        options.tree_work = replayed.tree_work;
+        options.search_work = replayed.search_work;
         let replay = rnl_solver::solve_with_clock(p, &options, &StoppedClock);
         assert_eq!(timed.solution, replay.solution, "cutoff {seconds}");
         assert_eq!(timed.report.kept, replay.report.kept);

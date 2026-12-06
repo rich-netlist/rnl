@@ -395,6 +395,31 @@ pub fn settings_table() -> SettingsTable {
             )
         },
         SettingRow {
+            min: Some(0.0),
+            max: Some(crate::MOST_FINISH_RESERVE),
+            shown_when: &[("limit", &["time", "work"])],
+            ..row(
+                "finish_reserve",
+                "caps",
+                SettingKind::Number,
+                "The share of the level's limit kept for the finish of the drawing its search takes: its \
+                 coordinates, routing and spacing. The search stops at the rest of the limit.",
+            )
+        },
+        SettingRow {
+            min: Some(0.0),
+            max: Some(MOST),
+            shown_when: &[("limit", &["work"])],
+            ..row(
+                "search_work",
+                "caps",
+                SettingKind::Integer,
+                "The work of the level at which its search ends and the finish of its drawing begins. Left out, \
+                 it is the limit less the finish reserve. A solve reports it with its work, so that a run is \
+                 replayed alike.",
+            )
+        },
+        SettingRow {
             default: Some(Lit::Bool(false)),
             ..row(
                 "report_hints",
@@ -452,6 +477,8 @@ mod tests {
             "safety_seconds",
             "astar_expansions",
             "tree_work",
+            "finish_reserve",
+            "search_work",
             "report_hints",
         ] {
             assert_eq!(keys.iter().filter(|k| **k == key).count(), 1, "{key}");

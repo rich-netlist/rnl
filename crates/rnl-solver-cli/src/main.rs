@@ -80,13 +80,21 @@ fn solve(input: &InputDocument, command: Command) -> Result<ResultDocument, Stri
             solved.report.budget = Some(budget);
             if normalized {
                 solved.report.notes.retain(|n| !n.starts_with("budget:"));
-                // with where the lines layout's group-tree start stopped, which the work does not tell
-                let tree = rnl_solver::SolverOptions::parse(&options)
-                    .ok()
+                // with where the lines layout's group-tree start stopped and where the search
+                // ended, which the work does not tell; the settings of an experiment are not the
+                // solver's own
+                let replayed =
+                    rnl_solver::SolverOptions::parse(options.split(";experimental=").next().unwrap_or("")).ok();
+                let tree = replayed
+                    .as_ref()
                     .and_then(|o| o.tree_work)
                     .map_or_else(String::new, |t| format!(", {}", t.setting()));
+                let search = replayed
+                    .as_ref()
+                    .and_then(|o| o.search_work)
+                    .map_or_else(String::new, |w| format!(", search_work={w}"));
                 solved.report.notes.push(format!(
-                    "budget: {} work units; replay with limit=\"work\", work={}{tree}",
+                    "budget: {} work units; replay with limit=\"work\", work={}{tree}{search}",
                     budget.work, budget.work
                 ));
             }

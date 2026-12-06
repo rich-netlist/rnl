@@ -97,8 +97,11 @@ fn time_result_replays_as_identical_stdout_bytes() {
         .unwrap();
         let work = result.levels[0].report.as_ref().unwrap().budget.unwrap().work;
         request.levels[0].options.run_limit = Some(RunLimit::Work(work));
-        // with where the lines layout's group-tree start stopped, which the work does not tell
-        request.levels[0].options.tree_work = SolverOptions::parse(&result.levels[0].options).unwrap().tree_work;
+        // with where the lines layout's group-tree start stopped and where the search ended, which
+        // the work does not tell
+        let replayed = SolverOptions::parse(&result.levels[0].options).unwrap();
+        request.levels[0].options.tree_work = replayed.tree_work;
+        request.levels[0].options.search_work = replayed.search_work;
         let replay = run(&request);
         assert!(replay.status.success(), "{}", String::from_utf8_lossy(&replay.stderr));
         assert_eq!(timed.stdout, replay.stdout, "cutoff={seconds},work={work}");
@@ -177,7 +180,9 @@ fn external_backend_writes_and_reopens_the_same_time_work_bytes() {
         }
         options.solver.run_limit = Some(RunLimit::Work(work));
         let replayed = first.levels[0].solved.report.canonical_options.as_deref().unwrap();
-        options.solver.tree_work = SolverOptions::parse(replayed).unwrap().tree_work;
+        let replayed = SolverOptions::parse(replayed).unwrap();
+        options.solver.tree_work = replayed.tree_work;
+        options.solver.search_work = replayed.search_work;
         let replay = solve_using(Path::new("input.sp"), &files, &options, &|_| true, &backend).unwrap();
         assert_eq!(first.files.len(), 1);
         assert_eq!(first.files[0].text.as_bytes(), replay.files[0].text.as_bytes());
@@ -241,6 +246,9 @@ fn skeleton_command_replays_its_complete_result_and_respects_the_command_boundar
         assert!(result.levels[0].options.ends_with(";experimental=skeleton:1"));
         request.levels[0].options.run_limit =
             Some(RunLimit::Work(result.levels[0].report.as_ref().unwrap().budget.unwrap().work));
+        // with where the search ended, which the work does not tell
+        let solver = result.levels[0].options.trim_end_matches(";experimental=skeleton:1");
+        request.levels[0].options.search_work = SolverOptions::parse(solver).unwrap().search_work;
         let replay = process_with(&bytes(&request), &["skeleton", "--rounds", "1"]);
         assert!(replay.status.success(), "{}", String::from_utf8_lossy(&replay.stderr));
         assert_eq!(timed.stdout, replay.stdout);
