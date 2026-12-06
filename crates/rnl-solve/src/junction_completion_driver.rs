@@ -148,14 +148,12 @@ fn read_with_text(
     Ok((reading, numbered, text))
 }
 
-/// Within `rnl_runtime::solution::checking_whole`, the document with `text` as the level's file read
+/// With `Options::check_whole`, the document with `text` as the level's file read
 /// whole, when the readings of the check are of the level's file alone, or of the level alone; in a
 /// debug build too for a reading of the level alone (`Options::only_level`); none otherwise.
 fn whole_as_well(ctx: &Context<'_>, text: &str) -> Option<std::rc::Rc<Interpretation>> {
     let alone = ctx.runtime.only_level.is_some();
-    if !(rnl_runtime::solution::checking_whole_now() || (cfg!(debug_assertions) && alone))
-        || (ctx.runtime.only_file.is_none() && !alone)
-    {
+    if !(ctx.runtime.check_whole || (cfg!(debug_assertions) && alone)) || (ctx.runtime.only_file.is_none() && !alone) {
         return None;
     }
     let mut overlay = MemoryProvider::new();
@@ -329,7 +327,7 @@ fn comparison_diagnostics(read: &Interpretation, file: &str) -> Vec<String> {
     compared
 }
 
-/// Within `checking_whole`, that the level's part of `per_file`, a reading of the level's file
+/// With `Options::check_whole`, that the level's part of `per_file`, a reading of the level's file
 /// alone, is that of `whole`, the whole document read with the same text: its problem, view,
 /// numbering, the ids and places of the objects of the problem, the statements failed and the
 /// diagnostics in the level's file, the running ids renumbered by first appearance. A reading of

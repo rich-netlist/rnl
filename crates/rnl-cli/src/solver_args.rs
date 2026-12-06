@@ -339,6 +339,7 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
         solver,
         total_seconds: args.solver.timeall,
         whole_readings: false,
+        check_whole: false,
     };
     let entry = if args.request { input.entry.clone() } else { rnl_files::path_str(&args.file) };
     let asked = &input.asked;
@@ -482,6 +483,7 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
         solver,
         total_seconds: args.solver.timeall,
         whole_readings: false,
+        check_whole: false,
     };
     let profile_clock = args
         .solver

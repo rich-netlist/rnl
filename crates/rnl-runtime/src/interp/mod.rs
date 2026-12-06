@@ -130,6 +130,12 @@ pub struct Options {
     /// It is given alone. It takes the place of [`Options::only_file`] when both are set, and is
     /// not taken with [`Options::symbols_only`]. None, as by default: every level.
     pub only_level: Option<LevelId>,
+    /// Finish each record of the solver on the whole document as well, and assert that the check of
+    /// the level's numbers is the same ([`crate::solution::LevelFinisher`]): for the tests that prove
+    /// a reading of the level's file alone gives it. It reads the whole document again for each
+    /// record, so it is off by default. A reading does not take it ([`ReadOptions`]).
+    #[doc(hidden)]
+    pub check_whole: bool,
 }
 
 impl Default for Options {
@@ -145,6 +151,7 @@ impl Default for Options {
             only_file: None,
             symbols_only: false,
             only_level: None,
+            check_whole: false,
         }
     }
 }
@@ -182,7 +189,7 @@ impl Options {
 /// What of [`Options`] a reading of a document takes, and the only options the interpreter is made
 /// from, so that an option reaches a reading only through it: two options read a document alike
 /// when what they give of it is equal ([`Options::reads_as`]). Each field is that of [`Options`],
-/// but `junction`.
+/// but `junction`; [`Options::check_whole`], which only checks what a reading gives, is not one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadOptions {
     pub std: bool,

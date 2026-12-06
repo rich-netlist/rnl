@@ -1,11 +1,10 @@
 //! The check of a level's numbers (5.9) is made on a reading of the level's file alone: the solve of
 //! a document whose levels are in several files, and of one with dots placed by trials, gives the
-//! same check as a reading of the whole document, which `checking_whole` asserts for every record
+//! same check as a reading of the whole document, which `check_whole` asserts for every record
 //! finished, and writes the same files.
 use std::path::Path;
 
 use rnl_files::FsProvider;
-use rnl_runtime::solution::checking_whole;
 use rnl_runtime::source::{MemoryProvider, Provider};
 use rnl_solve::solve::{solve, SolveOptions};
 
@@ -21,7 +20,7 @@ fn options() -> SolveOptions {
 /// the whole document as well: the same, and each record numbered.
 fn same_with_the_whole_document(entry: &Path, files: &dyn Provider) {
     let usual = solve(entry, files, &options()).unwrap();
-    let checked = checking_whole(|| solve(entry, files, &options()).unwrap());
+    let checked = solve(entry, files, &SolveOptions { check_whole: true, ..options() }).unwrap();
     assert_eq!(usual.errors, 0);
     let texts = |run: &rnl_solve::solve::SolveRun| run.files.iter().map(|f| f.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&usual), texts(&checked));
@@ -76,7 +75,7 @@ X1 a b cell
         MemoryProvider::new().with("/w/main.sp", main).with("/w/padding.inc", padding).with("/w/cell.inc", &cell);
     let entry = Path::new("/w/main.sp");
     let options = SolveOptions { std: false, ..options() };
-    let run = checking_whole(|| solve(entry, &files, &options).unwrap());
+    let run = solve(entry, &files, &SolveOptions { check_whole: true, ..options.clone() }).unwrap();
     let whole = solve(entry, &files, &SolveOptions { whole_readings: true, ..options }).unwrap();
     assert_eq!((run.errors, whole.errors), (0, 0));
     let included =

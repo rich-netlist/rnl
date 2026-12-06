@@ -40,7 +40,7 @@
 //!   a viewer that does not solve draws it there all the same. An object that the record reaches
 //!   has them written all the same, with the record's priority (14.8).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -1159,8 +1159,8 @@ pub fn finish_record(
 /// the rest, each level built as the whole document builds it, so the check of the level's numbers
 /// is the one a reading of the whole document gives (5.9), without reading the levels of the other
 /// files. For a written record, [`Self::finish_read`] uses the scope requested at construction so
-/// its caller can reuse the count when reading that record back. Within [`checking_whole`], each record is
-/// finished on the whole document as well, and the two checks are asserted to be the same.
+/// its caller can reuse the count when reading that record back. With [`Options::check_whole`], each
+/// record is finished on the whole document as well, and the two checks are asserted to be the same.
 pub struct LevelFinisher<'a> {
     doc: &'a HostDocument,
     options: Options,
@@ -1192,7 +1192,7 @@ impl<'a> LevelFinisher<'a> {
         }
     }
 
-    /// Within [`checking_whole`], that a reading of the whole document `doc` gives the record
+    /// With [`Options::check_whole`], that a reading of the whole document `doc` gives the record
     /// `finished` as well: a level's numbers read of its file alone are those of the whole document.
     fn same_as_whole(&self, doc: HostDocument, files: &dyn Provider, record: &str, finished: &str) {
         let whole = Options { only_file: None, only_level: None, ..self.options.clone() };
@@ -1200,10 +1200,10 @@ impl<'a> LevelFinisher<'a> {
         assert_eq!(self.checked(&read, record), finished, "the level's numbers read of its file alone");
     }
 
-    /// Whether a record finished is finished on the whole document as well: within
-    /// [`checking_whole`], and in a debug build for a reading of one level ([`Options::only_level`]).
+    /// Whether a record finished is finished on the whole document as well: with
+    /// [`Options::check_whole`], and in a debug build for a reading of one level ([`Options::only_level`]).
     fn checks_whole(&self) -> bool {
-        checking_whole_now() || (cfg!(debug_assertions) && self.options.only_level.is_some())
+        self.options.check_whole || (cfg!(debug_assertions) && self.options.only_level.is_some())
     }
 
     /// The level of the records finished.
@@ -1256,35 +1256,12 @@ impl<'a> LevelFinisher<'a> {
     }
 }
 
-thread_local! {
-    /// Whether the records finished on this thread are finished on the whole document as well
-    /// ([`checking_whole`]).
-    static CHECK_WHOLE: Cell<bool> = const { Cell::new(false) };
-}
-
 /// The file a reading for the level `level` of `doc` is of ([`Options::only_file`]): the level's own,
 /// when the document has levels in other files; none when that file is the whole document, which is
 /// then read as one. Each level a reading of one file builds is the one the whole document builds.
 pub fn level_file_scope(doc: &HostDocument, level: usize) -> Option<String> {
     let file = doc.levels.get(level).map(|l| l.file.clone())?;
     doc.levels.iter().any(|l| l.file != file).then_some(file)
-}
-
-/// Whether this thread is within [`checking_whole`].
-#[doc(hidden)]
-pub fn checking_whole_now() -> bool {
-    CHECK_WHOLE.with(Cell::get)
-}
-
-/// `f`, every record of the solver it finishes ([`LevelFinisher`]) finished on the whole document
-/// as well, the check of the level's numbers asserted to be the same: for the tests that prove a
-/// reading of the level's file alone gives it. Not for use otherwise: it reads the whole document.
-#[doc(hidden)]
-pub fn checking_whole<T>(f: impl FnOnce() -> T) -> T {
-    let before = CHECK_WHOLE.with(|c| c.replace(true));
-    let out = f();
-    CHECK_WHOLE.with(|c| c.set(before));
-    out
 }
 
 /// Whether a record of the solver uses a number (5.9): then it is finished with `numbering`.
