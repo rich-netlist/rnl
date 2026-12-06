@@ -41,7 +41,7 @@ impl Interp<'_> {
         ctx: &Ctx,
         off: usize,
     ) -> bool {
-        let old = ctx.nested.as_ref().and_then(|n| n.borrow().get(key).cloned());
+        let old = ctx.nested.as_ref().and_then(|n| n.borrow().get(key));
         if let Some(Nested::Val(old, _)) = old {
             if !self.is_failed(old) && self.is_failed(object) {
                 return false;
@@ -77,7 +77,7 @@ impl Interp<'_> {
         let Some(nested) = &ctx.nested else { return true };
         for pin in &other.pins {
             for name in &pin.names {
-                let old = nested.borrow().get(&('%', name.clone())).cloned();
+                let old = nested.borrow().get(&('%', name.clone()));
                 if matches!(old, Some(Nested::Val(o, _)) if !self.is_failed(o)) {
                     self.err(
                         ctx,

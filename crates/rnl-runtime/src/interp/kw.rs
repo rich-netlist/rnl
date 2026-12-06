@@ -2554,7 +2554,7 @@ impl Interp<'_> {
     ) -> R<()> {
         let mut fr = Frame::new(FrameKind::Symbol);
         fr.symbol = Some(sym);
-        let nested: super::ctx::NestedRef = Rc::new(RefCell::new(HashMap::new()));
+        let nested: super::ctx::NestedRef = Rc::new(RefCell::new(super::ctx::NestedNames::default()));
         let sctx = Ctx {
             scene: None,
             unit: ctx.unit,

@@ -131,6 +131,19 @@ fn package_names_are_visible_but_package_advice_and_private_names_stay_local() {
 }
 
 #[test]
+fn free_words_see_the_names_of_the_nested_sets_around_them_only() {
+    // `inner` is bound in the nested set: seen in the set inside it, not after it. The role `D` of
+    // the definition `$D` is seen in its body, though the definition's own name is not.
+    let text = "* title\nR1 a b 1k\n* @RNL { %s = { %inner = (1,1); { deep inner (0,0) @TEXT(\"a\") } }; inner (2,2) @TEXT(\"b\"); $D = @DEFINE(roles=[\"D\"]) { D (0,0) @TEXT(\"c\") } }\n.end\n";
+    let r = read("t.sp", text, &[]);
+    let mut words = typo_words(&r);
+    words.sort();
+    assert_eq!(words, ["D", "inner"]);
+    let inner = r.diagnostics().into_iter().find(|d| d.message.starts_with("the free-text word inner ")).unwrap();
+    assert_eq!(inner.loc.as_ref().unwrap().col, 40);
+}
+
+#[test]
 fn a_definitions_own_name_is_not_visible_inside_its_body() {
     let r = read("t.sp", "* title\n* @RNL { $Self = @DEFINE-SYMBOL { Self (0,0) @CIRCLE(radius=1) } }\n.end\n", &[]);
     assert!(typo_words(&r).is_empty());
