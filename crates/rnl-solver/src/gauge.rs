@@ -35,7 +35,7 @@
 //! value moved, as 0.1000000000000001 less -999999.7: it is solved as written, and a drawing moved
 //! on it is not the same drawing, moved.
 //!
-//! **A drawing too far out.** This implementation reads a coordinate at most 10^6 units from 0
+//! **A drawing too far out.** This implementation reads a coordinate at most 1,000,000 units from 0
 //! (1.6), and a drawing written beyond it would not be read back. Solved, a drawing may still
 //! reach past it, as R2 2·10^5 right of R1 at x 9·10^5. The value is not changed silently (3.7):
 //! the absolute coordinates on that axis fail, each with an error that says so, and the level is
@@ -49,6 +49,7 @@
 //! it is not the same drawing, moved.
 
 use num_traits::Zero;
+use rnl_runtime::interp::eval::MOST_COORDINATE_TEXT;
 use rnl_runtime::model::AnnotationTextRef;
 use rnl_runtime::problem::{Axis, FactKind, LevelProblem, ObjectKind, OrientSlot, PointRef, Position, Slot};
 use rnl_runtime::solution::{Solution, WirePoint};
@@ -370,7 +371,7 @@ pub(crate) fn held(problem: &LevelProblem, mut solved: Solved, solve: impl FnOnc
             .map_or(String::new(), |o| format!(" of {}", o.label));
         let lie = if extent == 1 { "lies" } else { "lie" };
         solved.report.errors.push(format!(
-            "{} of the drawing {lie} past this implementation's limit of {MOST_COORDINATE} units from 0, the first \
+            "{} of the drawing {lie} past this implementation's limit of {MOST_COORDINATE_TEXT} units from 0, the first \
              the {}{of} at {v} (1.6)",
             crate::driver::count(extent, "coordinate"),
             ["x", "y"][a]
@@ -407,7 +408,7 @@ pub(crate) fn failing_far(
             at,
             format!(
                 "the fact {} fails: kept, it would put a coordinate of the drawing at {} = {}, past this \
-                 implementation's limit of {MOST_COORDINATE} units from 0 (1.6); the level is solved as if it were \
+                 implementation's limit of {MOST_COORDINATE_TEXT} units from 0 (1.6); the level is solved as if it were \
                  not written",
                 crate::resolve::fact_name(problem, f),
                 ["x", "y"][a],
@@ -728,7 +729,7 @@ mod tests {
 
     #[test]
     fn a_drawing_too_far_out_fails_its_one_absolute_coordinate() {
-        // R1 at x 999999 puts R2 and C1, right of it, past this implementation's limit of 10^6
+        // R1 at x 999999 puts R2 and C1, right of it, past this implementation's limit of 1,000,000
         // units from 0 (1.6): the coordinate fails, and the level is drawn as if it were not
         // written
         let p = level(";\n*   #R1 @PLACE(999999, 0)");
@@ -739,7 +740,7 @@ mod tests {
         assert!(!s.report.kept.contains(&x[0]));
         assert_eq!(s.report.errors.len(), 1, "{:?}", s.report.errors);
         assert!(
-            s.report.errors[0].contains("past this implementation's limit of 1000000 units from 0")
+            s.report.errors[0].contains("past this implementation's limit of 1,000,000 units from 0")
                 && s.report.errors[0].contains("(1.6)")
         );
         let (_, without) = solved(";\n*   #R1 @PLACE(y=0)");
@@ -764,7 +765,7 @@ mod tests {
             .report
             .errors
             .iter()
-            .all(|e| e.contains("past this implementation's limit of 1000000 units from 0") && e.contains("(1.6)")));
+            .all(|e| e.contains("past this implementation's limit of 1,000,000 units from 0") && e.contains("(1.6)")));
         assert!(x.iter().all(|f| !s.report.kept.contains(f)));
         let (_, without) = solved(";\n*   #R1 @PLACE(y=0);\n*   #R2 @PLACE(y=0)");
         assert_eq!(s.solution, without.solution);
@@ -783,7 +784,7 @@ mod tests {
         assert_eq!(s.report.failed, on_x(&p));
         assert_eq!(s.report.errors.len(), 1, "{:?}", s.report.errors);
         assert!(
-            s.report.errors[0].contains("x = 1200000, past this implementation's limit of 1000000 units from 0")
+            s.report.errors[0].contains("x = 1200000, past this implementation's limit of 1,000,000 units from 0")
                 && s.report.errors[0].contains("(1.6)")
         );
         let (x1, _) = at(&s, object(&p, "#R1"));
@@ -803,7 +804,7 @@ mod tests {
         assert_eq!(held.report.errors.len(), 1, "{:?}", held.report.errors);
         assert!(
             held.report.errors[0]
-                .contains("coordinates of the drawing lie past this implementation's limit of 1000000 units from 0")
+                .contains("coordinates of the drawing lie past this implementation's limit of 1,000,000 units from 0")
                 && held.report.errors[0].contains("the first the x of ")
                 && held.report.errors[0].contains("(1.6)"),
             "{:?}",

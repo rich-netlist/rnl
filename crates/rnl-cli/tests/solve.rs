@@ -2111,7 +2111,7 @@ fn a_fact_that_contradicts_itself_fails_and_the_level_is_solved_without_it() {
 
 #[test]
 fn a_coordinate_too_far_out_fails_with_the_implementation_limit() {
-    // R2 exactly 2 right of R1 at x 999999, past this implementation's limit of 10^6 units from 0:
+    // R2 exactly 2 right of R1 at x 999999, past this implementation's limit of 1,000,000 units from 0:
     // the PLACE of R1 fails, and the level is drawn as if it were not written (1.6)
     let text = "* t\n* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); \
                 @VERSION(\"0.4\") }\nR1 a b 1k\nR2 b c 1k\n* @RNL {\n*   #R1 @PLACE(x=999999);\n\
@@ -2124,7 +2124,7 @@ fn a_coordinate_too_far_out_fails_with_the_implementation_limit() {
     assert_eq!(r.failed, vec![place]);
     assert!(r.discarded.is_empty(), "{:?}", r.discarded);
     assert_eq!(r.errors.len(), 1);
-    assert!(r.errors[0].contains("x = 1000001, past this implementation's limit of 1000000 units from 0 (1.6)"));
+    assert!(r.errors[0].contains("x = 1000001, past this implementation's limit of 1,000,000 units from 0 (1.6)"));
     let lines = rnl_solve::solve::report(level, true);
     let line = format!(
         "    failed {}: the drawing it puts would lie past this implementation's limit of 1,000,000 units from 0 (1.6)",
