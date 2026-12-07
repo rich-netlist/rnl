@@ -48,6 +48,12 @@ for (const platform of ["web", "desktop"]) {
       await page.evaluate(() => window.viewer.command("toggle-net-labels"));
       const names = await wanted(page);
       await expect(labels(page)).toHaveCount(names.length);
+      // the names' font is fetched when the first name is laid out: measure them in it, not in the font the browser
+      // shows meanwhile, whose height is another
+      await page.evaluate(() => {
+        document.querySelector("#canvas .net-labels text").getBBox();
+        return document.fonts.ready.then(() => true);
+      });
       // the centre of a name on the screen, from the view, is the place's: the drawing's SVG pixels, projected
       const centres = () =>
         page.evaluate(() => {

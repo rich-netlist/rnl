@@ -11,6 +11,7 @@ import { chooseEntry, listedText, sayListedInPart } from "../incoming.js";
 import { sourcePath } from "../source-path.js";
 import { fileFormats } from "../formats.js";
 import { libraryStamps } from "../file-results.js";
+import { inOrder } from "../in-order.js";
 
 let pool = [];
 let poolReady = Promise.resolve();
@@ -18,6 +19,8 @@ const tauri = window.__TAURI__;
 // (the options are the third argument: write_project_file and save_image take their file's path, name and kind from its
 // headers)
 const invoke = (cmd, args, options) => tauri.core.invoke(cmd, args, options);
+// the native menu's check marks and enabled states, in the order the page sets them, the last of each (in-order.js)
+const menuState = inOrder(([cmd, args]) => invoke(cmd, args));
 // the files given to the Library last, with `opened` for those that joined it by being opened, and their stamps
 let poolItems = [];
 let stamps = null;
@@ -119,7 +122,7 @@ export default {
       pool: session.pool.map((item) => ({ path: item.path, name: item.name, source: { path: item.path, name: item.source.name } })),
     } });
   },
-  setEnabled: (id, enabled) => invoke("set_command_enabled", { id, enabled }).catch(() => {}),
+  setEnabled: (id, enabled) => menuState(`enabled:${id}`, ["set_command_enabled", { id, enabled }]),
   initial: () => invoke("initial_file").then(file),
   fileAssociations: () => invoke("open_default_apps"),
   async onOpen(handler) {
@@ -253,7 +256,7 @@ export default {
     return invoke("unplaced_drawings", { level, items, names });
   },
   setCheck(id, checked) {
-    invoke("set_view_check", { id, checked }).catch(() => {});
+    menuState(`check:${id}`, ["set_view_check", { id, checked }]);
   },
   onCommand(handler) {
     tauri.event.listen("menu", (e) => handler(e.payload));
