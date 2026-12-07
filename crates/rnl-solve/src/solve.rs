@@ -116,6 +116,10 @@ pub struct SolveOptions {
     /// spent. A level of a limit of work, or of its seed, is solved as its limit says, its time
     /// counted. A respace does not read it. None by default: each level has its own limit only.
     pub total_seconds: Option<f64>,
+    /// The work of the trials of the dots of each level (`--junction-work`), as the report of a
+    /// level gives it to replay them. None by default: a share of the level's limit
+    /// ([`JUNCTION_SHARE`]).
+    pub junction_work: Option<u64>,
     /// The readings the solve hands on ([`SolveRun::readings`]) are of the whole document, as a
     /// preview of the whole document draws it ([`crate::preview::preview`] sets it). Otherwise, in a
     /// document with levels in several files, the record of each level is checked to read back on
@@ -141,6 +145,7 @@ impl Default for SolveOptions {
             file: None,
             solver: SolverOptions::default(),
             total_seconds: None,
+            junction_work: None,
             whole_readings: false,
             check_whole: false,
         }
@@ -545,6 +550,41 @@ const RESERVED_READINGS: f64 = 16.;
 /// The most of a level's limit kept for junction placement and the write.
 const RESERVED_SHARE: f64 = 0.25;
 
+/// The share of a level's limit, of work or of time, that the trials of its dots may take after
+/// its solve, each charged by the size of the file it reads back
+/// ([`crate::junction_completion_driver::TRIAL_WORK_PER_BYTE`]); the first is not charged.
+pub const JUNCTION_SHARE: f64 = 0.25;
+
+/// The limit of the trials of the dots of a level of the limit `level`: `work`, when it is given
+/// to replay them, or else [`JUNCTION_SHARE`] of the level's limit. A level of no limit, or of its
+/// seed, gives its dots every trial, within the share of its safety limit ([`junction_meter`]).
+fn junction_limit(level: RunLimit, work: Option<u64>) -> RunLimit {
+    match (work, level) {
+        (Some(work), _) => RunLimit::Work(work),
+        (None, RunLimit::Work(work)) => RunLimit::Work((work as f64 * JUNCTION_SHARE).ceil() as u64),
+        (None, RunLimit::Time(seconds)) => RunLimit::Time(seconds * JUNCTION_SHARE),
+        (None, RunLimit::Unlimited | RunLimit::Seed) => RunLimit::Unlimited,
+    }
+}
+
+/// The meter of the trials of the dots of a level solved with `own`, its own options, and
+/// `work`, the work given to replay them: [`junction_limit`], and [`JUNCTION_SHARE`] of the
+/// level's safety limit where a level has one, outside a limit of time, as its solve does.
+fn junction_meter<'a>(own: &SolverOptions, work: Option<u64>, clock: &'a dyn Clock) -> rnl_solver::WorkMeter<'a> {
+    let limit = junction_limit(rnl_solver::run_limit(own, clock), work);
+    let safety = own.safety_seconds.filter(|_| !matches!(limit, RunLimit::Time(_))).map(|s| s * JUNCTION_SHARE);
+    rnl_solver::WorkMeter::new(clock, limit, safety)
+}
+
+/// The limit of the trials of the dots as their report line writes it.
+fn junction_limit_text(limit: RunLimit) -> String {
+    match limit {
+        RunLimit::Work(work) => format!("a limit of work {work}"),
+        RunLimit::Time(seconds) => format!("a limit of {}s", rnl_runtime::geom::fmt_num(seconds)),
+        RunLimit::Unlimited | RunLimit::Seed => "no limit".into(),
+    }
+}
+
 /// A level's limit of time, or of safety, less what junction placement and the write after the
 /// solve are expected to take: [`RESERVED_READINGS`] readings of the document, and no more than
 /// [`RESERVED_SHARE`] of the limit. The solve stops that much sooner, so that the level ends near
@@ -881,20 +921,50 @@ fn pass(
                 tolerance: runtime.tolerance.min(options.solver.for_problem(p).0.tolerance),
                 on_interpret: None,
             };
-            let completion =
-                crate::junction_completion_driver::complete_what_can_be_by(&context, &written, deadline.as_ref())
-                    .map_err(|why| {
-                        if why.ends_with(crate::junction_completion_driver::LOST) {
-                            format!("the result of {title} does not read back as it was solved: {why}")
-                        } else {
-                            format!("junction placement unresolved in {title}: {why}")
-                        }
-                    })?;
+            // the level's own limit, before the reserve
+            let meter = junction_meter(&options.solver.for_problem(p).0, options.junction_work, clock);
+            let completion = crate::junction_completion_driver::complete_what_can_be_by(
+                &context,
+                &written,
+                deadline.as_ref(),
+                Some(&meter),
+            )
+            .map_err(|why| {
+                if why.ends_with(crate::junction_completion_driver::LOST) {
+                    format!("the result of {title} does not read back as it was solved: {why}")
+                } else {
+                    format!("junction placement unresolved in {title}: {why}")
+                }
+            })?;
             written.notes.push(format!(
                 "junction postprocessing: {} candidate trials in {:.3}s (including numbering checks, outside solver budget)",
                 completion.trials,
                 completion.elapsed.as_secs_f64()
             ));
+            // enough to replay a run of a limit of time by its work
+            let spent = meter.report();
+            let stopped = match spent.reason {
+                StopReason::Complete => "",
+                StopReason::Safety => ", stopped by a share of the safety limit",
+                _ => ", which stopped the trials",
+            };
+            written.notes.push(format!(
+                "junction postprocessing: work {} of {}{stopped}; replay with --junction-work {}",
+                spent.work,
+                junction_limit_text(spent.limit),
+                spent.work
+            ));
+            let short = completion
+                .dropped
+                .iter()
+                .filter(|(_, why)| why == crate::junction_completion_driver::WORK_RAN_OUT)
+                .count();
+            if short > 0 {
+                written.notes.push(format!(
+                    "junction postprocessing: {short} dot{} not written: the work for the level's dots ran out",
+                    if short == 1 { " is" } else { "s are" }
+                ));
+            }
             // a dot that cannot be placed costs only itself: the rest of the level is written
             for (index, why) in &completion.dropped {
                 let junction = &written.junctions[*index];
@@ -903,6 +973,11 @@ fn pass(
                     // the time, not the place: the dot was not tried
                     unsolved.reason =
                         "its dot is not written: the time of the level ran out before it was tried (13.2)".into();
+                } else if why == crate::junction_completion_driver::WORK_RAN_OUT {
+                    // the work, not the place: not every place of the dot was tried
+                    unsolved.reason = "its dot is not written: the work for the level's dots ran out before its \
+                                       places were all tried (13.2)"
+                        .into();
                 }
                 written.unsolved.push(unsolved);
                 written

@@ -456,7 +456,7 @@ fn parse_args() -> Result<Args, Said> {
             "--report" => &["solve"],
             "--in-place" => &["solve", "replace-records"],
             "--solver-options" | "--solver-config" => &["problem", "solve", "preview"],
-            "--progress=json" | "--respace" | "--timeall" => &["solve", "preview"],
+            "--progress=json" | "--respace" | "--timeall" | "--junction-work" => &["solve", "preview"],
             "--confine" | "--request" => &["check", "dump", "view", "preview"],
             "--progress" | "--check" | "--external-solver" | "--external-arg" | "--external-timeout" => &["solve"],
             "--previous" | "--solver-input" => &["problem"],

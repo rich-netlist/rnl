@@ -55,11 +55,16 @@ In 0.4 the CLI keeps part of a level's time limit, or of its safety limit under 
 or of the seed, for placing its junction dots and writing it: sixteen readings of the document,
 and at most a quarter of the limit; the solver has the rest, and the report of a level stopped by
 its time or its safety limit notes what was kept.
-The kept time is an estimate, not a bound. Junction placement is bounded by its 64 candidate
-trials for the level ([protocol](solver-protocol.md)); it stops at a deadline only when the
-level's safety limit stopped the solve, and then only between trials. After a stop by the time or
-the work limit it tries every dot, as a replay by the work does, however long that takes, so
-that a level can end later than its time limit.
+The kept time is an estimate, not a bound. The trials of a level's junction dots have a budget
+of their own ([protocol](solver-protocol.md)): a quarter of the level's limit, of work or of time,
+or for a level of no limit, or of its seed, every trial within a quarter of its safety limit. Each
+trial is charged by the size of the level's file it reads back, about 2,200 units a byte; the
+first trial, of every dot, and the check of the record without any dot are not charged. A dot
+whose places the budget left untried is not written, and the report says so and counts them. The
+report also gives the work the trials took, and `--junction-work W` replays them: a level of a
+limit of time replays its dots by that work, as its search replays by its own. Placement also stops
+at a deadline when the level's safety limit stopped the solve, between trials. A level can still
+end later than its time limit, by the readings around the trials.
 Package loading and interpretation, re-reading between levels, record validation and
 writeback happen outside that budget, as does the finalization above. A ten-second search can
 therefore take longer end to end. Compare the level's solver time with the CLI/process time when diagnosing

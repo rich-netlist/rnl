@@ -731,15 +731,22 @@ pub struct Completion {
     pub elapsed: std::time::Duration,
 }
 pub fn complete_record(ctx: &Context<'_>, written: &Written) -> Result<Completion, String> {
-    complete_within(ctx, written, MAX_TRIALS, &mut 0, None)
+    complete_within(ctx, written, None, true, &mut 0, None)
 }
 
-/// A single global bound on the candidate trials of a level, independent of junction count.
-const MAX_TRIALS: usize = 64;
+/// The work a trial of the dots is charged, per byte of the level's file that it reads back: a
+/// trial reads the file with its record, checks it, and reads it again when the document has other
+/// files, so its time grows with the file. A trial of a file of about 9,000 bytes takes about
+/// 0.3 s, about 2·10^7 units of a level's work, of which 10 s are about 6.4·10^8.
+pub const TRIAL_WORK_PER_BYTE: u64 = 2_200;
 
 /// Why a dot is left out when the level's time ran out before it was tried, apart from a dot that
 /// has no place: the time, not the dot.
 pub const RAN_OUT: &str = "the time of the level ran out before the dot was tried";
+
+/// Why a dot is left out when the work for the level's dots ran out before its places were all
+/// tried ([`complete_what_can_be_by`]): the work, not the dot.
+pub const WORK_RAN_OUT: &str = "the work for the level's dots ran out before its places were all tried";
 
 /// The absolute end of a safety budget, on the clock that measured the solve.
 pub struct Deadline<'a> {
@@ -758,12 +765,14 @@ impl<'a> Deadline<'a> {
     }
 }
 
-/// [`complete_record`] with at most `max_trials` candidate trials, counted into `used`, and none
-/// begun after `deadline`: then it fails with [`RAN_OUT`].
+/// [`complete_record`] with each candidate trial counted into `used` and charged to `meter`, the
+/// first one too unless `first_free`, and none begun after `deadline`: it fails with [`RAN_OUT`]
+/// when the deadline has passed, and with [`WORK_RAN_OUT`] when the meter refuses a trial.
 fn complete_within(
     ctx: &Context<'_>,
     written: &Written,
-    max_trials: usize,
+    meter: Option<&rnl_solver::WorkMeter<'_>>,
+    first_free: bool,
     used: &mut usize,
     deadline: Option<&Deadline>,
 ) -> Result<Completion, String> {
@@ -887,9 +896,14 @@ fn complete_within(
     }
     let mut indexes = vec![0usize; plans.len()];
     let mut last_error = String::from("no candidates");
-    for attempt in 0..max_trials {
+    // the trials read the level's file back, about as long each as the one read above
+    let cost = (before_text.len() as u64).saturating_mul(TRIAL_WORK_PER_BYTE);
+    for attempt in 0.. {
         if late() {
             return Err(RAN_OUT.into());
+        }
+        if !(first_free && attempt == 0) && meter.is_some_and(|meter| !meter.permit(cost)) {
+            return Err(WORK_RAN_OUT.into());
         }
         *used += 1;
         let mut trial = record.clone();
@@ -988,7 +1002,7 @@ fn complete_within(
             break;
         }
     }
-    Err(format!("junction placement unresolved after globally bounded trials: {last_error}"))
+    Err(format!("junction placement unresolved after every candidate was tried: {last_error}"))
 }
 
 /// The record with the dots that can be placed: what [`Partial::record`] holds, and the dots left
@@ -1011,26 +1025,29 @@ pub struct Partial {
 /// facts of the level for costs only itself: the rest of the record is written. The record without
 /// any dot must pass the same checks, or nothing is written: what fails then is not the dots'.
 pub fn complete_what_can_be(ctx: &Context<'_>, written: &Written) -> Result<Partial, String> {
-    complete_what_can_be_by(ctx, written, None)
+    complete_what_can_be_by(ctx, written, None, None)
 }
 
-/// [`complete_what_can_be`] with no trial begun after `deadline`: the dots not tried by then are
-/// left out, each with [`RAN_OUT`]. The record without any dot is checked all the same, however late,
-/// since nothing is written that does not read back as it was solved.
+/// [`complete_what_can_be`] with no trial begun after `deadline`, and every trial but the first
+/// charged to `meter`: the dots not tried by the deadline are left out, each with [`RAN_OUT`], and
+/// those whose places the meter left untried with [`WORK_RAN_OUT`]. The first trial, of every dot,
+/// and the record without any dot are tried all the same, since nothing is written that does not
+/// read back as it was solved.
 pub fn complete_what_can_be_by(
     ctx: &Context<'_>,
     written: &Written,
     deadline: Option<&Deadline>,
+    meter: Option<&rnl_solver::WorkMeter<'_>>,
 ) -> Result<Partial, String> {
     let start = crate::solve::Stopwatch::start();
-    // one bound on the candidate trials of the level covers every stage, so that the time a level
-    // takes stays bounded however many dots it has; the record without any dot is checked beyond it
+    // one meter for the trials of every stage, so that the work of a level's dots stays within a
+    // share of its limit however many dots it has; the record without any dot is checked beyond it
     let mut trials = 0;
-    let why = match complete_within(ctx, written, MAX_TRIALS, &mut trials, deadline) {
+    let why = match complete_within(ctx, written, meter, true, &mut trials, deadline) {
         Ok(done) => return Ok(Partial::of(done, trials, start.elapsed(), Vec::new())),
         Err(why) => why,
     };
-    let bare = match complete_within(ctx, &only(written, &[]), 1, &mut 0, None) {
+    let bare = match complete_within(ctx, &only(written, &[]), None, true, &mut 0, None) {
         Ok(bare) => bare,
         // objects lost on reading the record back are lost with the dots or without them
         Err(without) if without.ends_with(LOST) => return Err(without),
@@ -1046,13 +1063,13 @@ pub fn complete_what_can_be_by(
             dropped.push((index, RAN_OUT.to_string()));
             continue;
         }
-        if trials >= MAX_TRIALS {
-            dropped.push((index, "the bound on candidate trials was reached".to_string()));
+        if meter.is_some_and(|meter| meter.report().reason != rnl_solver::StopReason::Complete) {
+            dropped.push((index, WORK_RAN_OUT.to_string()));
             continue;
         }
         let mut with = kept.clone();
         with.push(index);
-        match complete_within(ctx, &only(written, &with), MAX_TRIALS - trials, &mut trials, deadline) {
+        match complete_within(ctx, &only(written, &with), meter, false, &mut trials, deadline) {
             Ok(done) => {
                 kept = with;
                 last = Some(done);

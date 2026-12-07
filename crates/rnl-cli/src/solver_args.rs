@@ -67,6 +67,10 @@ solve options (the levels are read without their type=\"generated\" records; -o 
                       each has at most what is left of them, shared evenly among the levels still
                       to solve, and only its seed once they are spent; a level of a limit of work
                       or of its seed is solved as its limit says (solve and preview take it)
+  --junction-work N   the work that the trials of the dots of each level may take, as the report of
+                      a level gives it to replay them; otherwise a quarter of the level's limit, of
+                      work or of time, and for a level of no limit every trial, within a quarter
+                      of its safety limit (solve and preview take it)
   --respace           write each level with its objects where the record of the solver last put
                       them, the wires routed again and the gaps widened to the spacing given with
                       --solver-config, nothing searched; a level without a record that fits the
@@ -111,6 +115,9 @@ pub(crate) struct SolverArgs {
     pub external_timeout: Option<f64>,
     /// `solve --timeall`, `preview --timeall`: the whole file's time, in seconds.
     pub timeall: Option<f64>,
+    /// `solve --junction-work`, `preview --junction-work`: the work of the trials of the dots of
+    /// each level.
+    pub junction_work: Option<u64>,
     pub solver_input: bool,
     pub progress: bool,
     pub progress_json: bool,
@@ -156,6 +163,13 @@ impl SolverArgs {
                         .ok_or_else(|| needs("--timeall needs positive finite seconds, such as 60"))?,
                 );
             }
+            "--junction-work" => {
+                let value = rest.next().ok_or_else(|| needs("--junction-work needs a work"))?;
+                self.junction_work =
+                    Some(value.parse::<u64>().ok().ok_or_else(|| {
+                        needs("--junction-work needs a whole number of work units, such as 50000000")
+                    })?);
+            }
             "--progress" => self.progress = true,
             "--progress=json" => self.progress_json = true,
             "--check" => self.check = true,
@@ -198,6 +212,7 @@ impl SolverArgs {
                 (self.report, "--report"),
                 (self.respace, "--respace"),
                 (self.timeall.is_some(), "--timeall"),
+                (self.junction_work.is_some(), "--junction-work"),
             ];
             if let Some((_, option)) = writes.iter().find(|(given, _)| *given) {
                 let text = format!("solve --check solves and writes nothing, so it takes no {option}");
@@ -338,6 +353,7 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
         file,
         solver,
         total_seconds: args.solver.timeall,
+        junction_work: args.solver.junction_work,
         whole_readings: false,
         check_whole: false,
     };
@@ -482,6 +498,7 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
         file: level_file(args, provider)?,
         solver,
         total_seconds: args.solver.timeall,
+        junction_work: args.solver.junction_work,
         whole_readings: false,
         check_whole: false,
     };
