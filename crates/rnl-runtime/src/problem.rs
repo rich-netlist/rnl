@@ -693,6 +693,88 @@ pub struct LevelProblem {
     pub ids: ProblemIds,
 }
 
+/// How many points the position of a point may follow, as [`point_depth`] counts them. The
+/// solver and the reading of a solution follow no further. The deepest that the toolkit makes from
+/// RNL is 2, a text in the symbol of an annotation, since an annotation is drawn at the point that
+/// its anchor reaches in the end; a problem read from JSON with a deeper point is refused there.
+pub const MOST_POSITION_DEPTH: usize = 16;
+
+/// The objects the position of an object follows: the objects its point is at, or its owner.
+fn position_objects(position: &Position, out: &mut Vec<usize>) {
+    fn of(r: &PointRef, out: &mut Vec<usize>) {
+        match r {
+            PointRef::Origin(k)
+            | PointRef::Pin { object: k, .. }
+            | PointRef::SymbolPin { object: k, .. }
+            | PointRef::PinPosition { object: k, .. } => out.push(*k),
+            PointRef::Centre(members) => members.iter().for_each(|m| of(m, out)),
+        }
+    }
+    match position {
+        Position::Own { .. } => {}
+        Position::At(r) => of(r, out),
+        Position::InSymbol { owner, .. } => out.push(*owner),
+    }
+}
+
+/// The depth of the origin of each object: how many points its position follows before it reaches
+/// one of its own. An object drawn at a point follows that point, a text in a symbol its owner's
+/// origin; a pin follows its object's origin, and a centre each of its members ([`point_depth`]).
+/// It counts as the solver and the reading of a solution follow points, so that a point within
+/// [`MOST_POSITION_DEPTH`] is followed to the end. An object out of range counts as 0, and an
+/// object on a cycle of positions as `usize::MAX`; the objects are walked without recursion.
+pub fn origin_depths(p: &LevelProblem) -> Vec<usize> {
+    let n = p.objects.len();
+    let mut depth: Vec<Option<usize>> = vec![None; n];
+    let mut open = vec![false; n];
+    let mut follows = Vec::new();
+    for start in 0..n {
+        let mut stack = vec![start];
+        while let Some(&k) = stack.last() {
+            if depth[k].is_some() {
+                stack.pop();
+                continue;
+            }
+            open[k] = true;
+            follows.clear();
+            position_objects(&p.objects[k].position, &mut follows);
+            if let Some(&next) = follows.iter().find(|&&d| d < n && depth[d].is_none() && !open[d]) {
+                stack.push(next);
+                continue;
+            }
+            let known = |d: usize| if d < n { depth[d].unwrap_or(usize::MAX) } else { 0 };
+            let value = match &p.objects[k].position {
+                Position::Own { .. } => 0,
+                Position::At(r) => point_depth_with(r, &known).saturating_add(1),
+                Position::InSymbol { owner, .. } => known(*owner).saturating_add(1),
+            };
+            depth[k] = Some(value);
+            open[k] = false;
+            stack.pop();
+        }
+    }
+    depth.into_iter().map(|d| d.unwrap_or(0)).collect()
+}
+
+/// The depth of a point, with the depths of the objects' origins from [`origin_depths`]: an
+/// origin as deep as its object's, a pin one more than its object's origin, a centre one more
+/// than its deepest member.
+pub fn point_depth(r: &PointRef, origins: &[usize]) -> usize {
+    point_depth_with(r, &|k| origins.get(k).copied().unwrap_or(0))
+}
+
+fn point_depth_with(r: &PointRef, origin: &dyn Fn(usize) -> usize) -> usize {
+    match r {
+        PointRef::Origin(k) => origin(*k),
+        PointRef::Pin { object, .. } | PointRef::SymbolPin { object, .. } | PointRef::PinPosition { object, .. } => {
+            origin(*object).saturating_add(1)
+        }
+        PointRef::Centre(members) => {
+            members.iter().map(|m| point_depth_with(m, origin)).max().unwrap_or(0).saturating_add(1)
+        }
+    }
+}
+
 /// Stable physical point identity; pin positions remain distinct from electrical pins.
 pub fn junction_point_identity(p: &PointRef) -> Option<(u8, usize, usize)> {
     match p {

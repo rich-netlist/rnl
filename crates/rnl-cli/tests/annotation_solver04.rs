@@ -48,6 +48,18 @@ fn literal_and_follow_have_one_real_non_electrical_anchor() {
 }
 
 #[test]
+fn chained_annotations_stay_within_the_position_depth() {
+    // each annotation anchored on the one before: all are drawn at the pin the first is anchored on
+    let chain: Vec<String> = (1..=20).map(|k| format!("%a{k} = %a{} @ANNOTATION $S", k - 1)).collect();
+    let r = interpreted(&format!("%a0 = #R1:1 @ANNOTATION $S; {}", chain.join("; ")));
+    let p = &r.problems[0];
+    assert_eq!(p.annotations.len(), 21);
+    let depths = rnl_runtime::problem::origin_depths(p);
+    assert!(depths.iter().all(|&d| d <= 2), "{depths:?}");
+    assert!(*depths.iter().max().unwrap() < rnl_runtime::problem::MOST_POSITION_DEPTH);
+}
+
+#[test]
 fn annotation_group_keeps_member_identity() {
     let r = interpreted("%a = (0,0) @ANNOTATION $S; {%a #R1} @GROUP");
     let p = &r.problems[0];

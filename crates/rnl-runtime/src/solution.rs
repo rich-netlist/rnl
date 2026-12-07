@@ -992,8 +992,9 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
     Written { record, unsolved, notes, warnings, junctions }
 }
 
-/// How deep the points that points are placed from are followed.
-const MAX_DEPTH: usize = 16;
+/// How deep the points that points are placed from are followed: as far as any problem has them
+/// ([`crate::problem::MOST_POSITION_DEPTH`]).
+const MAX_DEPTH: usize = crate::problem::MOST_POSITION_DEPTH;
 
 /// A coordinate of a point on an axis.
 fn along((x, y): Pt, axis: Axis) -> f64 {
@@ -1054,6 +1055,7 @@ impl<'a> Located<'a> {
     /// for a point that neither the solution nor the file places.
     fn coordinate(&self, r: &PointRef, axis: Axis, depth: usize) -> Option<f64> {
         let p = self.p;
+        debug_assert!(depth <= MAX_DEPTH, "a point follows more than {MAX_DEPTH} points");
         if depth > MAX_DEPTH {
             return None;
         }

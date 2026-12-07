@@ -229,8 +229,9 @@ pub(crate) struct Geometry {
     pub orient: Vec<Orient>,
 }
 
-/// How deep the main objects of objects drawn at a point are followed.
-const MAX_DEPTH: usize = 16;
+/// How deep the main objects of objects drawn at a point are followed: as deep as any problem has
+/// them ([`rnl_runtime::problem::MOST_POSITION_DEPTH`]), so that the cuts below are never reached.
+const MAX_DEPTH: usize = rnl_runtime::problem::MOST_POSITION_DEPTH;
 
 impl Geometry {
     /// Every object at the origin with R0.
@@ -254,7 +255,12 @@ impl Geometry {
                 let Some(k) = info.object else { return Q::zero() };
                 let base = match model.origin_point[k] {
                     Some(b) if depth < MAX_DEPTH => self.value_at(model, b, axis, depth + 1),
-                    _ => Q::zero(),
+                    Some(_) => {
+                        debug_assert!(depth < MAX_DEPTH, "a point follows more than {MAX_DEPTH} objects");
+                        Q::zero()
+                    }
+                    // an object with a position of its own
+                    None => Q::zero(),
                 };
                 match info.local_for(self.orient[k]) {
                     Some(local) => base + turned(self.orient[k], local, axis),
@@ -830,6 +836,11 @@ impl<'a> Resolver<'a> {
                     objects.insert(k);
                     point = if model.own[k] { None } else { model.origin_point[k] };
                 }
+                // the chain ended, not the count
+                debug_assert!(
+                    point.and_then(|p| model.points[&p].object_on(axis)).is_none(),
+                    "a point follows more than {MAX_DEPTH} objects"
+                );
             }
             for k in objects {
                 for link in self.object_links(k, axis) {
@@ -1929,6 +1940,7 @@ impl Resolved {
 /// The value of a reference on an axis under a placement, from the problem itself (14.1): the
 /// origin, a pin turned with its object, a text in its symbol, the middle of the extent of a set.
 pub(crate) fn point_value(problem: &LevelProblem, g: &Geometry, r: &PointRef, axis: usize, depth: usize) -> Option<Q> {
+    debug_assert!(depth <= MAX_DEPTH, "a point follows more than {MAX_DEPTH} points");
     if depth > MAX_DEPTH {
         return None;
     }
