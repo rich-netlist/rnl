@@ -198,7 +198,8 @@ fn strip_generated_uses_actual_disk_or_bundled_origin_not_the_display_name() {
 
     // A real file with the same displayed basename is still a Latin-1 disk source.
     // This .rnl name intentionally holds host text to simulate a disk shadow, read as SPICE as the
-    // user sets it: a .rnl file is a package file by default, which has no generated records.
+    // user sets it, and as its records in comments make it by default (a package file has no
+    // generated records).
     // strip-generated uses host carriers. The ordinary comment prefix must survive removal.
     // Exercise this on every platform, not only Unix.
     let physical = dir.join("rnl-std-all.rnl");

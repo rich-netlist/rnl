@@ -29,8 +29,9 @@ rnl replace-records FILE --level TITLE --records RECORDS (-o DIR | --in-place)
                                   replace the RNL records of one level with the records in RECORDS
 
 FILE is a SPICE netlist, a Spectre netlist (.scs) or a package file (.rnl), which is checked on its
-own; catalog takes none. A package file is one of the format rnl: a .rnl file, or a file of another
-suffix whose first record, at the start of a line, is a header record with @PACKAGE.
+own; catalog takes none. A package file is one of the format rnl, told by its content: its first
+record, at the start of a line, is a header record with @PACKAGE. A .rnl file is one too when its
+first record starts a line or it is empty; one whose records are in comments is a netlist.
 options:
   --path DIR          search packages and bare include filenames here; repeatable
   --confine DIR       read files only within the folder DIR: one outside it, as an include by an absolute

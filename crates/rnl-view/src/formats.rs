@@ -113,9 +113,11 @@ fn checked_index(name: &str, path: &str) -> Result<usize, String> {
 
 /// The format a file is read with when none is set for it, by its path and its text: the first
 /// that claims it, else SPICE. A `.scs` file, or one with a `simulator lang=spectre` among its first
-/// 50 lines, as the PDKs write their model libraries, is Spectre; a `.rnl` file, or one whose first
-/// record is a header record with PACKAGE at the start of a line, is a package file; a file whose
-/// suffix marks a hardware description language, such as `.va`, is text, which is not read.
+/// 50 lines, as the PDKs write their model libraries, is Spectre; a file whose first record is a
+/// header record with PACKAGE at the start of a line is a package file, and so is a `.rnl` file whose
+/// first record starts a line, or that is empty, while one whose records are in comments is a
+/// netlist; a file whose suffix marks a hardware description language, such as `.va`, is text, which
+/// is not read.
 pub fn detect_format(path: &str, text: &str) -> &'static str {
     FORMATS[detected(path, text)].name()
 }
