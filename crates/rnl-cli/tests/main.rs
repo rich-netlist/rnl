@@ -156,6 +156,7 @@ mod recursive_scope;
 mod refs;
 mod render_png;
 mod replace_records;
+mod request_bindings;
 mod request_confine;
 mod respace04;
 mod rewrite;

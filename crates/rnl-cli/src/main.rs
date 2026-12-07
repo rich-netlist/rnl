@@ -629,6 +629,11 @@ fn options(args: &Args) -> Options {
     }
 }
 
+/// [`options`], with the bindings and leaves of the input's request.
+fn options_in(args: &Args, input: &OpenedInput<'_>) -> Options {
+    Options { bindings: input.bindings.clone(), leaves: input.leaves.clone(), ..options(args) }
+}
+
 fn interpret(args: &Args, provider: &FsProvider) -> Result<Interpretation, String> {
     rnl_solve::interpret_file_with(&args.file, args.dialect.as_deref(), &args.formats, provider, &options(args))
 }
@@ -667,6 +672,13 @@ struct SolveRequest {
     /// With `--level`, the file of the document the level is written in, as `--file` gives it.
     #[serde(default)]
     file: Option<String>,
+    /// The names bound to subcircuits of other files, as the WebAssembly solver's request binds
+    /// them ([`rnl_runtime::Options::bindings`]).
+    #[serde(default)]
+    bindings: Vec<rnl_view::RequestBinding>,
+    /// The subcircuit names meant to stay outside a library read in place.
+    #[serde(default)]
+    leaves: Vec<String>,
     #[serde(flatten)]
     workspace: rnl_view::RequestFiles,
 }
@@ -681,6 +693,9 @@ pub(crate) struct OpenedInput<'a> {
     pub request_file: Option<String>,
     /// The request's file paths by normalized path (for `preview`'s `files` output).
     pub asked: BTreeMap<String, String>,
+    /// The request's bindings and leaves ([`rnl_runtime::Options::bindings`]); none from disk.
+    pub bindings: Vec<rnl_runtime::host::Binding>,
+    pub leaves: Vec<String>,
     provider: InputProvider<'a>,
 }
 
@@ -709,6 +724,8 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
             formats: args.formats.clone(),
             request_file: None,
             asked: BTreeMap::new(),
+            bindings: Vec::new(),
+            leaves: Vec::new(),
             provider: InputProvider::Fs(fs),
         });
     }
@@ -726,6 +743,8 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
         formats,
         request_file: request.file,
         asked,
+        bindings: request.bindings.into_iter().map(Into::into).collect(),
+        leaves: request.leaves,
         provider: InputProvider::Request(Box::new(opened)),
     })
 }
@@ -827,7 +846,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
         "check" => {
             // read with the problems too, for the lines of the records that place the objects the
             // geometry hints name
-            let read = Options { problems: true, ..options(args) };
+            let read = Options { problems: true, ..options_in(args, &input) };
             let r = rnl_view::interpret_with(
                 &input.entry,
                 input.dialect.as_deref(),
@@ -864,14 +883,14 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 input.dialect.as_deref(),
                 &input.formats,
                 input.provider(),
-                &options(args),
+                &options_in(args, &input),
             )?;
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
             let differences = report["differences"].as_u64().unwrap_or(0);
             Ok(if differences == 0 { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
         "dump" => {
-            let mut options = options(args);
+            let mut options = options_in(args, &input);
             if let Some(f) = &args.only_file {
                 let file = dump::file_in(
                     Path::new(&input.entry),
@@ -897,7 +916,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             let options = BuildOptions {
                 dialect: input.dialect.clone(),
                 formats: input.formats.clone(),
-                runtime: options(args),
+                runtime: options_in(args, &input),
                 svg: args.svg,
                 primitives: args.primitives,
                 flylines: args.flylines,
@@ -926,7 +945,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             let options = BuildOptions {
                 dialect: args.dialect.clone(),
                 formats: args.formats.clone(),
-                runtime: options(args),
+                runtime: options_in(args, &input),
                 svg: false,
                 primitives: false,
                 flylines: true,
@@ -976,7 +995,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             let options = BuildOptions {
                 dialect: args.dialect.clone(),
                 formats: args.formats.clone(),
-                runtime: options(args),
+                runtime: options_in(args, &input),
                 svg: args.svg,
                 primitives: args.primitives,
                 flylines: args.flylines,
@@ -997,7 +1016,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             let options = rnl_view::CatalogOptions {
                 packages: (!args.packages.is_empty()).then(|| args.packages.clone()),
                 all_versions: args.all_versions,
-                runtime: options(args),
+                runtime: options_in(args, &input),
             };
             println!("{}", serde_json::to_string_pretty(&rnl_view::catalog(&provider, &options)).unwrap());
             Ok(ExitCode::SUCCESS)
@@ -1011,7 +1030,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                     &BuildOptions {
                         dialect: args.dialect.clone(),
                         formats: args.formats.clone(),
-                        runtime: options(args),
+                        runtime: options_in(args, &input),
                         flylines: args.flylines,
                         ..BuildOptions::default()
                     },
@@ -1169,7 +1188,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             }
             let request: rnl_edit::WriteRequest = serde_json::from_value(request)
                 .map_err(|e| Said::new(codes::CLI_REQUEST_INVALID, format!("the request is not valid: {e}")))?;
-            let written = rnl_edit::write_with_options_diagnosed(&request, &provider, &options(args))
+            let written = rnl_edit::write_with_options_diagnosed(&request, &provider, &options_in(args, &input))
                 .map(|w| w.text)
                 .map_err(|e| Said::new(e.code, e.message))?;
             std::fs::write(&out, written).map_err(io)?;

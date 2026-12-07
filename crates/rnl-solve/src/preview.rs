@@ -225,6 +225,8 @@ fn as_solved(entry: &str, mut run: SolveRun, files: &dyn Provider, options: &Sol
     let build = BuildOptions {
         dialect: options.dialect.clone(),
         formats: options.formats.clone(),
+        // the names bound as the solve bound them
+        runtime: Options { bindings: options.bindings.clone(), leaves: options.leaves.clone(), ..Options::default() },
         constraints: true,
         // the viewer shows it, with its flylines, which it hides by their class
         flylines: true,

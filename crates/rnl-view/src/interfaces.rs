@@ -14,7 +14,7 @@ use std::rc::Rc;
 use rnl_runtime::diag::Sink;
 use rnl_runtime::host::format::Reading;
 use rnl_runtime::host::{Binding, HostDocument, Interface, LevelKind};
-use rnl_runtime::source::{normalize, LibraryLookup, Provider};
+use rnl_runtime::source::{normalize, too_large, LibraryLookup, Provider, MOST_FILE_BYTES};
 
 use crate::formats;
 use crate::library::{fingerprint, Fingerprint};
@@ -203,7 +203,8 @@ fn interface(
     let path = normalize(&binding.entry.replace('\\', "/"));
     let mut out = Interface { binding: binding.clone(), ..Interface::default() };
     let Some((read, text_hash)) = file_interfaces(&path, files, set, cache, used) else {
-        out.error = Some(format!("{} cannot be read", binding.entry));
+        let why = if files.too_large(&path) { format!(": {}", too_large(MOST_FILE_BYTES)) } else { String::new() };
+        out.error = Some(format!("{} cannot be read{why}", binding.entry));
         return out;
     };
     out.text_hash = text_hash;
@@ -400,6 +401,36 @@ pub(crate) mod tests {
         assert!(!r.inputs.library);
         let paths: Vec<&str> = r.document.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["top.sp"]);
+    }
+
+    /// Files whose `large` file is too large to read.
+    struct Large<'a> {
+        files: &'a MemoryProvider,
+        large: &'a str,
+    }
+
+    impl rnl_runtime::source::Provider for Large<'_> {
+        fn read(&self, path: &str) -> Option<String> {
+            (path != self.large).then(|| self.files.read(path)).flatten()
+        }
+        fn too_large(&self, path: &str) -> bool {
+            path == self.large
+        }
+    }
+
+    #[test]
+    fn a_bound_entry_too_large_to_read_says_so() {
+        let files = MemoryProvider::new().with("/w/top.sp", &top(TOP)).with("/w/lib/amp.scs", AMP);
+        let large = Large { files: &files, large: "/w/lib/amp.scs" };
+        let d = build("/w/top.sp", &large, &options(vec![bound("/w/lib/amp.scs", "amp")], &["leaf"])).unwrap();
+        let errors = told(&d, "view-binding-undefined");
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0]
+                .contains("/w/lib/amp.scs cannot be read: it is larger than 256 MiB, a limit of this implementation"),
+            "{}",
+            errors[0]
+        );
     }
 
     #[test]

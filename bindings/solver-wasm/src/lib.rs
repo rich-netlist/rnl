@@ -109,6 +109,14 @@ pub struct SolveRequest {
     /// time limit share, on the clock of the solve. A respace searches nothing and does not read it.
     #[serde(default)]
     pub timeall: Option<f64>,
+    /// The names bound to subcircuits of other files, as the build request of the core's module
+    /// binds them: a library read in place, solved as it is drawn. Empty when not given.
+    #[serde(default)]
+    pub bindings: Vec<rnl_view::RequestBinding>,
+    /// The subcircuit names meant to stay outside a library read in place, as the build request
+    /// gives them. Empty when not given.
+    #[serde(default)]
+    pub leaves: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -192,6 +200,8 @@ fn read_options(request: &mut SolveRequest, solver: SolverOptions) -> SolveOptio
         solver,
         total_seconds: request.timeall,
         junction_work: None,
+        bindings: std::mem::take(&mut request.bindings).into_iter().map(Into::into).collect(),
+        leaves: std::mem::take(&mut request.leaves),
         whole_readings: false,
         check_whole: false,
     }
@@ -473,6 +483,37 @@ R1 a b 1k
         };
         assert!(solved(true), "Auto Include takes the definition from the Library");
         assert!(!solved(false));
+    }
+
+    #[test]
+    fn a_solve_binds_the_names_the_build_binds() {
+        // the record holds only when X1 has the ports of the amp that amp.scs defines
+        let top = "* top
+* @RNL(type=\"header\") { @VERSION(\"0.4\") }
+* @RNL { #X1:out @ASSERT-TERMINAL(net=\"b\") }
+X1 a b amp
+R1 a b 1k
+.end
+";
+        let amp = "// amp\nsubckt amp (in out)\nR1 (in out) resistor r=1k\nends amp\n";
+        let solved = |bound: bool| {
+            let mut r = serde_json::json!({
+                "entry": "/w/top.sp",
+                "files": { "/w/top.sp": top, "/w/lib/amp.scs": amp },
+            });
+            if bound {
+                r["bindings"] = serde_json::json!([{ "name": "amp", "entry": "/w/lib/amp.scs", "definition": "amp" }]);
+            }
+            let Answer::Solved { document, .. } = solve(&request(r), &|| 0., &|_| true) else { panic!("not solved") };
+            document
+        };
+        let errors =
+            |d: &serde_json::Value| d["diagnostics"].as_array().unwrap().iter().any(|x| x["severity"] == "error");
+        let document = solved(true);
+        assert!(!errors(&document), "{}", document["diagnostics"]);
+        let x1 = &document["levels"][0]["children"][0];
+        assert_eq!(x1["bound"], serde_json::json!({ "entry": "/w/lib/amp.scs", "definition": "amp" }));
+        assert!(errors(&solved(false)));
     }
 
     #[test]

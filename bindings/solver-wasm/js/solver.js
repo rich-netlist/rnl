@@ -23,6 +23,11 @@
  *   searched (docs/solver-respace.md).
  * @property {number} [timeall] The whole file's time in seconds, as `rnl solve --timeall` takes
  *   it: what the levels of a time limit share, on the clock `now`.
+ * @property {{ name: string, entry: string, definition: string, symbol?: string }[]} [bindings] The
+ *   names bound to subcircuits of other files, as the core's build request binds them: a library
+ *   read in place, solved with the ports it is drawn with. Empty when not given.
+ * @property {string[]} [leaves] The subcircuit names meant to stay outside a library read in place,
+ *   as the build request gives them.
  */
 
 /**
