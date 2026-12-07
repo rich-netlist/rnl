@@ -1,7 +1,9 @@
 // The parse format of each file (spice, spectre, ...): the one the user chose in the Library, by the
 // file's path as the core names it (Document.path joined with SourceFile.path, source-path.js), and
 // for the files without a choice the core's own default (SourceFile.default_format). The formats
-// themselves are the core's list (Document.formats), which the page never writes out itself.
+// themselves are the core's list (Document.formats), which the page never writes out itself. Nor
+// does the page tell a format by a suffix: the core detects it from the file's text too
+// (`shell.detectFormat`), so that a `.rnl` file holding a netlist is a netlist.
 import { shell } from "./shell.js";
 import { m } from "./i18n.js";
 import { load, save } from "./util.js";
@@ -47,20 +49,6 @@ const TITLES = new Map([[TEXT, m("Text")], [RNL, m("RNL package")]]);
 export function formatTitle(name) {
   return TITLES.get(name) ?? formatInfo(name)?.title ?? name;
 }
-
-/**
- * The format the core reads a file of that suffix in, by the suffixes its formats list; undefined when no
- * format names it (the core looks into the file too). Before the list is known, `.rnl` is a package's.
- */
-function suffixFormat(path) {
-  const ext = /\.([^./\\]+)$/.exec(path || "")?.[1].toLowerCase();
-  if (!ext) return undefined;
-  if (!list.length) return ext === "rnl" ? RNL : undefined;
-  return list.find((f) => f.extensions?.includes(ext))?.name;
-}
-
-/** Whether the file at `path` is a package: of the format the user chose for it, else of the one its suffix gives. */
-export const isPackagePath = (path) => (chosenFormat(path) ?? suffixFormat(path)) === RNL;
 
 /**
  * The user's choice for the file at `path`, or undefined when it reads by default; `url`, the file's

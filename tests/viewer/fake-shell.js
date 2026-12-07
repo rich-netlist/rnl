@@ -28,9 +28,16 @@ const FORMATS = [
   { name: "rnl", title: "RNL package", extensions: ["rnl"], fallback: false, listed: ["rnl"], entries: [] },
   { name: "text", title: "Text", extensions: ["va", "vams", "v", "vh", "sv", "svh", "vhd", "vhdl"], fallback: false, listed: ["va", "vams"], entries: [] },
 ];
-// as the core detects (rnl_view::detect_format): by the suffix, and a package by its header record with PACKAGE
-const detect = (path, text = "") => (/\.scs$/i.test(path) ? "spectre"
-  : /\.rnl$/i.test(path) || /^@RNL\(type="header"\)\s*\{[^}]*@PACKAGE\(/.test(text) ? "rnl" : "spice");
+// as the core detects (rnl_view::detect_format), for the fixtures' files: `.scs` is Spectre; a file whose first record
+// starts a line and is a header record with PACKAGE is a package, and so is a `.rnl` file whose first record starts a
+// line, or that is empty; any other is SPICE, a `.rnl` whose records are in comments among them
+const detect = (path, text = "") => {
+  if (/\.scs$/i.test(path)) return "spectre";
+  const first = /^([^\n]*?)@RNL\b/m.exec(text);
+  const starts = !!first && /^[ \t]*$/.test(first[1]);
+  if (starts && /^\s*@RNL\(type="header"\)\s*\{[^}]*@PACKAGE\(/.test(text.slice(first.index))) return "rnl";
+  return /\.rnl$/i.test(path) && (starts || text === "") ? "rnl" : "spice";
+};
 const platform = params.get("platform") === "desktop" ? "desktop" : "web";
 const NO_PACKAGES = { bundled: false, catalog: "", fetched: "", packages: [], licenses: [] };
 const BUNDLED_PACKAGES = {
