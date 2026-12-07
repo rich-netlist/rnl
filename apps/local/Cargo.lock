@@ -286,7 +286,6 @@ dependencies = [
  "num-traits",
  "rnl-render",
  "rnl-runtime",
- "scoped-tls-hkt",
 ]
 
 [[package]]
@@ -349,12 +348,6 @@ dependencies = [
  "linux-raw-sys",
  "windows-sys",
 ]
-
-[[package]]
-name = "scoped-tls-hkt"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9603871ffe5df3ac39cb624790c296dbd47a400d202f56bf3e414045099524d"
 
 [[package]]
 name = "serde"
