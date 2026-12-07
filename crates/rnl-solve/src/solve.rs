@@ -47,7 +47,7 @@
 //! those it sees from what is written alone, with an error of the netlist, and leaves them out of
 //! the problem (8.5, 9.5); the solver gets those that only the pins of a symbol and the
 //! orientations tie. So does an absolute coordinate that would put the drawing past this
-//! implementation's limit of 10^6 units from 0, with an error that says so (1.6).
+//! implementation's limit of 1,000,000 units from 0, with an error that says so (1.6).
 //! `rnl solve` exits with 1 when any error was reported, of the netlist as a
 //! solver reads it ([`SolveRun::errors`]) or of the solver, once the files are written.
 //!
@@ -1536,15 +1536,14 @@ pub fn report(level: &SolvedLevel, all: bool) -> Vec<String> {
                 out.push(format!("    kept {}", describe_fact(p, k)));
             } else if let Some(i) = r.failed.iter().position(|&f| f == k) {
                 // its error is the one of the same place (rnl_solver::SolveReport::errors)
-                let why = if r
-                    .errors
-                    .get(i)
-                    .is_some_and(|e| e.contains("past this implementation's limit of 1000000 units from 0"))
-                {
-                    "the drawing it puts would lie past this implementation's limit of 1000000 units from 0 (1.6)"
-                } else {
-                    "it contradicts itself (8.5, 7.6)"
-                };
+                let why =
+                    if r.errors.get(i).is_some_and(|e| {
+                        e.contains("past this implementation's limit of") && e.contains("units from 0")
+                    }) {
+                        "the drawing it puts would lie past this implementation's limit of 1,000,000 units from 0 (1.6)"
+                    } else {
+                        "it contradicts itself (8.5, 7.6)"
+                    };
                 out.push(format!("    failed {}: {why}", describe_fact(p, k)));
             } else {
                 discarded(&mut out, k, "    ");

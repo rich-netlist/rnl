@@ -42,7 +42,7 @@ fn a_coordinate_past_the_limit_is_an_error_where_it_is_written() {
     let past: Vec<_> =
         diagnostics.iter().filter(|d| d.severity == Severity::Error && d.code.number() == "RNL9408").collect();
     assert_eq!(past.len(), 2, "the PLACE and the point: {:?}", r.diagnostics());
-    assert!(past.iter().all(|d| d.message.contains("1000001") && d.message.contains("1000000")), "{past:?}");
+    assert!(past.iter().all(|d| d.message.contains("1000001") && d.message.contains("1,000,000")), "{past:?}");
     assert_eq!(errors(&r, "RNL9405"), 0, "{:?}", r.diagnostics());
     assert!(r.model.levels[0].wires.is_empty(), "no wire is drawn to a point that failed");
 }
