@@ -4737,6 +4737,13 @@
    "sections": []
   },
   {
+   "number": "RNL8721",
+   "name": "view-binding-symbol",
+   "severity": "warning",
+   "message": "{symbol}, the symbol file of {name}, {why}; its instances are drawn with the default box",
+   "sections": []
+  },
+  {
    "number": "RNL9000",
    "name": "host-element-defined-twice",
    "severity": "error",

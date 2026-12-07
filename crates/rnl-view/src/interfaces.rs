@@ -418,6 +418,74 @@ pub(crate) mod tests {
         }
     }
 
+    /// A symbol file of `symbols`, each `(name, x)`: a symbol whose pins `in` and `out` are at
+    /// `(-x, 0)` and `(x, 0)`.
+    fn symbol_file(symbols: &[(&str, f64)]) -> String {
+        let mut text = String::from(
+            "@RNL(type=\"header\") {\n  @VERSION(\"0.4\");\n  @PACKAGE(name=\"unit-symbols\", version=\"1.0\")\n}\n@RNL {\n",
+        );
+        for (name, x) in symbols {
+            text.push_str(&format!(
+                "  ${name} = @DEFINE-SYMBOL(box=[-{x}, -1, {x}, 1]) {{ (-{x}, 0) @PIN(terminal=\"in\"); ({x}, 0) @PIN(terminal=\"out\") }};\n"
+            ));
+        }
+        text.push_str("}\n");
+        text
+    }
+
+    /// The places of the pins of the instance `name` of the top level, in its symbol.
+    fn pin_places(d: &Document, name: &str) -> Vec<[f64; 2]> {
+        let o = d.objects.iter().position(|o| o.name == name && o.level == 0 && o.pin.is_none()).unwrap();
+        d.objects.iter().filter_map(|p| p.pin.as_ref().filter(|p| p.owner == o)).map(|p| p.local_at).collect()
+    }
+
+    #[test]
+    fn a_bound_instance_is_drawn_with_the_symbol_of_its_symbol_file() {
+        let with = |symbols: &[(&str, f64)]| {
+            let files = MemoryProvider::new()
+                .with("/w/top.sp", &top(TOP))
+                .with("/w/lib/amp.scs", AMP)
+                .with("/w/sym/amp.rnl", &symbol_file(symbols));
+            let b = Binding { symbol: Some("/w/sym/amp.rnl".into()), ..bound("/w/lib/amp.scs", "amp") };
+            build("/w/top.sp", &files, &options(vec![b], &["leaf"])).unwrap()
+        };
+        // the symbol named as the definition, among others
+        let d = with(&[("other", 5.0), ("amp", 3.0)]);
+        assert!(errors(&d).is_empty() && told(&d, "view-binding-symbol").is_empty(), "{:?}", d.diagnostics);
+        assert_eq!(pin_places(&d, "X1"), [[-3.0, 0.0], [3.0, 0.0]]);
+        // the only symbol, whatever its name
+        let d = with(&[("amp_sym", 4.0)]);
+        assert_eq!(pin_places(&d, "X1"), [[-4.0, 0.0], [4.0, 0.0]]);
+        assert!(told(&d, "view-binding-symbol").is_empty());
+        // several, none named so: a warning and the default box
+        let d = with(&[("a", 4.0), ("b", 5.0)]);
+        let told_ = told(&d, "view-binding-symbol");
+        assert_eq!(told_, ["/w/sym/amp.rnl, the symbol file of amp, defines $a and $b, none named amp; its instances are drawn with the default box"]);
+        assert_eq!(pin_places(&d, "X1"), [[-1.0, 0.0], [1.0, 0.0]]);
+        assert!(errors(&d).is_empty(), "{:?}", d.diagnostics);
+    }
+
+    #[test]
+    fn a_symbol_file_that_cannot_be_used_is_a_warning() {
+        let files = MemoryProvider::new()
+            .with("/w/top.sp", &top(TOP))
+            .with("/w/lib/amp.scs", AMP)
+            .with("/w/sym/plain.rnl", "@RNL { $amp = @DEFINE-SYMBOL { (0, 0) @PIN(terminal=\"in\") } }\n");
+        for (symbol, why) in [
+            ("/w/sym/gone.rnl", "cannot be read"),
+            ("/w/sym/plain.rnl", "has no header record with @PACKAGE, so it is not a package (2.7, 16.2)"),
+        ] {
+            let b = Binding { symbol: Some(symbol.into()), ..bound("/w/lib/amp.scs", "amp") };
+            let d = build("/w/top.sp", &files, &options(vec![b], &["leaf"])).unwrap();
+            assert_eq!(
+                told(&d, "view-binding-symbol"),
+                [format!("{symbol}, the symbol file of amp, {why}; its instances are drawn with the default box")]
+            );
+            assert!(errors(&d).is_empty(), "{:?}", d.diagnostics);
+            assert_eq!(pin_places(&d, "X1"), [[-1.0, 0.0], [1.0, 0.0]]);
+        }
+    }
+
     #[test]
     fn a_bound_entry_too_large_to_read_says_so() {
         let files = MemoryProvider::new().with("/w/top.sp", &top(TOP)).with("/w/lib/amp.scs", AMP);
