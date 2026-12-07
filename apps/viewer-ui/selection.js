@@ -4,7 +4,7 @@ import { append, m, setText } from "./i18n.js";
 import { current, doc, selected, setSelected } from "./state.js";
 import { paintDrawingSelection } from "./drawing.js";
 import { kindName } from "./picker.js";
-import { candidatesOf, canOpen, goTo, opens } from "./subcircuits.js";
+import { boundOf, candidatesOf, canOpen, goTo, opens } from "./subcircuits.js";
 import { paintSourceSelection } from "./text.js";
 import { $ } from "./util.js";
 import { setEnabled } from "./commands.js";
@@ -48,6 +48,12 @@ export function select(o, from, options) {
     append(sel, b, touch.matches
       ? m` instance of ${doc.levels[obj.opens].title} in ${obj.level_title} · a double tap opens it`
       : m` instance of ${doc.levels[obj.opens].title} in ${obj.level_title} · E or Enter opens it; Shift opens a new window`);
+  } else if (boundOf(o) !== null) {
+    // bound to the definition of another unit of a library read in place (units.js)
+    const title = boundOf(o).definition;
+    append(sel, b, touch.matches
+      ? m` instance of ${title} in ${obj.level_title} · a double tap opens it`
+      : m` instance of ${title} in ${obj.level_title} · E or Enter opens it; Shift opens a new window`);
   } else {
     append(sel, b, m` ${kindName(obj.kind)} in ${obj.level_title}`);
   }

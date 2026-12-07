@@ -24,6 +24,7 @@ import { openWebWindow, receiveWebSession } from "../window-session.js";
 import { load } from "../util.js";
 import { sourcePath } from "../source-path.js";
 import { entrySource } from "../visit-source.js";
+import { unitOf, withUnit } from "../units.js";
 import { chooseFormat, fileFormats } from "../formats.js";
 import { DEFAULT_CATALOG, readCatalog, readPublicPackage, latestPackages } from "../public-packages.js";
 
@@ -192,7 +193,7 @@ const primed = new WeakSet();
 // the stamps of each Library snapshot (file-results.js libraryStamps), made once
 const stamped = new WeakMap();
 /** The options of a request that change a reading, as the key of one kept has them (file-reading.js). */
-const READING_OPTIONS = ["svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "library_prefix", "formats", "dialect"];
+const READING_OPTIONS = ["svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "library_prefix", "formats", "dialect", "bindings", "leaves"];
 // The files the core asked for that readers of an entry found, by the entry's path. A reader reads them before its first
 // request, so that a reading is not made twice: once without them, which the core answers by naming them, and once with
 // them (the package files a header names by `path`, which no outline lists). Only the paths are kept: each reader reads
@@ -291,6 +292,25 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   if (bind) request.bind = bind;
   // the constraints of each level, for the Solve view (constraints.js)
   if (constraints) request.constraints = true;
+  // a unit of a library read in place (units.js): the names it binds and the library's folders; the files of the units
+  // it uses, and the packages of the library's folders, which the core lists rather than asks for, are read from the
+  // folder chosen
+  const unit = unitOf(source);
+  if (unit) {
+    withUnit(source, request);
+    if (source.files) {
+      const dirs = request.package_dirs.filter((d) => !d.startsWith("/<"));
+      const wanted = new Set(unit.library.boundFiles(unit.id));
+      for (const path of source.files.keys()) {
+        if (/\.rnl$/i.test(path) && dirs.some((d) => path.startsWith(`${d}/`) && path.slice(d.length + 1).split("/").length <= 2)) wanted.add(path);
+      }
+      for (const path of wanted) {
+        if (files[path] !== undefined) continue;
+        const text = await source.read(path, again);
+        if (text !== null) files[path] = text;
+      }
+    }
+  }
   // API packages are request-local until the newest request commits them to Library.
   for (const item of suppliedPackages || []) {
     const path = `/<api>${item.path}`;
@@ -323,6 +343,8 @@ function solveFiles(request, edits) {
     entry: request.entry, files, pool: request.pool ?? [], package_dirs: request.package_dirs ?? [], search_paths: request.search_paths ?? [],
     auto_include: request.auto_include === true, library_prefix: request.library_prefix ?? "", library_edits: libraryEdits,
     formats: request.formats ?? {},
+    // a unit of a library read in place: the names it binds, as its build had them (units.js)
+    ...(request.bindings ? { bindings: request.bindings, leaves: request.leaves ?? [] } : {}),
   };
 }
 
@@ -759,10 +781,15 @@ const includeInput = embed ? null : input("include-input", false);
 // a project's archive, and a manifest of links: one file each, opened only through their commands
 const projectInput = embed ? null : input("project-input", false, ".zip,application/zip");
 const manifestInput = embed ? null : input("manifest-input", false, ".json,application/json");
+// the folder of a library read in place, opened only through File > Open Library Folder
+const libraryInput = embed ? null : input("library-input", true, null, true);
 let waiting = null; // resolves the chooser shown with the files chosen
 
-/** A hidden file input in the page, for files or, with `folder`, a folder; with `accept`, one file of those types. */
-function input(id, folder, accept = null) {
+/**
+ * A hidden file input in the page, for files or, with `folder`, a folder; with `accept`, one file of those types; with
+ * `command`, opened only through its command.
+ */
+function input(id, folder, accept = null, command = false) {
   const el = document.createElement("input");
   el.type = "file";
   el.id = id;
@@ -774,7 +801,7 @@ function input(id, folder, accept = null) {
     const files = [...el.files];
     el.value = "";
     if (waiting) chosen(files);
-    else if (!modal() && !accept) {
+    else if (!modal() && !accept && !command) {
       if ((folder || id === "include-input") && included) poolItems(files, folder).then(included);
       else if (opened) openFiles(files).then((source) => source && opened(source));
     }
@@ -1229,7 +1256,8 @@ export default {
         return worker;
       })());
       // the settings the host document is read with besides the texts (`cachedFor`)
-      const cacheKey = JSON.stringify([entry.path, request.formats, request.dialect ?? null, request.auto_include, request.library_prefix, request.pool, request.package_dirs, request.search_paths]);
+      const cacheKey = JSON.stringify([entry.path, request.formats, request.dialect ?? null, request.auto_include, request.library_prefix, request.pool, request.package_dirs, request.search_paths,
+        request.bindings ?? null, request.leaves ?? null]);
       const asking = (name) => async (r) => {
         stopped();
         const w = await useCore();
@@ -1519,6 +1547,19 @@ export default {
       catch (error) { await writer.abort().catch(() => {}); throw error; }
     } else download(name, blob);
     return name;
+  },
+  /**
+   * A folder the user chooses for a library read in place (File > Open Library Folder, units.js): the JSON files in it
+   * that may be its manifest, each with its path and a way to read it, and `sourceFor(path)`, the source of a file of
+   * the folder; null when none is chosen.
+   */
+  async pickLibrary() {
+    const chosen = await chooseFiles(libraryInput);
+    if (!chosen.length) return null;
+    const all = new Map(chosen.map((f) => [`/${f.webkitRelativePath || f.name}`, () => f]));
+    const manifests = [...all.entries()].filter(([path]) => /\.json$/i.test(path))
+      .map(([path, file]) => ({ path, name: path.slice(1), size: file().size, read: () => file().text() }));
+    return { manifests, sourceFor: (path) => filesSource(all, path) };
   },
   /** A manifest file the user chooses (File > Load Manifest): its name and text, or null. */
   async pickManifest() {

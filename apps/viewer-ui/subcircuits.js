@@ -16,6 +16,7 @@ import { revealDefinition } from "./text.js";
 import { navigate } from "./navigation.js";
 import { currentSource } from "./open.js";
 import { fileView, sameEntry, sameSource, sourceKey } from "./visit-source.js";
+import { boundSource, unitLabel } from "./units.js";
 import { levelTree, localLevel, previewModules } from "./level-tree.js";
 import { $, span } from "./util.js";
 
@@ -62,8 +63,22 @@ export function definedElsewhere(o) {
   return node && node.file !== null ? { file: node.file, title: node.title, module: node.module === true } : null;
 }
 
-/** Whether an instance can be entered: it has a definition, in this file or another, or has several to choose from. */
-export const canOpen = (o) => opens(o) !== null || definedElsewhere(o) !== null || candidatesOf(o).length > 1;
+/**
+ * The definition of another unit of a library read in place that the subcircuit of instance `o` is bound to
+ * (`Child.bound`, units.js): `{ entry, definition }`, the unit by the path of its entry; else null.
+ */
+export function boundOf(o) {
+  const obj = doc && o !== null && o !== undefined ? doc.objects[o] : null;
+  if (!obj || obj.kind !== "instance" || (obj.opens !== null && obj.opens !== undefined)) return null;
+  const child = doc.levels.find((l) => l.host === obj.level)?.children.find((c) => c.instance === obj.name);
+  return child?.bound && boundSource(currentSource(), child.bound) ? child.bound : null;
+}
+
+/**
+ * Whether an instance can be entered: it has a definition, in this file or another, or in another unit of a library,
+ * or has several to choose from.
+ */
+export const canOpen = (o) => opens(o) !== null || definedElsewhere(o) !== null || boundOf(o) !== null || candidatesOf(o).length > 1;
 
 /** The source of the view of the file `file` of the document shown, as the document names it, in the context of its entry. */
 export const viewOfFile = (file) => fileView(currentSource(), file, doc.outline?.files[0]?.path);
@@ -155,6 +170,8 @@ async function chooseDefinition(o, options) {
 /** Open the subcircuit of instance `o`, below the level that has the instance; with several definitions, the one chosen. */
 export function descend(o, options) {
   const level = opens(o);
+  const bound = level === null ? boundOf(o) : null;
+  if (bound) return descendBound(o, bound, options);
   const elsewhere = level === null ? definedElsewhere(o) : null;
   if (level === null && !elsewhere) return chooseDefinition(o, options);
   const obj = doc.objects[o];
@@ -178,6 +195,19 @@ export function descend(o, options) {
   const at = doc.levels[current].host === obj.level ? current : doc.levels.findIndex((l) => l.host === obj.level);
   if (!options?.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
   return navigate({ path: at < 0 ? [{ level, via: null }] : [...cutTo(at), { level, via: obj.name }], selection: null, reveal: true, ...parametersOf(obj) }, options);
+}
+
+/**
+ * Open the unit that instance `o` is bound to, as an entry of its own, on the definition bound, with the parameters of
+ * the instance; the way back leads to this unit.
+ */
+function descendBound(o, bound, options) {
+  const obj = doc.objects[o];
+  const at = doc.levels[current].host === obj.level ? current : doc.levels.findIndex((l) => l.host === obj.level);
+  if (!options?.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
+  const step = { title: bound.definition, via: obj.name };
+  return navigate({ source: boundSource(currentSource(), bound), path: at < 0 ? [step] : [...cutTo(at), step], selection: null, reveal: true,
+    ...parametersOf(obj) }, options);
 }
 
 /** Go back along the path to its level at `depth`. */
@@ -303,6 +333,9 @@ export function updatePath() {
       append(crumb, span("name", title));
       crumb.addEventListener("click", (e) => backTo(d, { newWindow: e.shiftKey }));
     }
+    // a name that more than one unit of a library defines: which unit's
+    const unit = unitLabel(s.entry || currentSource(), title);
+    if (unit) append(crumb, span("unit", unit));
     if (s.via !== null) {
       append(crumb, span("via", s.via));
       setAttr(crumb, "title", d < path.length - 1 ? m`${m`Back to ${title}`} (${s.via})` : m`${title}, through ${s.via}`);

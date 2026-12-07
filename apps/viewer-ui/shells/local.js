@@ -131,6 +131,8 @@ document.addEventListener("drop", (e) => {
 const {
   includeLibrary: _library, publicPackages: _published, includePackage: _include, externalFile: _external,
   pickManifest: _pickManifest, sourceFromManifestJson: _manifestJson, saveManifest: _saveManifest,
+  // (a library read in place is opened from the machine's folders, not from files the browser hands over)
+  pickLibrary: _pickLibrary,
   // (the web's limit is of a page that holds a project's texts in its core; the desktop has none, nor has this)
   projectLimits: _limits, ...shared
 } = web;
