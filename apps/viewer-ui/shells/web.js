@@ -1549,17 +1549,19 @@ export default {
     return name;
   },
   /**
-   * A folder the user chooses for a library read in place (File > Open Library Folder, units.js): the JSON files in it
-   * that may be its manifest, each with its path and a way to read it, and `sourceFor(path)`, the source of a file of
-   * the folder; null when none is chosen.
+   * A folder the user chooses for a library read in place (File > Open Library Folder, units.js): the folder, the JSON
+   * files in it that may be its manifest, each with its path and a way to read it, and `sourceFor(path)`, the source of
+   * a file of the folder; null when none is chosen.
    */
   async pickLibrary() {
     const chosen = await chooseFiles(libraryInput);
     if (!chosen.length) return null;
     const all = new Map(chosen.map((f) => [`/${f.webkitRelativePath || f.name}`, () => f]));
+    // the folder, by its name, as the browser names it in the first part of each path
+    const root = `/${(chosen[0].webkitRelativePath || chosen[0].name).split("/")[0]}`;
     const manifests = [...all.entries()].filter(([path]) => /\.json$/i.test(path))
       .map(([path, file]) => ({ path, name: path.slice(1), size: file().size, read: () => file().text() }));
-    return { manifests, sourceFor: (path) => filesSource(all, path) };
+    return { root, manifests, sourceFor: (path) => filesSource(all, path) };
   },
   /** A manifest file the user chooses (File > Load Manifest): its name and text, or null. */
   async pickManifest() {

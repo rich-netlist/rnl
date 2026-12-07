@@ -117,7 +117,8 @@ pub fn check_solver_settings(config: String) -> Result<serde_json::Value, String
 }
 
 /// Solve the netlist the page shows, a file by its path or a text held in memory as the file
-/// `name`, and give it drawn as solved, nothing written. The page is told of every step of the solve
+/// `name`, and give it drawn as solved, nothing written; a unit of a library read in place with its
+/// bindings, leaves and library folders, as it is drawn (units.rs). The page is told of every step of the solve
 /// as it goes, as the events of docs/solver-progress.md (`solve-progress`); a solve started while
 /// another runs stops that one first.
 #[tauri::command]
@@ -136,6 +137,7 @@ pub async fn solve_preview(
     settings: Option<Settings>,
     edits: Option<Edits>,
     formats: Option<crate::formats::Formats>,
+    unit: Option<crate::units::Unit>,
 ) -> Result<Solved, String> {
     let paths = preferences.paths()?;
     let library = library.snapshot()?;
@@ -149,6 +151,8 @@ pub async fn solve_preview(
         solver: settings.solver()?,
         total_seconds: settings.total_seconds()?,
         formats: formats.unwrap_or_default(),
+        bindings: unit.as_ref().map(crate::units::Unit::bindings).unwrap_or_default(),
+        leaves: unit.as_ref().map(|u| u.leaves.clone()).unwrap_or_default(),
         ..SolveOptions::default()
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -163,7 +167,7 @@ pub async fn solve_preview(
             !running.load(Ordering::Relaxed)
         };
         let clock = StoppableClock::new(running.clone());
-        let disk = crate::public_packages::provider(&paths);
+        let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
         let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
         match (path, name, text) {
             (Some(path), _, _) => {

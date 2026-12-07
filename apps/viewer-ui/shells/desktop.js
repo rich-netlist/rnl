@@ -12,6 +12,7 @@ import { sourcePath } from "../source-path.js";
 import { fileFormats } from "../formats.js";
 import { libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
+import { unitOf } from "../units.js";
 
 let pool = [];
 let poolReady = Promise.resolve();
@@ -37,6 +38,17 @@ const caseless = /^(Win|Mac)/i.test(navigator.platform || "");
 
 /** A file on disk, named by its path; null for no path. */
 const file = (path) => (path ? { name: path, path } : null);
+
+/**
+ * What a reading, a solve or an image of `source` takes when it is a unit of a library read in place (units.js), as the
+ * app takes it (units.rs `Unit`): its bindings and leaves, and the library's folders; null for any other source.
+ */
+function unitArgs(source) {
+  const unit = unitOf(source);
+  if (!unit) return null;
+  const { bindings, leaves, package_dirs: packageDirs, search_paths: searchPaths } = unit.library.request(unit.id);
+  return { bindings, leaves, packageDirs, searchPaths };
+}
 /** A file on disk as the Library holds it. */
 const libraryItem = (path) => ({ path, name: path, source: file(path) });
 // the page's handler for the Library files of a folder dropped (onInclude)
@@ -162,6 +174,19 @@ export default {
     });
   },
   pick: (kind) => (kind === "file" ? invoke("pick_file").then(file) : Promise.resolve(null)),
+  // a library read in place (library-open.js): the folder chosen for File > Open Library Folder and its JSON files,
+  // and a manifest among the files opened, told by its content (units.rs)
+  async pickLibrary() {
+    const folder = await invoke("pick_library");
+    if (!folder) return null;
+    const read = async (path) => new TextDecoder().decode(new Uint8Array(await invoke("read_bytes", { path })));
+    const manifests = folder.manifests.map(({ path, size }) => ({ path, name: path.slice(folder.root.length + 1), size, read: () => read(path) }));
+    return { root: folder.root, manifests, sourceFor: file };
+  },
+  async libraryManifest(path) {
+    const text = await invoke("library_manifest", { path });
+    return text === null ? null : { text, sourceFor: file };
+  },
   /**
    * What the page reads a document file by file with (file-reading.js, shell.js `Reader`): the files of `source`, with
    * `edits` over them, the file pool, PATH and the Library, as the app reads them.
@@ -169,7 +194,8 @@ export default {
   async reader(source, edits, { progress, bind = null, constraints = false, background = false } = {}) {
     await flushSettings();
     await poolReady;
-    const args = { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats() };
+    const args = { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
+      unit: unitArgs(source) };
     const core = await (readingCore ??= invoke("reading_core"));
     const requestId = progress ? crypto.randomUUID() : null;
     let unlisten = null;
@@ -182,7 +208,7 @@ export default {
     return {
       core,
       entry: source.text === undefined ? source.path.replaceAll("\\", "/") : `/${source.name}`,
-      options: { autoInclude: args.autoInclude, formats: args.formats },
+      options: { autoInclude: args.autoInclude, formats: args.formats, ...(args.unit ? { unit: args.unit } : {}) },
       async hashes(paths) {
         const wanted = [...new Set(paths.filter((p) => !hashes.has(p)))];
         if (wanted.length) {
@@ -273,7 +299,7 @@ export default {
     return invoke(
       "solve_preview",
       source.text === undefined
-        ? { path: source.path, settings, edits: edits || null, pool, autoInclude, formats: fileFormats() }
+        ? { path: source.path, settings, edits: edits || null, pool, autoInclude, formats: fileFormats(), unit: unitArgs(source) }
         : { name: source.name, text: source.text, settings, edits: edits || null, pool, autoInclude, formats: fileFormats() },
     );
   },
@@ -309,7 +335,8 @@ export default {
   exportSvg: async ({ level, title, overlays, source, edits, preview }) => {
     await flushSettings();
     await poolReady;
-    const args = { level, title, overlays, preview: preview === true, file: source.view ?? null, edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats() };
+    const args = { level, title, overlays, preview: preview === true, file: source.view ?? null, edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
+      unit: unitArgs(source) };
     return invoke("export_svg", source.text === undefined ? { ...args, path: source.path } : { ...args, name: source.name, text: source.text });
   },
   saveImage: async (name, blob, kind) =>

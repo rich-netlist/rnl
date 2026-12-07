@@ -26,6 +26,7 @@ mod session;
 mod settings;
 mod solve;
 mod startup;
+mod units;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -378,6 +379,8 @@ fn main() {
             library::library_hashes,
             formats::formats,
             formats::detect_format,
+            units::library_manifest,
+            units::pick_library,
             menu::set_view_check,
             menu::set_command_enabled,
             menu::set_menu,
