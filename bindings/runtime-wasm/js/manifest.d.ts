@@ -159,3 +159,58 @@ export declare function writeManifest(options: {
   license?: string;
   base?: string;
 }): Promise<Manifest>;
+
+/** The format of a library read in place. */
+export declare const LIBRARY_FORMAT: 2;
+/** At most `units` units, `bindings` names bound by their `uses` in all, and ids of `idLength` characters. */
+export declare const LIBRARY_LIMITS: Readonly<{ units: number; bindings: number; idLength: number }>;
+
+/**
+ * A library read in place, format 2: units by opaque ids, each read where it is, its names bound by its
+ * own `uses`. Paths are relative: `dir`, `symbol`, `packageDirs` and `searchPaths` to the manifest's
+ * folder, and may start with `..`; `entry` to its unit's `dir`. Nothing hidden.
+ */
+export interface Library {
+  format: 2;
+  title?: Manifest["title"];
+  description?: Manifest["description"];
+  author?: Manifest["author"];
+  source?: Manifest["source"];
+  license?: string;
+  /** The ids of the units offered to open, in order; the first opens. */
+  entries: string[];
+  units: Record<string, {
+    dir: string;
+    entry: string;
+    /** The subcircuits it defines; none for a unit that is only an entry. */
+    definitions?: string[];
+    /** The RNL package file its instances are drawn with. */
+    symbol?: string;
+    label?: string;
+    /** A name its netlist instantiates, bound to a unit of one definition, or to a unit and one of its definitions. */
+    uses?: Record<string, string | { unit: string; definition: string }>;
+  }>;
+  /** Names meant to stay outside the library, not reported as missing. */
+  leaves?: string[];
+  packageDirs?: string[];
+  searchPaths?: string[];
+  level?: string;
+  display?: DisplaySettings;
+}
+
+/** A library checked: its units in the manifest's order, every binding with its unit and definition. */
+export interface LibraryRead {
+  units: { id: string; dir: string; entry: string; definitions: string[]; symbol: string | null; label: string | null;
+    uses: { name: string; unit: string; definition: string }[] }[];
+  entries: string[];
+  leaves: string[];
+  packageDirs: string[];
+  searchPaths: string[];
+  level: string | null;
+  display: DisplaySettings;
+  /** The display settings this viewer will not apply. */
+  displayIgnored: string[];
+}
+
+/** Check a library: its units, ids, paths, bindings and limits, and that no unit's uses come back to it. */
+export declare function checkLibrary(manifest: unknown, options?: { limits?: Partial<typeof LIBRARY_LIMITS> }): LibraryRead;

@@ -9,6 +9,9 @@
 // - a project, `rnl-project.json` in a ZIP archive with its files (Download or Save Project);
 // - a manifest of links (Download Manifest): each file at an address of its own, `url`.
 //
+// A library read in place is a manifest of format 2 (checkLibrary): its units are read where they
+// are, by the viewer, so this module only checks what the manifest says of them.
+//
 // Each file is taken from its `url`, or from the archive the manifest is in, or from `base` joined
 // with its path, and its bytes are checked against their SHA-256 and size before they are decoded.
 // In an archive the archive's copy wins over the `url`, which then only says where the file was from. A
@@ -229,6 +232,140 @@ export function checkManifest(manifest, { archive = false, limits = {} } = {}) {
   const { display, ignored } = displaySettings(manifest.display);
   return { ...manifest, id, base, entry: entryPath, level: level ?? null, file, files, pool, formats: { ...formats }, paths, settings: { ...settings },
     display, displayIgnored: ignored };
+}
+
+/** The format of a library read in place, which checkLibrary checks (apps/web/README.md, "Libraries read in place"). */
+export const LIBRARY_FORMAT = 2;
+/** At most this many units in a library and this many names bound by their `uses` in all, and ids this long. */
+export const LIBRARY_LIMITS = Object.freeze({ units: 10000, bindings: 100000, idLength: 256 });
+
+/**
+ * A path of a library read in place, relative to what `what` says it is: no root, no address, no backslash,
+ * no empty or `.` part, and nothing hidden (a part that starts with a dot). With `up`, it may start with `..`
+ * parts, to name a folder outside the manifest's, such as another library's; nowhere else. Where such a path
+ * leads, through links too, is for the viewer that reads the files to check.
+ */
+function libraryPath(path, what, { up = false } = {}) {
+  if (typeof path !== "string" || !path || path.includes("\\") || path.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    throw new ManifestError(`${what} is not a relative path: ${JSON.stringify(path)}`, typeof path === "string" ? path : null);
+  }
+  const parts = path.split("/");
+  const ups = up ? parts.findIndex((part) => part !== "..") : 0;
+  if (ups === -1) throw new ManifestError(`${what} names no folder below the one it goes up to: ${JSON.stringify(path)}`, path);
+  for (const part of parts.slice(ups)) {
+    if (part === "" || part === "." || part === "..") {
+      throw new ManifestError(`${what} must be a relative path without empty, '.' or ${up ? "inner " : ""}'..' parts: ${JSON.stringify(path)}`, path);
+    }
+    if (part.startsWith(".")) throw new ManifestError(`${what} names something hidden, ${JSON.stringify(part)}: ${JSON.stringify(path)}`, path);
+  }
+  return path;
+}
+
+/** A list of strings, each as `each` gives it, no two the same; none when absent. */
+function stringList(list, what, each = (s) => s) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) throw new ManifestError(`${what} is not a list.`);
+  const out = list.map((s) => {
+    if (typeof s !== "string" || !s) throw new ManifestError(`${what} holds something that is not a name: ${JSON.stringify(s)}`);
+    return each(s);
+  });
+  if (new Set(out).size !== out.length) throw new ManifestError(`${what} names something twice.`);
+  return out;
+}
+
+/** The ids of a cycle of `uses`, the first again at the end, or null: `next(id)` gives the units a unit uses. */
+function cycleOf(ids, next) {
+  const state = new Map(); // 1: on the path being followed; 2: done, no cycle through it
+  for (const start of ids) {
+    if (state.has(start)) continue;
+    const path = [start], todo = [next(start)[Symbol.iterator]()];
+    state.set(start, 1);
+    while (path.length) {
+      const step = todo.at(-1).next();
+      if (step.done) {
+        state.set(path.pop(), 2);
+        todo.pop();
+        continue;
+      }
+      const id = step.value;
+      if (state.get(id) === 1) return [...path.slice(path.indexOf(id)), id];
+      if (state.has(id)) continue;
+      state.set(id, 1);
+      path.push(id);
+      todo.push(next(id)[Symbol.iterator]());
+    }
+  }
+  return null;
+}
+
+/**
+ * Check a library read in place, a manifest of format 2 with `units`, and give it in the form a viewer reads:
+ * `units` in the manifest's order, each with its `id`, `dir`, `entry` (relative to `dir`), `definitions`, `symbol`
+ * and `label` (or null), and `uses`, a list of `{ name, unit, definition }`; `entries`, the ids of the units
+ * offered to open; `leaves`; `packageDirs` and `searchPaths`, in their order. Every unit, definition and name
+ * bound is checked here, and the `uses` may not come back to a unit; the files themselves are read by the
+ * viewer, which checks where each path leads. `limits` replaces some of LIBRARY_LIMITS.
+ */
+export function checkLibrary(manifest, { limits = {} } = {}) {
+  const limit = { ...LIBRARY_LIMITS, ...limits };
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new ManifestError("The manifest is not a JSON object.");
+  if (manifest.format !== LIBRARY_FORMAT) throw new ManifestError(`A library is a manifest of format ${LIBRARY_FORMAT}, not ${JSON.stringify(manifest.format)}.`);
+  const given = manifest.units;
+  if (!given || typeof given !== "object" || Array.isArray(given)) throw new ManifestError("The manifest has no units.");
+  const listed = Object.entries(given);
+  if (!listed.length) throw new ManifestError("The manifest has no units.");
+  if (listed.length > limit.units) throw new ManifestError(`The manifest has ${listed.length} units, more than ${limit.units}.`);
+  const units = listed.map(([id, unit]) => {
+    const name = JSON.stringify(id);
+    if (!id || id.length > limit.idLength) throw new ManifestError(`A unit's id must be 1 to ${limit.idLength} characters: ${name}`);
+    if (!unit || typeof unit !== "object" || Array.isArray(unit)) throw new ManifestError(`The unit ${name} is not an object.`);
+    const dir = libraryPath(unit.dir, `The folder of the unit ${name}`, { up: true });
+    const entry = libraryPath(unit.entry, `The entry of the unit ${name}`);
+    const definitions = stringList(unit.definitions, `The definitions of the unit ${name}`);
+    const symbol = unit.symbol === undefined ? null : libraryPath(unit.symbol, `The symbol of the unit ${name}`, { up: true });
+    if (unit.label !== undefined && typeof unit.label !== "string") throw new ManifestError(`The label of the unit ${name} is not text.`);
+    if (unit.uses !== undefined && (!unit.uses || typeof unit.uses !== "object" || Array.isArray(unit.uses))) {
+      throw new ManifestError(`The uses of the unit ${name} are not an object.`);
+    }
+    return { id, dir, entry, definitions, symbol, label: unit.label ?? null, given: Object.entries(unit.uses ?? {}) };
+  });
+  const byId = new Map(units.map((unit) => [unit.id, unit]));
+  const bindings = units.reduce((sum, unit) => sum + unit.given.length, 0);
+  if (bindings > limit.bindings) throw new ManifestError(`The units' uses bind ${bindings} names, more than ${limit.bindings}.`);
+  for (const unit of units) {
+    unit.uses = unit.given.map(([name, to]) => {
+      const where = `The name ${JSON.stringify(name)} of the unit ${JSON.stringify(unit.id)}`;
+      if (!name) throw new ManifestError(`The unit ${JSON.stringify(unit.id)} binds an empty name.`);
+      const short = typeof to === "string";
+      if (!short && (!to || typeof to !== "object" || Array.isArray(to) || typeof to.unit !== "string" || typeof to.definition !== "string")) {
+        throw new ManifestError(`${where} is bound to neither a unit's id nor { unit, definition }.`);
+      }
+      const target = byId.get(short ? to : to.unit);
+      if (!target) throw new ManifestError(`${where} is bound to the unit ${JSON.stringify(short ? to : to.unit)}, which the manifest has not.`);
+      if (short && target.definitions.length !== 1) {
+        throw new ManifestError(`${where} is bound to the unit ${JSON.stringify(target.id)}, which has ${target.definitions.length} definitions: name one, { unit, definition }.`);
+      }
+      const definition = short ? target.definitions[0] : to.definition;
+      if (!target.definitions.includes(definition)) {
+        throw new ManifestError(`${where} is bound to ${JSON.stringify(definition)} of the unit ${JSON.stringify(target.id)}, which does not define it.`);
+      }
+      return { name, unit: target.id, definition };
+    });
+    delete unit.given;
+  }
+  const cycle = cycleOf(units.map((unit) => unit.id), (id) => byId.get(id).uses.map((use) => use.unit));
+  if (cycle) throw new ManifestError(`The units' uses come back to a unit: ${cycle.map((id) => JSON.stringify(id)).join(" → ")}.`);
+  const entries = stringList(manifest.entries, "The manifest's entries", (id) => {
+    if (!byId.has(id)) throw new ManifestError(`The entry ${JSON.stringify(id)} is not one of the manifest's units.`);
+    return id;
+  });
+  if (!entries.length) throw new ManifestError("The manifest lists no entries.");
+  const leaves = stringList(manifest.leaves, "The manifest's leaves");
+  const packageDirs = stringList(manifest.packageDirs, "The manifest's packageDirs", (dir) => libraryPath(dir, "A folder of packages", { up: true }));
+  const searchPaths = stringList(manifest.searchPaths, "The manifest's searchPaths", (dir) => libraryPath(dir, "A search path", { up: true }));
+  if (manifest.level !== undefined && typeof manifest.level !== "string") throw new ManifestError("The manifest's level is not a name.");
+  const { display, ignored } = displaySettings(manifest.display);
+  return { ...manifest, units, entries, leaves, packageDirs, searchPaths, level: manifest.level ?? null, display, displayIgnored: ignored };
 }
 
 async function sha256Hex(bytes) {

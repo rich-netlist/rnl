@@ -49,7 +49,7 @@ A project, a gallery design and a manifest of links have one manifest format, fo
 
 ### Libraries read in place (format 2)
 
-*Planned: no viewer reads format 2 yet. This describes the format, so that the tools that write it and the viewers that will read it agree.*
+*Planned: no viewer reads format 2 yet. This describes the format, so that the tools that write it and the viewers that will read it agree. `manifest.js` checks it already (`checkLibrary`).*
 
 Format 2 describes a library of units, such as one an external tool keeps, so that the viewers open it where it is: no file is copied or rewritten, and nothing is written beside it. The tool that keeps the library writes the manifest; the viewers know only the manifest, never the library's own format. Everything format 1 has stays, with the same meaning (`title`, `author`, `source`, `files`, `base`, `pool`, `formats`, `level`, `settings`, `display`); format 2 adds the units and what they share.
 
