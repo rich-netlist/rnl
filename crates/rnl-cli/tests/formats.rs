@@ -639,9 +639,15 @@ fn loud(d: &Document) -> Vec<(&str, &str, u32, &str)> {
 }
 
 #[test]
-fn a_package_file_is_one_by_its_suffix_or_its_first_record() {
+fn a_package_file_is_one_by_its_first_record_and_rnl_is_a_first_guess() {
     assert_eq!(rnl_view::detect_format("/w/acme.rnl", ""), "rnl");
-    assert_eq!(rnl_view::detect_format("/w/ACME.RNL", "* t\nR1 a 0 1k\n"), "rnl");
+    assert_eq!(rnl_view::detect_format("/w/ACME.RNL", ACME), "rnl");
+    // a `.rnl` file whose first record starts a line is a package file, even with a wrong header
+    assert_eq!(rnl_view::detect_format("/w/acme.rnl", "@RNL(type=\"header\") { @VERSION(\"0.4\")}\n"), "rnl");
+    // one whose records are in comments, or that has none, is a netlist
+    assert_eq!(rnl_view::detect_format("/w/ACME.RNL", "* t\nR1 a 0 1k\n"), "spice");
+    assert_eq!(rnl_view::detect_format("/w/top.rnl", &format!("* top\n* {ACME}")), "spice");
+    assert_eq!(rnl_view::detect_format("/w/top.rnl", "// top\nsimulator lang=spectre\n// @RNL { }\n"), "spectre");
     assert_eq!(rnl_view::detect_format("/w/acme.pkg", ACME), "rnl");
     assert_eq!(rnl_view::detect_format("/w/acme.txt", &format!("ACME's package\n{ACME}")), "rnl");
     // a netlist's records are in comments; a header without PACKAGE is no package's
@@ -675,11 +681,14 @@ fn a_file_set_to_rnl_is_a_package_and_one_without_package_is_an_error() {
         loud(&d),
         [("error", "top.sp", 1, "top.sp has no header record with @PACKAGE and is not a package (2.7, 16.2)")]
     );
-    // so is a `.rnl` file by default; set to SPICE, it is read as a netlist, as the user chose
+    // a `.rnl` netlist is read as one by its content; set to rnl, it is checked as a package file
     let d = build("/w/top.rnl", &files, &[]);
+    assert_eq!((d.dialect.as_str(), formats_of(&d)), ("spice", vec![("top.rnl", Some("spice"), Some("spice"))]));
+    assert!(loud(&d).is_empty(), "{:?}", loud(&d));
+    let d = build("/w/top.rnl", &files, &[("/w/top.rnl", "rnl")]);
     assert_eq!((d.dialect.as_str(), errors(&d).len()), ("rnl", 1));
     let d = build("/w/top.rnl", &files, &[("/w/top.rnl", "spice")]);
-    assert_eq!((d.dialect.as_str(), formats_of(&d)), ("spice", vec![("top.rnl", Some("spice"), Some("rnl"))]));
+    assert_eq!((d.dialect.as_str(), formats_of(&d)), ("spice", vec![("top.rnl", Some("spice"), Some("spice"))]));
     assert!(loud(&d).is_empty(), "{:?}", loud(&d));
     assert_eq!(d.objects.iter().filter(|o| o.kind == "instance").map(|o| o.name.as_str()).collect::<Vec<_>>(), ["R1"]);
     // and the dialect of the opened file
@@ -688,6 +697,7 @@ fn a_file_set_to_rnl_is_a_package_and_one_without_package_is_an_error() {
     assert_eq!((d.dialect.as_str(), errors(&d).len()), ("rnl", 1));
     assert_eq!(rnl_view::entry_format("/w/top.sp", Some("rnl"), &set(&[]), &files), Ok("rnl"));
     assert_eq!(rnl_view::entry_format("/w/top.rnl", None, &set(&[("/w/top.rnl", "spice")]), &files), Ok("spice"));
+    assert_eq!(rnl_view::entry_format("/w/top.rnl", None, &set(&[]), &files), Ok("spice"));
 }
 
 #[test]
@@ -739,6 +749,29 @@ fn a_package_file_that_a_netlist_includes_is_not_read_and_the_include_is_an_erro
         assert_eq!(formats_of(&d)[1], (name, Some("spice"), Some("rnl")));
         assert!(!errors(&d).iter().any(|e| e.contains("package file")));
     }
+}
+
+#[test]
+fn a_netlist_of_suffix_rnl_that_a_netlist_includes_is_read() {
+    // `.rnl` is only a first guess: a file whose records are in comments, or that has none, is a
+    // netlist, and its include is no error
+    for part in ["* part\nR2 b 0 2k\n", "* part\n* @RNL { }\nR2 b 0 2k\n"] {
+        let top = "* top\n.include \"part.rnl\"\nR1 a b 1k\n.end\n";
+        let files = MemoryProvider::new().with("/w/top.sp", top).with("/w/part.rnl", part);
+        let d = build("/w/top.sp", &files, &[]);
+        assert_eq!(formats_of(&d)[1], ("part.rnl", Some("spice"), Some("spice")), "{part}");
+        assert!(loud(&d).is_empty(), "{part}: {:?}", loud(&d));
+        let mut names: Vec<_> = d.objects.iter().filter(|o| o.kind == "instance").map(|o| o.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["R1", "R2"], "{part}");
+    }
+    // a package file whose header lacks PACKAGE is still one by its first record, and not included
+    let files = MemoryProvider::new()
+        .with("/w/top.sp", "* top\n.include \"acme.rnl\"\nR1 a 0 1k\n.end\n")
+        .with("/w/acme.rnl", "@RNL(type=\"header\") { @VERSION(\"0.4\")}\n@RNL { }\n");
+    let d = build("/w/top.sp", &files, &[]);
+    assert_eq!(formats_of(&d)[1], ("acme.rnl", Some("rnl"), Some("rnl")));
+    assert!(errors(&d).iter().any(|e| e.contains("is a package file and is not loaded with an include")));
 }
 
 #[test]

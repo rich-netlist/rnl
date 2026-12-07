@@ -1,9 +1,12 @@
 //! The RNL package format: a package file (2.7), a pure RNL file, which USE-PACKAGE finds (16.2)
-//! and which is checked on its own when it is opened ([`crate::check_package`]). It claims the files
-//! whose suffix is `.rnl`, the suggested one, and a file of any other suffix whose first record is a
-//! header record with PACKAGE that starts a line, which no netlist writes: a netlist carries its
-//! records in comments. A package file is not loaded with an include (2.7): one that a netlist
-//! includes is kept as text and not read, and the include is an error.
+//! and which is checked on its own when it is opened ([`crate::check_package`]). It is told from a
+//! netlist by its content, whatever its suffix: its first record is a header record with PACKAGE that
+//! starts a line, which no netlist writes, as a netlist carries its records in comments. The suffix
+//! `.rnl`, the suggested one, is only a first guess: such a file is a package file as well when its
+//! first record starts a line, as a package file whose header is wrong or lacks PACKAGE, or when it
+//! is empty; a `.rnl` file whose records are in comments, or that has none, is a netlist. A package
+//! file is not loaded with an include (2.7): one that a netlist includes is kept as text and not
+//! read, and the include is an error.
 
 use crate::diag::codes;
 use crate::host::format::{FileRead, Format, Reading};
@@ -37,6 +40,16 @@ pub fn is_package_text(text: &str) -> bool {
         .any(|(k, w)| header[k + w.len()..].chars().find(|c| !c.is_whitespace()).is_some_and(|c| c == '('))
 }
 
+/// Whether `text`, of a `.rnl` file, is that of a package file: it is empty, or its first record
+/// starts a line, after blanks at most, which a netlist's does not, as it is in a comment (2.7).
+fn is_package_shaped(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.trim().is_empty() {
+        return true;
+    }
+    text.find("@RNL").is_some_and(|at| text[text[..at].rfind('\n').map_or(0, |k| k + 1)..at].trim().is_empty())
+}
+
 impl Format for Package {
     fn name(&self) -> &'static str {
         NAME
@@ -56,7 +69,8 @@ impl Format for Package {
 
     fn claims(&self, path: &str, text: &str) -> bool {
         let name = file_name(path).to_lowercase();
-        name.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && e == "rnl") || is_package_text(text)
+        let suffix = name.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && e == "rnl");
+        is_package_text(text) || (suffix && is_package_shaped(text))
     }
 
     /// Keep the file's text; a package file that a netlist includes is an error at its include, as
@@ -102,6 +116,11 @@ mod tests {
         assert!(!is_package_text("@RNL { @PACKAGE(name=\"acme\") }\n"));
         assert!(!is_package_text("* title\nR1 a b 1k\n.end\n"));
         assert!(Package.claims("/w/acme.RNL", ""));
+        assert!(Package.claims("/w/acme.rnl", "@RNL(type=\"header\") { @VERSION(\"0.4\")}\n"));
+        assert!(Package.claims("/w/acme.rnl", "remark\n  @RNL { $A @SET-SYMBOL $B }\n"));
+        assert!(!Package.claims("/w/top.rnl", "* top\nR1 a 0 1k\n"));
+        assert!(!Package.claims("/w/top.rnl", "* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\")}\nR1 a 0 1k\n"));
+        assert!(!Package.claims("/w/top.rnl", "// top\n// @RNL { #R1 @PLACE(0, 0) }\n"));
         assert!(Package.claims("/w/acme.pkg", package));
         assert!(!Package.claims("/w/.rnl", ""));
         assert!(!Package.claims("/w/top.sp", "* t\n* @RNL(type=\"header\") { @PACKAGE(name=\"acme\")}\n"));

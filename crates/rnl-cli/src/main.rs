@@ -40,8 +40,9 @@ const USAGE: &str = concat!(
                                     replace the RNL records of one level with the records in RECORDS
 
 FILE is a SPICE netlist, a Spectre netlist (.scs) or a package file (.rnl), which is checked on its
-own; catalog and formats take none. A package file is one of the format rnl: a .rnl file, or a file
-of another suffix whose first record, at the start of a line, is a header record with @PACKAGE.
+own; catalog and formats take none. A package file is one of the format rnl, told by its content:
+its first record, at the start of a line, is a header record with @PACKAGE. A .rnl file is one too
+when its first record starts a line or it is empty; one whose records are in comments is a netlist.
 A file whose suffix marks a hardware description language (.va, .vams, .v, .vh, .sv, .svh, .vhd,
 .vhdl) is not a netlist: its format is text, and it is not read, unless a format is set for it.
 options:
