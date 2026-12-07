@@ -484,7 +484,7 @@ impl<'a> Resolver<'a> {
             }
         }
         // the centres are defined from the start: the definitions restrict no point
-        crate::budget::without(|| {
+        crate::budget::required(|| {
             for c in 0..model.centres.len() {
                 for (axis, s) in sx.iter_mut().enumerate() {
                     for b in model.centre_definition(c, axis) {
@@ -746,7 +746,7 @@ impl<'a> Resolver<'a> {
     fn rebuild(&mut self, extra: Option<usize>, held: bool) -> Result<(), Failure<Tag>> {
         self.backtrack(self.fixed_cp);
         let model = self.model;
-        crate::budget::without(|| {
+        crate::budget::required(|| {
             for i in self.fixed_kept..self.kept.len() {
                 let u = self.kept[i];
                 for b in &model.units[u].fixed {
@@ -766,7 +766,7 @@ impl<'a> Resolver<'a> {
         }
         if held {
             let entries: Vec<(Held, u32)> = self.held.iter().map(|(h, v)| (*h, *v)).collect();
-            crate::budget::without(|| {
+            crate::budget::required(|| {
                 for (h, v) in entries {
                     for (b, tag) in self.held_bounds(h, v) {
                         let r = assert_bound(&mut self.sx[b.axis], &b, tag);

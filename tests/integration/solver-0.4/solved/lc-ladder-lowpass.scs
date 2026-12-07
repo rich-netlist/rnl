@@ -40,7 +40,7 @@ RL (out 0) resistor r=50
 //   /* the source and the load stand upright */
 //   %upright_parts = {#VS #RL} @ORIENT("R0");
 // }
-// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:aa4507965a9a05da.c74ef17588efc78e", numbering="9543ad0fdf8c9c79") {
+// @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:aa4507965a9a05da.8a0edc942891627a", numbering="9543ad0fdf8c9c79") {
 //   %ground_stub_VS_n = $GROUND_STUB @ATTACH(gap=3) #VS::n;
 //   %ground_stub_C1_n = $GROUND_STUB @ATTACH(gap=3) #C1::n;
 //   %ground_stub_C3_n = $GROUND_STUB @ATTACH(gap=3) #C3::n;

@@ -18,7 +18,7 @@ E1 out 0 inp inn 1e5
 *   %input_order = {%p_inp %p_inn} @ORDER("top-to-bottom");
 *   # @SET-SYMBOL(terminals=[[1, "inp"], [2, "inn"], [3, "out"]]) $OPAMP
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:87227728b961906f.cb49548dae071ede") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:87227728b961906f.58ad9544448e9c82") {
 *   %ground_stub_E1_n = $GROUND_STUB @ATTACH(gap=3) #E1::n;
 *   #E1 @PLACE(11, 1) => @ORIENT("R0");
 *   %p_inp @PLACE(1, 2) => @ORIENT("R0");
@@ -88,7 +88,7 @@ R1 lpn n1 10k
 *   /* only the source is oriented */
 *   %source_orient = #VIN @ORIENT("R0");
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f06454d411e4df5e.8a1390918962c540", numbering="f7fe14a757870c2e") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f06454d411e4df5e.45854646433a3155", numbering="f7fe14a757870c2e") {
 *   %ground_stub_VIN_n = $GROUND_STUB @ATTACH(gap=3) #VIN::n;
 *   %ground_stub_XOA1_inp = $GROUND_STUB @ATTACH(gap=3) #XOA1::inp;
 *   %ground_stub_XOA2_inp = $GROUND_STUB @ATTACH(gap=3) #XOA2::inp;

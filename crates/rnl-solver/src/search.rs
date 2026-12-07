@@ -274,7 +274,7 @@ pub(crate) fn with_relations<R>(
         // predicates are replayed unchanged, including when the budget has expired.
         let mut trial = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
         trial.seed(s.witness.clone());
-        crate::budget::without(|| {
+        crate::budget::required(|| {
             for &f in &s.kept {
                 let kept = trial.add_at_witness(f);
                 debug_assert_eq!(kept, Outcome::Kept);
@@ -311,7 +311,7 @@ pub(crate) fn with_relations<R>(
     }
     let mut r = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
     r.seed(s.witness.clone());
-    crate::budget::without(|| {
+    crate::budget::required(|| {
         for &f in &s.kept {
             let kept = r.add_at_witness(f);
             debug_assert_eq!(kept, Outcome::Kept, "the facts kept hold at the witness");
