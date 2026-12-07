@@ -637,6 +637,13 @@ impl Interp<'_> {
             orient_lists,
             ids,
         };
+        // an annotation is drawn at the point that its anchor reaches in the end, and every other
+        // object has a position of its own or its owner's: no point goes past what a solver follows
+        debug_assert!(
+            crate::problem::origin_depths(&problem).iter().all(|&d| d <= crate::problem::MOST_POSITION_DEPTH),
+            "a point of level {} follows more points than a solver follows",
+            problem.title
+        );
         (problem, result)
     }
 

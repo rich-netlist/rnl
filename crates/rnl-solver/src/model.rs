@@ -356,8 +356,9 @@ pub(crate) struct Model {
     pub route_points: Vec<Vec<Option<PointId>>>,
 }
 
-/// How deep the main objects of objects drawn at a point may nest.
-const MAX_DEPTH: usize = 16;
+/// How deep the main objects of objects drawn at a point may nest: as deep as any problem has them
+/// ([`rnl_runtime::problem::MOST_POSITION_DEPTH`]), so that the cut below is never reached.
+const MAX_DEPTH: usize = rnl_runtime::problem::MOST_POSITION_DEPTH;
 
 impl Model {
     /// The model of a problem, with the tolerance `tol` (11.7).
@@ -461,6 +462,8 @@ impl Model {
     /// The point a reference designates, its variable made the first time; none for a reference
     /// to nothing the model has, such as an object out of range.
     pub(crate) fn point(&mut self, problem: &LevelProblem, r: &PointRef, depth: usize) -> Option<PointId> {
+        // the nested sets that `flatten` follows come back here one deeper
+        debug_assert!(depth <= MAX_DEPTH, "a point follows more than {MAX_DEPTH} points");
         if depth > MAX_DEPTH {
             return None;
         }

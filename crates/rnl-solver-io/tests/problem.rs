@@ -1,6 +1,6 @@
 use rnl_runtime::{
     diag::Severity,
-    problem::{input_digest, FactKind, LevelProblem, Position, TableCell},
+    problem::{input_digest, origin_depths, FactKind, LevelProblem, Position, TableCell, MOST_POSITION_DEPTH},
     source::MemoryProvider,
     Options,
 };
@@ -116,6 +116,59 @@ fn invalid_indices_and_cyclic_dependencies_are_rejected_before_solving() {
         }
         assert!(decode_problem(&value).is_err(), "case {case}");
     }
+}
+
+#[test]
+fn points_deeper_than_the_solver_follows_are_rejected_before_solving() {
+    // 18 points, each but the first drawn at the one before: point k follows k points
+    let body: Vec<String> = (0..18).map(|k| format!("%q{k} = ({k},0)")).collect();
+    let p = read(&format!("{}; {{%q0 %q1}} @ALIGN(\"y\")", body.join("; ")));
+    let index = |k: usize| p.objects.iter().position(|o| o.label == format!("%q{k}")).unwrap();
+    let chained = |last: usize| {
+        let mut value = encode_problem(&p).unwrap();
+        for k in 1..=last {
+            value["objects"][index(k)]["position"] =
+                serde_json::json!({"kind":"at","point":{"kind":"origin","object":index(k - 1)}});
+        }
+        value
+    };
+    let align = p.facts.iter().position(|f| matches!(f.kind, FactKind::Align { .. })).unwrap();
+    let at_centre = |mut value: serde_json::Value, k: usize| {
+        value["facts"][align]["kind"]["members"] =
+            serde_json::json!([{"kind":"centre","members":[{"kind":"origin","object":index(k)}]}]);
+        value
+    };
+    assert_eq!(MOST_POSITION_DEPTH, 16);
+    // 16 is followed to the end: decoded, and its depth is 16
+    let decoded = decode_problem(&chained(16)).unwrap();
+    assert_eq!(origin_depths(&decoded)[index(16)], 16);
+    assert!(decode_problem(&at_centre(chained(16), 15)).is_ok());
+    // one more is an error, not a point read as unplaced
+    let error = decode_problem(&chained(17)).unwrap_err().to_string();
+    assert!(error.contains("follows 17 points, more than 16"), "{error}");
+    let error = decode_problem(&at_centre(chained(16), 16)).unwrap_err().to_string();
+    assert!(error.contains(&format!("facts[{align}]")) && error.contains("follows 17 points"), "{error}");
+}
+
+#[test]
+fn a_point_as_deep_as_the_solver_follows_is_solved_to_its_place() {
+    // %q16 drawn at %q15, ... at %q1, drawn at %q0 = (5,7): #R1 aligned with %q16 is at (5,7)
+    let body: Vec<String> = (1..=16).map(|k| format!("%q{k} = (_,_)")).collect();
+    let p = read(&format!("%q0 = (5,7); {}; {{#R1 %q16}} @ALIGN(\"x\"); {{#R1 %q16}} @ALIGN(\"y\")", body.join("; ")));
+    let index = |k: usize| p.objects.iter().position(|o| o.label == format!("%q{k}")).unwrap();
+    let mut value = encode_problem(&p).unwrap();
+    for k in 1..=16 {
+        value["objects"][index(k)]["position"] =
+            serde_json::json!({"kind":"at","point":{"kind":"origin","object":index(k - 1)}});
+    }
+    let decoded = decode_problem(&value).unwrap();
+    assert_eq!(origin_depths(&decoded)[index(16)], MOST_POSITION_DEPTH);
+    let options = rnl_solver::SolverOptions { safety_seconds: None, ..rnl_solver::SolverOptions::without_time_limit() };
+    let solved = rnl_solver::solve(&decoded, &options);
+    let r1 = decoded.objects.iter().position(|o| o.label == "#R1").unwrap();
+    let placed = solved.solution.placements.iter().find(|pl| pl.object == r1).expect("#R1 placed");
+    assert_eq!((placed.x, placed.y), (Some(5.0), Some(7.0)));
+    assert!(solved.report.discarded.is_empty(), "{:?}", solved.report.discarded);
 }
 
 #[test]
