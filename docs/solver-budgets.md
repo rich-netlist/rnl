@@ -32,7 +32,10 @@ observation can move a time cutoff; neither consumes deterministic work.
 
 Time is checked before admitting a positive-cost operation. The reported count is the sum
 of admitted operations. A work replay refuses the same next operation, including inside
-resolution or a coordinate search. Stopping is latched. Already proved facts remain valid;
+resolution or a coordinate search. Stopping is latched. Some work cannot be refused: putting
+the facts already kept into a new tableau, for a trial or after a fact is discarded. It is
+counted like any other work. If it passes the limit, the next operation is refused; after a stop
+it is not counted, so the reported count still replays the run. Already proved facts remain valid;
 unfinished checks are undecided, with warnings, rather than contradictory or satisfied.
 A level's work has two parts. The search makes and ranks the drawings: the resolution of the
 facts, the candidates, the group-tree start and the line search. The finish then completes the
