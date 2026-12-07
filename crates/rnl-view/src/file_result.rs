@@ -4,7 +4,7 @@
 //! And the symbols the subcircuits of a file give themselves ([`crate::symbols`]), what the levels
 //! that instantiate them use of them.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rnl_runtime::diag::codes;
 use rnl_runtime::host::{dialect_key, HostDocument, LevelKind};
@@ -296,11 +296,14 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
         }
     }
     // the files the names it instantiates are bound to, by the text their interfaces were read from
+    let hashes: HashMap<&str, &str> =
+        doc.interfaces.iter().rev().map(|i| (i.binding.entry.as_str(), i.text_hash.as_str())).collect();
+    let mut listed: HashSet<&str> = HashSet::new();
     for b in children.iter().filter_map(|c| c.bound.as_ref()) {
-        let Some(i) = doc.interfaces.iter().find(|i| i.binding.entry == b.entry) else { continue };
-        if !i.text_hash.is_empty() && !inputs.iter().any(|x| x.role == "bound" && x.path == b.entry) {
-            let hash = i.text_hash.clone();
-            inputs.push(FileInput { role: "bound", path: b.entry.clone(), hash, narrow: None, bundled: false });
+        let Some(&hash) = hashes.get(b.entry.as_str()) else { continue };
+        if !hash.is_empty() && listed.insert(b.entry.as_str()) {
+            let (path, hash) = (b.entry.clone(), hash.to_string());
+            inputs.push(FileInput { role: "bound", path, hash, narrow: None, bundled: false });
         }
     }
     // the packages read, as a frontend can tell those it has from those bundled with the core

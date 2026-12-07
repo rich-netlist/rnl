@@ -8,7 +8,7 @@
 //! ([`InterfaceCache`]): a build read again parses only the bound files that changed.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use rnl_runtime::diag::Sink;
@@ -153,13 +153,13 @@ fn file_interfaces(
     files: &dyn Provider,
     set: &[(String, usize)],
     cache: &mut InterfaceCache,
-    used: &mut Vec<String>,
+    used: &mut HashSet<String>,
 ) -> Option<Read> {
     let text = files.read(path)?;
     let main = formats::main_format(path, &text, None, set, files);
     let stamp = (fingerprint(&text), main.0);
     let key = files.path_key(path);
-    used.push(key.clone());
+    used.insert(key.clone());
     if let Some(kept) = cache.files.get(&key).filter(|k| k.stamp == stamp) {
         return Some(kept.read.clone());
     }
@@ -183,10 +183,10 @@ pub(crate) fn read_interfaces(
     let mut own = InterfaceCache::default();
     let mut held = reading.map(|c| std::mem::take(&mut c.borrow_mut().interfaces));
     let cache = held.as_mut().unwrap_or(&mut own);
-    let mut used = Vec::new();
+    let mut used = HashSet::new();
     let out = bindings.iter().map(|b| interface(b, files, set, cache, &mut used)).collect();
     if let (Some(reading), Some(mut kept)) = (reading, held) {
-        kept.files.retain(|key, _| used.contains(key));
+        kept.files.retain(|key, _| used.contains(key.as_str()));
         reading.borrow_mut().interfaces = kept;
     }
     out
@@ -198,7 +198,7 @@ fn interface(
     files: &dyn Provider,
     set: &[(String, usize)],
     cache: &mut InterfaceCache,
-    used: &mut Vec<String>,
+    used: &mut HashSet<String>,
 ) -> Interface {
     let path = normalize(&binding.entry.replace('\\', "/"));
     let mut out = Interface { binding: binding.clone(), ..Interface::default() };
@@ -411,7 +411,7 @@ pub(crate) mod tests {
     #[ignore]
     fn time_bound_children() {
         use std::time::Instant;
-        for n in [50, 500] {
+        for n in [50, 500, 10_000] {
             let mut files = MemoryProvider::new();
             let mut body = String::new();
             let mut bindings = Vec::new();

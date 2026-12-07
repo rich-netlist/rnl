@@ -399,13 +399,18 @@ impl Interp<'_> {
     /// the ports it is bound to; and a hint for a binding that takes the place of a subcircuit the
     /// document defines.
     fn tell_bound(&mut self, s: SceneId) {
+        // the instances of each binding, the bindings in the order of their first instance
         let mut by_binding: Vec<(usize, Vec<ObjId>)> = Vec::new();
+        let mut index: HashMap<usize, usize> = HashMap::new();
         for o in self.scenes[s].insts.clone() {
             let inst = self.inst_of(o);
             let Some(k) = self.doc.bound_of(inst) else { continue };
-            match by_binding.iter_mut().find(|(b, _)| *b == k) {
-                Some((_, v)) => v.push(o),
-                None => by_binding.push((k, vec![o])),
+            match index.get(&k) {
+                Some(&at) => by_binding[at].1.push(o),
+                None => {
+                    index.insert(k, by_binding.len());
+                    by_binding.push((k, vec![o]));
+                }
             }
         }
         for (k, insts) in by_binding {
