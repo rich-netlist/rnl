@@ -79,7 +79,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rnl_runtime::problem::FactKind;
 
-pub use budget::{BudgetProgress, BudgetReport, ProgressKind, RunLimit, StopReason};
+pub use budget::{BudgetProgress, BudgetReport, ProgressKind, RunLimit, StopReason, WorkMeter};
 pub use config::{is_run_setting, LinesWeights, SettingFrom, SettingProblem, Settings, SettingsCheck, VirtualWeight};
 pub use holds::{fact_holds, holds_as_drawn, problem_fact_holds_as_drawn};
 pub use lines::engine::{LayoutSkeleton, LineKind, SkeletonItem, SkeletonLine, SkeletonTable, SkeletonTree};
