@@ -27,7 +27,7 @@ export async function openLibraryFolder() {
     if (!picked) return;
     // the manifest is one of the JSON files of the folder itself, not of a folder in it
     const candidates = picked.manifests
-      .filter((f) => f.path.split("/").length === 3 && f.size <= MANIFEST_BYTES)
+      .filter((f) => folderOf(f.path) === picked.root && f.size <= MANIFEST_BYTES)
       .sort((a, b) => a.path.localeCompare(b.path));
     if (candidates.length > MOST_CANDIDATES) {
       throw new Error(m`The folder has ${candidates.length} JSON files, more than the ${MOST_CANDIDATES} looked at for a library's manifest.`);
@@ -51,6 +51,21 @@ export async function openLibraryFolder() {
     await inform({ title: m("Open Library Folder"), paragraphs: [m`Could not open the library: ${error.message || error}`] });
   } finally {
     busy = false;
+  }
+}
+
+/**
+ * Open the library whose manifest is the file `source` that the user opened (File > Open, the command line, Open With),
+ * as its shell found it to be one by its content (`shell.libraryManifest`): `text`, and `sourceFor`, the shell's
+ * source of a file of the library. What is wrong with the manifest is told.
+ */
+export async function openManifestFile({ text, sourceFor }, source) {
+  const path = source.path.replaceAll("\\", "/");
+  try {
+    return await openLibrary(JSON.parse(text), folderOf(path), sourceFor, path.slice(path.lastIndexOf("/") + 1));
+  } catch (error) {
+    await inform({ title: m("Open"), paragraphs: [m`Could not open the library: ${error.message || error}`] });
+    return false;
   }
 }
 

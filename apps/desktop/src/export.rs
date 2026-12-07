@@ -14,7 +14,8 @@ use crate::{files, formats, library, menu, settings, solve};
 /// `name`, or of the entry's own file when `file` is None, read as the page reads it (reading.rs), with
 /// `overlays`. `title` must name that level, as the page's document does: a document that is not the one shown is
 /// refused. With `preview`, the document is the last solve's, drawn as `solve_preview` builds it, whole: the files the
-/// solve wrote over the files as they are, so that the image is the preview shown and not the netlist as written.
+/// solve wrote over the files as they are, so that the image is the preview shown and not the netlist as written. A
+/// unit of a library read in place is read with its bindings, leaves and library folders (units.rs).
 #[tauri::command]
 // Tauri injects the managed state alongside the separate IPC arguments.
 #[allow(clippy::too_many_arguments)]
@@ -34,6 +35,7 @@ pub async fn export_svg(
     title: String,
     overlays: rnl_view::OverlayOptions,
     preview: Option<bool>,
+    unit: Option<crate::units::Unit>,
 ) -> Result<String, String> {
     let paths = settings.paths()?;
     let solved = if preview == Some(true) {
@@ -44,10 +46,15 @@ pub async fn export_svg(
     let library = library.snapshot()?;
     let pool = pool.unwrap_or_default();
     // flylines are asked for, so that the export can leave them out as the page shows (export-image.js)
-    let options = rnl_view::BuildOptions { formats: formats.unwrap_or_default(), flylines: true, ..Default::default() };
+    let mut options =
+        rnl_view::BuildOptions { formats: formats.unwrap_or_default(), flylines: true, ..Default::default() };
+    if let Some(unit) = &unit {
+        options.runtime.bindings = unit.bindings();
+        options.runtime.leaves = unit.leaves.clone();
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
-        let disk = crate::public_packages::provider(&paths);
+        let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
         let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
         let layered = files::layered(&held, &disk);
         let index = library.with_edits(&held, &layered);

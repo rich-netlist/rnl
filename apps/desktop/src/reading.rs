@@ -20,10 +20,12 @@ use tauri::{State, WebviewWindow};
 
 use crate::core_thread::{Core, Drawn};
 use crate::files::{self, Edits};
+use crate::units::Unit;
 use crate::{formats, library, load_progress, settings};
 
 /// The source a reading is of, as the page names it: the netlist at `path`, or the text held as the file `name`; the
-/// edits over its files; the file pool, Auto Include and the formats set for files.
+/// edits over its files; the file pool, Auto Include and the formats set for files; and when it is a unit of a library
+/// read in place, what the unit's builds take besides its files (units.rs).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
@@ -34,6 +36,7 @@ pub struct Source {
     pool: Option<Vec<String>>,
     auto_include: Option<bool>,
     formats: Option<formats::Formats>,
+    unit: Option<Unit>,
 }
 
 /// The texts of the files that the answer of the reading to show left out (`read_file` with `keep` and `later`), by path
@@ -84,50 +87,62 @@ fn texts_of(
 }
 
 /// The settings of a reading of `source` besides the texts of its files, which the reading cache is used for: the entry,
-/// the file pool, Auto Include and the formats.
+/// the file pool, Auto Include, the formats and the unit.
 fn cache_key(source: &Source) -> String {
-    serde_json::json!([source.path, source.name, source.pool, source.auto_include, source.formats]).to_string()
+    serde_json::json!([source.path, source.name, source.pool, source.auto_include, source.formats, source.unit])
+        .to_string()
 }
 
-/// The options of a reading: those the page's readings are made with, flylines and the layout hints asked for, not
-/// left to the core's default (View > Show Flylines hides the flylines, and the problems list has the hints).
-fn options(formats: formats::Formats, bind: Option<Bind>, constraints: bool) -> BuildOptions {
-    BuildOptions { formats, bind, constraints, flylines: true, hints: true, ..BuildOptions::default() }
+/// What every reading of a source is made with: the formats set for its files, and a unit's bindings and leaves.
+fn base_options(formats: formats::Formats, unit: Option<&Unit>) -> BuildOptions {
+    let mut base = BuildOptions { formats, ..BuildOptions::default() };
+    if let Some(unit) = unit {
+        base.runtime.bindings = unit.bindings();
+        base.runtime.leaves = unit.leaves.clone();
+    }
+    base
 }
 
-/// Run `job` with the drawings of the reading shown, the entry as the core names it, and the files of `source` as a
-/// reading reads them: its edits over the disk, the file pool, the public packages, PATH and the Library, Auto Include
-/// when it is on. With `drawn`, it runs on the core thread, which holds the drawings; otherwise on a thread of its own,
-/// with none. With `progress`, the window is told when the first file is read (`load-stage`).
+/// The options of a reading over `base` ([`base_options`]): those the page's readings are made with, flylines and the
+/// layout hints asked for, not left to the core's default (View > Show Flylines hides the flylines, and the problems
+/// list has the hints).
+fn options(base: &BuildOptions, bind: Option<Bind>, constraints: bool) -> BuildOptions {
+    BuildOptions { bind, constraints, flylines: true, hints: true, ..base.clone() }
+}
+
+/// Run `job` with the drawings of the reading shown, the entry as the core names it, the files of `source` as a
+/// reading reads them, and the options every reading of it is made with ([`base_options`]): its edits over the disk,
+/// the file pool, a unit's library folders, PATH and the public packages, and the Library, Auto Include when it is on.
+/// With `drawn`, it runs on the core thread, which holds the drawings; otherwise on a thread of its own, with none. With `progress`, the window is told when the first file is read (`load-stage`).
 async fn with_files<T: Send + 'static>(
     core: &Core,
     settings: &settings::Settings,
     library: &library::Library,
     source: Source,
     (drawn, progress): (bool, Option<(WebviewWindow, String)>),
-    job: impl FnOnce(&mut Drawn, &str, &dyn Provider, &formats::Formats) -> Result<T, String> + Send + 'static,
+    job: impl FnOnce(&mut Drawn, &str, &dyn Provider, &BuildOptions) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let core = core.clone();
     let paths = settings.paths()?;
     let library = library.snapshot()?;
     tauri::async_runtime::spawn_blocking(move || {
         let read = move |drawn: &mut Drawn| {
-            let Source { path, name, text, edits, pool, auto_include, formats } = source;
+            let Source { path, name, text, edits, pool, auto_include, formats, unit } = source;
             let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
             let pool = pool.unwrap_or_default();
-            let disk = crate::public_packages::provider(&paths);
+            let disk = Unit::provider(unit.as_ref(), &paths);
             let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
             let layered = files::layered(&held, &disk);
             let index = library.with_edits(&held, &layered);
             let files =
                 rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
-            let formats = formats.unwrap_or_default();
+            let base = base_options(formats.unwrap_or_default(), unit.as_ref());
             match &progress {
                 Some((window, id)) => {
                     let provider = load_progress::LoadingProvider::new(&files, window, Some(id));
-                    job(drawn, &entry, &provider, &formats)
+                    job(drawn, &entry, &provider, &base)
                 }
-                None => job(drawn, &entry, &files, &formats),
+                None => job(drawn, &entry, &files, &base),
             }
         };
         if drawn {
@@ -161,17 +176,16 @@ pub async fn read_outline(
     let progress = request_id.map(|id| (window, id));
     let cache = cache.unwrap_or(false);
     let key = cache_key(&source);
-    let json =
-        with_files(&core, &settings, &library, source, (cache, progress), move |drawn, entry, files, formats| {
-            let options = options(formats.clone(), None, false);
-            let outline = if cache {
-                rnl_view::outline_cached(entry, files, &options, drawn.cache(&key))?
-            } else {
-                rnl_view::outline(entry, files, &options)?
-            };
-            serde_json::to_string(&outline).map_err(|e| e.to_string())
-        })
-        .await?;
+    let json = with_files(&core, &settings, &library, source, (cache, progress), move |drawn, entry, files, base| {
+        let options = options(base, None, false);
+        let outline = if cache {
+            rnl_view::outline_cached(entry, files, &options, drawn.cache(&key))?
+        } else {
+            rnl_view::outline(entry, files, &options)?
+        };
+        serde_json::to_string(&outline).map_err(|e| e.to_string())
+    })
+    .await?;
     Ok(tauri::ipc::Response::new(json))
 }
 
@@ -205,31 +219,30 @@ pub async fn read_file(
     let drawn = keep.unwrap_or(false);
     let key = cache_key(&source);
     let kept = kept.inner().clone();
-    let json =
-        with_files(&core, &settings, &library, source, (drawn, progress), move |drawn, entry, files, formats| {
-            let mut options = options(formats.clone(), bind, constraints.unwrap_or(false));
-            let result = if keep.unwrap_or(false) {
-                // (on the core thread, as the readings to show are made in order)
-                kept.clear();
-                let later = later.unwrap_or(false);
-                options.hints = !later;
-                let (mut result, drawings) =
-                    rnl_view::build_file_drawn_cached(entry, &file, files, &options, drawn.cache(&key))?;
-                drawn.keep(drawings);
-                if later {
-                    drawn.cache(&key).keep_spans(&mut result);
-                    let texts = rnl_view::leave_out_texts(&mut result);
-                    if let Some(open) = open {
-                        kept.keep(open, texts);
-                    }
+    let json = with_files(&core, &settings, &library, source, (drawn, progress), move |drawn, entry, files, base| {
+        let mut options = options(base, bind, constraints.unwrap_or(false));
+        let result = if keep.unwrap_or(false) {
+            // (on the core thread, as the readings to show are made in order)
+            kept.clear();
+            let later = later.unwrap_or(false);
+            options.hints = !later;
+            let (mut result, drawings) =
+                rnl_view::build_file_drawn_cached(entry, &file, files, &options, drawn.cache(&key))?;
+            drawn.keep(drawings);
+            if later {
+                drawn.cache(&key).keep_spans(&mut result);
+                let texts = rnl_view::leave_out_texts(&mut result);
+                if let Some(open) = open {
+                    kept.keep(open, texts);
                 }
-                result
-            } else {
-                rnl_view::build_file(entry, &file, files, &options)?
-            };
-            serde_json::to_string(&result).map_err(|e| e.to_string())
-        })
-        .await?;
+            }
+            result
+        } else {
+            rnl_view::build_file(entry, &file, files, &options)?
+        };
+        serde_json::to_string(&result).map_err(|e| e.to_string())
+    })
+    .await?;
     Ok(tauri::ipc::Response::new(json))
 }
 
@@ -248,8 +261,8 @@ pub async fn read_rest(
     constraints: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
     let key = cache_key(&source);
-    let json = with_files(&core, &settings, &library, source, (true, None), move |drawn, entry, files, formats| {
-        let options = BuildOptions { hints: false, ..options(formats.clone(), bind, constraints.unwrap_or(false)) };
+    let json = with_files(&core, &settings, &library, source, (true, None), move |drawn, entry, files, base| {
+        let options = BuildOptions { hints: false, ..options(base, bind, constraints.unwrap_or(false)) };
         let rest = rnl_view::file_rest_cached(entry, &file, files, &options, drawn.cache(&key))?;
         serde_json::to_string(&rest).map_err(|e| e.to_string())
     })
@@ -316,8 +329,8 @@ pub async fn file_symbols(
     source: Source,
     file: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let json = with_files(&core, &settings, &library, source, (false, None), move |_, entry, files, formats| {
-        let symbols = rnl_view::symbols(entry, &file, files, &options(formats.clone(), None, false))?;
+    let json = with_files(&core, &settings, &library, source, (false, None), move |_, entry, files, base| {
+        let symbols = rnl_view::symbols(entry, &file, files, &options(base, None, false))?;
         serde_json::to_string(&symbols).map_err(|e| e.to_string())
     })
     .await?;
@@ -365,6 +378,30 @@ mod tests {
         // a path not left out is read from the disk too
         let disk_only = texts_of(&["other.inc".to_string()], HashMap::new(), |_| Some("x".to_string()));
         assert_eq!(disk_only, [Some("x".to_string())]);
+    }
+
+    #[test]
+    fn a_unit_is_read_with_its_bindings_and_leaves_and_a_netlist_of_none_without() {
+        const TB: &str = "* tb\nX1 a b dut\nM1 a b 0 0 nch\n.end\n";
+        const CMP: &str = "* cmp\n.subckt comp p q\nR1 p q 1k\n.ends\n";
+        let disk = MemoryProvider::new().with("/w/tb/tb.sp", TB).with("/w/cmp/cmp.sp", CMP);
+        let unit: Unit = serde_json::from_str(
+            r#"{ "bindings": [{ "name": "dut", "entry": "/w/cmp/cmp.sp", "definition": "comp" }], "leaves": ["nch"] }"#,
+        )
+        .unwrap();
+        let read = |unit: Option<&Unit>| {
+            let options = options(&base_options(Default::default(), unit), None, false);
+            rnl_view::build_file("/w/tb/tb.sp", "tb.sp", &disk, &options).unwrap().document
+        };
+        let bound = |d: &rnl_view::Document| -> Vec<_> {
+            d.levels.iter().flat_map(|l| &l.children).filter_map(|c| c.bound.clone()).collect()
+        };
+        let doc = read(Some(&unit));
+        assert_eq!(bound(&doc).len(), 1, "{:?}", doc.diagnostics);
+        assert_eq!(bound(&doc)[0].entry, "/w/cmp/cmp.sp");
+        assert!(doc.diagnostics.iter().all(|d| d.severity != "error"), "{:?}", doc.diagnostics);
+        // the same netlist opened alone binds nothing
+        assert!(bound(&read(None)).is_empty());
     }
 
     #[test]

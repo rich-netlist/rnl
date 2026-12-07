@@ -17,7 +17,7 @@ import { dirtyPaths, unappliedPaths } from "./edits.js";
 import { gridState, setGrid } from "./grid.js";
 import { setHoverNames, setHoverRoles } from "./hover.js";
 import { showMenuBar } from "./menubar.js";
-import { openSource } from "./open.js";
+import { openChosen } from "./open.js";
 import { showManifestLevel } from "./manifest-bar.js";
 import { offerDisplay } from "./display.js";
 import { restoreSession } from "./navigation.js";
@@ -83,7 +83,7 @@ async function start() {
   await startPool();
   startPreload();
   if (!shell.nativeMenu) showMenuBar(true);
-  if (shell.onOpen) await shell.onOpen((source) => openSource(source, false));
+  if (shell.onOpen) await shell.onOpen((source) => openChosen(source));
   if (shell.onCloseRequested) shell.onCloseRequested(closeRequested);
   // a file of the document shown that changes on disk is told of, where the shell looks at files
   watchDisk();
@@ -100,7 +100,7 @@ async function start() {
   if (session) await restoreSession(session);
   else {
     const initial = await shell.initial();
-    await openSource(initial, false);
+    await openChosen(initial);
     // files opened by a manifest open on the level it, or the address, names
     if (initial?.external) {
       await showManifestLevel(initial);

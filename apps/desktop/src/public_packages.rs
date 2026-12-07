@@ -37,8 +37,14 @@ pub fn root() -> Option<&'static Path> {
 /// and after them the directories of the bundled public packages for packages only, so that no bare include is
 /// looked for in them, nor named among the places that were searched.
 pub fn provider(paths: &[PathBuf]) -> rnl_files::FsProvider {
-    let packages: Vec<PathBuf> = paths.iter().cloned().chain(dirs()).collect();
-    rnl_files::FsProvider::new(&packages).with_search_paths(paths)
+    provider_with(paths, &[], &[])
+}
+
+/// [`provider`], with a library read in place's own package folders and search paths before PATH's (units.rs).
+pub fn provider_with(paths: &[PathBuf], package_dirs: &[PathBuf], search_paths: &[PathBuf]) -> rnl_files::FsProvider {
+    let packages: Vec<PathBuf> = package_dirs.iter().chain(paths).cloned().chain(dirs()).collect();
+    let search: Vec<PathBuf> = search_paths.iter().chain(paths).cloned().collect();
+    rnl_files::FsProvider::new(&packages).with_search_paths(&search)
 }
 
 /// The directories of the bundled packages, one for each package, in the order of their names.

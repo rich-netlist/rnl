@@ -140,7 +140,18 @@ export async function openSource(source, keep, edited, fresh = false, navigation
 export async function pickAndOpen(kind) {
   if (loading) return;
   const source = await shell.pick(kind);
-  if (source) await openSource(source, false);
+  if (source) await openChosen(source);
+}
+
+/**
+ * Open a file the user chose to open (File > Open, the command line, Open With): a library's manifest, which the shell
+ * tells by its content (`shell.libraryManifest`), opens the library (library-open.js); any other file opens as itself.
+ */
+export async function openChosen(source) {
+  const manifest = source?.path && !source.unit && shell.libraryManifest
+    ? await shell.libraryManifest(source.path).catch(() => null) : null;
+  if (manifest) return (await import("./library-open.js")).openManifestFile(manifest, source);
+  return openSource(source, false);
 }
 
 export async function reload() {
