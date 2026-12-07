@@ -1,6 +1,7 @@
 // The format "RNL package": a package file is one by its format, not by its suffix. In the Library a package
 // file has a format chip like any other, so that a `.pkg` can be set to RNL package and a `.rnl` to another
-// format; a package file opened under another suffix is highlighted as RNL; the title is translated.
+// format; a `.rnl` file holding a netlist is a netlist, as the core detects; a package file opened under another
+// suffix is highlighted as RNL; the title is translated.
 
 import { expect, test } from "../viewer.js";
 import { repository, translated, uiLanguages, zh } from "../zh.js";
@@ -62,14 +63,16 @@ test("a .pkg with a PACKAGE header gets the automatic format RNL package: a mute
 test("a package file is told by its format in the Library: a .rnl can be set to another format, a file of any suffix to RNL package", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy", { pool: "1" });
   await page.evaluate(() => {
-    window.fakeShell.includes = ["styles.rnl", "notes.dat"].map((name) => ({ path: `/lib/${name}`, name, source: { name: "04-hierarchy", fixture: "04-hierarchy" } }));
+    // styles.rnl has a package's text, notes.dat a netlist's
+    window.fakeShell.includes = [["styles.rnl", "package-pkg"], ["notes.dat", "04-hierarchy"]]
+      .map(([name, fixture]) => ({ path: `/lib/${name}`, name, source: { name: fixture, fixture } }));
   });
   await page.locator("#tab-files").click();
   await viewer.build(() => page.locator("#include-file").click());
   const files = group(page, "files");
   const rnl = files.locator('.pool-row[data-path="/lib/styles.rnl"] .format-chip');
   const dat = files.locator('.pool-row[data-path="/lib/notes.dat"] .format-chip');
-  // a .rnl is a package by its suffix, any other file a netlist unless its header says it is a package
+  // a .rnl that is a package, and a netlist of another suffix, read in the formats the core detects
   await expect(rnl).toHaveText(TITLE);
   await expect(rnl).not.toHaveClass(/chosen/);
   await expect(dat).toHaveText("SPICE");
@@ -85,19 +88,24 @@ test("a package file is told by its format in the Library: a .rnl can be set to 
   expect(await page.evaluate(() => window.fakeShell.buildFormats.at(-1))).toEqual({ "/lib/notes.dat": "rnl", "/lib/styles.rnl": "spice" });
 });
 
-test("a package is told by its format: the user's choice, else the suffix the core's formats list", async ({ page, viewer }) => {
+test("a .rnl file whose records are in comments is a netlist: its chip shows the format the core detects, not the suffix's", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy", { pool: "1" });
-  const told = (paths) => page.evaluate(async (paths) => {
-    const { isPackagePath } = await import("./formats.js");
-    return paths.map((p) => isPackagePath(p));
-  }, paths);
-  expect(await told(["/lib/a.rnl", "/lib/A.RNL", "/lib/a.pkg", "/lib/a.sp", "/lib/rnl", "/lib/a.rnl/b"])).toEqual([true, true, false, false, false, false]);
-  await page.evaluate(async () => {
-    const { chooseFormat } = await import("./formats.js");
-    await chooseFormat("/lib/a.pkg", "rnl", { session: true });
-    await chooseFormat("/lib/a.rnl", "spice", { session: true });
+  await page.evaluate(() => {
+    window.fakeShell.includes = [["net.rnl", "04-hierarchy"], ["styles.rnl", "package-pkg"]]
+      .map(([name, fixture]) => ({ path: `/lib/${name}`, name, source: { name: fixture, fixture } }));
   });
-  expect(await told(["/lib/a.rnl", "/lib/a.pkg"])).toEqual([false, true]);
+  await page.locator("#tab-files").click();
+  await viewer.build(() => page.locator("#include-file").click());
+  const files = group(page, "files");
+  const net = files.locator('.pool-row[data-path="/lib/net.rnl"] .format-chip');
+  await expect(net).toHaveText("SPICE");
+  await expect(net).not.toHaveClass(/chosen/);
+  await expect(files.locator('.pool-row[data-path="/lib/styles.rnl"] .format-chip')).toHaveText(TITLE);
+  // the page asked the shell, which asks the core, for both
+  const asked = await page.evaluate(() => window.fakeShell.calls.filter(([name]) => name === "detectFormat").map(([, path]) => path));
+  expect(asked).toEqual(expect.arrayContaining(["/lib/net.rnl", "/lib/styles.rnl"]));
+  await net.click();
+  await expect(menu(page).getByRole("menuitemradio", { name: "Automatic (SPICE)" })).toHaveAttribute("aria-checked", "true");
 });
 
 test("the title RNL package is in every language of the interface and follows the language", async ({ page, viewer }) => {
