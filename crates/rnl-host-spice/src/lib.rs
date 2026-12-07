@@ -1218,7 +1218,7 @@ fn read_as(
     main_file: bool,
 ) -> Option<HostDocument> {
     let list: [&dyn Format; 1] = [&Spice];
-    let formats = Formats { list: &list, choose: &|_, _, _| (0, 0) };
+    let formats = Formats { list: &list, choose: &|_, _, _| (0, 0, true) };
     Reading::read(path, provider, sink, &formats, includes, main_file)
 }
 

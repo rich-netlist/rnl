@@ -316,8 +316,8 @@ mod tests {
     #[test]
     fn a_file_is_read_in_the_format_the_page_set_for_it() {
         let (_client, server) = pair();
-        // Spectre written in a .sp file: read as SPICE, its nets would be `(a` and `0)`
-        let text = "r1 (a 0) resistor r=1k\n";
+        // Spectre written in a .sp file, which its lines tell; read as SPICE, its nets are `(a` and `0)`
+        let text = "* t\nr1 (a 0) resistor r=1k\n";
         let nets = |r: &Request| {
             let json: serde_json::Value =
                 serde_json::from_str(&solve(r, &server, &LastSolve::default()).unwrap()).unwrap();
@@ -332,11 +332,12 @@ mod tests {
             (nets, json["document"]["files"][0]["format"].as_str().map(str::to_string))
         };
         let mut r = request("/top.sp", text);
-        r.formats.insert("/top.sp".into(), "spectre".into());
+        r.formats.insert("/top.sp".into(), "spice".into());
+        assert_eq!(nets(&r).1.as_deref(), Some("spice"));
+        assert!(nets(&r).0.iter().any(|n| n.contains('(')), "{:?}", nets(&r).0);
+        r.formats.clear();
         assert_eq!(nets(&r).1.as_deref(), Some("spectre"));
         assert!(!nets(&r).0.iter().any(|n| n.contains('(') || n.contains(')')), "{:?}", nets(&r).0);
-        r.formats.clear();
-        assert_eq!(nets(&r).1.as_deref(), Some("spice"));
     }
 
     #[test]

@@ -131,8 +131,9 @@ impl LibraryIndex {
         let main = crate::formats::main_format(path, &text, None, &set, files);
         if crate::formats::name(main.0) != rnl_runtime::host::package::NAME {
             let mut sink = Sink::new();
-            let doc =
-                crate::formats::with(main, &set, files, |f| Reading::read(path, files, &mut sink, f, &[], false))?;
+            let doc = crate::formats::with(main, true, &set, files, |f| {
+                Reading::read(path, files, &mut sink, f, &[], false)
+            })?;
             for (id, lv) in doc.levels.iter().enumerate() {
                 let source = normalize(&lv.path);
                 if let std::collections::hash_map::Entry::Vacant(entry) = dependencies.entry(source) {

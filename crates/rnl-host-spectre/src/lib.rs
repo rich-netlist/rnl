@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use rnl_runtime::diag::{codes, Loc, Sink};
 use rnl_runtime::host::format::{Card, FileRead, Format, Formats, Found, Reading};
-use rnl_runtime::host::{file_name, Dialect, HostDocument, Instance, Level, LevelId, LevelKind};
+use rnl_runtime::host::{Dialect, HostDocument, Instance, Level, LevelId, LevelKind};
 use rnl_runtime::records::CarrierLine;
 use rnl_runtime::source::Provider;
 
@@ -401,9 +401,11 @@ struct Model {
     params: Vec<(String, String)>,
 }
 
-/// The Spectre format: Spectre's adapter. It claims a `.scs` file, and one with a
-/// `simulator lang=spectre` among its first lines ([`rnl_runtime::host::switches_to_spectre`]), as
-/// the PDKs write their model libraries.
+/// The Spectre format: Spectre's adapter. It claims a file that its lines tell is Spectre's
+/// ([`rnl_runtime::host::scan`]): one whose first line that only one language reads is Spectre's,
+/// one with a `simulator lang=` statement, as the PDKs write their model libraries, and a `.scs`
+/// file that no line decides. A package file and a file of a hardware description language are
+/// not claimed, whatever their lines.
 pub struct Spectre;
 
 /// What the Spectre format keeps across its files while they are read.
@@ -435,12 +437,15 @@ impl Format for Spectre {
     }
 
     fn claims(&self, path: &str, text: &str) -> bool {
-        file_name(path).to_lowercase().rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && e == "scs")
-            || rnl_runtime::host::switches_to_spectre(text)
+        // their `//` remarks are no Spectre
+        if rnl_runtime::host::text::language(path).is_some() || rnl_runtime::host::package::Package.claims(path, text) {
+            return false;
+        }
+        rnl_runtime::host::scan::scan(path, text).spectre()
     }
 
     fn read_file(&self, cx: &mut Reading, file: &FileRead) {
-        let mode = start_mode(file.path);
+        let mode = start_mode(file.path, file.text);
         Reader { cx }.read_file(file.path, file.text, file.level, file.circ, file.main, mode, file.stack, file.section);
     }
 
@@ -1436,14 +1441,14 @@ fn family_value(f: &str) -> Option<String> {
     }
 }
 
-/// The language mode a file starts in (2.2): Spectre for a `.scs` file, SPICE for any other, up
-/// to its `simulator lang=spectre`. Each `simulator lang=` line switches the mode of the lines
+/// The language mode a file starts in (2.2), as its lines tell it ([`rnl_runtime::host::scan`]):
+/// that of its first line that only one language reads, else Spectre for a `.scs` file and SPICE
+/// for any other, as Spectre starts it. Each `simulator lang=` line switches the mode of the lines
 /// after it, wherever it stands.
-fn start_mode(path: &str) -> Mode {
-    if path.to_lowercase().ends_with(".scs") {
-        Mode::Spectre
-    } else {
-        Mode::Spice
+fn start_mode(path: &str, text: &str) -> Mode {
+    match rnl_runtime::host::scan::scan(path, text).start {
+        rnl_runtime::host::scan::Lang::Spectre => Mode::Spectre,
+        rnl_runtime::host::scan::Lang::Spice => Mode::Spice,
     }
 }
 
@@ -1490,7 +1495,7 @@ fn read_as(
     main_file: bool,
 ) -> Option<HostDocument> {
     let list: [&dyn Format; 1] = [&Spectre];
-    let formats = Formats { list: &list, choose: &|_, _, _| (0, 0) };
+    let formats = Formats { list: &list, choose: &|_, _, _| (0, 0, true) };
     Reading::read(path, provider, sink, &formats, includes, main_file)
 }
 
@@ -1752,8 +1757,8 @@ mod tests {
     #[test]
     fn the_lines_read_in_spice_mode() {
         // where `//` is no comment (2.2): from a `simulator lang=spice` to the `simulator
-        // lang=spectre` after it, or to the end of the file; from the start of a file that is not a
-        // .scs file; from the opening of a `.lib` section
+        // lang=spectre` after it, or to the end of the file; from the start of a file whose lines
+        // start it in SPICE mode, such as m.scs, whose first deciding line is SPICE's `.lib`
         let net = "// t\nsimulator lang=spice\nR1 a 0 1k\nsimulator lang=spectre\ninclude \"x.inc\"\n\
                    simulator lang=spice\n.lib \"m.scs\" tt\nR2 a 0 1k\n";
         let inc = "* x\nsimulator lang=spectre\nR3 (a 0) resistor r=1k\n";
@@ -1767,7 +1772,7 @@ mod tests {
         let region = |f: &str, a, b| (f.to_string(), a, b);
         assert_eq!(
             doc.spice_mode,
-            [region("a.scs", 2, 4), region("x.inc", 0, 2), region("m.scs", 2, 5), region("a.scs", 6, 9)]
+            [region("a.scs", 2, 4), region("x.inc", 0, 2), region("m.scs", 0, 5), region("a.scs", 6, 9)]
         );
         // the switches themselves: each is read in the mode before it
         let spice: Vec<u32> = (1..=9).filter(|&l| doc.in_spice_mode("a.scs", l)).collect();
@@ -1865,22 +1870,35 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_scs_file_is_in_spice_mode_up_to_its_switch() {
-        // also within its first lines: before `simulator lang=spectre`, `//` is no comment and
-        // carries no record; after it, it does (2.2). So for the main file and an included one
-        let net =
-            "title\n// @RNL {#R1 @PLACE(0, 0)}\nsimulator lang=spectre\ninclude \"x.inc\"\nR1 (a 0) resistor r=1k\n\
-                   // @RNL {#R1 @PLACE(1, 2)}\n";
-        let inc = "* x\n// @RNL {#R2 @PLACE(0, 0)}\nsimulator lang=spectre\nR2 (a 0) resistor r=1k\n// @RNL {#R2 @PLACE(3, 4)}\n";
+    fn a_file_that_starts_in_spice_mode_is_in_it_up_to_its_switch() {
+        // a file whose first line that only one language reads is SPICE's starts in SPICE mode:
+        // before `simulator lang=spectre`, `//` is no comment and carries no record; after it, it
+        // does (2.2). So for the main file and an included one
+        let net = "title\nR0 a 0 1k\n// @RNL {#R1 @PLACE(0, 0)}\nsimulator lang=spectre\ninclude \"x.inc\"\n\
+                   R1 (a 0) resistor r=1k\n// @RNL {#R1 @PLACE(1, 2)}\n";
+        let inc =
+            "* x\nR9 b 0 1k\n// @RNL {#R2 @PLACE(0, 0)}\nsimulator lang=spectre\nR2 (a 0) resistor r=1k\n// @RNL {#R2 @PLACE(3, 4)}\n";
         let p = MemoryProvider::new().with("t.net", net).with("x.inc", inc);
         let mut sink = Sink::new();
         let doc = read("t.net", &p, &mut sink).unwrap();
         let lines = |lv: usize| doc.levels[lv].records.iter().map(|r| r.lines.0).collect::<Vec<u32>>();
-        assert_eq!((lines(0), lines(1)), (vec![6], vec![5]));
+        assert_eq!((lines(0), lines(1)), (vec![7], vec![6]));
         // the lines with `//` in SPICE mode are statements of the host, which the adapter skips
         let said: Vec<(String, u32)> =
             sink.all().iter().filter_map(|d| d.loc.as_ref().map(|l| (l.file.clone(), l.line))).collect();
-        assert!(said.contains(&("t.net".into(), 2)) && said.contains(&("x.inc".into(), 2)), "{:?}", sink.all());
+        assert!(said.contains(&("t.net".into(), 3)) && said.contains(&("x.inc".into(), 3)), "{:?}", sink.all());
+    }
+
+    #[test]
+    fn a_file_whose_first_deciding_line_is_spectres_starts_in_spectre_mode() {
+        // whatever its suffix: its `//` lines are comments from line 2 on, and its line 1 is no title
+        let net = "* t\n// @RNL {#R1 @PLACE(0, 0)}\nR1 (a 0) resistor r=1k\n";
+        let p = MemoryProvider::new().with("t.net", net);
+        let mut sink = Sink::new();
+        let doc = read("t.net", &p, &mut sink).unwrap();
+        assert_eq!(doc.main().records.iter().map(|r| r.lines.0).collect::<Vec<u32>>(), [2]);
+        assert!(doc.spice_mode.is_empty(), "{:?}", doc.spice_mode);
+        assert!(sink.all().is_empty(), "{:?}", sink.all());
     }
 
     #[test]

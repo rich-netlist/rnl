@@ -11,6 +11,7 @@ pub mod diagnostics;
 pub mod format;
 pub mod language;
 pub mod package;
+pub mod scan;
 pub mod text;
 pub mod veriloga;
 

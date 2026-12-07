@@ -4873,6 +4873,13 @@
    ]
   },
   {
+   "number": "RNL9017",
+   "name": "host-format-undecided",
+   "severity": "error",
+   "message": "the lines of `{file}` do not tell SPICE from Spectre: line {line} is neither's; it is read as {format}; set its format to read it otherwise",
+   "sections": []
+  },
+  {
    "number": "RNL9100",
    "name": "record-at-not-after-space",
    "severity": "warning",

@@ -28,8 +28,13 @@ rnl write REQUEST.json -o OUT     write an edit transaction's ops into its netli
 rnl replace-records FILE --level TITLE --records RECORDS (-o DIR | --in-place)
                                   replace the RNL records of one level with the records in RECORDS
 
-FILE is a SPICE netlist, a Spectre netlist (.scs) or a package file (.rnl), which is checked on its
-own; catalog takes none. A package file is one of the format rnl, told by its content: its first
+FILE is a SPICE netlist, a Spectre netlist or a package file (.rnl), which is checked on its own;
+catalog takes none. Without --dialect or --format, a netlist is SPICE or Spectre by its lines: the
+first that only one of them reads decides (line 1 only when nothing else does, or when it is a
+`simulator` statement); a file that no line decides is Spectre when it is .scs, else SPICE; a
+`simulator lang=spectre` among the first 50 lines makes it Spectre's. A line that neither reads,
+before any decides, is an error, and the file is read all the same.
+A package file is one of the format rnl, told by its content: its first
 record, at the start of a line, is a header record with @PACKAGE. A .rnl file is one too when its
 first record starts a line or it is empty; one whose records are in comments is a netlist.
 options:

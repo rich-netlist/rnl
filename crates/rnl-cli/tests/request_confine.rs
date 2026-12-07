@@ -175,7 +175,8 @@ fn request_reads_pool_package_dirs_search_paths_auto_include_and_formats() {
         assert!(titles.contains(&expected_title), "missing level {expected_title} in {titles:?}");
     }
     let cells = view["files"].as_array().unwrap().iter().find(|f| f["name"] == "cells.scs").unwrap();
-    assert_eq!((&cells["format"], &cells["default_format"]), (&"spice".into(), &"spectre".into()));
+    // its lines tell SPICE, whatever its `.scs` name
+    assert_eq!((&cells["format"], &cells["default_format"]), (&"spice".into(), &"spice".into()));
 
     // `dump --request` sees the same levels and zero errors.
     let (code, stdout, stderr) = rnl(&["dump", &req, "--request"]);
