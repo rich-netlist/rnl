@@ -166,7 +166,7 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 - [Anexo C Reservado para versiones posteriores (informativo)](#anexo-c-reservado-para-versiones-posteriores-informativo)
 - [Anexo D Cambios respecto a la versión 0.3 (informativo)](#anexo-d-cambios-respecto-a-la-versión-03-informativo)
 
-<!-- translated from en/ch01.md sha256:e38c6540c72f -->
+<!-- translated from en/ch01.md sha256:cd4395e95641 -->
 
 ## 1 Descripción general
 
@@ -352,7 +352,16 @@ Las reglas de este estándar siguen estos principios. Los puntos 1–6 refinan P
 10. sitúa el paquete estándar en la raíz cuando un archivo lo escribe, según define 16.3;
 11. cuando escribe RNL, escribe las sentencias nuevas en la forma estándar y no reordena las sentencias que escribieron los usuarios (4.3); escribe el registro de encabezado y la versión al guardar un archivo (16.1); conserva tal cual las sentencias desconocidas y fallidas, el texto del anfitrión, los comentarios ordinarios y los archivos de versiones no admitidas (16.4); y modifica únicamente los registros que el capítulo 17 le permite modificar.
 12. cuando resuelve, resuelve los conflictos según define 8.5, escribe de vuelta cada decisión que toma y pasa sus resultados a otras herramientas solo en una forma que pueda contener un registro del solucionador (14.8);
-13. puede establecer límites sobre los recursos que utiliza, como la profundidad de anidamiento de símbolos (9.2.7), de expansiones de usos (9.4), de archivos incluidos y de subcircuitos, o el número de objetos. Una entrada que supere tal límite produce un error que indica que se alcanzó un límite de la implementación, con su ubicación; la implementación no debe recortar la entrada en silencio, ni dibujar o resolver un resultado distinto del que define este estándar. Admite al menos 64 niveles de anidamiento de símbolos. El límite para comprobar hechos durante una resolución no es un límite de este tipo: es una opción del solucionador, y un hecho que deje sin decidir se descarta con una advertencia (8.5).
+13. puede establecer límites sobre los recursos que utiliza, como la profundidad de anidamiento de conjuntos y matrices (3.7, 5.5), de símbolos (9.2.7), de expansiones de usos (9.4), de archivos incluidos y de subcircuitos, el tamaño de los archivos, o el número de objetos. Una entrada que supere tal límite produce un error que indica que se alcanzó un límite de la implementación, con su ubicación; la implementación no debe recortar la entrada en silencio, ni dibujar o resolver un resultado distinto del que define este estándar. Admite al menos:
+   - 100 niveles de anidamiento de conjuntos y matrices, contados juntos, ya estén escritos o anidados a través de nombres, como pueden estarlo las listas de una TABLE (14.11);
+   - 64 niveles de anidamiento de símbolos;
+   - 64 niveles de nombres usados antes de sus sentencias (6.6) y de aplicaciones de definiciones (9.4) evaluados unos dentro de otros, contados juntos, contando como uno la sentencia que inicia la evaluación;
+   - 64 niveles de archivos incluidos, contando como uno el archivo principal, 10 000 archivos y secciones de biblioteca leídos en una lectura, y archivos de 256 MiB;
+   - 64 niveles de definiciones de subcircuito escritas unas dentro de otras;
+   - 10 000 restricciones de una sentencia y miembros de un grupo, y 300 000 hechos y 200 000 usos en una lectura de un nivel;
+   - coordenadas y longitudes de hasta 1 000 000 de unidades desde 0.
+
+   Una entrada más allá de un límite se omite, o se lee como indica su error; el resto de la entrada se lee como define este estándar. Una resolución cuyo dibujo pondría una coordenada más allá del límite de las coordenadas hace fallar el hecho que la pone allí, con un error que lo indica. El límite para comprobar hechos durante una resolución no es un límite de este tipo: es una opción del solucionador, y un hecho que deje sin decidir se descarta con una advertencia (8.5).
 
 Este estándar no define cómo elige un solucionador entre posiciones que cumplen las restricciones, ni cómo dibuja un visor lo que RNL deja abierto; los lugares donde queda a su criterio se indican en el texto (por ejemplo 13.1).
 
@@ -3628,7 +3637,7 @@ Este anexo enumera lo que esta versión del estándar deja fuera y señala que p
 | Un mecanismo de extensión: palabras clave con prefijo de proveedor, como `@ACME.ROUTE`, declaradas en el registro de cabecera como extensiones obligatorias u opcionales | 2.8, 16.4 |
 | RNL exacto, es decir, las condiciones bajo las cuales un archivo puede dibujarse sin un solucionador, y los criterios para los recorridos de ida y vuelta; estos pueden acordarse en su lugar entre herramientas | 17 |
 
-<!-- translated from en/annex-d.md sha256:72752f1bf7f8 -->
+<!-- translated from en/annex-d.md sha256:97c2ed5331a6 -->
 ## Anexo D Cambios respecto a la versión 0.3 (informativo)
 
 La versión 0.4 escribe cada hecho sobre posiciones con su dirección, de modo que un hecho significa una única disposición y no una elección entre varias. Las versiones 0.x no prometen compatibilidad entre sí (16.1); este anexo enumera qué cambió y cómo pasa un archivo a la versión 0.4. Este estándar describe solo la versión 0.4; un archivo de 0.3 pasa a 0.4 con una herramienta de actualización que lee la versión 0.3, la cual realiza los cambios indicados al final de este anexo (16.1).
@@ -3675,7 +3684,7 @@ La versión 0.4 escribe cada hecho sobre posiciones con su dirección, de modo q
 | `$NO_CONNECT` admite un terminal como tal, para que una marca en un miembro de un bus indique qué terminal queda abierto | 12.6 |
 | TEXT: `rotate` admite cualquier ángulo; `upright` (por defecto `true`) gira un texto para su lectura, y con `false` los caracteres siguen la rotación y la reflexión, para signos como flechas; la propiedad de estilo de texto `textvisible` oculta un texto, que entonces no ocupa espacio mientras su contenido se conserva | 9.2.5, 9.3, 13.3 |
 | ANNOTATION reúne los gráficos de un símbolo, una definición general o un uso en una única anotación, en un punto o sobre un objeto, girada cualquier ángulo; los pines y lo demás quedan fuera, así como los gráficos de un cuerpo ligados a otros objetos | 13.5 |
-| Una implementación puede fijar límites sobre los recursos, como la profundidad de anidamiento o el número de objetos; una entrada más allá de un límite produce un error de la implementación, nunca un resultado truncado en silencio; se admiten al menos 64 niveles de anidamiento de símbolos | 1.6 |
+| Una implementación puede fijar límites sobre los recursos, como la profundidad de anidamiento, el tamaño de los archivos o el número de objetos; una entrada más allá de un límite produce un error de la implementación, nunca un resultado truncado en silencio; se admiten al menos 100 niveles de anidamiento de conjuntos y matrices, 64 niveles de anidamiento de símbolos, de evaluación de nombres y definiciones, de archivos incluidos y de definiciones de subcircuito, 10 000 restricciones de una sentencia o miembros de un grupo, 300 000 hechos y 200 000 usos en una lectura de un nivel, 10 000 archivos leídos y archivos de 256 MiB, y coordenadas y longitudes de hasta 1 000 000 de unidades; una entrada más allá de un límite se omite, o se lee como indica su error | 1.6 |
 | Una implementación fija un límite al tiempo o al trabajo que dedica a comprobar hechos; este estándar no fija cómo se mide el límite | 8.5 |
 | DEVICE toma `type`, lo que da a una instancia a la que el anfitrión no da ningún tipo, como un dispositivo de PDK, el tipo que leen las selecciones y las aserciones; `name` o `model`, y `terminals` o `type`, pueden omitirse individualmente pero no ambos, y para los nombres y el tipo por separado cuenta el último DEVICE coincidente que los escriba. Los nombres de terminal predeterminados del `transformer` de Spectre son `p1 n1 p2 n2` | 6.12 |
 | El resultado de una selección sigue un orden definido: el orden de la escena, o miembro del ámbito por miembro del ámbito sin repeticiones, con los objetos creados por reglas después de los escritos | 10.3 |

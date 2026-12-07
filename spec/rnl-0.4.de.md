@@ -166,7 +166,7 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 - [Anhang C Für spätere Versionen reserviert (informativ)](#anhang-c-für-spätere-versionen-reserviert-informativ)
 - [Anhang D Änderungen gegenüber Version 0.3 (informativ)](#anhang-d-änderungen-gegenüber-version-03-informativ)
 
-<!-- translated from en/ch01.md sha256:e38c6540c72f -->
+<!-- translated from en/ch01.md sha256:cd4395e95641 -->
 
 ## 1 Überblick
 
@@ -352,7 +352,16 @@ Die Regeln dieses Standards folgen diesen Prinzipien. Die Punkte 1–6 präzisie
 10. stellt das Standardpaket an die Wurzel, wenn eine Datei es angibt, wie in 16.3 definiert;
 11. schreibt beim Schreiben von RNL neue Anweisungen in der Standardform und ordnet von Benutzern geschriebene Anweisungen nicht um (4.3); schreibt den Kopfeintrag und die Version beim Speichern einer Datei (16.1); behält unbekannte und fehlgeschlagene Anweisungen, den Host-Text, gewöhnliche Kommentare und Dateien nicht unterstützter Versionen unverändert bei (16.4); und ändert ausschließlich die Einträge, die Kapitel 17 zu ändern erlaubt.
 12. löst beim Lösen Konflikte gemäß 8.5 auf, schreibt jede getroffene Entscheidung zurück und gibt ihre Ergebnisse an andere Werkzeuge nur in einer Form weiter, die ein Eintrag des Solvers aufnehmen kann (14.8);
-13. darf Grenzwerte für die genutzten Ressourcen festlegen, etwa für die Schachtelungstiefe von Symbolen (9.2.7), von Expansionen von Anwendungen (9.4), von eingebundenen Dateien und Teilschaltungen oder für die Anzahl von Objekten. Eine Eingabe jenseits einer solchen Grenze liefert einen Fehler, der angibt, dass eine Grenze der Implementierung (limit of the implementation) erreicht wurde, samt Ortsangabe; die Implementierung darf die Eingabe nicht stillschweigend abschneiden und kein anderes als das in diesem Standard definierte Ergebnis zeichnen oder lösen. Sie unterstützt mindestens 64 Ebenen der Symbolschachtelung. Das Limit für die Faktenprüfung während eines Lösevorgangs ist keine solche Grenze: Es ist eine Option des Solvers, und ein unentschieden gebliebener Fakt wird mit einer Warnung verworfen (8.5).
+13. darf Grenzwerte für die genutzten Ressourcen festlegen, etwa für die Schachtelungstiefe von Mengen und Arrays (3.7, 5.5), von Symbolen (9.2.7), von Expansionen von Anwendungen (9.4), von eingebundenen Dateien und Teilschaltungen, für die Größe von Dateien oder für die Anzahl von Objekten. Eine Eingabe jenseits einer solchen Grenze liefert einen Fehler, der angibt, dass eine Grenze der Implementierung (limit of the implementation) erreicht wurde, samt Ortsangabe; die Implementierung darf die Eingabe nicht stillschweigend abschneiden und kein anderes als das in diesem Standard definierte Ergebnis zeichnen oder lösen. Sie unterstützt mindestens:
+   - 100 Ebenen der Schachtelung von Mengen und Arrays, zusammen gezählt, ob sie geschrieben oder über Namen geschachtelt sind, wie es die Listen einer TABLE sein können (14.11);
+   - 64 Ebenen der Symbolschachtelung;
+   - 64 Ebenen von Namen, die vor ihren Anweisungen verwendet werden (6.6), und von Anwendungen von Definitionen (9.4), die ineinander ausgewertet werden, zusammen gezählt, wobei die Anweisung, die die Auswertung beginnt, als eine zählt;
+   - 64 Ebenen eingebundener Dateien, wobei die Hauptdatei als eine zählt, 10.000 Dateien und Bibliotheksabschnitte, die in einem Lesevorgang gelesen werden, und Dateien von 256 MiB;
+   - 64 Ebenen ineinander geschriebener Teilschaltungsdefinitionen;
+   - 10.000 Bedingungen aus einer Anweisung und Mitglieder einer Gruppe sowie 300.000 Fakten und 200.000 Anwendungen in einem Lesevorgang einer Ebene;
+   - Koordinaten und Längen bis 1.000.000 Einheiten von 0 aus.
+
+   Eine Eingabe jenseits einer Grenze wird ausgelassen oder so gelesen, wie ihr Fehler es angibt; die übrige Eingabe wird gelesen, wie dieser Standard es definiert. Ein Lösevorgang, dessen Zeichnung eine Koordinate über die Grenze der Koordinaten hinaus setzen würde, lässt den Fakt fehlschlagen, der sie dorthin setzt, mit einem Fehler, der dies angibt. Das Limit für die Faktenprüfung während eines Lösevorgangs ist keine solche Grenze: Es ist eine Option des Solvers, und ein unentschieden gebliebener Fakt wird mit einer Warnung verworfen (8.5).
 
 Dieser Standard definiert weder, wie ein Solver unter Positionen wählt, die die Bedingungen erfüllen, noch wie ein Viewer das zeichnet, was RNL offenlässt; die Stellen, an denen dies ihnen überlassen bleibt, sind im Text genannt (etwa 13.1).
 
@@ -3630,7 +3639,7 @@ Dieser Anhang führt auf, was diese Version des Standards auslässt und wovon si
 | Ein Erweiterungsmechanismus: Schlüsselwörter mit einem Herstellerpräfix, etwa `@ACME.ROUTE`, im Kopfeintrag als erforderliche oder optionale Erweiterungen deklariert | 2.8, 16.4 |
 | Exaktes RNL, also die Bedingungen, unter denen eine Datei ohne Solver gezeichnet werden kann, sowie Kriterien für Round-Trips; diese dürfen stattdessen zwischen Werkzeugen vereinbart werden | 17 |
 
-<!-- translated from en/annex-d.md sha256:72752f1bf7f8 -->
+<!-- translated from en/annex-d.md sha256:97c2ed5331a6 -->
 
 ## Anhang D Änderungen gegenüber Version 0.3 (informativ)
 
@@ -3678,7 +3687,7 @@ Version 0.4 schreibt jeden Positionsfakt mit seiner Richtung, sodass ein Fakt ei
 | `$NO_CONNECT` nimmt einen Anschluss als ihn selbst an, sodass eine Markierung auf einem Mitglied eines Busses angibt, welcher Anschluss offen bleibt | 12.6 |
 | TEXT: `rotate` nimmt jeden Winkel; `upright` (Standard `true`) dreht einen Text zum Lesen, und mit `false` folgen die Zeichen Drehung und Spiegelung, für Zeichen wie Pfeile; die Textstileigenschaft `textvisible` blendet einen Text aus, der dann keinen Platz einnimmt, während sein Inhalt erhalten bleibt | 9.2.5, 9.3, 13.3 |
 | ANNOTATION sammelt die Grafiken eines Symbols, einer allgemeinen Definition oder einer Anwendung zu einer Anmerkung, an einem Punkt oder auf einem Objekt, um einen beliebigen Winkel gedreht; Pins und das Übrige werden weggelassen, ebenso die an andere Objekte gebundenen Grafiken eines Rumpfes | 13.5 |
-| Eine Implementierung darf Grenzen für Ressourcen festlegen, etwa für die Schachtelungstiefe oder die Anzahl von Objekten; Eingaben jenseits einer Grenze liefern einen Fehler der Implementierung, niemals ein stillschweigend abgeschnittenes Ergebnis; mindestens 64 Schachtelungsebenen von Symbolen werden unterstützt | 1.6 |
+| Eine Implementierung darf Grenzen für Ressourcen festlegen, etwa für die Schachtelungstiefe, die Größe von Dateien oder die Anzahl von Objekten; Eingaben jenseits einer Grenze liefern einen Fehler der Implementierung, niemals ein stillschweigend abgeschnittenes Ergebnis; unterstützt werden mindestens 100 Schachtelungsebenen von Mengen und Arrays, 64 Schachtelungsebenen von Symbolen, der Auswertung von Namen und Definitionen, eingebundener Dateien und von Teilschaltungsdefinitionen, 10.000 Bedingungen aus einer Anweisung oder Mitglieder einer Gruppe, 300.000 Fakten und 200.000 Anwendungen in einem Lesevorgang einer Ebene, 10.000 gelesene Dateien und Dateien von 256 MiB sowie Koordinaten und Längen bis 1.000.000 Einheiten; Eingaben jenseits einer Grenze werden ausgelassen oder so gelesen, wie ihr Fehler es angibt | 1.6 |
 | Eine Implementierung setzt ein Limit für die Zeit oder den Aufwand, den sie auf das Prüfen von Fakten verwendet; dieser Standard legt nicht fest, wie das Limit gemessen wird | 8.5 |
 | DEVICE nimmt `type` an, was einer Instanz, der der Host keinen Typ gibt, wie einem PDK-Bauteil, den Typ verleiht, den Auswahlen und Zusicherungen lesen; `name` oder `model` sowie `terminals` oder `type` dürfen jeweils weggelassen werden, aber nicht beide, und für die Namen und den Typ getrennt zählt das letzte passende DEVICE, das sie schreibt. Die Standardanschlussnamen des Spectre-`transformer` sind `p1 n1 p2 n2` | 6.12 |
 | Das Ergebnis einer Auswahl hat eine definierte Reihenfolge: die Reihenfolge der Szene, oder Bereichsmitglied für Bereichsmitglied ohne Wiederholungen, die von Regeln erzeugten Objekte nach den geschriebenen | 10.3 |

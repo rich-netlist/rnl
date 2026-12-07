@@ -165,7 +165,7 @@ RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. 
 - [Annexe C Réservé pour les versions ultérieures (informative)](#annexe-c-réservé-pour-les-versions-ultérieures-informative)
 - [Annexe D Modifications par rapport à la version 0.3 (informative)](#annexe-d-modifications-par-rapport-à-la-version-03-informative)
 
-<!-- translated from en/ch01.md sha256:e38c6540c72f -->
+<!-- translated from en/ch01.md sha256:cd4395e95641 -->
 ## 1 Vue d’ensemble
 
 ### 1.1 Domaine d’application
@@ -350,7 +350,16 @@ Les règles de la présente norme suivent ces principes. Les points 1–6 préci
 10. place le paquet standard à la racine lorsqu’un fichier l’écrit, comme le définit 16.3 ;
 11. lorsqu’elle écrit du RNL, écrit les nouvelles instructions sous la forme standard et ne réordonne pas les instructions écrites par les utilisateurs (4.3) ; écrit l’enregistrement d’en-tête et la version lorsqu’elle enregistre un fichier (16.1) ; laisse tels quels les instructions inconnues et en échec, le texte hôte, les commentaires ordinaires et les fichiers de versions non prises en charge (16.4) ; et ne modifie que les enregistrements que le chapitre 17 l’autorise à modifier.
 12. lorsqu’elle résout, résout les conflits comme le définit 8.5, réécrit chaque décision qu’elle prend, et ne transmet ses résultats aux autres outils que sous une forme qu’un enregistrement du solveur peut contenir (14.8) ;
-13. peut fixer des limites aux ressources qu’elle utilise, telles que la profondeur d’imbrication des symboles (9.2.7), des développements d’utilisations (9.4), des fichiers inclus et des sous-circuits, ou le nombre d’objets. Une entrée dépassant une telle limite produit une erreur indiquant qu’une limite de l’implémentation a été atteinte, avec son emplacement ; l’implémentation ne doit pas tronquer l’entrée en silence, ni dessiner ou résoudre un résultat autre que celui que définit la présente norme. Elle prend en charge au moins 64 niveaux d’imbrication de symboles. La limite sur la vérification des faits lors d’une résolution n’est pas une telle limite : c’est une option du solveur, et un fait qu’elle laisse indécis est écarté avec un avertissement (8.5).
+13. peut fixer des limites aux ressources qu’elle utilise, telles que la profondeur d’imbrication des ensembles et des tableaux (3.7, 5.5), des symboles (9.2.7), des développements d’utilisations (9.4), des fichiers inclus et des sous-circuits, la taille des fichiers, ou le nombre d’objets. Une entrée dépassant une telle limite produit une erreur indiquant qu’une limite de l’implémentation a été atteinte, avec son emplacement ; l’implémentation ne doit pas tronquer l’entrée en silence, ni dessiner ou résoudre un résultat autre que celui que définit la présente norme. Elle prend en charge au moins :
+   - 100 niveaux d’imbrication d’ensembles et de tableaux, comptés ensemble, qu’ils soient écrits ou imbriqués par des noms, comme peuvent l’être les listes d’une TABLE (14.11) ;
+   - 64 niveaux d’imbrication de symboles ;
+   - 64 niveaux de noms utilisés avant leurs instructions (6.6) et d’applications de définitions (9.4) évalués les uns dans les autres, comptés ensemble, l’instruction qui commence l’évaluation comptant pour un ;
+   - 64 niveaux de fichiers inclus, le fichier principal comptant pour un, 10 000 fichiers et sections de bibliothèque lus en une lecture, et des fichiers de 256 Mio ;
+   - 64 niveaux de définitions de sous-circuits écrites les unes dans les autres ;
+   - 10 000 contraintes issues d’une instruction et membres d’un groupe, et 300 000 faits et 200 000 utilisations en une lecture d’un niveau ;
+   - des coordonnées et des longueurs jusqu’à 1 000 000 d’unités depuis 0.
+
+   Une entrée dépassant une limite est laissée de côté, ou lue comme son erreur l’indique ; le reste de l’entrée est lu comme le définit la présente norme. Une résolution dont le dessin placerait une coordonnée au-delà de la limite des coordonnées fait échouer le fait qui l’y place, avec une erreur qui le signale. La limite sur la vérification des faits lors d’une résolution n’est pas une telle limite : c’est une option du solveur, et un fait qu’elle laisse indécis est écarté avec un avertissement (8.5).
 
 La présente norme ne définit pas comment un solveur choisit parmi les positions qui satisfont aux contraintes, ni comment une visionneuse dessine ce que RNL laisse ouvert ; les endroits où ce choix leur est laissé sont précisés dans le texte (par exemple 13.1).
 
@@ -3610,7 +3619,7 @@ Cette annexe énumère ce que cette version de la norme laisse de côté et indi
 | Un mécanisme d’extension : mots-clés avec un préfixe fournisseur, tels que `@ACME.ROUTE`, déclarés dans l’enregistrement d’en-tête comme extensions requises ou facultatives | 2.8, 16.4 |
 | Le RNL exact, c’est-à-dire les conditions dans lesquelles un fichier peut être dessiné sans solveur, et les critères pour les allers-retours ; ceux-ci peuvent plutôt être convenus entre outils | 17 |
 
-<!-- translated from en/annex-d.md sha256:72752f1bf7f8 -->
+<!-- translated from en/annex-d.md sha256:97c2ed5331a6 -->
 ## Annexe D Modifications par rapport à la version 0.3 (informative)
 
 La version 0.4 écrit chaque fait portant sur les positions avec sa direction, de sorte qu’un fait désigne une unique disposition et non un choix entre plusieurs. Les versions 0.x ne font aucune promesse de compatibilité entre elles (16.1) ; cette annexe énumère ce qui a changé et comment un fichier passe à la version 0.4. La présente norme décrit uniquement la version 0.4 ; un fichier de la version 0.3 passe à la 0.4 au moyen d’un outil de mise à niveau qui lit la version 0.3, lequel effectue les modifications indiquées à la fin de cette annexe (16.1).
@@ -3657,7 +3666,7 @@ La version 0.4 écrit chaque fait portant sur les positions avec sa direction, d
 | `$NO_CONNECT` prend une borne telle quelle, afin qu’une marque sur un membre d’un bus indique quelle borne est laissée ouverte | 12.6 |
 | TEXT : `rotate` accepte n’importe quel angle ; `upright` (`true` par défaut) oriente un texte pour la lecture, et avec `false` les caractères suivent la rotation et la symétrie miroir, pour des signes tels que des flèches ; la propriété de style de texte `textvisible` masque un texte, qui n’occupe alors aucune place tout en gardant son contenu | 9.2.5, 9.3, 13.3 |
 | ANNOTATION rassemble les éléments graphiques d’un symbole, d’une définition générale ou d’une utilisation en une seule annotation, en un point ou sur un objet, tournée d’un angle quelconque ; les broches et le reste sont laissés de côté, tout comme les éléments graphiques d’un corps attachés à d’autres objets | 13.5 |
-| Une implémentation peut fixer des limites aux ressources, telles que la profondeur d’imbrication ou le nombre d’objets ; une entrée dépassant une limite produit une erreur de l’implémentation, jamais un résultat tronqué en silence ; au moins 64 niveaux d’imbrication de symboles sont pris en charge | 1.6 |
+| Une implémentation peut fixer des limites aux ressources, telles que la profondeur d’imbrication, la taille des fichiers ou le nombre d’objets ; une entrée dépassant une limite produit une erreur de l’implémentation, jamais un résultat tronqué en silence ; sont pris en charge au moins 100 niveaux d’imbrication d’ensembles et de tableaux, 64 niveaux d’imbrication de symboles, d’évaluation de noms et de définitions, de fichiers inclus et de définitions de sous-circuits, 10 000 contraintes issues d’une instruction ou membres d’un groupe, 300 000 faits et 200 000 utilisations en une lecture d’un niveau, 10 000 fichiers lus et des fichiers de 256 Mio, et des coordonnées et des longueurs jusqu’à 1 000 000 d’unités ; une entrée dépassant une limite est laissée de côté, ou lue comme son erreur l’indique | 1.6 |
 | Une implémentation fixe une limite au temps ou au travail qu’elle consacre à la vérification des faits ; cette norme ne fixe pas comment la limite est mesurée | 8.5 |
 | DEVICE prend `type`, qui donne à une instance à laquelle l’hôte n’attribue aucun type, telle qu’un composant de PDK, le type que lisent les sélections et les assertions ; `name` ou `model`, et `terminals` ou `type`, peuvent chacun être omis mais pas les deux, et séparément pour les noms et le type, c’est le dernier DEVICE correspondant qui les écrit qui compte. Les noms de bornes par défaut du `transformer` de Spectre sont `p1 n1 p2 n2` | 6.12 |
 | Le résultat d’une sélection est dans un ordre défini : l’ordre de la scène, ou membre de portée par membre de portée sans doublons, les objets créés par des règles après ceux qui sont écrits | 10.3 |
