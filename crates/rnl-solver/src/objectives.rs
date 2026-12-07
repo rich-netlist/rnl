@@ -26,6 +26,7 @@
 //! so they never enter the coordinate LP, which minimises linear stand-ins (plan 5.6); they rank
 //! candidates once placed.
 
+use crate::budget::Cx;
 use std::collections::BTreeSet;
 
 use num_traits::Zero;
@@ -212,21 +213,21 @@ impl Active {
         self.layers.iter().flat_map(|l| l.items.iter().map(|(o, _)| *o)).collect()
     }
 
-    pub(crate) fn score_drawing(&self, view: &View, routed: Option<&Routed>, drawing: &Drawing) -> Vec<Q> {
+    pub(crate) fn score_drawing(&self, cx: Cx<'_>, view: &View, routed: Option<&Routed>, drawing: &Drawing) -> Vec<Q> {
         let value = |o: Objective| match o {
             Objective::Overlaps => drawing.overlaps.into_q(),
             Objective::Crowding => drawing.crowding.into_q(),
             Objective::Misleading => drawing.misleading.into_q(),
             Objective::WireOverSymbol => drawing.wire_over_symbol.into_q(),
-            _ => score(o, view, routed),
+            _ => score(cx, o, view, routed),
         };
         let mut out = Vec::with_capacity(self.layers.len());
         for l in &self.layers {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return vec![int(i64::MAX); self.layers.len()];
             }
             let sum = l.items.iter().map(|(o, w)| value(*o) * int(i64::from(*w))).sum();
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 return vec![int(i64::MAX); self.layers.len()];
             }
             out.push(sum);
@@ -337,7 +338,7 @@ pub(crate) struct Routed {
 /// The value of an objective on a placed candidate (plan 5.8); smaller is better. With `routed`,
 /// the routing objectives measure the wires; without, the straight connections.
 /// An objective this version does not compute is 0.
-pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
+pub(crate) fn score(cx: Cx<'_>, o: Objective, view: &View, routed: Option<&Routed>) -> Q {
     match o {
         Objective::CurrentDirection => current_direction(view),
         Objective::ComponentAlignment => scoped(view, o.entry().scope, alignment),
@@ -356,7 +357,7 @@ pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
                     .iter()
                     .flat_map(|(net, path)| path.windows(2).map(move |w| (*net, w[0].clone(), w[1].clone())))
                     .collect();
-                crossings(&segments)
+                crossings(cx, &segments)
             }
             None => {
                 // each connection drawn as an L, horizontal from its first end
@@ -366,7 +367,7 @@ pub(crate) fn score(o: Objective, view: &View, routed: Option<&Routed>) -> Q {
                     segments.push((net, a, corner.clone()));
                     segments.push((net, corner, b));
                 }
-                crossings(&segments)
+                crossings(cx, &segments)
             }
         },
         Objective::WireLength => match routed {
@@ -613,7 +614,7 @@ pub(crate) fn bends(path: &[[Q; 2]]) -> usize {
 /// The pairs of segments of different nets that cross: they share a point inside both, and are
 /// not on one line. A horizontal and a vertical segment, which is what rectilinear wires are made
 /// of, are compared by their coordinates alone.
-fn crossings(segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
+fn crossings(cx: Cx<'_>, segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
     // (net, the fixed coordinate, the lower and the upper end of the other)
     let mut horizontal: Vec<(usize, &Q, &Q, &Q)> = Vec::new();
     let mut vertical: Vec<(usize, &Q, &Q, &Q)> = Vec::new();
@@ -636,7 +637,7 @@ fn crossings(segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
             other.push(i);
         }
     }
-    let mut count = count_hv_crossings(&horizontal, &vertical);
+    let mut count = count_hv_crossings(cx, &horizontal, &vertical);
     let mut h_by_net: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> = std::collections::BTreeMap::new();
     let mut v_by_net: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> = std::collections::BTreeMap::new();
     for &h in &horizontal {
@@ -647,7 +648,7 @@ fn crossings(segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
     }
     for (net, hs) in &h_by_net {
         if let Some(vs) = v_by_net.get(net) {
-            count -= count_hv_crossings(hs, vs);
+            count -= count_hv_crossings(cx, hs, vs);
         }
     }
     for (n, &i) in other.iter().enumerate() {
@@ -665,7 +666,7 @@ fn crossings(segments: &[(usize, [Q; 2], [Q; 2])]) -> Q {
 
 /// Counts pairs `(h, v)` with `x1 < x < x2` and `y1 < y < y2` in O((H + V) log(H + V)) using a
 /// coordinate-compressed Fenwick tree sweep along x.
-fn count_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q, &Q, &Q)]) -> usize {
+fn count_hv_crossings(cx: Cx<'_>, horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q, &Q, &Q)]) -> usize {
     if horizontal.is_empty() || vertical.is_empty() {
         return 0;
     }
@@ -702,7 +703,7 @@ fn count_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q
     };
     let mut total = 0usize;
     for (_, kind, idx) in events {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             break;
         }
         match kind {
@@ -900,6 +901,7 @@ mod tests {
 
     #[test]
     fn spanning_trees_bends_and_crossings() {
+        let cx = Cx::default();
         let p = |x: i64, y: i64| [int(x), int(y)];
         let points = [p(0, 0), p(10, 0), p(1, 1), p(10, 5)];
         // (1, 0) is as near to (0, 0) as to (1, 1): it hangs from the earlier
@@ -912,14 +914,14 @@ mod tests {
         assert!(!proper_crossing(&p(0, 0), &p(4, 0), &p(4, 0), &p(4, 2)));
         let segments = vec![(0, p(0, 0), p(4, 0)), (1, p(2, -2), p(2, 2)), (0, p(3, -1), p(3, 1))];
         // the two of net 0 cross each other but count only against net 1
-        assert_eq!(crossings(&segments), int(1));
+        assert_eq!(crossings(cx, &segments), int(1));
         // oblique segments: against all the others, each pair once
         let segments =
             vec![(0, p(0, 0), p(4, 4)), (1, p(0, 4), p(4, 0)), (2, p(2, -1), p(2, 5)), (3, p(-1, 2), p(5, 2))];
         // the two diagonals cross each other at (2, 2), where the plus also crosses: every pair
-        assert_eq!(crossings(&segments), int(6));
+        assert_eq!(crossings(cx, &segments), int(6));
         // touching at an end is no crossing
-        assert_eq!(crossings(&[(0, p(0, 0), p(4, 0)), (1, p(4, 0), p(4, 3))]), int(0));
+        assert_eq!(crossings(cx, &[(0, p(0, 0), p(4, 0)), (1, p(4, 0), p(4, 3))]), int(0));
         assert_eq!(aspect(&int(16), &int(9)), int(0));
         assert_eq!(aspect(&int(4), &int(0)), int(4));
     }

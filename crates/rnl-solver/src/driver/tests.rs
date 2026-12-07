@@ -22,10 +22,11 @@ fn an_empty_level_gives_an_empty_solution_and_says_what_is_done() {
 /// skeleton experiment.
 #[test]
 fn the_first_note_says_how_the_level_was_solved() {
+    let cx = Cx::default();
     let mut p = problem_of(vec![point(), point()], Vec::new());
     p.version = "0.4".into();
     assert_eq!(crate::solve(&p, &SolverOptions::without_time_limit()).report.notes[0], LINES_NOTE);
-    let skeleton = solve_skeleton(&p, &SolverOptions::without_time_limit(), &StoppedClock, 1);
+    let skeleton = solve_skeleton(cx, &p, &SolverOptions::without_time_limit(), &StoppedClock, 1);
     assert_eq!(skeleton.report.notes[0], SKELETON_NOTE);
 }
 
@@ -128,6 +129,7 @@ fn a_position_the_file_fixes_is_given_and_written_where_the_record_reaches_it() 
 
 #[test]
 fn a_text_that_an_offset_places_on_one_axis_follows_its_owner_there_only() {
+    let cx = Cx::default();
     // the dx of #M::name replaces the x its symbol gives it (13.3): wherever M goes, the text is 3
     // right of it, its y still from the symbol, turned with M; the solution places M only
     let p = problem_of(
@@ -140,7 +142,7 @@ fn a_text_that_an_offset_places_on_one_axis_follows_its_owner_there_only() {
             fact(FactKind::Orient { object: 0, code: Orient::R180 }),
         ],
     );
-    let (solved, e) = check_level("offset", &p);
+    let (solved, e) = check_level(cx, "offset", &p);
     assert_eq!(solved.report.kept, vec![0, 1, 2, 3, 4]);
     let g = &e.placed.geometry;
     let at = |r: &PointRef, axis: usize| point_value(&p, g, r, axis, 0).unwrap();
@@ -163,6 +165,7 @@ fn a_text_that_an_offset_places_on_one_axis_follows_its_owner_there_only() {
 /// scene gives, and a text of its own with `dx` and `dy`, which keeps its `dx`.
 #[test]
 fn a_text_whose_offset_is_discarded_is_written_on_that_axis() {
+    let cx = Cx::default();
     use rnl_runtime::problem::{ProblemObject, Reference, Slot};
     let fixed = |value: f64, fact: usize| Slot::Fixed { value, fact };
     let m = ProblemObject { position: Position::Own { x: fixed(0.0, 2), y: fixed(0.0, 3) }, ..instance() };
@@ -193,7 +196,7 @@ fn a_text_whose_offset_is_discarded_is_written_on_that_axis() {
             fact(FactKind::Offset { text: 3, from: PointRef::Origin(0), axis: Axis::Y, value: 2.0 }),
         ],
     );
-    let (solved, _) = check_level("discarded offsets", &p);
+    let (solved, _) = check_level(cx, "discarded offsets", &p);
     let discarded: Vec<usize> = solved.report.discarded.iter().map(|d| d.fact).collect();
     assert_eq!(discarded, vec![6, 8]);
     let written = rnl_runtime::solution::write_record(&p, &solved.solution, "t", "h");
@@ -271,7 +274,7 @@ fn holds_exactly(p: &LevelProblem, g: &crate::resolve::Geometry, fact: usize, to
 
 /// Whether the facts kept leave no side to put two symbols apart, with the orientations the
 /// solve gave every free class: each of the four sides, touching allowed, is dropped.
-fn forced_overlap(e: &Exact, a: usize, b: usize) -> bool {
+fn forced_overlap(cx: Cx<'_>, e: &Exact, a: usize, b: usize) -> bool {
     // with the caps of the implementation, whatever caps the solve had
     let s = &Structure { caps: CAPS, ..e.structure.clone() };
     let ori = &e.placed.geometry.orient;
@@ -294,7 +297,7 @@ fn forced_overlap(e: &Exact, a: usize, b: usize) -> bool {
             rel: Relation::Linear { axis, terms, lo: Some(c), hi: None },
         });
         let mut work = crate::Work::default();
-        with_relations(s, &rels, &mut work, |_, _, t| !t.kept[t.kept.len() - 1])
+        with_relations(cx, s, &rels, &mut work, |_, _, t| !t.kept[t.kept.len() - 1])
     })
 }
 
@@ -570,40 +573,48 @@ fn check_wires_boxes(p: &LevelProblem, solved: &Solved, e: &Exact, what: &str, c
 }
 
 /// Solves a level and checks it (see the tests below).
-fn check_level(file: &str, p: &LevelProblem) -> (Solved, Exact) {
-    check_with(file, p, &SolverOptions::without_time_limit())
+fn check_level(cx: Cx<'_>, file: &str, p: &LevelProblem) -> (Solved, Exact) {
+    check_with(cx, file, p, &SolverOptions::without_time_limit())
 }
 
 /// Solves a level with some options and checks it.
-fn check_with(file: &str, p: &LevelProblem, options: &SolverOptions) -> (Solved, Exact) {
-    check_capped(file, p, options, &StoppedClock, CAPS)
+fn check_with(cx: Cx<'_>, file: &str, p: &LevelProblem, options: &SolverOptions) -> (Solved, Exact) {
+    check_capped(cx, file, p, options, &StoppedClock, CAPS)
 }
 
 /// [`solve_exact_with`], within the limit of the options, or [`crate::TEST_WORK`] when they give
 /// none, unless a limit runs already.
-fn solve_bounded(p: &LevelProblem, options: &SolverOptions, clock: &dyn Clock, caps: Caps) -> (Solved, Exact) {
-    if crate::budget::current_limit().is_none() {
+fn solve_bounded(
+    cx: Cx<'_>,
+    p: &LevelProblem,
+    options: &SolverOptions,
+    clock: &dyn Clock,
+    caps: Caps,
+) -> (Solved, Exact) {
+    if cx.current_limit().is_none() {
         let limit = options.run_limit.unwrap_or(crate::RunLimit::Work(crate::TEST_WORK));
-        crate::budget::with(clock, limit, None, || solve_exact_with(p, options, clock, caps)).0
+        crate::budget::with(clock, limit, None, |cx| solve_exact_with(cx, p, options, clock, caps)).0
     } else {
-        solve_exact_with(p, options, clock, caps)
+        solve_exact_with(cx, p, options, clock, caps)
     }
 }
 
 /// Solves a level with some options, the time limit on `clock` and the solver's own resolutions
 /// within `caps`, and checks it.
 fn check_capped(
+    cx: Cx<'_>,
     file: &str,
     p: &LevelProblem,
     options: &SolverOptions,
     clock: &dyn Clock,
     caps: Caps,
 ) -> (Solved, Exact) {
-    check_capped_boxes(file, p, options, clock, caps, true)
+    check_capped_boxes(cx, file, p, options, clock, caps, true)
 }
 
 /// [`check_capped`], the wires kept out of the boxes of the symbols but where `boxes` is false.
 fn check_capped_boxes(
+    cx: Cx<'_>,
     file: &str,
     p: &LevelProblem,
     options: &SolverOptions,
@@ -612,7 +623,7 @@ fn check_capped_boxes(
     boxes: bool,
 ) -> (Solved, Exact) {
     let options = options.clone();
-    let (solved, e) = solve_bounded(p, &options, clock, caps);
+    let (solved, e) = solve_bounded(cx, p, &options, clock, caps);
     let what = format!("{file} / {}", p.title);
     // a fact discarded undecided, and only such a fact, has its warning (7.6)
     assert_eq!(solved.report.warnings, e.resolved.warnings, "{what}");
@@ -644,7 +655,7 @@ fn check_capped_boxes(
         if instance(a) && instance(b) {
             assert_eq!(o.cause, crate::coords::Cause::Facts, "{what}: {o:?}\n{}", summary(p, &solved, &e));
             assert!(
-                forced_overlap(&e, a, b),
+                forced_overlap(cx, &e, a, b),
                 "{what}: {} and {} overlap, and the facts allow them apart\n{}",
                 p.objects[a].label,
                 p.objects[b].label,
@@ -653,7 +664,7 @@ fn check_capped_boxes(
         }
     }
     // the same again, and nothing that RNL cannot write
-    assert_eq!(solved, solve_bounded(p, &options, clock, caps).0, "{what}: not deterministic");
+    assert_eq!(solved, solve_bounded(cx, p, &options, clock, caps).0, "{what}: not deterministic");
     for pl in &solved.solution.placements {
         if let Some((x, y)) = pl.at() {
             assert!(x.is_finite() && y.is_finite(), "{what}: {pl:?}");
@@ -687,12 +698,13 @@ fn check_capped_boxes(
 
 #[test]
 fn every_case_of_the_solver_is_placed_keeping_every_fact_kept() {
+    let cx = Cx::default();
     let files = netlists("tests/integration/solver", "T");
     assert!(files.len() >= 2, "{files:?}");
     let mut routed = 0;
     for f in files {
         for p in problems(&f) {
-            let (solved, e) = check_level(&f.to_string_lossy(), &p);
+            let (solved, e) = check_level(cx, &f.to_string_lossy(), &p);
             eprintln!("{}", summary(&p, &solved, &e));
             // every ROUTE of the cases written for the solver is routed whole
             assert!(solved.report.unrouted.is_empty(), "{}: {:?}", p.title, solved.report.unrouted);
@@ -712,11 +724,12 @@ fn every_case_of_the_solver_is_placed_keeping_every_fact_kept() {
 /// leaves in parts is reported.
 #[test]
 fn a_tiny_budget_still_gives_a_valid_solution() {
+    let cx = Cx::default();
     let options = SolverOptions::without_time_limit().with_overrides("budget=astar_expansions:12").unwrap();
     let caps = Caps { nodes: 2, pivots: 30 };
     for f in netlists("tests/integration/solver", "T") {
         for p in problems(&f) {
-            let (solved, _) = check_capped_boxes(&f.to_string_lossy(), &p, &options, &StoppedClock, caps, true);
+            let (solved, _) = check_capped_boxes(cx, &f.to_string_lossy(), &p, &options, &StoppedClock, caps, true);
             for u in &solved.report.unrouted {
                 assert!(u.parts >= 2, "{}: {u:?}", p.title);
                 assert!(solved.report.notes.iter().any(|n| n.contains(&format!("&{} is left in", u.net))));
@@ -730,6 +743,7 @@ fn a_tiny_budget_still_gives_a_valid_solution() {
 /// warning for each fact left undecided, the same twice; with no work at all, and with a little.
 #[test]
 fn a_resolution_out_of_work_still_gives_a_valid_solution() {
+    let cx = Cx::default();
     let mut undecided = 0;
     for work in [0, 1_000] {
         let options =
@@ -737,7 +751,7 @@ fn a_resolution_out_of_work_still_gives_a_valid_solution() {
         for f in netlists("tests/integration/solver", "T") {
             for p in problems(&f) {
                 let what = format!("{} within {work}", f.to_string_lossy());
-                let (solved, _) = check_capped(&what, &p, &options, &StoppedClock, CAPS);
+                let (solved, _) = check_capped(cx, &what, &p, &options, &StoppedClock, CAPS);
                 undecided += solved.report.warnings.len();
             }
         }
@@ -747,11 +761,12 @@ fn a_resolution_out_of_work_still_gives_a_valid_solution() {
 
 #[test]
 fn every_case_of_the_corpus_is_placed_keeping_every_fact_kept() {
+    let cx = Cx::default();
     let files = netlists("tests/conformance/cases-0.4/from-0.2", "");
     assert!(files.len() >= 20, "{files:?}");
     for f in files {
         for p in problems(&f) {
-            let (solved, e) = check_level(&f.to_string_lossy(), &p);
+            let (solved, e) = check_level(cx, &f.to_string_lossy(), &p);
             eprintln!("{}", summary(&p, &solved, &e));
         }
     }
@@ -765,6 +780,7 @@ fn every_case_of_the_corpus_is_placed_keeping_every_fact_kept() {
 /// whose `&bias` ran through the symbols of Vdd and Vb, and for their equivalents.
 #[test]
 fn wires_written_do_not_touch_other_nets_or_run_through_symbols() {
+    let cx = Cx::default();
     for file in [
         "tests/conformance/cases-0.4/from-0.2/01-rc-lowpass.sp",
         "tests/conformance/cases-0.4/from-0.2/02-cs-amplifier.sp",
@@ -772,10 +788,10 @@ fn wires_written_do_not_touch_other_nets_or_run_through_symbols() {
         "tests/conformance/equivalence-0.4/cs-amplifier.sp",
     ] {
         for p in problems(&repo().join(file)) {
-            let (solved, e) = check_level(file, &p);
-            let wires = crate::score::drawn(&p, &e.structure, &e.placed.geometry, &e.routing).unwrap();
+            let (solved, e) = check_level(cx, file, &p);
+            let wires = crate::score::drawn(cx, &p, &e.structure, &e.placed.geometry, &e.routing).unwrap();
             assert!(!wires.paths.is_empty(), "{file}");
-            let n = crate::score::misleading(&p, &e.structure, &e.placed.origins, &e.placed.geometry, &wires);
+            let n = crate::score::misleading(cx, &p, &e.structure, &e.placed.origins, &e.placed.geometry, &wires);
             assert_eq!(n, 0, "{file}: {n} places where the wires mislead\n{}", summary(&p, &solved, &e));
         }
     }
@@ -791,6 +807,7 @@ fn object(p: &LevelProblem, label: &str) -> usize {
 /// quick and the same on every run.
 #[test]
 fn options_change_the_search_and_never_the_facts() {
+    let cx = Cx::default();
     let ps = problems(&repo().join("tests/integration/solver-0.4/ota5t.scs"));
     let limited = |text: &str| SolverOptions {
         run_limit: Some(crate::RunLimit::Work(20_000_000)),
@@ -801,12 +818,12 @@ fn options_change_the_search_and_never_the_facts() {
     {
         let options = limited(text);
         for p in &ps {
-            let (solved, e) = solve_bounded(p, &options, &StoppedClock, CAPS);
+            let (solved, e) = solve_bounded(cx, p, &options, &StoppedClock, CAPS);
             let tol = if e.resolved.as_written { Q::zero() } else { from_f64(options.tolerance).unwrap() };
             for &f in &solved.report.kept {
                 assert!(holds_exactly(p, &e.placed.geometry, f, &tol), "{text}: {} fact {f}", p.title);
             }
-            assert_eq!(solved, solve_bounded(p, &options, &StoppedClock, CAPS).0, "{text}: {}", p.title);
+            assert_eq!(solved, solve_bounded(cx, p, &options, &StoppedClock, CAPS).0, "{text}: {}", p.title);
             if options.grid.is_none() {
                 continue;
             }
@@ -831,13 +848,14 @@ fn options_change_the_search_and_never_the_facts() {
 #[test]
 #[ignore = "known bug: a Lines drawing stopped by its work can leave an origin off the grid"]
 fn a_drawing_stopped_by_its_work_keeps_what_is_free_on_the_grid() {
+    let cx = Cx::default();
     let options = SolverOptions {
         run_limit: Some(crate::RunLimit::Work(40_000_000)),
         ..SolverOptions::without_time_limit().with_overrides("grid=0.5;objectives=misleading,overlaps").unwrap()
     };
     let g = from_f64(0.5).unwrap();
     for p in &problems(&repo().join("tests/integration/solver-0.4/ota5t.scs")) {
-        let (_, e) = solve_bounded(p, &options, &StoppedClock, CAPS);
+        let (_, e) = solve_bounded(cx, p, &options, &StoppedClock, CAPS);
         for &k in &e.structure.elements {
             for v in &e.placed.geometry.origin[k] {
                 assert!((v / &g).is_integer(), "{} {} at {v}", p.title, p.objects[k].label);
@@ -850,6 +868,7 @@ fn a_drawing_stopped_by_its_work_keeps_what_is_free_on_the_grid() {
 /// candidates are still ranked in a well-defined order, the same twice, and every fact kept holds.
 #[test]
 fn layers_with_tolerances_rank_the_candidates_in_a_well_defined_order() {
+    let cx = Cx::default();
     let texts = [
         "objectives=crowding~2,overlaps~1,misleading~3,wire_over_symbol~1",
         "objectives=crowding+misleading*2~4,overlaps+wire_over_symbol~0.5",
@@ -858,7 +877,7 @@ fn layers_with_tolerances_rank_the_candidates_in_a_well_defined_order() {
         let options = SolverOptions::without_time_limit().with_overrides(text).unwrap();
         for f in netlists("tests/integration/solver", "T") {
             for p in problems(&f) {
-                let (solved, e) = solve_bounded(&p, &options, &StoppedClock, CAPS);
+                let (solved, e) = solve_bounded(cx, &p, &options, &StoppedClock, CAPS);
                 let tol = if e.resolved.as_written { Q::zero() } else { from_f64(options.tolerance).unwrap() };
                 for &k in &solved.report.kept {
                     assert!(holds_exactly(&p, &e.placed.geometry, k, &tol), "{text}: {} fact {k}", p.title);
@@ -866,7 +885,7 @@ fn layers_with_tolerances_rank_the_candidates_in_a_well_defined_order() {
                 // the same twice, for the first; the second only once, to keep the test short. It is
                 // solved again within the same work: `crate::solve` would take a limit of its own
                 if i == 0 {
-                    let again = solve_bounded(&p, &options, &StoppedClock, CAPS).0;
+                    let again = solve_bounded(cx, &p, &options, &StoppedClock, CAPS).0;
                     assert_eq!(solved, again, "{text}: {}", p.title);
                 }
             }
@@ -885,8 +904,9 @@ fn two_symbols_the_facts_put_at_one_point() -> LevelProblem {
 /// A note on two symbols that overlap says so.
 #[test]
 fn an_overlap_is_noted() {
+    let cx = Cx::default();
     let p = two_symbols_the_facts_put_at_one_point();
-    let (solved, e) = solve_bounded(&p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
+    let (solved, e) = solve_bounded(cx, &p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
     let [r1, r2] = ["#R1", "#R2"].map(|l| object(&p, l));
     assert!(e.placed.overlaps.iter().any(|o| (o.a, o.b) == (r1.min(r2), r1.max(r2))), "{:?}", e.placed.overlaps);
     assert!(solved.report.notes.iter().any(|n| n.contains(" overlap: ")), "{:?}", solved.report.notes);
@@ -897,8 +917,9 @@ fn an_overlap_is_noted() {
 /// reports, makes the same drawing with the same work.
 #[test]
 fn an_overlap_the_facts_force_has_the_facts_for_its_cause() {
+    let cx = Cx::default();
     let p = two_symbols_the_facts_put_at_one_point();
-    let (_, e) = solve_bounded(&p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
+    let (_, e) = solve_bounded(cx, &p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
     let [r1, r2] = ["#R1", "#R2"].map(|l| object(&p, l));
     let overlap = e.placed.overlaps.iter().find(|o| (o.a, o.b) == (r1.min(r2), r1.max(r2)));
     assert_eq!(overlap.map(|o| o.cause), Some(crate::coords::Cause::Facts), "{:?}", e.placed.overlaps);
@@ -973,16 +994,16 @@ fn problems_of(text: &str) -> Vec<LevelProblem> {
 }
 
 /// Solves the one level of a netlist given as text, checked as the cases of the files are.
-fn solve_text(text: &str) -> (LevelProblem, Solved, Exact) {
-    solve_text_with(text, &SolverOptions::without_time_limit())
+fn solve_text(cx: Cx<'_>, text: &str) -> (LevelProblem, Solved, Exact) {
+    solve_text_with(cx, text, &SolverOptions::without_time_limit())
 }
 
 /// [`solve_text`] with some options.
-fn solve_text_with(text: &str, options: &SolverOptions) -> (LevelProblem, Solved, Exact) {
+fn solve_text_with(cx: Cx<'_>, text: &str, options: &SolverOptions) -> (LevelProblem, Solved, Exact) {
     let ps = problems_of(text);
     assert_eq!(ps.len(), 1, "{text}");
     let p = ps.into_iter().next().unwrap();
-    let (solved, e) = check_with("text", &p, options);
+    let (solved, e) = check_with(cx, "text", &p, options);
     (p, solved, e)
 }
 
@@ -990,7 +1011,8 @@ fn solve_text_with(text: &str, options: &SolverOptions) -> (LevelProblem, Solved
 /// not to the nearer one, which the bound does not allow.
 #[test]
 fn a_bound_off_the_grid_puts_what_it_moves_on_the_next_grid_point() {
-    let (p, solved, e) = solve_text(
+    let cx = Cx::default();
+    let (p, solved, e) = solve_text(cx,
         "* g1\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\nR1 a b 1k\nR2 a b 1k\n\
          * @RNL { #R1 @PLACE(0, 0); #R1 #R2 @DISTANCE(\"left-to-right\", min=7.4); {#R1 #R2} @ALIGN(\"y\") }\n.end\n",
     );
@@ -1001,7 +1023,7 @@ fn a_bound_off_the_grid_puts_what_it_moves_on_the_next_grid_point() {
     assert!(at[r2][0].is_integer() && at[r2][0] >= crate::rational::frac(37, 5), "{what}");
     assert!(at[r2][1].is_integer(), "{what}");
     // the same with points, which go on the grid after the symbols
-    let (p, solved, e) = solve_text(
+    let (p, solved, e) = solve_text(cx,
         "* g2\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\nR1 a b 1k\n\
          * @RNL { %a = (0, 0); %b = (_, _); %a %b @DISTANCE(\"left-to-right\", min=0.4) }\n.end\n",
     );
@@ -1018,7 +1040,8 @@ fn a_bound_off_the_grid_puts_what_it_moves_on_the_next_grid_point() {
 /// which its offset makes follow, is off it.
 #[test]
 fn a_text_with_an_offset_off_the_grid_leaves_its_symbol_on_the_grid() {
-    let (p, solved, e) = solve_text(
+    let cx = Cx::default();
+    let (p, solved, e) = solve_text(cx,
         "* h1\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\nR1 a b 1k\nR2 b c 1k\n\
          * @RNL { #R1 @TEXT(\"x\", key=\"code\", dx=-2, dy=3.5); #R2 @TEXT(\"y\", key=\"code\", dx=0.5, dy=-1.5) }\n.end\n",
     );
@@ -1040,7 +1063,8 @@ fn a_text_with_an_offset_off_the_grid_leaves_its_symbol_on_the_grid() {
 /// height.
 #[test]
 fn an_order_on_x_is_one_row() {
-    let (p, solved, e) = solve_text(
+    let cx = Cx::default();
+    let (p, solved, e) = solve_text(cx,
         "* o1\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\nR1 a b 1k\nR2 c d 1k\nR3 e f 1k\nR4 g h 1k\nR5 c k 1k\n\
          * @RNL {\n\
          *   {#R1 #R2 #R3 #R4} @ORDER(\"left-to-right\");\n\
@@ -1060,7 +1084,8 @@ fn an_order_on_x_is_one_row() {
 /// side in one row, where the gaps of the row could not hold.
 #[test]
 fn an_align_on_x_is_a_column() {
-    let (p, solved, e) = solve_text(
+    let cx = Cx::default();
+    let (p, solved, e) = solve_text(cx,
         "* c1\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\nR1 a b 1k\nR2 b c 1k\nR3 c d 1k\n\
          * @RNL { {#R1 #R2} @ALIGN(\"x\"); # @SELECT-NET => @ROUTE-NET }\n.end\n",
     );
@@ -1075,6 +1100,7 @@ fn an_align_on_x_is_a_column() {
 /// block of the tree, and the solve places every element, keeping every fact.
 #[test]
 fn groups_that_make_the_same_set_twice_are_solved() {
+    let cx = Cx::default();
     let chain = "R1 a b 1k\nR2 b c 1k\nR3 c d 1k\nR4 d e 1k\nR5 f g 1k\n";
     for (groups, options) in [
         // the first part of the union of %b and %c is %a
@@ -1094,7 +1120,7 @@ fn groups_that_make_the_same_set_twice_are_solved() {
         );
         let ps = problems_of(&text);
         let options = SolverOptions::without_time_limit().with_overrides(options).unwrap();
-        let (_, e) = check_with("groups", &ps[0], &options);
+        let (_, e) = check_with(cx, "groups", &ps[0], &options);
         let tree = &e.structure.tree;
         let sets: Vec<&Vec<usize>> = tree.nodes[1..].iter().map(|n| &n.members).collect();
         for (i, a) in sets.iter().enumerate() {
@@ -1107,6 +1133,7 @@ fn groups_that_make_the_same_set_twice_are_solved() {
 /// and checked as the files are (`check_with`).
 #[test]
 fn groups_and_facts_drawn_at_random_are_solved() {
+    let cx = Cx::default();
     let mut rng = crate::structure::tests::Lcg(0x9e37_79b9_7f4a_7c15);
     let chain = "R1 a b 1k\nR2 b c 1k\nR3 c d 1k\nR4 d e 1k\nR5 e f 1k\n";
     // the first pass of the layout only, which a limit of seed keeps to, so that the levels are
@@ -1142,7 +1169,7 @@ fn groups_and_facts_drawn_at_random_are_solved() {
         );
         if i % 5 == 0 {
             let ps = problems_of(&text);
-            check_with(&text, &ps[0], &options);
+            check_with(cx, &text, &ps[0], &options);
         }
     }
 }
@@ -1154,11 +1181,11 @@ fn netlist(body: &str) -> String {
 
 /// Solves the one level of a netlist given as text with some options, checked as the cases of the
 /// files are, and asserts that every ROUTE is routed whole.
-fn routed_whole(body: &str, options: &str) -> (LevelProblem, Solved, Exact) {
+fn routed_whole(cx: Cx<'_>, body: &str, options: &str) -> (LevelProblem, Solved, Exact) {
     let ps = problems_of(&netlist(body));
     assert_eq!(ps.len(), 1, "{body}");
     let p = ps.into_iter().next().unwrap();
-    let (solved, e) = check_with(body, &p, &SolverOptions::without_time_limit().with_overrides(options).unwrap());
+    let (solved, e) = check_with(cx, body, &p, &SolverOptions::without_time_limit().with_overrides(options).unwrap());
     assert!(
         solved.report.unrouted.is_empty(),
         "{body} / {options}: {:?}\n{}",
@@ -1174,6 +1201,7 @@ fn routed_whole(body: &str, options: &str) -> (LevelProblem, Solved, Exact) {
 /// without the objectives (review of S4).
 #[test]
 fn pins_of_two_nets_face_to_face_in_a_row_are_both_routed() {
+    let cx = Cx::default();
     for body in [
         "R1 a b 1k\nR2 a b 1k\nR3 a c 1k\n* @RNL { {&a &b} @ROUTE-NET }\n",
         "R1 a b 1k\nR2 b c 1k\nR3 c a 1k\n* @RNL { #R1 #R2 @DISTANCE(\"left-to-right\", min=4, max=4); # @SELECT-NET => @ROUTE-NET }\n",
@@ -1182,7 +1210,7 @@ fn pins_of_two_nets_face_to_face_in_a_row_are_both_routed() {
         "R1 a b 1k\nR2 b c 1k\nR3 c d 1k\nR4 d e 1k\n* @RNL { %f = (_, _); &b @WIRE {#R1:2 %f}; # @SELECT-NET => @ROUTE-NET }\n",
     ] {
         for options in ["", "objectives=none"] {
-            let (p, solved, _) = routed_whole(body, options);
+            let (p, solved, _) = routed_whole(cx, body, options);
             assert!(!solved.solution.wires.is_empty(), "{}", p.title);
         }
     }
@@ -1195,6 +1223,7 @@ fn pins_of_two_nets_face_to_face_in_a_row_are_both_routed() {
 /// stubs are written, as the fill gives none to the pins of a tree (10.2).
 #[test]
 fn supply_and_ground_nets_with_stubs_are_routed() {
+    let cx = Cx::default();
     let circuit = "V1 vdd 0 1\nR1 vdd out 1k\nC1 out 0 1n\nR2 out 0 1k\n";
     for (rnl, nets) in [
         (
@@ -1205,7 +1234,7 @@ fn supply_and_ground_nets_with_stubs_are_routed() {
         ("$GROUND_STUB @ATTACH #C1:2; &0 @ROUTE-NET(priority=\"high\")", vec!["0"]),
     ] {
         let body = format!("{circuit}* @RNL {{ {rnl} }}\n");
-        let (p, solved, _) = routed_whole(&body, "");
+        let (p, solved, _) = routed_whole(cx, &body, "");
         for net in nets {
             let wires = solved.solution.wires.iter().filter(|w| p.routes[w.route].net == net).count();
             assert!(wires > 0, "{rnl}: &{net}");
@@ -1218,7 +1247,9 @@ fn supply_and_ground_nets_with_stubs_are_routed() {
 /// A symbol placed far from the rest no longer makes the lattice too large (review of S4).
 #[test]
 fn symbols_placed_far_apart_are_routed() {
+    let cx = Cx::default();
     let (_, solved, _) = routed_whole(
+        cx,
         "R1 a b 1k\nR2 a b 1k\n* @RNL { #R1 @PLACE(0, 0); #R2 @PLACE(25000, 0); # @SELECT-NET => @ROUTE-NET }\n",
         "",
     );
@@ -1230,8 +1261,9 @@ fn symbols_placed_far_apart_are_routed() {
 /// The counts of the notes are singular for one.
 #[test]
 fn routes_of_one_net_with_different_styles_are_noted() {
+    let cx = Cx::default();
     let (p, solved, _) =
-        routed_whole("R1 a b 1k\nR2 a b 1k\n* @RNL { &b @ROUTE-NET(linestyle=\"dashed\"); &b @ROUTE-NET }\n", "");
+        routed_whole(cx, "R1 a b 1k\nR2 a b 1k\n* @RNL { &b @ROUTE-NET(linestyle=\"dashed\"); &b @ROUTE-NET }\n", "");
     assert_eq!(p.routes.len(), 1);
     assert!(format!("{:?}", p.routes[0].style).contains("dashed"), "{:?}", p.routes[0].style);
     assert!(solved.solution.wires.iter().all(|w| w.route == 0));
@@ -1248,7 +1280,7 @@ fn routes_of_one_net_with_different_styles_are_noted() {
     for rnl in
         ["&b @ROUTE-NET(linestyle=\"dashed\"); &b @ROUTE-NET(linestyle=\"dashed\")", "&b @ROUTE-NET; &b @ROUTE-NET"]
     {
-        let (_, solved, _) = routed_whole(&format!("R1 a b 1k\nR2 a b 1k\n* @RNL {{ {rnl} }}\n"), "");
+        let (_, solved, _) = routed_whole(cx, &format!("R1 a b 1k\nR2 a b 1k\n* @RNL {{ {rnl} }}\n"), "");
         assert!(!solved.report.notes.iter().any(|n| n.contains("give different styles")), "{rnl}");
     }
     assert_eq!(
@@ -1261,10 +1293,11 @@ fn routes_of_one_net_with_different_styles_are_noted() {
 /// left two nets in parts before leads along the edges of symbols; review of S4).
 #[test]
 fn every_case_of_the_solver_is_routed_whole_without_objectives() {
+    let cx = Cx::default();
     let options = SolverOptions::without_time_limit().with_overrides("objectives=none").unwrap();
     for f in netlists("tests/integration/solver", "T") {
         for p in problems(&f) {
-            let (solved, _) = check_with(&f.to_string_lossy(), &p, &options);
+            let (solved, _) = check_with(cx, &f.to_string_lossy(), &p, &options);
             assert!(solved.report.unrouted.is_empty(), "{}: {:?}", p.title, solved.report.unrouted);
         }
     }
@@ -1303,10 +1336,10 @@ fn violated_exits(p: &LevelProblem, solved: &Solved, e: &Exact) -> Vec<String> {
 }
 
 /// The level with a title of a netlist in a directory of the repository, solved and checked.
-fn level_in(dir: &str, file: &str, title: &str) -> (LevelProblem, Solved, Exact) {
+fn level_in(cx: Cx<'_>, dir: &str, file: &str, title: &str) -> (LevelProblem, Solved, Exact) {
     let ps = problems(&repo().join(dir).join(file));
     let p = ps.into_iter().find(|p| p.title == title).unwrap_or_else(|| panic!("{file}: no level {title}"));
-    let (solved, e) = check_level(file, &p);
+    let (solved, e) = check_level(cx, file, &p);
     (p, solved, e)
 }
 
@@ -1319,12 +1352,13 @@ fn level_in(dir: &str, file: &str, title: &str) -> (LevelProblem, Solved, Exact)
 /// sideways to the branch point beside it, as the router prices a violated exit as a bend.
 #[test]
 fn wires_routed_for_the_cases_of_the_solver_leave_each_pin_its_own_way() {
+    let cx = Cx::default();
     for file in netlists("tests/integration/solver", "T") {
         if file.ends_with("T4-miller-conflicts.sp") {
             continue;
         }
         for p in problems(&file) {
-            let (solved, e) = check_level(&file.to_string_lossy(), &p);
+            let (solved, e) = check_level(cx, &file.to_string_lossy(), &p);
             let bad = violated_exits(&p, &solved, &e);
             assert!(bad.is_empty(), "{}: {bad:#?}\n{}", p.title, summary(&p, &solved, &e));
         }
@@ -1339,6 +1373,7 @@ fn wires_routed_for_the_cases_of_the_solver_leave_each_pin_its_own_way() {
 /// and so is the mode `straight`, as a wire written without one is `auto` (13.1).
 #[test]
 fn neighbours_are_held_as_the_wire_between_them_is_drawn() {
+    let cx = Cx::default();
     let body = |statement: &str| {
         format!(
             "V1 a 0 1
@@ -1353,7 +1388,7 @@ R1 a b 1k
         ("&a @WIRE(mode=\"straight\") {#V1:1 #R1:1}", false),
         ("&a @WIRE(mode=\"vertical-horizontal\") {#V1:1 #R1:1}", true),
     ] {
-        let (p, solved, e) = routed_whole(&body(statement), "");
+        let (p, solved, e) = routed_whole(cx, &body(statement), "");
         let what = format!(
             "{statement}
 {}",
@@ -1428,6 +1463,7 @@ fn stub_leads_crossed(p: &LevelProblem, solved: &Solved, e: &Exact) -> Vec<Strin
 /// of the arrangement that the crossings count, not the rows drawn together that this guards.
 #[test]
 fn a_wire_between_two_rows_crosses_no_lead_of_a_stub() {
+    let cx = Cx::default();
     let files = netlists("tests/integration/solver", "T")
         .into_iter()
         .chain(netlists("tests/conformance/cases-0.4/from-0.2", ""));
@@ -1436,7 +1472,7 @@ fn a_wire_between_two_rows_crosses_no_lead_of_a_stub() {
             continue;
         }
         for p in problems(&file) {
-            let (solved, e) = check_level(&file.to_string_lossy(), &p);
+            let (solved, e) = check_level(cx, &file.to_string_lossy(), &p);
             let crossed = stub_leads_crossed(&p, &solved, &e);
             assert!(crossed.is_empty(), "{}: {crossed:#?}\n{}", p.title, summary(&p, &solved, &e));
         }
@@ -1451,6 +1487,7 @@ fn a_wire_between_two_rows_crosses_no_lead_of_a_stub() {
 /// here, so that the test reads no stub of the standard package.
 #[test]
 fn a_stub_held_at_one_rise_hangs_from_its_pin() {
+    let cx = Cx::default();
     let solve = |facts: &str| {
         let text = format!(
             "* ex\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }}\n\
@@ -1461,7 +1498,7 @@ fn a_stub_held_at_one_rise_hangs_from_its_pin() {
         let p = problems_of(&text).into_iter().next().unwrap();
         let options = SolverOptions::without_time_limit();
         let resolved = crate::resolve(&p, &options);
-        let s = crate::structure::analyse(&p, &resolved, &options, CAPS, &mut crate::Work::default());
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, CAPS, &mut crate::Work::default());
         let m1 = p.objects.iter().position(|o| o.label == "#M1").unwrap();
         let stubs: Vec<usize> = (0..p.objects.len()).filter(|&k| s.objects[k].stub.is_some()).collect();
         assert_eq!(stubs.len(), 1, "{facts}");
@@ -1484,12 +1521,12 @@ fn a_stub_held_at_one_rise_hangs_from_its_pin() {
 }
 
 /// The structure of the level with a title of a case of the solver, not solved.
-fn case_structure(file: &str, title: &str) -> (LevelProblem, Structure) {
+fn case_structure(cx: Cx<'_>, file: &str, title: &str) -> (LevelProblem, Structure) {
     let ps = problems(&repo().join("tests/integration/solver").join(file));
     let p = ps.into_iter().find(|p| p.title == title).unwrap_or_else(|| panic!("{file}: no level {title}"));
     let options = SolverOptions::without_time_limit();
     let resolved = crate::resolve(&p, &options);
-    let s = crate::structure::analyse(&p, &resolved, &options, CAPS, &mut crate::Work::default());
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, CAPS, &mut crate::Work::default());
     (p, s)
 }
 
@@ -1499,6 +1536,7 @@ fn case_structure(file: &str, title: &str) -> (LevelProblem, Structure) {
 /// are no scope of the objectives measured within groups either.
 #[test]
 fn only_groups_pairs_and_elements_of_one_role_are_spaced_evenly() {
+    let cx = Cx::default();
     let labels = |p: &LevelProblem, set: &[usize]| -> Vec<String> {
         let mut v: Vec<String> = set.iter().map(|&k| p.objects[k].label.clone()).collect();
         v.sort();
@@ -1515,7 +1553,7 @@ fn only_groups_pairs_and_elements_of_one_role_are_spaced_evenly() {
     let p = problems(&repo().join("tests/integration/solver-0.4/r2r-dac4.sp")).remove(0);
     let options = SolverOptions::without_time_limit();
     let resolved = crate::resolve(&p, &options);
-    let s = crate::structure::analyse(&p, &resolved, &options, CAPS, &mut crate::Work::default());
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, CAPS, &mut crate::Work::default());
     let sets: Vec<Vec<String>> = s.even_sets.iter().map(|set| labels(&p, set)).collect();
     assert_eq!(sets.len(), 3, "{sets:?}");
     let (legs, sources) = (names("R2B", 0..4), names("VB", 0..4));
@@ -1527,7 +1565,7 @@ fn only_groups_pairs_and_elements_of_one_role_are_spaced_evenly() {
     assert!(s.scopes.is_empty());
     // T4: the two stages, and no set of the two halves of a mirror pair alone; the sources, a group
     // of two, are a scope but no set
-    let (p, s) = case_structure("T4-miller-conflicts.sp", "T4-miller-conflicts.sp");
+    let (p, s) = case_structure(cx, "T4-miller-conflicts.sp", "T4-miller-conflicts.sp");
     let sets: Vec<Vec<String>> = s.even_sets.iter().map(|set| labels(&p, set)).collect();
     assert_eq!(sets, vec![labels(&p, &p.groups[0].members), labels(&p, &p.groups[1].members)]);
     assert_eq!(s.scopes.len(), 3);
@@ -1682,7 +1720,8 @@ fn a_text_is_as_wide_as_it_is_drawn() {
 /// (review of phase 2 of the quality review).
 #[test]
 fn texts_that_offsets_place_are_kept_clear() {
-    let (p, solved, e) = level_in("tests/conformance/cases-0.4/from-0.2", "06-symbols.sp", "06-symbols.sp");
+    let cx = Cx::default();
+    let (p, solved, e) = level_in(cx, "tests/conformance/cases-0.4/from-0.2", "06-symbols.sp", "06-symbols.sp");
     let what = summary(&p, &solved, &e);
     let (s, at, ori) = (&e.structure, &e.placed.origins, &e.placed.geometry.orient);
     let placed = |k: usize, b: &[Q; 4]| [&at[k][0] + &b[0], &at[k][1] + &b[1], &at[k][0] + &b[2], &at[k][1] + &b[3]];
@@ -1853,7 +1892,8 @@ const TEXTS_ON_WIRES: &str = concat!(
 /// of the wire, in the middle of its two points, which no fact reaches and the grid does not move.
 #[test]
 fn a_text_on_a_wire_or_a_net_that_no_fact_reaches_is_left_to_the_viewer() {
-    let (p, solved, e) = solve_text(&netlist(TEXTS_ON_WIRES));
+    let cx = Cx::default();
+    let (p, solved, e) = solve_text(cx, &netlist(TEXTS_ON_WIRES));
     let attached = |unnamed: fn(&Filler) -> bool| {
         let found = p.objects.iter().position(|o| {
             o.reference != Reference::Name("%l".into()) && o.text.as_ref().is_some_and(|t| unnamed(&t.attach))
@@ -1898,11 +1938,12 @@ fn a_text_on_a_wire_or_a_net_that_no_fact_reaches_is_left_to_the_viewer() {
 /// a pin is left free.
 #[test]
 fn nothing_is_placed_where_only_the_witness_puts_it() {
+    let cx = Cx::default();
     let mut left = Vec::new();
     for f in every_netlist() {
         let name = f.file_name().unwrap().to_string_lossy().to_string();
         for p in problems(&f) {
-            let (solved, e) = solve_bounded(&p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
+            let (solved, e) = solve_bounded(cx, &p, &SolverOptions::without_time_limit(), &StoppedClock, CAPS);
             let g = grounded(&p, &e.structure, &e.candidate);
             for pl in solved.solution.placements.iter().filter(|pl| pl.at().is_some()) {
                 let o = &p.objects[pl.object];
@@ -1949,12 +1990,13 @@ fn symbol_texts(p: &LevelProblem, e: &Exact) -> Vec<(usize, [Q; 4])> {
 /// found the same of `{#R1 #V2 #R0} @DISTRIBUTE("x")`, V2's `SIN(0 1 1meg)` over R0's body.
 #[test]
 fn the_members_of_a_distribute_keep_its_order_and_their_texts_clear() {
+    let cx = Cx::default();
     let s2 = "VIN in 0 DC 1\nR1 in 0 1\nR2 in 0 100meg\nR3 in 0 4.7k\nC4 in 0 10p\n\
               * @RNL { {#R1 #R2 #R3 #C4} @DISTRIBUTE(\"left-to-right\"); {#R1 #R2 #R3 #C4} @ALIGN(\"y\"); # @SELECT-NET => @ROUTE-NET }\n";
     let sweep = "R0 a 0 1k\nR1 a b 1k\nV2 b 0 SIN(0 1 1meg)\n\
                  * @RNL { {#R1 #V2 #R0} @DISTRIBUTE(\"left-to-right\"); # @SELECT-NET => @ROUTE-NET }\n";
     for (body, members) in [(s2, &["#R1", "#R2", "#R3", "#C4"][..]), (sweep, &["#R1", "#V2", "#R0"][..])] {
-        let (p, solved, e) = solve_text(&netlist(body));
+        let (p, solved, e) = solve_text(cx, &netlist(body));
         let what = summary(&p, &solved, &e);
         assert!(!e.placed.dropped.contains(&crate::search::RelKind::Gap), "{:?}\n{what}", e.placed.dropped);
         // in the order of the DISTRIBUTE, apart
@@ -1962,7 +2004,7 @@ fn the_members_of_a_distribute_keep_its_order_and_their_texts_clear() {
         assert!(xs.windows(2).all(|w| w[0] < w[1]), "{xs:?}\n{what}");
         // no text over another symbol: as the solver counts them, and each text as it is drawn
         let (s, at, ori) = (&e.structure, &e.placed.origins, &e.placed.geometry.orient);
-        assert_eq!(crate::score::texts_over(s, at, ori), 0, "{what}");
+        assert_eq!(crate::score::texts_over(cx, s, at, ori), 0, "{what}");
         let texts = symbol_texts(&p, &e);
         assert!(texts.len() >= 2 * members.len(), "{texts:?}\n{what}");
         let meet = |a: &[Q; 4], b: &[Q; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -2012,6 +2054,7 @@ fn pins_alike(a: &Exact, b: &Exact, mirror: bool) -> bool {
 /// So does a DISTRIBUTE of two members, which is an ORDER.
 #[test]
 fn a_distribute_written_the_other_way_round_is_drawn_alike() {
+    let cx = Cx::default();
     let s2 = "VIN in 0 DC 1\nR1 in 0 1\nR2 in 0 100meg\nR3 in 0 4.7k\nC4 in 0 10p\n\
               * @RNL { {#R1 #R2 #R3 #C4} @DISTRIBUTE(\"left-to-right\"); {#R1 #R2 #R3 #C4} @ALIGN(\"y\"); # @SELECT-NET => @ROUTE-NET }\n";
     let sweep = "R0 a 0 1k\nR1 a b 1k\nV2 b 0 SIN(0 1 1meg)\n\
@@ -2033,8 +2076,8 @@ fn a_distribute_written_the_other_way_round_is_drawn_alike() {
     });
     for (body, written, reversed) in cases {
         assert!(body.contains(&written), "{body}");
-        let (p, solved, e) = solve_text(&netlist(body));
-        let (q, again, f) = solve_text(&netlist(&body.replacen(&written, &reversed, 1)));
+        let (p, solved, e) = solve_text(cx, &netlist(body));
+        let (q, again, f) = solve_text(cx, &netlist(&body.replacen(&written, &reversed, 1)));
         let (what, other) = (summary(&p, &solved, &e), summary(&q, &again, &f));
         assert!(pins_alike(&e, &f, false) || pins_alike(&e, &f, true), "{written}:\n{what}\n{reversed}:\n{other}");
         assert_eq!(e.placed.dropped, f.placed.dropped, "{what}\n{other}");
@@ -2062,7 +2105,9 @@ fn stage() -> String {
 /// its host is for the texts over symbols, and the solver drew such a text over another unseen.
 #[test]
 fn a_stub_text_over_its_host_text_counts_among_the_texts_over_texts() {
+    let cx = Cx::default();
     let (p, solved, e) = solve_text(
+        cx,
         "* cs\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n\
          .model nch nmos level=1\n.model pch pmos level=1\nM1 out in vdd vdd pch\nM2 out in 0 0 nch\n\
          * @RNL { &vdd @ADD-TO $SUPPLY_NET_SET }\n.end\n",
@@ -2121,7 +2166,8 @@ fn a_stub_text_over_its_host_text_counts_among_the_texts_over_texts() {
     away[k] = [&at[host][0] + int(1000), at[host][1].clone()];
     let left: usize = (0..s.objects.len()).filter(|&j| drawn(j)).map(|j| pairs(&away, j)).sum();
     assert_eq!(left, 0, "{what}");
-    let (on, off) = (crate::score::texts_on_texts(&p, s, g, &at), crate::score::texts_on_texts(&p, s, g, &away));
+    let (on, off) =
+        (crate::score::texts_on_texts(cx, &p, s, g, &at), crate::score::texts_on_texts(cx, &p, s, g, &away));
     assert_eq!(on, off + with_host, "{what}");
 }
 
@@ -2132,7 +2178,9 @@ fn a_stub_text_over_its_host_text_counts_among_the_texts_over_texts() {
 /// by one are those of `text_offsets` with that one box taken apart.
 #[test]
 fn the_texts_over_texts_take_each_text_of_a_symbol_on_its_own() {
+    let cx = Cx::default();
     let (p, solved, e) = solve_text(
+        cx,
         "* cs\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n\
          .model nch nmos level=1\n.model pch pmos level=1\nM1 out in vdd vdd pch\nM2 out in 0 0 nch\n\
          R1 out 0 10k\nC1 out 0 1p\n* @RNL { &vdd @ADD-TO $SUPPLY_NET_SET }\n.end\n",
@@ -2174,11 +2222,12 @@ fn the_texts_over_texts_take_each_text_of_a_symbol_on_its_own() {
 /// 0.3, 2026-10-24: every ground was an element of the bottom row, and the transistors lay any way).
 #[test]
 fn the_stubs_of_the_fill_hang_from_their_pins() {
+    let cx = Cx::default();
     let text = stage().replace(
         "&vdd @ADD-TO $SUPPLY_NET_SET;",
         "&vdd @ADD-TO $SUPPLY_NET_SET; {#M1:s #M2:d} @CURRENT(\"in\"); {#M1:d #M2:s} @CURRENT(\"out\");",
     );
-    let (p, solved, e) = solve_text(&text);
+    let (p, solved, e) = solve_text(cx, &text);
     let what = summary(&p, &solved, &e);
     let s = &e.structure;
     let [m1, m2] = ["#M1", "#M2"].map(|l| object(&p, l));

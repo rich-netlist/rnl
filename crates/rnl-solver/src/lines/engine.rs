@@ -2,6 +2,7 @@
 
 use super::quality::{lab_order, LabOrder};
 use super::{open, settle, track};
+use crate::budget::Cx;
 use crate::coords::Placed;
 use crate::rational::{to_f64, Q};
 use crate::route::Routing;
@@ -19,7 +20,14 @@ const ALL_SIDES: u8 = 15;
 type Cell = (Item, (usize, usize), (usize, usize));
 type BoxedCell<'a> = (&'a Item, (usize, usize), (usize, usize), [f64; 4]);
 
-pub(crate) fn entry(problem: &LevelProblem, s: &Structure, placed: &Placed, routing: &Routing, code: &[u32]) -> Entry {
+pub(crate) fn entry(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    s: &Structure,
+    placed: &Placed,
+    routing: &Routing,
+    code: &[u32],
+) -> Entry {
     if let Some(error) = routing.annotation_error.or_else(|| crate::annotation::bounds(problem, &placed.geometry).err())
     {
         return Entry {
@@ -33,7 +41,7 @@ pub(crate) fn entry(problem: &LevelProblem, s: &Structure, placed: &Placed, rout
             code: code.to_vec(),
         };
     }
-    let wires = match drawn(problem, s, &placed.geometry, routing) {
+    let wires = match drawn(cx, problem, s, &placed.geometry, routing) {
         Ok(wires) => wires,
         Err(wire) => {
             return Entry {
@@ -54,10 +62,10 @@ pub(crate) fn entry(problem: &LevelProblem, s: &Structure, placed: &Placed, rout
         overlaps: placed.overlaps.len()
             + crate::annotation::overlaps(problem, s, &placed.geometry, &placed.origins)
                 .expect("validated annotation bounds"),
-        crowding: crate::score::crowding(s, &placed.origins, &placed.geometry.orient, &placed.dropped),
-        misleading: crate::score::false_joins(problem, s, &placed.origins, &placed.geometry, &wires),
+        crowding: crate::score::crowding(cx, s, &placed.origins, &placed.geometry.orient, &placed.dropped),
+        misleading: crate::score::false_joins(cx, problem, s, &placed.origins, &placed.geometry, &wires),
         joins_left: routing.joins_left(),
-        layers: measured_layers(problem, s, placed, Some(&wires)),
+        layers: measured_layers(cx, problem, s, placed, Some(&wires)),
         code: code.to_vec(),
     }
 }
@@ -126,6 +134,7 @@ pub struct SkeletonTree {
 }
 
 pub(crate) fn lay_out(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
@@ -133,13 +142,13 @@ pub(crate) fn lay_out(
     stop: &Stop,
     tree_allowance: Option<crate::tree::Allowance>,
 ) -> (Laid, LayoutSkeleton) {
-    let _span = crate::profile::span("lines", "layout");
+    let _span = crate::profile::span(cx, "lines", "layout");
 
-    let span = crate::profile::part("tree");
+    let span = crate::profile::part(cx, "tree");
     let (pivots, expansions) = (work.pivots, work.astar_expansions);
-    let mut laid = super::tree_start(problem, s, options, work, stop, tree_allowance);
-    crate::profile::add("tree_pivots", work.pivots - pivots);
-    crate::profile::add("tree_expansions", work.astar_expansions - expansions);
+    let mut laid = super::tree_start(cx, problem, s, options, work, stop, tree_allowance);
+    crate::profile::add(cx, "tree_pivots", work.pivots - pivots);
+    crate::profile::add(cx, "tree_expansions", work.astar_expansions - expansions);
     drop(span);
 
     if laid.entry.written_path_error.is_some() || laid.entry.annotation_error.is_some() {
@@ -150,9 +159,10 @@ pub(crate) fn lay_out(
     let fallback = |mut laid: Laid, mut notes: Vec<String>, why: String, work: &mut Work| -> (Laid, LayoutSkeleton) {
         notes.push(format!("lines: {why}; the level is laid out as the group-tree layout has it"));
         // the drawing is taken: its finish has the rest of the limit (`budget::finish`)
-        crate::budget::finish();
-        if !crate::budget::stopped() {
+        cx.finish();
+        if !cx.stopped() {
             let spaced = crate::skeleton::space::space(
+                cx,
                 problem,
                 s,
                 &laid.placed,
@@ -167,6 +177,7 @@ pub(crate) fn lay_out(
                 || spaced.routing.paths != laid.routing.paths;
             if changed {
                 if super::quality::annotations_preserved(
+                    cx,
                     problem,
                     s,
                     (&laid.placed, &laid.routing),
@@ -176,8 +187,8 @@ pub(crate) fn lay_out(
                 } else {
                     notes.push("lines: spacing would worsen annotation clearance; previous drawing retained".into());
                 }
-                if !crate::budget::stopped() {
-                    laid.entry = entry(problem, s, &laid.placed, &laid.routing, &laid.entry.code);
+                if !cx.stopped() {
+                    laid.entry = entry(cx, problem, s, &laid.placed, &laid.routing, &laid.entry.code);
                 }
             }
         }
@@ -201,16 +212,16 @@ pub(crate) fn lay_out(
     };
     // a search that its share of the limit stopped in the group-tree start does not go on to the
     // line search in the finish's share
-    if crate::budget::search_cut() {
+    if cx.search_cut() {
         return fallback(laid, notes, "budget exhausted before line search".into(), work);
     }
     let ranking = super::quality::Ranking::of(options);
-    let theirs = lab_order(problem, s, &laid.placed, &laid.routing, &ranking, None);
+    let theirs = lab_order(cx, problem, s, &laid.placed, &laid.routing, &ranking, None);
     if theirs.interrupted {
         return fallback(laid, notes, "budget exhausted before line search".into(), work);
     }
     let others = std::mem::take(&mut laid.others);
-    let made = match attempt(problem, s, options, &laid.placed, &arrangement, &others, &mut notes, work, stop) {
+    let made = match attempt(cx, problem, s, options, &laid.placed, &arrangement, &others, &mut notes, work, stop) {
         Ok(made) => made,
         Err(why) => return fallback(laid, notes, why, work),
     };
@@ -221,8 +232,8 @@ pub(crate) fn lay_out(
     // limit stops leaves the drawing as it was made
     let (made, routed, mine) = if options.settings.nudge_wires {
         let mut said = Vec::new();
-        let nudged = super::nudge::nudge(problem, s, options, &made, &unmerged, &clear, work, &mut said);
-        if crate::budget::stopped() {
+        let nudged = super::nudge::nudge(cx, problem, s, options, &made, &unmerged, &clear, work, &mut said);
+        if cx.stopped() {
             notes.push(
                 "lines: the limit stopped the moving of the ends of bent wires; the drawing is kept as made".into(),
             );
@@ -251,7 +262,7 @@ pub(crate) fn lay_out(
     // a round kept with wires that could not keep their gaps may read as joined where it is not
     // (`score::false_joins`): it is not taken with more such joins than the group-tree layout's
     if kept {
-        let joins = entry(problem, s, &made.placed, &made.routing, &before.code).misleading;
+        let joins = entry(cx, problem, s, &made.placed, &made.routing, &before.code).misleading;
         if joins > laid.entry.misleading {
             let why = format!(
                 "the round kept reads as joined where it is not in {joins} places, the group-tree layout's in {}",
@@ -266,14 +277,14 @@ pub(crate) fn lay_out(
     let readable = |placed: &Placed, routing: &Routing| {
         routing.written_path_error.is_none()
             && routing.annotation_error.is_none()
-            && drawn(problem, s, &placed.geometry, routing).is_ok()
+            && drawn(cx, problem, s, &placed.geometry, routing).is_ok()
             && crate::annotation::bounds(problem, &placed.geometry).is_ok()
     };
     let key = |placed: &Placed, routing: &Routing| {
-        let objectives = drawn(problem, s, &placed.geometry, routing)
-            .map(|w| measured_layers(problem, s, placed, Some(&w)))
+        let objectives = drawn(cx, problem, s, &placed.geometry, routing)
+            .map(|w| measured_layers(cx, problem, s, placed, Some(&w)))
             .unwrap_or_default();
-        rank.entry(problem, s, options, placed, routing, objectives, &[]).layers
+        rank.entry(cx, problem, s, options, placed, routing, objectives, &[]).layers
     };
     // measured in the finish of the drawing, within the rest of the limit: a comparison that the
     // limit stops, which would read both drawings alike, takes the drawing made
@@ -281,7 +292,7 @@ pub(crate) fn lay_out(
         || !readable(&made.placed, &made.routing)
         || readable(&laid.placed, &laid.routing) && {
             let worse = key(&made.placed, &made.routing) > key(&laid.placed, &laid.routing);
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 notes.push(
                     "lines: the limit stopped the comparison with the group-tree layout's drawing; the drawing made \
                      is taken"
@@ -302,9 +313,10 @@ pub(crate) fn lay_out(
     }
     let spaced = |made: crate::skeleton::Strict, work: &mut Work, notes: &mut Vec<String>| {
         let saved = made.clone();
-        let candidate = crate::skeleton::spaced(problem, s, made, options, work, notes);
+        let candidate = crate::skeleton::spaced(cx, problem, s, made, options, work, notes);
         if candidate.interrupted
             || !super::quality::annotations_preserved(
+                cx,
                 problem,
                 s,
                 (&saved.placed, &saved.routing),
@@ -321,20 +333,20 @@ pub(crate) fn lay_out(
     let mut said = Vec::new();
     let made = spaced(made, work, &mut said);
     notes.append(&mut said);
-    if crate::budget::stopped() {
+    if cx.stopped() {
         notes.push("lines: the limit stopped the spacing; the drawing is kept as it was before it".into());
     }
     let (mut arrangement, groups_tree) = arrangement;
     arrangement.lists = lists;
     let arrangement = Some((arrangement, groups_tree));
-    notes.extend(open::open_orders(problem, s, &groups, &made.placed));
+    notes.extend(open::open_orders(cx, problem, s, &groups, &made.placed));
     let skeleton = LayoutSkeleton {
         tables: tables_of(problem, s, &made.placed, arrangement.as_ref()),
         lines: lines_of(problem, s, &made.placed, &routed.lines, &made.moved),
         trees: trees_of(problem, &routed.lines),
         fallback: false,
     };
-    let entry = entry(problem, s, &made.placed, &made.routing, &before.code);
+    let entry = entry(cx, problem, s, &made.placed, &made.routing, &before.code);
     notes.push(ranked(s, &before, &entry));
     let candidate = crate::search::Candidate { origin: "lines", ..laid.candidate };
     let laid =
@@ -359,6 +371,7 @@ struct Made {
 
 #[allow(clippy::too_many_arguments)]
 fn attempt(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
@@ -375,22 +388,22 @@ fn attempt(
     // when a limit stops the next one before it is done (`previous`)
     let mut last: Option<(Made, usize)> = None;
     for attempt in 0..ROUNDS {
-        if attempt == 0 && crate::budget::stopped() {
+        if attempt == 0 && cx.stopped() {
             return previous(last, notes, "budget exhausted before another routing round".into());
         }
-        let span = crate::profile::span("lines", "settle");
+        let span = crate::profile::span(cx, "lines", "settle");
         let kept_clear = clear.clone();
         let round = |work: &mut Work| {
-            settle::settle(problem, s, placed, arrangement, others, options, &clear, taken.as_ref(), work, stop)
+            settle::settle(cx, problem, s, placed, arrangement, others, options, &clear, taken.as_ref(), work, stop)
         };
         // the first round is the search, within its share of the limit; a later one routes the
         // drawing it took again, its orientations given, in the finish of that drawing, within the
         // rest of the limit (`budget::finish`). `cut`: whether a limit stopped the round, and its
         // drawing may be unfinished
         let settled = round(work);
-        let cut = crate::budget::stopped();
+        let cut = cx.stopped();
         if attempt == 0 {
-            crate::budget::finish();
+            cx.finish();
         }
         let settled = match settled {
             Ok(settled) => settled,
@@ -924,13 +937,14 @@ mod tests {
 
     #[test]
     fn local_tree_allowance_does_not_interrupt_the_initial_candidate() {
-        let (p, s, options, _, _) = settle::tests::seed();
-        let tree = crate::tree::Tree::new(&p, &s, &options).with_line_rank();
-        let first = tree.first(&mut Work::default());
-        let (expected, _) = tree.evaluate_rounds(&first, 3, &mut Work::default());
-        let (laid, report) = crate::budget::with(&StoppedClock, RunLimit::Work(crate::TEST_WORK), None, || {
+        let cx = Cx::default();
+        let (p, s, options, _, _) = settle::tests::seed(cx);
+        let tree = crate::tree::Tree::new(cx, &p, &s, &options).with_line_rank();
+        let first = tree.first(cx, &mut Work::default());
+        let (expected, _) = tree.evaluate_rounds(cx, &first, 3, &mut Work::default());
+        let (laid, report) = crate::budget::with(&StoppedClock, RunLimit::Work(crate::TEST_WORK), None, |cx| {
             let none = crate::tree::Allowance { ns: 0, work: None };
-            super::super::tree_start(&p, &s, &options, &mut Work::default(), &Stop::default(), Some(none))
+            super::super::tree_start(cx, &p, &s, &options, &mut Work::default(), &Stop::default(), Some(none))
         });
         assert_eq!(report.reason, crate::StopReason::Complete);
         assert!(report.work > 0);
@@ -948,28 +962,29 @@ mod tests {
     /// not at all. The clock stands still, so that only the allowance stops the start.
     #[test]
     fn a_time_run_replays_by_its_work_and_where_the_tree_start_stopped() {
+        let cx = Cx::default();
         struct Still;
         impl Clock for Still {
             fn elapsed(&self) -> f64 {
                 0.
             }
         }
-        let (p, s, mut options, _, _) = settle::tests::seed();
+        let (p, s, mut options, _, _) = settle::tests::seed(cx);
         options.run_limit = None;
-        let run = |options: &SolverOptions| super::super::lay_out(&p, &s, options, &mut Work::default());
+        let run =
+            |cx: Cx<'_>, options: &SolverOptions| super::super::lay_out(cx, &p, &s, options, &mut Work::default());
         let snapshot =
             |(laid, skeleton): (Laid, LayoutSkeleton)| (laid.placed, laid.routing, laid.entry, laid.notes, skeleton);
         let mut stops = std::collections::BTreeSet::new();
         for seconds in [1e-9, 1e-6, 3e-6, 1e-5, 3e-5, 1e-4, 3e-4, 1e-3, 1e9] {
-            let ((timed, stop), used) = crate::budget::with(&Still, RunLimit::Time(seconds), None, || {
-                (run(&options), crate::budget::tree_stop())
-            });
+            let ((timed, stop), used) =
+                crate::budget::with(&Still, RunLimit::Time(seconds), None, |cx| (run(cx, &options), cx.tree_stop()));
             let stop = stop.expect("the group-tree start ran");
             stops.insert(stop);
             let tree_work = Some(stop.map_or(crate::TreeWork::Off, crate::TreeWork::At));
             let again = SolverOptions { tree_work, ..options.clone() };
-            let ((work, replayed), _) = crate::budget::with(&StoppedClock, RunLimit::Work(used.work), None, || {
-                (run(&again), crate::budget::tree_stop())
+            let ((work, replayed), _) = crate::budget::with(&StoppedClock, RunLimit::Work(used.work), None, |cx| {
+                (run(cx, &again), cx.tree_stop())
             });
             assert_eq!(replayed, Some(stop), "seconds {seconds}");
             assert_eq!(snapshot(timed), snapshot(work), "seconds {seconds}, work {}", used.work);
@@ -981,9 +996,10 @@ mod tests {
 
     #[test]
     fn combined_line_stages_replay_across_the_local_tree_allowance() {
-        let (p, s, options, _, _) = settle::tests::seed();
+        let cx = Cx::default();
+        let (p, s, options, _, _) = settle::tests::seed(cx);
         let allowance = crate::tree::Allowance { ns: 250_000, work: None };
-        let run = || lay_out(&p, &s, &options, &mut Work::default(), &Stop::default(), Some(allowance));
+        let run = |cx: Cx<'_>| lay_out(cx, &p, &s, &options, &mut Work::default(), &Stop::default(), Some(allowance));
         let clock = Ticks::default();
         let ((full, skeleton), used) = crate::budget::with(&clock, RunLimit::Time(1e9), None, run);
         let ticks = clock.elapsed() as usize;

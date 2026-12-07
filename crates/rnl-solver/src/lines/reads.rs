@@ -16,6 +16,7 @@ pub(super) fn reads_reference(r: &PointRef, reads: &impl Fn(usize) -> bool) -> b
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::budget::Cx;
     use crate::coords::Placed;
     use crate::rational::int;
     use crate::resolve::tests::{fact, instance, problem_of};
@@ -30,7 +31,7 @@ pub(super) mod tests {
         PointRef::SymbolPin { object: k, pin: 0, reference: Reference::Anonymous }
     }
 
-    pub(in crate::lines) fn fixture() -> (LevelProblem, Structure, Placed, Routing) {
+    pub(in crate::lines) fn fixture(cx: Cx<'_>) -> (LevelProblem, Structure, Placed, Routing) {
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
         p.symbols[0].pins.truncate(1);
@@ -45,8 +46,8 @@ pub(super) mod tests {
         };
         p.routes = vec![route("a", vec![pin(0), pin(1)]), route("b", vec![])];
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         let mut geometry = s.witness.clone();
         geometry.origin = vec![[int(0), int(0)], [int(10), int(0)]];
         // Pick the orientation whose outward side points left.
@@ -73,9 +74,10 @@ pub(super) mod tests {
 
     #[test]
     fn centre_scope_checks_all_nested_members_and_exact_facts_keep_all_orientations() {
+        let cx = Cx::default();
         let nested = PointRef::Centre(vec![pin(0), PointRef::Centre(vec![PointRef::Origin(1)])]);
         assert!(!reads_reference(&nested, &|k| k == 0));
-        let (mut p, _, placed, _) = fixture();
+        let (mut p, _, placed, _) = fixture(cx);
         let chosen = placed.geometry.orient[0];
         let other = Orient::ALL.into_iter().find(|o| *o != chosen).unwrap();
         p.facts = vec![fact(FactKind::Orient { object: 0, code: other })];

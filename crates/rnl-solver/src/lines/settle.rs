@@ -1,5 +1,6 @@
 //! Settle nested groups from their tables, then route and compact each completed candidate.
 
+use crate::budget::Cx;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
@@ -9,7 +10,7 @@ use rnl_runtime::geom::Orient;
 use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef, Position, ProblemWire, Sense};
 use rnl_runtime::solution::{Branch, RoutedWire, WirePoint};
 
-use crate::budget::{permit, Step as BudgetStep};
+use crate::budget::Step as BudgetStep;
 use crate::coords::{overlaps_known, Placed};
 use crate::rational::{from_f64, int, to_f64, Q};
 use crate::resolve::{point_value, Geometry};
@@ -51,24 +52,14 @@ fn combination_count(sizes: impl Iterator<Item = usize>) -> u64 {
     sizes.fold(1u64, |count, n| count.saturating_mul(n.max(1) as u64))
 }
 
-thread_local! {
-    static RELAXED: Cell<u64> = const { Cell::new(0) };
-    static ROUTED: Cell<u64> = const { Cell::new(0) };
-}
-
-/// Cost counters belong to one settling run. Restore them for reentrant solver calls
-/// and discard an interrupted run's uncharged tail before the next independent solve.
-struct Counters([u64; 2]);
-impl Counters {
-    fn enter() -> Self {
-        Self([RELAXED.with(|v| v.replace(0)), ROUTED.with(|v| v.replace(0))])
-    }
-}
-impl Drop for Counters {
-    fn drop(&mut self) {
-        RELAXED.with(|v| v.set(self.0[0]));
-        ROUTED.with(|v| v.set(self.0[1]));
-    }
+/// The relaxations and the routes of a settling run that are not charged yet: counted where they
+/// are done, deep in the evaluation of a choice, and charged by the search at its next step
+/// ([`Search::batch`], [`Search::evaluate`]). They are the run's own ([`Level`]), so a run inside
+/// another counts apart from it.
+#[derive(Default)]
+struct Counts {
+    relaxed: Cell<u64>,
+    routed: Cell<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -337,8 +328,8 @@ impl Order {
         self.off[rv] = k;
     }
 
-    fn least(&self, start: Vec<Q>) -> Option<Vec<Q>> {
-        if !permit(BudgetStep::Placement, self.n) {
+    fn least(&self, cx: Cx<'_>, relaxations: &Cell<u64>, start: Vec<Q>) -> Option<Vec<Q>> {
+        if !cx.permit(BudgetStep::Placement, self.n) {
             return None;
         }
         if self.broken {
@@ -383,7 +374,7 @@ impl Order {
             let mut cycle = false;
             let du = d[u].clone().expect("a root has a place");
             for (v, w) in &edges[u] {
-                if !permit(BudgetStep::Placement, 1) {
+                if !cx.permit(BudgetStep::Placement, 1) {
                     return None;
                 }
                 relaxed += 1;
@@ -405,7 +396,7 @@ impl Order {
                 break None;
             }
         };
-        RELAXED.with(|r| r.set(r.get() + relaxed));
+        relaxations.set(relaxations.get() + relaxed);
         out.map(|()| (0..self.n).map(|m| d[of[m].0].clone().expect("a root has a place") + &of[m].1).collect())
     }
 }
@@ -430,6 +421,8 @@ struct Level<'a> {
     levels: bool,
     bands: bool,
     others: Vec<Vec<Option<Item>>>,
+    /// The relaxations and routes not charged yet ([`Counts`]).
+    counts: Counts,
 }
 
 #[derive(Clone)]
@@ -570,12 +563,13 @@ fn freed(state: &State, own: &[usize]) -> (State, BTreeSet<usize>) {
     (out, loose)
 }
 
-fn spent(_work: &Work) -> u64 {
-    crate::budget::consumed()
+fn spent(cx: Cx<'_>, _work: &Work) -> u64 {
+    cx.consumed()
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn settle(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     tree: &Placed,
@@ -587,11 +581,7 @@ pub(crate) fn settle(
     work: &mut Work,
     stop: &Stop,
 ) -> Result<Settled, String> {
-    let _counters = Counters::enter();
-    if !crate::budget::permit_size(
-        BudgetStep::Candidate,
-        crate::annotation::with_estimated_work(problem.objects.len(), problem),
-    ) {
+    if !cx.permit_size(BudgetStep::Candidate, crate::annotation::with_estimated_work(problem.objects.len(), problem)) {
         return Err("budget exhausted".into());
     }
     let (arr, nodes) = (&arrangement.0, &arrangement.1);
@@ -607,7 +597,7 @@ pub(crate) fn settle(
         hung: BTreeMap::new(),
         leaves: BTreeSet::new(),
         edges: vec![Vec::new(); problem.facts.len()],
-        implied_alignments: super::distribution::alignments(problem, s)
+        implied_alignments: super::distribution::alignments(cx, problem, s)
             .ok_or_else(|| "budget exhausted while deriving distribution alignments".to_string())?
             .into_iter()
             .map(|a| Edge { axis: a.axis, from: a.from, to: a.to, gap: None, sides: (0, 0) })
@@ -618,6 +608,7 @@ pub(crate) fn settle(
         levels: true,
         bands: true,
         others: others.iter().map(|a| a.lists.clone()).collect(),
+        counts: Counts::default(),
     };
     lv.nearest = lv.nearest_pins();
     let mut own = vec![Vec::new(); nodes.nodes.len()];
@@ -705,7 +696,7 @@ pub(crate) fn settle(
         kids,
         lists: arr.lists.clone(),
     };
-    let back = given.is_none() && crate::budget::current_limit().or(options.run_limit) != Some(crate::RunLimit::Seed);
+    let back = given.is_none() && cx.current_limit().or(options.run_limit) != Some(crate::RunLimit::Seed);
     let tries: &[bool] = if given.is_some_and(|t| !t.levels) { &[false] } else { &[true, false] };
     for &levels in tries {
         lv.levels = levels;
@@ -726,19 +717,19 @@ pub(crate) fn settle(
             lost: Vec::new(),
             fallback: Vec::new(),
             trials: BTreeMap::new(),
-            start: spent(work),
+            start: spent(cx, work),
             tally: Tally::new(problem.objects.len()),
             made: 0,
             better_at: 0,
             made_at: BTreeMap::new(),
         };
-        let mut id = search.node(0, state.clone(), Vec::new());
+        let mut id = search.node(cx, 0, state.clone(), Vec::new());
         let mut failed = None;
         loop {
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 break;
             }
-            search.batch(id, search.batch, true, work, stop)?;
+            search.batch(cx, id, search.batch, true, work, stop)?;
             if search.nodes[id].step + 1 == search.steps.len() {
                 break;
             }
@@ -746,17 +737,13 @@ pub(crate) fn settle(
                 failed = Some(search.steps[search.nodes[id].step]);
                 break;
             };
-            id = search.carry(id, r);
+            id = search.carry(cx, id, r);
         }
-        if !crate::budget::stopped()
-            && search.best.is_none()
-            && levels
-            && search.cores.iter().any(|c| !c.levels.is_empty())
-        {
+        if !cx.stopped() && search.best.is_none() && levels && search.cores.iter().any(|c| !c.levels.is_empty()) {
             continue;
         }
         if let (Some(n), false) = (failed, back) {
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 return Err("budget exhausted before the line search made a complete solution".to_string());
             }
             return Err(format!("{} could not be placed and routed in any orientation tried", lv.name(n)));
@@ -764,21 +751,21 @@ pub(crate) fn settle(
         let mut end = SearchEnd::Limit;
         if back {
             loop {
-                if !crate::budget::stopped() && search.patient() {
+                if !cx.stopped() && search.patient() {
                     end = SearchEnd::Patient;
                     break;
                 }
-                if stop.reached(work) {
+                if stop.reached(cx, work) {
                     break;
                 }
                 let Some(id) = search.pick() else {
                     end = SearchEnd::Exhausted;
                     break;
                 };
-                search.visit(id, work, stop)?;
+                search.visit(cx, id, work, stop)?;
             }
         }
-        let mut settled = search.finish(end, work)?;
+        let mut settled = search.finish(cx, end, work)?;
         if !levels && given.is_none() {
             settled.notes.push(
                 "lines: the level's groups made no complete solution with their elements at one depth on one line \
@@ -792,13 +779,13 @@ pub(crate) fn settle(
 }
 
 impl Search<'_, '_> {
-    fn node(&mut self, step: usize, state: State, path: Vec<usize>) -> usize {
-        let core = self.core_for(step, &state);
+    fn node(&mut self, cx: Cx<'_>, step: usize, state: State, path: Vec<usize>) -> usize {
+        let core = self.core_for(cx, step, &state);
         self.nodes.push(Node { step, state, core, path, carried: BTreeSet::new(), visits: 0 });
         self.nodes.len() - 1
     }
 
-    fn core_for(&mut self, step: usize, state: &State) -> usize {
+    fn core_for(&mut self, cx: Cx<'_>, step: usize, state: &State) -> usize {
         let s = self.lv.s;
         let n = self.steps[step];
         let kids: Vec<(usize, usize)> =
@@ -836,14 +823,14 @@ impl Search<'_, '_> {
                 core.others.push(other);
             }
         }
-        self.prepare(&mut core, state, &key.2, &BTreeSet::new());
+        self.prepare(cx, &mut core, state, &key.2, &BTreeSet::new());
         self.cores.push(core);
         self.keys.insert(key, self.cores.len() - 1);
         self.cores.len() - 1
     }
 
-    fn prepare(&mut self, core: &mut Core, state: &State, fixed: &[(usize, u8)], loose: &BTreeSet<usize>) {
-        let _span = crate::profile::part("search");
+    fn prepare(&mut self, cx: Cx<'_>, core: &mut Core, state: &State, fixed: &[(usize, u8)], loose: &BTreeSet<usize>) {
+        let _span = crate::profile::part(cx, "search");
         let lv = self.lv;
         let n = core.n;
         core.units = core.own.iter().map(|&k| Unit::Leaf(k)).chain(core.kids.iter().map(|&c| Unit::Block(c))).collect();
@@ -859,13 +846,13 @@ impl Search<'_, '_> {
                 let (classes, ways) = lv.open_of(&core.own);
                 let room = self.listed.room(combo_bytes(classes.len(), ways.len()));
                 let (list, classes, open_ways, total) =
-                    lv.combos(&core.own, &state.values, &state.ways, &state.ori, &state.settled, loose, room);
+                    lv.combos(cx, &core.own, &state.values, &state.ways, &state.ori, &state.settled, loose, room);
                 let x = (Rc::new(list), classes, open_ways, total);
                 self.listed.insert(listed_key, x.clone());
-                if crate::profile::enabled() {
+                if crate::profile::enabled(cx) {
                     let (count, bytes) = self.listed.held();
-                    crate::profile::max("listed_live_entries", count as u64);
-                    crate::profile::max("listed_logical_bytes", bytes as u64);
+                    crate::profile::max(cx, "listed_live_entries", count as u64);
+                    crate::profile::max(cx, "listed_logical_bytes", bytes as u64);
                 }
                 x
             }
@@ -1007,24 +994,32 @@ impl Search<'_, '_> {
         }
     }
 
-    fn batch(&mut self, id: usize, size: usize, force: bool, work: &mut Work, stop: &Stop) -> Result<(), String> {
+    fn batch(
+        &mut self,
+        cx: Cx<'_>,
+        id: usize,
+        size: usize,
+        force: bool,
+        work: &mut Work,
+        stop: &Stop,
+    ) -> Result<(), String> {
         let c = self.nodes[id].core;
         loop {
             // a trial stopped between its halves is still settled below: the solutions of its first
             // half are held in it, and the best may be among them
             let halfway = self.trials.get(&c).is_some_and(|t| t.tried.is_some());
-            if crate::budget::stopped() && !halfway {
+            if cx.stopped() && !halfway {
                 return Ok(());
             }
             let first = self.cores[c].batches == 0;
             let made_before = self.cores[c].results.len();
             let (mut count, mut beyond, mut missed) = (0, 0, 0);
             while count < size && missed < size {
-                let relaxed = RELAXED.with(|r| r.replace(0));
-                crate::profile::add("relaxations_between", relaxed);
-                self.tally.charge(work, Step::Relaxation, relaxed);
+                let relaxed = self.lv.counts.relaxed.replace(0);
+                crate::profile::add(cx, "relaxations_between", relaxed);
+                self.tally.charge(cx, work, Step::Relaxation, relaxed);
                 let placed = !self.cores[c].results.is_empty();
-                if stop.reached(work) {
+                if stop.reached(cx, work) {
                     if !force || placed || beyond >= size {
                         break;
                     }
@@ -1037,7 +1032,7 @@ impl Search<'_, '_> {
                 // more than give new placements, and a batch that ran through them would hold the
                 // search at that group; before, the batch goes on, so that its first one, which the
                 // trial of the group's bands is settled by, has a placement where one can be made
-                match self.evaluate(id, choice, work)? {
+                match self.evaluate(cx, id, choice, work)? {
                     Came::Anew => (count, missed) = (count + 1, 0),
                     Came::Unplaced => missed += 1,
                     Came::Same if !self.cores[c].results.is_empty() => missed += 1,
@@ -1138,7 +1133,7 @@ impl Search<'_, '_> {
                 let blocks: BTreeSet<usize> = stretch.iter().map(|&(k, _)| k).chain(dissolve.iter().copied()).collect();
                 self.dissolve(&mut other, &state, &blocks);
                 other.batches = 0;
-                self.prepare(&mut other, &state, &fixed, &BTreeSet::new());
+                self.prepare(cx, &mut other, &state, &fixed, &BTreeSet::new());
                 self.trials.insert(c, Trial { other, tried: None, made: self.outcomes.len() });
             }
             for &(k, a) in &stretch {
@@ -1157,7 +1152,7 @@ impl Search<'_, '_> {
             }
             core.batches = 0;
             let (given, loose) = freed(&state, &core.own);
-            self.prepare(&mut core, &given, &fixed, &loose);
+            self.prepare(cx, &mut core, &given, &fixed, &loose);
             self.cores[c] = core;
             if root {
                 let (old, rest): (Vec<_>, Vec<_>) =
@@ -1214,8 +1209,8 @@ impl Search<'_, '_> {
         core.others.clear();
     }
 
-    fn evaluate(&mut self, id: usize, choice: Choice, work: &mut Work) -> Result<Came, String> {
-        if !crate::budget::permit_size(
+    fn evaluate(&mut self, cx: Cx<'_>, id: usize, choice: Choice, work: &mut Work) -> Result<Came, String> {
+        if !cx.permit_size(
             BudgetStep::Candidate,
             crate::annotation::with_estimated_work(self.lv.problem.objects.len(), self.lv.problem),
         ) {
@@ -1248,10 +1243,11 @@ impl Search<'_, '_> {
                 }
             }
         }
-        let span = crate::profile::part("place");
+        let span = crate::profile::part(cx, "place");
         let list = core.table(choice.1.get(3).copied().unwrap_or(0)).cloned();
         let list = list.as_ref();
         let evaluated = lv.evaluate(
+            cx,
             n,
             &core.units,
             &ori,
@@ -1266,17 +1262,17 @@ impl Search<'_, '_> {
             &choice.2,
             &mut core.seen,
         );
-        let relaxed = RELAXED.with(|r| r.replace(0));
-        crate::profile::add("relaxations", relaxed);
+        let relaxed = self.lv.counts.relaxed.replace(0);
+        crate::profile::add(cx, "relaxations", relaxed);
         drop(span);
         let tally = &mut self.tally;
-        tally.charge(work, Step::Choice, 1);
-        tally.charge(work, Step::Relaxation, relaxed);
-        tally.charge(work, Step::Route, ROUTED.with(|r| r.replace(0)));
+        tally.charge(cx, work, Step::Choice, 1);
+        tally.charge(cx, work, Step::Relaxation, relaxed);
+        tally.charge(cx, work, Step::Route, self.lv.counts.routed.replace(0));
         let first = !choice.1.iter().any(|&g| g > 0) && choice.2.is_empty();
         let t = match evaluated {
             Evaluated::Unplaced(steps, bounds) => {
-                tally.charge(work, Step::Expansion, steps);
+                tally.charge(cx, work, Step::Expansion, steps);
                 let at = 1;
                 if bounds.as_ref().is_some_and(|b| b.0.get(at) == Some(&2)) && choice.1.get(at) == Some(&0) {
                     let mut gaps = choice.1.clone();
@@ -1295,7 +1291,7 @@ impl Search<'_, '_> {
             Evaluated::Done(t) => *t,
         };
         core.tried += 1;
-        tally.charge(work, Step::Expansion, t.routed.expansions);
+        tally.charge(cx, work, Step::Expansion, t.routed.expansions);
         let (combo_values, combo_ways) = (combo.0, combo.1);
         let units = core.units.clone();
         let own = core.own.clone();
@@ -1323,35 +1319,35 @@ impl Search<'_, '_> {
                     levels.extend(state.blocks[b].0.levels.iter().copied());
                 }
             }
-            let span = crate::profile::part("coords");
+            let span = crate::profile::part(cx, "coords");
             let (pivots, relaxations) = (work.pivots, work.astar_expansions);
-            let mut made = compact_strict(problem, s, &placed, &routing, self.options, work, part, &levels);
-            super::written::defaults(problem, s, &made.placed, &mut made.routing, within, false);
+            let mut made = compact_strict(cx, problem, s, &placed, &routing, self.options, work, part, &levels);
+            super::written::defaults(cx, problem, s, &made.placed, &mut made.routing, within, false);
             let (pivots, relaxations) = (work.pivots - pivots, work.astar_expansions - relaxations);
-            crate::profile::add("merge_pivots", pivots);
-            crate::profile::add("merge_pivot_rows", made.pivot_rows);
-            crate::profile::add("merge_relaxations", relaxations);
+            crate::profile::add(cx, "merge_pivots", pivots);
+            crate::profile::add(cx, "merge_pivot_rows", made.pivot_rows);
+            crate::profile::add(cx, "merge_relaxations", relaxations);
             drop(span);
-            self.tally.charge(work, Step::Merge, 1);
-            self.tally.charge(work, Step::MergePivotRow, made.pivot_rows);
-            self.tally.charge(work, Step::MergeRelaxation, relaxations);
+            self.tally.charge(cx, work, Step::Merge, 1);
+            self.tally.charge(cx, work, Step::MergePivotRow, made.pivot_rows);
+            self.tally.charge(cx, work, Step::MergeRelaxation, relaxations);
             Some(made)
         } else {
             None
         };
 
-        let span = crate::profile::part("score");
+        let span = crate::profile::part(cx, "score");
         let lab = match &made {
-            Some(m) => lab_order(problem, s, &m.placed, &m.routing, &lv.ranking, within),
-            None => lab_order(problem, s, &placed, &routing, &lv.ranking, within),
+            Some(m) => lab_order(cx, problem, s, &m.placed, &m.routing, &lv.ranking, within),
+            None => lab_order(cx, problem, s, &placed, &routing, &lv.ranking, within),
         };
         drop(span);
         let failed = made.as_ref().is_some_and(|m| m.failed);
         // a drawing that reads as connected where it is not is wrong: of the level's drawings, one
         // without is taken first
         let joins = match (&made, root) {
-            (Some(m), true) => crate::score::drawn(problem, s, &m.placed.geometry, &m.routing)
-                .map_or(0, |w| crate::score::false_joins(problem, s, &m.placed.origins, &m.placed.geometry, &w)),
+            (Some(m), true) => crate::score::drawn(cx, problem, s, &m.placed.geometry, &m.routing)
+                .map_or(0, |w| crate::score::false_joins(cx, problem, s, &m.placed.origins, &m.placed.geometry, &w)),
             _ => 0,
         };
         // the unified key's first layers: the facts broken, then the false joins, then the facts of
@@ -1389,7 +1385,7 @@ impl Search<'_, '_> {
         }
         all.sort_unstable();
         let group = GroupSettled { name: lv.name(n), own: own.iter().copied().filter(drawn).collect(), all };
-        if crate::budget::stopped() || score.4.interrupted {
+        if cx.stopped() || score.4.interrupted {
             return Ok(Came::Same);
         }
         if first {
@@ -1417,7 +1413,7 @@ impl Search<'_, '_> {
         });
         self.cores[c].results.push(o);
         if root {
-            self.solutions.push((o, spent(work) - self.start, id));
+            self.solutions.push((o, spent(cx, work) - self.start, id));
             self.made += 1;
             self.made_at.insert(o, self.made);
             if self.best.is_none_or(|b| self.outcomes[o].score < self.outcomes[b].score) {
@@ -1438,7 +1434,7 @@ impl Search<'_, '_> {
             .min_by(|&a, &b| self.outcomes[a].score.cmp(&self.outcomes[b].score).then(a.cmp(&b)))
     }
 
-    fn carry(&mut self, id: usize, o: usize) -> usize {
+    fn carry(&mut self, cx: Cx<'_>, id: usize, o: usize) -> usize {
         self.nodes[id].carried.insert(o);
         let mut state = self.nodes[id].state.clone();
         let out = &self.outcomes[o];
@@ -1466,7 +1462,7 @@ impl Search<'_, '_> {
         let mut path = self.nodes[id].path.clone();
         path.push(o);
         let step = self.nodes[id].step + 1;
-        self.node(step, state, path)
+        self.node(cx, step, state, path)
     }
 
     fn best_path(&self) -> (Vec<usize>, Option<usize>) {
@@ -1503,32 +1499,32 @@ impl Search<'_, '_> {
         pick.map(|p| p.4)
     }
 
-    fn visit(&mut self, id: usize, work: &mut Work, stop: &Stop) -> Result<(), String> {
+    fn visit(&mut self, cx: Cx<'_>, id: usize, work: &mut Work, stop: &Stop) -> Result<(), String> {
         self.nodes[id].visits += 1;
 
         let last = self.steps.len() - 1;
         let core = &self.cores[self.nodes[id].core];
         let left = !core.exhausted || !core.queue.is_empty() || !core.spread.is_empty();
         if self.nodes[id].step == last {
-            return self.batch(id, self.batch, false, work, stop);
+            return self.batch(cx, id, self.batch, false, work, stop);
         }
         let uncarried = self.best_uncarried(id).is_some();
         if left && (!uncarried || self.nodes[id].visits % 2 == 1) {
-            self.batch(id, self.batch, false, work, stop)?;
+            self.batch(cx, id, self.batch, false, work, stop)?;
         }
         let mut id = id;
         while let Some(o) = self.best_uncarried(id) {
-            id = self.carry(id, o);
+            id = self.carry(cx, id, o);
             let c = self.nodes[id].core;
             if self.cores[c].batches == 0 {
-                if stop.reached(work) {
+                if stop.reached(cx, work) {
                     return Ok(());
                 }
                 let n = self.cores[c].n;
                 let known =
                     self.learned.range((n, Vec::new(), Vec::new())..(n + 1, Vec::new(), Vec::new())).next().is_some();
                 let size = if known { (self.batch / PROBE).max(1) } else { self.batch };
-                self.batch(id, size, false, work, stop)?;
+                self.batch(cx, id, size, false, work, stop)?;
             }
             if self.nodes[id].step == last {
                 break;
@@ -1555,7 +1551,7 @@ impl Search<'_, '_> {
         }
     }
 
-    fn finish(mut self, end: SearchEnd, work: &Work) -> Result<Settled, String> {
+    fn finish(mut self, cx: Cx<'_>, end: SearchEnd, work: &Work) -> Result<Settled, String> {
         let drawing = |o: usize| {
             let s = &self.outcomes[o].score;
             (s.0, (s.1 .0, s.1 .1, s.1 .2), s.3, s.2, &s.4, s.5)
@@ -1582,7 +1578,7 @@ impl Search<'_, '_> {
         }
         let (lv, problem, s) = (self.lv, self.lv.problem, self.lv.s);
         let Some(best) = self.best else {
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 return Err("budget exhausted before the line search made a complete solution".to_string());
             }
             return Err("the level's group could not be placed and routed in any orientation tried".to_string());
@@ -1732,12 +1728,12 @@ impl Search<'_, '_> {
             crate::driver::count(self.solutions.len(), "complete solution"),
             crate::driver::count(tried, "choice"),
             crate::driver::count(self.steps.len(), "group"),
-            spent(work) - self.start,
+            spent(cx, work) - self.start,
             found + 1,
             self.solutions[found].1,
             if self.given.is_some() {
                 "the choices were given".to_string()
-            } else if crate::budget::current_limit().or(self.options.run_limit) == Some(crate::RunLimit::Seed) {
+            } else if cx.current_limit().or(self.options.run_limit) == Some(crate::RunLimit::Seed) {
                 "the first alone, as the search is to make its first candidates only".to_string()
             } else if end == SearchEnd::Exhausted {
                 "every choice of every group in every setting was tried".to_string()
@@ -2283,7 +2279,7 @@ impl Level<'_> {
                 }
                 while let Some(u) = queue.pop_front() {
                     let du = d[u].clone().expect("reached");
-                    RELAXED.with(|r| r.set(r.get() + adj[u].len() as u64));
+                    self.counts.relaxed.set(self.counts.relaxed.get() + adj[u].len() as u64);
                     for (v, w) in &adj[u] {
                         let c = &du + w;
                         if *v == p || d[*v].as_ref().is_some_and(|x| c <= *x) {
@@ -2453,6 +2449,7 @@ impl Level<'_> {
     #[allow(clippy::too_many_arguments)]
     fn combos(
         &self,
+        cx: Cx<'_>,
         own_leaves: &[usize],
         values: &[Orient],
         ways: &[usize],
@@ -2478,12 +2475,12 @@ impl Level<'_> {
             _ => false,
         };
         let free: Vec<usize> = open_ways.iter().copied().filter(|&i| !chosen(i)).collect();
-        let (mut way_sets, mut cut) = way_sets(s, ways, &free);
+        let (mut way_sets, mut cut) = way_sets(cx, s, ways, &free);
         let free_ways = way_sets.clone();
         'turned: for &i in open_ways.iter().filter(|&&i| chosen(i)) {
             for w in &free_ways {
                 for t in (0..s.open.ways[i].count).filter(|&t| t != ways[i]) {
-                    if way_sets.len() >= WAY_SETS || !permit(BudgetStep::Structure, s.objects.len()) {
+                    if way_sets.len() >= WAY_SETS || !cx.permit(BudgetStep::Structure, s.objects.len()) {
                         cut = true;
                         break 'turned;
                     }
@@ -2510,7 +2507,7 @@ impl Level<'_> {
         let mut total = 0u64;
         let mut unlisted = 0u64;
         'listing: for w in &way_sets {
-            if out.len() >= limit || !permit(BudgetStep::Structure, s.objects.len()) {
+            if out.len() >= limit || !cx.permit(BudgetStep::Structure, s.objects.len()) {
                 cut = true;
                 break;
             }
@@ -2528,7 +2525,7 @@ impl Level<'_> {
                 let mut dom = current_order(s, class);
                 dom.sort_by_key(|(v, r)| (*r, ORDER.iter().position(|o| o == v)));
                 for (v, current) in dom {
-                    if !super::cost::listing(s.objects.len()) {
+                    if !super::cost::listing(cx, s.objects.len()) {
                         cut = true;
                         break 'listing;
                     }
@@ -2536,7 +2533,7 @@ impl Level<'_> {
                     trial[c] = v;
                     let ori = orientations_given(s, &trial, w);
                     if !fits(&ori, &class.members)
-                        || !allowed(problem, s, class.members.iter().map(|&(m, _)| (m, ori[m])))
+                        || !allowed(cx, problem, s, class.members.iter().map(|&(m, _)| (m, ori[m])))
                     {
                         continue;
                     }
@@ -2591,7 +2588,7 @@ impl Level<'_> {
             let mut index: Vec<usize> = home.iter().map(|h| h.unwrap_or(0)).collect();
             let mut m = 0;
             loop {
-                if out.len() >= limit || !super::cost::listing(s.objects.len()) {
+                if out.len() >= limit || !super::cost::listing(cx, s.objects.len()) {
                     cut = true;
                     break 'listing;
                 }
@@ -2610,7 +2607,7 @@ impl Level<'_> {
                 let every: Vec<(usize, Orient)> = (0..ori.len()).map(|m| (m, ori[m])).collect();
                 // List-valued ORIENT facts may have no free class at all, while
                 // ORIENT-RELATION alternatives change a class's member labels.
-                if fits(&ori, &every) && allowed(problem, s, own_leaves.iter().map(|&m| (m, ori[m]))) {
+                if fits(&ori, &every) && allowed(cx, problem, s, own_leaves.iter().map(|&m| (m, ori[m]))) {
                     let mut look = Look::new();
                     for &m in own_leaves {
                         look.row(&drawn(m, ori[m]));
@@ -2742,6 +2739,7 @@ impl Level<'_> {
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &self,
+        cx: Cx<'_>,
         _n: usize,
         units: &[Unit],
         ori: &[Orient],
@@ -3004,7 +3002,7 @@ impl Level<'_> {
                         if !chain.iter().any(|b| b.0 == a) {
                             continue;
                         }
-                        match orders[a].least(places[a].clone()) {
+                        match orders[a].least(cx, &self.counts.relaxed, places[a].clone()) {
                             Some(v) => next[a] = v,
                             None => kept = false,
                         }
@@ -3037,7 +3035,7 @@ impl Level<'_> {
                     if !bounds.iter().any(|b| b.0 == a) {
                         continue;
                     }
-                    match orders[a].least(places[a].clone()) {
+                    match orders[a].least(cx, &self.counts.relaxed, places[a].clone()) {
                         Some(v) => next[a] = v,
                         None => kept = false,
                     }
@@ -3083,13 +3081,13 @@ impl Level<'_> {
             }
             if !held.is_empty() {
                 // a second placement the limit stopped leaves the first as it was
-                if let Some((kept, refused)) = first.take().filter(|_| crate::budget::stopped()) {
+                if let Some((kept, refused)) = first.take().filter(|_| cx.stopped()) {
                     (orders, places, left_out, table_out, level_out, dissolve, stretch, by_facts) = kept;
                     (layering.refused, apart.1, level.refused) = refused;
                 }
                 break;
             }
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 break;
             }
             // a DISTRIBUTE the placement left out, or with a step of less than one, is not held
@@ -3156,7 +3154,7 @@ impl Level<'_> {
                     } else {
                         trial.at_least(&tb[along], &ta[along], int(1));
                     }
-                    if let Some(v) = trial.least(places[along].clone()) {
+                    if let Some(v) = trial.least(cx, &self.counts.relaxed, places[along].clone()) {
                         orders[along] = trial;
                         places[along] = v;
                     }
@@ -3185,7 +3183,7 @@ impl Level<'_> {
                         }
                         let mut trial = orders[axis].clone();
                         trial.equal(&ta, &tb);
-                        if let Some(v) = trial.least(places[axis].clone()) {
+                        if let Some(v) = trial.least(cx, &self.counts.relaxed, places[axis].clone()) {
                             orders[axis] = trial;
                             places[axis] = v;
                             break;
@@ -3208,7 +3206,7 @@ impl Level<'_> {
                         let (lo, hi) = if ahead == (sense > 0) { (&tf, &tt) } else { (&tt, &tf) };
                         let mut trial = orders[axis].clone();
                         trial.at_least(lo, hi, int(1));
-                        if let Some(v) = trial.least(places[axis].clone()) {
+                        if let Some(v) = trial.least(cx, &self.counts.relaxed, places[axis].clone()) {
                             orders[axis] = trial;
                             places[axis] = v;
                         }
@@ -3256,7 +3254,7 @@ impl Level<'_> {
             }
             let mut trial = orders[*a].clone();
             trial.equal(ta, tb);
-            match trial.least(places[*a].clone()) {
+            match trial.least(cx, &self.counts.relaxed, places[*a].clone()) {
                 Some(v) => {
                     orders[*a] = trial;
                     places[*a] = v;
@@ -3325,7 +3323,7 @@ impl Level<'_> {
                 let mut trial = orders[along].clone();
                 trial.at_least(&lo, &at[along], int(1));
                 trial.at_least(&at[along], &hi, int(1));
-                match trial.least(places[along].clone()) {
+                match trial.least(cx, &self.counts.relaxed, places[along].clone()) {
                     Some(v) => {
                         orders[along] = trial;
                         places[along] = v;
@@ -3381,7 +3379,7 @@ impl Level<'_> {
                 }
                 let mut trial = orders[a].clone();
                 trial.equal(&t, &me);
-                match trial.least(places[a].clone()) {
+                match trial.least(cx, &self.counts.relaxed, places[a].clone()) {
                     Some(v) => {
                         orders[a] = trial;
                         places[a] = v;
@@ -3432,7 +3430,7 @@ impl Level<'_> {
                 for (_, t) in pins {
                     let mut trial = orders[a].clone();
                     trial.equal(&t, &me);
-                    if let Some(v) = trial.least(places[a].clone()) {
+                    if let Some(v) = trial.least(cx, &self.counts.relaxed, places[a].clone()) {
                         orders[a] = trial;
                         places[a] = v;
                         break;
@@ -3523,7 +3521,7 @@ impl Level<'_> {
                     if !bounds.iter().any(|b| b.0 == a) {
                         continue;
                     }
-                    match orders[a].least(places[a].clone()) {
+                    match orders[a].least(cx, &self.counts.relaxed, places[a].clone()) {
                         Some(v) => next[a] = v,
                         None => kept = false,
                     }
@@ -3554,7 +3552,7 @@ impl Level<'_> {
             }
             let mut trial = orders[a].clone();
             trial.at_least(&At { unit: hi, off: Q::zero() }, &At { unit: lo, off: Q::zero() }, Q::zero());
-            if let Some(v) = trial.least(places[a].clone()) {
+            if let Some(v) = trial.least(cx, &self.counts.relaxed, places[a].clone()) {
                 orders[a] = trial;
                 places[a] = v;
             }
@@ -3585,7 +3583,7 @@ impl Level<'_> {
             for (_, a, lo, hi) in ways {
                 let saved = orders[a].clone();
                 orders[a].at_least(&edge(lo, a + 2), &edge(hi, a), int(gap));
-                if let Some(v) = orders[a].least(places[a].clone()) {
+                if let Some(v) = orders[a].least(cx, &self.counts.relaxed, places[a].clone()) {
                     places[a] = v;
                     done = true;
                     break;
@@ -3640,7 +3638,7 @@ impl Level<'_> {
             }
             objects.insert(*k);
         }
-        objects = geometry_members(problem, &objects);
+        objects = geometry_members(cx, problem, &objects);
         let mut fixed: Vec<(usize, Vec<[Q; 2]>)> = Vec::new();
         let mut inner: Vec<track::GroupIn> = Vec::new();
         let mut bbox: Option<[Q; 4]> = None;
@@ -3669,7 +3667,7 @@ impl Level<'_> {
         };
         for (i, route) in problem.routes.iter().enumerate() {
             if complete_auto_route(route, &refs[i]) {
-                layout.nets[i].preferred = crate::route::default_candidate(&layout, i);
+                layout.nets[i].preferred = crate::route::default_candidate(cx, &layout, i);
             }
         }
         let input = track::Input {
@@ -3686,10 +3684,10 @@ impl Level<'_> {
             lenient: !root,
             reroute: self.reroute,
         };
-        let span = crate::profile::part("route");
-        ROUTED.with(|r| r.set(r.get() + 1));
-        let routed = track::route(&input);
-        crate::profile::add("expansions", routed.expansions);
+        let span = crate::profile::part(cx, "route");
+        self.counts.routed.set(self.counts.routed.get() + 1);
+        let routed = track::route(cx, &input);
+        crate::profile::add(cx, "expansions", routed.expansions);
         drop(span);
 
         if routed.failed.is_some() {
@@ -3964,10 +3962,10 @@ fn ref_pin(r: &PointRef) -> Option<(usize, usize)> {
 }
 
 /// Drawing scope follows geometric dependencies, without introducing connections.
-fn geometry_members(problem: &LevelProblem, members: &BTreeSet<usize>) -> BTreeSet<usize> {
+fn geometry_members(cx: Cx<'_>, problem: &LevelProblem, members: &BTreeSet<usize>) -> BTreeSet<usize> {
     let mut out = members.clone();
     loop {
-        if !permit(BudgetStep::Structure, problem.objects.len()) {
+        if !cx.permit(BudgetStep::Structure, problem.objects.len()) {
             return out;
         }
         let before = out.len();
@@ -4141,7 +4139,7 @@ fn ways_fit(s: &Structure, way_of: &BTreeMap<usize, usize>, w: &[usize]) -> bool
     })
 }
 
-fn way_sets(s: &Structure, ways: &[usize], free: &[usize]) -> (Vec<Vec<usize>>, bool) {
+fn way_sets(cx: Cx<'_>, s: &Structure, ways: &[usize], free: &[usize]) -> (Vec<Vec<usize>>, bool) {
     use crate::model::OrientEffect;
     let n = s.objects.len();
     let definite = |e: &OrientEffect| matches!(e, OrientEffect::Fix { .. } | OrientEffect::Relate { .. });
@@ -4166,7 +4164,7 @@ fn way_sets(s: &Structure, ways: &[usize], free: &[usize]) -> (Vec<Vec<usize>>, 
         cut: bool,
     }
     impl Walk<'_> {
-        fn step(&mut self, depth: usize, classes: &crate::orient::OrientClasses, now: &mut Vec<usize>) {
+        fn step(&mut self, cx: Cx<'_>, depth: usize, classes: &crate::orient::OrientClasses, now: &mut Vec<usize>) {
             if depth == self.free.len() {
                 self.out.push(now.clone());
                 return;
@@ -4174,7 +4172,7 @@ fn way_sets(s: &Structure, ways: &[usize], free: &[usize]) -> (Vec<Vec<usize>>, 
             let i = self.free[depth];
             let way = &self.s.open.ways[i];
             for t in 0..way.count {
-                if !permit(BudgetStep::Structure, self.s.objects.len()) {
+                if !cx.permit(BudgetStep::Structure, self.s.objects.len()) {
                     self.cut = true;
                     return;
                 }
@@ -4190,13 +4188,13 @@ fn way_sets(s: &Structure, ways: &[usize], free: &[usize]) -> (Vec<Vec<usize>>, 
                     || crate::search_choices::take(&mut next, &unit.orient, way.fact).is_ok();
                 if fits {
                     now[i] = t;
-                    self.step(depth + 1, &next, now);
+                    self.step(cx, depth + 1, &next, now);
                 }
             }
         }
     }
     let mut walk = Walk { s, free, out: Vec::new(), nodes: 0, cut: false };
-    walk.step(0, &base, &mut ways.to_vec());
+    walk.step(cx, 0, &base, &mut ways.to_vec());
     (walk.out, walk.cut)
 }
 
@@ -4241,42 +4239,45 @@ pub(super) mod tests {
     /// furthest of its members asks, and the bounds leaving any member move all of them.
     #[test]
     fn equal_units_move_as_one_class() {
+        let cx = Cx::default();
         let mut o = Order::new(4);
         // place(1) + 1 = place(0); place(2) ≥ place(1) + 3; place(3) = place(2)
         o.equal(&at(0, 0), &at(1, 1));
         o.at_least(&at(1, 0), &at(2, 0), int(3));
         o.equal(&at(2, 0), &at(3, 0));
-        assert_eq!(o.least(places(&[0, 5, 0, 0])), Some(places(&[6, 5, 8, 8])));
-        assert_eq!(o.least(places(&[0, 0, 0, 10])), Some(places(&[1, 0, 10, 10])));
+        assert_eq!(o.least(cx, &Cell::default(), places(&[0, 5, 0, 0])), Some(places(&[6, 5, 8, 8])));
+        assert_eq!(o.least(cx, &Cell::default(), places(&[0, 0, 0, 10])), Some(places(&[1, 0, 10, 10])));
         // a unit equal to itself asks nothing
         o.equal(&at(0, 0), &at(0, 2));
-        assert_eq!(o.least(places(&[0, 5, 0, 0])), Some(places(&[6, 5, 8, 8])));
+        assert_eq!(o.least(cx, &Cell::default(), places(&[0, 5, 0, 0])), Some(places(&[6, 5, 8, 8])));
     }
 
     /// No places keep equalities that contradict one another, a positive bound between members
     /// of one class, or a positive cycle of bounds between classes.
     #[test]
     fn contradicting_orders_have_no_places() {
+        let cx = Cx::default();
         let start = || places(&[0, 0, 0]);
         let mut o = Order::new(3);
         o.equal(&at(0, 0), &at(1, 0));
         o.equal(&at(1, 0), &at(2, 0));
         o.at_least(&at(0, 0), &at(2, 0), int(0));
-        assert_eq!(o.least(start()), Some(start()));
+        assert_eq!(o.least(cx, &Cell::default(), start()), Some(start()));
         let mut broken = o.clone();
         broken.equal(&at(0, 0), &at(2, 1));
-        assert_eq!(broken.least(start()), None);
+        assert_eq!(broken.least(cx, &Cell::default(), start()), None);
         let mut inside = o.clone();
         inside.at_least(&at(0, 0), &at(2, 0), int(1));
-        assert_eq!(inside.least(start()), None);
+        assert_eq!(inside.least(cx, &Cell::default(), start()), None);
         let mut cycle = Order::new(3);
         cycle.equal(&at(0, 0), &at(1, 0));
         cycle.at_least(&at(1, 0), &at(2, 0), int(1));
         cycle.at_least(&at(2, 0), &at(0, 0), int(1));
-        assert_eq!(cycle.least(start()), None);
+        assert_eq!(cycle.least(cx, &Cell::default(), start()), None);
     }
 
     pub(in crate::lines) fn seed(
+        cx: Cx<'_>,
     ) -> (LevelProblem, Structure, SolverOptions, crate::tree::Evaluated, (Arrangement, GroupTree)) {
         let mut p = problem_of(
             vec![instance(), instance()],
@@ -4304,19 +4305,20 @@ pub(super) mod tests {
         }];
         let mut options = SolverOptions::without_time_limit();
         options.run_limit = Some(RunLimit::Seed);
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        let s = crate::search_choices::for_layout(&s, &mut Work::default());
-        let tree = crate::tree::Tree::new(&p, &s, &options);
-        let arr = tree.first(&mut Work::default());
-        let (start, _) = tree.evaluate_rounds(&arr, 0, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
+        let tree = crate::tree::Tree::new(cx, &p, &s, &options);
+        let arr = tree.first(cx, &mut Work::default());
+        let (start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
         let arrangement = (arr, s.tree.clone());
         (p, s, options, start, arrangement)
     }
 
     #[test]
     fn physical_pin_references_keep_the_same_orientation_cost() {
-        let (mut p, s, _, mut start, _) = seed();
+        let cx = Cx::default();
+        let (mut p, s, _, mut start, _) = seed(cx);
         start.placed.origins[0] = [int(0), int(0)];
         start.placed.origins[1] = [int(20), int(0)];
         let own = BTreeSet::from([0, 1]);
@@ -4341,6 +4343,7 @@ pub(super) mod tests {
                 levels: true,
                 bands: true,
                 others: vec![],
+                counts: Counts::default(),
             };
             level.rule_cost(&members, &own, ori, joint)
         };
@@ -4369,6 +4372,7 @@ pub(super) mod tests {
 
     #[test]
     fn shared_distribution_spans_align_an_inner_group_before_compaction() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemGroup;
         let mut facts: Vec<_> = (0..4).map(|object| fact(FactKind::Orient { object, code: Orient::R0 })).collect();
         for middle in [0, 1] {
@@ -4390,20 +4394,21 @@ pub(super) mod tests {
             spacing_y: None,
         });
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        let s = crate::search_choices::for_layout(&s, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
         assert_eq!(s.kept.len(), 6);
-        let tree = crate::tree::Tree::new(&p, &s, &options);
-        let mut arr = tree.first(&mut Work::default());
+        let tree = crate::tree::Tree::new(cx, &p, &s, &options);
+        let mut arr = tree.first(cx, &mut Work::default());
         let inner = s.tree.nodes.iter().position(|node| node.members == vec![0, 1]).unwrap();
         // The suggestion is side by side, but the two retained distributions
         // imply the inner objects have the same x even before their ends join.
         arr.lists[inner] = Some(Item::List(Dir::Row, vec![Item::Leaf(0), Item::Leaf(1)]));
-        let (start, _) = tree.evaluate_rounds(&arr, 0, &mut Work::default());
+        let (start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
         let arrangement = (arr, s.tree.clone());
-        let run = || {
+        let run = |cx: Cx<'_>| {
             settle(
+                cx,
                 &p,
                 &s,
                 &start.placed,
@@ -4434,14 +4439,16 @@ pub(super) mod tests {
     /// built no classes from it, listed no orientation in any group and gave the level up.
     #[test]
     fn the_line_search_draws_a_listed_orientation_a_fixed_one_rules_out_as_fixed() {
-        let (p, s) = crate::tree::way_tests::ruled_out_way();
+        let cx = Cx::default();
+        let (p, s) = crate::tree::way_tests::ruled_out_way(cx);
         let options = SolverOptions::without_time_limit();
-        let tree = crate::tree::Tree::new(&p, &s, &options);
-        let arr = tree.first(&mut Work::default());
-        let (start, _) = tree.evaluate_rounds(&arr, 0, &mut Work::default());
+        let tree = crate::tree::Tree::new(cx, &p, &s, &options);
+        let arr = tree.first(cx, &mut Work::default());
+        let (start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
         let arrangement = (arr, s.tree.clone());
-        let run = || {
+        let run = |cx: Cx<'_>| {
             settle(
+                cx,
                 &p,
                 &s,
                 &start.placed,
@@ -4464,14 +4471,16 @@ pub(super) mod tests {
     /// say that no orientation could be placed.
     #[test]
     fn a_line_search_stopped_before_a_complete_solution_says_the_budget_stopped_it() {
-        let (p, s) = crate::tree::way_tests::ruled_out_way();
+        let cx = Cx::default();
+        let (p, s) = crate::tree::way_tests::ruled_out_way(cx);
         let options = SolverOptions::without_time_limit();
-        let tree = crate::tree::Tree::new(&p, &s, &options);
-        let arr = tree.first(&mut Work::default());
-        let (start, _) = tree.evaluate_rounds(&arr, 0, &mut Work::default());
+        let tree = crate::tree::Tree::new(cx, &p, &s, &options);
+        let arr = tree.first(cx, &mut Work::default());
+        let (start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
         let arrangement = (arr, s.tree.clone());
-        let run = || {
+        let run = |cx: Cx<'_>| {
             settle(
+                cx,
                 &p,
                 &s,
                 &start.placed,
@@ -4492,6 +4501,7 @@ pub(super) mod tests {
 
     #[test]
     fn listed_orientation_choices_keep_local_pin_orders() {
+        let cx = Cx::default();
         for related in [false, true] {
             let object = usize::from(related);
             let outside = object + 1;
@@ -4525,15 +4535,15 @@ pub(super) mod tests {
             p.orient_lists = vec![(0, vec![Orient::R0, Orient::MY]), (2, vec![Orient::R0, Orient::MY])];
             p.symbols[0].pins[0].pos = (-2., 0.);
             let options = SolverOptions::without_time_limit();
-            let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-            let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-            let s = crate::search_choices::for_layout(&s, &mut Work::default());
+            let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+            let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+            let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
             assert_eq!(s.kept.len(), 4);
             // a listed relation stays a way; a listed orientation narrows its object's class
             assert_eq!(s.open.ways.len(), usize::from(related));
-            let tree = crate::tree::Tree::new(&p, &s, &options);
-            let mut arr = tree.first(&mut Work::default());
-            let (start, _) = tree.evaluate_rounds(&arr, 0, &mut Work::default());
+            let tree = crate::tree::Tree::new(cx, &p, &s, &options);
+            let mut arr = tree.first(cx, &mut Work::default());
+            let (start, _) = tree.evaluate_rounds(cx, &arr, 0, &mut Work::default());
             // Another group's pending alternative must not prevent this group's
             // legal orientations from being listed. It will be checked there.
             let pending = s.open.classes.iter().position(|c| c.members.iter().any(|(m, _)| *m == outside)).unwrap();
@@ -4557,10 +4567,12 @@ pub(super) mod tests {
                 levels: true,
                 bands: true,
                 others: vec![],
+                counts: Counts::default(),
             };
             let own: Vec<_> = (0..=object).collect();
-            let run = || {
+            let run = |cx: Cx<'_>| {
                 level.combos(
+                    cx,
                     &own,
                     &arr.values,
                     &arr.ways,
@@ -4570,7 +4582,7 @@ pub(super) mod tests {
                     LISTED,
                 )
             };
-            let (combos, classes, ways, _) = run();
+            let (combos, classes, ways, _) = run(cx);
             assert!(!combos.is_empty());
             for (values, chosen, _) in combos {
                 let mut trial = arr.values.clone();
@@ -4595,9 +4607,11 @@ pub(super) mod tests {
 
     #[test]
     fn line_groups_route_and_keep_nested_table_facts_under_replayable_cutoffs() {
-        let (p, s, options, start, arrangement) = seed();
-        let run = || {
+        let cx = Cx::default();
+        let (p, s, options, start, arrangement) = seed(cx);
+        let run = |cx: Cx<'_>| {
             settle(
+                cx,
                 &p,
                 &s,
                 &start.placed,
@@ -4635,6 +4649,7 @@ pub(super) mod tests {
 
     #[test]
     fn large_settled_groups_list_single_class_moves_instead_of_cartesian_products() {
+        let cx = Cx::default();
         let mut previous = None;
         for n in [16, 32, 64] {
             let mut p = problem_of(vec![instance(); n], vec![]);
@@ -4642,10 +4657,10 @@ pub(super) mod tests {
             p.symbols[0].pins.truncate(1);
             p.symbols[0].pins[0].pos = (1., 2.);
             let options = SolverOptions::without_time_limit();
-            let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-            let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-            let s = crate::search_choices::for_layout(&s, &mut Work::default());
-            let arrangement = crate::tree::Tree::new(&p, &s, &options).first(&mut Work::default());
+            let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+            let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+            let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
+            let arrangement = crate::tree::Tree::new(cx, &p, &s, &options).first(cx, &mut Work::default());
             let mut geometry = resolved.witness.geometry.clone();
             geometry.orient = orientations_given(&s, &arrangement.values, &arrangement.ways);
             let placed = Placed {
@@ -4675,11 +4690,12 @@ pub(super) mod tests {
                 levels: true,
                 bands: true,
                 others: vec![],
+                counts: Counts::default(),
             };
             let own: Vec<_> = (0..n).collect();
             let loose: BTreeSet<_> = own.iter().copied().collect();
-            let _counters = Counters::enter();
             let (combos, classes, _, total) = level.combos(
+                cx,
                 &own,
                 &arrangement.values,
                 &arrangement.ways,
@@ -4723,16 +4739,17 @@ pub(super) mod tests {
 
     #[test]
     fn free_group_listing_is_bounded_and_time_work_replays_its_prefix() {
+        let cx = Cx::default();
         let n = 48;
         let mut p = problem_of(vec![instance(); n], vec![]);
         p.version = "0.4".into();
         p.symbols[0].pins.truncate(1);
         p.symbols[0].pins[0].pos = (1., 2.);
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        let s = crate::search_choices::for_layout(&s, &mut Work::default());
-        let arrangement = crate::tree::Tree::new(&p, &s, &options).first(&mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
+        let arrangement = crate::tree::Tree::new(cx, &p, &s, &options).first(cx, &mut Work::default());
         let mut geometry = resolved.witness.geometry.clone();
         geometry.orient = orientations_given(&s, &arrangement.values, &arrangement.ways);
         let placed = Placed {
@@ -4762,9 +4779,11 @@ pub(super) mod tests {
             levels: true,
             bands: true,
             others: vec![],
+            counts: Counts::default(),
         };
-        let run = |room| {
+        let run = |cx: Cx<'_>, room| {
             level.combos(
+                cx,
                 &(0..n).collect::<Vec<_>>(),
                 &arrangement.values,
                 &arrangement.ways,
@@ -4774,7 +4793,7 @@ pub(super) mod tests {
                 room,
             )
         };
-        let limited = run(257);
+        let limited = run(Cx::default(), 257);
         assert_eq!(limited.0.len(), 257);
         assert_eq!(limited.3, u64::MAX);
         assert!(limited.0.iter().all(|(v, w, _)| v.len() == n && w.is_empty()));
@@ -4785,11 +4804,11 @@ pub(super) mod tests {
             }
         }
         let clock = Wall(std::time::Instant::now());
-        let (timed, report) = crate::budget::with(&clock, RunLimit::Time(1.), None, || run(LISTED));
+        let (timed, report) = crate::budget::with(&clock, RunLimit::Time(1.), None, |cx| run(cx, LISTED));
         assert!(clock.0.elapsed().as_secs_f64() < 6., "listing ignored its time limit");
         assert!(timed.0.len() <= LISTED);
         assert_eq!(timed.3, u64::MAX);
-        let (replay, _) = crate::budget::with(&StoppedClock, RunLimit::Work(report.work), None, || run(LISTED));
+        let (replay, _) = crate::budget::with(&StoppedClock, RunLimit::Work(report.work), None, |cx| run(cx, LISTED));
         assert_eq!(timed, replay);
         // A real full solve also has to return promptly, including its initial
         // tree candidate and deterministic materialization after search stops.
@@ -4802,7 +4821,8 @@ pub(super) mod tests {
 
     #[test]
     fn exhausted_budget_stops_orientation_listing_before_geometry_is_measured() {
-        let (p, s, _, start, arrangement) = seed();
+        let cx = Cx::default();
+        let (p, s, _, start, arrangement) = seed(cx);
         let level = Level {
             problem: &p,
             s: &s,
@@ -4822,10 +4842,11 @@ pub(super) mod tests {
             levels: true,
             bands: true,
             others: vec![],
+            counts: Counts::default(),
         };
-        let _counters = Counters::enter();
-        let (listed, report) = crate::budget::with(&StoppedClock, RunLimit::Work(0), None, || {
+        let (listed, report) = crate::budget::with(&StoppedClock, RunLimit::Work(0), None, |cx| {
             level.combos(
+                cx,
                 &[0, 1],
                 &arrangement.0.values,
                 &arrangement.0.ways,
@@ -4853,11 +4874,12 @@ pub(super) mod tests {
 
     #[test]
     fn geometry_scope_follows_complete_centres_and_indirect_symbol_positions() {
+        let cx = Cx::default();
         let mut objects = vec![instance(), instance(), instance(), instance()];
         objects[2].position = Position::At(PointRef::Centre(vec![PointRef::Origin(0), PointRef::Origin(1)]));
         objects[3].position = Position::At(pin(2));
         let p = problem_of(objects, vec![]);
-        assert_eq!(geometry_members(&p, &[0].into()), [0].into());
-        assert_eq!(geometry_members(&p, &[0, 1].into()), [0, 1, 2, 3].into());
+        assert_eq!(geometry_members(cx, &p, &[0].into()), [0].into());
+        assert_eq!(geometry_members(cx, &p, &[0, 1].into()), [0, 1, 2, 3].into());
     }
 }

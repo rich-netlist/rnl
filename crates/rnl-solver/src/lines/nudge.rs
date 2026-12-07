@@ -9,6 +9,7 @@
 //!
 //! The setting `nudge_wires`, on by default.
 
+use crate::budget::Cx;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +19,7 @@ use rnl_runtime::solution::WirePoint;
 
 use super::cost::{Step, Tally};
 use super::{settle, track};
-use crate::budget::{permit, Step as BudgetStep};
+use crate::budget::Step as BudgetStep;
 use crate::coords::Placed;
 use crate::rational::{from_f64, int, Q};
 use crate::resolve::{point_value, Geometry};
@@ -69,6 +70,7 @@ struct Move {
 /// move is taken, or when the budget stops it, when `super::engine` keeps the drawing as it was made.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn nudge(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
@@ -85,26 +87,26 @@ pub(super) fn nudge(
             return None;
         }
         crate::annotation::bounds(problem, &placed.geometry).ok()?;
-        let wires = crate::score::drawn(problem, s, &placed.geometry, routing).ok()?;
-        let objectives = crate::score::measured_layers(problem, s, placed, Some(&wires));
-        Some(rank.entry(problem, s, options, placed, routing, objectives, &[]).layers)
+        let wires = crate::score::drawn(cx, problem, s, &placed.geometry, routing).ok()?;
+        let objectives = crate::score::measured_layers(cx, problem, s, placed, Some(&wires));
+        Some(rank.entry(cx, problem, s, options, placed, routing, objectives, &[]).layers)
     };
     let mut current = made.clone();
     let mut before = pre.clone();
     let mut now = key(&current.placed, &current.routing)?;
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return None;
     }
-    let first = super::quality::lab_order(problem, s, &current.placed, &current.routing, &ranking, None);
+    let first = super::quality::lab_order(cx, problem, s, &current.placed, &current.routing, &ranking, None);
     let mut routed: Option<track::Routed> = None;
     let mut tally = Tally::new(problem.objects.len());
     let (mut considered, mut tried) = (0usize, 0usize);
     let mut alone = (0usize, 0usize);
     let mut said = Vec::new();
     for _ in 0..ROUNDS {
-        let bent = bent(s, &before.0, &before.1, ranking.weights)?;
+        let bent = bent(cx, s, &before.0, &before.1, ranking.weights)?;
         let moves = moves(problem, s, &before.0, &before.1, &bent);
-        let held = holding(problem, s, options, &before.0.geometry)?;
+        let held = holding(cx, problem, s, options, &before.0.geometry)?;
         let mut best: Option<(Vec<Q>, Moved, Move)> = None;
         let mut evaluated = 0;
         for m in moves {
@@ -112,8 +114,8 @@ pub(super) fn nudge(
                 break;
             }
             considered += 1;
-            let Some(g) = fits(problem, s, options, &before.0, &m, &held) else {
-                if crate::budget::stopped() {
+            let Some(g) = fits(cx, problem, s, options, &before.0, &m, &held) else {
+                if cx.stopped() {
                     return None;
                 }
                 continue;
@@ -122,8 +124,8 @@ pub(super) fn nudge(
             tried += 1;
             let crossed = &bent[m.wire].1;
             let next =
-                again(problem, s, options, &before, &current.levels, g, &m, crossed, clear, &key, &mut tally, work);
-            if crate::budget::stopped() {
+                again(cx, problem, s, options, &before, &current.levels, g, &m, crossed, clear, &key, &mut tally, work);
+            if cx.stopped() {
                 return None;
             }
             let Some((strict, r, pre, (routed_alone, kept_alone))) = next else {
@@ -131,7 +133,7 @@ pub(super) fn nudge(
             };
             alone = (alone.0 + routed_alone, alone.1 + kept_alone);
             let Some(k) = key(&strict.placed, &strict.routing) else { continue };
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 return None;
             }
             if k < now && best.as_ref().is_none_or(|b| k < b.0) {
@@ -139,8 +141,8 @@ pub(super) fn nudge(
             }
         }
         let Some((k, (strict, r, pre, _), m)) = best else { break };
-        let was = super::quality::lab_order(problem, s, &current.placed, &current.routing, &ranking, None);
-        let is = super::quality::lab_order(problem, s, &strict.placed, &strict.routing, &ranking, None);
+        let was = super::quality::lab_order(cx, problem, s, &current.placed, &current.routing, &ranking, None);
+        let is = super::quality::lab_order(cx, problem, s, &strict.placed, &strict.routing, &ranking, None);
         said.push(format!(
             "lines: {} moved {} by {}, for a wire of {}: {} crossings and {} bends, {} weighed, before {} and {}, {}",
             m.unit.iter().map(|&k| problem.objects[k].label.as_str()).collect::<Vec<_>>().join(", "),
@@ -161,7 +163,7 @@ pub(super) fn nudge(
         ));
         (now, current, routed, before) = (k, strict, Some(r), pre);
     }
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return None;
     }
     notes.push(format!(
@@ -175,7 +177,7 @@ pub(super) fn nudge(
     ));
     let routed = routed?;
     notes.extend(said);
-    let last = super::quality::lab_order(problem, s, &current.placed, &current.routing, &ranking, None);
+    let last = super::quality::lab_order(cx, problem, s, &current.placed, &current.routing, &ranking, None);
     notes.push(format!(
         "lines: with the ends moved, by the line-layout order, the drawing made {} against {} before",
         last.said(),
@@ -276,7 +278,13 @@ fn sign(v: &Q) -> i64 {
 /// leaves its pin another way than the pin's a bend, a crossing of another wire one, an X one
 /// crossing and a bend of each of its two wires; and the wires it crosses. None when the budget
 /// stops it.
-fn bent(s: &Structure, placed: &Placed, routing: &Routing, weights: (u64, u64)) -> Option<Vec<(u64, BTreeSet<usize>)>> {
+fn bent(
+    cx: Cx<'_>,
+    s: &Structure,
+    placed: &Placed,
+    routing: &Routing,
+    weights: (u64, u64),
+) -> Option<Vec<(u64, BTreeSet<usize>)>> {
     let g = &placed.geometry;
     let n = routing.wires.len();
     let pts: Vec<Vec<[Q; 2]>> = routing.paths.iter().map(|p| points(p)).collect();
@@ -288,7 +296,7 @@ fn bent(s: &Structure, placed: &Placed, routing: &Routing, weights: (u64, u64)) 
     // the segments: the wire, its ends, whether it runs along neither axis
     let mut segs: Vec<(usize, [Q; 2], [Q; 2], bool)> = Vec::new();
     for (i, p) in pts.iter().enumerate() {
-        if !permit(BudgetStep::Structure, p.len()) {
+        if !cx.permit(BudgetStep::Structure, p.len()) {
             return None;
         }
         for k in 1..p.len().saturating_sub(1) {
@@ -325,7 +333,7 @@ fn bent(s: &Structure, placed: &Placed, routing: &Routing, weights: (u64, u64)) 
             && h0[1] < v0[1].clone().max(v1[1].clone())
     };
     for (a, (wa, a0, a1, da)) in segs.iter().enumerate() {
-        if !permit(BudgetStep::Structure, segs.len() - a) {
+        if !cx.permit(BudgetStep::Structure, segs.len() - a) {
             return None;
         }
         for (wb, b0, b1, db) in &segs[a + 1..] {
@@ -493,8 +501,14 @@ fn unit_of(
 
 /// Whether each fact kept holds in a geometry, by its index in `s.kept`. None when the budget stops
 /// it.
-fn holding(problem: &LevelProblem, s: &Structure, options: &SolverOptions, g: &Geometry) -> Option<Vec<bool>> {
-    if !permit(BudgetStep::Structure, s.kept.len()) {
+fn holding(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    s: &Structure,
+    options: &SolverOptions,
+    g: &Geometry,
+) -> Option<Vec<bool>> {
+    if !cx.permit(BudgetStep::Structure, s.kept.len()) {
         return None;
     }
     let tol = from_f64(options.tolerance).unwrap_or_else(Q::zero);
@@ -555,6 +569,7 @@ fn shapes(
 /// the box of a group it is not in, nor a group's box into another's; every fact kept that held
 /// still holds (`held`, by [`holding`]); and no symbol stands where the wire would run straight.
 fn fits(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
@@ -574,7 +589,7 @@ fn fits(
     }
     let moved: Vec<usize> = (0..after.len()).filter(|&i| before[i].1 != after[i].1).collect();
     for &i in &moved {
-        if !permit(BudgetStep::Structure, after.len()) {
+        if !cx.permit(BudgetStep::Structure, after.len()) {
             return None;
         }
         for j in 0..after.len() {
@@ -601,7 +616,7 @@ fn fits(
     let changed: BTreeSet<usize> = m.unit.iter().copied().collect();
     for (h, group) in problem.groups.iter().enumerate() {
         let (Some(bw), Some(bn)) = (&was[h], &now[h]) else { continue };
-        if !permit(BudgetStep::Structure, problem.objects.len() + problem.groups.len()) {
+        if !cx.permit(BudgetStep::Structure, problem.objects.len() + problem.groups.len()) {
             return None;
         }
         for k in s.components() {
@@ -631,7 +646,7 @@ fn fits(
             }
         }
     }
-    let holds = holding(problem, s, options, &g)?;
+    let holds = holding(cx, problem, s, options, &g)?;
     if held.iter().zip(&holds).any(|(was, is)| *was && !is) {
         return None;
     }
@@ -653,12 +668,12 @@ fn fits(
 
 /// The layout the line router reads of a drawing: every object, the preferred candidate of each
 /// route the solver completes, as the line search gives them.
-fn layout(problem: &LevelProblem, s: &Structure, g: &Geometry, origins: &[[Q; 2]]) -> Option<Layout> {
+fn layout(cx: Cx<'_>, problem: &LevelProblem, s: &Structure, g: &Geometry, origins: &[[Q; 2]]) -> Option<Layout> {
     let objects: BTreeSet<usize> = (0..problem.objects.len()).collect();
     let (mut layout, pins, written_net, refs) = settle::layout_of(problem, s, g, origins, &objects, true).ok()?;
     for (i, route) in problem.routes.iter().enumerate() {
         if settle::complete_auto_route(route, &refs[i]) {
-            layout.nets[i].preferred = crate::route::default_candidate(&layout, i);
+            layout.nets[i].preferred = crate::route::default_candidate(cx, &layout, i);
         }
     }
     Some((layout, pins, written_net, refs))
@@ -689,6 +704,7 @@ type Moved = (Strict, track::Routed, (Placed, Routing), (usize, usize));
 /// search charges a candidate's.
 #[allow(clippy::too_many_arguments)]
 fn again(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
@@ -703,7 +719,7 @@ fn again(
     work: &mut Work,
 ) -> Option<Moved> {
     let origins = s.origins(problem, &g);
-    let read = layout(problem, s, &g, &origins)?;
+    let read = layout(cx, problem, s, &g, &origins)?;
     let was = &pre.0.origins;
     let mut nets: BTreeSet<usize> = BTreeSet::new();
     for (i, net) in read.0.nets.iter().enumerate() {
@@ -725,10 +741,7 @@ fn again(
     }
     let widened: Vec<[Q; 4]> = taken.iter().map(|b| [&b[0] - &gap, &b[1] - &gap, &b[2] + &gap, &b[3] + &gap]).collect();
     let routing = &pre.1;
-    if !crate::budget::permit_size(
-        BudgetStep::Structure,
-        crate::budget::product(routing.wires.len(), widened.len().max(1)),
-    ) {
+    if !cx.permit_size(BudgetStep::Structure, crate::budget::product(routing.wires.len(), widened.len().max(1))) {
         return None;
     }
     for (w, (wire, path)) in routing.wires.iter().zip(&routing.paths).enumerate() {
@@ -757,23 +770,23 @@ fn again(
     let mut alone = (0usize, 0usize);
     let mut kept_clear = clear.clone();
     for _ in 0..ROUTINGS {
-        let mut r = route(options, &read, kept(routing, |i| !nets.contains(&i)), &kept_clear, tally, work)?;
+        let mut r = route(cx, options, &read, kept(routing, |i| !nets.contains(&i)), &kept_clear, tally, work)?;
         let mut drawn = settle::routing_of(problem, &r, &read.3);
         let mut k = key(&placed, &drawn);
         for &i in &nets {
-            let Some(bent) = bent(s, &placed, &drawn, weights) else { break };
+            let Some(bent) = bent(cx, s, &placed, &drawn, weights) else { break };
             if !drawn.wires.iter().zip(&bent).any(|(w, b)| w.route == i && !b.1.is_empty()) {
                 continue;
             }
             alone.0 += 1;
-            let once = route(options, &read, kept(&drawn, |j| j != i), &kept_clear, tally, work);
-            if crate::budget::stopped() {
+            let once = route(cx, options, &read, kept(&drawn, |j| j != i), &kept_clear, tally, work);
+            if cx.stopped() {
                 return None;
             }
             let Some(once) = once else { continue };
             let other = settle::routing_of(problem, &once, &read.3);
             let other_key = key(&placed, &other);
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 return None;
             }
             if other_key.is_some() && (k.is_none() || other_key < k) {
@@ -782,11 +795,11 @@ fn again(
             }
         }
         let relaxations = work.astar_expansions;
-        let mut made = compact_strict(problem, s, &placed, &drawn, options, work, None, levels);
-        super::written::defaults(problem, s, &made.placed, &mut made.routing, None, false);
-        tally.charge(work, Step::Merge, 1);
-        tally.charge(work, Step::MergePivotRow, made.pivot_rows);
-        tally.charge(work, Step::MergeRelaxation, work.astar_expansions - relaxations);
+        let mut made = compact_strict(cx, problem, s, &placed, &drawn, options, work, None, levels);
+        super::written::defaults(cx, problem, s, &made.placed, &mut made.routing, None, false);
+        tally.charge(cx, work, Step::Merge, 1);
+        tally.charge(cx, work, Step::MergePivotRow, made.pivot_rows);
+        tally.charge(cx, work, Step::MergeRelaxation, work.astar_expansions - relaxations);
         if made.failed || made.interrupted {
             return None;
         }
@@ -822,6 +835,7 @@ fn kept(routing: &Routing, keep: impl Fn(usize) -> bool) -> Vec<(usize, Vec<[Q; 
 /// The drawing read as `read`, routed by the line router, the wires of `fixed` kept, its work
 /// charged. None when it fails, or the budget stops it.
 fn route(
+    cx: Cx<'_>,
     options: &SolverOptions,
     read: &Layout,
     fixed: Vec<(usize, Vec<[Q; 2]>)>,
@@ -844,10 +858,10 @@ fn route(
         lenient: false,
         reroute: options.settings.reroute_nets,
     };
-    let routed = track::route(&input);
-    tally.charge(work, Step::Route, 1);
-    tally.charge(work, Step::Expansion, routed.expansions);
-    (routed.failed.is_none() && !crate::budget::stopped()).then_some(routed)
+    let routed = track::route(cx, &input);
+    tally.charge(cx, work, Step::Route, 1);
+    tally.charge(cx, work, Step::Expansion, routed.expansions);
+    (routed.failed.is_none() && !cx.stopped()).then_some(routed)
 }
 
 #[cfg(test)]
@@ -889,7 +903,7 @@ CC z out 1p
 * }
 "#;
 
-    fn level(text: &str) -> (LevelProblem, Structure, SolverOptions) {
+    fn level(cx: Cx<'_>, text: &str) -> (LevelProblem, Structure, SolverOptions) {
         let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", text);
         let p = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver())
             .unwrap()
@@ -898,9 +912,9 @@ CC z out 1p
             .next()
             .unwrap();
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        let s = crate::search_choices::for_layout(&s, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
         (p, s, options)
     }
 
@@ -908,7 +922,8 @@ CC z out 1p
     /// bends, a crossing one for each of the two wires, an X a crossing and a bend for each.
     #[test]
     fn each_wire_counts_its_bends_and_crossings_as_the_order_does() {
-        let (_, s, _, start, _) = super::super::settle::tests::seed();
+        let cx = Cx::default();
+        let (_, s, _, start, _) = super::super::settle::tests::seed(cx);
         let q = |x: i64, y: i64| [int(x), int(y)];
         let wire = |route: usize, path: Vec<[Q; 2]>| {
             let n = path.len();
@@ -932,7 +947,7 @@ CC z out 1p
             paths: wires.iter().map(|w| w.1.clone()).collect(),
             ..Routing::default()
         };
-        let bent = bent(&s, &start.placed, &routing, (1, 4)).unwrap();
+        let bent = bent(cx, &s, &start.placed, &routing, (1, 4)).unwrap();
         let weighed: Vec<u64> = bent.iter().map(|b| b.0).collect();
         assert_eq!(weighed, [1 + 4 * 2, 1, 1 + 4, 1 + 4]);
         let crossed: Vec<Vec<usize>> = bent.iter().map(|b| b.1.iter().copied().collect()).collect();
@@ -951,11 +966,13 @@ CC z out 1p
     /// pass routed at least one move of the amplifier.
     #[test]
     fn a_time_run_with_the_ends_moved_replays_by_its_work() {
-        let (p, s, options) = level(AMPLIFIER);
+        let cx = Cx::default();
+        let (p, s, options) = level(cx, AMPLIFIER);
         assert!(options.settings.nudge_wires);
         let allowance = crate::tree::Allowance { ns: 250_000, work: None };
-        let run =
-            || super::super::engine::lay_out(&p, &s, &options, &mut Work::default(), &Stop::default(), Some(allowance));
+        let run = |cx: Cx<'_>| {
+            super::super::engine::lay_out(cx, &p, &s, &options, &mut Work::default(), &Stop::default(), Some(allowance))
+        };
         let snapshot = |(laid, skeleton): (Laid, super::super::engine::LayoutSkeleton)| {
             (laid.placed, laid.routing, laid.entry, laid.notes, skeleton)
         };
@@ -970,13 +987,13 @@ CC z out 1p
         for cutoff in [ticks / 2, 3 * ticks / 4, ticks] {
             let limit = RunLimit::Time(cutoff as f64);
             let ((timed, used), searched) =
-                crate::budget::with_search(&Ticks::default(), limit, None, share(limit, None), run);
+                Cx::default().with_search(&Ticks::default(), limit, None, share(limit, None), run);
             let pass = timed.0.notes.iter().find(|n| n.starts_with("lines: the ends of the wires that bend or cross"));
             // "{moved} moved, {tried} of {considered} moves routed ...": a move routed when tried is not 0
             routed.push(pass.is_some_and(|n| n.split(", ").nth(1).is_some_and(|t| !t.starts_with("0 of "))));
             let limit = RunLimit::Work(used.work);
             let ((work, _), _) =
-                crate::budget::with_search(&StoppedClock, limit, None, share(limit, Some(searched)), run);
+                Cx::default().with_search(&StoppedClock, limit, None, share(limit, Some(searched)), run);
             assert_eq!(snapshot(timed), snapshot(work), "cutoff {cutoff} of {ticks}, work {}", used.work);
         }
         assert_eq!(routed.last(), Some(&true), "{routed:?}");
@@ -987,19 +1004,29 @@ CC z out 1p
     /// so that the pass runs within it.
     #[test]
     fn the_pass_runs_only_when_on() {
-        let (p, s, on) = level(AMPLIFIER);
+        let cx = Cx::default();
+        let (p, s, on) = level(cx, AMPLIFIER);
         let mut off = on.clone();
         off.settings.nudge_wires = false;
         let allowance = crate::tree::Allowance { ns: 250_000, work: None };
         let run = |options: &SolverOptions| {
             let limit = RunLimit::Work(AMPLIFIER_WORK);
             let search = crate::budget::Search::of(limit, crate::MOST_FINISH_RESERVE, None);
-            crate::budget::with_search(&StoppedClock, limit, None, search, || {
-                super::super::engine::lay_out(&p, &s, options, &mut Work::default(), &Stop::default(), Some(allowance))
-            })
-            .0
-             .0
-             .0
+            Cx::default()
+                .with_search(&StoppedClock, limit, None, search, |cx| {
+                    super::super::engine::lay_out(
+                        cx,
+                        &p,
+                        &s,
+                        options,
+                        &mut Work::default(),
+                        &Stop::default(),
+                        Some(allowance),
+                    )
+                })
+                .0
+                 .0
+                 .0
         };
         let (off, on) = (run(&off), run(&on));
         let pass = |n: &String| n.starts_with("lines: the ends of the wires that bend or cross");

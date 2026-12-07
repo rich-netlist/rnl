@@ -49,6 +49,7 @@
 //! still overlap do so for a reason ([`Cause`]): the facts kept leave no side, the symbols put
 //! apart before them leave none, the rounds ran out, or a cap of work did.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -101,6 +102,7 @@ pub(crate) struct Pull {
 /// dropped when it does not fit; the LP takes the layers of `pull` before its own.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_tree(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     orient: &[Tagged],
@@ -119,11 +121,11 @@ pub(crate) fn place_tree(
         let mut all = orient.to_vec();
         all.extend(rels.iter().cloned());
         all.extend(separations.iter().cloned());
-        let (geometry, kept, undecided, optimised) = with_relations(s, &all, work, |r, model, t| {
-            let (g, optimised) = optimise(r, model, s, options, Some(pull));
+        let (geometry, kept, undecided, optimised) = with_relations(cx, s, &all, work, |r, model, t| {
+            let (g, optimised) = optimise(cx, r, model, s, options, Some(pull));
             (g, t.kept.clone(), t.undecided, optimised)
         });
-        if !optimised && crate::budget::stopped() {
+        if !optimised && cx.stopped() {
             if let Some(prev) = last_optimised {
                 return prev;
             }
@@ -140,18 +142,18 @@ pub(crate) fn place_tree(
 
         if (new.is_empty() && annotation_new.is_empty() && texts_new.is_empty())
             || round >= REPAIR_ROUNDS
-            || crate::budget::stopped()
+            || cx.stopped()
         {
             let dropped = all.iter().zip(&kept).filter(|(_, k)| !**k).map(|(t, _)| t.kind).collect();
             let overlaps = overlaps
                 .into_iter()
                 .map(|(a, b)| {
-                    let cause = if undecided || !optimised || crate::budget::stopped() {
+                    let cause = if undecided || !optimised || cx.stopped() {
                         Cause::Budget
                     } else if !separated.contains(&(a, b)) {
                         Cause::Rounds
                     } else {
-                        apart_cause(s, &origins, &geometry.orient, a, b, &grid, work)
+                        apart_cause(cx, s, &origins, &geometry.orient, a, b, &grid, work)
                     };
                     Overlap { a, b, cause }
                 })
@@ -373,7 +375,9 @@ fn annotation_separations(
 
 /// Why two symbols that were given a relation to put them apart still overlap: whether the facts
 /// kept, with the orientations as placed, leave a side for them at all.
+#[allow(clippy::too_many_arguments)]
 fn apart_cause(
+    cx: Cx<'_>,
     s: &Structure,
     origins: &[[Q; 2]],
     ori: &[Orient],
@@ -390,7 +394,7 @@ fn apart_cause(
         .map(|c| Tagged { kind: RelKind::Orientation, rel: Relation::Orient { root: c.root, value: ori[c.root] } })
         .collect();
     rels.push(apart);
-    let (fits, undecided) = with_relations(s, &rels, work, |_, _, t| (t.kept[t.kept.len() - 1], t.undecided));
+    let (fits, undecided) = with_relations(cx, s, &rels, work, |_, _, t| (t.kept[t.kept.len() - 1], t.undecided));
     match (fits, undecided) {
         (true, _) => Cause::Others,
         (false, true) => Cause::Budget,
@@ -419,10 +423,10 @@ pub(crate) fn overlaps_known(s: &Structure, origins: &[[Q; 2]], ori: &[Orient], 
 /// Asks the cause of each overlap of the drawing taken that has none yet ([`Cause::Unasked`]):
 /// whether the facts kept, with the orientations taken, leave a side to put the two apart at all
 /// ([`apart_cause`]). The work of the questions goes to `work`; how many it asked is given.
-pub(crate) fn ask_causes(s: &Structure, placed: &mut Placed, grid: &Option<Q>, work: &mut Work) -> usize {
+pub(crate) fn ask_causes(cx: Cx<'_>, s: &Structure, placed: &mut Placed, grid: &Option<Q>, work: &mut Work) -> usize {
     let mut asked = 0;
     for o in placed.overlaps.iter_mut().filter(|o| o.cause == Cause::Unasked) {
-        o.cause = apart_cause(s, &placed.origins, &placed.geometry.orient, o.a, o.b, grid, work);
+        o.cause = apart_cause(cx, s, &placed.origins, &placed.geometry.orient, o.a, o.b, grid, work);
         asked += 1;
     }
     asked
@@ -587,7 +591,7 @@ fn round(v: &Q, grid: &Option<Q>) -> Q {
 
 /// Every pin and text of the model linked to its object's origin by its orientation, a text only
 /// on the axes its owner's symbol gives (13.3); then a check.
-fn link(sx: &mut Simplex<Tag>, model: &Model, ori: &[Orient], axis: usize) -> bool {
+fn link(cx: Cx<'_>, sx: &mut Simplex<Tag>, model: &Model, ori: &[Orient], axis: usize) -> bool {
     for (id, info) in &model.points {
         let (Some(k), true) = (info.object, info.linked(axis)) else { continue };
         let Some(local) = info.local_for(ori[k]) else { continue };
@@ -596,20 +600,20 @@ fn link(sx: &mut Simplex<Tag>, model: &Model, ori: &[Orient], axis: usize) -> bo
             continue;
         }
         let c = turned(ori[k], local, axis);
-        if sx.assert(&LinExpr::diff(info.var, model.var(base)), Rel::Eq, &c, Tag::Def).is_err() {
+        if sx.assert(cx, &LinExpr::diff(info.var, model.var(base)), Rel::Eq, &c, Tag::Def).is_err() {
             return false;
         }
     }
-    sx.check().is_ok()
+    sx.check(cx).is_ok()
 }
 
 /// Minimises a form and keeps its optimum for the layers after it (`Simplex::keep_optimum`).
-fn minimise_and_keep(sx: &mut Simplex<Tag>, objective: &LinExpr) -> Result<(), ()> {
+fn minimise_and_keep(cx: Cx<'_>, sx: &mut Simplex<Tag>, objective: &LinExpr) -> Result<(), ()> {
     if objective.is_constant() {
         return Ok(());
     }
-    sx.minimize(objective).map_err(|_| ())?;
-    sx.keep_optimum(objective, Tag::Def).map_err(|_| ())
+    sx.minimize(cx, objective).map_err(|_| ())?;
+    sx.keep_optimum(cx, objective, Tag::Def).map_err(|_| ())
 }
 
 /// Where layer 4 of the LP pulls an origin (see the module).
@@ -669,6 +673,7 @@ fn lead(s: &Structure, ori: &[Orient], d: &Drawn, p: PointId, axis: usize) -> Q 
 /// The four layers of the LP on one axis (see the module).
 #[allow(clippy::too_many_arguments)]
 fn layers(
+    cx: Cx<'_>,
     sx: &mut Simplex<Tag>,
     model: &Model,
     s: &Structure,
@@ -693,13 +698,13 @@ fn layers(
             let d = sx.new_var();
             let below = LinExpr::from_terms([(d, Q::one()), (va, -Q::one()), (vb, Q::one())], Q::zero());
             let above = LinExpr::from_terms([(d, Q::one()), (va, Q::one()), (vb, -Q::one())], Q::zero());
-            sx.assert(&below, Rel::Ge, &c, Tag::Def).map_err(fail)?;
-            sx.assert(&above, Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
+            sx.assert(cx, &below, Rel::Ge, &c, Tag::Def).map_err(fail)?;
+            sx.assert(cx, &above, Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
             objective.add_term(d, &int(t.weight));
         }
-        minimise_and_keep(sx, &objective)?;
+        minimise_and_keep(cx, sx, &objective)?;
     }
-    let phase = crate::profile::span("lex_layer", "1_wire_length");
+    let phase = crate::profile::span(cx, "lex_layer", "1_wire_length");
     // 1. the wire length: a pin of a net routed by the end of its lead
     let mut objective = LinExpr::default();
     for d in &s.connections.drawn {
@@ -711,28 +716,28 @@ fn layers(
         let (hi, lo) = (sx.new_var(), sx.new_var());
         // hi ≥ v + c and lo ≤ v + c
         for (v, c) in &ends {
-            sx.assert(&LinExpr::diff(hi, *v), Rel::Ge, c, Tag::Def).map_err(fail)?;
-            sx.assert(&LinExpr::diff(*v, lo), Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
+            sx.assert(cx, &LinExpr::diff(hi, *v), Rel::Ge, c, Tag::Def).map_err(fail)?;
+            sx.assert(cx, &LinExpr::diff(*v, lo), Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
         }
         objective.add_term(hi, &Q::one());
         objective.add_term(lo, &-Q::one());
     }
-    minimise_and_keep(sx, &objective)?;
+    minimise_and_keep(cx, sx, &objective)?;
     drop(phase);
-    let phase = crate::profile::span("lex_layer", "2_envelope");
+    let phase = crate::profile::span(cx, "lex_layer", "2_envelope");
     // 2. the envelope of the components
     let boxes: Vec<(Var, [Q; 4])> =
         own.iter().filter(|(k, _)| solid(s, *k)).filter_map(|&(k, v)| Some((v, s.box_offset(k, ori[k])?))).collect();
     if !boxes.is_empty() {
         let (hi, lo) = (sx.new_var(), sx.new_var());
         for (v, b) in &boxes {
-            sx.assert(&LinExpr::diff(hi, *v), Rel::Ge, &b[axis + 2], Tag::Def).map_err(fail)?;
-            sx.assert(&LinExpr::diff(*v, lo), Rel::Ge, &-b[axis].clone(), Tag::Def).map_err(fail)?;
+            sx.assert(cx, &LinExpr::diff(hi, *v), Rel::Ge, &b[axis + 2], Tag::Def).map_err(fail)?;
+            sx.assert(cx, &LinExpr::diff(*v, lo), Rel::Ge, &-b[axis].clone(), Tag::Def).map_err(fail)?;
         }
-        minimise_and_keep(sx, &LinExpr::diff(hi, lo))?;
+        minimise_and_keep(cx, sx, &LinExpr::diff(hi, lo))?;
     }
     drop(phase);
-    let _phase = crate::profile::span("lex_layer", "3_origin_distance");
+    let _phase = crate::profile::span(cx, "lex_layer", "3_origin_distance");
     // 3. the distance to where the resolution put each origin, or to a text's anchor:
     // d ≥ e − c and d ≥ c − e, for e = v or e = v − base
     let mut objective = LinExpr::default();
@@ -770,21 +775,21 @@ fn layers(
             below.add_term(*b, &share);
             above.add_term(*b, &-share.clone());
         }
-        sx.assert(&below, Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
-        sx.assert(&above, Rel::Ge, c, Tag::Def).map_err(fail)?;
+        sx.assert(cx, &below, Rel::Ge, &-c.clone(), Tag::Def).map_err(fail)?;
+        sx.assert(cx, &above, Rel::Ge, c, Tag::Def).map_err(fail)?;
         objective.add_term(d, &Q::one());
     }
-    minimise_and_keep(sx, &objective)
+    minimise_and_keep(cx, sx, &objective)
 }
 
 /// Holds `v` at `r` when the bounds allow it, and says whether they did.
-fn try_pin(sx: &mut Simplex<Tag>, v: Var, r: &Q) -> bool {
+fn try_pin(cx: Cx<'_>, sx: &mut Simplex<Tag>, v: Var, r: &Q) -> bool {
     let cp = sx.checkpoint();
-    if sx.assert(&LinExpr::var(v), Rel::Eq, r, Tag::Def).is_ok() && sx.check().is_ok() {
+    if sx.assert(cx, &LinExpr::var(v), Rel::Eq, r, Tag::Def).is_ok() && sx.check(cx).is_ok() {
         return true;
     }
     sx.backtrack(cp);
-    let _ = sx.check();
+    let _ = sx.check(cx);
     false
 }
 
@@ -811,13 +816,19 @@ type Visit = (usize, Var, bool);
 /// can no longer be on the grid, all is as before, and the origin stays where it is, free. `kept`
 /// are the origins held on the grid already, which are left as they are. Gives the origins moved
 /// onto the grid, with where.
-fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeSet<usize>) -> Vec<(usize, Q)> {
+fn round_to_grid(
+    cx: Cx<'_>,
+    sx: &mut Simplex<Tag>,
+    order: &[Visit],
+    grid: &Q,
+    kept: &BTreeSet<usize>,
+) -> Vec<(usize, Q)> {
     let start = sx.checkpoint();
     // the origins held in this call, in the order they were held, with where
     let mut held: Vec<(usize, Var, Q)> = Vec::new();
     let mut moved: BTreeMap<usize, Q> = BTreeMap::new();
     for &(k, v, symbol) in order {
-        if crate::budget::stopped() {
+        if cx.stopped() {
             break;
         }
         if kept.contains(&k) {
@@ -825,14 +836,14 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
         }
         let x = sx.value(v).clone();
         let points = grid_points(&x, grid);
-        if let Some(r) = points.iter().find(|r| try_pin(sx, v, r)) {
+        if let Some(r) = points.iter().find(|r| try_pin(cx, sx, v, r)) {
             if *r != x {
                 moved.insert(k, r.clone());
             }
             held.push((k, v, r.clone()));
             continue;
         }
-        if crate::budget::stopped() {
+        if cx.stopped() {
             break;
         }
         if !symbol || held.is_empty() {
@@ -840,15 +851,15 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
         }
         // this one first, then those held before it again
         sx.backtrack(start);
-        let _ = sx.check();
+        let _ = sx.check(cx);
         let mut again: Vec<(usize, Var, Q)> = Vec::new();
-        if let Some(r) = points.iter().find(|r| try_pin(sx, v, r)) {
+        if let Some(r) = points.iter().find(|r| try_pin(cx, sx, v, r)) {
             again.push((k, v, r.clone()));
             for (j, w, at) in &held {
                 let now = sx.value(*w).clone();
                 let mut tries = vec![at.clone()];
                 tries.extend(grid_points(&now, grid).into_iter().filter(|q| q != at));
-                match tries.into_iter().find(|q| try_pin(sx, *w, q)) {
+                match tries.into_iter().find(|q| try_pin(cx, sx, *w, q)) {
                     Some(q) => again.push((*j, *w, q)),
                     None => break,
                 }
@@ -866,9 +877,9 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
             // as before
             sx.backtrack(start);
             for (_, w, at) in &held {
-                let _ = sx.assert(&LinExpr::var(*w), Rel::Eq, at, Tag::Def);
+                let _ = sx.assert(cx, &LinExpr::var(*w), Rel::Eq, at, Tag::Def);
             }
-            let _ = sx.check();
+            let _ = sx.check(cx);
         }
     }
     moved.into_iter().collect()
@@ -877,6 +888,7 @@ fn round_to_grid(sx: &mut Simplex<Tag>, order: &[Visit], grid: &Q, kept: &BTreeS
 /// The coordinates of what a resolution holds (see the module); the resolution's own witness when
 /// the LP cannot finish, with false.
 fn optimise(
+    cx: Cx<'_>,
     r: &mut Resolver,
     model: &Model,
     s: &Structure,
@@ -895,14 +907,14 @@ fn optimise(
     let at_anchor = |k: usize, axis: usize| s.anchors.contains_key(&k) && !s.objects[k].fact_axes[axis];
     let mut out = fallback.clone();
     for axis in 0..2 {
-        let _lp = crate::profile::span_lazy("lp", || format!("axis_{axis}"));
-        crate::profile::add("lps", 1);
-        crate::profile::set("axis", axis as u64);
+        let _lp = crate::profile::span_lazy(cx, "lp", || format!("axis_{axis}"));
+        crate::profile::add(cx, "lps", 1);
+        crate::profile::set(cx, "axis", axis as u64);
         let mut order: Vec<Visit> = own.iter().filter(|(k, _)| solid(s, *k)).map(|&(k, v)| (k, v, true)).collect();
         order.extend(own.iter().filter(|(k, _)| !solid(s, *k) && !at_anchor(*k, axis)).map(|&(k, v)| (k, v, false)));
         let sx = r.simplex_mut(axis);
-        sx.profile_tableau();
-        let linked = link(sx, model, &ori, axis);
+        sx.profile_tableau(cx);
+        let linked = link(cx, sx, model, &ori, axis);
         if !linked {
             return (fallback, false);
         }
@@ -920,9 +932,9 @@ fn optimise(
                 e.add_term(*b, &-share.clone());
             }
             let cp = sx.checkpoint();
-            if sx.assert(&e, Rel::Eq, c, Tag::Def).is_err() || sx.check().is_err() {
+            if sx.assert(cx, &e, Rel::Eq, c, Tag::Def).is_err() || sx.check(cx).is_err() {
                 sx.backtrack(cp);
-                let _ = sx.check();
+                let _ = sx.check(cx);
             }
         }
         let base = sx.checkpoint();
@@ -934,35 +946,35 @@ fn optimise(
             sx.backtrack(base);
             for (k, at) in &moved {
                 let Some(&(_, v)) = own.iter().find(|(j, _)| j == k) else { continue };
-                if sx.assert(&LinExpr::var(v), Rel::Eq, at, Tag::Def).is_err() {
+                if sx.assert(cx, &LinExpr::var(v), Rel::Eq, at, Tag::Def).is_err() {
                     return (fallback, false);
                 }
             }
-            if sx.check().is_err() {
+            if sx.check(cx).is_err() {
                 return (fallback, false);
             }
             let cp = sx.checkpoint();
-            let solved = layers(sx, model, s, &ori, &own, &targets, axis, pull).is_ok();
+            let solved = layers(cx, sx, model, s, &ori, &own, &targets, axis, pull).is_ok();
             sx.backtrack(cp);
-            if !solved && sx.check().is_err() {
+            if !solved && sx.check(cx).is_err() {
                 return (fallback, false);
             }
-            if !solved && crate::budget::stopped() {
+            if !solved && cx.stopped() {
                 break;
             }
             let Some(g) = &grid else { break };
             let kept: BTreeSet<usize> = moved.iter().map(|(k, _)| *k).collect();
-            let now = round_to_grid(sx, &order, g, &kept);
+            let now = round_to_grid(cx, sx, &order, g, &kept);
             // the layers again only when the grid moved something
             if now.is_empty() {
                 break;
             }
             moved.extend(now);
         }
-        if sx.check().is_err() {
+        if sx.check(cx).is_err() {
             return (fallback, false);
         }
-        sx.profile_tableau();
+        sx.profile_tableau(cx);
         for (k, v) in &own {
             out.origin[*k][axis] = sx.value(*v).clone();
         }
@@ -983,13 +995,13 @@ mod tests {
     use super::*;
     use crate::rational::{frac, int};
 
-    fn point_layers(count: usize) -> (Structure, Simplex<Tag>, Vec<(usize, Var)>) {
+    fn point_layers(cx: Cx<'_>, count: usize) -> (Structure, Simplex<Tag>, Vec<(usize, Var)>) {
         use crate::resolve::tests::{point, problem_of};
         let mut p = problem_of(vec![point(); count], vec![]);
         p.version = "0.4".into();
         let options = SolverOptions::without_time_limit();
         let resolved = crate::resolve(&p, &options);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         let mut sx = Simplex::new();
         for _ in &s.model.vars {
             sx.new_var();
@@ -1000,10 +1012,11 @@ mod tests {
 
     #[test]
     fn isolated_points_at_their_targets_add_no_auxiliary_rows() {
+        let cx = Cx::default();
         for count in [0, 64] {
-            let (s, mut sx, own) = point_layers(count);
+            let (s, mut sx, own) = point_layers(cx, count);
             let targets: Vec<_> = own.iter().map(|_| Target::At(int(0))).collect();
-            layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
+            layers(cx, &mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
             assert!(sx.satisfied());
             assert!(own.iter().all(|(_, v)| sx.value(*v) == &int(0)));
             assert_eq!(sx.row_count(), 0);
@@ -1012,33 +1025,36 @@ mod tests {
 
     #[test]
     fn isolated_fractional_origin_keeps_its_optimum_during_grid_rounding() {
-        let (s, mut sx, own) = point_layers(1);
+        let cx = Cx::default();
+        let (s, mut sx, own) = point_layers(cx, 1);
         let v = own[0].1;
         let at = frac(1, 2);
         let cp = sx.checkpoint();
         sx.assert_bounds(v, Some(at.clone()), Some(at.clone()), Tag::Def).unwrap();
-        sx.check().unwrap();
+        sx.check(cx).unwrap();
         sx.backtrack(cp);
         assert_eq!(sx.value(v), &at);
-        layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &[Target::At(at.clone())], 0, None).unwrap();
-        round_to_grid(&mut sx, &[(0, v, false)], &int(1), &BTreeSet::new());
+        layers(cx, &mut sx, &s.model, &s, &s.witness.orient, &own, &[Target::At(at.clone())], 0, None).unwrap();
+        round_to_grid(cx, &mut sx, &[(0, v, false)], &int(1), &BTreeSet::new());
         assert_eq!(sx.value(v), &at);
     }
 
     #[test]
     fn repeated_origin_targets_keep_their_combined_weight() {
-        let (s, mut sx, own) = point_layers(1);
+        let cx = Cx::default();
+        let (s, mut sx, own) = point_layers(cx, 1);
         let v = own[0].1;
         let own = vec![own[0]; 3];
         let targets = vec![Target::At(int(0)), Target::At(int(0)), Target::At(int(10))];
-        layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
+        layers(cx, &mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
         assert_eq!(sx.value(v), &int(0));
     }
 
     #[test]
     fn origin_distance_keeps_points_used_by_existing_rows_or_future_targets() {
+        let cx = Cx::default();
         for future in [false, true] {
-            let (s, mut sx, own) = point_layers(3);
+            let (s, mut sx, own) = point_layers(cx, 3);
             let (a, b, c) = (own[0].1, own[1].1, own[2].1);
             sx.assert_bounds(b, Some(int(0)), Some(int(0)), Tag::Def).unwrap();
             let last = if future {
@@ -1046,12 +1062,12 @@ mod tests {
                 Target::From(vec![a, b], int(0))
             } else {
                 let relation = LinExpr::from_terms([(c, int(2)), (a, int(-1))], int(0));
-                sx.assert(&relation, Rel::Eq, &int(0), Tag::Def).unwrap();
+                sx.assert(cx, &relation, Rel::Eq, &int(0), Tag::Def).unwrap();
                 Target::At(int(10))
             };
-            sx.check().unwrap();
+            sx.check(cx).unwrap();
             let targets = vec![Target::At(int(0)), Target::At(int(0)), last];
-            layers(&mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
+            layers(cx, &mut sx, &s.model, &s, &s.witness.orient, &own, &targets, 0, None).unwrap();
             assert!(sx.satisfied());
             // Omitting a's distance would move it to 20 and worsen the original objective from 10
             // to 20.
@@ -1062,6 +1078,7 @@ mod tests {
 
     #[test]
     fn tree_pin_ties_precede_compactness_but_cannot_break_kept_facts() {
+        let cx = Cx::default();
         use crate::resolve::tests::{fact, instance, problem_of};
         use rnl_runtime::problem::{Axis, FactKind, PointRef};
         let mut p = problem_of(
@@ -1081,10 +1098,10 @@ mod tests {
             if let Some(value) = fixed {
                 p.facts.push(fact(FactKind::Place { at: PointRef::Origin(1), axis: Axis::Y, value }));
             }
-            let resolved = crate::resolve::resolve(&p, &options, &crate::StoppedClock);
+            let resolved = crate::resolve::resolve(cx, &p, &options, &crate::StoppedClock);
             let mut work = Work::default();
-            let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut work);
-            let placed = place_tree(&p, &s, &[], &[], &pull, &options, &mut work);
+            let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut work);
+            let placed = place_tree(cx, &p, &s, &[], &[], &pull, &options, &mut work);
             assert_eq!(placed.origins[1][1], int(if fixed.is_some() { 9 } else { 4 }));
             for &f in &resolved.kept {
                 assert!(s.model.units[f]

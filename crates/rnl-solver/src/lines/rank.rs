@@ -1,6 +1,7 @@
 //! Tree-stage ranking for line layout: retained facts that must hold, false joins, the facts of
 //! low priority, validity rules, then wire quality.
 
+use crate::budget::Cx;
 use std::cell::RefCell;
 
 use num_traits::Zero;
@@ -54,6 +55,7 @@ impl Rank {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn entry(
         &self,
+        cx: Cx<'_>,
         problem: &LevelProblem,
         s: &Structure,
         options: &SolverOptions,
@@ -62,12 +64,13 @@ impl Rank {
         objectives: Vec<Q>,
         code: &[u32],
     ) -> Entry {
-        self.entry_with_joins(problem, s, options, placed, routing, objectives, None, code)
+        self.entry_with_joins(cx, problem, s, options, placed, routing, objectives, None, code)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn entry_with_joins(
         &self,
+        cx: Cx<'_>,
         problem: &LevelProblem,
         s: &Structure,
         options: &SolverOptions,
@@ -90,7 +93,7 @@ impl Rank {
                 code: code.to_vec(),
             }
         };
-        if crate::budget::stopped() {
+        if cx.stopped() {
             return interrupted_entry();
         }
         let g = &placed.geometry;
@@ -99,7 +102,7 @@ impl Rank {
         let ori = |k: usize| g.orient.get(k).copied();
         let mut broken: Vec<usize> = Vec::new();
         for &f in &s.kept {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return interrupted_entry();
             }
             if crate::holds::check_problem(problem, f, &at, &ori, &tol, &tol) != Some(true) {
@@ -111,22 +114,22 @@ impl Rank {
         // must hold and before those of low priority, which a fill writes as a preference
         let joins = match precomputed_joins {
             Some(j) => j,
-            None => crate::score::drawn(problem, s, g, routing)
-                .map_or(0, |wires| crate::score::false_joins(problem, s, &placed.origins, g, &wires)),
+            None => crate::score::drawn(cx, problem, s, g, routing)
+                .map_or(0, |wires| crate::score::false_joins(cx, problem, s, &placed.origins, g, &wires)),
         };
-        if crate::budget::stopped() {
+        if cx.stopped() {
             return interrupted_entry();
         }
         let mut layers: Vec<Q> = vec![int((broken.len() - low) as i64), int(joins as i64), int(low as i64)];
         layers.push(int(routing.joins_left() as i64));
         if self.annotations {
-            let (overlaps, hits) =
-                super::quality::annotation_cost(problem, s, placed, routing).expect("validated annotation geometry");
+            let (overlaps, hits) = super::quality::annotation_cost(cx, problem, s, placed, routing)
+                .expect("validated annotation geometry");
             layers.extend([int(overlaps as i64), int(hits as i64)]);
         }
         // the unified key: the line-layout order, its crossings and bends weighed by the one pair,
         // with the configured rules between the annotations and its marks
-        let l = super::quality::lab_measure(problem, s, placed, routing, &self.ranking, None);
+        let l = super::quality::lab_measure(cx, problem, s, placed, routing, &self.ranking, None);
         if !l.interrupted {
             layers.extend(self.rules.iter().map(|&i| objectives.get(i).cloned().unwrap_or_else(Q::zero)));
         }
@@ -195,7 +198,8 @@ mod tests {
 
     #[test]
     fn tree_ranking_uses_full_retained_orientation_lists() {
-        let (mut p, mut s, placed, routing) = super::super::reads::tests::fixture();
+        let cx = Cx::default();
+        let (mut p, mut s, placed, routing) = super::super::reads::tests::fixture(cx);
         let chosen = placed.geometry.orient[0];
         let other = Orient::ALL.into_iter().find(|o| *o != chosen).unwrap();
         p.facts = vec![fact(FactKind::Orient { object: 0, code: other })];
@@ -204,10 +208,10 @@ mod tests {
         let options = SolverOptions::without_time_limit();
         let rank = Rank::new(&s, &options);
         let layers = vec![int(0); s.active.layers.len()];
-        let good = rank.entry(&p, &s, &options, &placed, &routing, layers.clone(), &[]);
+        let good = rank.entry(cx, &p, &s, &options, &placed, &routing, layers.clone(), &[]);
         assert_eq!(good.layers[0], int(0));
         p.orient_lists[0].1.pop();
-        let bad = rank.entry(&p, &s, &options, &placed, &routing, layers, &[]);
+        let bad = rank.entry(cx, &p, &s, &options, &placed, &routing, layers, &[]);
         assert_eq!(bad.layers[0], int(1));
         assert_eq!(crate::score::order(rank.active(), &[bad, good]), [1, 0]);
     }
@@ -216,7 +220,8 @@ mod tests {
     /// as many, with the values the line layout's own order gives a drawing.
     #[test]
     fn the_tree_ranks_by_the_layers_of_lines_order() {
-        let (p, s, placed, routing) = super::super::reads::tests::fixture();
+        let cx = Cx::default();
+        let (p, s, placed, routing) = super::super::reads::tests::fixture(cx);
         let objectives = vec![int(0); s.active.layers.len()];
         for text in ["", "lines_order=length", "lines_order=area+length*2,current", "lines_order=none"] {
             let options = SolverOptions::without_time_limit().with_overrides(text).unwrap();
@@ -224,22 +229,23 @@ mod tests {
             let ranking = super::super::quality::Ranking::of(&options);
             let lead = 4 + 2 * usize::from(rank.annotations) + rank.rules.len();
             assert_eq!(rank.active().layers.len(), lead + ranking.layers.len(), "{text}");
-            let e = rank.entry(&p, &s, &options, &placed, &routing, objectives.clone(), &[]);
-            let l = super::super::quality::lab_order(&p, &s, &placed, &routing, &ranking, None);
+            let e = rank.entry(cx, &p, &s, &options, &placed, &routing, objectives.clone(), &[]);
+            let l = super::super::quality::lab_order(cx, &p, &s, &placed, &routing, &ranking, None);
             assert_eq!(e.layers[lead..], *l.quality(), "{text}");
         }
     }
 
     #[test]
     fn tree_results_restore_normal_objectives_after_internal_line_ranking() {
-        let (p, s, _, _) = super::super::reads::tests::fixture();
+        let cx = Cx::default();
+        let (p, s, _, _) = super::super::reads::tests::fixture(cx);
         let options = SolverOptions::without_time_limit();
-        let normal = crate::tree::Tree::new(&p, &s, &options);
-        let ranked = crate::tree::Tree::new(&p, &s, &options).with_line_rank();
-        let arr = normal.first(&mut crate::Work::default());
-        let (expected, _) = normal.evaluate_rounds(&arr, 0, &mut crate::Work::default());
-        let (internal, _) = ranked.evaluate_rounds(&arr, 0, &mut crate::Work::default());
-        let actual = ranked.given(internal);
+        let normal = crate::tree::Tree::new(cx, &p, &s, &options);
+        let ranked = crate::tree::Tree::new(cx, &p, &s, &options).with_line_rank();
+        let arr = normal.first(cx, &mut crate::Work::default());
+        let (expected, _) = normal.evaluate_rounds(cx, &arr, 0, &mut crate::Work::default());
+        let (internal, _) = ranked.evaluate_rounds(cx, &arr, 0, &mut crate::Work::default());
+        let actual = ranked.given(cx, internal);
         assert_eq!(actual.placed, expected.placed);
         assert_eq!(actual.routing, expected.routing);
         assert_eq!(actual.entry, expected.entry);

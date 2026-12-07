@@ -1,4 +1,5 @@
 //! Change spacing while retaining facts, line identities, and wire topology.
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -39,7 +40,9 @@ struct Grown {
     facts: BTreeMap<usize, usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn space(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
@@ -57,19 +60,20 @@ pub(crate) fn space(
     {
         return out;
     }
-    let Some(mut sk) = read::read(problem, s, &placed.geometry, routing, &|_| true, true, false, None, false) else {
+    let Some(mut sk) = read::read(cx, problem, s, &placed.geometry, routing, &|_| true, true, false, None, false)
+    else {
         out.notes.push("spacing read incomplete or a retained fact does not hold; drawing unchanged".into());
         return out;
     };
     if sk.features.is_empty() {
         return out;
     }
-    let Some(policy) = Policy::new(problem, s, &sk, spacing) else {
+    let Some(policy) = Policy::new(cx, problem, s, &sk, spacing) else {
         return stopped(out);
     };
     let lead = int(crate::route::CLEARANCE);
     for (si, seg) in sk.segs.clone().into_iter().enumerate() {
-        if !meter(1) {
+        if !meter(cx, 1) {
             return stopped(out);
         }
         let Some(axis) = seg.along else { continue };
@@ -82,11 +86,11 @@ pub(crate) fn space(
         let (tl, th) = (lo.term[axis].clone(), hi.term[axis].clone());
         sk.made[axis].push(Made::AtLeast(th.var, th.off, tl.var, tl.off, least, Why::Wire));
     }
-    let middles = middles(&mut sk);
-    if crate::budget::stopped() {
+    let middles = middles(cx, &mut sk);
+    if cx.stopped() {
         return stopped(out);
     }
-    if !meter(sk.vertices.len() + sk.pins.len() + sk.features.len()) {
+    if !meter(cx, sk.vertices.len() + sk.pins.len() + sk.features.len()) {
         return stopped(out);
     }
     let axes: Vec<usize> =
@@ -95,7 +99,7 @@ pub(crate) fn space(
     let mut failed = false;
     let mut said = Vec::new();
     for axis in (0..2).filter(|&a| policy.active(a)) {
-        if !meter(sk.vars) {
+        if !meter(cx, sk.vars) {
             return stopped(out);
         }
         let name = if axis == 0 { "x" } else { "y" };
@@ -110,8 +114,8 @@ pub(crate) fn space(
         let (mut report, mut grown) = (Report::default(), Grown::default());
         for _ in 0..MOST_AGAIN {
             sk.value[axis] = read.clone();
-            (report, grown) = pass(&mut sk, axis, &policy, &ties, &apart, options, work);
-            if crate::budget::stopped() {
+            (report, grown) = pass(cx, &mut sk, axis, &policy, &ties, &apart, options, work);
+            if cx.stopped() {
                 return stopped(out);
             }
             let met = if report.failed.is_none() { together(&sk, axis, &lines[axis]) } else { Vec::new() };
@@ -163,7 +167,7 @@ fn fact_name(problem: &LevelProblem, f: usize) -> String {
     }
 }
 
-fn middles(sk: &mut Skeleton) -> Vec<usize> {
+fn middles(cx: Cx<'_>, sk: &mut Skeleton) -> Vec<usize> {
     let span = |sk: &Skeleton, g: usize, axis: usize| {
         let (a, b) = (&sk.vertices[sk.segs[g].a], &sk.vertices[sk.segs[g].b]);
         if a.at[axis] <= b.at[axis] {
@@ -176,7 +180,7 @@ fn middles(sk: &mut Skeleton) -> Vec<usize> {
     let mut out = Vec::new();
     for (i, &g) in slants.iter().enumerate() {
         for &h in &slants[i + 1..] {
-            if !meter(1) {
+            if !meter(cx, 1) {
                 return out;
             }
             let same = (0..2).all(|a| {
@@ -253,7 +257,9 @@ fn together(sk: &Skeleton, axis: usize, lines: &[BTreeMap<Q, Vec<Term>>; 2]) -> 
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pass(
+    cx: Cx<'_>,
     sk: &mut Skeleton,
     axis: usize,
     policy: &Policy,
@@ -264,7 +270,7 @@ fn pass(
 ) -> (Report, Grown) {
     let mut report = Report { axis, ..Report::default() };
     let mut grown = Grown::default();
-    if !meter(sk.vars) {
+    if !meter(cx, sk.vars) {
         report.stop();
         return (report, grown);
     }
@@ -273,7 +279,7 @@ fn pass(
     walls[sk.zero] = Q::zero();
     let mut store = Store::new(walls, sk.zero, PIVOT_CAP);
     for m in &sk.made[axis] {
-        if !meter(1) {
+        if !meter(cx, 1) {
             report.stop();
             return (report, grown);
         }
@@ -284,25 +290,25 @@ fn pass(
         }
     }
     for (a, b) in ties {
-        if !meter(1) {
+        if !meter(cx, 1) {
             report.stop();
             return (report, grown);
         }
         store.equal(a.var, &a.off, b.var, &b.off, Why::Body);
     }
     for (lo, hi, w) in kept {
-        if !meter(1) {
+        if !meter(cx, 1) {
             report.stop();
             return (report, grown);
         }
         store.at_least(hi.var, &hi.off, lo.var, &lo.off, w, Why::Body);
     }
-    let mut wishes = apart(sk, axis, policy, &mut store);
-    if crate::budget::stopped() {
+    let mut wishes = apart(cx, sk, axis, policy, &mut store);
+    if cx.stopped() {
         report.stop();
         return (report, grown);
     }
-    if !store.settle() {
+    if !store.settle(cx) {
         report.failed = Some(
             if matches!(store.failure(), Some(Outcome::Undecided)) {
                 "the drawing constraint check was incomplete"
@@ -315,7 +321,7 @@ fn pass(
     }
     if store.has_general() {
         let drawn = sk.value[axis].clone();
-        if store.simplex(&|v| drawn[v].clone()).is_err() {
+        if store.simplex(cx, &|v| drawn[v].clone()).is_err() {
             report.failed = Some(
                 if matches!(store.failure(), Some(Outcome::Undecided)) {
                     "the drawing simplex check was incomplete"
@@ -330,7 +336,7 @@ fn pass(
     wishes.sort_by(|a, b| a.from.cmp(&b.from).then(a.pair.cmp(&b.pair)));
     grown.asked = wishes.len();
     for w in wishes {
-        if !meter(1) {
+        if !meter(cx, 1) {
             report.stop();
             return (report, grown);
         }
@@ -338,11 +344,11 @@ fn pass(
         let mut to = w.to.clone();
         let mut held = BTreeSet::new();
         while to > w.from {
-            if !meter(1) {
+            if !meter(cx, 1) {
                 report.stop();
                 return (report, grown);
             }
-            match store.try_at_least(w.high.var, &w.high.off, w.low.var, &w.low.off, &to, why) {
+            match store.try_at_least(cx, w.high.var, &w.high.off, w.low.var, &w.low.off, &to, why) {
                 Outcome::Kept => break,
                 Outcome::Conflict(whys) => {
                     held.extend(whys.iter().filter_map(|w| if let Why::Fact(f) = w { Some(*f) } else { None }));
@@ -362,8 +368,8 @@ fn pass(
             *grown.facts.entry(f).or_default() += 1;
         }
     }
-    let values = finish(sk, axis, &mut store, options, &mut report);
-    if crate::budget::stopped() {
+    let values = finish(cx, sk, axis, &mut store, options, &mut report);
+    if cx.stopped() {
         report.stop();
     }
     work.pivots += store.pivots;
@@ -382,11 +388,11 @@ fn asked(gap: i64, extra: i64) -> i64 {
     }
 }
 
-fn apart(sk: &Skeleton, axis: usize, policy: &Policy, store: &mut Store) -> Vec<Wish> {
+fn apart(cx: Cx<'_>, sk: &Skeleton, axis: usize, policy: &Policy, store: &mut Store) -> Vec<Wish> {
     let mut wishes = Vec::new();
     let across = 1 - axis;
     let n = sk.features.len();
-    if !meter(n) {
+    if !meter(cx, n) {
         return wishes;
     }
     let lo_a: Vec<Q> = sk.features.iter().map(|f| sk.at(axis, &f.lo[axis])).collect();
@@ -398,7 +404,7 @@ fn apart(sk: &Skeleton, axis: usize, policy: &Policy, store: &mut Store) -> Vec<
     let widest = int(2);
     for (at, &i) in order.iter().enumerate() {
         for &j in &order[at + 1..] {
-            if !meter(1) {
+            if !meter(cx, 1) {
                 return wishes;
             }
             if lo_c[j] >= &hi_c[i] + &widest {
@@ -445,8 +451,8 @@ fn apart(sk: &Skeleton, axis: usize, policy: &Policy, store: &mut Store) -> Vec<
     wishes
 }
 
-fn meter(n: usize) -> bool {
-    crate::budget::permit(crate::budget::Step::Structure, n)
+fn meter(cx: Cx<'_>, n: usize) -> bool {
+    cx.permit(crate::budget::Step::Structure, n)
 }
 
 fn stopped(mut out: Spaced) -> Spaced {

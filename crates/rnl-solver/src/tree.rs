@@ -4,6 +4,7 @@
 //! The search tries local list edits, coordinated turns and mirrors, and can release its
 //! most recent binding after reaching a local minimum.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -179,44 +180,51 @@ impl Refinement {
         }
     }
 
-    fn reached(self, work: &Work) -> bool {
+    fn reached(self, cx: Cx<'_>, work: &Work) -> bool {
         work.pivots
             .saturating_sub(self.pivots)
             .saturating_mul(self.pivot_ns)
             .saturating_add(work.astar_expansions.saturating_sub(self.expansions).saturating_mul(114))
             >= self.limit_ns
-            || self.work.is_some_and(|w| crate::budget::consumed() >= w)
+            || self.work.is_some_and(|w| cx.consumed() >= w)
     }
 
     /// Whether it is reached, which the budget then notes for the replay of the solve.
-    fn stops(self, work: &Work) -> bool {
-        let reached = self.reached(work);
+    fn stops(self, cx: Cx<'_>, work: &Work) -> bool {
+        let reached = self.reached(cx, work);
         if reached {
-            crate::budget::note_tree_stop();
+            cx.note_tree_stop();
         }
         reached
     }
 }
 
 impl Stop {
-    pub(crate) fn reached(&self, _work: &Work) -> bool {
-        !crate::budget::permit(crate::budget::Step::Candidate, 1)
+    pub(crate) fn reached(&self, cx: Cx<'_>, _work: &Work) -> bool {
+        !cx.permit(crate::budget::Step::Candidate, 1)
     }
 }
 
 pub(crate) fn lay_out(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
     work: &mut Work,
     stop: &Stop,
 ) -> Laid {
-    lay_out_from(Tree::new(problem, s, options), work, stop, None)
+    lay_out_from(cx, Tree::new(cx, problem, s, options), work, stop, None)
 }
 
-pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowance: Option<Allowance>) -> Laid {
+pub(crate) fn lay_out_from(
+    cx: Cx<'_>,
+    tree: Tree<'_>,
+    work: &mut Work,
+    stop: &Stop,
+    allowance: Option<Allowance>,
+) -> Laid {
     let refinement = allowance.map(|a| Refinement::for_problem(tree.problem, work, a));
-    let (first, kept) = tree.keep_aligns(tree.first(work));
+    let (first, kept) = tree.keep_aligns(cx, tree.first(cx, work));
     let mut notes = Vec::new();
     if !tree.left_out.is_empty() {
         notes.push(format!(
@@ -232,15 +240,15 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     stop.placed.set(stop.placed.get() + 1);
     stop.routed.set(stop.routed.get() + 1);
     let rounds = ROUNDS;
-    let (best, taken) = tree.evaluate_rounds(&first, rounds, work);
+    let (best, taken) = tree.evaluate_rounds(cx, &first, rounds, work);
     // The first arrangement is the drawing a level falls back on. When the limit stopped its
     // coordinates, the search is over and that drawing taken: it is evaluated again in its finish,
     // within the rest of the limit (`budget::finish`), placed, routed and straightened, its work
     // counted with the rest; otherwise its objects would be left where the resolution put them, on
     // top of one another.
-    let (best, taken) = if !best.placed.optimised && crate::budget::stopped() && !best.placed.overlaps.is_empty() {
-        crate::budget::finish();
-        let best = tree.evaluate_fallback(&first, work);
+    let (best, taken) = if !best.placed.optimised && cx.stopped() && !best.placed.overlaps.is_empty() {
+        cx.finish();
+        let best = tree.evaluate_fallback(cx, &first, work);
         notes.push("tree: the first arrangement placed in the finish of the drawing, the search stopped".to_string());
         (best, 0)
     } else {
@@ -267,11 +275,11 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     let (arr, best, said, path, tried) = if fixed {
         let said = vec![FIXED_NOTE.to_string()];
         (first, best, said, Vec::new(), Vec::new())
-    } else if crate::budget::search_cut() {
+    } else if cx.search_cut() {
         // the search was stopped: its finish searches nothing more
         (first, best, Vec::new(), Vec::new(), Vec::new())
     } else {
-        tree.search(first, best, rounds, true, work, stop, refinement)
+        tree.search(cx, first, best, rounds, true, work, stop, refinement)
     };
     notes.extend(said);
     let mut others: Vec<Arrangement> = Vec::new();
@@ -283,14 +291,14 @@ pub(crate) fn lay_out_from(tree: Tree<'_>, work: &mut Work, stop: &Stop, allowan
     if let Some(rank) = &tree.line_rank {
         notes.push(rank.note(tree.s));
     }
-    let Evaluated { placed, routing, entry } = tree.given(best);
+    let Evaluated { placed, routing, entry } = tree.given(cx, best);
     let candidate = Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
     let arrangement = Some((arr.clone(), tree.groups.clone()));
     Laid { candidate, placed, routing, entry, notes, arrangement, others }
 }
 
 impl<'a> Tree<'a> {
-    pub(crate) fn new(problem: &'a LevelProblem, s: &'a Structure, options: &'a SolverOptions) -> Tree<'a> {
+    pub(crate) fn new(cx: Cx<'_>, problem: &'a LevelProblem, s: &'a Structure, options: &'a SolverOptions) -> Tree<'a> {
         let (groups, left_out) = (s.tree.clone(), Vec::new());
         let mut node_of: BTreeMap<usize, usize> = BTreeMap::new();
         for (n, node) in groups.nodes.iter().enumerate() {
@@ -314,12 +322,12 @@ impl<'a> Tree<'a> {
             rules: Rules::default(),
             line_rank: None,
         };
-        if !crate::budget::permit(crate::budget::Step::Structure, tree.leaves.len()) {
+        if !cx.permit(crate::budget::Step::Structure, tree.leaves.len()) {
             return tree;
         }
-        tree.rules = tree.rules();
-        if !crate::budget::stopped() {
-            tree.level = tree.levels();
+        tree.rules = tree.rules(cx);
+        if !cx.stopped() {
+            tree.level = tree.levels(cx);
         }
         tree
     }
@@ -363,7 +371,7 @@ impl<'a> Tree<'a> {
         }
     }
 
-    fn directed(&self, axis: Axis, origins: bool) -> BTreeSet<(usize, usize)> {
+    fn directed(&self, cx: Cx<'_>, axis: Axis, origins: bool) -> BTreeSet<(usize, usize)> {
         let a = usize::from(axis == Axis::Y);
         let at = |ms: &[PointRef]| -> Vec<(usize, Q)> {
             let mut out = Vec::new();
@@ -381,7 +389,7 @@ impl<'a> Tree<'a> {
         let before = |p: &Q, q: &Q| if a == 0 { p < q } else { p > q };
         let mut out = BTreeSet::new();
         for &f in &self.s.kept {
-            if !crate::budget::permit(crate::budget::Step::Structure, self.leaves.len()) {
+            if !cx.permit(crate::budget::Step::Structure, self.leaves.len()) {
                 break;
             }
             match &self.problem.facts[f].kind {
@@ -390,7 +398,7 @@ impl<'a> Tree<'a> {
                 {
                     let at = at(members);
                     for (x, vx) in &at {
-                        if !crate::budget::permit(crate::budget::Step::Structure, at.len()) {
+                        if !cx.permit(crate::budget::Step::Structure, at.len()) {
                             return out;
                         }
                         out.extend(at.iter().filter(|(y, vy)| x != y && before(vx, vy)).map(|(y, _)| (*x, *y)));
@@ -402,7 +410,7 @@ impl<'a> Tree<'a> {
                     let (f, t) = (at(from), at(to));
                     for (x, vx) in f.iter().chain(&t) {
                         for (y, vy) in f.iter().chain(&t) {
-                            if !crate::budget::permit(crate::budget::Step::Structure, f.len().saturating_add(t.len())) {
+                            if !cx.permit(crate::budget::Step::Structure, f.len().saturating_add(t.len())) {
                                 return out;
                             }
                             let across = f.iter().any(|(k, _)| k == x) != f.iter().any(|(k, _)| k == y);
@@ -418,12 +426,12 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn rules(&self) -> Rules {
-        let above = self.directed(Axis::Y, false);
-        let above_pins = above.difference(&self.directed(Axis::Y, true)).copied().collect();
-        let mut rules = Rules { left: self.directed(Axis::X, false), above, above_pins, ..Rules::default() };
+    fn rules(&self, cx: Cx<'_>) -> Rules {
+        let above = self.directed(cx, Axis::Y, false);
+        let above_pins = above.difference(&self.directed(cx, Axis::Y, true)).copied().collect();
+        let mut rules = Rules { left: self.directed(cx, Axis::X, false), above, above_pins, ..Rules::default() };
         for &f in &self.s.kept {
-            if !crate::budget::permit(crate::budget::Step::Structure, self.leaves.len()) {
+            if !cx.permit(crate::budget::Step::Structure, self.leaves.len()) {
                 break;
             }
             for (on, list) in [(Axis::Y, &mut rules.same_y), (Axis::X, &mut rules.same_x)] {
@@ -478,16 +486,16 @@ impl<'a> Tree<'a> {
     /// An arrangement with the aligned pairs it splits put together again, from its lists alone:
     /// each time the list edit that leaves the fewest pairs split and breaks no more of the other
     /// rules, until none is split or no edit helps. The edits made, said.
-    pub(crate) fn keep_aligns(&self, mut arr: Arrangement) -> (Arrangement, Vec<String>) {
+    pub(crate) fn keep_aligns(&self, cx: Cx<'_>, mut arr: Arrangement) -> (Arrangement, Vec<String>) {
         let mut said = Vec::new();
         loop {
             let split = self.split_aligns(&arr).len();
-            if split == 0 || crate::budget::stopped() {
+            if split == 0 || cx.stopped() {
                 return (arr, said);
             }
             let others = self.broken_others(&arr);
             let best = self
-                .neighbours(&arr)
+                .neighbours(cx, &arr)
                 .into_iter()
                 .filter(|m| !m.3)
                 .map(|mut m| {
@@ -541,7 +549,7 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn levels(&self) -> BTreeMap<usize, i64> {
+    fn levels(&self, cx: Cx<'_>) -> BTreeMap<usize, i64> {
         let s = self.s;
         let mut level: BTreeMap<usize, i64> = BTreeMap::new();
         for (r, row) in s.rows.iter().enumerate() {
@@ -553,7 +561,7 @@ impl<'a> Tree<'a> {
         for &k in &s.elements {
             level.entry(k).or_insert(last);
         }
-        crate::tree_hang::levels(s, &mut level);
+        crate::tree_hang::levels(cx, s, &mut level);
         let mut class: BTreeMap<usize, usize> = s.elements.iter().map(|&k| (k, k)).collect();
         let find = |class: &BTreeMap<usize, usize>, mut k: usize| {
             while class[&k] != k {
@@ -593,7 +601,7 @@ impl<'a> Tree<'a> {
             .filter(|(a, b, _)| a != b)
             .collect();
         for _ in 0..of_class.len() {
-            if !crate::budget::permit(crate::budget::Step::Structure, above.len()) {
+            if !cx.permit(crate::budget::Step::Structure, above.len()) {
                 break;
             }
             let mut moved = false;
@@ -1306,7 +1314,7 @@ impl<'a> Tree<'a> {
         changed
     }
 
-    pub(crate) fn first(&self, work: &mut Work) -> Arrangement {
+    pub(crate) fn first(&self, cx: Cx<'_>, work: &mut Work) -> Arrangement {
         let s = self.s;
         let _ = work;
         let flipped: BTreeSet<usize> = (0..s.reversible.len())
@@ -1325,7 +1333,7 @@ impl<'a> Tree<'a> {
         };
         let netlist = |a: &Arrangement, it: &Item| int(self.item_leaves(a, it).into_iter().min().unwrap_or(0) as i64);
         let zero = |_: &Arrangement, _: &Item| Q::zero();
-        if crate::budget::stopped() {
+        if cx.stopped() {
             arr.lists[0] = self.witness_list();
             arr.values = s.open.classes.iter().map(|c| s.witness.orient[c.root]).collect();
             return arr;
@@ -1334,7 +1342,7 @@ impl<'a> Tree<'a> {
         self.orient(&mut arr);
         let mut seen: Vec<(Vec<Option<Item>>, BTreeSet<usize>)> = vec![(arr.lists.clone(), arr.flipped.clone())];
         for _ in 0..8 {
-            if !crate::budget::permit(crate::budget::Step::Candidate, s.elements.len()) {
+            if !cx.permit(crate::budget::Step::Candidate, s.elements.len()) {
                 break;
             }
             let ori = orientations(s, &arr.values, &arr.ways);
@@ -1470,12 +1478,12 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn neighbours(&self, arr: &Arrangement) -> Vec<Move> {
+    fn neighbours(&self, cx: Cx<'_>, arr: &Arrangement) -> Vec<Move> {
         let s = self.s;
         let mut out: Vec<Move> = Vec::new();
         let other = |d: Dir| if d == Dir::Row { Dir::Column } else { Dir::Row };
         for node in 0..arr.lists.len() {
-            if !crate::budget::permit(crate::budget::Step::Candidate, self.leaves.len()) {
+            if !cx.permit(crate::budget::Step::Candidate, self.leaves.len()) {
                 return out;
             }
             let Some(root) = arr.lists[node].clone() else { continue };
@@ -1544,7 +1552,7 @@ impl<'a> Tree<'a> {
                         }
                         let Some((_, target)) = list_ref(&root, to) else { continue };
                         for at in 0..=target.len() {
-                            if !crate::budget::permit(crate::budget::Step::Candidate, self.leaves.len()) {
+                            if !cx.permit(crate::budget::Step::Candidate, self.leaves.len()) {
                                 return out;
                             }
                             let item = items[i].clone();
@@ -1607,7 +1615,7 @@ impl<'a> Tree<'a> {
             let members: Vec<usize> = class.members.iter().map(|(m, _)| *m).collect();
             let values: Vec<Orient> = crate::tree_hang::current_order(s, class).into_iter().map(|(v, _)| v).collect();
             for v in values {
-                if !crate::budget::permit(crate::budget::Step::Candidate, self.leaves.len()) {
+                if !cx.permit(crate::budget::Step::Candidate, self.leaves.len()) {
                     return out;
                 }
                 if v == arr.values[c] {
@@ -1636,9 +1644,16 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn straight_pairs(&self, arr: &Arrangement, eval: &Evaluated, ori: &[Orient], released: &[Tie]) -> Vec<Tie> {
+    fn straight_pairs(
+        &self,
+        cx: Cx<'_>,
+        arr: &Arrangement,
+        eval: &Evaluated,
+        ori: &[Orient],
+        released: &[Tie],
+    ) -> Vec<Tie> {
         let s = self.s;
-        let mut candidates: Vec<Tie> = self.ties(arr, ori).layers.into_iter().next().unwrap_or_default();
+        let mut candidates: Vec<Tie> = self.ties(cx, arr, ori).layers.into_iter().next().unwrap_or_default();
         candidates.extend(self.bent_ties(&eval.placed, &eval.routing));
         let at = &eval.placed.origins;
         let gori = &eval.placed.geometry.orient;
@@ -1665,9 +1680,15 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn bind(&self, arr: &Arrangement, eval: &Evaluated, released: &[Tie]) -> Option<(Arrangement, Vec<String>)> {
+    fn bind(
+        &self,
+        cx: Cx<'_>,
+        arr: &Arrangement,
+        eval: &Evaluated,
+        released: &[Tie],
+    ) -> Option<(Arrangement, Vec<String>)> {
         let ori = eval.placed.geometry.orient.clone();
-        let pairs = self.straight_pairs(arr, eval, &ori, released);
+        let pairs = self.straight_pairs(cx, arr, eval, &ori, released);
         if pairs.is_empty() {
             return None;
         }
@@ -1746,6 +1767,7 @@ impl<'a> Tree<'a> {
     #[allow(clippy::too_many_arguments)]
     fn search(
         &self,
+        cx: Cx<'_>,
         first: Arrangement,
         evaluated: Evaluated,
         rounds: usize,
@@ -1772,13 +1794,13 @@ impl<'a> Tree<'a> {
         let keep_tried = self.line_rank.is_some();
         let mut tried_all: Vec<(Entry, Arrangement)> = Vec::new();
         'search: loop {
-            if refinement.is_some_and(|limit| limit.stops(work)) || stop.reached(work) {
+            if refinement.is_some_and(|limit| limit.stops(cx, work)) || stop.reached(cx, work) {
                 break;
             }
             if bindings {
-                if let Some((a, said)) = self.bind(&current, &eval, &released) {
+                if let Some((a, said)) = self.bind(cx, &current, &eval, &released) {
                     if crate::annotation::estimated_work(self.problem) > 0
-                        && !crate::budget::permit_size(
+                        && !cx.permit_size(
                             crate::budget::Step::Placement,
                             crate::annotation::estimated_work(self.problem),
                         )
@@ -1786,8 +1808,8 @@ impl<'a> Tree<'a> {
                         break 'search;
                     }
                     tried += 1;
-                    let (next, _) = self.evaluate_rounds(&a, rounds, work);
-                    if crate::budget::stopped() {
+                    let (next, _) = self.evaluate_rounds(cx, &a, rounds, work);
+                    if cx.stopped() {
                         break 'search;
                     }
                     if !better(&eval.entry, &next.entry) {
@@ -1805,12 +1827,12 @@ impl<'a> Tree<'a> {
             let broken = self.broken(&current);
             // aligned members are one degree of freedom: no step puts apart a pair the arrangement keeps
             let split = self.split_aligns(&current);
-            let trouble = match drawn(self.problem, s, &eval.placed.geometry, &eval.routing) {
+            let trouble = match drawn(cx, self.problem, s, &eval.placed.geometry, &eval.routing) {
                 Ok(wires) => crate::score::trouble(s, &eval.placed.origins, &eval.placed.geometry.orient, &wires),
                 Err(_) => vec![0; s.objects.len()],
             };
             let away = if bindings { self.pointing_away(&eval) } else { BTreeSet::new() };
-            let mut moves = self.neighbours(&current);
+            let mut moves = self.neighbours(cx, &current);
             for m in &mut moves {
                 self.settle_flips(&mut m.1);
             }
@@ -1837,7 +1859,7 @@ impl<'a> Tree<'a> {
             });
             let mut stepped = false;
             for i in order {
-                if refinement.is_some_and(|limit| limit.stops(work)) || stop.reached(work) {
+                if refinement.is_some_and(|limit| limit.stops(cx, work)) || stop.reached(cx, work) {
                     break 'search;
                 }
                 let (what, arr, _, _) = &moves[i];
@@ -1848,18 +1870,15 @@ impl<'a> Tree<'a> {
                     continue;
                 }
                 if crate::annotation::estimated_work(self.problem) > 0
-                    && !crate::budget::permit_size(
-                        crate::budget::Step::Placement,
-                        crate::annotation::estimated_work(self.problem),
-                    )
+                    && !cx.permit_size(crate::budget::Step::Placement, crate::annotation::estimated_work(self.problem))
                 {
                     break 'search;
                 }
                 tried += 1;
                 stop.placed.set(stop.placed.get() + 1);
                 stop.routed.set(stop.routed.get() + 1);
-                let next = self.screened(arr, &eval.entry, rounds, work);
-                if crate::budget::stopped() {
+                let next = self.screened(cx, arr, &eval.entry, rounds, work);
+                if cx.stopped() {
                     break 'search;
                 }
                 if keep_tried {
@@ -1886,15 +1905,15 @@ impl<'a> Tree<'a> {
                 let mut unbound = current.clone();
                 if let Some(b) = unbound.bound.pop() {
                     if crate::annotation::estimated_work(self.problem) > 0
-                        && !crate::budget::permit_size(
+                        && !cx.permit_size(
                             crate::budget::Step::Placement,
                             crate::annotation::estimated_work(self.problem),
                         )
                     {
                         break 'search;
                     }
-                    let (next, _) = self.evaluate_rounds(&unbound, rounds, work);
-                    if crate::budget::stopped() {
+                    let (next, _) = self.evaluate_rounds(cx, &unbound, rounds, work);
+                    if cx.stopped() {
                         break 'search;
                     }
                     releases += 1;
@@ -1954,8 +1973,8 @@ impl<'a> Tree<'a> {
         kept
     }
 
-    fn relations(&self, arr: &Arrangement, ori: &[Orient]) -> Vec<Tagged> {
-        if !crate::budget::permit(crate::budget::Step::Structure, self.leaves.len()) {
+    fn relations(&self, cx: Cx<'_>, arr: &Arrangement, ori: &[Orient]) -> Vec<Tagged> {
+        if !cx.permit(crate::budget::Step::Structure, self.leaves.len()) {
             return Vec::new();
         }
         let s = self.s;
@@ -1999,7 +2018,7 @@ impl<'a> Tree<'a> {
         let walk = self.walk(arr);
         for (dir, items) in &walk.lists {
             for w in items.windows(2) {
-                if !crate::budget::permit(crate::budget::Step::Structure, w[0].len().saturating_add(w[1].len())) {
+                if !cx.permit(crate::budget::Step::Structure, w[0].len().saturating_add(w[1].len())) {
                     return out;
                 }
                 let (first, second) = (&w[0], &w[1]);
@@ -2025,9 +2044,9 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn ties(&self, arr: &Arrangement, ori: &[Orient]) -> Pull {
+    fn ties(&self, cx: Cx<'_>, arr: &Arrangement, ori: &[Orient]) -> Pull {
         let empty = || Pull { layers: vec![Vec::new(), Vec::new()] };
-        if !crate::budget::permit(crate::budget::Step::Structure, self.leaves.len()) {
+        if !cx.permit(crate::budget::Step::Structure, self.leaves.len()) {
             return empty();
         }
         let s = self.s;
@@ -2059,7 +2078,7 @@ impl<'a> Tree<'a> {
             let mut buckets: BTreeMap<BucketKey, BTreeMap<usize, Vec<(usize, PinKey)>>> = BTreeMap::new();
             for (i, &p) in pins.iter().enumerate() {
                 let Some(chain) = walk.chains.get(&p.0) else { continue };
-                if !crate::budget::permit(crate::budget::Step::Structure, chain.len().max(1)) {
+                if !cx.permit(crate::budget::Step::Structure, chain.len().max(1)) {
                     return Pull { layers: vec![straight, Vec::new()] };
                 }
                 for (depth, step) in chain.iter().enumerate() {
@@ -2086,7 +2105,7 @@ impl<'a> Tree<'a> {
                     }
                     let (p_len, q_len) = (left_ord.len(), right_ord.len());
                     for t in 0..p_len.max(q_len) {
-                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                        if !cx.permit(crate::budget::Step::Structure, 1) {
                             net_ties.sort_by_key(|(k, _)| *k);
                             straight.extend(net_ties.into_iter().map(|(_, tie)| tie));
                             return Pull { layers: vec![straight, Vec::new()] };
@@ -2190,7 +2209,7 @@ impl<'a> Tree<'a> {
                     Dir::Row => (Open::Right, Open::Left),
                     Dir::Column => (Open::Down, Open::Up),
                 };
-                if !crate::budget::permit(crate::budget::Step::Structure, w[0].len().saturating_add(w[1].len())) {
+                if !cx.permit(crate::budget::Step::Structure, w[0].len().saturating_add(w[1].len())) {
                     return Pull { layers: vec![straight, align] };
                 }
                 let mut left_by_net: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -2225,7 +2244,7 @@ impl<'a> Tree<'a> {
                     let left_idxs = &left_by_net[&net];
                     let (p_len, q_len) = (left_idxs.len(), right_idxs.len());
                     for t in 0..p_len.max(q_len) {
-                        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                        if !cx.permit(crate::budget::Step::Structure, 1) {
                             for (ia, ib) in pairs {
                                 let (a, b) = (w[0][ia], w[1][ib]);
                                 align.push(Tie {
@@ -2378,37 +2397,43 @@ impl<'a> Tree<'a> {
         None
     }
 
-    fn screened(&self, arr: &Arrangement, _current: &Entry, rounds: usize, work: &mut Work) -> Evaluated {
-        self.evaluate_rounds(arr, rounds, work).0
+    fn screened(&self, cx: Cx<'_>, arr: &Arrangement, _current: &Entry, rounds: usize, work: &mut Work) -> Evaluated {
+        self.evaluate_rounds(cx, arr, rounds, work).0
     }
 
     /// Places and routes the first arrangement once without soft alignment ties or straightening
     /// rounds when the budget ran out before the initial placement separated overlapping symbols.
-    fn evaluate_fallback(&self, arr: &Arrangement, work: &mut Work) -> Evaluated {
+    fn evaluate_fallback(&self, cx: Cx<'_>, arr: &Arrangement, work: &mut Work) -> Evaluated {
         let s = self.s;
         let candidate =
             Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
         let orient = orientation_relations(s, &candidate);
-        let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
-        let rels = self.relations(arr, &actual);
+        let actual: Vec<Orient> = with_relations(cx, s, &orient, work, |r, _, _| r.geometry().orient.clone());
+        let rels = self.relations(cx, arr, &actual);
         let pull = Pull::default();
         let code = self.code(arr);
-        self.place_route_score(arr, &orient, &rels, &pull, &code, work)
+        self.place_route_score(cx, arr, &orient, &rels, &pull, &code, work)
     }
 
-    pub(crate) fn evaluate_rounds(&self, arr: &Arrangement, rounds: usize, work: &mut Work) -> (Evaluated, usize) {
+    pub(crate) fn evaluate_rounds(
+        &self,
+        cx: Cx<'_>,
+        arr: &Arrangement,
+        rounds: usize,
+        work: &mut Work,
+    ) -> (Evaluated, usize) {
         let (problem, s) = (self.problem, self.s);
         let candidate =
             Candidate { values: arr.values.clone(), ways: arr.ways.clone(), rows: Vec::new(), origin: "tree" };
         let orient = orientation_relations(s, &candidate);
-        let actual: Vec<Orient> = with_relations(s, &orient, work, |r, _, _| r.geometry().orient.clone());
-        let rels = self.relations(arr, &actual);
-        let mut pull = self.ties(arr, &actual);
+        let actual: Vec<Orient> = with_relations(cx, s, &orient, work, |r, _, _| r.geometry().orient.clone());
+        let rels = self.relations(cx, arr, &actual);
+        let mut pull = self.ties(cx, arr, &actual);
         let code = self.code(arr);
-        let mut best = self.place_route_score(arr, &orient, &rels, &pull, &code, work);
+        let mut best = self.place_route_score(cx, arr, &orient, &rels, &pull, &code, work);
         let mut taken = 0;
         for _ in 0..rounds {
-            if !crate::budget::permit_size(
+            if !cx.permit_size(
                 crate::budget::Step::Placement,
                 crate::annotation::with_estimated_work(s.objects.len(), problem),
             ) {
@@ -2424,8 +2449,8 @@ impl<'a> Tree<'a> {
                 break;
             }
             pull.layers[0].extend(new);
-            let next = self.place_route_score(arr, &orient, &rels, &pull, &code, work);
-            if crate::budget::stopped() {
+            let next = self.place_route_score(cx, arr, &orient, &rels, &pull, &code, work);
+            if cx.stopped() {
                 break;
             }
             let entries = [best.entry.clone(), next.entry.clone()];
@@ -2441,8 +2466,10 @@ impl<'a> Tree<'a> {
         (best, taken)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn place_route_score(
         &self,
+        cx: Cx<'_>,
         arr: &Arrangement,
         orient: &[Tagged],
         rels: &[Tagged],
@@ -2451,11 +2478,11 @@ impl<'a> Tree<'a> {
         work: &mut Work,
     ) -> Evaluated {
         let (problem, s) = (self.problem, self.s);
-        let placed = self.coordinates(arr, orient, rels, pull, work);
-        let phase = crate::profile::span("tree", "route");
-        let routing = route(problem, s, &placed.geometry, &placed.origins, self.options, work);
+        let placed = self.coordinates(cx, arr, orient, rels, pull, work);
+        let phase = crate::profile::span(cx, "tree", "route");
+        let routing = route(cx, problem, s, &placed.geometry, &placed.origins, self.options, work);
         drop(phase);
-        if crate::budget::stopped() {
+        if cx.stopped() {
             let entry = Entry {
                 written_path_error: routing.written_path_error,
                 annotation_error: routing.annotation_error,
@@ -2468,16 +2495,16 @@ impl<'a> Tree<'a> {
             };
             return Evaluated { placed, routing, entry };
         }
-        let _phase = crate::profile::span("tree", "score");
-        let drawn_wires = drawn(problem, s, &placed.geometry, &routing);
+        let _phase = crate::profile::span(cx, "tree", "score");
+        let drawn_wires = drawn(cx, problem, s, &placed.geometry, &routing);
         let (objectives, joins) = match (&drawn_wires, routing.annotation_error) {
             (Ok(wires), None) => {
-                let (objs, joins) = crate::score::measured_layers_with_joins(problem, s, &placed, Some(wires));
+                let (objs, joins) = crate::score::measured_layers_with_joins(cx, problem, s, &placed, Some(wires));
                 (objs, Some(joins))
             }
             _ => (Vec::new(), None),
         };
-        let entry = self.entry_with_joins(&placed, &routing, objectives, drawn_wires.as_ref().ok(), joins, code);
+        let entry = self.entry_with_joins(cx, &placed, &routing, objectives, drawn_wires.as_ref().ok(), joins, code);
         Evaluated { placed, routing, entry }
     }
 
@@ -2486,8 +2513,10 @@ impl<'a> Tree<'a> {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn entry_with_joins(
         &self,
+        cx: Cx<'_>,
         placed: &Placed,
         routing: &Routing,
         objectives: Vec<Q>,
@@ -2500,15 +2529,27 @@ impl<'a> Tree<'a> {
                 || wires.is_none()
                 || crate::annotation::bounds(self.problem, &placed.geometry).is_err()
             {
-                return self.objective_entry(placed, routing, objectives, wires, joins, code);
+                return self.objective_entry(cx, placed, routing, objectives, wires, joins, code);
             }
-            return rank.entry_with_joins(self.problem, self.s, self.options, placed, routing, objectives, joins, code);
+            return rank.entry_with_joins(
+                cx,
+                self.problem,
+                self.s,
+                self.options,
+                placed,
+                routing,
+                objectives,
+                joins,
+                code,
+            );
         }
-        self.objective_entry(placed, routing, objectives, wires, joins, code)
+        self.objective_entry(cx, placed, routing, objectives, wires, joins, code)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn objective_entry(
         &self,
+        cx: Cx<'_>,
         placed: &Placed,
         routing: &Routing,
         objectives: Vec<Q>,
@@ -2533,7 +2574,7 @@ impl<'a> Tree<'a> {
         let owned;
         let wires = match precomputed_wires {
             Some(wires) => wires,
-            None => match drawn(self.problem, self.s, &placed.geometry, routing) {
+            None => match drawn(cx, self.problem, self.s, &placed.geometry, routing) {
                 Ok(wires) => {
                     owned = wires;
                     &owned
@@ -2553,7 +2594,7 @@ impl<'a> Tree<'a> {
             },
         };
         let misleading = precomputed_joins.unwrap_or_else(|| {
-            crate::score::false_joins(self.problem, self.s, &placed.origins, &placed.geometry, wires)
+            crate::score::false_joins(cx, self.problem, self.s, &placed.origins, &placed.geometry, wires)
         });
         Entry {
             written_path_error: None,
@@ -2561,16 +2602,16 @@ impl<'a> Tree<'a> {
             overlaps: placed.overlaps.len()
                 + crate::annotation::overlaps(self.problem, self.s, &placed.geometry, &placed.origins)
                     .expect("validated annotation bounds"),
-            crowding: crate::score::crowding(self.s, &placed.origins, &placed.geometry.orient, &placed.dropped),
+            crowding: crate::score::crowding(cx, self.s, &placed.origins, &placed.geometry.orient, &placed.dropped),
             misleading,
             joins_left: routing.joins_left(),
             layers: objectives,
             code: code.to_vec(),
         }
     }
-    pub(crate) fn given(&self, mut ev: Evaluated) -> Evaluated {
-        if self.line_rank.is_some() && !crate::budget::stopped() {
-            let drawn_wires = drawn(self.problem, self.s, &ev.placed.geometry, &ev.routing);
+    pub(crate) fn given(&self, cx: Cx<'_>, mut ev: Evaluated) -> Evaluated {
+        if self.line_rank.is_some() && !cx.stopped() {
+            let drawn_wires = drawn(cx, self.problem, self.s, &ev.placed.geometry, &ev.routing);
             let (objectives, joins) = match (
                 &drawn_wires,
                 crate::annotation::bounds(self.problem, &ev.placed.geometry),
@@ -2578,13 +2619,14 @@ impl<'a> Tree<'a> {
             ) {
                 (Ok(wires), Ok(_), None) => {
                     let (objs, joins) =
-                        crate::score::measured_layers_with_joins(self.problem, self.s, &ev.placed, Some(wires));
+                        crate::score::measured_layers_with_joins(cx, self.problem, self.s, &ev.placed, Some(wires));
                     (objs, Some(joins))
                 }
                 _ => (Vec::new(), None),
             };
-            if !crate::budget::stopped() {
+            if !cx.stopped() {
                 ev.entry = self.objective_entry(
+                    cx,
                     &ev.placed,
                     &ev.routing,
                     objectives,
@@ -2602,6 +2644,7 @@ impl<'a> Tree<'a> {
 
     fn coordinates(
         &self,
+        cx: Cx<'_>,
         arr: &Arrangement,
         orient: &[Tagged],
         rels: &[Tagged],
@@ -2609,8 +2652,8 @@ impl<'a> Tree<'a> {
         work: &mut Work,
     ) -> Placed {
         let _ = arr;
-        let _phase = crate::profile::span("tree", "coordinates");
-        place_tree(self.problem, self.s, orient, rels, pull, self.options, work)
+        let _phase = crate::profile::span(cx, "tree", "coordinates");
+        place_tree(cx, self.problem, self.s, orient, rels, pull, self.options, work)
     }
 }
 
@@ -2765,11 +2808,12 @@ mod tests {
 
     #[test]
     fn line_search_does_not_reward_singleton_wrappers_in_ties() {
+        let cx = Cx::default();
         let p = problem();
         let options = options();
-        let (_, exact) = crate::driver::solve_exact(&p, &options);
-        let tree = Tree::new(&p, &exact.structure, &options).with_line_rank();
-        let mut arr = tree.first(&mut Work::default());
+        let (_, exact) = crate::driver::solve_exact(cx, &p, &options);
+        let tree = Tree::new(cx, &p, &exact.structure, &options).with_line_rank();
+        let mut arr = tree.first(cx, &mut Work::default());
         let original = tree.code(&arr);
         for dir in [Dir::Row, Dir::Column, Dir::Row] {
             let list = arr.lists[1].take().unwrap();
@@ -2783,28 +2827,29 @@ mod tests {
     /// group-tree layout's own search hands on none.
     #[test]
     fn the_search_inside_the_lines_layout_hands_on_the_best_it_tried() {
+        let cx = Cx::default();
         let p = problem();
         let options = options();
-        let (_, exact) = crate::driver::solve_exact(&p, &options);
-        let tree = Tree::new(&p, &exact.structure, &options).with_line_rank();
-        let first = tree.first(&mut Work::default());
-        let (complete, _) = tree.evaluate_rounds(&first, 3, &mut Work::default());
+        let (_, exact) = crate::driver::solve_exact(cx, &p, &options);
+        let tree = Tree::new(cx, &p, &exact.structure, &options).with_line_rank();
+        let first = tree.first(cx, &mut Work::default());
+        let (complete, _) = tree.evaluate_rounds(cx, &first, 3, &mut Work::default());
         let (best, _, notes, path, tried) =
-            tree.search(first.clone(), complete.clone(), 3, true, &mut Work::default(), &Stop::default(), None);
+            tree.search(cx, first.clone(), complete.clone(), 3, true, &mut Work::default(), &Stop::default(), None);
         assert!(!tried.is_empty(), "{notes:?}");
         assert!(tried.len() <= TRIED_KEPT);
         for (i, a) in tried.iter().enumerate() {
             assert!(*a != best && !path.contains(a) && !tried[..i].contains(a));
         }
         let entries: Vec<Entry> =
-            tried.iter().map(|a| tree.evaluate_rounds(a, 3, &mut Work::default()).0.entry).collect();
+            tried.iter().map(|a| tree.evaluate_rounds(cx, a, 3, &mut Work::default()).0.entry).collect();
         assert_eq!(crate::score::order(tree.active(), &entries), (0..tried.len()).collect::<Vec<_>>());
         // of the first arrangement's neighbours, those kept rank before every other but the one
         // taken and those stepped through
         let tried: Vec<(Entry, Arrangement)> = tree
-            .neighbours(&first)
+            .neighbours(cx, &first)
             .into_iter()
-            .map(|m| (tree.evaluate_rounds(&m.1, 3, &mut Work::default()).0.entry, m.1))
+            .map(|m| (tree.evaluate_rounds(cx, &m.1, 3, &mut Work::default()).0.entry, m.1))
             .collect();
         assert!(tried.len() > TRIED_KEPT + 2);
         let (taken, path) = (tried[0].1.clone(), vec![tried[1].1.clone()]);
@@ -2820,26 +2865,27 @@ mod tests {
                 assert!(order[0] == 0 || entry(k) == *e, "a better arrangement than one kept was left out");
             }
         }
-        let plain = Tree::new(&p, &exact.structure, &options);
-        let (complete, _) = plain.evaluate_rounds(&first, 3, &mut Work::default());
-        let made = plain.search(first, complete, 3, true, &mut Work::default(), &Stop::default(), None);
+        let plain = Tree::new(cx, &p, &exact.structure, &options);
+        let (complete, _) = plain.evaluate_rounds(cx, &first, 3, &mut Work::default());
+        let made = plain.search(cx, first, complete, 3, true, &mut Work::default(), &Stop::default(), None);
         assert!(made.4.is_empty());
     }
 
     #[test]
     fn move_types_do_not_come_from_user_labels() {
+        let cx = Cx::default();
         let mut p = problem();
         let options = options();
-        let (_, exact) = crate::driver::solve_exact(&p, &options);
-        let before = Tree::new(&p, &exact.structure, &options);
-        let first = before.first(&mut Work::default());
-        let moves = before.neighbours(&first);
+        let (_, exact) = crate::driver::solve_exact(cx, &p, &options);
+        let before = Tree::new(cx, &p, &exact.structure, &options);
+        let first = before.first(cx, &mut Work::default());
+        let moves = before.neighbours(cx, &first);
         assert!(moves.iter().any(|m| !m.3));
         let structural: Vec<_> = moves.iter().map(|m| (m.1.clone(), m.2.clone(), m.3)).collect();
         p.groups[0].label = "%x turned y: mirrored".into();
         p.objects[0].label = "#x turned y: mirrored".into();
-        let renamed = Tree::new(&p, &exact.structure, &options);
-        let moves: Vec<_> = renamed.neighbours(&first).into_iter().map(|m| (m.1, m.2, m.3)).collect();
+        let renamed = Tree::new(cx, &p, &exact.structure, &options);
+        let moves: Vec<_> = renamed.neighbours(cx, &first).into_iter().map(|m| (m.1, m.2, m.3)).collect();
         assert_eq!(moves, structural);
     }
 
@@ -2847,39 +2893,41 @@ mod tests {
     /// together again by its lists alone.
     #[test]
     fn the_first_arrangement_keeps_aligned_pairs_whole() {
+        let cx = Cx::default();
         let p = problem();
         let options = options();
-        let (_, exact) = crate::driver::solve_exact(&p, &options);
-        let tree = Tree::new(&p, &exact.structure, &options);
-        let first = tree.first(&mut Work::default());
+        let (_, exact) = crate::driver::solve_exact(cx, &p, &options);
+        let tree = Tree::new(cx, &p, &exact.structure, &options);
+        let first = tree.first(cx, &mut Work::default());
         assert!(tree.split_aligns(&first).is_empty());
         let mut split = first.clone();
         split.lists[1] = Some(Item::List(Dir::Column, vec![Item::Leaf(0), Item::Leaf(1)]));
         assert_eq!(tree.split_aligns(&split).len(), 1);
-        let (kept, said) = tree.keep_aligns(split.clone());
+        let (kept, said) = tree.keep_aligns(cx, split.clone());
         assert!(tree.split_aligns(&kept).is_empty());
         assert!(!said.is_empty());
         assert_eq!(kept.values, split.values);
-        assert_eq!(tree.keep_aligns(first.clone()), (first, Vec::new()));
+        assert_eq!(tree.keep_aligns(cx, first.clone()), (first, Vec::new()));
     }
 
     #[test]
     fn exhausted_budget_skips_optional_pin_pairs_and_preserves_facts() {
+        let cx = Cx::default();
         let p = problem();
         let options = options();
-        let (_, mut exact) = crate::driver::solve_exact(&p, &options);
+        let (_, mut exact) = crate::driver::solve_exact(cx, &p, &options);
         exact.structure.connections.drawn.push(crate::structure::Drawn {
             net: "fanout".into(),
             routed: true,
             auto: false,
             points: vec![PointId::Pin(0, 0); 10_000],
         });
-        let tree = Tree::new(&p, &exact.structure, &options);
-        let first = tree.first(&mut Work::default());
+        let tree = Tree::new(cx, &p, &exact.structure, &options);
+        let first = tree.first(cx, &mut Work::default());
         let ((pull, placed), budget) =
-            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, || {
-                let pull = tree.ties(&first, &exact.placed.geometry.orient);
-                let placed = place_tree(&p, &exact.structure, &[], &[], &pull, &options, &mut Work::default());
+            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, |cx| {
+                let pull = tree.ties(cx, &first, &exact.placed.geometry.orient);
+                let placed = place_tree(cx, &p, &exact.structure, &[], &[], &pull, &options, &mut Work::default());
                 (pull, placed)
             });
         assert_eq!(budget.work, 0);
@@ -2911,21 +2959,30 @@ mod tests {
 
     #[test]
     fn an_interrupted_challenger_cannot_replace_a_complete_tree_drawing() {
+        let cx = Cx::default();
         let p = problem();
         let mut o = options();
         o.objectives = crate::Objectives::none();
         let resolved = crate::resolve(&p, &o);
-        let s = crate::structure::analyse(&p, &resolved, &o, crate::options::CAPS, &mut Work::default());
-        let tree = Tree::new(&p, &s, &o);
-        let first = tree.first(&mut Work::default());
-        let (complete, _) = tree.evaluate_rounds(&first, 0, &mut Work::default());
+        let s = crate::structure::analyse(cx, &p, &resolved, &o, crate::options::CAPS, &mut Work::default());
+        let tree = Tree::new(cx, &p, &s, &o);
+        let first = tree.first(cx, &mut Work::default());
+        let (complete, _) = tree.evaluate_rounds(cx, &first, 0, &mut Work::default());
         let mut evaluated = false;
         for bindings in [false, true] {
             for seconds in [1., 10., 30., 50., 100.] {
-                let run = || {
+                let run = |cx: Cx<'_>| {
                     let mut work = Work::default();
-                    let made =
-                        tree.search(first.clone(), complete.clone(), 3, bindings, &mut work, &Stop::default(), None);
+                    let made = tree.search(
+                        cx,
+                        first.clone(),
+                        complete.clone(),
+                        3,
+                        bindings,
+                        &mut work,
+                        &Stop::default(),
+                        None,
+                    );
                     (made, work)
                 };
                 let ((made, work), report) =
@@ -2939,7 +2996,7 @@ mod tests {
                 } else {
                     // a challenger the search completed before the cutoff, as evaluated without a
                     // limit, and better
-                    let (whole, _) = tree.evaluate_rounds(&made.0, 3, &mut Work::default());
+                    let (whole, _) = tree.evaluate_rounds(cx, &made.0, 3, &mut Work::default());
                     assert_eq!(whole.entry, made.1.entry, "binding={bindings}, cutoff={seconds}");
                     assert_eq!(whole.placed.geometry, made.1.placed.geometry);
                     let order = crate::score::order(tree.active(), &[complete.entry.clone(), made.1.entry.clone()]);
@@ -2990,6 +3047,7 @@ mod tests {
 
     #[test]
     fn an_astar_cutoff_during_a_real_binding_keeps_the_incumbent_wires() {
+        let cx = Cx::default();
         use rnl_runtime::problem::RouteIntent;
         let mut p = problem();
         p.orient_lists.clear();
@@ -3016,28 +3074,28 @@ mod tests {
         });
         let o = options();
         let resolved = crate::resolve(&p, &o);
-        let s = crate::structure::analyse(&p, &resolved, &o, crate::options::CAPS, &mut Work::default());
-        let tree = Tree::new(&p, &s, &o);
-        let first = tree.first(&mut Work::default());
-        let (complete, _) = tree.evaluate_rounds(&first, 0, &mut Work::default());
+        let s = crate::structure::analyse(cx, &p, &resolved, &o, crate::options::CAPS, &mut Work::default());
+        let tree = Tree::new(cx, &p, &s, &o);
+        let first = tree.first(cx, &mut Work::default());
+        let (complete, _) = tree.evaluate_rounds(cx, &first, 0, &mut Work::default());
         assert!(!complete.routing.wires.is_empty());
-        let (bound, _) = tree.bind(&first, &complete, &[]).expect("the facing pins form an actual binding");
+        let (bound, _) = tree.bind(cx, &first, &complete, &[]).expect("the facing pins form an actual binding");
         assert!(!bound.bound.is_empty());
         let ticks = Ticks::default();
-        let (full_work, _) = crate::budget::with(&ticks, crate::RunLimit::Time(f64::MAX), None, || {
+        let (full_work, _) = crate::budget::with(&ticks, crate::RunLimit::Time(f64::MAX), None, |cx| {
             let mut work = Work::default();
-            assert!(!Stop::default().reached(&work));
-            let (a, _) = tree.bind(&first, &complete, &[]).unwrap();
-            tree.evaluate_rounds(&a, 0, &mut work);
+            assert!(!Stop::default().reached(cx, &work));
+            let (a, _) = tree.bind(cx, &first, &complete, &[]).unwrap();
+            tree.evaluate_rounds(cx, &a, 0, &mut work);
             work
         });
         assert!(full_work.astar_expansions > 1);
         let mut caught = false;
         for back in 1..=32 {
             let seconds = ticks.reads().saturating_sub(back) as f64;
-            let run = || {
+            let run = |cx: Cx<'_>| {
                 let mut work = Work::default();
-                let made = tree.search(first.clone(), complete.clone(), 3, true, &mut work, &Stop::default(), None);
+                let made = tree.search(cx, first.clone(), complete.clone(), 3, true, &mut work, &Stop::default(), None);
                 (made, work)
             };
             let ((made, work), report) =
@@ -3063,6 +3121,7 @@ mod tests {
 
     #[test]
     fn high_fanout_net_alignment_ties_scale_linearly_and_stop_on_budget() {
+        let cx = Cx::default();
         use rnl_runtime::problem::{Axis, FactKind, PointRef, RouteIntent};
         let row_len = 70usize;
         let total = row_len * 2;
@@ -3087,12 +3146,12 @@ mod tests {
             pins: bus_pins,
         });
         let options = options();
-        let resolved = crate::resolve::resolve(&p, &options, &crate::StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        let tree = Tree::new(&p, &s, &options);
-        let arr = tree.first(&mut Work::default());
-        let (full, full_report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, || {
-            tree.ties(&arr, &s.witness.orient)
+        let resolved = crate::resolve::resolve(cx, &p, &options, &crate::StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let tree = Tree::new(cx, &p, &s, &options);
+        let arr = tree.first(cx, &mut Work::default());
+        let (full, full_report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, |cx| {
+            tree.ties(cx, &arr, &s.witness.orient)
         });
         let straight = &full.layers[0];
         let align = &full.layers[1];
@@ -3112,8 +3171,8 @@ mod tests {
         // A tighter work budget stops partway through ties() and keeps what it produced so far.
         let cutoff = full_report.work.saturating_sub(100);
         let (partial, part_report) =
-            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(cutoff), None, || {
-                tree.ties(&arr, &s.witness.orient)
+            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(cutoff), None, |cx| {
+                tree.ties(cx, &arr, &s.witness.orient)
             });
         assert_eq!(part_report.reason, crate::StopReason::Work);
         assert!(part_report.work <= cutoff);
@@ -3135,7 +3194,7 @@ pub(crate) mod way_tests {
     /// `$CROSS_COUPLED_PAIR` writes one). The list is no way: it narrows the class of its object,
     /// which the fixed orientation leaves none, so the object is drawn R0 as the witness has it.
     /// The other two objects are a group of their own, which settles first.
-    pub(crate) fn ruled_out_way() -> (LevelProblem, Structure) {
+    pub(crate) fn ruled_out_way(cx: Cx<'_>) -> (LevelProblem, Structure) {
         let mut p = problem_of(
             vec![instance(); 3],
             vec![
@@ -3157,9 +3216,9 @@ pub(crate) mod way_tests {
         p.version = "0.4".into();
         p.orient_lists = vec![(1, vec![Orient::R0, Orient::MY])];
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
-        let s = crate::search_choices::for_layout(&s, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let s = crate::search_choices::for_layout(cx, &s, &mut Work::default());
         assert!(s.open.ways.is_empty());
         assert!(s.open.classes.iter().all(|c| c.members.iter().all(|(m, _)| *m != 1)));
         assert_eq!(s.witness.orient[1], Orient::R0);
@@ -3168,13 +3227,14 @@ pub(crate) mod way_tests {
 
     #[test]
     fn the_tree_takes_no_way_that_a_fixed_orientation_rules_out() {
-        let (p, s) = ruled_out_way();
+        let cx = Cx::default();
+        let (p, s) = ruled_out_way(cx);
         let options = SolverOptions::without_time_limit();
-        let tree = Tree::new(&p, &s, &options);
-        let arr = tree.first(&mut Work::default());
+        let tree = Tree::new(cx, &p, &s, &options);
+        let arr = tree.first(cx, &mut Work::default());
         assert!(arr.ways.is_empty());
         let first = ("the first arrangement".to_string(), arr.clone());
-        for (what, a) in std::iter::once(first).chain(tree.neighbours(&arr).into_iter().map(|m| (m.0, m.1))) {
+        for (what, a) in std::iter::once(first).chain(tree.neighbours(cx, &arr).into_iter().map(|m| (m.0, m.1))) {
             assert_eq!(orientations(&s, &a.values, &a.ways)[1], Orient::R0, "{what}");
         }
     }
@@ -3186,6 +3246,7 @@ mod refinement_tests {
 
     #[test]
     fn semantic_coordinate_objects_contribute_without_counting_drawing_metadata_twice() {
+        let cx = Cx::default();
         use crate::resolve::tests::{instance, problem_of};
         use rnl_runtime::problem::ObjectKind;
         let mut p = problem_of(vec![instance(); 8], vec![]);
@@ -3200,35 +3261,37 @@ mod refinement_tests {
         p.objects.push(point);
         let after = Refinement::for_problem(&p, &work, Allowance { ns: 50_000, work: None });
         let advanced = Work { pivots: 4, ..Work::default() };
-        assert!(!before.reached(&advanced));
-        assert!(after.reached(&advanced));
+        assert!(!before.reached(cx, &advanced));
+        assert!(after.reached(cx, &advanced));
 
         // Attaching a drawing to an existing coordinate object adds no object.
         p.objects[8].symbol = Some(0);
         p.objects[9].kind = ObjectKind::Annotation;
         let drawn = Refinement::for_problem(&p, &work, Allowance { ns: 50_000, work: None });
         assert_eq!(drawn.pivot_ns, after.pivot_ns);
-        assert_eq!(drawn.reached(&advanced), after.reached(&advanced));
+        assert_eq!(drawn.reached(cx, &advanced), after.reached(cx, &advanced));
     }
 
     #[test]
     fn tree_refinement_counts_pivots_and_expansions_from_its_start() {
+        let cx = Cx::default();
         let mut work = Work { pivots: 20, astar_expansions: 30, ..Work::default() };
         let limit = Refinement::new(8, &work, 6_238);
-        assert!(!limit.reached(&work));
+        assert!(!limit.reached(cx, &work));
         work.pivots += 1; // 4,754 + 157 * 8 = 6,010
         work.astar_expansions += 1;
-        assert!(!limit.reached(&work));
+        assert!(!limit.reached(cx, &work));
         work.astar_expansions += 1;
-        assert!(limit.reached(&work));
-        assert!(Refinement::new(8, &work, 0).reached(&work));
+        assert!(limit.reached(cx, &work));
+        assert!(Refinement::new(8, &work, 0).reached(cx, &work));
     }
 
     #[test]
     fn tree_refinement_saturates_large_estimates() {
+        let cx = Cx::default();
         let work = Work::default();
         let limit = Refinement::new(u64::MAX, &work, u64::MAX);
-        assert!(!limit.reached(&work));
-        assert!(limit.reached(&Work { pivots: 1, ..work }));
+        assert!(!limit.reached(cx, &work));
+        assert!(limit.reached(cx, &Work { pivots: 1, ..work }));
     }
 }

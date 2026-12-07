@@ -10,6 +10,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+use crate::budget::Cx;
 use crate::coords::{overlaps_known, Placed};
 use crate::rational::{int, to_f64, Q};
 use crate::route::Routing;
@@ -24,16 +25,17 @@ const SWEEPS: usize = 2;
 
 /// The tree drawing compacted once, then optionally rerouted and compacted again.
 pub(crate) fn lay_out(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     options: &SolverOptions,
     work: &mut Work,
     rounds: u8,
 ) -> crate::tree::Laid {
-    let mut laid = crate::tree::lay_out(problem, s, options, work, &crate::tree::Stop::default());
+    let mut laid = crate::tree::lay_out(cx, problem, s, options, work, &crate::tree::Stop::default());
     // the drawing of the group-tree layout is taken: its compaction is its finish, within the rest
     // of the limit (`budget::finish`)
-    crate::budget::finish();
+    cx.finish();
     if laid.entry.written_path_error.is_some() || laid.entry.annotation_error.is_some() {
         laid.notes.push("skeleton: written wire geometry is unevaluable; compaction skipped".into());
         return laid;
@@ -52,7 +54,7 @@ pub(crate) fn lay_out(
                 code: before.code.clone(),
             };
         }
-        let wires = match crate::score::drawn(problem, s, &placed.geometry, routing) {
+        let wires = match crate::score::drawn(cx, problem, s, &placed.geometry, routing) {
             Ok(wires) => wires,
             Err(wire) => {
                 return crate::score::Entry {
@@ -73,15 +75,15 @@ pub(crate) fn lay_out(
             overlaps: placed.overlaps.len()
                 + crate::annotation::overlaps(problem, s, &placed.geometry, &placed.origins)
                     .expect("validated annotation bounds"),
-            crowding: crate::score::crowding(s, &placed.origins, &placed.geometry.orient, &placed.dropped),
-            misleading: crate::score::false_joins(problem, s, &placed.origins, &placed.geometry, &wires),
+            crowding: crate::score::crowding(cx, s, &placed.origins, &placed.geometry.orient, &placed.dropped),
+            misleading: crate::score::false_joins(cx, problem, s, &placed.origins, &placed.geometry, &wires),
             joins_left: routing.left.iter().map(|n| n.parts.saturating_sub(1)).sum(),
-            layers: crate::score::measured_layers(problem, s, placed, Some(&wires)),
+            layers: crate::score::measured_layers(cx, problem, s, placed, Some(&wires)),
             code: before.code.clone(),
         }
     };
     for round in 0..=rounds {
-        if !crate::budget::permit_size(
+        if !cx.permit_size(
             crate::budget::Step::Structure,
             crate::annotation::with_estimated_work(problem.objects.len(), problem),
         ) {
@@ -89,8 +91,9 @@ pub(crate) fn lay_out(
             break;
         }
         let routed = if round > 0 {
-            let routing = crate::route::route(problem, s, &laid.placed.geometry, &laid.placed.origins, options, work);
-            if crate::budget::stopped() {
+            let routing =
+                crate::route::route(cx, problem, s, &laid.placed.geometry, &laid.placed.origins, options, work);
+            if cx.stopped() {
                 laid.notes.push(format!("skeleton, round {round}: rerouting interrupted; previous drawing retained"));
                 break;
             }
@@ -98,7 +101,7 @@ pub(crate) fn lay_out(
         } else {
             laid.routing.clone()
         };
-        let (placed, routing, notes) = compact(problem, s, &laid.placed, &routed, &|_| true, options, work);
+        let (placed, routing, notes) = compact(cx, problem, s, &laid.placed, &routed, &|_| true, options, work);
         if notes.is_empty() {
             break;
         }
@@ -146,7 +149,9 @@ fn without_origins(s: &Structure, entry: &crate::score::Entry) -> crate::score::
 }
 
 /// Compact a drawing while retaining every selected fact and the topology of its wires.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compact(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
@@ -155,7 +160,7 @@ pub(crate) fn compact(
     options: &SolverOptions,
     work: &mut Work,
 ) -> (Placed, Routing, Vec<String>) {
-    let Some(mut sk) = read::read(problem, s, &placed.geometry, routing, keep, false, false, None, false) else {
+    let Some(mut sk) = read::read(cx, problem, s, &placed.geometry, routing, keep, false, false, None, false) else {
         return (
             placed.clone(),
             routing.clone(),
@@ -170,7 +175,7 @@ pub(crate) fn compact(
     let mut collapsed: BTreeSet<usize> = BTreeSet::new();
     'sweeps: for sweep in 0..SWEEPS {
         for axis in 0..2 {
-            let r = pass::pass(&mut sk, axis, options, work, None);
+            let r = pass::pass(cx, &mut sk, axis, options, work, None);
             collapsed.extend(r.collapsed.iter().copied());
             notes.push(said(&r, sweep, problem));
             if r.interrupted {
@@ -459,6 +464,7 @@ pub(crate) struct Strict {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compact_strict(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
@@ -484,10 +490,10 @@ pub(crate) fn compact_strict(
         pivot_rows: 0,
         levels: levels.to_vec(),
     };
-    let Some(mut sk) = read::read_for_compaction(problem, s, &placed.geometry, routing, &keep, true, within, true)
+    let Some(mut sk) = read::read_for_compaction(cx, problem, s, &placed.geometry, routing, &keep, true, within, true)
     else {
         out.failed = true;
-        out.interrupted = crate::budget::stopped();
+        out.interrupted = cx.stopped();
         out.notes.push("skeleton read incomplete or a retained fact does not hold; drawing unchanged".into());
         return out;
     };
@@ -514,10 +520,10 @@ pub(crate) fn compact_strict(
         }
         if t > 0 {
             let Some(next) =
-                read::read_for_compaction(problem, s, &placed.geometry, routing, &keep, whole, within, crosses)
+                read::read_for_compaction(cx, problem, s, &placed.geometry, routing, &keep, whole, within, crosses)
             else {
                 out.failed = true;
-                out.interrupted = crate::budget::stopped();
+                out.interrupted = cx.stopped();
                 break;
             };
             sk = next;
@@ -538,7 +544,7 @@ pub(crate) fn compact_strict(
         for sweep in 0..MOST_SWEEPS {
             let mut new = 0;
             for axis in 0..2 {
-                let r = pass::pass(&mut sk, axis, options, work, Some(&mut merged[axis]));
+                let r = pass::pass(cx, &mut sk, axis, options, work, Some(&mut merged[axis]));
                 work.astar_expansions += r.relaxations;
                 out.pivot_rows += r.pivot_rows;
                 if r.interrupted {
@@ -581,7 +587,7 @@ pub(crate) fn compact_strict(
                 break;
             }
             for axis in axes {
-                let r = pass::pass(&mut sk, axis, options, work, Some(&mut merged[axis]));
+                let r = pass::pass(cx, &mut sk, axis, options, work, Some(&mut merged[axis]));
                 work.astar_expansions += r.relaxations;
                 out.pivot_rows += r.pivot_rows;
                 if r.interrupted {
@@ -617,7 +623,7 @@ pub(crate) fn compact_strict(
         .enumerate()
         .filter_map(|(f, ft)| if let read::Kind::Symbol(k) = ft.kind { Some((k, f)) } else { None })
         .collect();
-    let unkept = pass::unkept(&sk);
+    let unkept = pass::unkept(cx, &sk);
     if unkept.is_none() {
         out.failed = true;
         out.interrupted = true;
@@ -730,7 +736,7 @@ pub(crate) fn compact_strict(
         if !keep(f) {
             continue;
         }
-        if !crate::budget::permit(crate::budget::Step::Structure, s.model.vars.len().saturating_add(1)) {
+        if !cx.permit(crate::budget::Step::Structure, s.model.vars.len().saturating_add(1)) {
             out.failed = true;
             out.interrupted = true;
             return out;
@@ -756,6 +762,7 @@ pub(crate) fn compact_strict(
 
 /// Apply final spacing and compose each routed vertex's displacement with compaction.
 pub(crate) fn spaced(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     mut made: Strict,
@@ -763,8 +770,16 @@ pub(crate) fn spaced(
     work: &mut Work,
     notes: &mut Vec<String>,
 ) -> Strict {
-    let spaced =
-        space::space(problem, s, &made.placed, &made.routing, options.settings.spacing.map(i64::from), options, work);
+    let spaced = space::space(
+        cx,
+        problem,
+        s,
+        &made.placed,
+        &made.routing,
+        options.settings.spacing.map(i64::from),
+        options,
+        work,
+    );
     notes.extend(spaced.notes.iter().map(|n| format!("lines: {n}")));
     // A vertex removed with a collapsed segment follows the nearest surviving line below it.
     let mut map: [BTreeMap<Q, Q>; 2] = [BTreeMap::new(), BTreeMap::new()];
@@ -781,7 +796,7 @@ pub(crate) fn spaced(
         made.moved.iter().map(|(t, pre, post)| (*t, pre.clone(), [at(0, &post[0]), at(1, &post[1])])).collect();
     made.placed = spaced.placed;
     made.routing = spaced.routing;
-    made.interrupted |= crate::budget::stopped();
+    made.interrupted |= cx.stopped();
     made
 }
 

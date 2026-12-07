@@ -1,6 +1,7 @@
 //! Route hierarchical trees on ordered pin, box and wire lines.
 //! Positive shared-budget checkpoints bound allocation and A-star expansion.
 
+use crate::budget::Cx;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
@@ -161,10 +162,10 @@ struct Bound {
     clip: Option<[(i32, i32); 2]>,
     barred: Vec<[(i32, i32); 2]>,
 }
-pub(crate) fn route(input: &Input) -> Routed {
+pub(crate) fn route(cx: Cx<'_>, input: &Input) -> Routed {
     let layout = input.layout;
     let size = layout.nets.len().saturating_add(layout.boxes.len()).saturating_add(layout.pins.len());
-    if !crate::budget::permit(crate::budget::Step::Route, size) {
+    if !cx.permit(crate::budget::Step::Route, size) {
         return Routed { failed: Some("the shared solve budget stopped line routing".into()), ..Default::default() };
     }
     let mut out = Routed { outs: vec![NetOut::default(); layout.nets.len()], ..Routed::default() };
@@ -207,7 +208,7 @@ pub(crate) fn route(input: &Input) -> Routed {
         out
     };
     for &(g, i) in &stages {
-        if let Err(why) = route_part(input, &scene, &mut lines, i, g, &mut spent, &mut out.parts) {
+        if let Err(why) = route_part(cx, input, &scene, &mut lines, i, g, &mut spent, &mut out.parts) {
             out.expansions = spent;
             out.failed = Some(format!("{}: {why}", net_name(i)));
             return out;
@@ -218,8 +219,8 @@ pub(crate) fn route(input: &Input) -> Routed {
     for _round in 0..AGAIN {
         let mut kept = 0;
         for &i in &order {
-            let crossings = crossings_of(&lines, i);
-            if crate::budget::stopped() {
+            let crossings = crossings_of(cx, &lines, i);
+            if cx.stopped() {
                 return interrupted(out, spent);
             }
             if crossings == 0 {
@@ -232,17 +233,17 @@ pub(crate) fn route(input: &Input) -> Routed {
             let before = (lines.clone(), out.parts);
             let old = (crossings, bends_of(input, &lines, i));
             unroute(&mut lines, i);
-            match route_net(input, &scene, &mut lines, i, &mut spent, &mut out.parts) {
+            match route_net(cx, input, &scene, &mut lines, i, &mut spent, &mut out.parts) {
                 Ok(())
                     if out.parts.failed == before.1.failed
-                        && weighed((crossings_of(&lines, i), bends_of(input, &lines, i))) < weighed(old) =>
+                        && weighed((crossings_of(cx, &lines, i), bends_of(input, &lines, i))) < weighed(old) =>
                 {
                     kept += 1;
                     out.again.1 += 1;
                 }
                 _ => (lines, out.parts) = before,
             }
-            if crate::budget::stopped() {
+            if cx.stopped() {
                 return interrupted(out, spent);
             }
         }
@@ -251,13 +252,13 @@ pub(crate) fn route(input: &Input) -> Routed {
         }
     }
     for &i in &order {
-        costs[i] = (crossings_of(&lines, i), bends_of(input, &lines, i));
-        if crate::budget::stopped() {
+        costs[i] = (crossings_of(cx, &lines, i), bends_of(input, &lines, i));
+        if cx.stopped() {
             return interrupted(out, spent);
         }
     }
-    out.crossings = crossings_total(&lines);
-    if crate::budget::stopped() {
+    out.crossings = crossings_total(cx, &lines);
+    if cx.stopped() {
         return interrupted(out, spent);
     }
     drop_empty(&mut lines);
@@ -507,6 +508,7 @@ fn merged(
     (weights.0 * crossings + weights.1 * bends, edges.len())
 }
 fn route_net(
+    cx: Cx<'_>,
     input: &Input,
     scene: &Scene,
     lines: &mut Lines,
@@ -515,9 +517,9 @@ fn route_net(
     parts: &mut Parts,
 ) -> Result<(), String> {
     for g in groups_of_net(input, i) {
-        route_part(input, scene, lines, i, Some(g), spent, parts)?;
+        route_part(cx, input, scene, lines, i, Some(g), spent, parts)?;
     }
-    route_part(input, scene, lines, i, None, spent, parts)
+    route_part(cx, input, scene, lines, i, None, spent, parts)
 }
 fn region_slots(ax: &AxisLines, lo: usize, hi: usize) -> (i32, i32) {
     let first = if lo == 0 { 0 } else { ax.slot(lo - 1) + 1 };
@@ -526,6 +528,7 @@ fn region_slots(ax: &AxisLines, lo: usize, hi: usize) -> (i32, i32) {
 }
 #[allow(clippy::too_many_arguments)]
 fn route_part(
+    cx: Cx<'_>,
     input: &Input,
     scene: &Scene,
     lines: &mut Lines,
@@ -653,11 +656,11 @@ fn route_part(
             .filter(|b| !sources.iter().any(|(p, _)| holds(b, p)) && !tree.keys().any(|p| holds(b, p)))
             .collect();
         let bound = Bound { clip, barred };
-        let seek = |bound: &Bound, spent: &mut u64| match join(input, scene, lines, i, sources, tree, &at, bound, spent)
-        {
-            Err(_) if input.lenient => Ok(None),
-            other => other,
-        };
+        let seek =
+            |bound: &Bound, spent: &mut u64| match join(cx, input, scene, lines, i, sources, tree, &at, bound, spent) {
+                Err(_) if input.lenient => Ok(None),
+                other => other,
+            };
         let mut found = seek(&bound, spent)?;
         if found.is_none() && !bound.barred.is_empty() {
             found = seek(&Bound { clip, barred: Vec::new() }, spent)?;
@@ -711,7 +714,7 @@ fn route_part(
     // Not for a net with a part left unjoined, whose parts could not all be joined again; the
     // counts of the parts are the first routing's.
     if input.reroute && routed.len() >= 2 && counts.failed == failed_before {
-        let _span = crate::profile::span("lines", "reroute");
+        let _span = crate::profile::span(cx, "lines", "reroute");
         let before = *spent;
         let all: Vec<(Pt, Option<(i64, i64)>)> =
             parts.values().flat_map(|(a, _)| a.iter().map(|&a| (at[a], net.anchors[a].exit))).collect();
@@ -795,7 +798,7 @@ fn route_part(
                     Some(p) => Some((vec![p], 0, 0)),
                     None => match connect(&sources, &t2, spent, &mut scratch) {
                         Ok(found) => found,
-                        Err(why) if crate::budget::stopped() => return Err(why),
+                        Err(why) if cx.stopped() => return Err(why),
                         // the first routing stands
                         Err(_) => None,
                     },
@@ -825,18 +828,18 @@ fn route_part(
                 routed.push(out);
             }
             let cost = (*spent - round).max(1).saturating_mul(REROUTE_WORK);
-            if !crate::budget::permit_weighted(crate::budget::Step::Route, cost) {
+            if !cx.permit_weighted(crate::budget::Step::Route, cost) {
                 return Err("the shared solve budget stopped line routing".into());
             }
         }
-        crate::profile::add("reroute_expansions", *spent - before);
+        crate::profile::add(cx, "reroute_expansions", *spent - before);
     }
     let mut paths: Vec<Vec<Pt>> = routed.into_iter().map(|(p, _)| p).collect();
     counts.inner += usize::from(group.is_some());
     // Certify the core's candidate before reserving it for subsequent trees.
     // Existing joins, fixed wires and multi-anchor trees retain their topology.
     if n == 2 && net.joined.is_empty() && joins.is_empty() && paths.len() == 1 {
-        if let Some(preferred) = preferred_slots(net, lines, i, clip) {
+        if let Some(preferred) = preferred_slots(cx, net, lines, i, clip) {
             paths[0] = preferred;
         }
     }
@@ -845,6 +848,7 @@ fn route_part(
 }
 
 fn preferred_slots(
+    cx: Cx<'_>,
     net: &crate::route::NetIn,
     lines: &Lines,
     index: usize,
@@ -862,7 +866,7 @@ fn preferred_slots(
         })
         .collect::<Option<_>>()?;
     for p in points_of(&path) {
-        if !crate::budget::permit(crate::budget::Step::Route, 1) {
+        if !cx.permit(crate::budget::Step::Route, 1) {
             return None;
         }
         if clip.is_some_and(|b| p.0 < b[0].0 || p.0 > b[0].1 || p.1 < b[1].0 || p.1 > b[1].1) {
@@ -927,8 +931,16 @@ fn window_size(w: i32, h: i32) -> Option<usize> {
     (size > 0 && size <= MOST_POINTS as u64).then_some(size as usize)
 }
 
-fn window(lines: &Lines, scene: &Scene, net: usize, points: &[Pt], margin: i32, bound: &Bound) -> Option<Window> {
-    let checkpoint = |n| crate::budget::permit(crate::budget::Step::Route, n).then_some(());
+fn window(
+    cx: Cx<'_>,
+    lines: &Lines,
+    scene: &Scene,
+    net: usize,
+    points: &[Pt],
+    margin: i32,
+    bound: &Bound,
+) -> Option<Window> {
+    let checkpoint = |n| cx.permit(crate::budget::Step::Route, n).then_some(());
     let (nx, ny) = (lines.axes[0].slots(), lines.axes[1].slots());
     let [(cx0, cx1), (cy0, cy1)] = bound.clip.unwrap_or([(0, nx - 1), (0, ny - 1)]);
     let x0 = (points.iter().map(|p| p.0).min()? - margin).max(cx0);
@@ -940,7 +952,7 @@ fn window(lines: &Lines, scene: &Scene, net: usize, points: &[Pt], margin: i32, 
     }
     let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
     let size = window_size(w, h)?;
-    if !crate::budget::permit(crate::budget::Step::Route, size) {
+    if !cx.permit(crate::budget::Step::Route, size) {
         return None;
     }
     let mut win = Window {
@@ -1174,6 +1186,7 @@ fn reduced((wc, wb): (u64, u64)) -> (u64, u64) {
 }
 #[allow(clippy::too_many_arguments)]
 fn join(
+    cx: Cx<'_>,
     input: &Input,
     scene: &Scene,
     lines: &Lines,
@@ -1195,10 +1208,10 @@ fn join(
     };
     let mut best: Option<(Vec<Pt>, u32, u32)> = None;
     if area > WHOLE_POINTS as u64 {
-        let Some(win) = window(lines, scene, net, &points, MARGIN, bound) else {
+        let Some(win) = window(cx, lines, scene, net, &points, MARGIN, bound) else {
             return Err("its search would cover too much of the level".to_string());
         };
-        best = search(input, scene, lines, &win, net, sources, tree, at, true, spent)?;
+        best = search(cx, input, scene, lines, &win, net, sources, tree, at, true, spent)?;
         if best.as_ref().is_some_and(|b| b.1 == 0) || area > MOST_POINTS as u64 {
             return Ok(best);
         }
@@ -1207,10 +1220,10 @@ fn join(
         if !texts && (best.is_some() || scene.texts.is_empty()) {
             break;
         }
-        let Some(win) = window(lines, scene, net, &points, full, bound) else {
+        let Some(win) = window(cx, lines, scene, net, &points, full, bound) else {
             return Ok(best);
         };
-        let found = search(input, scene, lines, &win, net, sources, tree, at, texts, spent)?;
+        let found = search(cx, input, scene, lines, &win, net, sources, tree, at, texts, spent)?;
         let (wc, wb) = input.weights;
         let cost = |f: &(Vec<Pt>, u32, u32)| wc * u64::from(f.1) + wb * u64::from(f.2);
         if let Some(f) = found {
@@ -1223,6 +1236,7 @@ fn join(
 }
 #[allow(clippy::too_many_arguments)]
 fn search(
+    cx: Cx<'_>,
     input: &Input,
     _scene: &Scene,
     lines: &Lines,
@@ -1236,7 +1250,7 @@ fn search(
 ) -> Result<Option<(Vec<Pt>, u32, u32)>, String> {
     let anchors = &input.layout.nets[net].anchors;
     let size = (win.w * win.h) as usize;
-    if !crate::budget::permit(crate::budget::Step::Route, size.saturating_mul(5)) {
+    if !cx.permit(crate::budget::Step::Route, size.saturating_mul(5)) {
         return Err("the shared solve budget stopped line routing".into());
     }
     let me = net as i32;
@@ -1346,7 +1360,7 @@ fn search(
     while let Some(Reverse((_, s))) = heap.pop() {
         let (i, d) = ((s / 5) as usize, (s % 5) as u8);
         let cost = dist[s as usize];
-        if !crate::budget::permit(crate::budget::Step::Route, 1) {
+        if !cx.permit(crate::budget::Step::Route, 1) {
             return Err("the shared solve budget stopped line routing".into());
         }
         *spent += 1;
@@ -1580,19 +1594,19 @@ fn drop_empty(lines: &mut Lines) {
         }
     }
 }
-fn crossings_of(lines: &Lines, net: usize) -> u32 {
-    crossings_with(lines, net, &|_| true)
+fn crossings_of(cx: Cx<'_>, lines: &Lines, net: usize) -> u32 {
+    crossings_with(cx, lines, net, &|_| true)
 }
-fn crossings_total(lines: &Lines) -> u32 {
+fn crossings_total(cx: Cx<'_>, lines: &Lines) -> u32 {
     let routed = lines.nets.len();
-    (0..routed).map(|i| crossings_with(lines, i, &|m| m > i)).sum()
+    (0..routed).map(|i| crossings_with(cx, lines, i, &|m| m > i)).sum()
 }
-fn crossings_with(lines: &Lines, net: usize, other_net: &dyn Fn(usize) -> bool) -> u32 {
+fn crossings_with(cx: Cx<'_>, lines: &Lines, net: usize, other_net: &dyn Fn(usize) -> bool) -> u32 {
     let mut n = 0;
     for axis in 0..2 {
         let other = 1 - axis;
         for (line, occ) in lines.axes[axis].occ.iter().enumerate() {
-            if !crate::budget::permit(crate::budget::Step::Route, occ.len().saturating_add(1)) {
+            if !cx.permit(crate::budget::Step::Route, occ.len().saturating_add(1)) {
                 return n;
             }
             for &(m, a, b) in occ.iter().filter(|(m, _, _)| *m == net) {
@@ -1600,10 +1614,7 @@ fn crossings_with(lines: &Lines, net: usize, other_net: &dyn Fn(usize) -> bool) 
                 let (ra, rb) = (lines.axes[other].rank[a], lines.axes[other].rank[b]);
                 let r = lines.axes[axis].rank[line];
                 for &l in &lines.axes[other].order[ra + 1..rb] {
-                    if !crate::budget::permit(
-                        crate::budget::Step::Route,
-                        lines.axes[other].occ[l].len().saturating_add(1),
-                    ) {
+                    if !cx.permit(crate::budget::Step::Route, lines.axes[other].occ[l].len().saturating_add(1)) {
                         return n;
                     }
                     for &(m2, c, d) in &lines.axes[other].occ[l] {
@@ -1865,6 +1876,7 @@ mod tests {
     /// crossing dearer than the bends round it routes the other way.
     #[test]
     fn weights_of_one_ratio_route_alike() {
+        let cx = Cx::default();
         assert_eq!(reduced((2, 8)), (1, 4));
         assert_eq!(reduced((0, 7)), (0, 1));
         assert_eq!(reduced((3, 5)), (3, 5));
@@ -1883,7 +1895,7 @@ mod tests {
         let with = |weights: (u64, u64)| {
             let mut input = input(&layout);
             input.weights = weights;
-            let made = route(&input);
+            let made = route(cx, &input);
             assert!(made.failed.is_none(), "{weights:?}: {:?}", made.failed);
             made
         };
@@ -1899,20 +1911,22 @@ mod tests {
 
     #[test]
     fn coordinate_anchors_do_not_acquire_an_electrical_pin_lead() {
-        let plain = route(&input(&layout(false)));
+        let cx = Cx::default();
+        let plain = route(cx, &input(&layout(false)));
         assert!(plain.failed.is_none(), "{:?}", plain.failed);
         assert!(!plain.outs[0].wires.is_empty());
         assert!(plain.outs[0].branches.is_empty());
-        let pin = route(&input(&layout(true)));
+        let pin = route(cx, &input(&layout(true)));
         assert!(pin.failed.is_none(), "{:?}", pin.failed);
         assert_eq!(pin.outs[0].branches.len(), 1);
     }
 
     #[test]
     fn an_existing_junction_is_used_as_the_anchor_without_another_branch_dot() {
+        let cx = Cx::default();
         let mut layout = layout(true);
         layout.nets[0].anchors[1].existing_junction = true;
-        let made = route(&input(&layout));
+        let made = route(cx, &input(&layout));
         assert!(made.failed.is_none(), "{:?}", made.failed);
         assert!(made.outs[0].branches.is_empty());
         assert!(made.outs[0].wires.iter().any(|w| w.start == End::Anchor(1) || w.end == End::Anchor(1)));
@@ -1920,6 +1934,7 @@ mod tests {
 
     #[test]
     fn simple_trees_use_the_core_path_for_each_pair_of_exit_directions() {
+        let cx = Cx::default();
         let directions = [None, Some((1, 0)), Some((0, 1)), Some((-1, 0)), Some((0, -1))];
         for first in directions {
             for last in directions {
@@ -1928,9 +1943,9 @@ mod tests {
                 layout.nets[0].anchors[1].at = [int(4), int(3)];
                 layout.nets[0].anchors[0].exit = first;
                 layout.nets[0].anchors[1].exit = last;
-                let expected = crate::route::default_candidate(&layout, 0).unwrap();
+                let expected = crate::route::default_candidate(cx, &layout, 0).unwrap();
                 layout.nets[0].preferred = Some(expected.clone());
-                let out = route(&input(&layout));
+                let out = route(cx, &input(&layout));
                 assert!(out.failed.is_none(), "{first:?} {last:?}: {:?}", out.failed);
                 assert_eq!(out.outs[0].wires.len(), 1);
                 let wire = &out.outs[0].wires[0];
@@ -1945,15 +1960,16 @@ mod tests {
 
     #[test]
     fn preferred_path_respects_existing_tracks_and_group_clip() {
+        let cx = Cx::default();
         let mut layout = layout(false);
         layout.nets[0].anchors.truncate(2);
         layout.nets[0].anchors[1].at = [int(4), int(3)];
-        layout.nets[0].preferred = crate::route::default_candidate(&layout, 0);
+        layout.nets[0].preferred = crate::route::default_candidate(cx, &layout, 0);
         let mut input = input(&layout);
         input.fixed.push((1, vec![[int(2), int(-1)], [int(2), int(1)]]));
         let (mut lines, _) = read(&input);
-        let preferred = preferred_slots(&layout.nets[0], &lines, 0, None).unwrap();
-        assert!(preferred_slots(&layout.nets[0], &lines, 0, Some([(0, 1), (0, 1)])).is_none());
+        let preferred = preferred_slots(cx, &layout.nets[0], &lines, 0, None).unwrap();
+        assert!(preferred_slots(cx, &layout.nets[0], &lines, 0, Some([(0, 1), (0, 1)])).is_none());
         lines.nets = vec![vec![], vec![]];
         let path = input.fixed[0]
             .1
@@ -1966,23 +1982,24 @@ mod tests {
             })
             .collect();
         commit(&mut lines, 1, &[path]);
-        assert!(preferred_slots(&layout.nets[0], &lines, 0, None).is_none());
+        assert!(preferred_slots(cx, &layout.nets[0], &lines, 0, None).is_none());
         assert!(!preferred.is_empty());
     }
     #[test]
     fn window_masks_stop_within_the_shared_budget() {
+        let cx = Cx::default();
         let layout = layout(false);
         let input = input(&layout);
         let (lines, scene) = read(&input);
         let points = [(0, 0), (4, 0)];
         let bound = Bound { clip: None, barred: vec![[(1, 3), (0, 0)]] };
-        let (made, report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(5), None, || {
-            window(&lines, &scene, 0, &points, 0, &bound)
+        let (made, report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(5), None, |cx| {
+            window(cx, &lines, &scene, 0, &points, 0, &bound)
         });
         assert!(made.is_none());
         assert_eq!(report.reason, crate::StopReason::Work);
         assert_eq!(report.work, 5);
-        let complete = window(&lines, &scene, 0, &points, 0, &bound).unwrap();
+        let complete = window(cx, &lines, &scene, 0, &points, 0, &bound).unwrap();
         assert!(complete.barred.iter().any(|&cell| cell));
     }
 
@@ -2014,6 +2031,7 @@ mod tests {
     /// net is a T, one bend fewer. A net of two pins is as it was.
     #[test]
     fn rerouting_a_net_of_three_pins_makes_it_a_t() {
+        let cx = Cx::default();
         let anchor = |x: i64, y: i64, exit: (i64, i64)| AnchorIn {
             at: [int(x), int(y)],
             exit: Some(exit),
@@ -2042,7 +2060,7 @@ mod tests {
             let with = |reroute: bool| {
                 let mut input = input(&layout);
                 input.reroute = reroute;
-                let made = route(&input);
+                let made = route(cx, &input);
                 assert!(made.failed.is_none(), "{label} {reroute}: {:?}", made.failed);
                 made
             };
@@ -2059,11 +2077,13 @@ mod tests {
         let layout = layout(false);
         let input = input(&layout);
         let (complete, report) =
-            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, || route(&input));
+            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Unlimited, None, |cx| route(cx, &input));
         assert!(complete.failed.is_none());
         assert!(!complete.outs[0].wires.is_empty());
         let (cut, stopped) =
-            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(report.work - 1), None, || route(&input));
+            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(report.work - 1), None, |cx| {
+                route(cx, &input)
+            });
         assert_eq!(stopped.reason, crate::StopReason::Work);
         assert!(cut.failed.as_ref().is_some_and(|why| why.contains("budget")));
         assert!(cut.outs.iter().all(|out| out.wires.is_empty()));
@@ -2078,10 +2098,11 @@ mod tests {
                 &crate::resolve::tests::Ticks::default(),
                 crate::RunLimit::Time(seconds),
                 None,
-                || route(&input),
+                |cx| route(cx, &input),
             );
-            let (work, _) =
-                crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(report.work), None, || route(&input));
+            let (work, _) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(report.work), None, |cx| {
+                route(cx, &input)
+            });
             assert_eq!(timed.outs, work.outs);
             assert_eq!(timed.expansions, work.expansions);
             assert_eq!(timed.costs, work.costs);

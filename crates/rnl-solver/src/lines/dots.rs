@@ -1,23 +1,25 @@
 //! Count junctions too close to pins using exact routed geometry.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::Zero;
 use rnl_runtime::problem::{LevelProblem, PointRef};
 
-use crate::budget::{permit, Step};
+use crate::budget::Step;
 use crate::coords::Placed;
 use crate::rational::{int, Q};
 use crate::route::Routing;
 use crate::structure::Structure;
 pub(crate) fn near_pins(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
     routing: &Routing,
     within: Option<&BTreeSet<usize>>,
 ) -> usize {
-    if !permit(Step::Structure, problem.objects.len() + routing.wires.len()) {
+    if !cx.permit(Step::Structure, problem.objects.len() + routing.wires.len()) {
         return 0;
     }
     let g = &placed.geometry;
@@ -45,7 +47,7 @@ pub(crate) fn near_pins(
         }
     };
     for (tree, route) in problem.routes.iter().enumerate() {
-        if !permit(Step::Structure, 1) {
+        if !cx.permit(Step::Structure, 1) {
             return 0;
         }
         add_pins(tree, &route.pins);
@@ -62,7 +64,7 @@ pub(crate) fn near_pins(
         }
     }
     for (w, wire) in problem.wires.iter().enumerate() {
-        if !permit(Step::Structure, 1) {
+        if !cx.permit(Step::Structure, 1) {
             return 0;
         }
         let Ok(Some(path)) = crate::route::written_path(problem, g, w) else { continue };
@@ -96,7 +98,7 @@ pub(crate) fn near_pins(
         let mut places: BTreeSet<[Q; 2]> = ss.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
         places.extend(own.iter().map(|(p, _)| p.clone()));
         for at in &places {
-            if !permit(Step::Structure, ss.len() + own.len()) {
+            if !cx.permit(Step::Structure, ss.len() + own.len()) {
                 return 0;
             }
             let mut ways: BTreeSet<(i64, i64)> = BTreeSet::new();
@@ -135,6 +137,7 @@ mod tests {
 
     #[test]
     fn same_net_trees_and_position_only_anchors_do_not_invent_nearby_junctions() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance()], vec![]);
         p.version = "0.4".into();
         p.symbols[0].pins.truncate(1);
@@ -150,8 +153,8 @@ mod tests {
         };
         p.routes = vec![route(vec![pin]), route(vec![])];
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         let mut geometry = s.witness.clone();
         geometry.origin[0] = [int(-1), int(0)];
         let placed = Placed {
@@ -171,11 +174,11 @@ mod tests {
             drawn: vec![0, 1],
             ..Default::default()
         };
-        assert_eq!(near_pins(&p, &s, &placed, &routing, None), 0);
+        assert_eq!(near_pins(cx, &p, &s, &placed, &routing, None), 0);
         routing.wires[1].route = 0;
         routing.drawn[1] = 0;
-        assert_eq!(near_pins(&p, &s, &placed, &routing, None), 1);
+        assert_eq!(near_pins(cx, &p, &s, &placed, &routing, None), 1);
         p.routes[0].pins = vec![PointRef::PinPosition { object: 0, pin: 0, reference: Reference::Anonymous }];
-        assert_eq!(near_pins(&p, &s, &placed, &routing, None), 0);
+        assert_eq!(near_pins(cx, &p, &s, &placed, &routing, None), 0);
     }
 }

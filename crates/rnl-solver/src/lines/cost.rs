@@ -1,5 +1,6 @@
 //! Fixed line-search cost weights. The shared budget owns every admitted cost.
 
+use crate::budget::Cx;
 use crate::Work;
 
 const UNIT_NS: u64 = 1050;
@@ -18,12 +19,12 @@ const LISTING_NS: u64 = 2_908;
 /// Admit each orientation trial before constructing its geometry. Listing used
 /// to defer this charge until the next search batch, leaving interrupted lists
 /// undercharged. Both time and work limits now stop at this same checkpoint.
-pub(super) fn listing(objects: usize) -> bool {
+pub(super) fn listing(cx: Cx<'_>, objects: usize) -> bool {
     let n = objects.max(1) as u64;
     let cost = n.saturating_mul(weight(LISTING_NS)).div_ceil(1000).saturating_add(n.saturating_mul(4));
-    let admitted = crate::budget::permit_weighted(crate::budget::Step::Line, cost);
+    let admitted = cx.permit_weighted(crate::budget::Step::Line, cost);
     if admitted {
-        crate::profile::add("listed", n);
+        crate::profile::add(cx, "listed", n);
     }
     admitted
 }
@@ -65,7 +66,7 @@ impl Tally {
         Tally { counts: [0; 7], weights, charged: 0 }
     }
 
-    pub(super) fn charge(&mut self, _work: &mut Work, step: Step, n: u64) {
+    pub(super) fn charge(&mut self, cx: Cx<'_>, _work: &mut Work, step: Step, n: u64) {
         if n == 0 {
             return;
         }
@@ -73,7 +74,7 @@ impl Tally {
         let total: u64 =
             self.counts.iter().zip(self.weights).fold(0u64, |sum, (c, w)| sum.saturating_add(c.saturating_mul(w)))
                 / 1000;
-        crate::budget::permit_weighted(crate::budget::Step::Line, total.saturating_sub(self.charged).max(1));
+        cx.permit_weighted(crate::budget::Step::Line, total.saturating_sub(self.charged).max(1));
         self.charged = total;
     }
 }
@@ -96,8 +97,8 @@ mod tests {
             (Step::MergePivotRow, 171),
             (Step::MergeRelaxation, 97),
         ] {
-            let (_, report) = crate::budget::with(&StoppedClock, RunLimit::Work(u64::MAX), None, || {
-                Tally::new(16).charge(&mut Work::default(), step, 1000);
+            let (_, report) = crate::budget::with(&StoppedClock, RunLimit::Work(u64::MAX), None, |cx| {
+                Tally::new(16).charge(cx, &mut Work::default(), step, 1000);
             });
             assert_eq!(report.work, expected, "{step:?}");
             assert_eq!(report.reason, StopReason::Complete);
@@ -106,12 +107,12 @@ mod tests {
 
     #[test]
     fn listing_is_paid_atomically_before_the_trial() {
-        let (admitted, report) = crate::budget::with(&StoppedClock, RunLimit::Work(324), None, || listing(48));
+        let (admitted, report) = crate::budget::with(&StoppedClock, RunLimit::Work(324), None, |cx| listing(cx, 48));
         assert!(!admitted);
         assert_eq!(report.work, 0);
-        let (admitted, report) = crate::budget::with(&StoppedClock, RunLimit::Work(325), None, || {
-            let first = listing(48);
-            assert!(!listing(1));
+        let (admitted, report) = crate::budget::with(&StoppedClock, RunLimit::Work(325), None, |cx| {
+            let first = listing(cx, 48);
+            assert!(!listing(cx, 1));
             first
         });
         assert!(admitted);

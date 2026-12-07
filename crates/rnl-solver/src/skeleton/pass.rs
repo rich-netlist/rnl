@@ -2,6 +2,7 @@
 //! drawing's topology; optional pin/line merges precede lexicographic optimization.
 //! A failed or interrupted pass retains verified coordinates, never unchecked graph values.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -88,6 +89,7 @@ struct Line {
 }
 
 pub(crate) fn pass(
+    cx: Cx<'_>,
     sk: &mut Skeleton,
     axis: usize,
     options: &SolverOptions,
@@ -95,7 +97,7 @@ pub(crate) fn pass(
     mut merged: Option<&mut Vec<(Term, Term)>>,
 ) -> Report {
     let mut report = Report { axis, ..Report::default() };
-    if !crate::budget::permit(crate::budget::Step::Structure, sk.vars) {
+    if !cx.permit(crate::budget::Step::Structure, sk.vars) {
         report.stop();
         return report;
     }
@@ -123,7 +125,7 @@ pub(crate) fn pass(
             off.extend(c.low.iter().chain(&c.high).map(|&v| sk.vertices[v].term[axis].var));
         }
         for m in &sk.made[axis] {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 report.stop();
                 return report;
             }
@@ -136,7 +138,7 @@ pub(crate) fn pass(
         store.round_to_grid(g, off);
     }
     for m in &sk.made[axis] {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             report.stop();
             return report;
         }
@@ -154,15 +156,15 @@ pub(crate) fn pass(
             store.equal(hi.var, &(&hi.off - &half), c.centre, &Q::zero(), Why::Wire);
         }
     }
-    let wishes = apart(sk, axis, &mut store);
-    if crate::budget::stopped() {
+    let wishes = apart(cx, sk, axis, &mut store);
+    if cx.stopped() {
         report.stop();
         return report;
     }
     report.rounded = store.any_rounded();
     (report.general, report.edges) = store.counts();
-    if !store.settle() {
-        if crate::budget::stopped() {
+    if !store.settle(cx) {
+        if cx.stopped() {
             report.stop();
             return report;
         }
@@ -179,14 +181,14 @@ pub(crate) fn pass(
     }
     if store.has_general() {
         let drawn = sk.value[axis].clone();
-        if store.simplex(&|v| drawn[v].clone()).is_err() {
+        if store.simplex(cx, &|v| drawn[v].clone()).is_err() {
             let conflict = match store.failure() {
                 Some(Outcome::Conflict(why)) => why.clone(),
                 _ => Vec::new(),
             };
             report.failed_facts = facts_of(&conflict);
             report.grid_conflict = store.grid_in(&conflict);
-            report.interrupted = crate::budget::stopped();
+            report.interrupted = cx.stopped();
             report.failed = Some(
                 if matches!(store.failure(), Some(Outcome::Conflict(_))) {
                     "the simplex found no solution of the drawing as read"
@@ -199,14 +201,14 @@ pub(crate) fn pass(
         }
     }
     for c in sk.crosses.iter().filter(|c| c.axis != axis) {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             report.stop();
             return report;
         }
         let t = |v: usize| &sk.vertices[v].term[axis];
         for (a, b) in [(t(c.low[0]), t(c.high[1])), (t(c.low[1]), t(c.high[0]))] {
-            let outcome = store.try_equal(a.var, &a.off, b.var, &b.off, Why::Wire);
-            if crate::budget::stopped() {
+            let outcome = store.try_equal(cx, a.var, &a.off, b.var, &b.off, Why::Wire);
+            if cx.stopped() {
                 report.stop();
                 return report;
             }
@@ -221,7 +223,7 @@ pub(crate) fn pass(
     if let Some(kept) = merged.as_deref_mut() {
         let mut again = Vec::new();
         for (a, b) in kept.drain(..) {
-            if store.try_equal(a.var, &a.off, b.var, &b.off, Why::Body) == Outcome::Kept {
+            if store.try_equal(cx, a.var, &a.off, b.var, &b.off, Why::Body) == Outcome::Kept {
                 again.push((a, b));
             }
         }
@@ -229,7 +231,7 @@ pub(crate) fn pass(
         *kept = again;
     }
     for w in wishes {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             report.stop();
             return report;
         }
@@ -238,30 +240,30 @@ pub(crate) fn pass(
         if gap != w.gap {
             store.mark_rounded(why, &gap - &w.gap);
         }
-        let outcome = store.try_at_least(w.high.var, &w.high.off, w.low.var, &w.low.off, &gap, why);
+        let outcome = store.try_at_least(cx, w.high.var, &w.high.off, w.low.var, &w.low.off, &gap, why);
         if outcome != Outcome::Kept {
             report.conflicts.push(w.pair);
         }
     }
     for c in sk.crosses.iter().filter(|c| c.axis != axis) {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             report.stop();
             return report;
         }
         let (upper, lower) = (&sk.vertices[c.low[0]].term[axis], &sk.vertices[c.low[1]].term[axis]);
         let wide = cross_width(sk, c);
-        let _ = store.try_at_least(lower.var, &(&lower.off + &wide), upper.var, &upper.off, &Q::zero(), Why::Wire);
+        let _ = store.try_at_least(cx, lower.var, &(&lower.off + &wide), upper.var, &upper.off, &Q::zero(), Why::Wire);
     }
     for c in sk.crosses.iter().filter(|c| c.axis == axis) {
         let _ = match c.pair {
-            Some(Mid::Axis(v)) => store.try_equal(c.centre, &Q::zero(), v, &Q::zero(), Why::Wire),
+            Some(Mid::Axis(v)) => store.try_equal(cx, c.centre, &Q::zero(), v, &Q::zero(), Why::Wire),
             Some(Mid::Between(a, b)) => {
                 let ((ra, oa), (rb, ob)) = (store.find(a), store.find(b));
                 if ra != rb {
                     continue;
                 }
                 let half = (ob - oa) / int(2);
-                store.try_equal(c.centre, &Q::zero(), a, &half, Why::Wire)
+                store.try_equal(cx, c.centre, &Q::zero(), a, &half, Why::Wire)
             }
             None => continue,
         };
@@ -275,7 +277,7 @@ pub(crate) fn pass(
             }
         }
         number += 1;
-        let outcome = store.try_equal(a.var, &a.off, b.var, &b.off, Why::Candidate(number));
+        let outcome = store.try_equal(cx, a.var, &a.off, b.var, &b.off, Why::Candidate(number));
         match outcome {
             Outcome::Kept => {
                 if let Some(kept) = merged.as_deref_mut() {
@@ -304,7 +306,7 @@ pub(crate) fn pass(
     if axis == 1 {
         let term = |p: (usize, usize)| sk.pins.iter().find(|q| q.0 == p).map(|q| q.1[1].clone());
         for &(p, q) in &sk.levels {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 report.stop();
                 return report;
             }
@@ -317,7 +319,7 @@ pub(crate) fn pass(
     }
     let mut shorten: Vec<(std::cmp::Reverse<u8>, Q, usize)> = Vec::new();
     for (i, seg) in sk.segs.iter().enumerate() {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             report.stop();
             return report;
         }
@@ -333,7 +335,7 @@ pub(crate) fn pass(
     }
     shorten.sort();
     for (_, _, i) in shorten {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             report.stop();
             return report;
         }
@@ -345,9 +347,9 @@ pub(crate) fn pass(
             report.collapsed.insert(i);
         }
     }
-    let pois = pois(sk, axis);
-    let lines = lines(sk, axis, &store, &pois);
-    if crate::budget::stopped() {
+    let pois = pois(cx, sk, axis);
+    let lines = lines(cx, sk, axis, &store, &pois);
+    if cx.stopped() {
         report.stop();
         return report;
     }
@@ -355,7 +357,7 @@ pub(crate) fn pass(
     let mut pairs: Vec<(u8, Q, usize, usize, usize, usize)> = Vec::new();
     for i in 0..lines.len() {
         for j in i + 1..lines.len() {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 report.stop();
                 return report;
             }
@@ -421,7 +423,7 @@ pub(crate) fn pass(
         let mut pairs: Vec<(u8, Q, usize, usize)> = Vec::new();
         for (i, &(a, va)) in symbols.iter().enumerate() {
             for &(b, vb) in &symbols[i + 1..] {
-                if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                if !cx.permit(crate::budget::Step::Structure, 1) {
                     report.stop();
                     return report;
                 }
@@ -457,13 +459,13 @@ pub(crate) fn pass(
         }
         report.cross_lines.1 = count(&store);
     }
-    let values = finish(sk, axis, &mut store, options, &mut report);
+    let values = finish(cx, sk, axis, &mut store, options, &mut report);
     work.pivots += store.pivots;
     report.relaxations = store.relaxations;
     report.pivot_rows = store.pivot_rows;
     report.rounded = store.any_rounded();
     report.grid_conflict = report.failed.is_some() && report.rounded;
-    if crate::budget::stopped() {
+    if cx.stopped() {
         report.stop();
     }
     if let Some(values) = values {
@@ -500,9 +502,9 @@ pub(super) fn spacing(sk: &Skeleton, a: &Feature, b: &Feature) -> Option<i64> {
     }
 }
 
-pub(crate) fn unkept(sk: &Skeleton) -> Option<Vec<(usize, usize)>> {
+pub(crate) fn unkept(cx: Cx<'_>, sk: &Skeleton) -> Option<Vec<(usize, usize)>> {
     let n = sk.features.len();
-    if !crate::budget::permit(crate::budget::Step::Structure, n) {
+    if !cx.permit(crate::budget::Step::Structure, n) {
         return None;
     }
     let at = |axis: usize, t: &Term| -> Q { sk.at(axis, t) };
@@ -514,7 +516,7 @@ pub(crate) fn unkept(sk: &Skeleton) -> Option<Vec<(usize, usize)>> {
     let mut out = Vec::new();
     for (k, &i) in order.iter().enumerate() {
         for &j in &order[k + 1..] {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return None;
             }
             if lo[j][0] >= &hi[i][0] + &widest {
@@ -560,7 +562,7 @@ pub(crate) fn unkept(sk: &Skeleton) -> Option<Vec<(usize, usize)>> {
     Some(out)
 }
 
-fn apart(sk: &Skeleton, axis: usize, store: &mut Store) -> Vec<Wish> {
+fn apart(cx: Cx<'_>, sk: &Skeleton, axis: usize, store: &mut Store) -> Vec<Wish> {
     let mut wishes = Vec::new();
     let across = 1 - axis;
     let n = sk.features.len();
@@ -573,7 +575,7 @@ fn apart(sk: &Skeleton, axis: usize, store: &mut Store) -> Vec<Wish> {
     let widest = int(SYMBOL_GAP.max(WIRE_GAP).max(GROUP_GAP));
     for (at, &i) in order.iter().enumerate() {
         for &j in &order[at + 1..] {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return wishes;
             }
             if lo_c[j] >= &hi_c[i] + &widest {
@@ -637,10 +639,10 @@ pub(crate) fn cross_width(sk: &Skeleton, c: &super::cross::Cross) -> Q {
     sk.at(c.axis, &sk.vertices[c.high[0]].term[c.axis]) - sk.at(c.axis, &sk.vertices[c.low[0]].term[c.axis])
 }
 
-fn pois(sk: &Skeleton, axis: usize) -> Vec<Poi> {
+fn pois(cx: Cx<'_>, sk: &Skeleton, axis: usize) -> Vec<Poi> {
     let mut out = Vec::new();
     for c in sk.crosses.iter().filter(|c| c.axis == axis) {
-        if !crate::budget::permit(crate::budget::Step::Structure, c.objects.len()) {
+        if !cx.permit(crate::budget::Step::Structure, c.objects.len()) {
             return out;
         }
         let trees = c.jogs.iter().map(|&g| sk.segs[g].tree).collect();
@@ -649,7 +651,7 @@ fn pois(sk: &Skeleton, axis: usize) -> Vec<Poi> {
     }
     let across = |spot: &super::read::Spot| spot.segs.iter().any(|&g| sk.segs[g].along == Some(1 - axis));
     for spot in &sk.spots {
-        if !crate::budget::permit(crate::budget::Step::Structure, spot.vertices.len() + spot.segs.len()) {
+        if !cx.permit(crate::budget::Step::Structure, spot.vertices.len() + spot.segs.len()) {
             return out;
         }
         let Some(&v) = spot.vertices.first() else { continue };
@@ -662,7 +664,7 @@ fn pois(sk: &Skeleton, axis: usize) -> Vec<Poi> {
         let trees: Vec<_> = trees.into_iter().collect();
         if !spot.pins.is_empty() {
             for &(k, pin) in &spot.pins {
-                if !crate::budget::permit(crate::budget::Step::Structure, sk.vertices.len()) {
+                if !cx.permit(crate::budget::Step::Structure, sk.vertices.len()) {
                     return out;
                 }
                 let term = sk
@@ -689,10 +691,10 @@ fn pois(sk: &Skeleton, axis: usize) -> Vec<Poi> {
     out
 }
 
-fn lines(sk: &Skeleton, axis: usize, store: &Store, pois: &[Poi]) -> Vec<Line> {
+fn lines(cx: Cx<'_>, sk: &Skeleton, axis: usize, store: &Store, pois: &[Poi]) -> Vec<Line> {
     let mut by: BTreeMap<(usize, Q), Line> = BTreeMap::new();
     for (i, p) in pois.iter().enumerate() {
-        if !crate::budget::permit(crate::budget::Step::Structure, p.objects.len() + p.trees.len()) {
+        if !cx.permit(crate::budget::Step::Structure, p.objects.len() + p.trees.len()) {
             return Vec::new();
         }
         let (r, o) = store.find(p.term.var);
@@ -737,6 +739,7 @@ fn seeded(sx: &mut Simplex<Why>, value: &Q) -> usize {
 }
 
 pub(super) fn finish(
+    cx: Cx<'_>,
     sk: &Skeleton,
     axis: usize,
     store: &mut Store,
@@ -746,8 +749,8 @@ pub(super) fn finish(
     let least: Vec<Q> = (0..sk.vars).map(|v| store.value(v)).collect();
     let cap = store.pivot_cap();
     let mut pivots = 0;
-    let Ok(sx) = store.simplex(&|v| least[v].clone()) else {
-        report.interrupted = crate::budget::stopped();
+    let Ok(sx) = store.simplex(cx, &|v| least[v].clone()) else {
+        report.interrupted = cx.stopped();
         report.failed = Some("the simplex could not complete a solution of the constraints kept".to_string());
         return None;
     };
@@ -773,6 +776,7 @@ pub(super) fn finish(
         let (l, h) = (&f.lo[axis], &f.hi[axis]);
         if sx
             .assert(
+                cx,
                 &LinExpr::from_terms([(l.var, Q::one()), (vl, -Q::one())], l.off.clone()),
                 Rel::Ge,
                 &Q::zero(),
@@ -781,6 +785,7 @@ pub(super) fn finish(
             .is_err()
             || sx
                 .assert(
+                    cx,
                     &LinExpr::from_terms([(vh, Q::one()), (h.var, -Q::one())], -h.off.clone()),
                     Rel::Ge,
                     &Q::zero(),
@@ -808,6 +813,7 @@ pub(super) fn finish(
             let t = seeded(sx, &(&now - &was).abs());
             if sx
                 .assert(
+                    cx,
                     &LinExpr::from_terms([(t, Q::one()), (v, -Q::one())], was.clone()),
                     Rel::Ge,
                     &Q::zero(),
@@ -816,6 +822,7 @@ pub(super) fn finish(
                 .is_err()
                 || sx
                     .assert(
+                        cx,
                         &LinExpr::from_terms([(t, Q::one()), (v, Q::one())], -was),
                         Rel::Ge,
                         &Q::zero(),
@@ -831,13 +838,13 @@ pub(super) fn finish(
     }
     let before = sx.pivots();
     sx.set_pivot_limit(Some(before + cap));
-    ok = ok && sx.check().is_ok();
+    ok = ok && sx.check(cx).is_ok();
     let extent = if drawn.is_empty() { LinExpr::default() } else { extent };
     for objective in [&length, &extent, &moved] {
         if !ok {
             break;
         }
-        ok = sx.minimize(objective).is_ok() && sx.keep_optimum(objective, Why::Finish).is_ok();
+        ok = sx.minimize(cx, objective).is_ok() && sx.keep_optimum(cx, objective, Why::Finish).is_ok();
     }
     pivots += sx.pivots() - before;
     if !ok {
@@ -862,7 +869,7 @@ pub(super) fn finish(
     }
     let before = sx.pivots();
     for v in visit {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             break;
         }
         let x = sx.value(v).clone();
@@ -883,17 +890,17 @@ pub(super) fn finish(
             let m = sx.checkpoint();
             sx.set_pivot_limit(Some(sx.pivots() + cap));
             let asserted = sx.assert_bounds(v, Some(t.clone()), Some(t.clone()), Why::Finish);
-            let checked = if asserted.is_ok() { sx.check() } else { asserted };
+            let checked = if asserted.is_ok() { sx.check(cx) } else { asserted };
             if checked.is_ok() {
                 break;
             }
             sx.backtrack(m);
             sx.set_pivot_limit(Some(sx.pivots() + cap));
-            let _ = sx.check();
+            let _ = sx.check(cx);
         }
     }
     sx.set_pivot_limit(Some(sx.pivots() + cap));
-    let solved = sx.check().is_ok();
+    let solved = sx.check(cx).is_ok();
     pivots += sx.pivots() - before;
     let values = if solved { (0..sk.vars).map(|v| sx.value(v).clone()).collect() } else { fallback.clone() };
     let rows = sx.row_count();
@@ -912,12 +919,14 @@ mod tests {
 
     #[test]
     fn interrupted_optimization_returns_a_general_constraint_witness() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         let sk = super::super::read::read(
+            cx,
             &p,
             &s,
             &s.witness,
@@ -935,11 +944,11 @@ mod tests {
         for seconds in 1..100 {
             let mut store = Store::new(vec![int(0); sk.vars], sk.zero, PIVOT_CAP);
             store.bound(&general, Some(&int(6)), None, Why::Fact(0));
-            assert!(store.settle());
+            assert!(store.settle(cx));
             assert_eq!(store.value(a) + store.value(b), int(0), "graph values alone violate the general bound");
             let mut report = Report::default();
-            let (values, _) = crate::budget::with(&Ticks::default(), RunLimit::Time(seconds as f64), None, || {
-                finish(&sk, 0, &mut store, &options, &mut report)
+            let (values, _) = crate::budget::with(&Ticks::default(), RunLimit::Time(seconds as f64), None, |cx| {
+                finish(cx, &sk, 0, &mut store, &options, &mut report)
             });
             if let Some(values) = values {
                 assert!(general.eval(|v| values[v].clone()) >= int(6), "cutoff {seconds}: {values:?}");

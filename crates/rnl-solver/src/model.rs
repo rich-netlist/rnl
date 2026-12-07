@@ -49,6 +49,7 @@
 //!
 //! Non-overlap and the grid are not facts (11.7) and are not here.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -362,22 +363,24 @@ const MAX_DEPTH: usize = rnl_runtime::problem::MOST_POSITION_DEPTH;
 
 impl Model {
     /// The model of a problem, with the tolerance `tol` (11.7).
-    pub(crate) fn new(problem: &LevelProblem, tol: Q) -> Model {
-        Model::build(problem, tol, BTreeSet::new(), BTreeSet::new(), true)
+    pub(crate) fn new(cx: Cx<'_>, problem: &LevelProblem, tol: Q) -> Model {
+        Model::build(cx, problem, tol, BTreeSet::new(), BTreeSet::new(), true)
     }
 
     /// The model of a problem with the tolerance `tol` (11.7), but for the facts in `exact`, whose
     /// constants hold as written, and without the facts in `left_out` ([`Model::left_out`]).
     pub(crate) fn with_exact(
+        cx: Cx<'_>,
         problem: &LevelProblem,
         tol: Q,
         exact: BTreeSet<usize>,
         left_out: BTreeSet<usize>,
     ) -> Model {
-        Model::build(problem, tol, exact, left_out, false)
+        Model::build(cx, problem, tol, exact, left_out, false)
     }
 
     fn build(
+        cx: Cx<'_>,
         problem: &LevelProblem,
         tol: Q,
         exact: BTreeSet<usize>,
@@ -415,11 +418,12 @@ impl Model {
             }
         }
         for (i, fact) in problem.facts.iter().enumerate() {
-            if metered && !crate::budget::permit(crate::budget::Step::Resolve, n) {
+            if metered && !cx.permit(crate::budget::Step::Resolve, n) {
                 m.unfinished.insert(i);
                 m.left_out.insert(i);
             }
-            let unit = if m.left_out.contains(&i) { Unit::none() } else { m.encode(problem, i, &fact.kind, metered) };
+            let unit =
+                if m.left_out.contains(&i) { Unit::none() } else { m.encode(cx, problem, i, &fact.kind, metered) };
             m.units.push(unit);
         }
         for w in &problem.wires {
@@ -615,8 +619,10 @@ impl Model {
 
     /// The upper bound of one gap of 14.5, `min(after) − max(before) ≤ max`: a bound when each side
     /// has one point, otherwise a choice of the pair that is close enough.
+    #[allow(clippy::too_many_arguments)]
     fn upper_gap(
         &self,
+        cx: Cx<'_>,
         unit: usize,
         gap: u8,
         axis: usize,
@@ -628,7 +634,7 @@ impl Model {
         let mut values = Vec::new();
         for a in before {
             for b in after {
-                if self.encoding_budget && !crate::budget::permit(crate::budget::Step::Resolve, 1) {
+                if self.encoding_budget && !cx.permit(crate::budget::Step::Resolve, 1) {
                     return (Vec::new(), None);
                 }
                 pairs.push(if gap == 0 { (*a, *b) } else { (*b, *a) });
@@ -646,7 +652,7 @@ impl Model {
     }
 
     /// The unit of a fact (8.5).
-    fn encode(&mut self, problem: &LevelProblem, unit: usize, kind: &FactKind, metered: bool) -> Unit {
+    fn encode(&mut self, cx: Cx<'_>, problem: &LevelProblem, unit: usize, kind: &FactKind, metered: bool) -> Unit {
         let tol = if self.exact.contains(&unit) { Q::zero() } else { self.tol.clone() };
         let mut fixed = Vec::new();
         let mut choices = Vec::new();
@@ -710,7 +716,7 @@ impl Model {
             }
             FactKind::Table { axis, rows } => {
                 let complete = rows.visit_orders(*axis, &mut |axis, from, to| {
-                    if metered && !crate::budget::permit(crate::budget::Step::Resolve, 1) {
+                    if metered && !cx.permit(crate::budget::Step::Resolve, 1) {
                         return false;
                     }
                     let a = ax(axis);
@@ -796,7 +802,7 @@ impl Model {
                                 fixed.extend(self.lower_gap(unit, gap, a, before, after, m));
                             }
                             if let Some(m) = &max {
-                                let (bounds, choice) = self.upper_gap(unit, gap, a, before, after, m);
+                                let (bounds, choice) = self.upper_gap(cx, unit, gap, a, before, after, m);
                                 fixed.extend(bounds);
                                 choices.extend(choice);
                             }
@@ -817,7 +823,7 @@ impl Model {
                             }
                             if let Some(m) = &max {
                                 for (gap, before, after) in [(0, &af, &bt), (1, &bt, &af)] {
-                                    let (bounds, choice) = self.upper_gap(unit, gap, a, before, after, m);
+                                    let (bounds, choice) = self.upper_gap(cx, unit, gap, a, before, after, m);
                                     fixed.extend(bounds);
                                     choices.extend(choice);
                                 }
@@ -839,7 +845,7 @@ impl Model {
                 }
             }
         }
-        if metered && crate::budget::stopped() {
+        if metered && cx.stopped() {
             self.unfinished.insert(unit);
             self.left_out.insert(unit);
             return Unit::none();
@@ -867,8 +873,9 @@ mod tests {
 
     #[test]
     fn pin_coordinates_have_separate_identity_with_the_same_geometry() {
+        let cx = Cx::default();
         let p = problem_of(vec![instance()], vec![]);
-        let mut model = Model::new(&p, tol());
+        let mut model = Model::new(cx, &p, tol());
         let pin = PointRef::Pin { object: 0, pin: 0, terminal: "g".into() };
         let position = PointRef::PinPosition {
             object: 0,
@@ -885,6 +892,7 @@ mod tests {
 
     #[test]
     fn every_object_with_a_position_has_an_origin_and_pins_have_their_local_position() {
+        let cx = Cx::default();
         let p = problem_of(
             vec![instance(), point()],
             vec![fact(FactKind::Align {
@@ -892,7 +900,7 @@ mod tests {
                 members: vec![PointRef::Pin { object: 0, pin: 0, terminal: "g".into() }, PointRef::Origin(1)],
             })],
         );
-        let m = Model::new(&p, tol());
+        let m = Model::new(cx, &p, tol());
         assert_eq!(m.origin_point, vec![Some(PointId::Origin(0)), Some(PointId::Origin(1))]);
         let pin = &m.points[&PointId::Pin(0, 0)];
         assert_eq!(pin.object, Some(0));
@@ -903,6 +911,7 @@ mod tests {
 
     #[test]
     fn constant_bounds_are_widened_and_equalities_stay_exact() {
+        let cx = Cx::default();
         let p = problem_of(
             vec![point(), point()],
             vec![
@@ -915,7 +924,7 @@ mod tests {
                 }),
             ],
         );
-        let m = Model::new(&p, tol());
+        let m = Model::new(cx, &p, tol());
         let place = &m.units[0].fixed[0];
         assert_eq!((place.lo.clone(), place.hi.clone()), (Some(int(3) - tol()), Some(int(3) + tol())));
         let align = &m.units[1].fixed[0];
@@ -925,6 +934,7 @@ mod tests {
 
     #[test]
     fn distances_between_sets_use_separators_pairs_and_sides() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let p = problem_of(
             vec![point(), point(), point(), point()],
@@ -955,7 +965,7 @@ mod tests {
                 }),
             ],
         );
-        let m = Model::new(&p, tol());
+        let m = Model::new(cx, &p, tol());
         let u = &m.units[0];
         // a separator: two rows for the points before, two for those after
         assert_eq!(u.fixed.len(), 4);
@@ -974,6 +984,7 @@ mod tests {
     /// level is solved in every layout.
     #[test]
     fn a_table_cell_with_no_point_orders_nothing() {
+        let cx = Cx::default();
         use rnl_runtime::problem::TableCell;
         let cell = |r: PointRef| TableCell::Point(r);
         let rows = TableCell::List(vec![
@@ -981,7 +992,7 @@ mod tests {
             TableCell::List(vec![cell(PointRef::Origin(1)), cell(PointRef::Origin(2))]),
         ]);
         let p = problem_of(vec![point(), point(), point()], vec![fact(FactKind::Table { axis: Axis::X, rows })]);
-        let m = Model::new(&p, tol());
+        let m = Model::new(cx, &p, tol());
         assert!(!m.units[0].fixed.is_empty());
         let options = crate::SolverOptions::without_time_limit();
         for tree in [false, true] {
@@ -993,6 +1004,7 @@ mod tests {
 
     #[test]
     fn centres_of_three_points_have_literals_and_of_two_an_equation() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let p = problem_of(
             vec![point(), point(), point(), point()],
@@ -1004,7 +1016,7 @@ mod tests {
                 }),
             ],
         );
-        let m = Model::new(&p, tol());
+        let m = Model::new(cx, &p, tol());
         assert_eq!(m.centres.len(), 2);
         assert_eq!(m.centres[1].members, vec![PointId::Origin(0), PointId::Origin(1)]);
         assert_eq!(m.units[0].centres, [vec![], vec![0]]);

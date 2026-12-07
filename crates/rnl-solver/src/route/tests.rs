@@ -66,8 +66,9 @@ fn nearest_frontier_preserves_global_distance_anchor_ties_and_components() {
 fn exhausted_shared_budget_skips_the_grid_and_still_connects_every_anchor() {
     let input = net(vec![anchor(0, 0, None), anchor(100_000_000, 100_000_000, None), anchor(-100_000_000, 0, None)]);
     let layout = layout(&[], vec![input]);
-    let ((out, expansions), report) =
-        crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, || route_layout(&layout, 200_000));
+    let ((out, expansions), report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, |cx| {
+        route_layout(cx, &layout, 200_000)
+    });
     assert_eq!(report.work, 0);
     assert_eq!(expansions, 0);
     assert!(all_anchors_connected(&layout.nets[0], &out[0]));
@@ -105,21 +106,23 @@ fn all_anchors_connected(net: &NetIn, out: &NetOut) -> bool {
 
 #[test]
 fn modern_routing_finishes_and_counts_a_budget_limited_tree() {
+    let cx = Cx::default();
     let l = layout(&[[4, -3, 6, 3]], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST), anchor(10, 8, NORTH)])]);
-    let (outs, work) = route_layout(&l, 3);
+    let (outs, work) = route_layout(cx, &l, 3);
     assert_eq!(work, 3);
     assert_eq!(outs[0].parts, 1);
     assert_eq!(outs[0].failure, None);
     assert!(outs[0].forced.is_some());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
-    assert_eq!(route_layout(&l, 3), (outs, work));
+    assert_eq!(route_layout(cx, &l, 3), (outs, work));
 }
 
 #[test]
 fn modern_routing_connects_a_walled_in_pin_as_a_reported_last_resort() {
+    let cx = Cx::default();
     let walls = [[-5, 1, 5, 5], [-5, -5, 5, -1], [-5, -5, -1, 5], [1, -5, 5, 5]];
     let l = layout(&walls, vec![net(vec![anchor(0, 0, None), anchor(20, 0, WEST), anchor(20, 10, NORTH)])]);
-    let (outs, _) = route_layout(&l, 100_000);
+    let (outs, _) = route_layout(cx, &l, 100_000);
     assert!(outs[0].forced.is_some());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
     assert_eq!(outs[0].parts, 1);
@@ -127,15 +130,16 @@ fn modern_routing_connects_a_walled_in_pin_as_a_reported_last_resort() {
 
 #[test]
 fn text_boxes_are_soft_obstacles_in_modern_routing() {
+    let cx = Cx::default();
     let mut l = layout(&[], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
     l.texts = vec![boxed([3, -1, 7, 1])];
-    let (outs, _) = route_layout(&l, 100_000);
+    let (outs, _) = route_layout(cx, &l, 100_000);
     assert!(outs[0].forced.is_none());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
     assert!(outs[0].wires.iter().flat_map(|w| w.vertices.windows(2)).all(|w| !meets_inside(&l.texts[0], &w[0], &w[1])));
     // A text cannot prevent a connection, even when it covers the entire routing lattice.
     l.texts = vec![boxed([-100, -100, 100, 100])];
-    let (outs, _) = route_layout(&l, 100_000);
+    let (outs, _) = route_layout(cx, &l, 100_000);
     assert!(outs[0].forced.is_none());
     assert!(all_anchors_connected(&l.nets[0], &outs[0]));
 }
@@ -164,6 +168,7 @@ fn jobs_keep_separate_trees_of_one_net() {
 
 #[test]
 fn trees_of_one_net_keep_distinct_drawn_indices() {
+    let cx = Cx::default();
     use crate::resolve::tests::{instance, problem_of};
     use rnl_runtime::problem::RouteIntent;
     let mut problem = problem_of((0..4).map(|_| instance()).collect(), vec![]);
@@ -181,11 +186,11 @@ fn trees_of_one_net_keep_distinct_drawn_indices() {
     let options = SolverOptions::without_time_limit();
     let resolved = crate::resolve(&problem, &options);
     let mut work = Work::default();
-    let structure = crate::structure::analyse(&problem, &resolved, &options, crate::options::CAPS, &mut work);
+    let structure = crate::structure::analyse(cx, &problem, &resolved, &options, crate::options::CAPS, &mut work);
     let mut geometry = Geometry::new(4);
     geometry.origin = vec![p(0, 0), p(12, 0), p(0, 12), p(12, 12)];
     let origins = structure.origins(&problem, &geometry);
-    let routed = route(&problem, &structure, &geometry, &origins, &options, &mut work);
+    let routed = route(cx, &problem, &structure, &geometry, &origins, &options, &mut work);
     assert_eq!(routed.wires.len(), 2);
     assert!(routed.wires.iter().zip(&routed.drawn).all(|(wire, drawn)| wire.route == *drawn));
     assert_eq!(routed.drawn, [0, 1]);
@@ -213,12 +218,13 @@ fn a_manhattan45_diagonal_has_no_zero_length_corner_segments() {
 
 #[test]
 fn ordinary_routing_does_not_count_an_unconnected_pin_at_a_position_point() {
+    let cx = Cx::default();
     for electrical in [false, true] {
         let mut n = net(vec![anchor(0, 0, None), anchor(-5, 0, None), anchor(0, 5, None)]);
         n.anchors[0].connects_pin = electrical;
         n.joined = vec![(0, 1)];
         let l = layout(&[], vec![n]);
-        let grid = Grid::new(&l).unwrap();
+        let grid = Grid::new(cx, &l).unwrap();
         let nodes: Vec<_> = l.nets[0].anchors.iter().map(|a| grid.lat.at(&a.at)).collect();
         let mut made = vec![Made { start: End::Anchor(0), end: End::Anchor(2), nodes: vec![] }];
         let mut branches = vec![];
@@ -348,9 +354,9 @@ fn a_pin_position_does_not_become_an_electrical_junction_during_fallback() {
 /// branch point to another, every branch point shared by three wires or more, or on an anchor
 /// and shared by two, one of them the wire of length 0 to the anchor; and the parts as said; and
 /// the same twice.
-fn check(l: &Layout, budget: u64) -> Vec<NetOut> {
-    let (outs, _) = route_layout(l, budget);
-    assert_eq!(route_layout(l, budget).0, outs, "not deterministic");
+fn check(cx: Cx<'_>, l: &Layout, budget: u64) -> Vec<NetOut> {
+    let (outs, _) = route_layout(cx, l, budget);
+    assert_eq!(route_layout(cx, l, budget).0, outs, "not deterministic");
     for (n, out) in l.nets.iter().zip(&outs) {
         let end_at = |e: End| match e {
             End::Anchor(a) => n.anchors[a].at.clone(),
@@ -387,8 +393,9 @@ fn check(l: &Layout, budget: u64) -> Vec<NetOut> {
 
 #[test]
 fn two_pins_that_face_each_other_are_one_straight_wire() {
+    let cx = Cx::default();
     let l = layout(&[], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
-    let outs = check(&l, 10_000);
+    let outs = check(cx, &l, 10_000);
     assert_eq!(outs[0].wires.len(), 1);
     assert_eq!(outs[0].wires[0].vertices, vec![p(0, 0), p(10, 0)]);
     assert_eq!((outs[0].parts, outs[0].failure), (1, None));
@@ -397,8 +404,9 @@ fn two_pins_that_face_each_other_are_one_straight_wire() {
 
 #[test]
 fn a_wire_goes_round_a_symbol_clear_of_its_box() {
+    let cx = Cx::default();
     let l = layout(&[[4, -3, 6, 3]], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
-    let outs = check(&l, 10_000);
+    let outs = check(cx, &l, 10_000);
     let w = &outs[0].wires[0];
     // round the widened box, (3, 7) × (−4, 4): 10 across and 4 up and down again
     let length: Q = w.vertices.windows(2).map(|s| (&s[1][0] - &s[0][0]).abs() + (&s[1][1] - &s[0][1]).abs()).sum();
@@ -412,8 +420,9 @@ fn a_wire_goes_round_a_symbol_clear_of_its_box() {
 
 #[test]
 fn a_third_pin_branches_off_the_middle_of_a_wire_with_a_junction() {
+    let cx = Cx::default();
     let l = layout(&[], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST), anchor(5, -6, NORTH)])]);
-    let outs = check(&l, 10_000);
+    let outs = check(cx, &l, 10_000);
     let out = &outs[0];
     assert_eq!(out.branches, vec![p(5, 0)]);
     assert_eq!(out.wires.len(), 3, "{out:?}");
@@ -428,15 +437,16 @@ fn a_third_pin_branches_off_the_middle_of_a_wire_with_a_junction() {
         &[],
         vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST), anchor(5, -6, NORTH), anchor(5, 6, Some((0, -1)))])],
     );
-    let out = &check(&l, 10_000)[0];
+    let out = &check(cx, &l, 10_000)[0];
     assert_eq!(out.branches, vec![p(5, 0)], "{out:?}");
     assert_eq!(out.wires.len(), 4, "{out:?}");
 }
 
 #[test]
 fn pins_that_touch_are_joined_by_a_wire_of_length_zero() {
+    let cx = Cx::default();
     let l = layout(&[], vec![net(vec![anchor(3, 2, NORTH), anchor(3, 2, Some((0, -1)))])]);
-    let out = &check(&l, 10_000)[0];
+    let out = &check(cx, &l, 10_000)[0];
     assert_eq!(out.wires.len(), 1);
     assert_eq!(out.wires[0].vertices, vec![p(3, 2), p(3, 2)]);
     assert_eq!((out.wires[0].start, out.wires[0].end), (End::Anchor(0), End::Anchor(1)));
@@ -444,9 +454,10 @@ fn pins_that_touch_are_joined_by_a_wire_of_length_zero() {
 
 #[test]
 fn a_wire_crosses_another_straight_rather_than_go_far_round_it() {
+    let cx = Cx::default();
     let mut l = layout(&[], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
     l.written.push(vec![p(5, -20), p(5, 20)]);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     assert_eq!(out.wires[0].vertices, vec![p(0, 0), p(10, 0)]);
     // two nets that cross: the second crosses the first, straight
     let l = layout(
@@ -456,16 +467,17 @@ fn a_wire_crosses_another_straight_rather_than_go_far_round_it() {
             net(vec![anchor(5, -5, NORTH), anchor(5, 5, Some((0, -1)))]),
         ],
     );
-    let outs = check(&l, 100_000);
+    let outs = check(cx, &l, 100_000);
     assert_eq!(outs[0].wires[0].vertices, vec![p(0, 0), p(10, 0)]);
     assert_eq!(outs[1].wires[0].vertices, vec![p(5, -5), p(5, 5)]);
 }
 
 #[test]
 fn a_wire_never_runs_along_another_nor_touches_its_end() {
+    let cx = Cx::default();
     let mut l = layout(&[], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
     l.written.push(vec![p(2, 0), p(8, 0)]);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     let w = &out.wires[0];
     for s in w.vertices.windows(2) {
         let along = s[0][1] == int(0) && s[1][1] == int(0);
@@ -477,18 +489,20 @@ fn a_wire_never_runs_along_another_nor_touches_its_end() {
 
 #[test]
 fn a_wire_leaves_its_pin_the_way_the_symbol_says() {
+    let cx = Cx::default();
     let l = layout(&[], vec![net(vec![anchor(0, 0, NORTH), anchor(6, 4, WEST)])]);
-    let out = &check(&l, 10_000)[0];
+    let out = &check(cx, &l, 10_000)[0];
     assert_eq!(out.wires[0].vertices, vec![p(0, 0), p(0, 4), p(6, 4)]);
 }
 
 #[test]
 fn a_wire_written_on_the_net_is_part_of_its_tree() {
+    let cx = Cx::default();
     let mut n = net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST), anchor(5, -6, NORTH)]);
     n.joined.push((0, 1));
     let mut l = layout(&[], vec![n]);
     l.written.push(vec![p(0, 0), p(10, 0)]);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     // one wire, between the third pin and an end of the wire written: its middle is not a point
     // of it (13.1). There the two wires and the lead of the pin meet in a T: the wire ends at a
     // branch point with a junction on the pin, which a wire of length 0 joins to the pin (13.2)
@@ -512,10 +526,11 @@ fn a_wire_written_on_the_net_is_part_of_its_tree() {
 /// at a point, which has no lead, they do not.
 #[test]
 fn wires_that_meet_at_a_pin_get_a_junction_there() {
+    let cx = Cx::default();
     // the pin at (0, 0) leaves up; the two others are on either side of the way up, and each is
     // nearest to it, so that each joins the tree at the pin
     let l = layout(&[[-1, -4, 1, 0]], vec![net(vec![anchor(0, 0, NORTH), anchor(-6, 5, EAST), anchor(6, 5, WEST)])]);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     assert_eq!(out.parts, 1, "{out:?}");
     let at_pin: Vec<&WireOut> =
         out.wires.iter().filter(|w| w.end == End::Anchor(0) || w.start == End::Anchor(0)).collect();
@@ -530,7 +545,7 @@ fn wires_that_meet_at_a_pin_get_a_junction_there() {
         Made { start: End::Anchor(1), end: End::Anchor(0), nodes: Vec::new() },
         Made { start: End::Anchor(2), end: End::Anchor(0), nodes: Vec::new() },
     ];
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     let nodes: Vec<Option<usize>> = l.nets[0].anchors.iter().map(|a| grid.lat.at(&a.at)).collect();
     let mut branches = Vec::new();
     grid.junctions_at_anchors(&l.nets[0], &nodes, &mut made, &mut branches);
@@ -543,7 +558,7 @@ fn wires_that_meet_at_a_pin_get_a_junction_there() {
     // at a point, two wires make no T: it has no lead
     let mut l = l.clone();
     l.nets[0].anchors[0].connects_pin = false;
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     let nodes: Vec<Option<usize>> = l.nets[0].anchors.iter().map(|a| grid.lat.at(&a.at)).collect();
     let mut made = vec![
         Made { start: End::Anchor(1), end: End::Anchor(0), nodes: Vec::new() },
@@ -556,7 +571,7 @@ fn wires_that_meet_at_a_pin_get_a_junction_there() {
     let mut n = net(vec![anchor(0, 0, NORTH), anchor(-6, 5, EAST), anchor(0, 0, Some((0, -1)))]);
     n.joined.push((0, 1));
     let l = layout(&[], vec![n]);
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     let nodes: Vec<Option<usize>> = l.nets[0].anchors.iter().map(|a| grid.lat.at(&a.at)).collect();
     let mut made = vec![Made { start: End::Anchor(2), end: End::Anchor(0), nodes: Vec::new() }];
     let mut branches = Vec::new();
@@ -564,7 +579,7 @@ fn wires_that_meet_at_a_pin_get_a_junction_there() {
     assert_eq!(branches.len(), 1, "the wire written, the wire made and the lead: {made:?}");
     let n = net(vec![anchor(0, 0, NORTH), anchor(0, 0, Some((0, -1)))]);
     let l = layout(&[], vec![n]);
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     let nodes: Vec<Option<usize>> = l.nets[0].anchors.iter().map(|a| grid.lat.at(&a.at)).collect();
     let mut made = vec![Made { start: End::Anchor(1), end: End::Anchor(0), nodes: Vec::new() }];
     let mut branches = Vec::new();
@@ -574,13 +589,14 @@ fn wires_that_meet_at_a_pin_get_a_junction_there() {
 
 #[test]
 fn coordinates_off_the_integers_are_nodes_of_the_lattice() {
+    let cx = Cx::default();
     let half = |v: i64| crate::rational::frac(v, 2);
     let a =
         AnchorIn { at: [half(1), half(-3)], exit: EAST, owner: None, connects_pin: false, existing_junction: false };
     let b =
         AnchorIn { at: [half(13), half(5)], exit: WEST, owner: None, connects_pin: false, existing_junction: false };
     let l = layout(&[], vec![net(vec![a, b])]);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     let w = &out.wires[0];
     assert_eq!(w.vertices.first(), Some(&[half(1), half(-3)]));
     assert_eq!(w.vertices.last(), Some(&[half(13), half(5)]));
@@ -590,11 +606,12 @@ fn coordinates_off_the_integers_are_nodes_of_the_lattice() {
 /// A pin on the edge of its own symbol leaves it by its lead; the box of the symbol is not crossed.
 #[test]
 fn a_pin_on_its_symbol_leaves_by_its_lead() {
+    let cx = Cx::default();
     // a symbol (0, -2)–(3, 4) with a pin on its left edge facing left, the other pin beyond it to
     // the right: out to the left first, then round below, where it is shorter
     let mut l = layout(&[[0, -2, 3, 4]], vec![net(vec![anchor(0, 0, WEST), anchor(8, 0, None)])]);
     l.nets[0].anchors[0].owner = Some(100);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     let w = &out.wires[0];
     assert_eq!(w.vertices, vec![p(0, 0), p(-1, 0), p(-1, -3), p(8, -3), p(8, 0)], "{w:?}");
     assert_eq!(out.parts, 1);
@@ -611,9 +628,10 @@ fn a_pin_on_its_symbol_leaves_by_its_lead() {
 /// A pin inside its own symbol's box leaves through it.
 #[test]
 fn a_pin_inside_its_own_symbol_leaves_through_it() {
+    let cx = Cx::default();
     let mut l = layout(&[[-2, -2, 2, 2]], vec![net(vec![anchor(0, 0, EAST), anchor(10, 0, WEST)])]);
     l.nets[0].anchors[0].owner = Some(100);
-    let (outs, _) = route_layout(&l, 100_000);
+    let (outs, _) = route_layout(cx, &l, 100_000);
     assert_eq!(outs[0].parts, 1, "{:?}", outs[0]);
     assert_eq!(outs[0].wires[0].vertices, vec![p(0, 0), p(10, 0)]);
 }
@@ -649,15 +667,16 @@ fn along_edge(b: &[Q; 4], s: &[[Q; 2]]) -> bool {
 /// of net 1 leaves along the edge of its symbol instead, and both nets are one tree (review of S4).
 #[test]
 fn a_pin_whose_own_way_is_taken_leaves_along_the_edge_of_its_symbol() {
+    let cx = Cx::default();
     let boxes = [(100, [-11, -1, -5, 1]), (101, [-3, -1, 3, 1])];
     let nets = vec![
         net(vec![pin(-11, 0, WEST, 100), pin(-3, 0, WEST, 101)]),
         net(vec![pin(-5, 0, EAST, 100), pin(3, 0, EAST, 101)]),
     ];
     let l = symbols(&boxes, nets, Vec::new());
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     assert_eq!(grid.kept[grid.lat.at(&p(-4, 0)).unwrap()], SHARED);
-    let outs = check(&l, 100_000);
+    let outs = check(cx, &l, 100_000);
     for out in &outs {
         assert_eq!((out.parts, out.failure), (1, None), "{outs:?}");
     }
@@ -674,9 +693,10 @@ fn a_pin_whose_own_way_is_taken_leaves_along_the_edge_of_its_symbol() {
 /// shorter: that lead is only a fallback.
 #[test]
 fn a_pin_with_its_own_way_open_does_not_run_along_its_symbol() {
+    let cx = Cx::default();
     let boxes = [(100, [-1, -3, 1, 3]), (101, [5, -3, 7, 3])];
     let l = symbols(&boxes, vec![net(vec![pin(0, 3, NORTH, 100), pin(6, 3, NORTH, 101)])], Vec::new());
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     assert_eq!(out.wires[0].vertices, vec![p(0, 3), p(0, 4), p(6, 4), p(6, 3)], "{out:?}");
 }
 
@@ -686,12 +706,13 @@ fn a_pin_with_its_own_way_open_does_not_run_along_its_symbol() {
 /// theirs; where the new wire meets the stub's at a pin, a junction (review of S4).
 #[test]
 fn a_pin_whose_own_way_a_wire_of_its_net_takes_is_joined_along_its_symbol() {
+    let cx = Cx::default();
     let boxes = [(100, [-2, -3, 2, 3]), (101, [-1, 5, 1, 6]), (102, [-7, -3, -5, 3]), (103, [-7, 5, -5, 6])];
     let south = Some((0, -1));
     let mut n = net(vec![pin(0, 3, NORTH, 100), pin(0, 5, south, 101), pin(-6, 3, NORTH, 102), pin(-6, 5, south, 103)]);
     n.joined = vec![(0, 1), (2, 3)];
     let l = symbols(&boxes, vec![n], vec![vec![p(0, 3), p(0, 5)], vec![p(-6, 3), p(-6, 5)]]);
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     assert_eq!((out.parts, out.failure), (1, None), "{out:?}");
     let long: Vec<&WireOut> = out.wires.iter().filter(|w| w.vertices[0] != w.vertices[w.vertices.len() - 1]).collect();
     assert_eq!(long.len(), 1, "{out:?}");
@@ -706,6 +727,7 @@ fn a_pin_whose_own_way_a_wire_of_its_net_takes_is_joined_along_its_symbol() {
 /// that part is joined, its pin is a point of the tree, and the part is tried again (review of S4).
 #[test]
 fn a_part_that_found_no_path_is_tried_again_once_the_tree_grows() {
+    let cx = Cx::default();
     // a pocket open to the right: x = (0, 0) inside it, q = (3, 0) at its mouth; the tree starts
     // with the pair to the left, which is nearer to x than to q
     let walls = [[-5, 1, 5, 5], [-5, -5, 5, -1], [-5, -5, -1, 5]];
@@ -713,7 +735,7 @@ fn a_part_that_found_no_path_is_tried_again_once_the_tree_grows() {
         &walls,
         vec![net(vec![anchor(0, 0, EAST), anchor(3, 0, EAST), anchor(-20, 0, NORTH), anchor(-20, 2, Some((0, -1)))])],
     );
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     assert_eq!((out.parts, out.failure), (1, None), "{out:?}");
     // x joins the tree at q
     let x = out.wires.iter().find(|w| w.start == End::Anchor(0) || w.end == End::Anchor(0)).unwrap();
@@ -724,11 +746,12 @@ fn a_part_that_found_no_path_is_tried_again_once_the_tree_grows() {
 /// far apart: the level is routed, its lattice small (review of S4).
 #[test]
 fn symbols_placed_far_apart_make_a_small_lattice() {
+    let cx = Cx::default();
     let boxes = [(100, [-6, -1, 0, 1]), (101, [25000, -1, 25006, 1])];
     let l = symbols(&boxes, vec![net(vec![pin(0, 0, EAST, 100), pin(25000, 0, WEST, 101)])], Vec::new());
-    let lat = Grid::new(&l).unwrap().lat;
+    let lat = Grid::new(cx, &l).unwrap().lat;
     assert!(lat.nx() < 100 && lat.ny() < 40, "{} × {}", lat.nx(), lat.ny());
-    let out = &check(&l, 100_000)[0];
+    let out = &check(cx, &l, 100_000)[0];
     assert_eq!(out.wires[0].vertices, vec![p(0, 0), p(25000, 0)], "{out:?}");
     // near the symbols every integer is a node, out to the margin of the level
     for x in (-10..=TRACKS).chain(25000 - TRACKS..=25010) {
@@ -761,6 +784,7 @@ fn auto_written_path_uses_source_marker_and_shared_default() {
 
 #[test]
 fn separated_two_anchor_trees_each_keep_the_shared_default_path() {
+    let cx = Cx::default();
     let mut a = net(vec![anchor(0, 0, None), anchor(4, 3, None)]);
     let mut b = net(vec![anchor(100, 100, None), anchor(104, 103, None)]);
     a.preferred = shared_auto_path(&[p(0, 0), p(4, 3)], None, None);
@@ -768,7 +792,7 @@ fn separated_two_anchor_trees_each_keep_the_shared_default_path() {
     let l = layout(&[], vec![a, b]);
     assert!(clear_static_default(&l, 0, l.nets[0].preferred.as_ref().unwrap()));
     assert!(clear_static_default(&l, 1, l.nets[1].preferred.as_ref().unwrap()));
-    let (outs, _) = route_layout(&l, 100_000);
+    let (outs, _) = route_layout(cx, &l, 100_000);
     for (index, expected) in
         [vec![p(0, 0), p(4, 0), p(4, 3)], vec![p(100, 100), p(104, 100), p(104, 103)]].iter().enumerate()
     {
@@ -784,6 +808,7 @@ fn separated_two_anchor_trees_each_keep_the_shared_default_path() {
 
 #[test]
 fn blocked_default_candidate_does_not_bypass_the_router() {
+    let cx = Cx::default();
     let mut n = net(vec![anchor(0, 0, None), anchor(4, 3, None)]);
     let path = shared_auto_path(&[p(0, 0), p(4, 3)], None, None).unwrap();
     n.preferred = Some(path.clone());
@@ -791,7 +816,7 @@ fn blocked_default_candidate_does_not_bypass_the_router() {
     assert!(!clear_static_default(&l, 0, &path));
     // A candidate rejected during assembly is not installed in the routing lattice.
     l.nets[0].preferred = None;
-    let (out, _) = route_layout(&l, 100_000);
+    let (out, _) = route_layout(cx, &l, 100_000);
     assert_ne!(out[0].wires[0].vertices, path);
 }
 
@@ -854,6 +879,7 @@ fn default_wire_keeps_intermediate_waypoint_and_legacy_modes() {
 
 #[test]
 fn production_routing_uses_default_for_two_distant_auto_trees() {
+    let cx = Cx::default();
     use crate::resolve::tests::{fact, instance, problem_of};
     use rnl_runtime::problem::{Axis, FactKind, RouteIntent};
     let coords = [(0.0, 0.0), (4.0, 3.0), (100.0, 100.0), (104.0, 103.0)];
@@ -882,11 +908,11 @@ fn production_routing_uses_default_for_two_distant_auto_trees() {
     let options = SolverOptions::without_time_limit();
     let resolved = crate::resolve(&problem, &options);
     let mut work = Work::default();
-    let structure = crate::structure::analyse(&problem, &resolved, &options, crate::options::CAPS, &mut work);
+    let structure = crate::structure::analyse(cx, &problem, &resolved, &options, crate::options::CAPS, &mut work);
     let mut geometry = Geometry::new(4);
     geometry.origin = vec![p(0, 0), p(4, 3), p(100, 100), p(104, 103)];
     let origins = structure.origins(&problem, &geometry);
-    let result = route(&problem, &structure, &geometry, &origins, &options, &mut work);
+    let result = route(cx, &problem, &structure, &geometry, &origins, &options, &mut work);
     assert_eq!(result.paths.len(), 2, "{result:?}");
     for (index, expected) in
         [vec![p(0, 0), p(4, 0), p(4, 3)], vec![p(100, 100), p(104, 100), p(104, 103)]].iter().enumerate()
@@ -901,6 +927,7 @@ fn production_routing_uses_default_for_two_distant_auto_trees() {
 
 #[test]
 fn auto_written_path_reports_unrepresentable_exact_geometry() {
+    let cx = Cx::default();
     use crate::resolve::tests::{point, problem_of};
     use rnl_runtime::problem::{ProblemWire, Reference};
     let mut problem = problem_of(vec![point(), point()], vec![]);
@@ -928,12 +955,12 @@ fn auto_written_path_reports_unrepresentable_exact_geometry() {
     let options = SolverOptions::without_time_limit();
     let resolved = crate::resolve(&problem, &options);
     let mut work = Work::default();
-    let structure = crate::structure::analyse(&problem, &resolved, &options, crate::options::CAPS, &mut work);
+    let structure = crate::structure::analyse(cx, &problem, &resolved, &options, crate::options::CAPS, &mut work);
     let origins = structure.origins(&problem, &geometry);
-    let routing = route(&problem, &structure, &geometry, &origins, &options, &mut work);
+    let routing = route(cx, &problem, &structure, &geometry, &origins, &options, &mut work);
     assert_eq!(routing.written_path_error, Some(0));
     assert!(routing.wires.is_empty());
-    assert!(crate::score::drawn(&problem, &structure, &geometry, &routing).is_err());
+    assert!(crate::score::drawn(cx, &problem, &structure, &geometry, &routing).is_err());
     // Missing source objects are a distinct, non-error outcome.
     problem.wires[0].anchors.push(PointRef::Origin(5));
     assert_eq!(written_path(&problem, &geometry, 0), Ok(None));
@@ -941,12 +968,13 @@ fn auto_written_path_reports_unrepresentable_exact_geometry() {
 
 #[test]
 fn an_existing_dot_reuses_the_point_anchor_without_a_branch_or_zero_wire() {
+    let cx = Cx::default();
     let mut net = net(vec![anchor(0, 0, None), anchor(-4, 0, None), anchor(4, 0, None), anchor(0, 4, None)]);
     net.anchors[0].connects_pin = false;
     net.anchors[0].existing_junction = true;
     net.joined = vec![(0, 1), (0, 2)];
     let mut l = layout(&[], vec![net]);
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     let nodes: Vec<Option<usize>> = l.nets[0].anchors.iter().map(|a| grid.lat.at(&a.at)).collect();
     let mut made = vec![Made { start: End::Anchor(3), end: End::Anchor(0), nodes: vec![] }];
     let mut branches = Vec::new();
@@ -957,7 +985,7 @@ fn an_existing_dot_reuses_the_point_anchor_without_a_branch_or_zero_wire() {
 
     // The same topology without an existing dot retains the generated junction.
     l.nets[0].anchors[0].existing_junction = false;
-    let grid = Grid::new(&l).unwrap();
+    let grid = Grid::new(cx, &l).unwrap();
     let mut made = vec![Made { start: End::Anchor(3), end: End::Anchor(0), nodes: vec![] }];
     let mut branches = Vec::new();
     grid.junctions_at_anchors(&l.nets[0], &nodes, &mut made, &mut branches);

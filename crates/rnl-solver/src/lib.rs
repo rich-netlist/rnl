@@ -397,7 +397,7 @@ pub fn solve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: 
     // in the level's gauge, so that where its absolute coordinates put it moves the drawing alone
     for single in [true, false] {
         let Some((p, gauge)) = gauge::of(problem, options, single) else { break };
-        let mut solved = budget::without(|| solve_isolated(&p, Some(problem), options, clock, true, driver::solve));
+        let mut solved = solve_isolated(&p, Some(problem), options, clock, true, driver::solve);
         match gauge.restore(&mut solved) {
             // a coordinate of an axis that was not moved may be too far out too
             gauge::Restored::Done => return gauge::held(problem, solved, |p| solve_with_clock(p, options, clock)),
@@ -422,7 +422,7 @@ pub fn solve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: 
              symbol that a fact touches never is (structure::left_free)"
         );
     }
-    let solved = budget::without(|| solve_isolated(problem, None, options, clock, true, driver::solve));
+    let solved = solve_isolated(problem, None, options, clock, true, driver::solve);
     gauge::held(problem, solved, |p| solve_with_clock(p, options, clock))
 }
 
@@ -449,9 +449,7 @@ pub fn respace_with_clock(
         return Err("the record of the solver places nothing".into());
     }
     let from = driver::Respace { previous, refused: std::cell::RefCell::new(None) };
-    let solved = budget::without(|| {
-        solve_isolated(problem, None, options, clock, true, |p, o, c| driver::respace(p, o, c, &from))
-    });
+    let solved = solve_isolated(problem, None, options, clock, true, |cx, p, o, c| driver::respace(cx, p, o, c, &from));
     if let Some(why) = from.refused.into_inner() {
         return Err(why);
     }
@@ -480,7 +478,7 @@ fn solve_isolated(
     options: &SolverOptions,
     clock: &dyn Clock,
     by_layout: bool,
-    run: impl FnOnce(&LevelProblem, &SolverOptions, &dyn Clock) -> Solved,
+    run: impl FnOnce(budget::Cx<'_>, &LevelProblem, &SolverOptions, &dyn Clock) -> Solved,
 ) -> Solved {
     if let Some(refused) = refused(problem) {
         return refused;
@@ -495,22 +493,29 @@ fn solve_isolated(
         Some((p, first)) => (p, Some(first)),
         None => (problem, None),
     };
-    let mut solved = profile::with(clock.profiler(), || {
-        if profile::enabled() {
-            profile::emit(profile::ProfileEvent::Level {
-                level: problem.level,
-                title: problem.title.clone(),
-                objects: problem.objects.len(),
-                facts: problem.facts.len(),
-                routes: problem.routes.len(),
-                options: options.canonical(),
-                hash: rnl_runtime::problem::sig2(given.unwrap_or(problem), &options.canonical()),
-            });
+    // the run's context: the observer of the caller's clock, and, below, the level's budget
+    let profiler = clock.profiler();
+    let cx = budget::Cx::observing(profiler.as_deref());
+    let mut solved = {
+        if crate::profile::enabled(cx) {
+            crate::profile::emit(
+                cx,
+                profile::ProfileEvent::Level {
+                    level: problem.level,
+                    title: problem.title.clone(),
+                    objects: problem.objects.len(),
+                    facts: problem.facts.len(),
+                    routes: problem.routes.len(),
+                    options: options.canonical(),
+                    hash: rnl_runtime::problem::sig2(given.unwrap_or(problem), &options.canonical()),
+                },
+            );
         }
-        if profile::enabled() {
-            profile::set("input_nets", problem.nets.len() as u64);
-            profile::set("input_groups", problem.groups.len() as u64);
-            profile::set(
+        if crate::profile::enabled(cx) {
+            crate::profile::set(cx, "input_nets", problem.nets.len() as u64);
+            crate::profile::set(cx, "input_groups", problem.groups.len() as u64);
+            crate::profile::set(
+                cx,
                 "input_host_instances",
                 problem.objects.iter().filter(|o| o.kind == rnl_runtime::problem::ObjectKind::Instance).count() as u64,
             );
@@ -520,9 +525,7 @@ fn solve_isolated(
             // the search's share of the limit; the rest is kept for the finish of its drawing
             let search = budget::Search::of(limit, options.finish_reserve, options.search_work);
             let (((mut solved, tree_stop), report), searched) =
-                budget::with_search(clock, limit, safety, search, || {
-                    (run(problem, options, clock), budget::tree_stop())
-                });
+                cx.with_search(clock, limit, safety, search, |cx| (run(cx, problem, options, clock), cx.tree_stop()));
             // the lines layout keeps a seed or no limit as it is; the skeleton experiment replays by
             // its work
             let replay_limit = if by_layout && matches!(limit, RunLimit::Seed | RunLimit::Unlimited) {
@@ -578,9 +581,9 @@ fn solve_isolated(
         // a value of SOLVER-CONFIG that is not taken is an error for its key; the solve went on
         // with the value before it (14.10)
         solved.report.errors.extend(errors);
-        profile::emit(profile::ProfileEvent::LevelEnd);
+        crate::profile::emit(cx, profile::ProfileEvent::LevelEnd);
         solved
-    });
+    };
     if let Some(first) = first {
         give_back(&mut solved, first, trees);
     }
@@ -675,17 +678,16 @@ pub fn resolve(problem: &LevelProblem, options: &SolverOptions) -> Resolved {
 /// [`resolve()`], with the time limit ([`SolverOptions::time_limit`], the draft 0.3, 8.5) measured
 /// on `clock`.
 pub fn resolve_with_clock(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Resolved {
-    budget::without(|| {
-        let (options, warnings, errors) = options.for_problem(problem);
-        let (limit, safety) = run_limits(&options, clock);
-        let (mut resolved, report) = budget::with(clock, limit, safety, || resolve::resolve(problem, &options, clock));
-        resolved.budget = Some(report);
-        // the groups of the facts of priority low asked for, in as much work again
-        resolve::seek_low_groups(problem, &options, clock, &mut resolved, Some(report.work));
-        resolved.warnings.extend(warnings);
-        resolved.errors.extend(errors);
-        resolved
-    })
+    let (options, warnings, errors) = options.for_problem(problem);
+    let (limit, safety) = run_limits(&options, clock);
+    let (mut resolved, report) =
+        budget::with(clock, limit, safety, |cx| resolve::resolve(cx, problem, &options, clock));
+    resolved.budget = Some(report);
+    // the groups of the facts of priority low asked for, in as much work again
+    resolve::seek_low_groups(budget::Cx::default(), problem, &options, clock, &mut resolved, Some(report.work));
+    resolved.warnings.extend(warnings);
+    resolved.errors.extend(errors);
+    resolved
 }
 
 /// The limit a level is solved with under `options`, read on `clock`: a time limit on a clock that

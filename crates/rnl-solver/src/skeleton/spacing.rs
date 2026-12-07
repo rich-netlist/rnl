@@ -1,6 +1,7 @@
 //! Resolve each gap's spacing from the innermost accepted GROUP containing both features.
 
 use super::read::{Key, Kind, Skeleton};
+use crate::budget::Cx;
 use crate::structure::Structure;
 use rnl_runtime::problem::{LevelProblem, PointRef, Position};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,12 +13,18 @@ pub(super) struct Policy {
 }
 
 impl Policy {
-    pub(super) fn new(problem: &LevelProblem, s: &Structure, sk: &Skeleton, global: [i64; 2]) -> Option<Self> {
+    pub(super) fn new(
+        cx: Cx<'_>,
+        problem: &LevelProblem,
+        s: &Structure,
+        sk: &Skeleton,
+        global: [i64; 2],
+    ) -> Option<Self> {
         let mut trees: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         for path in &sk.paths {
             for &vertex in &path.vertices {
                 let v = &sk.vertices[vertex];
-                if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                if !cx.permit(crate::budget::Step::Structure, 1) {
                     return None;
                 }
                 match v.key {
@@ -27,7 +34,7 @@ impl Policy {
                     Key::Coordinate(w, j) => {
                         let mut pending = vec![&problem.wires[w].anchors[j]];
                         while let Some(reference) = pending.pop() {
-                            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                            if !cx.permit(crate::budget::Step::Structure, 1) {
                                 return None;
                             }
                             match reference {
@@ -49,7 +56,7 @@ impl Policy {
         order.sort_by_key(|&g| (problem.groups[g].members.len(), std::cmp::Reverse(g)));
         let mut groups = Vec::new();
         for gi in order {
-            if !crate::budget::permit(crate::budget::Step::Structure, problem.objects.len() + sk.features.len()) {
+            if !cx.permit(crate::budget::Step::Structure, problem.objects.len() + sk.features.len()) {
                 return None;
             }
             let group = &problem.groups[gi];
@@ -59,7 +66,7 @@ impl Policy {
             loop {
                 let before = members.len();
                 for (k, obj) in problem.objects.iter().enumerate() {
-                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                    if !cx.permit(crate::budget::Step::Structure, 1) {
                         return None;
                     }
                     let owner = match obj.position {
@@ -86,7 +93,7 @@ impl Policy {
                     Kind::Group(g) => sk.groups[g].members.len(),
                     _ => 1,
                 };
-                if !crate::budget::permit(crate::budget::Step::Structure, size) {
+                if !cx.permit(crate::budget::Step::Structure, size) {
                     return None;
                 }
                 let inside = match f.kind {
@@ -159,15 +166,15 @@ mod tests {
         p
     }
 
-    fn structure(p: &LevelProblem) -> Structure {
+    fn structure(cx: Cx<'_>, p: &LevelProblem) -> Structure {
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(p, &options, &StoppedClock);
-        crate::structure::analyse(p, &resolved, &options, crate::options::CAPS, &mut Work::default())
+        let resolved = crate::resolve::resolve(cx, p, &options, &StoppedClock);
+        crate::structure::analyse(cx, p, &resolved, &options, crate::options::CAPS, &mut Work::default())
     }
 
-    fn check(p: &LevelProblem, s: &Structure, routing: &Routing, expected: &[i64]) {
-        let sk = super::super::read::read(p, s, &s.witness, routing, &|_| true, false, false, None, false).unwrap();
-        let policy = Policy::new(p, s, &sk, [0, 0]).unwrap();
+    fn check(cx: Cx<'_>, p: &LevelProblem, s: &Structure, routing: &Routing, expected: &[i64]) {
+        let sk = super::super::read::read(cx, p, s, &s.witness, routing, &|_| true, false, false, None, false).unwrap();
+        let policy = Policy::new(cx, p, s, &sk, [0, 0]).unwrap();
         let mut checked = BTreeSet::new();
         for (i, f) in sk.features.iter().enumerate() {
             if let Kind::Segment(g) = f.kind {
@@ -180,6 +187,7 @@ mod tests {
 
     #[test]
     fn centre_anchors_include_every_member_in_the_spacing_scope() {
+        let cx = Cx::default();
         let mut p = problem();
         for anchors in [
             vec![PointRef::Origin(0), PointRef::Centre(vec![PointRef::Origin(1), PointRef::Origin(2)])],
@@ -196,12 +204,13 @@ mod tests {
                 generated: false,
             });
         }
-        let s = structure(&p);
-        check(&p, &s, &Routing::default(), &[0, 5]);
+        let s = structure(cx, &p);
+        check(cx, &p, &s, &Routing::default(), &[0, 5]);
     }
 
     #[test]
     fn independent_routes_sharing_a_pin_keep_their_scopes_in_either_direction() {
+        let cx = Cx::default();
         let mut p = problem();
         for end in [2, 1] {
             p.routes.push(rnl_runtime::problem::RouteIntent {
@@ -215,7 +224,7 @@ mod tests {
                 wires: vec![],
             });
         }
-        let s = structure(&p);
+        let s = structure(cx, &p);
         for reverse in [false, true] {
             let mut routing = Routing::default();
             for (tree, end) in [2, 1].into_iter().enumerate() {
@@ -237,9 +246,9 @@ mod tests {
                 routing.wires.push(RoutedWire { route: tree, points });
                 routing.drawn.push(tree);
             }
-            check(&p, &s, &routing, &[0, 5]);
-            let sk =
-                super::super::read::read(&p, &s, &s.witness, &routing, &|_| true, true, false, None, false).unwrap();
+            check(cx, &p, &s, &routing, &[0, 5]);
+            let sk = super::super::read::read(cx, &p, &s, &s.witness, &routing, &|_| true, true, false, None, false)
+                .unwrap();
             let pin = sk.features.iter().find(|f| f.kind == Kind::Pin(0, 0)).unwrap();
             let mut checked = BTreeSet::new();
             for segment in &sk.features {

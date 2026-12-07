@@ -36,6 +36,7 @@
 //!   the order of their layers, each objective with a structural side adding its own, and the
 //!   objectives configured but inert recorded with the reason ([`crate::objectives::Active`]).
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -810,6 +811,7 @@ impl Structure {
 /// those of the rows here and of the relations of the candidates later, bounded by `caps`. The work
 /// of the resolutions it makes is added to `work`.
 pub(crate) fn analyse(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     resolved: &Resolved,
     options: &SolverOptions,
@@ -882,7 +884,7 @@ pub(crate) fn analyse(
             attached.entry(e).or_default().push(k);
         }
     }
-    let (tree, tree_notes, selected_groups) = crate::group_tree::analyse(problem, &elements, &attached);
+    let (tree, tree_notes, selected_groups) = crate::group_tree::analyse(cx, problem, &elements, &attached);
     notes.extend(tree_notes);
     let scopes = scopes(problem, &objects, &selected_groups);
     let has_current_direction = currents.keys().any(|&(k, pin)| {
@@ -910,7 +912,7 @@ pub(crate) fn analyse(
         let (Position::InSymbol { owner, local, replaced: None }, Some(t)) = (&o.position, &o.text) else {
             continue;
         };
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             break;
         }
         let local = (number(local.0), number(local.1));
@@ -945,7 +947,7 @@ pub(crate) fn analyse(
         }
     }
     for (text, [x, y]) in offsets {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             break;
         }
         let (Some((owner, dx)), Some((other, dy)), Some(t)) =
@@ -969,11 +971,11 @@ pub(crate) fn analyse(
     }
     let mut pin_pairs = Vec::new();
     let mut pin_texts: BTreeMap<PinKey, Vec<[Q; 4]>> = BTreeMap::new();
-    if !crate::budget::stopped() {
+    if !cx.stopped() {
         for &f in &kept {
             let effect = &model.units[f].orient;
             if let crate::model::OrientEffect::Pins { from, to: Some(to), .. } = effect {
-                if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                if !cx.permit(crate::budget::Step::Structure, 1) {
                     break;
                 }
                 let mut pairs = Vec::new();
@@ -999,7 +1001,7 @@ pub(crate) fn analyse(
             if objects[k].left_free || objects[k].fact_axes.iter().any(|f| *f) {
                 continue;
             }
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 break;
             }
             let Some(t) = problem.objects[k].text.as_ref() else {
@@ -1051,11 +1053,11 @@ pub(crate) fn analyse(
         kept,
         caps,
     };
-    if !crate::budget::stopped() {
+    if !cx.stopped() {
         if s.has(Source::DepthRows) {
-            s.depth = Some(current_depths(&s)).filter(|d| d.iter().any(Option::is_some));
+            s.depth = Some(current_depths(cx, &s)).filter(|d| d.iter().any(Option::is_some));
         }
-        let (fitting, stopped) = fitting_values(&s, work);
+        let (fitting, stopped) = fitting_values(cx, &s, work);
         s.fitting = fitting;
         if stopped {
             s.notes.push(
@@ -1063,13 +1065,13 @@ pub(crate) fn analyse(
                     .into(),
             );
         }
-        if !crate::budget::stopped() {
-            s.rows = rows(problem, &s, work);
+        if !cx.stopped() {
+            s.rows = rows(cx, problem, &s, work);
         }
-        if !crate::budget::stopped() {
+        if !cx.stopped() {
             (s.precedence, s.reversible) = precedence(problem, &s);
         }
-        if !crate::budget::stopped() {
+        if !cx.stopped() {
             s.even_sets = even_sets(problem, &s);
         }
     }
@@ -1079,14 +1081,14 @@ pub(crate) fn analyse(
 /// For each free class that the witness has against the current: the values the facts kept allow it,
 /// as a value they do not is dropped when a candidate is placed and the class falls back on the
 /// witness. The others cost nothing: the candidates find out for themselves.
-pub(crate) fn fitting_values(s: &Structure, work: &mut Work) -> (BTreeMap<usize, Vec<Orient>>, bool) {
+pub(crate) fn fitting_values(cx: Cx<'_>, s: &Structure, work: &mut Work) -> (BTreeMap<usize, Vec<Orient>>, bool) {
     let mut out = BTreeMap::new();
     let mut stopped = false;
     if !s.has(Source::SourcesDown) {
         return (out, stopped);
     }
     for class in &s.open.classes {
-        if crate::budget::stopped() {
+        if cx.stopped() {
             stopped = true;
             break;
         }
@@ -1097,13 +1099,13 @@ pub(crate) fn fitting_values(s: &Structure, work: &mut Work) -> (BTreeMap<usize,
         }
         let fits = |v: Orient, work: &mut Work| {
             let rel = Tagged { kind: RelKind::Orientation, rel: Relation::Orient { root: class.root, value: v } };
-            with_relations(s, &[rel], work, |_, _, t| (t.kept[0], t.undecided))
+            with_relations(cx, s, &[rel], work, |_, _, t| (t.kept[0], t.undecided))
         };
         let mut class_stopped = false;
         let values: Vec<Orient> = Orient::ALL
             .into_iter()
             .filter(|v| {
-                if crate::budget::stopped() {
+                if cx.stopped() {
                     class_stopped = true;
                     return false;
                 }
@@ -2045,20 +2047,17 @@ fn sources(active: &Active) -> Vec<Source> {
 /// The current depth of each element (see the module); none for the others and those not
 /// reached at all.
 /// Depth from declared current flow; mutually reachable elements share a depth.
-fn current_depths(s: &Structure) -> Vec<Option<u32>> {
-    current_depths_checked(s).unwrap_or_else(|| vec![None; s.objects.len()])
+fn current_depths(cx: Cx<'_>, s: &Structure) -> Vec<Option<u32>> {
+    current_depths_checked(cx, s).unwrap_or_else(|| vec![None; s.objects.len()])
 }
 
-fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
+fn current_depths_checked(cx: Cx<'_>, s: &Structure) -> Option<Vec<Option<u32>>> {
     let c = &s.connections;
     let is_element = |k: usize| s.objects[k].role == Role::Element;
     // who stands above whom, by the nets
     let mut below: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for net in &c.nets {
-        if !crate::budget::permit_size(
-            crate::budget::Step::Structure,
-            crate::budget::product(net.pins.len(), net.pins.len()),
-        ) {
+        if !cx.permit_size(crate::budget::Step::Structure, crate::budget::product(net.pins.len(), net.pins.len())) {
             return None;
         }
         let marked = |out: bool| {
@@ -2077,7 +2076,7 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
     let nodes: Vec<usize> = below.keys().copied().collect();
     let at: BTreeMap<usize, usize> = nodes.iter().enumerate().map(|(i, &k)| (k, i)).collect();
     let next: Vec<Vec<usize>> = nodes.iter().map(|k| below[k].iter().map(|b| at[b]).collect()).collect();
-    let (loop_of, loops) = loops(&next)?;
+    let (loop_of, loops) = loops(cx, &next)?;
     // a loop's elements, each loop after every loop below it, as `loops` numbers them
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); loops];
     for (v, &l) in loop_of.iter().enumerate() {
@@ -2086,7 +2085,7 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
     let mut loop_depth = vec![0u32; loops];
     for l in (0..loops).rev() {
         for &v in &members[l] {
-            if !crate::budget::permit(crate::budget::Step::Structure, next[v].len()) {
+            if !cx.permit(crate::budget::Step::Structure, next[v].len()) {
                 return None;
             }
             for &w in &next[v] {
@@ -2112,7 +2111,7 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
         let mut found = Vec::new();
         for &k in &look {
             let seen: usize = nets_of(k).map(|&i| c.nets[i].pins.len()).sum();
-            if !crate::budget::permit(crate::budget::Step::Structure, seen) {
+            if !cx.permit(crate::budget::Step::Structure, seen) {
                 return None;
             }
             let mut best: Option<(usize, u32, usize)> = None;
@@ -2151,7 +2150,7 @@ fn current_depths_checked(s: &Structure) -> Option<Vec<Option<u32>>> {
 /// (Tarjan's algorithm, without recursion): the loop of each node, and how many there are. A loop
 /// is numbered after every loop it reaches, so that an edge between two loops goes to a lower
 /// number. None when the budget runs out.
-fn loops(next: &[Vec<usize>]) -> Option<(Vec<usize>, usize)> {
+fn loops(cx: Cx<'_>, next: &[Vec<usize>]) -> Option<(Vec<usize>, usize)> {
     const NONE: usize = usize::MAX;
     let n = next.len();
     let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
@@ -2167,7 +2166,7 @@ fn loops(next: &[Vec<usize>]) -> Option<(Vec<usize>, usize)> {
         count += 1;
         stack.push(root);
         while let Some(&(v, i)) = visit.last() {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return None;
             }
             if let Some(&w) = next[v].get(i) {
@@ -2229,12 +2228,12 @@ impl Joined {
 
 /// Fixed vertical directions augment the initial current-depth rows. Axis-only choices
 /// remain open to search; all point-reference forms refer to their owning elements here.
-fn above_by_facts(problem: &LevelProblem, s: &Structure) -> Vec<(usize, usize)> {
-    fn elements(s: &Structure, refs: &[PointRef]) -> Vec<usize> {
+fn above_by_facts(cx: Cx<'_>, problem: &LevelProblem, s: &Structure) -> Vec<(usize, usize)> {
+    fn elements(cx: Cx<'_>, s: &Structure, refs: &[PointRef]) -> Vec<usize> {
         let mut pending: Vec<_> = refs.iter().collect();
         let mut out = Vec::new();
         while let Some(r) = pending.pop() {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return Vec::new();
             }
             match r {
@@ -2256,10 +2255,10 @@ fn above_by_facts(problem: &LevelProblem, s: &Structure) -> Vec<(usize, usize)> 
         if sense == Sense::Either {
             return;
         }
-        let (first, second) = (elements(s, a), elements(s, b));
+        let (first, second) = (elements(cx, s, a), elements(cx, s, b));
         for a in first {
             for &b in &second {
-                if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                if !cx.permit(crate::budget::Step::Structure, 1) {
                     return;
                 }
                 out.push(if sense == Sense::Decreasing { (a, b) } else { (b, a) });
@@ -2267,7 +2266,7 @@ fn above_by_facts(problem: &LevelProblem, s: &Structure) -> Vec<(usize, usize)> 
         }
     };
     for &f in &s.kept {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             break;
         }
         match &problem.facts[f].kind {
@@ -2287,11 +2286,11 @@ fn above_by_facts(problem: &LevelProblem, s: &Structure) -> Vec<(usize, usize)> 
 }
 
 /// The rows the elements start in (see the module).
-fn rows(problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize>> {
+fn rows(cx: Cx<'_>, problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize>> {
     if s.elements.is_empty() {
         return Vec::new();
     }
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return vec![s.elements.clone()];
     }
     let kind = |f: usize| &problem.facts[f].kind;
@@ -2329,7 +2328,7 @@ fn rows(problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize
                     },
                 })
                 .collect();
-            let fits = with_relations(s, &rels, work, |_, _, t| t.kept.clone());
+            let fits = with_relations(cx, s, &rels, work, |_, _, t| t.kept.clone());
             for (&(a, b, _, _), fit) in pairs.iter().zip(fits) {
                 if fit {
                     joined.join(a, b);
@@ -2348,14 +2347,14 @@ fn rows(problem: &LevelProblem, s: &Structure, work: &mut Work) -> Vec<Vec<usize
                     level.insert(k, depth[k].unwrap_or(last));
                 }
             }
-            let above: BTreeSet<_> = above_by_facts(problem, s)
+            let above: BTreeSet<_> = above_by_facts(cx, problem, s)
                 .into_iter()
                 .map(|(a, b)| (joined.find(a), joined.find(b)))
                 .filter(|(a, b)| a != b)
                 .collect();
             for _ in 0..level.len() {
                 for &(a, b) in &above {
-                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                    if !cx.permit(crate::budget::Step::Structure, 1) {
                         return vec![s.elements.clone()];
                     }
                     if level[&b] < level[&a].saturating_add(1) {
@@ -2760,6 +2759,7 @@ pub(crate) mod tests {
 
     #[test]
     fn fixed_vertical_facts_refine_modern_current_depth_rows() {
+        let cx = Cx::default();
         use crate::resolve::tests::{fact, instance, problem_of};
         let mut p = problem_of(
             vec![instance(); 3],
@@ -2787,26 +2787,27 @@ pub(crate) mod tests {
             ],
         );
         p.version = "0.4".into();
-        let mut s = structure_of(&p);
+        let mut s = structure_of(cx, &p);
         assert_eq!(s.kept.len(), 2);
         s.depth = Some(vec![Some(0); 3]);
-        assert_eq!(rows(&p, &s, &mut Work::default()), vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(rows(cx, &p, &s, &mut Work::default()), vec![vec![0], vec![1], vec![2]]);
     }
     use crate::resolve::tests::{fact, instance, point, problem_of};
     use rnl_runtime::problem::Reference;
 
-    fn structure_of(p: &LevelProblem) -> Structure {
+    fn structure_of(cx: Cx<'_>, p: &LevelProblem) -> Structure {
         let options = SolverOptions::without_time_limit();
         let r = crate::resolve(p, &options);
-        analyse(p, &r, &options, crate::options::CAPS, &mut Work::default())
+        analyse(cx, p, &r, &options, crate::options::CAPS, &mut Work::default())
     }
 
     #[test]
     fn current_is_declared_and_does_not_require_supply_symbols() {
+        let cx = Cx::default();
         use rnl_runtime::problem::TerminalCurrent;
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
-        let unmarked = structure_of(&p);
+        let unmarked = structure_of(cx, &p);
         assert!(!unmarked.has(Source::SourcesDown));
         assert!(!unmarked.currents.contains_key(&(0, 1)));
         let pin = |object, pin| PointRef::Pin { object, pin, terminal: String::new() };
@@ -2814,7 +2815,7 @@ pub(crate) mod tests {
             TerminalCurrent { pin: pin(0, 2), direction: "out".into() },
             TerminalCurrent { pin: pin(1, 1), direction: "in".into() },
         ];
-        let s = structure_of(&p);
+        let s = structure_of(cx, &p);
         assert!(s.has(Source::SourcesDown));
         assert!(s.depth.is_none(), "CURRENT without a connected pair must leave rows to facts");
         assert!(s.currents.contains_key(&(0, 2)));
@@ -2823,7 +2824,7 @@ pub(crate) mod tests {
         assert_eq!(s.against_current(0, Orient::MX), 1);
         assert_eq!(s.against_current(1, Orient::R90), 1);
         p.symbols[0].name = "$CUSTOM".into();
-        let renamed = structure_of(&p);
+        let renamed = structure_of(cx, &p);
         assert_eq!(s.rows, renamed.rows);
         assert_eq!(s.currents, renamed.currents);
         assert_eq!(s.active, renamed.active);
@@ -2831,16 +2832,17 @@ pub(crate) mod tests {
 
     #[test]
     fn current_depths_collapse_cycles_and_count_the_longest_path() {
+        let cx = Cx::default();
         let mut p = problem_of((0..4).map(|_| instance()).collect(), vec![]);
         p.version = "0.4".into();
-        let mut s = structure_of(&p);
+        let mut s = structure_of(cx, &p);
         // A two-object cycle followed by two objects downstream.
         s.currents = (0..4).flat_map(|k| [((k, 1), false), ((k, 2), true)]).collect();
         s.connections.nets = [(0, 1), (1, 0), (1, 2), (2, 3)]
             .into_iter()
             .map(|(a, b)| Net { name: String::new(), pins: vec![(a, 2), (b, 1)] })
             .collect();
-        assert_eq!(current_depths(&s), [Some(0), Some(0), Some(1), Some(2)]);
+        assert_eq!(current_depths(cx, &s), [Some(0), Some(0), Some(1), Some(2)]);
     }
 
     /// A loop that an element above feeds, as the tail of a latch feeds its cross-coupled pair:
@@ -2848,17 +2850,18 @@ pub(crate) mod tests {
     /// one below it, whatever order the elements come in.
     #[test]
     fn a_loop_fed_from_above_shares_one_depth() {
+        let cx = Cx::default();
         // 3 -> 0, 0 <-> 1, 1 -> 2, the element above last in the netlist
         for (above, a, b, under) in [(3, 0, 1, 2), (0, 1, 2, 3), (2, 3, 0, 1)] {
             let mut p = problem_of((0..4).map(|_| instance()).collect(), vec![]);
             p.version = "0.4".into();
-            let mut s = structure_of(&p);
+            let mut s = structure_of(cx, &p);
             s.currents = (0..4).flat_map(|k| [((k, 1), false), ((k, 2), true)]).collect();
             s.connections.nets = [(above, a), (a, b), (b, a), (b, under)]
                 .into_iter()
                 .map(|(x, y)| Net { name: String::new(), pins: vec![(x, 2), (y, 1)] })
                 .collect();
-            let d = current_depths(&s);
+            let d = current_depths(cx, &s);
             assert_eq!(
                 (d[above], d[a], d[b], d[under]),
                 (Some(0), Some(1), Some(1), Some(2)),
@@ -2873,11 +2876,12 @@ pub(crate) mod tests {
     /// a depth.
     #[test]
     fn depths_spread_along_a_chain_for_work_that_grows_with_it() {
+        let cx = Cx::default();
         use crate::budget::{with, RunLimit};
         let chain = |n: usize| {
             let mut p = problem_of((0..n).map(|_| instance()).collect(), vec![]);
             p.version = "0.4".into();
-            let mut s = structure_of(&p);
+            let mut s = structure_of(cx, &p);
             // a current from 0 down to 1, then a chain of elements with none
             s.currents = [((0, 2), true), ((1, 1), false)].into_iter().collect();
             s.connections.nets =
@@ -2890,7 +2894,7 @@ pub(crate) mod tests {
                         m
                     },
                 );
-            let (depth, report) = with(&crate::StoppedClock, RunLimit::Unlimited, None, || current_depths(&s));
+            let (depth, report) = with(&crate::StoppedClock, RunLimit::Unlimited, None, |cx| current_depths(cx, &s));
             (depth, report.work)
         };
         let (depth, small) = chain(40);
@@ -2903,9 +2907,10 @@ pub(crate) mod tests {
 
     #[test]
     fn loops_are_the_strongly_connected_components_numbered_from_the_bottom() {
+        let cx = Cx::default();
         // 0 -> 1 <-> 2 -> 3, 3 -> 3, and 4 alone
         let next = vec![vec![1], vec![2], vec![1, 3], vec![3], vec![]];
-        let (loop_of, loops) = loops(&next).unwrap();
+        let (loop_of, loops) = loops(cx, &next).unwrap();
         assert_eq!(loops, 4);
         assert_eq!(loop_of[1], loop_of[2]);
         assert!(loop_of[3] < loop_of[1] && loop_of[1] < loop_of[0]);
@@ -2915,6 +2920,7 @@ pub(crate) mod tests {
 
     #[test]
     fn unfinished_current_orientation_checks_do_not_remove_values() {
+        let cx = Cx::default();
         use rnl_runtime::problem::TerminalCurrent;
         let mut p = problem_of(vec![instance()], vec![]);
         p.version = "0.4".into();
@@ -2922,15 +2928,16 @@ pub(crate) mod tests {
             pin: PointRef::Pin { object: 0, pin: 2, terminal: String::new() },
             direction: "in".into(),
         }];
-        let mut s = structure_of(&p);
+        let mut s = structure_of(cx, &p);
         s.caps.nodes = 0;
-        let (values, stopped) = fitting_values(&s, &mut Work::default());
+        let (values, stopped) = fitting_values(cx, &s, &mut Work::default());
         assert!(stopped);
         assert!(values.is_empty(), "an unfinished check must not constrain a class");
     }
 
     #[test]
     fn mirror_pairs_follow_facts_without_definition_names() {
+        let cx = Cx::default();
         let mut p = problem_of(
             vec![instance(), instance(), point()],
             vec![
@@ -2944,9 +2951,9 @@ pub(crate) mod tests {
         );
         p.version = "0.4".into();
         p.orient_lists = vec![(0, vec![Orient::R0, Orient::MY])];
-        assert_eq!(structure_of(&p).pairs, [Pair { a: 0, b: 1, axis: Some(2) }]);
+        assert_eq!(structure_of(cx, &p).pairs, [Pair { a: 0, b: 1, axis: Some(2) }]);
         p.orient_lists.clear();
-        assert!(structure_of(&p).pairs.is_empty());
+        assert!(structure_of(cx, &p).pairs.is_empty());
     }
 
     /// A mirror pair comes from the facts the resolution keeps: an ORIENT-RELATION MY that 8.5
@@ -2954,6 +2961,7 @@ pub(crate) mod tests {
     /// it discards gives a pair no axis.
     #[test]
     fn a_mirror_pair_comes_from_the_facts_kept() {
+        let cx = Cx::default();
         let relation = || fact(FactKind::OrientRelation { relation: Orient::MY, from: vec![0], to: vec![1] });
         let distribute = |sense| {
             fact(FactKind::Distribute {
@@ -2968,13 +2976,13 @@ pub(crate) mod tests {
             p
         };
         let kept = level(vec![relation(), distribute(Sense::Increasing)]);
-        assert_eq!(structure_of(&kept).pairs, [Pair { a: 0, b: 1, axis: Some(2) }]);
+        assert_eq!(structure_of(cx, &kept).pairs, [Pair { a: 0, b: 1, axis: Some(2) }]);
         // the two turned alike first: the relation is discarded
         let orient = |object| fact(FactKind::Orient { object, code: Orient::R0 });
         let discarded = level(vec![orient(0), orient(1), relation(), distribute(Sense::Increasing)]);
         let r = crate::resolve(&discarded, &SolverOptions::without_time_limit());
         assert!(r.discarded.iter().any(|d| d.fact == 2), "{:?}", r.discarded);
-        assert!(structure_of(&discarded).pairs.is_empty());
+        assert!(structure_of(cx, &discarded).pairs.is_empty());
         // the pair kept, its DISTRIBUTE discarded by PLACEs written before it that space the three
         // unevenly
         let place = |k, value| fact(FactKind::Place { at: PointRef::Origin(k), axis: Axis::X, value });
@@ -2982,7 +2990,7 @@ pub(crate) mod tests {
             level(vec![place(0, 0.0), place(2, 1.0), place(1, 5.0), relation(), distribute(Sense::Increasing)]);
         let r = crate::resolve(&no_axis, &SolverOptions::without_time_limit());
         assert!(r.discarded.iter().any(|d| d.fact == 4), "{:?}", r.discarded);
-        assert_eq!(structure_of(&no_axis).pairs, [Pair { a: 0, b: 1, axis: None }]);
+        assert_eq!(structure_of(cx, &no_axis).pairs, [Pair { a: 0, b: 1, axis: None }]);
     }
 
     /// A fixed sequence of pseudo-random numbers below `n`, for the tests.
@@ -3003,6 +3011,7 @@ pub(crate) mod tests {
 
     #[test]
     fn rows_come_from_the_facts_on_heights_without_a_supply() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let p = problem_of(
             vec![instance(), instance(), instance(), instance()],
@@ -3023,7 +3032,7 @@ pub(crate) mod tests {
                 fact(FactKind::Place { at: o(3), axis: Axis::Y, value: -20.0 }),
             ],
         );
-        let s = structure_of(&p);
+        let s = structure_of(cx, &p);
         assert!(s.depth.is_none());
         // 1 above 0, 3 placed below; 2, which the ORDER joins to 0 and nothing on y keeps from
         // it, in the row of 0
@@ -3038,6 +3047,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_order_is_a_row_where_the_facts_let_it_be_and_an_align_on_x_a_column() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let order = |members: Vec<PointRef>| {
             fact(FactKind::Order { axis: Axis::X, sense: rnl_runtime::problem::Sense::Increasing, members })
@@ -3059,7 +3069,7 @@ pub(crate) mod tests {
                 fact(FactKind::Align { axis: Axis::X, members: vec![o(3), o(4)] }),
             ],
         );
-        let s = structure_of(&p);
+        let s = structure_of(cx, &p);
         let row_of = |k: usize| s.rows.iter().position(|r| r.contains(&k)).unwrap();
         assert_eq!(row_of(1), row_of(2), "{:?}", s.rows);
         assert_ne!(row_of(0), row_of(1), "{:?}", s.rows);
@@ -3070,6 +3080,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_facts_with_a_side_give_precedences_and_those_left_open_can_be_reversed() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let distance = |sense, min: Option<f64>, max: Option<f64>, a: usize, b: usize| {
             fact(FactKind::Distance { axis: Axis::X, sense, min, max, from: vec![o(a)], to: vec![o(b)] })
@@ -3088,7 +3099,7 @@ pub(crate) mod tests {
                 fact(FactKind::Order { axis: Axis::X, sense: Either, members: vec![o(6), o(7)] }),
             ],
         );
-        let s = structure_of(&p);
+        let s = structure_of(cx, &p);
         assert_eq!(s.precedence.iter().copied().collect::<Vec<_>>(), vec![(0, 1)]);
         assert_eq!(s.open.orders, vec![4]);
         assert_eq!(s.reversible.len(), 2, "{:?}", s.reversible);
@@ -3122,6 +3133,7 @@ pub(crate) mod tests {
     /// together; with an ORDER with a direction on two of them, it runs that way, not reversible.
     #[test]
     fn a_distribute_orders_its_elements_either_way() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let distribute =
             |members: Vec<PointRef>| fact(FactKind::Distribute { axis: Axis::X, sense: Sense::Either, members });
@@ -3139,7 +3151,7 @@ pub(crate) mod tests {
                 distribute(vec![o(6), o(9), o(7)]),
             ],
         );
-        let s = structure_of(&p);
+        let s = structure_of(cx, &p);
         assert_eq!(s.reversible.len(), 2, "{:?}", s.reversible);
         assert_eq!(s.reversible[0].facts, vec![0, 1]);
         assert!(monotone(&s.reversible[0].pairs, &[0, 1, 2]), "{:?}", s.reversible);
@@ -3159,6 +3171,7 @@ pub(crate) mod tests {
     /// holds wherever they are, and orders nothing.
     #[test]
     fn a_distribute_at_one_x_runs_the_way_of_the_netlist() {
+        let cx = Cx::default();
         let distribute = |members: &[usize]| {
             let members = members.iter().map(|&k| PointRef::Origin(k)).collect();
             fact(FactKind::Distribute { axis: Axis::X, sense: Sense::Either, members })
@@ -3170,7 +3183,7 @@ pub(crate) mod tests {
             let mut objects: Vec<_> = (0..6).map(|_| instance()).collect();
             objects.push(point());
             let p = problem_of(objects, written.iter().map(|m| distribute(m)).collect());
-            let s = structure_of(&p);
+            let s = structure_of(cx, &p);
             assert!(s.witness.origin.iter().all(|o| o[0].is_zero()), "{:?}", s.witness.origin);
             (s.reversible.into_iter().map(|r| r.pairs).collect(), s.precedence)
         };
@@ -3204,6 +3217,7 @@ pub(crate) mod tests {
 
     #[test]
     fn resolved_trees_on_one_net_keep_separate_connection_targets() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance(), instance(), instance(), instance()], Vec::new());
         let pin = |object| PointRef::Pin { object, pin: 1, terminal: "d".into() };
         let route = |a, b| rnl_runtime::problem::RouteIntent {
@@ -3215,7 +3229,7 @@ pub(crate) mod tests {
             wires: Vec::new(),
         };
         p.routes = vec![route(0, 1), route(2, 3)];
-        let structure = structure_of(&p);
+        let structure = structure_of(cx, &p);
         assert_eq!(structure.connections.drawn.len(), 2);
         assert_eq!(structure.connections.targets_of((0, 1)), vec![(1, 1)]);
         assert_eq!(structure.connections.targets_of((2, 1)), vec![(3, 1)]);
@@ -3223,6 +3237,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_members_of_a_set_are_ordered_by_its_centre() {
+        let cx = Cx::default();
         let o = |k| PointRef::Origin(k);
         let p = problem_of(
             vec![instance(), instance(), instance()],
@@ -3232,7 +3247,7 @@ pub(crate) mod tests {
                 members: vec![o(0), PointRef::Centre(vec![o(1), o(2)])],
             })],
         );
-        let s = structure_of(&p);
+        let s = structure_of(cx, &p);
         assert!(s.precedence.contains(&(0, 1)) && s.precedence.contains(&(0, 2)));
         assert!(!s.precedence.contains(&(1, 2)) && !s.precedence.contains(&(2, 1)));
     }

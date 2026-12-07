@@ -1,6 +1,7 @@
 //! Search coordinates for authored orientation alternatives. These classes describe a
 //! candidate, not the facts: placement always retains the original full predicates.
 
+use crate::budget::Cx;
 use crate::model::OrientEffect;
 use crate::orient::OrientClasses;
 use crate::structure::{FreeClass, Structure};
@@ -120,9 +121,9 @@ pub(crate) fn consistent_ways(s: &Structure, ways: &[usize]) -> Vec<usize> {
 }
 
 /// A private view for layout search. The model and its verified witness are unchanged.
-pub(crate) fn for_layout(s: &Structure, work: &mut crate::Work) -> Structure {
+pub(crate) fn for_layout(cx: Cx<'_>, s: &Structure, work: &mut crate::Work) -> Structure {
     let mut out = s.clone();
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return out;
     }
     out.open.search_classes = true;
@@ -212,7 +213,7 @@ pub(crate) fn for_layout(s: &Structure, work: &mut crate::Work) -> Structure {
     // Fitting proofs refer to the original hard classes. A merged search class must be
     // checked as a whole by placement; reusing one member's proof would filter valid moves.
     out.fitting.clear();
-    let (fitting, stopped) = crate::structure::fitting_values(&out, work);
+    let (fitting, stopped) = crate::structure::fitting_values(cx, &out, work);
     out.fitting = fitting;
     if stopped {
         out.notes.push(
@@ -231,10 +232,10 @@ mod tests {
     use crate::{SolverOptions, Work};
     use rnl_runtime::problem::FactKind;
 
-    fn structure(p: &rnl_runtime::problem::LevelProblem) -> Structure {
+    fn structure(cx: Cx<'_>, p: &rnl_runtime::problem::LevelProblem) -> Structure {
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(p, &options, &crate::StoppedClock);
-        crate::structure::analyse(p, &resolved, &options, crate::options::CAPS, &mut Work::default())
+        let resolved = crate::resolve::resolve(cx, p, &options, &crate::StoppedClock);
+        crate::structure::analyse(cx, p, &resolved, &options, crate::options::CAPS, &mut Work::default())
     }
 
     fn candidate(values: Vec<Orient>, ways: Vec<usize>) -> Candidate {
@@ -243,15 +244,16 @@ mod tests {
 
     #[test]
     fn relation_choices_turn_both_members_without_rewriting_the_fact() {
+        let cx = Cx::default();
         let mut p = problem_of(
             vec![instance(), instance()],
             vec![fact(FactKind::OrientRelation { relation: Orient::R0, from: vec![0], to: vec![1] })],
         );
         p.version = "0.4".into();
         p.orient_lists = vec![(0, vec![Orient::R0, Orient::MY])];
-        let original = structure(&p);
+        let original = structure(cx, &p);
         assert_eq!(original.open.classes.len(), 2);
-        let s = for_layout(&original, &mut Work::default());
+        let s = for_layout(cx, &original, &mut Work::default());
         assert_eq!(s.open.classes.len(), 1);
         assert_eq!(s.model.units, original.model.units);
         assert_eq!(s.witness, original.witness);
@@ -260,7 +262,7 @@ mod tests {
                 let c = candidate(vec![value], vec![way]);
                 let proposed = c.orientations(&s);
                 assert_eq!(proposed[1], proposed[0].then(relation));
-                with_relations(&s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, taken| {
+                with_relations(cx, &s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, taken| {
                     assert!(taken.kept.iter().all(|k| *k));
                     assert!(resolver.holds(0));
                     assert_eq!(resolver.geometry().orient, proposed);
@@ -271,13 +273,14 @@ mod tests {
 
     #[test]
     fn an_empty_relation_side_does_not_join_search_classes() {
+        let cx = Cx::default();
         let mut p = problem_of(
             vec![instance(), instance()],
             vec![fact(FactKind::OrientRelation { relation: Orient::R0, from: vec![0, 1], to: vec![] })],
         );
         p.version = "0.4".into();
-        let original = structure(&p);
-        let s = for_layout(&original, &mut Work::default());
+        let original = structure(cx, &p);
+        let s = for_layout(cx, &original, &mut Work::default());
         assert_eq!(s.open.classes.len(), 2);
         assert!(classes(&s, &[], &[]).is_some());
     }
@@ -286,6 +289,7 @@ mod tests {
     /// first; lists that leave one value open no class, and the object is drawn as the witness has it.
     #[test]
     fn orientation_lists_narrow_one_class_to_the_values_all_allow() {
+        let cx = Cx::default();
         let mut p = problem_of(
             vec![instance()],
             vec![
@@ -295,7 +299,7 @@ mod tests {
         );
         p.version = "0.4".into();
         p.orient_lists = vec![(0, vec![Orient::R0, Orient::R90, Orient::MY]), (1, vec![Orient::R0, Orient::MY])];
-        let s = for_layout(&structure(&p), &mut Work::default());
+        let s = for_layout(cx, &structure(cx, &p), &mut Work::default());
         assert!(s.open.ways.is_empty());
         assert_eq!(s.open.classes.len(), 1);
         let allowed = &s.open.classes[0].allowed;
@@ -304,14 +308,14 @@ mod tests {
         assert_eq!(allowed[0], s.witness.orient[0]);
         for v in allowed.clone() {
             let c = candidate(vec![v], vec![]);
-            with_relations(&s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, taken| {
+            with_relations(cx, &s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, taken| {
                 assert!(taken.kept.iter().all(|k| *k));
                 assert!(resolver.holds(0) && resolver.holds(1));
                 assert_eq!(resolver.geometry().orient[0], v);
             });
         }
         p.orient_lists = vec![(0, vec![Orient::R0, Orient::R90]), (1, vec![Orient::R0, Orient::MY])];
-        let s = for_layout(&structure(&p), &mut Work::default());
+        let s = for_layout(cx, &structure(cx, &p), &mut Work::default());
         assert!(s.open.classes.is_empty() && s.open.ways.is_empty());
         assert_eq!(s.witness.orient[0], Orient::R0);
     }
@@ -321,6 +325,7 @@ mod tests {
     /// other member, which another relation would turn to a value it rules out, takes the way.
     #[test]
     fn a_listed_relation_is_a_way_only_where_it_keeps_the_class_within_its_list() {
+        let cx = Cx::default();
         for listed in [0, 1] {
             let mut p = problem_of(
                 vec![instance(), instance()],
@@ -331,7 +336,7 @@ mod tests {
             );
             p.version = "0.4".into();
             p.orient_lists = vec![(0, vec![Orient::R0, Orient::MY]), (1, vec![Orient::R0, Orient::R90])];
-            let s = for_layout(&structure(&p), &mut Work::default());
+            let s = for_layout(cx, &structure(cx, &p), &mut Work::default());
             assert_eq!(s.open.classes.len(), 1, "listed={listed}");
             let class = s.open.classes[0].clone();
             assert_eq!(class.allowed.len(), 2, "listed={listed}");
@@ -340,7 +345,7 @@ mod tests {
                 for way in 0..s.open.ways.first().map_or(1, |w| w.count) {
                     let ways = if s.open.ways.is_empty() { vec![] } else { vec![way] };
                     let c = candidate(vec![v], ways);
-                    with_relations(&s, &orientation_relations(&s, &c), &mut Work::default(), |r, _, taken| {
+                    with_relations(cx, &s, &orientation_relations(&s, &c), &mut Work::default(), |r, _, taken| {
                         assert!(taken.kept.iter().all(|k| *k), "listed={listed} v={v:?} way={way}");
                         assert!(r.holds(0) && r.holds(1));
                         assert!(p.orient_lists[1].1.contains(&r.geometry().orient[listed]));
@@ -355,6 +360,7 @@ mod tests {
     /// the listed member within its list.
     #[test]
     fn listed_relations_round_a_cycle_are_no_ways_on_a_narrowed_class() {
+        let cx = Cx::default();
         let relation = || fact(FactKind::OrientRelation { relation: Orient::R0, from: vec![0], to: vec![1] });
         let mut p = problem_of(
             vec![instance(), instance()],
@@ -366,40 +372,41 @@ mod tests {
             (1, vec![Orient::R0, Orient::MY]),
             (2, vec![Orient::R0, Orient::R90]),
         ];
-        let s = for_layout(&structure(&p), &mut Work::default());
+        let s = for_layout(cx, &structure(cx, &p), &mut Work::default());
         assert!(s.open.ways.is_empty());
         assert_eq!(s.open.classes.len(), 1);
         let mut q = problem_of(vec![instance(), instance()], vec![relation(), relation()]);
         q.version = "0.4".into();
         q.orient_lists = p.orient_lists[..2].to_vec();
-        let s = for_layout(&structure(&q), &mut Work::default());
+        let s = for_layout(cx, &structure(cx, &q), &mut Work::default());
         assert_eq!(s.open.ways.len(), 2);
     }
 
     #[test]
     fn fixed_list_choices_survive_rejected_preferences_and_budget_exhaustion() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance()], vec![fact(FactKind::Orient { object: 0, code: Orient::R0 })]);
         p.version = "0.4".into();
         p.orient_lists = vec![(0, vec![Orient::R0, Orient::R90])];
-        let original = structure(&p);
-        let s = for_layout(&original, &mut Work::default());
+        let original = structure(cx, &p);
+        let s = for_layout(cx, &original, &mut Work::default());
         assert!(s.open.ways.is_empty());
         assert_eq!(s.open.classes.len(), 1);
         assert!(s.open.classes[0].allows(Orient::R90));
         let c = candidate(vec![Orient::R90], vec![]);
-        with_relations(&s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, taken| {
+        with_relations(cx, &s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, taken| {
             assert!(taken.kept.iter().all(|k| *k));
             assert_eq!(resolver.geometry().orient[0], Orient::R90);
             assert!(resolver.holds(0));
         });
         let mut capped = s.clone();
         capped.caps.nodes = 0;
-        with_relations(&capped, &orientation_relations(&capped, &c), &mut Work::default(), |resolver, _, taken| {
+        with_relations(cx, &capped, &orientation_relations(&capped, &c), &mut Work::default(), |resolver, _, taken| {
             assert!(taken.undecided);
             assert!(resolver.holds(0));
         });
-        crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, || {
-            with_relations(&s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, _| {
+        crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, |cx| {
+            with_relations(cx, &s, &orientation_relations(&s, &c), &mut Work::default(), |resolver, _, _| {
                 assert!(resolver.holds(0));
                 assert!(p.orient_lists[0].1.contains(&resolver.geometry().orient[0]));
             });
@@ -408,6 +415,7 @@ mod tests {
 
     #[test]
     fn absolute_pin_directions_narrow_a_class_without_rewriting_the_predicate() {
+        let cx = Cx::default();
         use rnl_runtime::problem::DirectedPin;
         let mut p = problem_of(
             vec![instance(), instance()],
@@ -420,8 +428,8 @@ mod tests {
             ],
         );
         p.version = "0.4".into();
-        let original = structure(&p);
-        let s = for_layout(&original, &mut Work::default());
+        let original = structure(cx, &p);
+        let s = for_layout(cx, &original, &mut Work::default());
         assert_eq!(s.model.units, original.model.units);
         assert_eq!(s.witness, original.witness);
         assert!(s.open.ways.is_empty());
@@ -433,7 +441,7 @@ mod tests {
             let c = candidate(vec![value], vec![]);
             let proposed = c.orientations(&s);
             assert_eq!(proposed[0], proposed[1]);
-            with_relations(&s, &orientation_relations(&s, &c), &mut Work::default(), |r, _, taken| {
+            with_relations(cx, &s, &orientation_relations(&s, &c), &mut Work::default(), |r, _, taken| {
                 assert!(taken.kept.iter().all(|k| *k));
                 assert!(r.holds(0) && r.holds(1));
                 assert_eq!(r.geometry().orient, proposed);
@@ -444,6 +452,7 @@ mod tests {
         let mut capped = s.clone();
         capped.caps.nodes = 0;
         with_relations(
+            cx,
             &capped,
             &orientation_relations(&capped, &candidate(vec![allowed[1]], vec![])),
             &mut Work::default(),

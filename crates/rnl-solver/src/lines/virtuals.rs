@@ -24,6 +24,7 @@ pub(crate) fn weighed_lines(lines: &BTreeMap<Q, bool>, w: &Q) -> Q {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::Cx;
     use crate::resolve::tests::{instance, problem_of};
     use crate::{SolverOptions, Work};
     use rnl_runtime::problem::{
@@ -35,6 +36,7 @@ mod tests {
     /// that is an element of the layout, with a symbol and a position of its own, is virtual too.
     #[test]
     fn every_usage_is_virtual_whatever_joins_it_and_an_instance_is_not() {
+        let cx = Cx::default();
         let mut p = problem_of((0..4).map(|_| instance()).collect(), vec![]);
         p.version = "0.4".into();
         let mut supply = p.symbols[0].clone();
@@ -82,8 +84,8 @@ mod tests {
             spacing_y: None,
         }];
         let o = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &o, &crate::StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &o, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &o, &crate::StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &o, crate::options::CAPS, &mut Work::default());
         // the solver tells no supply: each is an element of the layout as any other
         assert!(
             (1..4).all(|k| s.objects[k].role == crate::structure::Role::Element),
@@ -93,8 +95,8 @@ mod tests {
         assert_eq!(virtual_symbols(&p, &s), BTreeSet::from([1, 2, 3]));
         // the instance made a usage of its own: an element of the layout, and virtual
         p.objects[0].kind = ObjectKind::Usage;
-        let resolved = crate::resolve::resolve(&p, &o, &crate::StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &o, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &o, &crate::StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &o, crate::options::CAPS, &mut Work::default());
         assert_eq!(s.objects[0].role, crate::structure::Role::Element);
         assert_eq!(virtual_symbols(&p, &s), BTreeSet::from([0, 1, 2, 3]));
         p.objects[0].kind = ObjectKind::Bundle;
