@@ -441,9 +441,13 @@ fn all_junctions_share_one_global_interpretation_budget() {
     assert_eq!(result.record.matches("@ATTACH").count(), 4);
 }
 
+/// Four dots that no place keeps the facts for, each trial charged to one meter: the trials stop
+/// where the meter does, the first of all four dots free, every dot is left out, those the meter
+/// stopped for the work, and a meter of the work it reports replays them to the same trial.
 #[test]
-fn global_trial_cap_is_shared_across_many_junctions() {
-    use std::cell::Cell;
+fn the_trials_of_dots_stop_at_the_work_of_their_meter_and_replay_by_it() {
+    use rnl_solve::junction_completion_driver::{complete_what_can_be_by, TRIAL_WORK_PER_BYTE, WORK_RAN_OUT};
+    use rnl_solver::{RunLimit, StopReason, StoppedClock, WorkMeter};
     let text = "* bounded dots\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @SOLVER-CONFIG(junction=\"$DOT\") }\nR1 a 0 1k\n* @RNL { $DOT = @DEFINE(roles=[[\"p\",\"point\"]]) { ?p ? @DISTANCE(\"left-to-right\",exact=2); ?p ? @DISTANCE(\"left-to-right\",exact=3); {? ?p} @ALIGN(\"y\") } }\n.end\n";
     let files = MemoryProvider::new().with("main.sp", text);
     let opts = Options { std: false, problems: true, generated: false, ..Default::default() };
@@ -455,7 +459,6 @@ fn global_trial_cap_is_shared_across_many_junctions() {
     };
     let written = write_record(p, &solution, "test", "test");
     let formats = BTreeMap::new();
-    let calls = Cell::new(0);
     let ctx = Context {
         entry: "main.sp",
         dialect: None,
@@ -469,10 +472,34 @@ fn global_trial_cap_is_shared_across_many_junctions() {
         kept: &[],
         solution: &solution,
         tolerance: opts.tolerance,
-        on_interpret: Some(&|| calls.set(calls.get() + 1)),
+        on_interpret: None,
     };
-    assert!(complete_record(&ctx, &written).is_err());
-    assert!(calls.get() <= 65, "{} readings exceeded one baseline plus 64 trials", calls.get());
+    // a trial reads back at least the file as it was: each one charged costs at least this
+    let least = text.len() as u64 * TRIAL_WORK_PER_BYTE;
+    let mut runs = Vec::new();
+    for charged in [0, 3, 12] {
+        let limit = least * charged + least / 2;
+        let meter = WorkMeter::new(&StoppedClock, RunLimit::Work(limit), None);
+        let partial = complete_what_can_be_by(&ctx, &written, None, Some(&meter)).expect("the record without dots");
+        let report = meter.report();
+        assert_eq!(report.reason, StopReason::Work);
+        assert!(report.work <= limit);
+        assert!(partial.trials as u64 <= 1 + charged, "{} trials for {charged} charged", partial.trials);
+        assert_eq!(partial.dropped.iter().map(|d| d.0).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        assert_eq!(partial.dropped.last().unwrap().1, WORK_RAN_OUT);
+        assert_eq!(partial.record.matches("@ATTACH").count(), 0);
+        runs.push((partial.trials, report.work, partial.dropped));
+    }
+    // with no work, only the first trial: every dot is left out for the work
+    assert_eq!(runs[0].0, 1);
+    assert!(runs[0].2.iter().all(|d| d.1 == WORK_RAN_OUT), "{:?}", runs[0].2);
+    // more work, more trials
+    assert!(runs[0].0 < runs[1].0 && runs[1].0 < runs[2].0, "{:?}", runs.iter().map(|r| r.0).collect::<Vec<_>>());
+    // replayed by the work reported, they stop at the same trial
+    let (trials, work, dropped) = &runs[2];
+    let meter = WorkMeter::new(&StoppedClock, RunLimit::Work(*work), None);
+    let again = complete_what_can_be_by(&ctx, &written, None, Some(&meter)).expect("the record without dots");
+    assert_eq!((&again.trials, &meter.report().work, &again.dropped), (trials, work, dropped));
 }
 
 #[test]
@@ -754,7 +781,7 @@ fn four_dots_by(
         tolerance: opts.tolerance,
         on_interpret: Some(&|| calls.set(calls.get() + 1)),
     };
-    let result = complete_what_can_be_by(&ctx, &written, deadline);
+    let result = complete_what_can_be_by(&ctx, &written, deadline, None);
     (result, only(&written, &[]).record, calls.get())
 }
 
