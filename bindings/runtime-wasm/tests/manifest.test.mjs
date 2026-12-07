@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { checkManifest, loadManifest, ManifestError, MANIFEST_LIMITS, readManifest, webLink, writeManifest } from "../js/manifest.js";
+import { checkLibrary, checkManifest, LIBRARY_LIMITS, loadManifest, ManifestError, MANIFEST_LIMITS, readManifest, webLink, writeManifest } from "../js/manifest.js";
 
 const BASE = "https://raw.githubusercontent.com/someone/design/0123456789abcdef0123456789abcdef01234567/examples/amp/";
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -283,4 +283,121 @@ test("display settings are given as proposed, and those of another shape are lef
     files: Object.entries(FILES).map(([path, text]) => ({ path, bytes: encode(text) })) });
   const read = await loadManifest(written, { readFile: async (path) => encode(FILES[path]) });
   assert.deepEqual(read.display, { background: "light", flylines: true, layout: true, "skeleton-parts": true, "skeleton-wires": true });
+});
+
+// ---------------------------------------------------------------- a library read in place (format 2)
+
+/** The README's example library: a test bench and two units that both define strongarm_comp. */
+function library(change = {}) {
+  return {
+    format: 2, title: "Comparators", entries: ["tb"],
+    packageDirs: ["shared/packages"], searchPaths: ["shared/models"], leaves: ["nch_lvt", "pch_lvt"],
+    units: {
+      tb: { dir: "benches/tb", entry: "tb.scs", uses: { dut_fast: "cmp-a", dut_low_power: { unit: "cmp-b", definition: "strongarm_comp" } } },
+      "cmp-a": { dir: "units/cmp-a", entry: "cmp.scs", definitions: ["strongarm_comp"], symbol: "interfaces/cmp/symbol.rnl", label: "comparator, fast" },
+      "cmp-b": { dir: "units/cmp-b", entry: "cmp.scs", definitions: ["strongarm_comp", "latch"], symbol: "interfaces/cmp/symbol.rnl",
+        label: "comparator, low power", uses: { dyn_latch: { unit: "cmp-b-latch", definition: "latch_v2" } } },
+      "cmp-b-latch": { dir: "units/latch", entry: "latch.scs", definitions: ["latch_v2"] },
+    },
+    ...change,
+  };
+}
+
+/** `units` with one changed or added, the others as library() has them. */
+const withUnit = (id, unit) => library({ units: { ...library().units, [id]: unit } });
+const refused = (manifest, message, options) => assert.throws(() => checkLibrary(manifest, options), (e) => e instanceof ManifestError && message.test(e.message));
+
+test("a library is read unit by unit: each name bound to (unit, definition), two units defining the same name kept apart", () => {
+  const read = checkLibrary(library());
+  assert.deepEqual(read.entries, ["tb"]);
+  assert.deepEqual(read.units.map((u) => u.id), ["tb", "cmp-a", "cmp-b", "cmp-b-latch"]);
+  const tb = read.units[0];
+  assert.deepEqual(tb.uses, [
+    { name: "dut_fast", unit: "cmp-a", definition: "strongarm_comp" },
+    { name: "dut_low_power", unit: "cmp-b", definition: "strongarm_comp" },
+  ]);
+  assert.deepEqual({ ...read.units[1], uses: undefined }, { id: "cmp-a", dir: "units/cmp-a", entry: "cmp.scs", definitions: ["strongarm_comp"],
+    symbol: "interfaces/cmp/symbol.rnl", label: "comparator, fast", uses: undefined });
+  assert.equal(read.units[3].symbol, null);
+  assert.equal(read.units[3].label, null);
+  assert.deepEqual([read.leaves, read.packageDirs, read.searchPaths], [["nch_lvt", "pch_lvt"], ["shared/packages"], ["shared/models"]]);
+  // a library is not a manifest of files: the reader of format 1 still refuses it
+  assert.throws(() => checkManifest(library()), /format 2, newer than this viewer reads/);
+});
+
+test("a binding names a unit and a definition the manifest has, and only a unit of one definition is named alone", () => {
+  refused(withUnit("tb", { dir: "b", entry: "tb.scs", uses: { dut: "cmp-c" } }), /"dut" of the unit "tb" is bound to the unit "cmp-c", which the manifest has not/);
+  refused(withUnit("tb", { dir: "b", entry: "tb.scs", uses: { dut: "cmp-b" } }), /bound to the unit "cmp-b", which has 2 definitions: name one/);
+  refused(withUnit("tb", { dir: "b", entry: "tb.scs", uses: { dut: { unit: "cmp-a", definition: "latch" } } }), /bound to "latch" of the unit "cmp-a", which does not define it/);
+  refused(withUnit("tb", { dir: "b", entry: "tb.scs", uses: { dut: { unit: "cmp-a" } } }), /bound to neither a unit's id nor \{ unit, definition \}/);
+  refused(withUnit("tb", { dir: "b", entry: "tb.scs", uses: { "": "cmp-a" } }), /binds an empty name/);
+  refused(withUnit("cmp-a", { dir: "a", entry: "a.scs", definitions: ["x", "x"] }), /definitions of the unit "cmp-a" names something twice/);
+  refused(library({ entries: [] }), /lists no entries/);
+  refused(library({ entries: ["nowhere"] }), /entry "nowhere" is not one of the manifest's units/);
+  refused(library({ units: {} }), /has no units/);
+  refused(library({ units: { "": { dir: "a", entry: "a.scs" } } }), /id must be 1 to 256 characters/);
+  refused(library({ format: 1 }), /library is a manifest of format 2, not 1/);
+});
+
+test("uses that come back to a unit are refused, the cycle named in order", () => {
+  const cyclic = library({
+    entries: ["a"],
+    units: {
+      a: { dir: "a", entry: "a.scs", definitions: ["a"], uses: { b: "b", leaf: "d" } },
+      b: { dir: "b", entry: "b.scs", definitions: ["b"], uses: { c: "c" } },
+      c: { dir: "c", entry: "c.scs", definitions: ["c"], uses: { back: "a" } },
+      d: { dir: "d", entry: "d.scs", definitions: ["d"] },
+    },
+  });
+  refused(cyclic, /come back to a unit: "a" → "b" → "c" → "a"\./);
+  refused(library({ entries: ["a"], units: { a: { dir: "a", entry: "a.scs", definitions: ["a"], uses: { self: "a" } } } }), /"a" → "a"\./);
+  // a unit used twice, along two paths, is no cycle
+  checkLibrary(library({ entries: ["a"], units: { a: { dir: "a", entry: "a.scs", uses: { x: "b", y: "c" } },
+    b: { dir: "b", entry: "b.scs", definitions: ["b"], uses: { z: "c" } }, c: { dir: "c", entry: "c.scs", definitions: ["c"] } } }));
+});
+
+test("a library's paths are relative, may go up to another library's folders, and name nothing hidden", () => {
+  const dir = (path) => withUnit("cmp-b-latch", { dir: path, entry: "latch.scs", definitions: ["latch_v2"] });
+  assert.equal(checkLibrary(dir("../other-library/units/latch")).units[3].dir, "../other-library/units/latch");
+  for (const path of ["../../.ssh", "units/.git", "/etc", "C:/units", "units\\latch", "units//latch", "units/./latch", "units/../../x", "..", "../..", "", "https://example.test/u"]) {
+    assert.throws(() => checkLibrary(dir(path)), ManifestError, path);
+  }
+  refused(dir("../../.ssh"), /names something hidden, "\.ssh"/);
+  refused(dir("units/../../x"), /without empty, '\.' or inner '\.\.' parts/);
+  refused(withUnit("cmp-a", { dir: "a", entry: "../escape.scs", definitions: ["strongarm_comp"] }), /entry of the unit "cmp-a" must be a relative path without/);
+  refused(withUnit("cmp-a", { dir: "a", entry: ".hidden.scs", definitions: ["strongarm_comp"] }), /names something hidden/);
+  refused(withUnit("cmp-a", { dir: "a", entry: "a.scs", definitions: ["strongarm_comp"], symbol: "../.cache/s.rnl" }), /symbol of the unit "cmp-a" names something hidden/);
+  refused(library({ packageDirs: ["shared/../../.config"] }), /folder of packages must be a relative path/);
+  refused(library({ searchPaths: [".models"] }), /search path names something hidden/);
+});
+
+test("a library's limits: units, names bound and the length of an id, each an error that names it", () => {
+  refused(library(), /has 4 units, more than 3/, { limits: { units: 3 } });
+  refused(library(), /bind 3 names, more than 2/, { limits: { bindings: 2 } });
+  refused(withUnit("x".repeat(257), { dir: "x", entry: "x.scs" }), /1 to 256 characters/);
+  assert.deepEqual(LIBRARY_LIMITS, { units: 10000, bindings: 100000, idLength: 256 });
+});
+
+/** `count` units, each using up to `fan` later ones, every one of them defining the same name "cell". */
+function generated(count, fan) {
+  const units = {};
+  for (let k = 0; k < count; k++) {
+    const uses = {};
+    for (let j = 1; j <= fan && k + j < count; j++) uses[`x${j}`] = `unit-${k + j}`;
+    units[`unit-${k}`] = { dir: `units/unit-${k}`, entry: "cell.scs", definitions: ["cell"], symbol: `interfaces/i${k % 7}/symbol.rnl`, uses };
+  }
+  return { format: 2, entries: ["unit-0"], units };
+}
+
+test("500 units, all defining the same name, and a library at its limits are checked quickly", () => {
+  for (const [count, fan, most] of [[500, 3, 200], [10000, 10, 2000]]) {
+    const manifest = generated(count, fan);
+    const start = performance.now();
+    const read = checkLibrary(manifest);
+    const took = performance.now() - start;
+    assert.equal(read.units.length, count);
+    assert.equal(read.units[0].uses[0].unit, "unit-1");
+    assert.ok(took < most, `${count} units took ${took.toFixed(1)} ms, more than ${most}`);
+    console.log(`# ${count} units, ${read.units.reduce((n, u) => n + u.uses.length, 0)} names bound: ${took.toFixed(1)} ms`);
+  }
 });

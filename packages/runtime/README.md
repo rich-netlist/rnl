@@ -161,6 +161,13 @@ Format 2, planned and not read yet, describes a library of units read in place, 
     "cmp-a": { "dir": "units/cmp-a", "entry": "cmp.scs", "definitions": ["strongarm_comp"], "symbol": "interfaces/cmp/symbol.rnl" } } }
 ```
 
+`checkLibrary(json)` checks such a manifest and gives its units in order, each binding with its unit and definition. It reads no file: where a path leads is for the tool that reads the files. A `ManifestError` says what is wrong:
+- a unit or definition the manifest has not;
+- a unit of several definitions bound by its id alone;
+- a cycle of `uses`, named in order;
+- an absolute or hidden path, or a `..` anywhere but at the start of a folder's path;
+- more units (`LIBRARY_LIMITS.units`, 10 000) or names bound (`bindings`, 100 000) than the limits allow.
+
 `loadManifest(json, { readFile })` reads a manifest already parsed, such as a project's, with `readFile(path)` giving each file's bytes from its archive; `writeManifest({ files, entry, pool, formats, level, archive })` writes one, with the SHA-256 and size of each file's bytes, and checks it as a reader would. Node 18 and later, and browsers, are supported.
 
 ## Solver
