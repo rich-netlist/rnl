@@ -9,7 +9,10 @@ let host;
 let origin;
 const circuit = name => `* ${name}\nR1 in out 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n`;
 
-test.beforeEach(async ({ page }) => {
+// The opener's page, on an origin of its own: one server for the tests of a worker, not one for each test. WebKit's first
+// request to a new server has now and then gone unanswered until the test's timeout, with no cause found; one server a
+// worker makes that far rarer, without proving the cause.
+test.beforeAll(async () => {
   host = http.createServer((_, response) => {
     response.writeHead(200, { "Content-Type": "text/html", "Cross-Origin-Opener-Policy": "same-origin-allow-popups" });
     response.end(`<button id="open">Open</button><script>
@@ -21,9 +24,9 @@ test.beforeEach(async ({ page }) => {
   });
   await new Promise(resolve => host.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${host.address().port}`;
-  await page.goto(origin);
 });
-test.afterEach(async () => { host.closeAllConnections(); await new Promise(resolve => host.close(resolve)); });
+test.afterAll(async () => { host.closeAllConnections(); await new Promise(resolve => host.close(resolve)); });
+test.beforeEach(async ({ page }) => { await page.goto(origin); });
 
 async function launch(page) {
   const opened = page.waitForEvent("popup");
