@@ -176,7 +176,30 @@ const CHECK_STEPS: u32 = 256;
 
 scoped_tls_hkt::scoped_thread_local!(static ACTIVE: for<'a> Option<&'a Control<'a>>);
 
-impl Control<'_> {
+impl<'a> Control<'a> {
+    fn new(clock: &'a dyn Clock, limit: RunLimit, safety_seconds: Option<f64>, search: Search) -> Control<'a> {
+        Control {
+            clock,
+            start: clock.elapsed(),
+            limit,
+            safety_seconds,
+            used: Cell::new(0),
+            stopped: Cell::new(None),
+            last_progress: Cell::new(0),
+            tried: Cell::new(0),
+            solver_stage: Cell::new(""),
+            step: Cell::new(""),
+            tree_stop: Cell::new(None),
+            every: clock.check_every(),
+            clock_due: Cell::new(0),
+            steps: Cell::new(0),
+            search,
+            finished_at: Cell::new(None),
+            search_reason: Cell::new(None),
+            required: Cell::new(0),
+        }
+    }
+
     fn observe(&self, kind: ProgressKind, cost: Vec<f64>) {
         let (elapsed, fraction) = if self.clock.observes_progress() {
             let elapsed = self.clock.elapsed() - self.start;
@@ -274,26 +297,7 @@ pub(crate) fn with_search<T>(
     search: Search,
     f: impl FnOnce() -> T,
 ) -> ((T, BudgetReport), u64) {
-    let control = Control {
-        clock,
-        start: clock.elapsed(),
-        limit,
-        safety_seconds,
-        used: Cell::new(0),
-        stopped: Cell::new(None),
-        last_progress: Cell::new(0),
-        tried: Cell::new(0),
-        solver_stage: Cell::new(""),
-        step: Cell::new(""),
-        tree_stop: Cell::new(None),
-        every: clock.check_every(),
-        clock_due: Cell::new(0),
-        steps: Cell::new(0),
-        search,
-        finished_at: Cell::new(None),
-        search_reason: Cell::new(None),
-        required: Cell::new(0),
-    };
+    let control = Control::new(clock, limit, safety_seconds, search);
     let result = ACTIVE.set(Some(&control), f);
     control.step.set("complete");
     control.observe(ProgressKind::Complete, Vec::new());
@@ -301,6 +305,39 @@ pub(crate) fn with_search<T>(
     let reason = control.stopped.get().or(control.search_reason.get()).unwrap_or(StopReason::Complete);
     let searched = control.finished_at.get().unwrap_or(control.used.get());
     ((result, BudgetReport { limit, work: control.used.get(), reason }), searched)
+}
+
+/// A budget of its own for work done outside a solve, such as the trials of a tool after it: the
+/// work of a level's budget, with its limits and its replay. Each [`WorkMeter::permit`] admits a
+/// charge or refuses it, and once one is refused every later one is. Under a limit of time or of
+/// safety the clock is read as a level's budget reads it, by the work done and at least every
+/// [`CHECK_STEPS`] charges; a meter limited by the work its [`WorkMeter::report`] gives admits the
+/// same charges and stops at the same one, so that a run limited by time is replayed by its work.
+/// The meter is not the level's budget: what it admits is not the level's work, and a solve run
+/// while it is open has a budget of its own.
+pub struct WorkMeter<'a> {
+    control: Control<'a>,
+}
+
+impl<'a> WorkMeter<'a> {
+    /// A meter of `limit`, with an optional limit of safety in seconds, on `clock`, whose reading
+    /// now is its start.
+    pub fn new(clock: &'a dyn Clock, limit: RunLimit, safety_seconds: Option<f64>) -> WorkMeter<'a> {
+        WorkMeter { control: Control::new(clock, limit, safety_seconds, Search::default()) }
+    }
+
+    /// Admits `cost` units of work, at least 1, or refuses them when they would pass the limit of
+    /// work, or the limit of time or of safety has passed; then every later charge is refused.
+    pub fn permit(&self, cost: u64) -> bool {
+        self.control.permit(cost.max(1))
+    }
+
+    /// The limit, the work admitted so far, and what stopped the meter: [`StopReason::Complete`]
+    /// while nothing has.
+    pub fn report(&self) -> BudgetReport {
+        let c = &self.control;
+        BudgetReport { limit: c.limit, work: c.used.get(), reason: c.stopped.get().unwrap_or(StopReason::Complete) }
+    }
 }
 
 /// The search of the level is over and its drawing taken: from here on, the finish of that
@@ -732,6 +769,63 @@ mod tests {
         assert_eq!(limited, plain);
         assert_eq!(report.reason, StopReason::Work);
         assert!(clock.0.get() <= 13, "{} readings", clock.0.get());
+    }
+
+    /// A meter admits charges up to its limit and refuses every one after; one limited by time is
+    /// replayed by the work it reports, reading the clock as a level's budget does.
+    #[test]
+    fn a_work_meter_stops_at_its_limit_and_replays_by_its_work() {
+        struct Sparse(Cell<u64>, u64);
+        impl Clock for Sparse {
+            fn check_every(&self) -> u64 {
+                self.1
+            }
+            fn elapsed(&self) -> f64 {
+                let n = self.0.get();
+                self.0.set(n + 1);
+                n as f64
+            }
+        }
+        let run = |meter: &WorkMeter| (0..2000u64).take_while(|i| meter.permit(1 + i % 5)).count();
+        // a limit of work: the charges that fit, a charge of 0 counted as 1, then none
+        let meter = WorkMeter::new(&StoppedClock, RunLimit::Work(10), None);
+        assert!(meter.permit(4) && meter.permit(0) && meter.permit(5));
+        assert!(!meter.permit(1));
+        assert!(!meter.permit(0), "a meter stopped stays stopped");
+        assert_eq!(meter.report(), BudgetReport { limit: RunLimit::Work(10), work: 10, reason: StopReason::Work });
+        // no limit: everything, Complete
+        let meter = WorkMeter::new(&StoppedClock, RunLimit::Unlimited, None);
+        assert_eq!(run(&meter), 2000);
+        assert_eq!(meter.report().reason, StopReason::Complete);
+        // a limit of time stops part way; its work replays it, and the clock is read sparingly
+        let mut stopped_within = false;
+        for every in [10, 100, u64::MAX] {
+            for seconds in 0..12 {
+                let clock = Sparse(Cell::new(0), every);
+                let meter = WorkMeter::new(&clock, RunLimit::Time(seconds as f64), None);
+                let timed = run(&meter);
+                let report = meter.report();
+                let most = 3 + report.work / every + timed as u64 / 256;
+                assert!(clock.0.get() <= most, "every {every}: {} readings", clock.0.get());
+                let again = WorkMeter::new(&StoppedClock, RunLimit::Work(report.work), None);
+                assert_eq!(run(&again), timed, "every {every}, limit {seconds}");
+                assert_eq!(again.report().work, report.work);
+                stopped_within |= report.reason == StopReason::Time && timed > 0 && timed < 2000;
+            }
+        }
+        assert!(stopped_within);
+        // a safety limit stops it too, and says so
+        let clock = Sparse(Cell::new(0), 1);
+        let meter = WorkMeter::new(&clock, RunLimit::Work(1_000_000), Some(3.));
+        assert!(run(&meter) < 2000);
+        assert_eq!(meter.report().reason, StopReason::Safety);
+        // the meter is not a level's budget
+        let meter = WorkMeter::new(&StoppedClock, RunLimit::Work(1), None);
+        assert!(meter.permit(1));
+        assert!(!active());
+        let ((), report) = with(&StoppedClock, RunLimit::Work(5), None, || assert!(permit(Step::Route, 5)));
+        assert_eq!(report.work, 5);
+        assert_eq!(meter.report().work, 1);
     }
 
     #[test]
