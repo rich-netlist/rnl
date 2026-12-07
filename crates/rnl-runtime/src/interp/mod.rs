@@ -11,6 +11,7 @@ pub mod attrs;
 mod auto_geometry;
 mod bindings;
 mod body_rules;
+mod bound_symbols;
 pub mod catalog;
 mod conflicts;
 mod constraints;
@@ -380,6 +381,9 @@ pub struct Interp<'p> {
     /// The members of each unit that are rules, as `rule_members` took them last.
     pub(crate) rule_members: HashMap<UnitId, RuleMembers>,
     pub(crate) block_symbols: HashMap<String, BTreeMap<MemberKey, scene::BlockSymbol>>,
+    /// The symbol file read for each binding in use that has one, by the index of its interface
+    /// ([`crate::host::HostDocument::interfaces`]); one unit for each path.
+    bound_symbol_units: Vec<(usize, UnitId)>,
     pub(crate) scenes: Vec<Scene>,
     pub(crate) symbol_order: HashMap<SceneId, Vec<ObjId>>,
     /// Pin views for case-insensitive hosts, shared by all owners of the definition.
@@ -631,6 +635,7 @@ impl<'p> Interp<'p> {
             body_rules: body_rules::BodyRules::default(),
             rule_members: HashMap::new(),
             block_symbols: HashMap::new(),
+            bound_symbol_units: Vec::new(),
             scenes: Vec::new(),
             symbol_order: HashMap::new(),
             folded_symbols: HashMap::new(),
@@ -773,6 +778,8 @@ impl<'p> Interp<'p> {
                 self.implicit_std(EffKey::Alone(pm));
             }
             None => {
+                // the symbol files of the names bound, each a package of its own
+                self.load_bound_symbols();
                 for lv in 0..self.doc.levels.len() {
                     self.implicit_std(EffKey::Level(lv));
                 }
@@ -804,6 +811,10 @@ impl<'p> Interp<'p> {
                 self.set_home(EffKey::Level(lv));
             }
         }
+        // a symbol file of a name bound is read alone, on a chain of its own
+        for (_, u) in self.bound_symbol_units.clone() {
+            self.set_home(EffKey::Alone(u));
+        }
         self.check_language_records();
         self.check_free_words();
         let packages: Vec<UnitId> = (0..self.units.len())
@@ -827,6 +838,7 @@ impl<'p> Interp<'p> {
             self.check_package_refs(u);
         }
         self.prescan_blocks();
+        self.bound_block_symbols();
         for lv in 0..self.doc.levels.len() {
             if self.restart.is_some() {
                 return;
