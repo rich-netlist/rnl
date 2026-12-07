@@ -11,6 +11,7 @@ mod file_result;
 pub mod folder;
 mod formats;
 pub mod hints;
+mod interfaces;
 mod library;
 mod outline;
 pub mod overlays;
@@ -33,7 +34,7 @@ use std::sync::LazyLock;
 
 use rnl_runtime::diag::Sink;
 use rnl_runtime::host::format::Reading;
-use rnl_runtime::host::{file_name, package, FileFormat, HostDocument};
+use rnl_runtime::host::{file_name, package, Binding, FileFormat, HostDocument};
 use rnl_runtime::model::LevelView;
 use rnl_runtime::previous::{solve_status, Previous, SolveStatus};
 use rnl_runtime::problem::LevelProblem;
@@ -51,7 +52,7 @@ pub use constraints::{
     LevelConstraints, SolverLiteral, SolverSettingView,
 };
 pub use document::{
-    AutoIncludeCandidate, Child, Diagnostic, Document, Drawings, FileHints, FileRest, Hit, InspectedLabel,
+    AutoIncludeCandidate, BoundTo, Child, Diagnostic, Document, Drawings, FileHints, FileRest, Hit, InspectedLabel,
     InspectedPin, InspectedSymbol, Level, LevelHint, MemberOf, NetLabel, Object, PinObject, RoleOf, RuleAt, SourceFile,
     SourceInclude, Span, Unplaced, UnplacedDrawing, Usage, UsageRole,
 };
@@ -246,7 +247,7 @@ fn read_noting_in(
         Some(r) => r,
         None => {
             let mut sink = Sink::new();
-            let doc = read_host_in(entry, (dialect, formats), &ws, &mut sink)?;
+            let doc = read_host_in(entry, (dialect, formats), &options.bindings, &ws, &mut sink)?;
             match counts {
                 Some(counts) => rnl_runtime::interpret_taking(doc, &ws, options, sink, counts),
                 None => rnl_runtime::interpret(doc, &ws, options, sink),
@@ -387,7 +388,7 @@ pub fn leave_out_texts(result: &mut FileResult) -> HashMap<String, String> {
 /// What a reading of `file` through the cache is of besides the files ([`reading_cache::ReadingKey`]).
 fn reading_key(entry: &str, file: &str, options: &BuildOptions) -> reading_cache::ReadingKey {
     reading_cache::ReadingKey {
-        host: host_key(entry, (options.dialect.as_deref(), &options.formats)),
+        host: host_key(entry, (options.dialect.as_deref(), &options.formats), &options.runtime.bindings),
         file: file.to_string(),
         runtime: Options { only_file: Some(file.to_string()), ..options.runtime.clone() },
     }
@@ -487,7 +488,7 @@ fn build_file_with(
     }
     if let (Some(cache), Some(reading)) = (cache, reading) {
         let key = reading_cache::ReadingKey {
-            host: host_key(entry, (options.dialect.as_deref(), &options.formats)),
+            host: host_key(entry, (options.dialect.as_deref(), &options.formats), &options.runtime.bindings),
             file: file.to_string(),
             runtime: options.runtime.clone(),
         };
@@ -638,7 +639,7 @@ fn read_both(
         return Ok((r, None));
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, reading, ws, &mut sink)?;
+    let doc = read_host_in(entry, reading, &with.bindings, ws, &mut sink)?;
     if !doc.levels.iter().any(|l| l.records.iter().any(|rec| record_type(rec) == "generated")) {
         return Ok((rnl_runtime::interpret(doc, ws, with, sink), None));
     }
@@ -739,7 +740,7 @@ fn outline_in(
         return Ok(outline::package_outline(entry, &normalize(&path), &text, format, default));
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, reading, &ws, &mut sink)?;
+    let doc = read_host_in(entry, reading, &options.runtime.bindings, &ws, &mut sink)?;
     let (doc, sink, versions) = rnl_runtime::interp::read_file_versions(doc, sink);
     outline::read_named_packages(&doc, &versions, &ws);
     Ok(outline::outline(entry, doc, sink, &versions, ws.missing.into_inner()))
@@ -786,7 +787,7 @@ pub fn read_host(
     files: &dyn Provider,
     sink: &mut Sink,
 ) -> Result<HostDocument, String> {
-    read_host_in(entry, (dialect, &NONE_SET), &Workspace::new(files), sink)
+    read_host_in(entry, (dialect, &NONE_SET), &[], &Workspace::new(files), sink)
 }
 
 /// [`read_host`], with the formats set for files by path ([`BuildOptions::formats`]).
@@ -797,31 +798,48 @@ pub fn read_host_with(
     files: &dyn Provider,
     sink: &mut Sink,
 ) -> Result<HostDocument, String> {
-    read_host_in(entry, (dialect, formats), &Workspace::with_formats(files, formats), sink)
+    read_host_in(entry, (dialect, formats), &[], &Workspace::with_formats(files, formats), sink)
 }
 
-/// [`read_host`] in a workspace, which has the bundled packages already.
-fn read_host_in(entry: &str, reading: Formats, ws: &Workspace, sink: &mut Sink) -> Result<HostDocument, String> {
+/// [`read_host`] in a workspace, which has the bundled packages already, its names bound by
+/// `bindings` ([`HostDocument::bind`]).
+fn read_host_in(
+    entry: &str,
+    reading: Formats,
+    bindings: &[Binding],
+    ws: &Workspace,
+    sink: &mut Sink,
+) -> Result<HostDocument, String> {
     match ws.cache {
         Some(cache) => {
-            let key = host_key(entry, reading);
-            reading_cache::read_host(cache, key, ws, sink, |files, sink| read_host_from(entry, reading, files, sink))
+            let key = host_key(entry, reading, bindings);
+            reading_cache::read_host(cache, key, ws, sink, |files, sink| {
+                read_host_from(entry, reading, bindings, files, sink, Some(cache))
+            })
         }
-        None => read_host_from(entry, reading, ws, sink),
+        None => read_host_from(entry, reading, bindings, ws, sink, None),
     }
 }
 
 /// What the host document of `entry` is read with besides its files ([`reading_cache::HostKey`]).
-fn host_key(entry: &str, (dialect, formats): Formats) -> reading_cache::HostKey {
-    reading_cache::HostKey { entry: slashed(entry), dialect: dialect.map(str::to_string), formats: formats.clone() }
+fn host_key(entry: &str, (dialect, formats): Formats, bindings: &[Binding]) -> reading_cache::HostKey {
+    reading_cache::HostKey {
+        entry: slashed(entry),
+        dialect: dialect.map(str::to_string),
+        formats: formats.clone(),
+        bindings: bindings.to_vec(),
+    }
 }
 
-/// [`read_host_in`] from `files`, a workspace or what notes the questions a reading asks of one.
+/// [`read_host_in`] from `files`, a workspace or what notes the questions a reading asks of one;
+/// the files bound to read through `cache` when there is one ([`interfaces`]).
 fn read_host_from(
     entry: &str,
     (dialect, set): Formats,
+    bindings: &[Binding],
     files: &dyn Provider,
     sink: &mut Sink,
+    cache: Option<&RefCell<ReadingCache>>,
 ) -> Result<HostDocument, String> {
     let path = slashed(entry);
     let main = entry_format_in(entry, (dialect, set), files)?;
@@ -829,7 +847,11 @@ fn read_host_from(
     let doc = library::resolve(&path, files, sink, |extra, sink| {
         formats::with(main, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))
     });
-    doc.ok_or_else(|| cannot_read(files, &path, entry))
+    let mut doc = doc.ok_or_else(|| cannot_read(files, &path, entry))?;
+    if !bindings.is_empty() {
+        doc.bind(interfaces::read_interfaces(bindings, files, &set, cache));
+    }
+    Ok(doc)
 }
 
 /// The format `entry` is read in, by its name: the one set for it in `formats`, else the one
@@ -922,7 +944,7 @@ pub fn interpret_with_taking(
         return Ok(r);
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, (dialect, formats), &ws, &mut sink)?;
+    let doc = read_host_in(entry, (dialect, formats), &options.bindings, &ws, &mut sink)?;
     Ok(rnl_runtime::interpret_taking(doc, &ws, options, sink, counts))
 }
 
@@ -939,7 +961,7 @@ pub fn read_previous_with(
         return Ok((r, Vec::new()));
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, (dialect, formats), &ws, &mut sink)?;
+    let doc = read_host_in(entry, (dialect, formats), &options.bindings, &ws, &mut sink)?;
     Ok(rnl_runtime::previous::read_previous(doc, &ws, options, sink))
 }
 
@@ -949,7 +971,7 @@ fn interpret_in(entry: &str, reading: Formats, ws: &Workspace, options: &Options
         return Ok(r);
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, reading, ws, &mut sink)?;
+    let doc = read_host_in(entry, reading, &options.bindings, ws, &mut sink)?;
     // through the reading cache, the objects of the authored records taken from the reading of the
     // document it kept, when they were counted of the same
     Ok(match ws.cache {
@@ -1037,7 +1059,8 @@ impl<'a> RecordFinisher<'a> {
         counts: &mut rnl_runtime::AuthoredCounts,
     ) -> Result<(String, Option<(u32, u32)>), String> {
         let ws = Workspace::with_formats(files, &self.formats);
-        let doc = read_host_in(entry, (dialect, &self.formats), &ws, &mut Sink::new())?;
+        let bindings = self.level.bindings();
+        let doc = read_host_in(entry, (dialect, &self.formats), bindings, &ws, &mut Sink::new())?;
         let lines = rnl_runtime::solution::solver_record_lines(&doc, self.level.level());
         Ok((self.level.finish_read(doc, &ws, record, counts), lines))
     }

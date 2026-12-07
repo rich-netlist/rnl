@@ -37,12 +37,12 @@ pub struct LibraryIndex {
 /// drawn once in the process, 128 bits in all. A text an entry was read from is not kept, as a
 /// library file can be large; two texts are taken for the same when their fingerprints are.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Fingerprint {
+pub(crate) struct Fingerprint {
     len: usize,
     hash: [u64; 2],
 }
 
-fn fingerprint(text: &str) -> Fingerprint {
+pub(crate) fn fingerprint(text: &str) -> Fingerprint {
     static KEYS: OnceLock<[RandomState; 2]> = OnceLock::new();
     let keys = KEYS.get_or_init(|| [RandomState::new(), RandomState::new()]);
     Fingerprint { len: text.len(), hash: [keys[0].hash_one(text), keys[1].hash_one(text)] }

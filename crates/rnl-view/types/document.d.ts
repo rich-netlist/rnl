@@ -450,6 +450,12 @@ export type Child = {
    * when it has none.
    */
   effective?: Array<SubcktParam>,
+  /**
+   * When its name is bound to a subcircuit of another file, a library read in place
+   * ([`rnl_runtime::Options::bindings`]): that file and that subcircuit; left out otherwise.
+   * Its ports are those of the subcircuit, and `level` is None.
+   */
+  bound?: BoundTo,
 };
 
 /**
@@ -473,6 +479,20 @@ export type AutoIncludeCandidate = {
    * The line of the definition, from 1.
    */
   line: number,
+};
+
+/**
+ * The subcircuit of another file that an instance's name is bound to ([`Child::bound`]).
+ */
+export type BoundTo = {
+  /**
+   * The file that defines it, as the binding names it.
+   */
+  entry: string,
+  /**
+   * The subcircuit, as the binding names it.
+   */
+  definition: string,
 };
 
 /**
@@ -1384,6 +1404,11 @@ export type FileChild = {
    * those definitions, as `Child::candidates` gives them; left out otherwise.
    */
   candidates?: Array<AutoIncludeCandidate>,
+  /**
+   * When its name is bound to a subcircuit of another file, as `Child::bound` gives it; left
+   * out otherwise. `host` is then None.
+   */
+  bound?: BoundTo,
 };
 
 /**
@@ -1433,9 +1458,11 @@ export type FileInput = {
   /**
    * "body", the file read; "context", a file above it, whose rules and definitions reach it
    * (10.1); "symbol", a file that defines a subcircuit it instantiates, or a file above that
-   * one; "package", a package file read.
+   * one; "bound", a file that a name it instantiates is bound to, read for its ports
+   * ([`rnl_runtime::Options::bindings`]), as its binding names it; "package", a package file
+   * read.
    */
-  role: "body" | "context" | "symbol" | "package",
+  role: "body" | "context" | "symbol" | "bound" | "package",
   /**
    * The file as the document names it (`SourceFile::path`); a package by its path as the files
    * given name it, a bundled one under `<bundled>/`, such as `<bundled>/0.4/rnl-std-all.rnl`.

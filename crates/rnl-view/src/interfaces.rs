@@ -1,0 +1,460 @@
+//! The interfaces of the bindings of a build ([`rnl_runtime::host::Binding`]): a library read in
+//! place, one unit at a time. Each bound entry is read for its subcircuits' ports and parameters
+//! alone: its host text is parsed, with its format as the build would choose it, but its RNL is
+//! not interpreted and the files it includes are not read. When the definition is not there, the
+//! files it includes directly are parsed the same way, to say where it is.
+//!
+//! What a file gives is kept in the reading cache by its path and its text
+//! ([`InterfaceCache`]): a build read again parses only the bound files that changed.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use rnl_runtime::diag::Sink;
+use rnl_runtime::host::format::Reading;
+use rnl_runtime::host::{Binding, HostDocument, Interface, LevelKind};
+use rnl_runtime::source::{normalize, LibraryLookup, Provider};
+
+use crate::formats;
+use crate::library::{fingerprint, Fingerprint};
+use crate::reading_cache::ReadingCache;
+
+/// The subcircuits that one file defines, as an interface reading finds them.
+#[derive(Debug, Default)]
+pub(crate) struct FileInterfaces {
+    defs: Vec<Def>,
+    /// The paths the file's includes were looked for at, in order, the file not read.
+    includes: Vec<String>,
+}
+
+/// A subcircuit's interface: its name, ports and parameters, and whether its file compares names
+/// by case.
+#[derive(Debug, Clone)]
+struct Def {
+    name: String,
+    ports: Vec<String>,
+    params: Vec<(String, String)>,
+    case_sensitive: bool,
+}
+
+impl FileInterfaces {
+    /// The definition of `name`: the one spelt as it is, else the one whose file ignores case and
+    /// that matches it so; none when there is none, or more than one of the same.
+    fn find(&self, name: &str) -> Result<&Def, usize> {
+        let exact: Vec<&Def> = self.defs.iter().filter(|d| d.name == name).collect();
+        if let [one] = exact.as_slice() {
+            return Ok(one);
+        }
+        let folded: Vec<&Def> =
+            self.defs.iter().filter(|d| !d.case_sensitive && d.name.eq_ignore_ascii_case(name)).collect();
+        match folded.as_slice() {
+            [one] => Ok(one),
+            more => Err(more.len().max(exact.len())),
+        }
+    }
+}
+
+/// What the interface readings gave, by the key of each file's path ([`Provider::path_key`]),
+/// with what each was read from: its text and its format.
+#[derive(Default)]
+pub(crate) struct InterfaceCache {
+    files: HashMap<String, Kept>,
+}
+
+struct Kept {
+    stamp: (Fingerprint, usize),
+    read: Read,
+}
+
+/// What a file gives its interfaces, with the hash of its text ([`crate::file_result`]).
+type Read = (Rc<FileInterfaces>, String);
+
+/// The files a file is parsed from for its interface: that file alone, every other path it asks
+/// for noted and not read, no package and no library.
+struct OneFile<'a> {
+    path: &'a str,
+    text: &'a str,
+    files: &'a dyn Provider,
+    asked: RefCell<Vec<String>>,
+}
+
+impl Provider for OneFile<'_> {
+    fn read(&self, path: &str) -> Option<String> {
+        if path == self.path {
+            return Some(self.text.to_string());
+        }
+        let mut asked = self.asked.borrow_mut();
+        if !asked.iter().any(|a| a == path) {
+            asked.push(path.to_string());
+        }
+        None
+    }
+    fn too_large(&self, _: &str) -> bool {
+        false
+    }
+    fn path_key(&self, path: &str) -> String {
+        self.files.path_key(path)
+    }
+    fn package_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn package_candidates(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn include_candidates(&self, name: &str) -> Vec<String> {
+        self.files.include_candidates(name)
+    }
+    fn auto_include(&self) -> Option<&dyn LibraryLookup> {
+        None
+    }
+}
+
+/// Parse the file at `path`, of `text`, for its subcircuits, with the format `formats` and the
+/// formats set for files give it, as they would in a build ([`formats::main_format`]).
+fn parse(
+    path: &str,
+    text: &str,
+    main: (usize, usize),
+    set: &[(String, usize)],
+    files: &dyn Provider,
+) -> FileInterfaces {
+    #[cfg(test)]
+    tests::PARSED.with(|count| count.set(count.get() + 1));
+    let one = OneFile { path, text, files, asked: RefCell::new(Vec::new()) };
+    let mut sink = Sink::new();
+    let doc = formats::with(main, set, files, |f| Reading::read(path, &one, &mut sink, f, &[], true));
+    let defs = doc.as_ref().map(defs_of).unwrap_or_default();
+    FileInterfaces { defs, includes: one.asked.into_inner() }
+}
+
+/// The subcircuits of the files a document read defines, as its instances would find them, in
+/// the order of their levels.
+fn defs_of(doc: &HostDocument) -> Vec<Def> {
+    let mut ids: Vec<usize> = doc.subckts.values().chain(doc.foreign_subckts.iter()).copied().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .map(|l| &doc.levels[l])
+        .filter(|lv| lv.kind == LevelKind::Subckt)
+        .map(|lv| Def {
+            name: lv.name.clone(),
+            ports: lv.ports.clone(),
+            params: lv.params.clone(),
+            case_sensitive: lv.case_sensitive,
+        })
+        .collect()
+}
+
+/// What the file at `path` gives, read from `files`: taken from `cache` when it was read from the
+/// same text in the same format, else parsed and kept there. None when it cannot be read.
+fn file_interfaces(
+    path: &str,
+    files: &dyn Provider,
+    set: &[(String, usize)],
+    cache: &mut InterfaceCache,
+    used: &mut Vec<String>,
+) -> Option<Read> {
+    let text = files.read(path)?;
+    let main = formats::main_format(path, &text, None, set, files);
+    let stamp = (fingerprint(&text), main.0);
+    let key = files.path_key(path);
+    used.push(key.clone());
+    if let Some(kept) = cache.files.get(&key).filter(|k| k.stamp == stamp) {
+        return Some(kept.read.clone());
+    }
+    let read = (Rc::new(parse(path, &text, main, set, files)), crate::file_result::hash(&text));
+    cache.files.insert(key, Kept { stamp, read: read.clone() });
+    Some(read)
+}
+
+/// The interfaces of `bindings`, read from `files` with the formats set for files `set`, each
+/// file through the cache of `reading` when there is one. The cache then keeps only the files
+/// these bindings read.
+pub(crate) fn read_interfaces(
+    bindings: &[Binding],
+    files: &dyn Provider,
+    set: &[(String, usize)],
+    reading: Option<&RefCell<ReadingCache>>,
+) -> Vec<Interface> {
+    if bindings.is_empty() {
+        return Vec::new();
+    }
+    let mut own = InterfaceCache::default();
+    let mut held = reading.map(|c| std::mem::take(&mut c.borrow_mut().interfaces));
+    let cache = held.as_mut().unwrap_or(&mut own);
+    let mut used = Vec::new();
+    let out = bindings.iter().map(|b| interface(b, files, set, cache, &mut used)).collect();
+    if let (Some(reading), Some(mut kept)) = (reading, held) {
+        kept.files.retain(|key, _| used.contains(key));
+        reading.borrow_mut().interfaces = kept;
+    }
+    out
+}
+
+/// The interface of one binding ([`read_interfaces`]).
+fn interface(
+    binding: &Binding,
+    files: &dyn Provider,
+    set: &[(String, usize)],
+    cache: &mut InterfaceCache,
+    used: &mut Vec<String>,
+) -> Interface {
+    let path = normalize(&binding.entry.replace('\\', "/"));
+    let mut out = Interface { binding: binding.clone(), ..Interface::default() };
+    let Some((read, text_hash)) = file_interfaces(&path, files, set, cache, used) else {
+        out.error = Some(format!("{} cannot be read", binding.entry));
+        return out;
+    };
+    out.text_hash = text_hash;
+    match read.find(&binding.definition) {
+        Ok(def) => {
+            out.ports = def.ports.clone();
+            out.params = def.params.clone();
+            out.case_sensitive = def.case_sensitive;
+        }
+        Err(n) if n > 1 => {
+            out.error = Some(format!("{} defines {} {n} times", binding.entry, binding.definition));
+        }
+        Err(_) => {
+            // where it is, when a file the entry includes defines it
+            let elsewhere = read.includes.iter().find(|inc| {
+                file_interfaces(inc, files, set, cache, used).is_some_and(|(r, _)| r.find(&binding.definition).is_ok())
+            });
+            out.error = Some(match elsewhere {
+                Some(inc) => format!(
+                    "{} is defined in {inc}, a file the entry includes; a bound definition must be in the \
+                     unit's entry",
+                    binding.definition
+                ),
+                None => format!("{} does not define {}", binding.entry, binding.definition),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::Cell;
+
+    use rnl_runtime::host::Binding;
+    use rnl_runtime::source::MemoryProvider;
+    use rnl_runtime::Options;
+
+    use crate::{build, build_file_cached, BuildOptions, Document, ReadingCache};
+
+    thread_local! {
+        /// How many files an interface reading parsed rather than took, on this thread.
+        pub(crate) static PARSED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn parsed() -> usize {
+        PARSED.with(Cell::get)
+    }
+
+    /// The header of a top file, and a record that holds only when `#X1`'s terminal `out` is on
+    /// `b`: when `#X1` has the ports of `amp`.
+    const HEAD: &str =
+        "* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL { #X1:out @ASSERT-TERMINAL(net=\"b\") }\n";
+
+    fn top(body: &str) -> String {
+        format!("* top\n{HEAD}{body}")
+    }
+
+    const TOP: &str = "X1 a b amp\nX2 c leaf\n.end\n";
+    const AMP: &str = "// amp\nsubckt amp (in out) gain=2\nR1 (in out) resistor r=1k\nends amp\n";
+
+    fn bound(entry: &str, definition: &str) -> Binding {
+        Binding { name: "amp".into(), entry: entry.into(), definition: definition.into(), symbol: None }
+    }
+
+    fn options(bindings: Vec<Binding>, leaves: &[&str]) -> BuildOptions {
+        let runtime =
+            Options { bindings, leaves: leaves.iter().map(|s| s.to_string()).collect(), ..Options::default() };
+        BuildOptions { runtime, svg: false, ..BuildOptions::default() }
+    }
+
+    /// How many pins the instance `name` of the top level is drawn with.
+    fn pins(d: &Document, name: &str) -> usize {
+        let o = d.objects.iter().position(|o| o.name == name && o.level == 0 && o.pin.is_none()).unwrap();
+        d.objects.iter().filter(|p| p.pin.as_ref().is_some_and(|p| p.owner == o)).count()
+    }
+
+    fn errors(d: &Document) -> Vec<&str> {
+        d.diagnostics.iter().filter(|x| x.severity == "error").map(|x| x.message.as_str()).collect()
+    }
+
+    fn told<'a>(d: &'a Document, name: &str) -> Vec<&'a str> {
+        d.diagnostics.iter().filter(|x| x.name == name).map(|x| x.message.as_str()).collect()
+    }
+
+    #[test]
+    fn a_bound_name_takes_the_ports_of_its_definition_and_a_leaf_is_not_hinted() {
+        let files = MemoryProvider::new().with("/w/top.sp", &top(TOP)).with("/w/lib/amp.scs", AMP);
+        let d = build("/w/top.sp", &files, &options(vec![bound("/w/lib/amp.scs", "amp")], &["leaf"])).unwrap();
+        let x1 = d.levels[0].children.iter().find(|c| c.instance == "X1").unwrap();
+        let b = x1.bound.as_ref().unwrap();
+        assert_eq!((b.entry.as_str(), b.definition.as_str(), x1.level), ("/w/lib/amp.scs", "amp", None));
+        assert_eq!(pins(&d, "X1"), 2);
+        assert!(told(&d, "symbol-subckt-undefined").is_empty(), "{:?}", d.diagnostics);
+        assert!(errors(&d).is_empty(), "{:?}", d.diagnostics);
+        // the interface level is not among the Document's levels
+        assert_eq!(d.levels.len(), 1);
+        // without the leaf, its missing definition is hinted as before
+        let d = build("/w/top.sp", &files, &options(vec![bound("/w/lib/amp.scs", "amp")], &[])).unwrap();
+        assert_eq!(told(&d, "symbol-subckt-undefined").len(), 1);
+        // without the binding, X1 has no terminal out
+        let d = build("/w/top.sp", &files, &options(vec![], &["leaf"])).unwrap();
+        assert!(!errors(&d).is_empty());
+    }
+
+    #[test]
+    fn a_bound_name_compares_as_the_instance_file_compares_names() {
+        let files = MemoryProvider::new()
+            .with("/w/top.sp", &top("X1 a b AMP\n.end\n"))
+            .with("/w/top.scs", "// top\n// @RNL(type=\"header\") { @VERSION(\"0.4\") }\nX1 (a b) AMP\n")
+            .with("/w/lib/amp.scs", AMP);
+        let o = options(vec![bound("/w/lib/amp.scs", "amp")], &[]);
+        // SPICE ignores case: bound
+        let d = build("/w/top.sp", &files, &o).unwrap();
+        assert!(errors(&d).is_empty(), "{:?}", d.diagnostics);
+        // Spectre does not: AMP is another name, undefined
+        let d = build("/w/top.scs", &files, &o).unwrap();
+        assert!(d.levels[0].children[0].bound.is_none());
+        assert_eq!(told(&d, "symbol-subckt-undefined").len(), 1);
+    }
+
+    #[test]
+    fn a_binding_that_gives_no_ports_is_an_error_that_says_why() {
+        let files = MemoryProvider::new()
+            .with("/w/top.sp", &top(TOP))
+            .with("/w/lib/amp.scs", AMP)
+            .with("/w/lib/top.scs", "// unit\ninclude \"core.scs\"\n")
+            .with("/w/lib/core.scs", AMP);
+        let cases = [
+            (bound("/w/lib/gone.scs", "amp"), "/w/lib/gone.scs cannot be read"),
+            (bound("/w/lib/amp.scs", "opamp"), "/w/lib/amp.scs does not define opamp"),
+            (
+                bound("/w/lib/top.scs", "amp"),
+                "amp is defined in /w/lib/core.scs, a file the entry includes; a bound definition must be in the \
+                 unit's entry",
+            ),
+        ];
+        for (b, why) in cases {
+            let d = build("/w/top.sp", &files, &options(vec![b], &[])).unwrap();
+            let errors = told(&d, "view-binding-undefined");
+            assert_eq!(errors.len(), 1, "{why}: {:?}", d.diagnostics);
+            assert!(errors[0].contains(why) && errors[0].contains("so X1 is drawn as a box"), "{}", errors[0]);
+            assert!(d.levels[0].children[0].bound.is_some());
+            assert!(told(&d, "symbol-subckt-undefined").len() == 1, "only leaf is undefined: {:?}", d.diagnostics);
+        }
+    }
+
+    #[test]
+    fn a_binding_wins_over_a_definition_of_the_same_name_with_a_hint_and_nodes_are_counted() {
+        let text = top(".subckt amp p q r\n.ends\nX1 a b amp\nX2 a amp\n.end\n");
+        let files = MemoryProvider::new().with("/w/top.sp", &text).with("/w/lib/amp.scs", AMP);
+        let d = build("/w/top.sp", &files, &options(vec![bound("/w/lib/amp.scs", "amp")], &[])).unwrap();
+        assert_eq!(pins(&d, "X1"), 2);
+        assert!(errors(&d).is_empty(), "{:?}", d.diagnostics);
+        let shadows = told(&d, "view-binding-shadows");
+        assert_eq!(shadows.len(), 1);
+        assert!(shadows[0].contains("the subcircuit amp that top.sp defines"), "{}", shadows[0]);
+        let ports = told(&d, "view-binding-ports");
+        assert_eq!(
+            ports,
+            ["X2 has 1 nodes and amp of /w/lib/amp.scs, which amp is bound to, has 2 ports: they are paired in order"]
+        );
+    }
+
+    #[test]
+    fn the_reading_cache_parses_only_the_bound_files_that_changed() {
+        let mut files = MemoryProvider::new()
+            .with("/w/lib/amp.scs", AMP)
+            .with("/w/lib/buf.scs", AMP.replace("amp", "buf").as_str());
+        files.insert("/w/top.sp", &top("X1 a b amp\nX2 a b buf\n.end\n"));
+        let buf =
+            Binding { name: "buf".into(), entry: "/w/lib/buf.scs".into(), definition: "buf".into(), symbol: None };
+        let o = options(vec![bound("/w/lib/amp.scs", "amp"), buf], &[]);
+        let mut cache = ReadingCache::new();
+        let before = parsed();
+        let first = build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+        assert_eq!(parsed() - before, 2);
+        // the same files: nothing parsed; the top file changed: its host read again, no bound file parsed
+        build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+        files.insert("/w/top.sp", &top("X1 a b amp\nX2 a b buf\n* changed\n.end\n"));
+        build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+        assert_eq!(parsed() - before, 2);
+        // one bound file changed: that one parsed again, and the result depends on it
+        files.insert("/w/lib/amp.scs", &AMP.replace("(in out)", "(in out vdd)"));
+        let r = build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+        assert_eq!(parsed() - before, 3);
+        // X1's two nodes now meet three ports
+        assert_eq!(told(&r.document, "view-binding-ports").len(), 1);
+        let hash = |r: &crate::FileResult| {
+            r.inputs.files.iter().find(|f| f.role == "bound" && f.path == "/w/lib/amp.scs").map(|f| f.hash.clone())
+        };
+        assert!(hash(&first).is_some() && hash(&first) != hash(&r));
+        assert_eq!(r.children.iter().filter(|c| c.bound.is_some()).count(), 2);
+        // a cleared cache parses again
+        cache.clear();
+        build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+        assert_eq!(parsed() - before, 5);
+    }
+
+    /// The time a file reading takes with `n` bound children, each its own entry: without a cache,
+    /// through a cache that is cold, through one warm after the top file changed (its host read
+    /// again, no bound file parsed), and with nothing changed. Run with `--release --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_bound_children() {
+        use std::time::Instant;
+        for n in [50, 500] {
+            let mut files = MemoryProvider::new();
+            let mut body = String::new();
+            let mut bindings = Vec::new();
+            for k in 0..n {
+                let entry = format!("/w/lib/u{k}.scs");
+                let mut unit = format!("// unit {k}\nsubckt u{k} (in out vdd vss b0 b1 b2 b3) gain=2\n");
+                for d in 0..40 {
+                    unit.push_str(&format!("M{d} (out in vss vss) nch w=1u l=0.1u\n"));
+                }
+                unit.push_str(&format!("ends u{k}\n"));
+                files.insert(&entry, &unit);
+                body.push_str(&format!("X{k} a b vdd 0 c0 c1 c2 c3 u{k}\n"));
+                bindings.push(Binding { name: format!("u{k}"), entry, definition: format!("u{k}"), symbol: None });
+            }
+            files.insert("/w/top.sp", &format!("* top\n{body}.end\n"));
+            let o = options(bindings, &[]);
+            let time = |f: &mut dyn FnMut()| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_secs_f64() * 1000.0
+            };
+            let unbound = time(&mut || {
+                build_file_cached("/w/top.sp", "top.sp", &files, &options(vec![], &[]), &mut ReadingCache::new())
+                    .unwrap();
+            });
+            let plain = time(&mut || {
+                crate::build_file("/w/top.sp", "top.sp", &files, &o).unwrap();
+            });
+            let mut cache = ReadingCache::new();
+            let cold = time(&mut || {
+                build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+            });
+            files.insert("/w/top.sp", &format!("* top changed\n{body}.end\n"));
+            let warm = time(&mut || {
+                build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+            });
+            let same = time(&mut || {
+                build_file_cached("/w/top.sp", "top.sp", &files, &o, &mut cache).unwrap();
+            });
+            eprintln!(
+                "{n} bound children: unbound {unbound:.1} ms, no cache {plain:.1} ms, cold {cold:.1} ms, \
+                 warm (top changed) {warm:.1} ms, nothing changed {same:.1} ms"
+            );
+        }
+    }
+}

@@ -15,7 +15,7 @@ use rnl_runtime::Interpretation;
 use serde::Serialize;
 
 use crate::document::symbols::inspect_block;
-use crate::{AutoIncludeCandidate, Document, InspectedSymbol};
+use crate::{AutoIncludeCandidate, BoundTo, Document, InspectedSymbol};
 
 /// The version of the shape of [`FileResult`] and of what its hashes are made of: a viewer that
 /// keeps results drops those of another version.
@@ -69,6 +69,11 @@ pub struct FileChild {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<AutoIncludeCandidate>>", optional))]
     pub candidates: Vec<AutoIncludeCandidate>,
+    /// When its name is bound to a subcircuit of another file, as `Child::bound` gives it; left
+    /// out otherwise. `host` is then None.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub bound: Option<BoundTo>,
 }
 
 /// What a reading of one file depends on: with the core, its version and the options of the
@@ -103,8 +108,10 @@ pub struct FileInputs {
 pub struct FileInput {
     /// "body", the file read; "context", a file above it, whose rules and definitions reach it
     /// (10.1); "symbol", a file that defines a subcircuit it instantiates, or a file above that
-    /// one; "package", a package file read.
-    #[cfg_attr(test, ts(type = "\"body\" | \"context\" | \"symbol\" | \"package\""))]
+    /// one; "bound", a file that a name it instantiates is bound to, read for its ports
+    /// ([`rnl_runtime::Options::bindings`]), as its binding names it; "package", a package file
+    /// read.
+    #[cfg_attr(test, ts(type = "\"body\" | \"context\" | \"symbol\" | \"bound\" | \"package\""))]
     pub role: &'static str,
     /// The file as the document names it (`SourceFile::path`); a package by its path as the files
     /// given name it, a bundled one under `<bundled>/`, such as `<bundled>/0.4/rnl-std-all.rnl`.
@@ -175,7 +182,7 @@ pub struct SubcktSymbol {
 }
 
 /// The first 16 hexadecimal digits of the SHA-256 of `text`.
-fn hash(text: &str) -> String {
+pub(crate) fn hash(text: &str) -> String {
     hex(&sha256(text.as_bytes()))[..16].to_string()
 }
 
@@ -235,6 +242,7 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
                 file: host.map(|h| doc.levels[h].file.clone()),
                 title: host.map(|h| doc.levels[h].title()),
                 candidates,
+                bound: BoundTo::of(doc, inst),
             });
         }
     }
@@ -285,6 +293,14 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
         let Some(h) = c.host else { continue };
         for f in above(h) {
             add("symbol", &f, text_of(&f), None);
+        }
+    }
+    // the files the names it instantiates are bound to, by the text their interfaces were read from
+    for b in children.iter().filter_map(|c| c.bound.as_ref()) {
+        let Some(i) = doc.interfaces.iter().find(|i| i.binding.entry == b.entry) else { continue };
+        if !i.text_hash.is_empty() && !inputs.iter().any(|x| x.role == "bound" && x.path == b.entry) {
+            let hash = i.text_hash.clone();
+            inputs.push(FileInput { role: "bound", path: b.entry.clone(), hash, narrow: None, bundled: false });
         }
     }
     // the packages read, as a frontend can tell those it has from those bundled with the core

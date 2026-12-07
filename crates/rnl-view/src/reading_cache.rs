@@ -42,6 +42,8 @@ pub struct ReadingCache {
     reading: Option<KeptReading>,
     /// The places of the free words of the records of the last Document built through the cache.
     pub(crate) semantics: crate::document::Semantics,
+    /// What the files bound to by the last reading through the cache gave ([`crate::interfaces`]).
+    pub(crate) interfaces: crate::interfaces::InterfaceCache,
 }
 
 impl ReadingCache {
@@ -55,6 +57,7 @@ impl ReadingCache {
         self.counts = rnl_runtime::AuthoredCounts::default();
         self.reading = None;
         self.semantics = crate::document::Semantics::default();
+        self.interfaces = crate::interfaces::InterfaceCache::default();
     }
 
     /// Keep the reading of a file of `key`, which asked `asked` of the files, and whose Document
@@ -150,13 +153,15 @@ pub(crate) fn with_counts<T>(
     out
 }
 
-/// The settings a host document is read with besides its files: the entry, the dialect asked for
-/// and the formats set for files ([`crate::BuildOptions`]).
+/// The settings a host document is read with besides its files: the entry, the dialect asked for,
+/// the formats set for files ([`crate::BuildOptions`]) and the bindings of its names
+/// ([`rnl_runtime::Options::bindings`]).
 #[derive(Clone, PartialEq)]
 pub(crate) struct HostKey {
     pub entry: String,
     pub dialect: Option<String>,
     pub formats: BTreeMap<String, String>,
+    pub bindings: Vec<rnl_runtime::host::Binding>,
 }
 
 /// A host document kept, with the questions its reading asked and their answers.
