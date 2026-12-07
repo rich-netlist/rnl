@@ -34,7 +34,7 @@ use std::sync::LazyLock;
 
 use rnl_runtime::diag::Sink;
 use rnl_runtime::host::format::Reading;
-use rnl_runtime::host::{file_name, package, Binding, FileFormat, HostDocument};
+use rnl_runtime::host::{package, Binding, FileFormat, HostDocument};
 use rnl_runtime::model::LevelView;
 use rnl_runtime::previous::{solve_status, Previous, SolveStatus};
 use rnl_runtime::problem::LevelProblem;
@@ -756,19 +756,14 @@ pub fn catalog(files: &dyn Provider, options: &CatalogOptions) -> Catalog {
     catalog::catalog(&Workspace::new(files), options)
 }
 
-/// Is the entry Spectre? By `dialect`, by the `.scs` extension, or a `simulator lang=spectre`
-/// near the top.
+/// Is the entry Spectre? By `dialect`, else by its lines ([`rnl_runtime::host::scan`]): its first
+/// line that only Spectre reads, a `simulator lang=spectre` near the top, or the `.scs` extension
+/// when no line decides.
 pub fn is_spectre(entry: &str, text: &str, dialect: Option<&str>) -> bool {
     if let Some(d) = dialect {
         return d == "spectre";
     }
-    if extension(entry).is_some_and(|e| e.eq_ignore_ascii_case("scs")) {
-        return true;
-    }
-    text.lines().take(50).any(|l| {
-        let l = l.trim().to_lowercase();
-        l.starts_with("simulator") && l.contains("lang") && l.contains("spectre")
-    })
+    rnl_runtime::host::scan::scan(entry, text).spectre()
 }
 
 /// How the files of a netlist are read: the format of the entry, as `dialect` names it, and the
@@ -844,10 +839,12 @@ fn read_host_from(
     let path = slashed(entry);
     let main = entry_format_in(entry, (dialect, set), files)?;
     let set = formats::set_formats(set, files)?;
+    let main_set = formats::main_set(&path, dialect, &set, files);
     // the names are bound before Auto Include looks for those no file defines: a bound one is not
     let interfaces = interfaces::read_interfaces(bindings, files, &set, cache);
     let doc = library::resolve(&path, files, sink, |extra, sink| {
-        let mut doc = formats::with(main, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))?;
+        let mut doc =
+            formats::with(main, main_set, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))?;
         if !interfaces.is_empty() {
             doc.bind(interfaces.clone());
         }
@@ -1220,15 +1217,6 @@ fn slashed(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// The extension of a path's file name, as `std::path::Path::extension` gives it.
-fn extension(path: &str) -> Option<&str> {
-    let name = file_name(path);
-    match name.rfind('.') {
-        Some(k) if k > 0 => Some(&name[k + 1..]),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1488,20 +1476,23 @@ R1 p q 1k
 
     #[test]
     fn the_dialect_can_be_given() {
-        // Spectre's instance syntax; without the override, the `.sp` name says SPICE
-        let text = "// t\nr1 (a 0) resistor r=1k\n";
+        // lines that both languages read; without the override, the `.sp` name guesses SPICE
+        let text = "* t\nx1 a b cell\n";
         let files = MemoryProvider::new().with("chain.sp", text);
         let guessed = build("chain.sp", &files, &BuildOptions::default()).unwrap();
         assert_eq!(guessed.dialect, "spice");
         let options = BuildOptions { dialect: Some("spectre".into()), ..BuildOptions::default() };
         let given = build("chain.sp", &files, &options).unwrap();
         assert_eq!(given.dialect, "spectre");
-        assert!(given.objects.iter().any(|o| o.kind == "instance" && o.name == "r1"), "{:?}", given.objects);
+        assert!(given.objects.iter().any(|o| o.kind == "instance" && o.name == "x1"), "{:?}", given.objects);
         // and the other way round
-        let files = MemoryProvider::new().with("chain.scs", "* t\nR1 a 0 1k\n.end\n");
+        let files = MemoryProvider::new().with("chain.scs", text);
         let options = BuildOptions { dialect: Some("spice".into()), ..BuildOptions::default() };
         assert_eq!(build("chain.scs", &files, &options).unwrap().dialect, "spice");
         assert_eq!(build("chain.scs", &files, &BuildOptions::default()).unwrap().dialect, "spectre");
+        // a line that only Spectre reads tells it, whatever the name
+        let files = MemoryProvider::new().with("chain.sp", "// t\nr1 (a 0) resistor r=1k\n");
+        assert_eq!(build("chain.sp", &files, &BuildOptions::default()).unwrap().dialect, "spectre");
     }
 
     #[test]
@@ -1602,15 +1593,9 @@ R1 p q 1k
     }
 
     #[test]
-    fn extensions_are_those_of_the_file_name() {
-        assert_eq!(extension("a/b.SCS"), Some("SCS"));
-        assert_eq!(extension("a.d/b"), None);
-        assert_eq!(extension("a/.rnl"), None);
-        assert_eq!(extension(r"x\y.rnl"), Some("rnl"));
-    }
-
-    #[test]
-    fn spectre_by_option_extension_or_simulator_statement() {
+    fn spectre_by_option_lines_extension_or_simulator_statement() {
+        assert!(is_spectre("a.sp", "* t\nR1 (a 0) resistor r=1k\n", None));
+        assert!(!is_spectre("a.scs", "* t\nR1 a 0 1k\n", None));
         assert!(is_spectre("a.SCS", "", None));
         assert!(!is_spectre("a.scs", "", Some("spice")));
         assert!(is_spectre("a.sp", "", Some("spectre")));

@@ -112,8 +112,12 @@ fn checked_index(name: &str, path: &str) -> Result<usize, String> {
 }
 
 /// The format a file is read with when none is set for it, by its path and its text: the first
-/// that claims it, else SPICE. A `.scs` file, or one with a `simulator lang=spectre` among its first
-/// 50 lines, as the PDKs write their model libraries, is Spectre; a file whose first record is a
+/// that claims it, else SPICE. A netlist is told by its lines ([`rnl_runtime::host::scan`]): the
+/// first that only SPICE or only Spectre reads decides, line 1 only when nothing else does or when
+/// it is a `simulator` statement, and the suffix is the guess when no line decides, `.scs` for
+/// Spectre; a file with a `simulator lang=spectre` among its first 50 lines, as the PDKs write their
+/// model libraries, is Spectre's whatever it starts in. A line that neither reads, before any
+/// decides, is an error of the reading, which reads the file with the guess. A file whose first record is a
 /// header record with PACKAGE at the start of a line is a package file, and so is a `.rnl` file whose
 /// first record starts a line, or that is empty, while one whose records are in comments is a
 /// netlist; a file whose suffix marks a hardware description language, such as `.va`, is text, which
@@ -163,6 +167,12 @@ pub(crate) fn main_format(
     (chosen(path, set, files).unwrap_or(default), default)
 }
 
+/// Whether a format is set for the main file at `path`: by the formats set for files, or by the
+/// `dialect` of the reading ([`main_format`]).
+pub(crate) fn main_set(path: &str, dialect: Option<&str>, set: &[(String, usize)], files: &dyn Provider) -> bool {
+    dialect.is_some() || chosen(path, set, files).is_some()
+}
+
 /// The format set for the file at `path`, if any.
 fn chosen(path: &str, set: &[(String, usize)], files: &dyn Provider) -> Option<usize> {
     if set.is_empty() {
@@ -173,20 +183,23 @@ fn chosen(path: &str, set: &[(String, usize)], files: &dyn Provider) -> Option<u
 }
 
 /// Read with the formats of `FORMATS`: the main file with `main`, whose default is `main_default`
-/// ([`main_format`]), each included file whose format is set with that one, and every other
-/// included file by its own path and text ([`detect_format`]), its default.
+/// ([`main_format`]) and which `main_set` says is set for it, each included file whose format is
+/// set with that one, and every other included file by its own path and text ([`detect_format`]),
+/// its default.
 pub(crate) fn with<T>(
     (main, main_default): (usize, usize),
+    main_set: bool,
     set: &[(String, usize)],
     files: &dyn Provider,
     read: impl FnOnce(&Formats) -> T,
 ) -> T {
     let choose = |path: &str, text: &str, is_main: bool| {
         if is_main {
-            (main, main_default)
+            (main, main_default, main_set)
         } else {
             let default = detected(path, text);
-            (chosen(path, set, files).unwrap_or(default), default)
+            let chosen = chosen(path, set, files);
+            (chosen.unwrap_or(default), default, chosen.is_some())
         }
     };
     let list: &[&dyn Format] = &FORMATS;

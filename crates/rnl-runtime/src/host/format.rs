@@ -86,10 +86,14 @@ impl<T> Found<T> {
 pub struct Formats<'a> {
     pub list: &'a [&'a dyn Format],
     /// The index in `list` of the format of a file, by its path as the reading resolved it, its
-    /// text, and whether it is the main file; and the index of the one it would have when none is
-    /// set for it.
-    pub choose: &'a dyn Fn(&str, &str, bool) -> (usize, usize),
+    /// text, and whether it is the main file; the index of the one it would have when none is set
+    /// for it; and whether one is set for it.
+    pub choose: &'a dyn Fn(&str, &str, bool) -> Choice,
 }
+
+/// The format of a file as [`Formats::choose`] gives it: its index, the index of the one it would
+/// have when none is set for it, and whether one is set for it.
+pub type Choice = (usize, usize, bool);
 
 /// One reading of a netlist: the document its files are read into, and what the formats share
 /// while they read.
@@ -147,7 +151,7 @@ impl<'a> Reading<'a> {
     ) -> Option<HostDocument> {
         let path = normalize(path);
         let text = provider.read(&path)?;
-        let (k, default) = (formats.choose)(&path, &text, true);
+        let (k, default, set) = (formats.choose)(&path, &text, true);
         let format = formats.list[k];
         let dialect = format.dialect();
         let fname = file_name(&path).to_string();
@@ -170,7 +174,9 @@ impl<'a> Reading<'a> {
             readings: 1,
             told_too_many: false,
         };
-        cx.note_format(&fname, k, default);
+        if cx.note_format(&fname, k, default) && !set {
+            cx.tell_undecided(&path, &text, k);
+        }
         let stack = [format!("{}#", provider.path_key(&path))];
         format.read_file(
             &mut cx,
@@ -224,12 +230,13 @@ impl<'a> Reading<'a> {
         self.doc.file_format(file).map_or(self.doc.dialect.name == name, |f| f.format == name)
     }
 
-    fn note_format(&mut self, file: &str, k: usize, default: usize) {
+    fn note_format(&mut self, file: &str, k: usize, default: usize) -> bool {
         let format = self.formats.list[k];
         if !self.used.contains(&k) {
             self.used.push(k);
         }
-        if !self.doc.file_formats.iter().any(|f| f.file == file) {
+        let new = !self.doc.file_formats.iter().any(|f| f.file == file);
+        if new {
             self.doc.file_formats.push(FileFormat {
                 file: file.to_string(),
                 format: format.name().to_string(),
@@ -238,6 +245,26 @@ impl<'a> Reading<'a> {
         }
         if format.name() != self.doc.dialect.name {
             self.doc.file_dialects.entry(file.to_string()).or_insert_with(|| format.dialect());
+        }
+        new
+    }
+
+    /// Tell, once for a file, that no format is set for the netlist at `path` and that its lines
+    /// do not tell SPICE from Spectre: one of them, before any decides, is neither's
+    /// ([`super::scan`]). The file is read all the same, with the format `k` that was guessed.
+    fn tell_undecided(&mut self, path: &str, text: &str, k: usize) {
+        let format = self.formats.list[k];
+        if !matches!(format.name(), "spice" | "spectre") {
+            return;
+        }
+        if let Some(no) = super::scan::scan(path, text).neither {
+            let shown = self.display(path);
+            let message = format!(
+                "the lines of `{}` do not tell SPICE from Spectre: line {no} is neither's; it is read as {}; set its format to read it otherwise",
+                file_name(&shown),
+                format.title()
+            );
+            self.sink.error(codes::HOST_FORMAT_UNDECIDED, message, Some(Loc::line(&shown, no)));
         }
     }
 
@@ -326,8 +353,10 @@ impl<'a> Reading<'a> {
         lv.include_site = explicit.then(|| Loc::line(fname, no));
         let child = self.doc.add_level(lv, Some(cur));
         self.readings += 1;
-        let (k, default) = (self.formats.choose)(&full, &text, false);
-        self.note_format(&display, k, default);
+        let (k, default, set) = (self.formats.choose)(&full, &text, false);
+        if self.note_format(&display, k, default) && !set {
+            self.tell_undecided(&full, &text, k);
+        }
         let mut st = stack.to_vec();
         st.push(key);
         let read = FileRead { path: &full, text: &text, level: child, circ, main: false, stack: &st, section };

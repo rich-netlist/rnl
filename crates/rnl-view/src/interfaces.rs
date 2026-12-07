@@ -123,7 +123,8 @@ fn parse(
     tests::PARSED.with(|count| count.set(count.get() + 1));
     let one = OneFile { path, text, files, asked: RefCell::new(Vec::new()) };
     let mut sink = Sink::new();
-    let doc = formats::with(main, set, files, |f| Reading::read(path, &one, &mut sink, f, &[], true));
+    // its diagnostics are not kept, so whether its format is set is not asked
+    let doc = formats::with(main, true, set, files, |f| Reading::read(path, &one, &mut sink, f, &[], true));
     let defs = doc.as_ref().map(defs_of).unwrap_or_default();
     FileInterfaces { defs, includes: one.asked.into_inner() }
 }

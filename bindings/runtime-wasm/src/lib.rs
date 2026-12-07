@@ -1333,7 +1333,8 @@ R1 a 0 1k
             answer(json!({ "bundled": true }))["bundled"],
             serde_json::to_value(rnl_view::bundled_listed()).unwrap()
         );
-        // the library index reads with them: a `.scs` file written in SPICE defines its subcircuit
+        // the library index reads with them: a `.scs` file written in SPICE defines its subcircuit,
+        // its lines telling SPICE, and nothing when it is set to text
         let lib = json!({ "/lib/cells.scs": ".subckt cell p n\nR1 p n 1k\n.ends\n" });
         let update = |formats: Value| {
             answer(
@@ -1346,7 +1347,9 @@ R1 a 0 1k
             answer(request)["document"]["levels"].as_array().unwrap().iter().any(|l| l["title"] == "cell")
         };
         assert_eq!(update(json!({})), json!({ "library": [] }));
-        assert!(!build(json!({})));
+        assert!(build(json!({})));
+        update(json!({ "/lib/cells.scs": "text" }));
+        assert!(!build(json!({ "/lib/cells.scs": "text" })));
         update(json!({ "/lib/cells.scs": "spice" }));
         assert!(build(json!({ "/lib/cells.scs": "spice" })));
     }

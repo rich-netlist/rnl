@@ -408,12 +408,16 @@ fn paths_compare_as_the_workspace_under_the_texts_in_memory_compares_them() {
 
 #[test]
 fn the_library_index_reads_its_files_with_their_formats() {
-    // a `.scs` file written in SPICE: as Spectre, it defines nothing
+    // a `.scs` file written in SPICE: its lines tell it, and it defines its subcircuit; set to
+    // text, it defines nothing
     let files = MemoryProvider::new()
         .with("/top.sp", "* top\nX1 a 0 cell\n.end\n")
         .with("/lib/cells.scs", ".subckt cell p n\nR1 p n 1k\n.ends\n");
     let paths = vec!["/lib/cells.scs".to_string()];
     let mut index = LibraryIndex::default();
+    index.update(&paths, &files, false);
+    assert_eq!(rnl_runtime::source::LibraryLookup::candidates(&index, "cell", false).len(), 1);
+    index.set_formats(set(&[("/lib/cells.scs", "text")]));
     index.update(&paths, &files, false);
     assert!(rnl_runtime::source::LibraryLookup::candidates(&index, "cell", false).is_empty());
     index.set_formats(set(&[("/lib/cells.scs", "spice")]));
@@ -798,4 +802,56 @@ fn check_of_a_package_file_of_any_suffix() {
     let (code, out, _) = rnl(&["check", &top, "--format", &format!("{top}=rnl")]);
     assert_eq!(code, 1);
     assert!(out.contains("top.sp has no header record with @PACKAGE and is not a package (2.7, 16.2)"), "{out}");
+}
+
+#[test]
+fn a_file_whose_lines_are_spectres_is_read_as_spectre_whatever_its_suffix() {
+    // the switch on line 1: the file starts in Spectre mode, and line 1 is no title
+    let text = "simulator lang=spectre\n// @RNL(type=\"header\") { @VERSION(\"0.4\") }\nR1 (a 0) resistor r=1k\n";
+    let files = MemoryProvider::new().with("/w/t.net", text);
+    let d = build("/w/t.net", &files, &[]);
+    assert_eq!(formats_of(&d), [("t.net", Some("spectre"), Some("spectre"))]);
+    assert!(loud(&d).is_empty(), "{:?}", loud(&d));
+    assert_eq!(d.objects.iter().filter(|o| o.kind == "instance").map(|o| o.name.as_str()).collect::<Vec<_>>(), ["R1"]);
+    // its first line that only Spectre reads, after a title
+    assert_eq!(rnl_view::detect_format("/w/t.sp", "my amp\nR1 (a 0) resistor r=1k\n"), "spectre");
+    // an included file that nothing after its line 1 decides: line 1 does
+    let files = MemoryProvider::new()
+        .with("/w/top.scs", "// top\ninclude \"part.inc\"\nR1 (a b) resistor r=1k\n")
+        .with("/w/part.inc", "R2 (b 0) resistor r=2k\n");
+    let d = build("/w/top.scs", &files, &[]);
+    assert_eq!(formats_of(&d)[1], ("part.inc", Some("spectre"), Some("spectre")));
+    assert!(loud(&d).is_empty(), "{:?}", loud(&d));
+}
+
+#[test]
+fn a_file_whose_lines_are_spices_is_read_as_spice_whatever_its_suffix() {
+    let files = MemoryProvider::new().with("/w/t.scs", "* t\n.subckt inv a y\nR1 a y 1k\n.ends\n");
+    let d = build("/w/t.scs", &files, &[]);
+    assert_eq!(formats_of(&d), [("t.scs", Some("spice"), Some("spice"))]);
+    assert!(loud(&d).is_empty(), "{:?}", loud(&d));
+    // a file that no line decides keeps the guess of its suffix
+    assert_eq!(rnl_view::detect_format("/w/t.scs", "* t\nX1 a b inv\n"), "spectre");
+    assert_eq!(rnl_view::detect_format("/w/t.sp", "* t\nX1 a b inv\n"), "spice");
+}
+
+#[test]
+fn a_line_that_neither_language_reads_is_an_error_and_the_file_is_read_all_the_same() {
+    let text = "* t\n@RNL { }\nR1 a 0 1k\n.end\n";
+    let files = MemoryProvider::new().with("/w/t.sp", text);
+    let d = build("/w/t.sp", &files, &[]);
+    let told: Vec<_> = said(&d).into_iter().filter(|x| x.0 == "error").collect();
+    assert_eq!(
+        told,
+        [(
+            "error",
+            "t.sp",
+            2,
+            "the lines of `t.sp` do not tell SPICE from Spectre: line 2 is neither's; it is read as SPICE; set its format to read it otherwise"
+        )]
+    );
+    assert_eq!(d.objects.iter().filter(|o| o.kind == "instance").map(|o| o.name.as_str()).collect::<Vec<_>>(), ["R1"]);
+    // with its format set, nothing is told
+    let d = build("/w/t.sp", &files, &[("/w/t.sp", "spice")]);
+    assert!(!errors(&d).iter().any(|e| e.contains("do not tell SPICE from Spectre")), "{:?}", errors(&d));
 }
