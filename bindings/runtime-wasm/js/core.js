@@ -32,6 +32,14 @@
  * @property {boolean} [primitives] Give each level's primitives; false when not given.
  * @property {boolean} [status] Give each level its solve status, `solve`, what a frontend decides
  *   from whether to solve it: "fixed", "unsolved", "solved" or "stale"; false when not given.
+ * @property {{ name: string, entry: string, definition: string, symbol?: string }[]} [bindings] The
+ *   names the instances of the build's own files name, bound to subcircuits of other files, read for
+ *   their ports alone: a library read in place. Instances that name `name` take the ports of
+ *   `definition` as the file `entry` defines it, and give `Child.bound`; a binding comes before a
+ *   definition of the same name, and Auto Include does not look for it. Empty when not given.
+ * @property {string[]} [leaves] The subcircuit names meant to stay outside a library read in place:
+ *   an instance of one that no file defines is drawn as a box, with no hint of a missing include.
+ *   Empty when not given.
  * @property {boolean} [lazy_unplaced] Leave the drawings of the objects without a position,
  *   `Level.unplaced[].svg` and `primitives`, out of the Document and keep them to give on request
  *   (`drawings`), until the next build that asks for it; false, the Document carrying them, when

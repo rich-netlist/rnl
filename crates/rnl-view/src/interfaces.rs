@@ -369,6 +369,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn auto_include_does_not_look_for_a_bound_name() {
+        // the Library defines amp twice and leaf once; amp is bound, leaf is not
+        let files = MemoryProvider::new()
+            .with("/w/top.sp", &top(TOP))
+            .with("/w/lib/amp.scs", AMP)
+            .with("/w/other/a.inc", "* a\n.subckt amp p q\n.ends\n")
+            .with("/w/other/b.inc", "* b\n.subckt amp p q\n.ends\n")
+            .with("/w/other/leaf.inc", "* leaf\n.subckt leaf p\n.ends\n");
+        let mut index = crate::LibraryIndex::default();
+        let paths: Vec<String> = ["/w/other/a.inc", "/w/other/b.inc", "/w/other/leaf.inc"].map(String::from).to_vec();
+        assert!(index.update(&paths, &files, false).is_empty());
+        let library = crate::LibraryProvider { files: &files, index: &index, enabled: true };
+        let o = options(vec![bound("/w/lib/amp.scs", "amp")], &[]);
+        let d = build("/w/top.sp", &library, &o).unwrap();
+        let x1 = d.levels[0].children.iter().find(|c| c.instance == "X1").unwrap();
+        assert!(x1.bound.is_some() && x1.candidates.is_empty());
+        assert!(!d.diagnostics.iter().any(|x| x.message.contains("is defined 2 times in the Library")));
+        assert!(errors(&d).is_empty(), "{:?}", d.diagnostics);
+        // leaf is included as before; the reading depends on the Library through it alone
+        let paths: Vec<&str> = d.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["top.sp", "other/leaf.inc"]);
+        let r = crate::build_file("/w/top.sp", "top.sp", &library, &o).unwrap();
+        assert!(r.inputs.library);
+        // with leaf bound too, nothing is looked for
+        let leaf =
+            Binding { name: "leaf".into(), entry: "/w/other/leaf.inc".into(), definition: "leaf".into(), symbol: None };
+        let o = options(vec![bound("/w/lib/amp.scs", "amp"), leaf], &[]);
+        let r = crate::build_file("/w/top.sp", "top.sp", &library, &o).unwrap();
+        assert!(!r.inputs.library);
+        let paths: Vec<&str> = r.document.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["top.sp"]);
+    }
+
+    #[test]
     fn the_reading_cache_parses_only_the_bound_files_that_changed() {
         let mut files = MemoryProvider::new()
             .with("/w/lib/amp.scs", AMP)

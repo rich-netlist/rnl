@@ -116,12 +116,12 @@ pub struct Request {
     /// The names the instances of the build's own files name, bound to subcircuits of other
     /// files, read for their ports alone: a library read in place, one unit at a time
     /// ([`rnl_runtime::Options::bindings`]). A binding comes before a definition of the same name
-    /// in the files read. None when not given.
+    /// in the files read. Empty when not given.
     #[serde(default)]
     pub bindings: Vec<BindingRequest>,
     /// The subcircuit names meant to stay outside a library read in place: an instance of one that
     /// no file defines is drawn as a box, with no hint of a missing include
-    /// ([`rnl_runtime::Options::leaves`]). None when not given.
+    /// ([`rnl_runtime::Options::leaves`]). Empty when not given.
     #[serde(default)]
     pub leaves: Vec<String>,
     /// Leave the drawings of the objects without a position out of the Document and keep them to

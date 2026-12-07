@@ -319,9 +319,10 @@ pub(crate) fn resolve(
         for lv in &doc.levels {
             for inst in &lv.instances {
                 let Some(model) = inst.model.as_deref() else { continue };
-                // a name some definition has, or more than one, is no subcircuit to look for
+                // a name some definition has, or more than one, is no subcircuit to look for, nor is
+                // one bound to the interface of another file
                 let found = doc.subckt_candidates(model, doc.rules(&inst.file).case_sensitive);
-                if !inst.is_subckt || !found.is_empty() {
+                if !inst.is_subckt || !found.is_empty() || doc.bound_of(inst).is_some() {
                     continue;
                 }
                 let key = if inst.case_sensitive { model.to_string() } else { model.to_lowercase() };

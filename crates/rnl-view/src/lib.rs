@@ -844,14 +844,16 @@ fn read_host_from(
     let path = slashed(entry);
     let main = entry_format_in(entry, (dialect, set), files)?;
     let set = formats::set_formats(set, files)?;
+    // the names are bound before Auto Include looks for those no file defines: a bound one is not
+    let interfaces = interfaces::read_interfaces(bindings, files, &set, cache);
     let doc = library::resolve(&path, files, sink, |extra, sink| {
-        formats::with(main, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))
+        let mut doc = formats::with(main, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))?;
+        if !interfaces.is_empty() {
+            doc.bind(interfaces.clone());
+        }
+        Some(doc)
     });
-    let mut doc = doc.ok_or_else(|| cannot_read(files, &path, entry))?;
-    if !bindings.is_empty() {
-        doc.bind(interfaces::read_interfaces(bindings, files, &set, cache));
-    }
-    Ok(doc)
+    doc.ok_or_else(|| cannot_read(files, &path, entry))
 }
 
 /// The format `entry` is read in, by its name: the one set for it in `formats`, else the one

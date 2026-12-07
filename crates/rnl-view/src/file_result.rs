@@ -323,7 +323,8 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
         .all()
         .iter()
         .any(|g| g.code == codes::VIEW_AUTOINCLUDE_ADDED && g.loc.as_ref().is_some_and(|l| l.file == file));
-    let library = added || children.iter().any(|c| c.host.is_none());
+    // a bound name is not looked for in the Library
+    let library = added || children.iter().any(|c| c.host.is_none() && c.bound.is_none());
 
     // the diagnostics of reading the document that are about files it does not depend on are left
     // out: the outline gives them
