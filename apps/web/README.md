@@ -47,6 +47,47 @@ A project, a gallery design and a manifest of links have one manifest format, fo
 - **Display settings.** A manifest may propose display settings, `display`: the view of its `level` (`{ "fit": true }`, or `{ "center": [x, y], "scale": k }` in the drawing's units and pixels per unit), the `background` (`light` or `dark`), `colors` of the colour scheme by their names, whether `names`, `roles`, `usages`, `currents`, `origins`, `flylines`, `net-labels`, `layout`, `skeleton-parts` and `skeleton-wires` are shown, and the `grid` (`none`, `dots` or `lines`). `?manifest=`, Load Manifest and Open Project list those it has, each with a box ticked, and apply the ones kept: they hold while a file of the manifest (or of the project) is shown, go back to your own settings for another file and come back, unasked, with a file of it again; they are never written into your settings, and a setting you change meanwhile is yours. The view is set when the manifest is opened. A setting this viewer does not know is told and kept. Download Project, Save Project and Download Manifest ask whether to write the display settings shown into it. Embedded viewers do not apply them: an embedded drawing sets its display through its URL parameters or messages ([Embedding](#embedding)).
 - A project's archive holds at most 5000 files and 1 GiB, and a file may be larger than a fetched manifest allows. The web opens projects of at most 256 MB, as its WebAssembly core holds a project's texts several times over; a larger one is to be opened in the desktop viewer.
 
+### Libraries read in place (format 2)
+
+*Planned: no viewer reads format 2 yet. This describes the format, so that the tools that write it and the viewers that will read it agree.*
+
+Format 2 describes a library of units, such as one an external tool keeps, so that the viewers open it where it is: no file is copied or rewritten, and nothing is written beside it. The tool that keeps the library writes the manifest; the viewers know only the manifest, never the library's own format. Everything format 1 has stays, with the same meaning (`title`, `author`, `source`, `files`, `base`, `pool`, `formats`, `level`, `settings`, `display`); format 2 adds the units and what they share.
+
+- **Units.** `units` maps an opaque id to a unit. The id is any string of 1 to 256 characters and means nothing else: it is not a path and not a hash, and two ids are equal only as strings. A unit has:
+  - `dir`, its folder, and `entry`, its netlist in that folder; the files the entry includes are read as they are, relative to it;
+  - `definitions`, the names of the subcircuits it defines, which other units may use; a unit with none is only an entry, such as a test bench;
+  - `symbol`, optionally, the RNL package file its instances are drawn with, and `label`, optionally, the name the viewers show for it;
+  - `uses`, which binds the names its netlist instantiates to other units: `{ "name": "id" }` for the unit's only definition, or `{ "name": { "unit": "id", "definition": "name" } }` when it has several. A name need not be the definition's own name.
+- **Entries.** `entries` lists the ids of the units offered to open, in order; the first opens when the manifest is opened, at `level` when it gives one. A unit that is not an entry is reached by descending into it.
+- **Each unit is read alone.** A unit is built as its own document: its entry and what it includes, with the library's packages and search paths. A bound instance is drawn with the symbol of the unit it is bound to and has that unit's ports; descending into it opens that unit, as crossing into another file does today. So two units may define the same name, and a library may hold several versions of one subcircuit: what a name means is decided per unit, by its `uses`, never in one namespace for the whole library. The symbol files of the units a unit uses are read in its build as inline copies, so two symbol packages of the same name and version do not meet. Diagnostics name the unit's own files and lines. Where the names of two units shown clash, the breadcrumb and the Hierarchy add the unit's `label`, else its id.
+- **Names are matched as the netlist's language matches them**: a name in `uses` matches an instance's subcircuit name as the parent's host language compares names, without case in SPICE and CDL, and in Spectre exactly, after its escapes (`a\-b` is `a-b`). A key is written as the name means, with no escapes.
+- **Leaves.** A name not in `uses` is found as in any build: in the unit's own files, then in the library's search paths and packages. `leaves`, for the library, lists the names that are meant to stay outside it, such as cells of another library that is not given; their instances are drawn with the symbol found by name, or as an instance without a definition, and are not reported as missing files. Devices, models and modules found by name need no entry.
+- **What the units share.** `packageDirs` lists the folders of the packages every unit is built with, and `searchPaths` the folders searched for bare includes, each in its order of precedence: the first that has a package or a file wins. `pool` keeps its meaning.
+- **Paths.** Every path is relative: `dir`, `symbol`, `packageDirs` and `searchPaths` to the manifest's folder, `entry` to its unit's `dir`. A manifest read from local files may name folders outside its own, such as a library that a workspace reaches, but never a hidden one (a name that starts with a dot), the root of the file system or the user's home folder; a path is checked as the file system resolves it, so a link counts where it leads. The local viewer allows the folders the manifest names, and nothing above them. On the web, the folder the user chose holds everything: a unit outside it cannot be read there, and the error names the unit. A manifest fetched from an address keeps format 1's rules: its files are listed in `files`, with no `..`.
+- **Hashes.** A file fetched from an address must have its SHA-256 and size, which are checked, as in format 1. Files read in place need neither, as they are read as they are now; a hash given is checked. Reload reads the manifest again, and the files of the unit shown and the symbols it uses.
+- **Opening.** The desktop and local viewers open a manifest given on the command line or with File › Open, known by its content, not its name; the web opens a folder, and the user picks a manifest in it.
+- **Limits and errors.** At most 10 000 units, 100 000 names bound in all, and a manifest of 256 MiB; past one, the error names the limit. A `uses` that names a unit or a definition the manifest has not, or a short binding to a unit with several definitions, is an error that names the unit and the name; so is a cycle of `uses`, a unit that comes back to itself, which the error names in order. The figures are to be confirmed by measurement before the viewers read format 2.
+
+A small library: a test bench and two comparators that both define `strongarm_comp`.
+
+```json
+{
+  "format": 2,
+  "title": "Comparators",
+  "entries": ["tb"],
+  "packageDirs": ["shared/packages"],
+  "searchPaths": ["shared/models"],
+  "leaves": ["nch_lvt", "pch_lvt"],
+  "units": {
+    "tb": { "dir": "benches/tb", "entry": "tb.scs", "uses": { "dut_fast": "cmp-a", "dut_low_power": { "unit": "cmp-b", "definition": "strongarm_comp" } } },
+    "cmp-a": { "dir": "units/cmp-a", "entry": "cmp.scs", "definitions": ["strongarm_comp"], "symbol": "interfaces/cmp/symbol.rnl", "label": "comparator, fast" },
+    "cmp-b": { "dir": "units/cmp-b", "entry": "cmp.scs", "definitions": ["strongarm_comp", "latch"], "symbol": "interfaces/cmp/symbol.rnl", "label": "comparator, low power",
+      "uses": { "dyn_latch": { "unit": "cmp-b-latch", "definition": "latch_v2" } } },
+    "cmp-b-latch": { "dir": "units/latch", "entry": "latch.scs", "definitions": ["latch_v2"] }
+  }
+}
+```
+
 ## Touch and small screens
 
 - **On the drawing**, one finger drags the view, two zoom it around their middle as they spread or pinch, and drag it as their middle moves; a tap does what a click does (a finger may move about 10 pixels and still tap) and a double tap what a double click does, once: the page tells taps itself, as WebKit makes no double click of them. Gestures on the drawing neither scroll nor zoom the page; elsewhere the browser may zoom the page. A finger shows no hover names. The mouse, the wheel and the keys are as on a desktop, on a laptop with a touch screen too.
