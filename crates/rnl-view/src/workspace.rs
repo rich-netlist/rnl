@@ -111,6 +111,9 @@ impl Provider for Opened {
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(path)
     }
+    fn too_large(&self, path: &str) -> bool {
+        self.files.too_large(path)
+    }
     fn package_files(&self) -> Vec<String> {
         self.searched().package_files()
     }
@@ -137,6 +140,9 @@ struct Prefixed<'a> {
 impl Provider for Prefixed<'_> {
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(&format!("{}{path}", self.prefix))
+    }
+    fn too_large(&self, path: &str) -> bool {
+        self.files.too_large(&format!("{}{path}", self.prefix))
     }
     fn path_key(&self, path: &str) -> String {
         self.files.path_key(path)

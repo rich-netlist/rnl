@@ -83,6 +83,15 @@ test("an error is thrown with the core's message", () => {
   assert.equal(core.build(untitled).path, "untitled-1");
 });
 
+test("a request with a file larger than the core reads is refused before it is sent", () => {
+  const big = "*".repeat(256 * 1024 * 1024 + 1);
+  const request = { entry: "/w/top.sp", files: { "/w/top.sp": NETLIST, "/w/big.inc": big } };
+  assert.throws(() => core.build(request), {
+    message: "cannot read /w/big.inc: it is larger than 256 MiB, a limit of this implementation (1.6)",
+  });
+  assert.equal(core.build(untitled).path, "untitled-1");
+});
+
 test("a lone surrogate becomes U+FFFD, as TextEncoder makes it", () => {
   const [high, low, replacement, backslash] = [char(0xd800), char(0xdc00), char(0xfffd), char(0x5c)];
   const d = core.build({ entry: `/w/${low}.sp`, files: { [`/w/${low}.sp`]: `* ${high}\n.end\n` } });

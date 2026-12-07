@@ -348,6 +348,9 @@ impl Provider for Noting<'_> {
         }
         Some(text)
     }
+    fn too_large(&self, path: &str) -> bool {
+        self.files.too_large(path)
+    }
 
     fn package_files(&self) -> Vec<String> {
         self.files.package_files()
@@ -1079,7 +1082,7 @@ fn same_problem_as_whole(alone: &Interpretation, whole: &Interpretation, level: 
 fn text_of(r: &Interpretation, files: &dyn Provider, file: &str, path: &str) -> Result<String, String> {
     match r.doc.source(file) {
         Some(t) => Ok(t.to_string()),
-        None => files.read(path).ok_or_else(|| format!("cannot read {path}")),
+        None => files.read(path).ok_or_else(|| rnl_runtime::source::cannot_read(files, path, path)),
     }
 }
 

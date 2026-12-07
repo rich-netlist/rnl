@@ -20,10 +20,39 @@ pub trait LibraryLookup {
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition>;
 }
 
+/// How large a file a reading reads may be, in bytes (1.6): 256 MiB, as large as the viewers
+/// save. A larger file, or a device that does not end, is not read: [`Provider::read`] gives none,
+/// and [`Provider::too_large`] says why. The largest real netlists and model libraries are tens of
+/// MiB, and a reading keeps a few copies of each file's text.
+pub const MOST_FILE_BYTES: usize = 256 << 20;
+
+/// That `what`, the file at `path`, cannot be read, and that it is larger than
+/// [`MOST_FILE_BYTES`] when `provider` says so.
+pub fn cannot_read(provider: &dyn Provider, path: &str, what: &str) -> String {
+    if provider.too_large(path) {
+        format!("cannot read {what}: {}", too_large(MOST_FILE_BYTES))
+    } else {
+        format!("cannot read {what}")
+    }
+}
+
+/// Why a file is not read when it is larger than `limit` bytes.
+pub fn too_large(limit: usize) -> String {
+    format!("it is larger than {} MiB, a limit of this implementation (1.6)", limit >> 20)
+}
+
 /// Supplies file contents and the tool's package directories (16.2).
 pub trait Provider {
-    /// The text of a file, or None when it does not exist or cannot be read.
+    /// The text of a file, or None when it does not exist, cannot be read, or is larger than
+    /// [`MOST_FILE_BYTES`].
     fn read(&self, path: &str) -> Option<String>;
+
+    /// Whether the file at `path` is there but larger than [`MOST_FILE_BYTES`], so that
+    /// [`Provider::read`] gives none: asked only to say why a file is not read. A provider that
+    /// wraps another gives its answer.
+    fn too_large(&self, _path: &str) -> bool {
+        false
+    }
 
     /// The `.rnl` files in the tool's package directories, in directory order (16.2).
     fn package_files(&self) -> Vec<String> {
@@ -70,6 +99,9 @@ impl Provider for FilePool<'_> {
     }
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(path)
+    }
+    fn too_large(&self, path: &str) -> bool {
+        self.files.too_large(path)
     }
     fn package_files(&self) -> Vec<String> {
         let mut out: Vec<_> = self.paths.iter().filter(|p| p.to_ascii_lowercase().ends_with(".rnl")).cloned().collect();
@@ -170,7 +202,11 @@ impl MemoryProvider {
 
 impl Provider for MemoryProvider {
     fn read(&self, path: &str) -> Option<String> {
-        self.files.get(&normalize(path)).cloned()
+        self.files.get(&normalize(path)).filter(|t| t.len() <= MOST_FILE_BYTES).cloned()
+    }
+
+    fn too_large(&self, path: &str) -> bool {
+        self.files.get(&normalize(path)).is_some_and(|t| t.len() > MOST_FILE_BYTES)
     }
 
     fn package_files(&self) -> Vec<String> {
@@ -226,8 +262,21 @@ impl Provider for Layered<'_> {
     fn path_key(&self, path: &str) -> String {
         self.layers.last().map_or_else(|| path.to_string(), |p| p.path_key(path))
     }
+    /// The text of the first layer that has the file; none when the first that has it has it
+    /// larger than [`MOST_FILE_BYTES`].
     fn read(&self, path: &str) -> Option<String> {
-        self.layers.iter().find_map(|p| p.read(path))
+        for p in &self.layers {
+            if let Some(text) = p.read(path) {
+                return Some(text);
+            }
+            if p.too_large(path) {
+                return None;
+            }
+        }
+        None
+    }
+    fn too_large(&self, path: &str) -> bool {
+        self.layers.iter().any(|p| p.too_large(path))
     }
 
     fn package_files(&self) -> Vec<String> {

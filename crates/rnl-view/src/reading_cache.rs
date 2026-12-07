@@ -171,6 +171,7 @@ struct KeptHost {
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) enum Asked {
     Read(String, Option<String>),
+    TooLarge(String, bool),
     PathKey(String, String),
     PackageFiles(Vec<String>),
     PackageCandidates(String, Vec<String>),
@@ -190,6 +191,7 @@ impl Hash for Asked {
         std::mem::discriminant(self).hash(h);
         match self {
             Asked::Read(path, text) => (path, text).hash(h),
+            Asked::TooLarge(path, large) => (path, large).hash(h),
             Asked::PathKey(path, key) => (path, key).hash(h),
             Asked::PackageFiles(found) => found.hash(h),
             Asked::PackageCandidates(name, found) | Asked::IncludeCandidates(name, found) => (name, found).hash(h),
@@ -211,6 +213,7 @@ impl Asked {
     fn again(&self, files: &dyn Provider) -> Asked {
         match self {
             Asked::Read(path, _) => Asked::Read(path.clone(), files.read(path)),
+            Asked::TooLarge(path, _) => Asked::TooLarge(path.clone(), files.too_large(path)),
             Asked::PathKey(path, _) => Asked::PathKey(path.clone(), files.path_key(path)),
             Asked::PackageFiles(_) => Asked::PackageFiles(files.package_files()),
             Asked::PackageCandidates(name, _) => Asked::PackageCandidates(name.clone(), files.package_candidates(name)),
@@ -246,6 +249,11 @@ impl Provider for Noting<'_> {
         let text = self.files.read(path);
         self.asked.borrow_mut().push(Asked::Read(path.to_string(), text.clone()));
         text
+    }
+    fn too_large(&self, path: &str) -> bool {
+        let large = self.files.too_large(path);
+        self.asked.borrow_mut().push(Asked::TooLarge(path.to_string(), large));
+        large
     }
     fn path_key(&self, path: &str) -> String {
         let key = self.files.path_key(path);

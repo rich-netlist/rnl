@@ -82,6 +82,18 @@ pub fn read(cx: &mut Reading, h: &HdlInclude) {
     }
     let (full, text) = resolve_include(cx.provider, &h.path, &h.target, cx.sink, at.clone());
     let Some(text) = text.or_else(|| cx.provider.read(&full)) else {
+        if cx.provider.too_large(&full) {
+            cx.sink.error(
+                codes::HOST_FILE_TOO_LARGE,
+                format!(
+                    "the Verilog-A file {} is not read: {}",
+                    h.target,
+                    crate::source::too_large(crate::source::MOST_FILE_BYTES)
+                ),
+                Some(at),
+            );
+            return;
+        }
         cx.sink.warning(
             codes::HOST_VERILOGA_NOT_FOUND,
             format!("the Verilog-A file {} cannot be found; its modules give no block symbol (2.9)", h.target),

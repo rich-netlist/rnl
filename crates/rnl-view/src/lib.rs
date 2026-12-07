@@ -37,7 +37,7 @@ use rnl_runtime::host::{file_name, package, FileFormat, HostDocument};
 use rnl_runtime::model::LevelView;
 use rnl_runtime::previous::{solve_status, Previous, SolveStatus};
 use rnl_runtime::problem::LevelProblem;
-use rnl_runtime::source::{dirname, normalize, prefer_filename, Provider};
+use rnl_runtime::source::{cannot_read, dirname, normalize, prefer_filename, Provider};
 use rnl_runtime::writeback::record_type;
 use rnl_runtime::{Interpretation, Options};
 
@@ -505,7 +505,7 @@ fn build_file_with(
 pub fn symbols(entry: &str, file: &str, files: &dyn Provider, options: &BuildOptions) -> Result<FileSymbols, String> {
     let ws = Workspace::with_formats(files, &options.formats);
     if ws.read(&slashed(entry)).is_none() {
-        return Err(format!("cannot read {entry}"));
+        return Err(cannot_read(&ws, &slashed(entry), entry));
     }
     let runtime =
         Options { only_file: Some(file.to_string()), symbols_only: true, problems: false, ..options.runtime.clone() };
@@ -538,7 +538,7 @@ fn build_in<T>(
 ) -> Result<Built<T>, String> {
     let ws = Workspace::with_formats(files, &options.formats).cached(cache);
     if ws.read(&slashed(entry)).is_none() {
-        return Err(format!("cannot read {entry}"));
+        return Err(cannot_read(&ws, &slashed(entry), entry));
     }
     let reading = (options.dialect.as_deref(), &options.formats);
     // a reading taken notes the files it missed, as reading again would
@@ -731,7 +731,7 @@ fn outline_in(
 ) -> Result<Outline, String> {
     let ws = Workspace::with_formats(files, &options.formats).cached(cache);
     let path = slashed(entry);
-    let Some(text) = ws.read(&path) else { return Err(format!("cannot read {entry}")) };
+    let Some(text) = ws.read(&path) else { return Err(cannot_read(&ws, &path, entry)) };
     let reading = (options.dialect.as_deref(), &options.formats);
     let (main, default) = entry_format_in(entry, reading, &ws)?;
     if formats::name(main) == package::NAME {
@@ -829,7 +829,7 @@ fn read_host_from(
     let doc = library::resolve(&path, files, sink, |extra, sink| {
         formats::with(main, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))
     });
-    doc.ok_or_else(|| format!("cannot read {entry}"))
+    doc.ok_or_else(|| cannot_read(files, &path, entry))
 }
 
 /// The format `entry` is read in, by its name: the one set for it in `formats`, else the one
@@ -847,7 +847,7 @@ pub fn entry_format(
 /// The format of `entry` and its default, by index ([`formats::main_format`]).
 fn entry_format_in(entry: &str, (dialect, set): Formats, ws: &dyn Provider) -> Result<(usize, usize), String> {
     let path = slashed(entry);
-    let text = ws.read(&path).ok_or_else(|| format!("cannot read {entry}"))?;
+    let text = ws.read(&path).ok_or_else(|| cannot_read(ws, &path, entry))?;
     let set = formats::set_formats(set, ws)?;
     Ok(formats::main_format(&path, &text, dialect, &set, ws))
 }
@@ -1162,6 +1162,12 @@ impl Provider for Workspace<'_> {
             }
         }
         text
+    }
+    fn too_large(&self, path: &str) -> bool {
+        if path.starts_with(BUNDLED_DIR) {
+            return false;
+        }
+        self.files.too_large(path)
     }
 
     /// The files set to the format `rnl`, the frontend's package directories, then the bundled

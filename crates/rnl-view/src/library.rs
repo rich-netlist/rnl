@@ -276,6 +276,9 @@ impl Provider for LibraryProvider<'_> {
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(path)
     }
+    fn too_large(&self, path: &str) -> bool {
+        self.files.too_large(path)
+    }
     fn package_files(&self) -> Vec<String> {
         self.files.package_files()
     }

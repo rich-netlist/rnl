@@ -34,6 +34,9 @@ impl Provider for LoadingProvider<'_> {
         }
         text
     }
+    fn too_large(&self, path: &str) -> bool {
+        self.inner.too_large(path)
+    }
 
     fn package_files(&self) -> Vec<String> {
         self.inner.package_files()

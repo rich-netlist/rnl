@@ -245,8 +245,9 @@ impl<'a> Reading<'a> {
     /// `path`) into the level `cur`, its elements outside subcircuits into `circ`, with the format
     /// chosen for it: a file level for it, below `cur`; `section`, only that library section of it.
     /// `explicit`: an include directive, not an automatic include. A file that includes itself, as
-    /// the provider compares paths ([`Provider::path_key`]), that cannot be found, or that would be
-    /// read more than [`MOST_INCLUDE_DEPTH`] deep or past [`MOST_FILE_READINGS`], is an error.
+    /// the provider compares paths ([`Provider::path_key`]), that cannot be found, that is larger
+    /// than [`crate::source::MOST_FILE_BYTES`], or that would be read more than
+    /// [`MOST_INCLUDE_DEPTH`] deep or past [`MOST_FILE_READINGS`], is an error.
     #[allow(clippy::too_many_arguments)]
     pub fn include(
         &mut self,
@@ -296,6 +297,17 @@ impl<'a> Reading<'a> {
             return;
         }
         let Some(text) = text.or_else(|| self.provider.read(&full)) else {
+            if self.provider.too_large(&full) {
+                self.sink.error(
+                    codes::HOST_FILE_TOO_LARGE,
+                    format!(
+                        "the included file {target} is not read: {}",
+                        crate::source::too_large(crate::source::MOST_FILE_BYTES)
+                    ),
+                    Some(Loc::line(fname, no)),
+                );
+                return;
+            }
             self.sink.error(
                 codes::HOST_INCLUDE_NOT_FOUND,
                 format!("the included file {target} cannot be found"),
