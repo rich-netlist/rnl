@@ -27,13 +27,13 @@ pub struct Roots {
 pub const MAX_FILE: u64 = 256 * 1024 * 1024;
 
 /// Whether a path has a hidden part: a name that starts with a dot.
-fn hidden(path: &Path) -> bool {
+pub fn hidden(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
 }
 
 /// Whether a folder is too broad to give to the page for a file it chose: the root of the file system, the user's home
 /// folder, or one that holds it. The user may give one with `--allow`, which is theirs to say.
-fn broad(dir: &Path) -> bool {
+pub fn broad(dir: &Path) -> bool {
     dir.parent().is_none() || home().and_then(|h| canonical(&h)).is_some_and(|h| h.starts_with(dir))
 }
 
@@ -78,6 +78,19 @@ fn simple(path: PathBuf) -> PathBuf {
     path
 }
 
+/// A file the page chose, as the file system resolves it: a regular file, with no hidden part in its path, and not too
+/// large to read. Nothing is allowed by it.
+pub fn chosen_file(file: &Path) -> Result<PathBuf, String> {
+    let real = canonical(file).filter(|f| f.is_file()).ok_or_else(|| format!("{} is not a file", file.display()))?;
+    if hidden(&real) {
+        return Err("a hidden file, or one in a hidden folder, is not opened".into());
+    }
+    if std::fs::metadata(&real).is_ok_and(|m| m.len() > MAX_FILE) {
+        return Err(format!("{} is too large", real.display()));
+    }
+    Ok(real)
+}
+
 impl Roots {
     /// Allow a folder, and everything below it that is not hidden. A folder already allowed, or below one, adds nothing.
     pub fn allow(&self, dir: &Path) -> Result<(), String> {
@@ -109,24 +122,23 @@ impl Roots {
     /// hidden part in its path. Its folder is allowed as for a file of the command line, unless that folder is too broad,
     /// and then the file alone is.
     pub fn open_file(&self, file: &Path) -> Result<PathBuf, String> {
-        let real =
-            canonical(file).filter(|f| f.is_file()).ok_or_else(|| format!("{} is not a file", file.display()))?;
-        if hidden(&real) {
-            return Err("a hidden file, or one in a hidden folder, is not opened".into());
-        }
-        if std::fs::metadata(&real).is_ok_and(|m| m.len() > MAX_FILE) {
-            return Err(format!("{} is too large", real.display()));
-        }
+        let real = chosen_file(file)?;
         let dir = real.parent().ok_or_else(|| format!("{} has no folder", real.display()))?;
         if broad(dir) {
-            let mut files = self.files.lock().map_err(|e| e.to_string())?;
-            if !files.contains(&real) {
-                files.push(real.clone());
-            }
+            self.allow_one(&real)?;
         } else {
             self.allow_file(&real)?;
         }
         Ok(real)
+    }
+
+    /// Allow the file `real`, as the file system resolves it, alone.
+    pub fn allow_one(&self, real: &Path) -> Result<(), String> {
+        let mut files = self.files.lock().map_err(|e| e.to_string())?;
+        if !files.iter().any(|f| f == real) {
+            files.push(real.to_path_buf());
+        }
+        Ok(())
     }
 
     /// A folder the page chose to include: not the root, the user's home folder or one that holds it, and with no hidden

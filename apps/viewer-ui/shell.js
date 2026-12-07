@@ -168,12 +168,15 @@
  * @property {(path: string) => Promise<Uint8Array>} [readFile] The desktop and the local program: the bytes of a file on disk.
  * @property {{ projectBytes?: number }} [projectLimits] Web: the largest project it opens, smaller than the desktop's.
  * @property {() => Promise<{ name: string, text: string } | null>} [pickManifest] Web: the manifest file the user chooses.
- * @property {() => Promise<{ root: string, manifests: { path: string, name: string, size: number, read: () => Promise<string> }[], sourceFor: (path: string) => Source } | null>} [pickLibrary]
+ * @property {() => Promise<{ root: string, manifests: { path: string, name: string, size: number, read: () => Promise<string>, open?: () => Promise<{ sourceFor: (path: string) => Source }> }[], sourceFor: (path: string) => Source } | null>} [pickLibrary]
  *   The folder the user chooses for File > Open Library Folder (library-open.js): the folder as the shell names it,
- *   the JSON files in it that may be its manifest, and the source of a file of it; null when none is chosen.
+ *   the JSON files in it that may be its manifest, and the source of a file of it; null when none is chosen. A
+ *   manifest's `open`, where the shell has it (local), makes the library's folders readable once it is chosen, and
+ *   gives the source of a file of it.
  * @property {(path: string) => Promise<{ text: string, sourceFor: (path: string) => Source } | null>} [libraryManifest]
- *   Desktop: the text of the file at `path` when it is a library's manifest, by its content, and the source of a
- *   file of the library; null for any other file, which opens as itself (open.js `openChosen`).
+ *   Desktop and local: the text of the file at `path` when it is a library's manifest, by its content, and the source
+ *   of a file of the library; null for any other file, which opens as itself (open.js `openChosen`). It throws an error
+ *   with `refused` when the shell refuses to open the library, such as the local program for a folder it names.
  * @property {(json: object, name: string) => Source} [sourceFromManifestJson] Web: the source of a manifest a file gave.
  * @property {(name: string, text: string) => Promise<void>} [saveManifest] Web: download a manifest of links.
  * @property {(request: { doc: object, level: number, title: string, overlays: object, source: Source, edits: Object<string, string>, preview?: boolean }) => Promise<string>} [exportSvg]

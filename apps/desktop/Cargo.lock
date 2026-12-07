@@ -2979,6 +2979,7 @@ version = "0.6.5"
 dependencies = [
  "rnl-files",
  "rnl-runtime",
+ "rnl-view",
  "serde",
  "serde_json",
 ]

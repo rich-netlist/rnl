@@ -146,10 +146,11 @@ export async function pickAndOpen(kind) {
 /**
  * Open a file the user chose to open (File > Open, the command line, Open With): a library's manifest, which the shell
  * tells by its content (`shell.libraryManifest`), opens the library (library-open.js); any other file opens as itself.
+ * A shell that cannot tell opens the file as itself; one that refuses the library (an error with `refused`) says why.
  */
 export async function openChosen(source) {
   const manifest = source?.path && !source.unit && shell.libraryManifest
-    ? await shell.libraryManifest(source.path).catch(() => null) : null;
+    ? await shell.libraryManifest(source.path).catch((error) => (error?.refused ? { error } : null)) : null;
   if (manifest) return (await import("./library-open.js")).openManifestFile(manifest, source);
   return openSource(source, false);
 }
