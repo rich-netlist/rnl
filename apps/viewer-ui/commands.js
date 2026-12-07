@@ -37,6 +37,7 @@ import { toggleLayout } from "./layout-frame.js";
 import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { netlistColors } from "./netlist-colors.js";
 import { downloadManifest, openManifest, openProject, saveProject } from "./project.js";
+import { openLibraryFolder } from "./library-open.js";
 import { exportImage } from "./export-image.js";
 import { $ } from "./util.js";
 import { nativeMenus, nativeOs } from "./native-menu.js";
@@ -125,6 +126,7 @@ export function command(id, options = {}) {
     case "open-project": return openProject();
     case "download-manifest": return downloadManifest();
     case "load-manifest": return openManifest();
+    case "open-library": return openLibraryFolder();
     case "save-as": saveAs(); break;
     case "export-svg": return exportImage("svg");
     case "export-png": return exportImage("png");

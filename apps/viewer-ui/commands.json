@@ -12,6 +12,7 @@
         { "id": "open-url", "label": "Open &URL...", "platforms": ["web"] },
         { "id": "open-project", "label": "Open Projec&t..." },
         { "id": "load-manifest", "label": "Load &Manifest...", "platforms": ["web"] },
+        { "id": "open-library", "label": "Open Librar&y Folder...", "with": "pickLibrary" },
         { "id": "load-clipboard", "label": "Load from &Clipboard...", "keys": ["Ctrl+Shift+V"] },
         { "id": "reload", "label": "&Reload", "keys": ["F5"] },
         { "id": "reload-library", "label": "Reload Li&brary" },
