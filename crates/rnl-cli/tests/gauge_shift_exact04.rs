@@ -1,6 +1,6 @@
 //! A level whose absolute coordinates on an axis are solved in a frame shifted by the first of them
 //! keeps the others where they are written: an axis whose coordinates the shift does not keep
-//! exactly is solved as written, and coordinates at this implementation's limit, 10^6 units from 0
+//! exactly is solved as written, and coordinates at this implementation's limit, 1,000,000 units from 0
 //! (1.6), are moved back where they are written.
 use std::path::Path;
 
