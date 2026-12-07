@@ -18,7 +18,7 @@ E1 out 0 inp inn 1e5
 *   %input_order = {%p_inp %p_inn} @ORDER("top-to-bottom");
 *   # @SET-SYMBOL(terminals=[[1, "inp"], [2, "inn"], [3, "out"]]) $OPAMP
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:87227728b961906f.2a73977131ef0e05") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:87227728b961906f.58ad9544448e9c82") {
 *   %ground_stub_E1_n = $GROUND_STUB @ATTACH(gap=3) #E1::n;
 *   #E1 @PLACE(11, 1) => @ORIENT("R0");
 *   %p_inp @PLACE(1, 2) => @ORIENT("R0");
@@ -88,14 +88,14 @@ R1 lpn n1 10k
 *   /* only the source is oriented */
 *   %source_orient = #VIN @ORIENT("R0");
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f06454d411e4df5e.7fdf93c1b94bd358", numbering="b51115dbf9ce92f4") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f06454d411e4df5e.45854646433a3155", numbering="f7fe14a757870c2e") {
 *   %ground_stub_VIN_n = $GROUND_STUB @ATTACH(gap=3) #VIN::n;
 *   %ground_stub_XOA1_inp = $GROUND_STUB @ATTACH(gap=3) #XOA1::inp;
 *   %ground_stub_XOA2_inp = $GROUND_STUB @ATTACH(gap=3) #XOA2::inp;
 *   %ground_stub_XOA3_inp = $GROUND_STUB @ATTACH(gap=3) #XOA3::inp;
-*   %rt1 = (19, 9);
-*   %rt2 = (19, 15);
-*   %rt3 = (19, 21);
+*   %rt1 = (19, 15);
+*   %rt2 = (19, 21);
+*   %rt3 = (19, 28);
 *   %rt4 = (30, 8);
 *   %rt5 = (30, 9);
 *   %rt6 = (30, 15);
@@ -104,8 +104,8 @@ R1 lpn n1 10k
 *   %rt9 = (50, 15);
 *   %rt10 = (59, 15);
 *   %rt11 = (70, 15);
-*   #VIN @PLACE(8, 6) => @ORIENT("R0");
-*   #RIN @PLACE(14, 9) => @ORIENT("R90");
+*   #VIN @PLACE(8, 25) => @ORIENT("R0");
+*   #RIN @PLACE(14, 28) => @ORIENT("R90");
 *   #RQ @PLACE(26, 21) => @ORIENT("R90");
 *   #C1 @PLACE(26, 15) => @ORIENT("R90");
 *   #XOA1 @PLACE(25, 8) => @ORIENT("MX");
@@ -115,7 +115,7 @@ R1 lpn n1 10k
 *   #R3 @PLACE(54, 15) => @ORIENT("R90");
 *   #R4 @PLACE(66, 15) => @ORIENT("R90");
 *   #XOA3 @PLACE(65, 8) => @ORIENT("MX");
-*   #R1 @PLACE(26, 27) => @ORIENT("R270");
+*   #R1 @PLACE(26, 28) => @ORIENT("R270");
 *   %p_bp @PLACE(30, 0) => @ORIENT("R90");
 *   %p_lp @PLACE(50, 0) => @ORIENT("R90");
 *   %lossy_rc @PLACE(26, 18);
@@ -130,21 +130,21 @@ R1 lpn n1 10k
 *   %matched_caps @PLACE(34, 0);
 *   %#8 @PLACE(34, 0);
 *   %ground_stub_VIN_n @PLACE(34, 0);
-*   %ground_stub_VIN_n::g @PLACE(8, 2) => @ORIENT("R0");
+*   %ground_stub_VIN_n::g @PLACE(8, 21) => @ORIENT("R0");
 *   %ground_stub_XOA1_inp @PLACE(34, 0);
 *   %ground_stub_XOA1_inp::g @PLACE(19, 5) => @ORIENT("R0");
 *   %ground_stub_XOA2_inp @PLACE(34, 0);
 *   %ground_stub_XOA2_inp::g @PLACE(39, 5) => @ORIENT("R0");
 *   %ground_stub_XOA3_inp @PLACE(34, 0);
 *   %ground_stub_XOA3_inp::g @PLACE(59, 5) => @ORIENT("R0");
-*   &vin @WIRE(mode="straight") {#VIN::p (8, 9) #RIN::p};
-*   &n1 @WIRE(mode="straight") {#RIN::n %rt1};
+*   &vin @WIRE(mode="straight") {#VIN::p (8, 28) #RIN::p};
+*   &n1 @WIRE(mode="straight") {#RIN::n %rt3};
+*   &n1 @WIRE(mode="straight") {#XOA1::inn (19, 9) %rt1};
 *   &n1 @WIRE(mode="straight") {%rt1 %rt2};
-*   &n1 @WIRE(mode="straight") {%rt1 #XOA1::inn};
+*   &n1 @WIRE(mode="straight") {%rt1 #C1::p};
 *   &n1 @WIRE(mode="straight") {%rt2 %rt3};
-*   &n1 @WIRE(mode="straight") {%rt2 #C1::p};
-*   &n1 @WIRE(mode="straight") {%rt3 (19, 27) #R1::n};
-*   &n1 @WIRE(mode="straight") {%rt3 #RQ::p};
+*   &n1 @WIRE(mode="straight") {%rt2 #RQ::p};
+*   &n1 @WIRE(mode="straight") {%rt3 #R1::n};
 *   &bp @WIRE(mode="straight") {#C1::n %rt6};
 *   &bp @WIRE(mode="straight") {#RQ::n (30, 21) %rt6};
 *   &bp @WIRE(mode="straight") {#XOA1::out %rt4};
@@ -163,15 +163,15 @@ R1 lpn n1 10k
 *   &n3 @WIRE(mode="straight") {#R3::n %rt10};
 *   &n3 @WIRE(mode="straight") {%rt10 (59, 9) #XOA3::inn};
 *   &n3 @WIRE(mode="straight") {%rt10 #R4::p};
-*   &lpn @WIRE(mode="straight") {#R1::p (70, 27) %rt11};
+*   &lpn @WIRE(mode="straight") {#R1::p (70, 28) %rt11};
 *   &lpn @WIRE(mode="straight") {#R4::n %rt11};
 *   &lpn @WIRE(mode="straight") {#XOA3::out (70, 8) %rt11};
 *   %#10 @WIRE(mode="straight") {#XOA1::inp (19, 7) %ground_stub_XOA1_inp::g::pin};
 *   %#11 @WIRE(mode="straight") {#XOA2::inp (39, 7) %ground_stub_XOA2_inp::g::pin};
 *   %#12 @WIRE(mode="straight") {#XOA3::inp (59, 7) %ground_stub_XOA3_inp::g::pin};
-*   $JUNCTION @ATTACH %rt1 => @PLACE(19, 9);
-*   $JUNCTION @ATTACH %rt2 => @PLACE(19, 15);
-*   $JUNCTION @ATTACH %rt3 => @PLACE(19, 21);
+*   $JUNCTION @ATTACH %rt1 => @PLACE(19, 15);
+*   $JUNCTION @ATTACH %rt2 => @PLACE(19, 21);
+*   $JUNCTION @ATTACH %rt3 => @PLACE(19, 28);
 *   $JUNCTION @ATTACH %rt4 => @PLACE(30, 8);
 *   $JUNCTION @ATTACH %rt5 => @PLACE(30, 9);
 *   $JUNCTION @ATTACH %rt6 => @PLACE(30, 15);

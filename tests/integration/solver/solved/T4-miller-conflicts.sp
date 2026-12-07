@@ -50,7 +50,7 @@ CL out 0 2p
 *   #M6 #M7 @DISTANCE("left-to-right", min=2);
 *   #VIP #VIN @DISTANCE("bottom-to-top", exact=6)
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:38376285f71a8c20.ff0818f645af9069") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:38376285f71a8c20.293e73ebc0eb9c8d") {
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_M7_s = $GROUND_STUB @ATTACH(gap=3) #M7::s;
 *   %ground_stub_VDD_n = $GROUND_STUB @ATTACH(gap=3) #VDD::n;
