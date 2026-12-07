@@ -1,5 +1,6 @@
 //! Describe orders left open by the retained facts.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef};
@@ -44,12 +45,13 @@ fn object_of(r: &PointRef) -> Option<usize> {
 }
 
 pub(crate) fn open_orders(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     groups: &[GroupSettled],
     placed: &Placed,
 ) -> Vec<String> {
-    if !crate::budget::permit(crate::budget::Step::Structure, problem.facts.len()) {
+    if !cx.permit(crate::budget::Step::Structure, problem.facts.len()) {
         return Vec::new();
     }
     let axis_of = |a: &Axis| usize::from(*a == Axis::Y);
@@ -146,10 +148,7 @@ pub(crate) fn open_orders(
             }
         }
         loop {
-            if !crate::budget::permit_size(
-                crate::budget::Step::Structure,
-                crate::budget::product(after.len(), after.len()),
-            ) {
+            if !cx.permit_size(crate::budget::Step::Structure, crate::budget::product(after.len(), after.len())) {
                 return Vec::new();
             }
             let mut grew = false;
@@ -199,8 +198,7 @@ pub(crate) fn open_orders(
     };
     let mut out = Vec::new();
     for g in groups {
-        if !crate::budget::permit_size(crate::budget::Step::Structure, crate::budget::product(g.own.len(), g.all.len()))
-        {
+        if !cx.permit_size(crate::budget::Step::Structure, crate::budget::product(g.own.len(), g.all.len())) {
             return Vec::new();
         }
         let mut pairs: Vec<(usize, usize)> = Vec::new();

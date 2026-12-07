@@ -1,5 +1,6 @@
 //! Detect unobstructed swaps of two routed trees for compacting diagonal crossings.
 
+use crate::budget::Cx;
 use std::collections::BTreeSet;
 
 use num_traits::Zero;
@@ -54,13 +55,14 @@ struct Jog {
 }
 
 pub(super) fn find(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
     routing: &Routing,
     within: Option<&BTreeSet<usize>>,
 ) -> Vec<Found> {
-    if !crate::budget::permit(crate::budget::Step::Structure, problem.objects.len()) {
+    if !cx.permit(crate::budget::Step::Structure, problem.objects.len()) {
         return Vec::new();
     }
     let origins = s.origins(problem, g);
@@ -69,19 +71,19 @@ pub(super) fn find(
     let own = |j: &Jog| [(j.wire, j.at - 1), (j.wire, j.at), (j.wire, j.at + 1)];
     let mut out = Vec::new();
     for axis in 0..2 {
-        let jogs = jogs(routing, axis);
-        if crate::budget::stopped() {
+        let jogs = jogs(cx, routing, axis);
+        if cx.stopped() {
             return out;
         }
         for (i, a) in jogs.iter().enumerate() {
             for b in &jogs[i + 1..] {
-                if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                if !cx.permit(crate::budget::Step::Structure, 1) {
                     return out;
                 }
                 if net(a.wire) == net(b.wire) || own(a).iter().chain(&own(b)).any(|x| used.contains(x)) {
                     continue;
                 }
-                let Some((first, second)) = swap(problem, s, g, &origins, routing, within, axis, a, b) else {
+                let Some((first, second)) = swap(cx, problem, s, g, &origins, routing, within, axis, a, b) else {
                     continue;
                 };
                 used.extend(own(a));
@@ -94,7 +96,7 @@ pub(super) fn find(
     out
 }
 
-fn jogs(routing: &Routing, axis: usize) -> Vec<Jog> {
+fn jogs(cx: Cx<'_>, routing: &Routing, axis: usize) -> Vec<Jog> {
     let across = 1 - axis;
     let mut out = Vec::new();
     for (w, path) in routing.paths.iter().enumerate() {
@@ -103,7 +105,7 @@ fn jogs(routing: &Routing, axis: usize) -> Vec<Jog> {
             continue;
         }
         for j in 1..path.len().saturating_sub(2) {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return out;
             }
             let (p, q, r, t) = (&path[j - 1], &path[j], &path[j + 1], &path[j + 2]);
@@ -134,6 +136,7 @@ fn jogs(routing: &Routing, axis: usize) -> Vec<Jog> {
 
 #[allow(clippy::too_many_arguments)]
 fn swap(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
@@ -175,7 +178,7 @@ fn swap(
         return None;
     }
     let mine = [(first.wire, first.at), (second.wire, second.at)];
-    clear(problem, s, g, origins, routing, within, axis, &mine, &from, &to, first, second)
+    clear(cx, problem, s, g, origins, routing, within, axis, &mine, &from, &to, first, second)
         .then(|| (first.clone(), second.clone()))
 }
 
@@ -201,6 +204,7 @@ fn crosses(x: &([Q; 2], [Q; 2]), y: &([Q; 2], [Q; 2])) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn clear(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
@@ -214,8 +218,7 @@ fn clear(
     first: &Jog,
     second: &Jog,
 ) -> bool {
-    if !crate::budget::permit(crate::budget::Step::Structure, routing.paths.len().saturating_add(problem.objects.len()))
-    {
+    if !cx.permit(crate::budget::Step::Structure, routing.paths.len().saturating_add(problem.objects.len())) {
         return false;
     }
     let across = 1 - axis;
@@ -238,7 +241,7 @@ fn clear(
     for (w, path) in routing.paths.iter().enumerate() {
         let open = nets.contains(&net(w));
         for i in 0..path.len().saturating_sub(1) {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return false;
             }
             let own = mine.iter().any(|&(mw, k)| mw == w && i + 1 >= k && i <= k + 1);
@@ -251,7 +254,7 @@ fn clear(
         }
     }
     for w in 0..problem.wires.len() {
-        if !crate::budget::permit(crate::budget::Step::Structure, problem.wires[w].anchors.len().saturating_mul(3)) {
+        if !cx.permit(crate::budget::Step::Structure, problem.wires[w].anchors.len().saturating_mul(3)) {
             return false;
         }
         use rnl_runtime::problem::PointRef;
@@ -276,7 +279,7 @@ fn clear(
     }
     let overlaps = |b: &[Q; 4]| b[2 + axis] > *from && b[axis] < *to && b[2 + across] > lo && b[across] < hi;
     for k in s.components().filter(|&k| reads(k)) {
-        if !crate::budget::permit(crate::budget::Step::Structure, s.pins(k).len()) {
+        if !cx.permit(crate::budget::Step::Structure, s.pins(k).len()) {
             return false;
         }
         if s.box_at(origins, &g.orient, k).is_some_and(|b| overlaps(&b)) {
@@ -291,7 +294,7 @@ fn clear(
         }
     }
     for (k, _) in s.objects.iter().enumerate().filter(|(k, object)| reads(*k) && !object.left_free) {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             return false;
         }
         for text in s.text_offsets(problem, g, k) {
@@ -304,7 +307,7 @@ fn clear(
     for (w, path) in routing.paths.iter().enumerate() {
         let points = &routing.wires[w].points;
         for (p, wp) in path.iter().zip(points) {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return false;
             }
             if matches!(wp, WirePoint::Branch(_)) && inside(p) {

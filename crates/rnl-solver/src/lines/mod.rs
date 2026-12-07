@@ -13,6 +13,7 @@ mod open;
 mod quality;
 mod rank;
 mod reads;
+use crate::budget::Cx;
 pub(crate) use rank::Rank;
 mod rule;
 mod settle;
@@ -21,6 +22,7 @@ mod virtuals;
 pub(crate) mod written;
 
 fn tree_start(
+    cx: Cx<'_>,
     problem: &rnl_runtime::problem::LevelProblem,
     s: &crate::structure::Structure,
     options: &crate::SolverOptions,
@@ -28,24 +30,32 @@ fn tree_start(
     stop: &crate::tree::Stop,
     allowance: Option<crate::tree::Allowance>,
 ) -> crate::tree::Laid {
-    crate::tree::lay_out_from(crate::tree::Tree::new(problem, s, options).with_line_rank(), work, stop, allowance)
+    crate::tree::lay_out_from(
+        cx,
+        crate::tree::Tree::new(cx, problem, s, options).with_line_rank(),
+        work,
+        stop,
+        allowance,
+    )
 }
 
 pub(crate) fn lay_out(
+    cx: Cx<'_>,
     problem: &rnl_runtime::problem::LevelProblem,
     s: &crate::structure::Structure,
     options: &crate::SolverOptions,
     work: &mut crate::Work,
 ) -> (crate::tree::Laid, engine::LayoutSkeleton) {
-    let limit = crate::budget::current_limit().or(options.run_limit);
+    let limit = cx.current_limit().or(options.run_limit);
     let allowance = tree_allowance(limit, options.tree_work);
-    crate::budget::note_tree_start();
-    let (mut laid, mut skeleton) = engine::lay_out(problem, s, options, work, &crate::tree::Stop::default(), allowance);
+    cx.note_tree_start();
+    let (mut laid, mut skeleton) =
+        engine::lay_out(cx, problem, s, options, work, &crate::tree::Stop::default(), allowance);
     if let Some(note) = current::unmet(problem, s, &laid.placed) {
         laid.notes.push(note);
     }
-    if written::defaults(problem, s, &laid.placed, &mut laid.routing, None, true) {
-        laid.entry = engine::entry(problem, s, &laid.placed, &laid.routing, &laid.entry.code);
+    if written::defaults(cx, problem, s, &laid.placed, &mut laid.routing, None, true) {
+        laid.entry = engine::entry(cx, problem, s, &laid.placed, &laid.routing, &laid.entry.code);
         engine::refresh(problem, s, &laid, &mut skeleton);
     }
     (laid, skeleton)

@@ -1,6 +1,7 @@
 //! Opt-in layout experiments for the independent solver program. These are not values of
 //! SOLVER-CONFIG: the normal solve path and Viewer settings retain their own contract.
 
+use crate::budget::Cx;
 use crate::{Clock, LevelProblem, Solved, SolverOptions};
 
 /// A preview position, with the authored PLACE locations that referred to this origin.
@@ -49,9 +50,9 @@ pub fn compact_drawn_with_clock(
     let (options, warnings, errors) = options.for_problem(problem);
     options.validate()?;
     let (limit, safety) = crate::run_limits(&options, clock);
-    let (mut drawing, budget) = crate::budget::without(|| {
-        crate::budget::with(clock, limit, safety, || compact_drawn(problem, &options, clock))
-    });
+    // no run around it: the context has no budget and no observer
+    let (mut drawing, budget) =
+        crate::budget::Cx::observing(None).with(clock, limit, safety, |cx| compact_drawn(cx, problem, &options, clock));
     drawing.warnings.extend(warnings);
     drawing.errors.extend(errors);
     if drawing.positions.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
@@ -65,30 +66,30 @@ pub fn compact_drawn_with_clock(
     })
 }
 
-fn compact_drawn(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> CompactedDrawing {
+fn compact_drawn(cx: Cx<'_>, problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> CompactedDrawing {
     use crate::{
-        budget::{permit, Step},
+        budget::Step,
         rational::{int, to_f64},
         route::Routing,
     };
     use rnl_runtime::problem::{FactKind, PointRef, Position};
-    let resolved = crate::resolve::resolve(problem, options, clock);
+    let resolved = crate::resolve::resolve(cx, problem, options, clock);
     let mut out = CompactedDrawing {
         errors: resolved.errors.clone(),
         warnings: resolved.warnings.clone(),
         notes: resolved.notes.clone(),
         ..Default::default()
     };
-    if crate::budget::stopped() {
+    if cx.stopped() {
         out.notes.push("compaction preview unavailable: the original drawing's resolution did not finish".into());
         return out;
     }
     let mut work = resolved.work;
-    let structure = crate::structure::analyse(problem, &resolved, options, crate::options::CAPS, &mut work);
+    let structure = crate::structure::analyse(cx, problem, &resolved, options, crate::options::CAPS, &mut work);
     let mut geometry = structure.witness.clone();
     // Use the same anchor origins, pin offsets and scene offsets as normal placement.
     for (&object, anchor) in &structure.anchors {
-        if !permit(Step::Structure, anchor.from.len() + 1) {
+        if !cx.permit(Step::Structure, anchor.from.len() + 1) {
             break;
         }
         for axis in 0..2 {
@@ -112,7 +113,7 @@ fn compact_drawn(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Cl
             }
         }
     }
-    if crate::budget::stopped() {
+    if cx.stopped() {
         out.notes.push("compaction preview unavailable: reading the original drawing did not finish".into());
         return out;
     }
@@ -127,7 +128,7 @@ fn compact_drawn(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Cl
     let keep =
         |fact: usize| !matches!(problem.facts[fact].kind, FactKind::Place { .. } | FactKind::PointCoordinate { .. });
     let (made, _, notes) =
-        crate::skeleton::compact(problem, &structure, &placed, &Routing::default(), &keep, options, &mut work);
+        crate::skeleton::compact(cx, problem, &structure, &placed, &Routing::default(), &keep, options, &mut work);
     out.notes.extend(notes);
     out.relaxed_fact_indices = structure.kept.iter().copied().filter(|&f| !keep(f)).collect();
     out.preserved_fact_indices = structure.kept.iter().copied().filter(|&f| keep(f)).collect();
@@ -176,10 +177,8 @@ pub fn solve_skeleton_with_clock(
     if rounds > SKELETON_ROUNDS {
         return Err(format!("skeleton rounds must be between 0 and {SKELETON_ROUNDS}"));
     }
-    let mut solved = crate::budget::without(|| {
-        crate::solve_isolated(problem, None, options, clock, false, |p, o, c| {
-            crate::driver::solve_skeleton(p, o, c, rounds)
-        })
+    let mut solved = crate::solve_isolated(problem, None, options, clock, false, |cx, p, o, c| {
+        crate::driver::solve_skeleton(cx, p, o, c, rounds)
     });
     if let Some(canonical) = &mut solved.report.canonical_options {
         canonical.push_str(&format!(";experimental=skeleton:{rounds}"));

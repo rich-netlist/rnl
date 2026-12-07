@@ -46,6 +46,7 @@
 // Used by `resolve`; what only the coordinate LP uses (minimisation) waits for stage S3.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -559,19 +560,19 @@ impl<T: Clone + Ord> Simplex<T> {
     /// single term with coefficient 1, otherwise the slack variable of a row, made the first
     /// time the form is seen.
     #[cfg(test)]
-    pub(crate) fn add_row(&mut self, e: &LinExpr) -> Var {
-        match self.add_row_inner(e, false) {
+    pub(crate) fn add_row(&mut self, cx: Cx<'_>, e: &LinExpr) -> Var {
+        match self.add_row_inner(cx, e, false) {
             Ok(v) => v,
             Err(_) => unreachable!("unchecked row addition"),
         }
     }
 
     /// Like [`Self::add_row`], charging the tableau growth of a new row to the shared work budget.
-    fn try_add_row(&mut self, e: &LinExpr) -> Result<Var, Failure<T>> {
-        self.add_row_inner(e, true)
+    fn try_add_row(&mut self, cx: Cx<'_>, e: &LinExpr) -> Result<Var, Failure<T>> {
+        self.add_row_inner(cx, e, true)
     }
 
-    fn add_row_inner(&mut self, e: &LinExpr, metered: bool) -> Result<Var, Failure<T>> {
+    fn add_row_inner(&mut self, cx: Cx<'_>, e: &LinExpr, metered: bool) -> Result<Var, Failure<T>> {
         let terms = &e.terms;
         if let [(v, a)] = terms.as_slice() {
             if a.is_one() {
@@ -586,7 +587,7 @@ impl<T: Clone + Ord> Simplex<T> {
                 .iter()
                 .map(|(v, _)| self.vars[*v].row.map_or(1u64, |r| self.rows[r].terms.len().max(1) as u64))
                 .fold(0u64, u64::saturating_add);
-            if !crate::budget::permit_size(crate::budget::Step::Pivot, growth.max(1)) {
+            if !cx.permit_size(crate::budget::Step::Pivot, growth.max(1)) {
                 return Err(Failure::Budget);
             }
         }
@@ -662,7 +663,7 @@ impl<T: Clone + Ord> Simplex<T> {
     ///
     /// A conflict with the opposite bound in place is found at once and changes nothing; other
     /// conflicts are found by [`Simplex::check`].
-    pub(crate) fn assert(&mut self, e: &LinExpr, rel: Rel, c: &Q, tag: T) -> Result<(), Failure<T>> {
+    pub(crate) fn assert(&mut self, cx: Cx<'_>, e: &LinExpr, rel: Rel, c: &Q, tag: T) -> Result<(), Failure<T>> {
         let rhs = c - &e.constant;
         let Some((_, lead)) = e.terms.first() else {
             let holds = match rel {
@@ -680,7 +681,7 @@ impl<T: Clone + Ord> Simplex<T> {
             Rel::Ge if lead.is_negative() => Rel::Le,
             r => r,
         };
-        let v = self.try_add_row(&form)?;
+        let v = self.try_add_row(cx, &form)?;
         match rel {
             Rel::Le => self.assert_bounds(v, None, Some(bound), tag),
             Rel::Ge => self.assert_bounds(v, Some(bound), None, tag),
@@ -763,21 +764,21 @@ impl<T: Clone + Ord> Simplex<T> {
     }
 
     /// Brings every variable within its bounds, or explains why it cannot (see the module).
-    pub(crate) fn check(&mut self) -> Result<(), Failure<T>> {
-        self.check_until(&|| false)
+    pub(crate) fn check(&mut self, cx: Cx<'_>) -> Result<(), Failure<T>> {
+        self.check_until(cx, &|| false)
     }
 
     /// [`Simplex::check`], asking `out_of_time` after every [`PIVOTS_PER_READ`] pivots of this
     /// check whether to stop, and stopping with [`Failure::Time`] when it says so: the time limit
     /// of the resolution of 8.5 (the draft 0.3, 8.5). A check stopped leaves a valid tableau, its
     /// variables not all within their bounds; a later check goes on from there.
-    pub(crate) fn check_until(&mut self, out_of_time: &dyn Fn() -> bool) -> Result<(), Failure<T>> {
-        crate::profile::add("simplex_checks", 1);
+    pub(crate) fn check_until(&mut self, cx: Cx<'_>, out_of_time: &dyn Fn() -> bool) -> Result<(), Failure<T>> {
+        crate::profile::add(cx, "simplex_checks", 1);
         if self.violated.is_empty() {
             return Ok(());
         }
-        self.profile_tableau_light();
-        crate::profile::checkpoint();
+        self.profile_tableau_light(cx);
+        crate::profile::checkpoint(cx);
         // the variables that have left the basis in this check, and how many times one left again
         let mut left: BTreeSet<Var> = BTreeSet::new();
         let mut repeats: u64 = 0;
@@ -790,7 +791,7 @@ impl<T: Clone + Ord> Simplex<T> {
             let Some(xj) = self.entering(r, below, repeats >= self.bland_after) else {
                 return Err(Failure::Conflict(self.explain(r, below)));
             };
-            if self.out_of_budget(self.pivot_cost(self.rows[r].terms.len(), xj, Some(r))) {
+            if self.out_of_budget(cx, self.pivot_cost(self.rows[r].terms.len(), xj, Some(r))) {
                 return Err(Failure::Budget);
             }
             if made > 0 && made.is_multiple_of(PIVOTS_PER_READ) && out_of_time() {
@@ -799,7 +800,7 @@ impl<T: Clone + Ord> Simplex<T> {
             let s = &self.vars[xi];
             let target = if below { &s.lower } else { &s.upper };
             let target = target.as_ref().expect("the violated bound").value.clone();
-            self.pivot_and_update(xi, xj, target, None);
+            self.pivot_and_update(cx, xi, xj, target, None);
             made += 1;
             if !left.insert(xi) {
                 repeats += 1;
@@ -851,16 +852,16 @@ impl<T: Clone + Ord> Simplex<T> {
     /// made the first time and kept as rows are: its row over the nonbasic variables gives the
     /// reduced costs, and the pivots keep it up to date. A layer of the lexicographic LP that
     /// bounds the form by its optimum then bounds that same row.
-    pub(crate) fn minimize(&mut self, objective: &LinExpr) -> Result<Q, Failure<T>> {
-        crate::profile::add("simplex_minimizations", 1);
-        self.check()?;
+    pub(crate) fn minimize(&mut self, cx: Cx<'_>, objective: &LinExpr) -> Result<Q, Failure<T>> {
+        crate::profile::add(cx, "simplex_minimizations", 1);
+        self.check(cx)?;
         let Some((_, lead)) = objective.terms.first() else { return Ok(objective.constant.clone()) };
         let lead = lead.clone();
         let form =
             LinExpr { terms: objective.terms.iter().map(|(v, a)| (*v, a / &lead)).collect(), constant: Q::zero() };
         // the objective is `lead · s` and a constant
-        let s = self.try_add_row(&form)?;
-        self.profile_tableau_light();
+        let s = self.try_add_row(cx, &form)?;
+        self.profile_tableau_light(cx);
         let flip = lead.is_negative();
         // For large objective rows, track improving nonbasic variables incrementally so Bland
         // selection stays O(1) instead of rescanning thousands of terms on every pivot.
@@ -968,7 +969,7 @@ impl<T: Clone + Ord> Simplex<T> {
                 degenerate = 0;
             }
             let exchange = (xl != xk).then(|| self.vars[xl].row.expect("basic"));
-            if self.out_of_budget(self.pivot_cost(self.cols[xk].len().saturating_add(read), xk, exchange)) {
+            if self.out_of_budget(cx, self.pivot_cost(self.cols[xk].len().saturating_add(read), xk, exchange)) {
                 return Err(Failure::Budget);
             }
             if xl == xk {
@@ -983,9 +984,9 @@ impl<T: Clone + Ord> Simplex<T> {
                     }
                 }
                 self.pivots += 1;
-                crate::profile::add("pivots", 1);
+                crate::profile::add(cx, "pivots", 1);
                 if self.pivots.is_multiple_of(PIVOTS_PER_READ) {
-                    crate::profile::checkpoint();
+                    crate::profile::checkpoint(cx);
                 }
             } else {
                 let rate = self.rows[self.vars[xl].row.expect("basic")].terms.get(xk).expect("in the row");
@@ -995,7 +996,7 @@ impl<T: Clone + Ord> Simplex<T> {
                 let target = target.as_ref().expect("the bound reached").value.clone();
                 touched.clear();
                 let watch = tracked_row.filter(|_| xl != s).map(|r| (r, &mut touched));
-                self.pivot_and_update(xl, xk, target, watch);
+                self.pivot_and_update(cx, xl, xk, target, watch);
                 if let Some(r) = tracked_row {
                     if self.vars[s].row == Some(r) {
                         improving.remove(&xk);
@@ -1022,12 +1023,12 @@ impl<T: Clone + Ord> Simplex<T> {
     /// those variables' moves times their reduced costs, each move a cost. A bound `objective ≤
     /// optimum` would say the same with a row over all its variables, which every later pivot
     /// would have to rewrite.
-    pub(crate) fn keep_optimum(&mut self, objective: &LinExpr, tag: T) -> Result<(), Failure<T>> {
+    pub(crate) fn keep_optimum(&mut self, cx: Cx<'_>, objective: &LinExpr, tag: T) -> Result<(), Failure<T>> {
         let Some((_, lead)) = objective.terms.first() else { return Ok(()) };
         let lead = lead.clone();
         let form =
             LinExpr { terms: objective.terms.iter().map(|(v, a)| (*v, a / &lead)).collect(), constant: Q::zero() };
-        let s = self.try_add_row(&form)?;
+        let s = self.try_add_row(cx, &form)?;
         let fixed: Vec<Var> = match self.vars[s].row {
             Some(r) => self.rows[r].terms.vars(),
             None => vec![s],
@@ -1062,9 +1063,8 @@ impl<T: Clone + Ord> Simplex<T> {
         best.map(|(_, chosen)| chosen)
     }
 
-    fn out_of_budget(&self, cost: u64) -> bool {
-        self.pivot_limit.is_some_and(|limit| self.pivots >= limit)
-            || !crate::budget::permit_size(crate::budget::Step::Pivot, cost)
+    fn out_of_budget(&self, cx: Cx<'_>, cost: u64) -> bool {
+        self.pivot_limit.is_some_and(|limit| self.pivots >= limit) || !cx.permit_size(crate::budget::Step::Pivot, cost)
     }
 
     /// The work of the next step of [`Simplex::check`] or [`Simplex::minimize`]: the elements it
@@ -1137,7 +1137,7 @@ impl<T: Clone + Ord> Simplex<T> {
 
     /// Gives the basic variable `xi` the value `value` by moving the nonbasic `xj`, then
     /// exchanges them: `xj` becomes basic in `xi`'s row.
-    fn pivot_and_update(&mut self, xi: Var, xj: Var, value: Q, watch: Option<(usize, &mut Vec<Var>)>) {
+    fn pivot_and_update(&mut self, cx: Cx<'_>, xi: Var, xj: Var, value: Q, watch: Option<(usize, &mut Vec<Var>)>) {
         let r = self.vars[xi].row.expect("basic");
         let a = self.rows[r].terms.get(xj).expect("in the row").clone();
         let theta = (&value - &self.vars[xi].value) / &a;
@@ -1189,33 +1189,33 @@ impl<T: Clone + Ord> Simplex<T> {
         self.violated.remove(&xi);
         self.sync_violated(xj);
         self.pivots += 1;
-        crate::profile::add("pivots", 1);
+        crate::profile::add(cx, "pivots", 1);
         if self.pivots.is_multiple_of(PIVOTS_PER_READ) {
-            crate::profile::checkpoint();
+            crate::profile::checkpoint(cx);
         }
     }
 
     /// Lightweight tableau profiling for hot paths: records O(1) dimensions on large tableaux so
     /// `--profile` never degrades simplex checks or minimisations to quadratic time.
-    fn profile_tableau_light(&self) {
-        if !crate::profile::enabled() {
+    fn profile_tableau_light(&self, cx: Cx<'_>) {
+        if !crate::profile::enabled(cx) {
             return;
         }
         if self.vars.len() + self.rows.len() <= 512 {
-            self.profile_tableau();
+            self.profile_tableau(cx);
         } else {
-            crate::profile::max("variables", self.vars.len() as u64);
-            crate::profile::max("tableau_rows", self.rows.len() as u64);
+            crate::profile::max(cx, "variables", self.vars.len() as u64);
+            crate::profile::max(cx, "tableau_rows", self.rows.len() as u64);
         }
     }
 
     /// Maximum stored tableau sizes and rational bit lengths; never called on a clock.
-    pub(crate) fn profile_tableau(&self) {
-        if !crate::profile::enabled() {
+    pub(crate) fn profile_tableau(&self, cx: Cx<'_>) {
+        if !crate::profile::enabled(cx) {
             return;
         }
-        crate::profile::add("tableau_scans", 1);
-        crate::profile::add("pivots", 0);
+        crate::profile::add(cx, "tableau_scans", 1);
+        crate::profile::add(cx, "pivots", 0);
         let mut numerator = 0;
         let mut denominator = 0;
         let mut observe = |q: &Q| {
@@ -1233,11 +1233,11 @@ impl<T: Clone + Ord> Simplex<T> {
         for row in &self.rows {
             row.terms.for_each(|_, q| observe(q));
         }
-        crate::profile::max("variables", self.vars.len() as u64);
-        crate::profile::max("tableau_rows", self.rows.len() as u64);
-        crate::profile::max("constraints", bounds);
-        crate::profile::max("max_numerator_bits", numerator);
-        crate::profile::max("max_denominator_bits", denominator);
+        crate::profile::max(cx, "variables", self.vars.len() as u64);
+        crate::profile::max(cx, "tableau_rows", self.rows.len() as u64);
+        crate::profile::max(cx, "constraints", bounds);
+        crate::profile::max(cx, "max_numerator_bits", numerator);
+        crate::profile::max(cx, "max_denominator_bits", denominator);
     }
 
     /// Checks the invariants: every row holds under the current values, nonbasic variables are

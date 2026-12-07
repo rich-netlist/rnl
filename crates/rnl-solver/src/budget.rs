@@ -1,6 +1,7 @@
 //! A level's shared, replayable budget. Only admitted checkpoints consume work. A time
 //! run and a work run therefore stop before the same operation, including inside a stage.
-//! The borrowed clock lives only for this scope; nested solves restore the outer budget.
+//! The budget goes down with the run's context ([`Cx`]), passed to every step that charges it;
+//! a run under a budget of its own, such as a nested solve, is given a context of its own.
 
 use std::cell::Cell;
 
@@ -174,7 +175,16 @@ impl Search {
 /// The steps admitted on one reading of the clock at most ([`Control::late`]).
 const CHECK_STEPS: u32 = 256;
 
-scoped_tls_hkt::scoped_thread_local!(static ACTIVE: for<'a> Option<&'a Control<'a>>);
+/// The context of a run, passed down explicitly: the level's budget, if it has one, and the
+/// observer of its profile, if it has one ([`crate::profile`]). It is two references, and copied.
+/// A run under a budget of its own, such as a level's solve, is given a context of its own
+/// ([`Cx::with`]): the steps of the run around it are not charged to that budget, nor its steps
+/// to the run around it. Without a budget, every step is admitted and nothing is charged.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Cx<'a> {
+    control: Option<&'a Control<'a>>,
+    pub(crate) observer: Option<&'a dyn crate::profile::ProfileObserver>,
+}
 
 impl<'a> Control<'a> {
     fn new(clock: &'a dyn Clock, limit: RunLimit, safety_seconds: Option<f64>, search: Search) -> Control<'a> {
@@ -278,33 +288,208 @@ impl<'a> Control<'a> {
     }
 }
 
+/// `f` under a budget of its own and no observer ([`Cx::with`]): for work outside a solve, and
+/// for the tests.
 pub(crate) fn with<T>(
     clock: &dyn Clock,
     limit: RunLimit,
     safety_seconds: Option<f64>,
-    f: impl FnOnce() -> T,
+    f: impl FnOnce(Cx<'_>) -> T,
 ) -> (T, BudgetReport) {
-    with_search(clock, limit, safety_seconds, Search::default(), f).0
+    Cx::default().with(clock, limit, safety_seconds, f)
 }
 
-/// [`with`], the search given its share of the limit ([`Search`]). Gives as well the work at which
-/// the search ended: where [`finish`] was first called, else the work of the whole run, which is
-/// then all search.
-pub(crate) fn with_search<T>(
-    clock: &dyn Clock,
-    limit: RunLimit,
-    safety_seconds: Option<f64>,
-    search: Search,
-    f: impl FnOnce() -> T,
-) -> ((T, BudgetReport), u64) {
-    let control = Control::new(clock, limit, safety_seconds, search);
-    let result = ACTIVE.set(Some(&control), f);
-    control.step.set("complete");
-    control.observe(ProgressKind::Complete, Vec::new());
-    // a run whose search a limit stopped stopped there, though its finish was done
-    let reason = control.stopped.get().or(control.search_reason.get()).unwrap_or(StopReason::Complete);
-    let searched = control.finished_at.get().unwrap_or(control.used.get());
-    ((result, BudgetReport { limit, work: control.used.get(), reason }), searched)
+impl<'a> Cx<'a> {
+    /// A context without a budget, with this observer.
+    pub(crate) fn observing(observer: Option<&'a dyn crate::profile::ProfileObserver>) -> Cx<'a> {
+        Cx { control: None, observer }
+    }
+
+    /// `f` under a budget of its own, with this context's observer.
+    pub(crate) fn with<T>(
+        self,
+        clock: &dyn Clock,
+        limit: RunLimit,
+        safety_seconds: Option<f64>,
+        f: impl FnOnce(Cx<'_>) -> T,
+    ) -> (T, BudgetReport) {
+        self.with_search(clock, limit, safety_seconds, Search::default(), f).0
+    }
+
+    /// [`Cx::with`], the search given its share of the limit ([`Search`]). Gives as well the work
+    /// at which the search ended: where [`Cx::finish`] was first called, else the work of the whole
+    /// run, which is then all search.
+    pub(crate) fn with_search<T>(
+        self,
+        clock: &dyn Clock,
+        limit: RunLimit,
+        safety_seconds: Option<f64>,
+        search: Search,
+        f: impl FnOnce(Cx<'_>) -> T,
+    ) -> ((T, BudgetReport), u64) {
+        let control = Control::new(clock, limit, safety_seconds, search);
+        let result = f(Cx { control: Some(&control), observer: self.observer });
+        control.step.set("complete");
+        control.observe(ProgressKind::Complete, Vec::new());
+        // a run whose search a limit stopped stopped there, though its finish was done
+        let reason = control.stopped.get().or(control.search_reason.get()).unwrap_or(StopReason::Complete);
+        let searched = control.finished_at.get().unwrap_or(control.used.get());
+        ((result, BudgetReport { limit, work: control.used.get(), reason }), searched)
+    }
+
+    /// The search of the level is over and its drawing taken: from here on, the finish of that
+    /// drawing may use the whole limit, not only the search's share ([`Search`]). A search stopped
+    /// by its share or its time goes on as the finish; one the safety limit stopped stays stopped.
+    /// Only the first call counts. Without a budget, nothing.
+    pub(crate) fn finish(self) {
+        let Some(c) = self.control else { return };
+        if c.finished_at.get().is_some() {
+            return;
+        }
+        c.finished_at.set(Some(c.used.get()));
+        match c.stopped.get() {
+            Some(StopReason::Safety) | None => {}
+            Some(reason) => {
+                c.search_reason.set(Some(reason));
+                c.stopped.set(None);
+            }
+        }
+    }
+
+    /// Whether a limit stopped the search of the level before its drawing was taken
+    /// ([`Cx::finish`]).
+    pub(crate) fn search_cut(self) -> bool {
+        self.control.is_some_and(|c| {
+            c.search_reason.get().is_some() || c.finished_at.get().is_none() && c.stopped.get().is_some()
+        })
+    }
+
+    /// Tell the observer that the solver entered `stage`, when it is not the stage it is in.
+    pub(crate) fn enter(self, stage: &'static str) {
+        if let Some(c) = self.control {
+            if c.solver_stage.get() != stage {
+                c.solver_stage.set(stage);
+                c.observe(ProgressKind::Stage, Vec::new());
+            }
+        }
+    }
+
+    /// Tell the observer that the solver took a better candidate, of this cost.
+    pub(crate) fn best(self, cost: Vec<f64>) {
+        if let Some(c) = self.control {
+            c.observe(ProgressKind::Best, cost);
+        }
+    }
+
+    /// Whether the run has a budget.
+    pub(crate) fn active(self) -> bool {
+        self.control.is_some()
+    }
+
+    /// This context without its budget, its observer kept: for public entry points, which cannot
+    /// borrow a caller's budget through an observer callback.
+    pub(crate) fn without(self) -> Cx<'a> {
+        Cx { control: None, observer: self.observer }
+    }
+
+    /// `f`, work the solver has to finish whatever the limit, such as replaying in a new tableau
+    /// the facts it has kept: each step is admitted, and [`Cx::stopped`] is false, as without a
+    /// budget, but the steps are charged as any other. A limit passed in `f` stops the next step
+    /// after it. A step after a stop is not charged, so that the work reported still replays the
+    /// run: a run limited by that work stops at the same step and leaves out the same work after it.
+    pub(crate) fn required<T>(self, f: impl FnOnce() -> T) -> T {
+        struct Open<'c>(&'c Control<'c>);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                self.0.required.set(self.0.required.get() - 1);
+            }
+        }
+        let Some(c) = self.control else { return f() };
+        c.required.set(c.required.get() + 1);
+        let _open = Open(c);
+        f()
+    }
+
+    pub(crate) fn stopped(self) -> bool {
+        self.control.is_some_and(|c| c.required.get() == 0 && c.stopped.get().is_some())
+    }
+
+    /// Never charge zero: otherwise a work count would not uniquely identify the cutoff.
+    pub(crate) fn permit(self, step: Step, size: usize) -> bool {
+        self.permit_size(step, size as u64)
+    }
+
+    /// [`Cx::permit`] for a size made in `u64`, such as a [`product`] of counts, so that a charge
+    /// is the same on a 32-bit and a 64-bit target.
+    pub(crate) fn permit_size(self, step: Step, size: u64) -> bool {
+        let cost = step.weight().saturating_mul(size.max(1));
+        self.permit_weighted(step, cost)
+    }
+
+    /// Admit a calibrated cost without narrowing it to the platform's pointer width.
+    pub(crate) fn permit_weighted(self, step: Step, cost: u64) -> bool {
+        let cost = cost.max(1);
+        let Some(c) = self.control else { return true };
+        if c.required.get() > 0 {
+            if c.stopped.get().is_none() {
+                c.used.set(c.used.get().saturating_add(cost));
+            }
+            return true;
+        }
+        let admitted = c.permit(cost);
+        if admitted {
+            c.step.set(step.name());
+            if matches!(step, Step::Candidate) {
+                c.tried.set(c.tried.get() + 1);
+            }
+        }
+        if admitted && c.used.get().saturating_sub(c.last_progress.get()) >= 100_000 {
+            c.last_progress.set(c.used.get());
+            c.observe(ProgressKind::Work, Vec::new());
+        }
+        admitted
+    }
+
+    /// The common work count, also used for diagnostic costs of line-search solutions.
+    pub(crate) fn current_limit(self) -> Option<RunLimit> {
+        self.control.map(|c| c.limit)
+    }
+
+    /// The group-tree start of the lines layout begins, for the replay of the solve
+    /// (`SolverOptions::tree_work`).
+    pub(crate) fn note_tree_start(self) {
+        if let Some(c) = self.control {
+            if c.tree_stop.get().is_none() {
+                c.tree_stop.set(Some(None));
+            }
+        }
+    }
+
+    /// The group-tree start of the lines layout stopped refining by its allowance, at the work so
+    /// far: the first time only, for the replay of the solve (`SolverOptions::tree_work`).
+    pub(crate) fn note_tree_stop(self) {
+        if let Some(c) = self.control {
+            if !matches!(c.tree_stop.get(), Some(Some(_))) {
+                c.tree_stop.set(Some(Some(c.used.get())));
+            }
+        }
+    }
+
+    /// Whether the group-tree start of the lines layout ran in this solve, and where it stopped
+    /// refining by its allowance, if it did.
+    pub(crate) fn tree_stop(self) -> Option<Option<u64>> {
+        self.control.and_then(|c| c.tree_stop.get())
+    }
+
+    pub(crate) fn consumed(self) -> u64 {
+        self.control.map_or(0, |c| c.used.get())
+    }
+}
+
+/// The product of two counts, as a size: made in `u64`, so that it saturates where it would on
+/// any target, not at `usize::MAX` of a 32-bit one.
+pub(crate) fn product(a: usize, b: usize) -> u64 {
+    (a as u64).saturating_mul(b as u64)
 }
 
 /// A budget of its own for work done outside a solve, such as the trials of a tool after it: the
@@ -340,201 +525,6 @@ impl<'a> WorkMeter<'a> {
     }
 }
 
-/// The search of the level is over and its drawing taken: from here on, the finish of that
-/// drawing may use the whole limit, not only the search's share ([`Search`]). A search stopped by
-/// its share or its time goes on as the finish; one the safety limit stopped stays stopped. Only
-/// the first call counts. Without a budget, nothing.
-pub(crate) fn finish() {
-    if active() {
-        ACTIVE.with(|c| {
-            let c = c.unwrap();
-            if c.finished_at.get().is_some() {
-                return;
-            }
-            c.finished_at.set(Some(c.used.get()));
-            match c.stopped.get() {
-                Some(StopReason::Safety) | None => {}
-                Some(reason) => {
-                    c.search_reason.set(Some(reason));
-                    c.stopped.set(None);
-                }
-            }
-        });
-    }
-}
-
-/// Whether a limit stopped the search of the level before its drawing was taken ([`finish`]).
-pub(crate) fn search_cut() -> bool {
-    active()
-        && ACTIVE.with(|c| {
-            let c = c.unwrap();
-            c.search_reason.get().is_some() || c.finished_at.get().is_none() && c.stopped.get().is_some()
-        })
-}
-
-/// Tell the observer that the solver entered `stage`, when it is not the stage it is in.
-pub(crate) fn enter(stage: &'static str) {
-    if active() {
-        ACTIVE.with(|c| {
-            let c = c.unwrap();
-            if c.solver_stage.get() != stage {
-                c.solver_stage.set(stage);
-                c.observe(ProgressKind::Stage, Vec::new());
-            }
-        });
-    }
-}
-
-/// Tell the observer that the solver took a better candidate, of this cost.
-pub(crate) fn best(cost: Vec<f64>) {
-    if active() {
-        ACTIVE.with(|c| c.unwrap().observe(ProgressKind::Best, cost));
-    }
-}
-
-pub(crate) fn active() -> bool {
-    ACTIVE.is_set() && ACTIVE.with(|c| c.is_some())
-}
-
-/// Public entry points cannot borrow a caller's budget through an observer callback.
-pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
-    ACTIVE.set(None, f)
-}
-
-/// `f`, work the solver has to finish whatever the limit, such as replaying in a new tableau the
-/// facts it has kept: each step is admitted, and [`stopped`] is false, as without a budget, but
-/// the steps are charged as any other. A limit passed in `f` stops the next step after it. A step
-/// after a stop is not charged, so that the work reported still replays the run: a run limited
-/// by that work stops at the same step and leaves out the same work after it.
-pub(crate) fn required<T>(f: impl FnOnce() -> T) -> T {
-    struct Open;
-    impl Drop for Open {
-        fn drop(&mut self) {
-            if active() {
-                ACTIVE.with(|c| {
-                    let c = c.unwrap();
-                    c.required.set(c.required.get() - 1);
-                });
-            }
-        }
-    }
-    if !active() {
-        return f();
-    }
-    ACTIVE.with(|c| {
-        let c = c.unwrap();
-        c.required.set(c.required.get() + 1);
-    });
-    let _open = Open;
-    f()
-}
-
-pub(crate) fn stopped() -> bool {
-    active()
-        && ACTIVE.with(|c| {
-            let c = c.unwrap();
-            c.required.get() == 0 && c.stopped.get().is_some()
-        })
-}
-
-/// The product of two counts, as a size: made in `u64`, so that it saturates where it would on
-/// any target, not at `usize::MAX` of a 32-bit one.
-pub(crate) fn product(a: usize, b: usize) -> u64 {
-    (a as u64).saturating_mul(b as u64)
-}
-
-/// Never charge zero: otherwise a work count would not uniquely identify the cutoff.
-pub(crate) fn permit(step: Step, size: usize) -> bool {
-    permit_size(step, size as u64)
-}
-
-/// [`permit`] for a size made in `u64`, such as a [`product`] of counts, so that a charge is the
-/// same on a 32-bit and a 64-bit target.
-pub(crate) fn permit_size(step: Step, size: u64) -> bool {
-    let cost = step.weight().saturating_mul(size.max(1));
-    permit_weighted(step, cost)
-}
-
-/// Admit a calibrated cost without narrowing it to the platform's pointer width.
-pub(crate) fn permit_weighted(step: Step, cost: u64) -> bool {
-    let cost = cost.max(1);
-    !active()
-        || ACTIVE.with(|c| {
-            let c = c.unwrap();
-            if c.required.get() > 0 {
-                if c.stopped.get().is_none() {
-                    c.used.set(c.used.get().saturating_add(cost));
-                }
-                return true;
-            }
-            let admitted = c.permit(cost);
-            if admitted {
-                c.step.set(step.name());
-                if matches!(step, Step::Candidate) {
-                    c.tried.set(c.tried.get() + 1);
-                }
-            }
-            if admitted && c.used.get().saturating_sub(c.last_progress.get()) >= 100_000 {
-                c.last_progress.set(c.used.get());
-                c.observe(ProgressKind::Work, Vec::new());
-            }
-            admitted
-        })
-}
-
-/// The common work count, also used for diagnostic costs of line-search solutions.
-pub(crate) fn current_limit() -> Option<RunLimit> {
-    if active() {
-        ACTIVE.with(|c| Some(c.unwrap().limit))
-    } else {
-        None
-    }
-}
-
-/// The group-tree start of the lines layout begins, for the replay of the solve
-/// (`SolverOptions::tree_work`).
-pub(crate) fn note_tree_start() {
-    if active() {
-        ACTIVE.with(|c| {
-            let c = c.unwrap();
-            if c.tree_stop.get().is_none() {
-                c.tree_stop.set(Some(None));
-            }
-        });
-    }
-}
-
-/// The group-tree start of the lines layout stopped refining by its allowance, at the work so far:
-/// the first time only, for the replay of the solve (`SolverOptions::tree_work`).
-pub(crate) fn note_tree_stop() {
-    if active() {
-        ACTIVE.with(|c| {
-            let c = c.unwrap();
-            if !matches!(c.tree_stop.get(), Some(Some(_))) {
-                c.tree_stop.set(Some(Some(c.used.get())));
-            }
-        });
-    }
-}
-
-/// Whether the group-tree start of the lines layout ran in this solve, and where it stopped
-/// refining by its allowance, if it did.
-pub(crate) fn tree_stop() -> Option<Option<u64>> {
-    if active() {
-        ACTIVE.with(|c| c.unwrap().tree_stop.get())
-    } else {
-        None
-    }
-}
-
-pub(crate) fn consumed() -> u64 {
-    if active() {
-        ACTIVE.with(|c| c.unwrap().used.get())
-    } else {
-        0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,11 +533,11 @@ mod tests {
     #[test]
     fn calibrated_costs_keep_their_full_width_and_zero_costs_still_advance() {
         let large = u64::from(u32::MAX) + 17;
-        let (accepted, report) = with(&StoppedClock, RunLimit::Work(large + 1), None, || {
-            assert!(permit_weighted(Step::Line, large));
-            assert_eq!(consumed(), large);
-            assert!(permit_weighted(Step::Line, 0));
-            permit_weighted(Step::Line, 1)
+        let (accepted, report) = with(&StoppedClock, RunLimit::Work(large + 1), None, |cx| {
+            assert!(cx.permit_weighted(Step::Line, large));
+            assert_eq!(cx.consumed(), large);
+            assert!(cx.permit_weighted(Step::Line, 0));
+            cx.permit_weighted(Step::Line, 1)
         });
         assert!(!accepted);
         assert_eq!(report.work, large + 1);
@@ -560,39 +550,42 @@ mod tests {
     /// reports with the work at which its search ended, it admits the same steps.
     #[test]
     fn the_search_stops_at_its_share_and_the_finish_goes_on_to_the_limit() {
-        let run = || {
+        let run = |cx: Cx<'_>| {
             let mut search = 0;
-            while permit(Step::Route, 3) {
+            while cx.permit(Step::Route, 3) {
                 search += 1;
             }
-            assert!(stopped() && search_cut());
-            finish();
-            assert!(!stopped() && search_cut());
+            assert!(cx.stopped() && cx.search_cut());
+            cx.finish();
+            assert!(!cx.stopped() && cx.search_cut());
             let mut finish_steps = 0;
-            while permit(Step::Route, 1) {
+            while cx.permit(Step::Route, 1) {
                 finish_steps += 1;
             }
-            finish();
+            cx.finish();
             (search, finish_steps)
         };
         let search = Search::of(RunLimit::Work(10), 0.4, None);
         assert_eq!(search, Search { work: Some(6), seconds: None });
-        let ((steps, report), searched) = with_search(&StoppedClock, RunLimit::Work(10), None, search, run);
+        let ((steps, report), searched) =
+            Cx::default().with_search(&StoppedClock, RunLimit::Work(10), None, search, run);
         assert_eq!(steps, (2, 4));
         assert_eq!((report.work, report.reason, searched), (10, StopReason::Work, 6));
         let replayed = Search::of(RunLimit::Work(report.work), 0.4, Some(searched));
-        let ((again, report), searched) = with_search(&StoppedClock, RunLimit::Work(report.work), None, replayed, run);
+        let ((again, report), searched) =
+            Cx::default().with_search(&StoppedClock, RunLimit::Work(report.work), None, replayed, run);
         assert_eq!((again, report.work, report.reason, searched), (steps, 10, StopReason::Work, 6));
         // a run whose search ends within its share, and its finish within the limit, is complete
-        let ((), report) = with(&StoppedClock, RunLimit::Work(10), None, || {
-            assert!(permit(Step::Route, 3));
-            finish();
-            assert!(permit(Step::Route, 3) && !search_cut());
+        let ((), report) = with(&StoppedClock, RunLimit::Work(10), None, |cx| {
+            assert!(cx.permit(Step::Route, 3));
+            cx.finish();
+            assert!(cx.permit(Step::Route, 3) && !cx.search_cut());
         });
         assert_eq!((report.work, report.reason), (6, StopReason::Complete));
         // without a budget, nothing
-        finish();
-        assert!(!search_cut());
+        let cx = Cx::default();
+        cx.finish();
+        assert!(!cx.search_cut());
     }
 
     /// The search's share is the limit less the reserve, rounded so that a reserve of 0 leaves it
@@ -614,22 +607,23 @@ mod tests {
     /// once its drawing is taken, and the run is said to be stopped by it, not replayed by its work.
     #[test]
     fn the_safety_limit_stops_the_finish_too() {
-        let ((), report) = with(&Ticks(Cell::new(0)), RunLimit::Work(1_000_000), Some(40.0), || {
-            while permit(Step::Pivot, 1) {}
-            assert!(stopped());
-            finish();
-            assert!(stopped() && !permit(Step::Pivot, 1));
+        let ((), report) = with(&Ticks(Cell::new(0)), RunLimit::Work(1_000_000), Some(40.0), |cx| {
+            while cx.permit(Step::Pivot, 1) {}
+            assert!(cx.stopped());
+            cx.finish();
+            assert!(cx.stopped() && !cx.permit(Step::Pivot, 1));
         });
         assert_eq!(report.reason, StopReason::Safety);
         assert!(!report.reproducible());
         // the search stopped by its time, the finish stopped by the safety limit
         let search = Search::of(RunLimit::Time(20.), 0.5, None);
-        let ((), report) = with_search(&Ticks(Cell::new(0)), RunLimit::Time(1000.), Some(40.0), search, || {
-            while permit(Step::Pivot, 1) {}
-            finish();
-            while permit(Step::Pivot, 1) {}
-        })
-        .0;
+        let ((), report) = Cx::default()
+            .with_search(&Ticks(Cell::new(0)), RunLimit::Time(1000.), Some(40.0), search, |cx| {
+                while cx.permit(Step::Pivot, 1) {}
+                cx.finish();
+                while cx.permit(Step::Pivot, 1) {}
+            })
+            .0;
         assert_eq!(report.reason, StopReason::Safety);
     }
 
@@ -694,10 +688,10 @@ mod tests {
     #[test]
     fn time_work_replay_has_the_same_admitted_prefix() {
         for seconds in 0..20 {
-            let run = || {
+            let run = |cx: Cx<'_>| {
                 let mut admitted = Vec::new();
                 for i in 0..30 {
-                    if !permit(Step::Pivot, i) {
+                    if !cx.permit(Step::Pivot, i) {
                         break;
                     }
                     admitted.push(i);
@@ -729,10 +723,10 @@ mod tests {
             }
         }
         for (every, scale) in [(100, 1), (100, 500), (u64::MAX, 1)] {
-            let run = || {
+            let run = |cx: Cx<'_>| {
                 let mut admitted = Vec::new();
                 for i in 0..2000u64 {
-                    if !permit(Step::Route, scale * (1 + (i % 7) as usize)) {
+                    if !cx.permit(Step::Route, scale * (1 + (i % 7) as usize)) {
                         break;
                     }
                     admitted.push(i);
@@ -759,10 +753,10 @@ mod tests {
         // a step that costs more than the work between two readings reads the clock each time
         let clock = Sparse(Cell::new(0), 100);
         let (admitted, _) =
-            with(&clock, RunLimit::Time(5.), None, || (0..50).take_while(|_| permit(Step::Route, 500)).count());
+            with(&clock, RunLimit::Time(5.), None, |cx| (0..50).take_while(|_| cx.permit(Step::Route, 500)).count());
         assert_eq!(admitted, 4);
         // under a work limit the safety limit reads the clock as rarely, and changes nothing
-        let run = || (0..2000).take_while(|_| permit(Step::Route, 3)).count();
+        let run = |cx: Cx<'_>| (0..2000).take_while(|_| cx.permit(Step::Route, 3)).count();
         let clock = Sparse(Cell::new(0), 100);
         let (limited, report) = with(&clock, RunLimit::Work(1000), Some(1e9), run);
         let (plain, _) = with(&StoppedClock, RunLimit::Work(1000), None, run);
@@ -822,28 +816,24 @@ mod tests {
         // the meter is not a level's budget
         let meter = WorkMeter::new(&StoppedClock, RunLimit::Work(1), None);
         assert!(meter.permit(1));
-        assert!(!active());
-        let ((), report) = with(&StoppedClock, RunLimit::Work(5), None, || assert!(permit(Step::Route, 5)));
+        assert!(!Cx::default().active());
+        let ((), report) = with(&StoppedClock, RunLimit::Work(5), None, |cx| assert!(cx.permit(Step::Route, 5)));
         assert_eq!(report.work, 5);
         assert_eq!(meter.report().work, 1);
     }
 
     #[test]
-    fn scope_restores_after_nested_solve_and_panic_and_is_thread_local() {
-        let (_, report) = with(&StoppedClock, RunLimit::Work(5), None, || {
-            assert!(permit(Step::Route, 2));
-            let _ = std::panic::catch_unwind(|| {
-                with(&StoppedClock, RunLimit::Work(0), None, || {
-                    assert!(!permit(Step::Route, 1));
-                    panic!("scope unwinds");
-                })
+    fn a_nested_budget_is_charged_alone_and_the_outer_one_goes_on() {
+        let (_, report) = with(&StoppedClock, RunLimit::Work(5), None, |cx| {
+            assert!(cx.permit(Step::Route, 2));
+            cx.with(&StoppedClock, RunLimit::Work(0), None, |cx| {
+                assert!(!cx.permit(Step::Route, 1));
             });
-            assert!(permit(Step::Route, 3));
-            assert!(!permit(Step::Route, 1));
-            std::thread::spawn(|| assert!(!active())).join().unwrap();
+            assert!(cx.permit(Step::Route, 3));
+            assert!(!cx.permit(Step::Route, 1));
         });
         assert_eq!(report.work, 5);
-        assert!(!active());
+        assert!(!Cx::default().active());
     }
 
     /// Work that has to be done is charged and never refused, and the work reported still replays
@@ -852,17 +842,17 @@ mod tests {
     #[test]
     fn required_work_is_charged_never_refused_and_replays() {
         // a run of optional steps with a required stretch in the middle, and one after it stops
-        let run = || {
+        let run = |cx: Cx<'_>| {
             let mut admitted = Vec::new();
             for i in 0..20u64 {
                 if i == 5 || i == 12 {
-                    let all = required(|| {
-                        assert!(!stopped());
-                        (0..4).all(|_| permit(Step::Resolve, 3))
+                    let all = cx.required(|| {
+                        assert!(!cx.stopped());
+                        (0..4).all(|_| cx.permit(Step::Resolve, 3))
                     });
                     assert!(all);
                 }
-                if permit(Step::Route, 2) {
+                if cx.permit(Step::Route, 2) {
                     admitted.push(i);
                 }
             }
@@ -887,7 +877,8 @@ mod tests {
             assert_eq!((again, replayed.work), (cut, report.work), "limit {limit}");
         }
         // without a budget, nothing
-        assert!(required(|| permit(Step::Route, 1)));
+        let cx = Cx::default();
+        assert!(cx.required(|| cx.permit(Step::Route, 1)));
     }
 
     /// A product of two counts is charged as it is made in `u64`, past what a 32-bit `usize`
@@ -904,21 +895,21 @@ mod tests {
         let weight = Step::Structure.weight();
         let big = product(65_536, 65_536);
         let ((), report) =
-            with(&StoppedClock, RunLimit::Unlimited, None, || assert!(permit_size(Step::Structure, big)));
+            with(&StoppedClock, RunLimit::Unlimited, None, |cx| assert!(cx.permit_size(Step::Structure, big)));
         assert_eq!(report.work, weight * (1u64 << 32));
         // a count charges as before
-        let ((), report) = with(&StoppedClock, RunLimit::Unlimited, None, || assert!(permit(Step::Structure, 7)));
+        let ((), report) = with(&StoppedClock, RunLimit::Unlimited, None, |cx| assert!(cx.permit(Step::Structure, 7)));
         assert_eq!(report.work, weight * 7);
     }
 
     #[test]
     fn safety_stop_is_explicit_and_latched() {
         let clock = Ticks(Cell::new(0));
-        let (_, report) = with(&clock, RunLimit::Work(100), Some(2.0), || {
-            assert!(permit(Step::Route, 1));
-            assert!(!permit(Step::Route, 1));
+        let (_, report) = with(&clock, RunLimit::Work(100), Some(2.0), |cx| {
+            assert!(cx.permit(Step::Route, 1));
+            assert!(!cx.permit(Step::Route, 1));
             let reads = clock.0.get();
-            assert!(!permit(Step::Route, 1));
+            assert!(!cx.permit(Step::Route, 1));
             assert_eq!(clock.0.get(), reads);
         });
         assert_eq!(report.reason, StopReason::Safety);
@@ -1005,8 +996,9 @@ mod tests {
             vec![point(), point()],
             vec![fact(FactKind::Table { axis: Axis::X, rows: TableCell::List(vec![row(0), row(1)]) })],
         );
-        let (model, report) =
-            with(&StoppedClock, RunLimit::Work(32), None, || crate::model::Model::new(&p, crate::rational::int(0)));
+        let (model, report) = with(&StoppedClock, RunLimit::Work(32), None, |cx| {
+            crate::model::Model::new(cx, &p, crate::rational::int(0))
+        });
         assert_eq!(report.reason, StopReason::Work);
         assert_eq!(report.work, 32);
         assert!(model.unfinished.contains(&0));
@@ -1090,9 +1082,9 @@ mod tests {
                 assert_eq!(stopped.budget.unwrap().work, 0);
             }
         }
-        let (_, report) = with(&Nested, RunLimit::Work(20001), None, || {
-            assert!(permit(Step::Pivot, 10_000));
-            assert!(permit(Step::Route, 1));
+        let (_, report) = with(&Nested, RunLimit::Work(20001), None, |cx| {
+            assert!(cx.permit(Step::Pivot, 10_000));
+            assert!(cx.permit(Step::Route, 1));
         });
         assert_eq!(report.work, 20001);
         assert_eq!(report.reason, StopReason::Complete);

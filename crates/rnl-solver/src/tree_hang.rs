@@ -1,5 +1,6 @@
 //! CURRENT-directed ordering and placement of ports and unmarked elements.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rnl_runtime::geom::Orient;
@@ -58,7 +59,7 @@ pub(crate) fn move_rank(
     worst
 }
 
-pub(crate) fn levels(s: &Structure, level: &mut BTreeMap<usize, i64>) {
+pub(crate) fn levels(cx: Cx<'_>, s: &Structure, level: &mut BTreeMap<usize, i64>) {
     if s.depth.is_none() {
         return;
     }
@@ -72,7 +73,7 @@ pub(crate) fn levels(s: &Structure, level: &mut BTreeMap<usize, i64>) {
     loop {
         let mut found: Vec<(usize, i64)> = Vec::new();
         for &k in free.iter().filter(|k| !placed.contains(k)) {
-            if !crate::budget::permit(crate::budget::Step::Structure, s.pins(k).len()) {
+            if !cx.permit(crate::budget::Step::Structure, s.pins(k).len()) {
                 return;
             }
             let mut nets: Vec<usize> =

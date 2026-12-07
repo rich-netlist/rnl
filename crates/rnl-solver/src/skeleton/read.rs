@@ -1,5 +1,6 @@
 //! Read exact placements and drawn wire paths as line identities and constraints.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -154,6 +155,7 @@ fn min(a: Q, b: Q) -> Q {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
@@ -164,7 +166,7 @@ pub(crate) fn read(
     within: Option<&BTreeSet<usize>>,
     crosses: bool,
 ) -> Option<Skeleton> {
-    read_with_facts(problem, s, g, routing, keep, strict, whole, within, crosses, false)
+    read_with_facts(cx, problem, s, g, routing, keep, strict, whole, within, crosses, false)
 }
 
 /// A line candidate has established orders, but compaction must still solve
@@ -173,6 +175,7 @@ pub(crate) fn read(
 /// not satisfy them. Disjunctive facts still need a satisfied branch to retain.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn read_for_compaction(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
@@ -182,11 +185,12 @@ pub(super) fn read_for_compaction(
     within: Option<&BTreeSet<usize>>,
     crosses: bool,
 ) -> Option<Skeleton> {
-    read_with_facts(problem, s, g, routing, keep, true, whole, within, crosses, true)
+    read_with_facts(cx, problem, s, g, routing, keep, true, whole, within, crosses, true)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn read_with_facts(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
@@ -198,7 +202,7 @@ fn read_with_facts(
     crosses: bool,
     repair_fixed: bool,
 ) -> Option<Skeleton> {
-    if !crate::budget::permit_size(
+    if !cx.permit_size(
         crate::budget::Step::Structure,
         crate::annotation::with_estimated_work(problem.objects.len(), problem),
     ) {
@@ -258,14 +262,14 @@ fn read_with_facts(
         on_grid: true,
         crosses: Vec::new(),
     };
-    sk.body(problem, s, g);
-    if crate::budget::stopped() {
+    sk.body(cx, problem, s, g);
+    if cx.stopped() {
         return None;
     }
-    if !sk.facts_kept(s, g, keep, repair_fixed) {
+    if !sk.facts_kept(cx, s, g, keep, repair_fixed) {
         return None;
     }
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return None;
     }
     // Resolve each modern auto wire as a whole before modifying the skeleton. If any required
@@ -278,33 +282,33 @@ fn read_with_facts(
             && wire.anchors.len() >= 2
             && wire.anchors.iter().all(|r| sk.reads_reference(r))
         {
-            if !sk.meter(wire.anchors.len()) {
+            if !sk.meter(cx, wire.anchors.len()) {
                 return None;
             }
             auto_paths[index] = Some(crate::route::written_auto_segments(problem, g, index).ok()??);
         }
     }
-    sk.wires(problem, s, g, routing, crosses, &auto_paths);
-    if crate::budget::stopped() {
+    sk.wires(cx, problem, s, g, routing, crosses, &auto_paths);
+    if cx.stopped() {
         return None;
     }
-    sk.features_of(problem, s, g, &annotation_boxes);
-    if crate::budget::stopped() {
+    sk.features_of(cx, problem, s, g, &annotation_boxes);
+    if cx.stopped() {
         return None;
     }
-    sk.texts_own(problem, s, g);
-    if crate::budget::stopped() {
+    sk.texts_own(cx, problem, s, g);
+    if cx.stopped() {
         return None;
     }
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return None;
     }
-    sk.groups_of_tree(problem, s);
-    if crate::budget::stopped() {
+    sk.groups_of_tree(cx, problem, s);
+    if cx.stopped() {
         return None;
     }
-    sk.usages(problem);
-    if crate::budget::stopped() {
+    sk.usages(cx, problem);
+    if cx.stopped() {
         None
     } else {
         Some(sk)
@@ -312,8 +316,8 @@ fn read_with_facts(
 }
 
 impl Skeleton {
-    fn meter(&self, size: usize) -> bool {
-        crate::budget::permit(crate::budget::Step::Structure, size)
+    fn meter(&self, cx: Cx<'_>, size: usize) -> bool {
+        cx.permit(crate::budget::Step::Structure, size)
     }
 
     fn new_var(&mut self, at: [Q; 2]) -> usize {
@@ -343,10 +347,10 @@ impl Skeleton {
         &self.value[axis][t.var] + &t.off
     }
 
-    fn body(&mut self, problem: &LevelProblem, s: &Structure, g: &Geometry) {
+    fn body(&mut self, cx: Cx<'_>, problem: &LevelProblem, s: &Structure, g: &Geometry) {
         let model = &s.model;
         for (&p, info) in &model.points {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             let (Some(k), Some(local)) = (info.object, &info.local) else { continue };
@@ -380,7 +384,14 @@ impl Skeleton {
         }
     }
 
-    fn facts_kept(&mut self, s: &Structure, g: &Geometry, keep: &dyn Fn(usize) -> bool, repair_fixed: bool) -> bool {
+    fn facts_kept(
+        &mut self,
+        cx: Cx<'_>,
+        s: &Structure,
+        g: &Geometry,
+        keep: &dyn Fn(usize) -> bool,
+        repair_fixed: bool,
+    ) -> bool {
         let model = &s.model;
         let holds = |b: &Bound| b.holds(|v| g.var_value(model, v, b.axis));
         // A body or origin can depend on a centre without a retained bound naming it
@@ -388,7 +399,7 @@ impl Skeleton {
         // These are geometric definitions, including when the fact using them is omitted.
         let mut centres: BTreeSet<usize> = (0..model.centres.len()).collect();
         for &f in &s.kept {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return false;
             }
             if !keep(f) {
@@ -407,7 +418,7 @@ impl Skeleton {
                 }
             }
             for b in bounds {
-                if !self.meter(b.expr.terms().len()) {
+                if !self.meter(cx, b.expr.terms().len()) {
                     return false;
                 }
                 for (v, _) in b.expr.terms() {
@@ -423,7 +434,7 @@ impl Skeleton {
         }
         for c in centres {
             let members = &model.centres[c].members;
-            if !self.meter(members.len()) {
+            if !self.meter(cx, members.len()) {
                 return false;
             }
             for (axis, made) in self.made.iter_mut().enumerate() {
@@ -481,8 +492,10 @@ impl Skeleton {
         self.vertices.len() - 1
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn wires(
         &mut self,
+        cx: Cx<'_>,
         problem: &LevelProblem,
         s: &Structure,
         g: &Geometry,
@@ -494,7 +507,7 @@ impl Skeleton {
             let tree = routing.drawn.get(i).copied().unwrap_or(i);
             let mut vertices = Vec::new();
             for (j, (p, at)) in wire.points.iter().zip(path).enumerate() {
-                if !self.meter(self.vertices.len()) {
+                if !self.meter(cx, self.vertices.len()) {
                     return;
                 }
                 let key = match p {
@@ -513,7 +526,7 @@ impl Skeleton {
         }
         let routes = problem.routes.len();
         for (w, wire) in problem.wires.iter().enumerate() {
-            if !self.meter(wire.anchors.len()) {
+            if !self.meter(cx, wire.anchors.len()) {
                 return;
             }
             if !wire.anchors.iter().all(|r| self.reads_reference(r)) {
@@ -542,7 +555,7 @@ impl Skeleton {
             let first = self.vertex(s, anchors[0].0, &anchors[0].1, tree);
             vertices.push(first);
             for (segment_index, pair) in anchors.windows(2).enumerate() {
-                if !self.meter(self.vertices.len()) {
+                if !self.meter(cx, self.vertices.len()) {
                     return;
                 }
                 let (a, b) = (&pair[0], &pair[1]);
@@ -634,8 +647,9 @@ impl Skeleton {
                 nets: wire.nets.clone(),
             });
         }
-        let found = if crosses { super::cross::find(problem, s, g, routing, self.within.as_ref()) } else { Vec::new() };
-        if crate::budget::stopped() {
+        let found =
+            if crosses { super::cross::find(cx, problem, s, g, routing, self.within.as_ref()) } else { Vec::new() };
+        if cx.stopped() {
             return;
         }
         let jogs: BTreeSet<(usize, usize)> = found.iter().flat_map(|f| f.jogs).collect();
@@ -643,7 +657,7 @@ impl Skeleton {
         for (p, path) in self.paths.clone().iter().enumerate() {
             first_seg.push(self.segs.len());
             for (j, pair) in path.vertices.windows(2).enumerate() {
-                if !self.meter(1) {
+                if !self.meter(cx, 1) {
                     return;
                 }
                 let (a, b) = (pair[0], pair[1]);
@@ -684,12 +698,12 @@ impl Skeleton {
                 }
             }
         }
-        self.spots_of();
-        if crate::budget::stopped() {
+        self.spots_of(cx);
+        if cx.stopped() {
             return;
         }
         for (i, seg) in self.segs.clone().iter().enumerate() {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             let Some(axis) = seg.along else { continue };
@@ -719,7 +733,7 @@ impl Skeleton {
             self.made[axis].push(Made::AtLeast(th.var, th.off, tl.var, tl.off, least, Why::Wire));
         }
         for v in &self.vertices {
-            if !self.meter(v.trees.len()) {
+            if !self.meter(cx, v.trees.len()) {
                 return;
             }
             if let Key::Pin(k, _) = v.key {
@@ -735,7 +749,7 @@ impl Skeleton {
         for spot in &self.spots {
             for &a in &spot.segs {
                 for &b in &spot.segs {
-                    if !self.meter(1) {
+                    if !self.meter(cx, 1) {
                         return;
                     }
                     if a != b {
@@ -825,7 +839,7 @@ impl Skeleton {
         self.crosses.iter().any(|c| c.low.contains(&v) || c.high.contains(&v))
     }
 
-    fn texts_own(&mut self, problem: &LevelProblem, s: &Structure, g: &Geometry) {
+    fn texts_own(&mut self, cx: Cx<'_>, problem: &LevelProblem, s: &Structure, g: &Geometry) {
         let mut reached: [BTreeSet<usize>; 2] = [BTreeSet::new(), BTreeSet::new()];
         for (axis, reached) in reached.iter_mut().enumerate() {
             for m in &self.made[axis] {
@@ -848,7 +862,7 @@ impl Skeleton {
         let on_wires: BTreeSet<usize> =
             self.vertices.iter().filter_map(|v| if let Key::Point(k) = v.key { Some(k) } else { None }).collect();
         for k in 0..problem.objects.len() {
-            if !self.meter(self.vars) {
+            if !self.meter(cx, self.vars) {
                 return;
             }
             let o = &s.objects[k];
@@ -880,7 +894,7 @@ impl Skeleton {
             }
         }
         for k in 0..problem.objects.len() {
-            if !self.meter(self.vars) {
+            if !self.meter(cx, self.vars) {
                 return;
             }
             let o = &s.objects[k];
@@ -932,7 +946,14 @@ impl Skeleton {
         }
     }
 
-    fn features_of(&mut self, problem: &LevelProblem, s: &Structure, g: &Geometry, annotations: &[(usize, [Q; 4])]) {
+    fn features_of(
+        &mut self,
+        cx: Cx<'_>,
+        problem: &LevelProblem,
+        s: &Structure,
+        g: &Geometry,
+        annotations: &[(usize, [Q; 4])],
+    ) {
         let boxed = |var: usize, b: &[Q; 4]| Feature {
             kind: Kind::Symbol(0),
             lo: [Term::of(var, b[0].clone()), Term::of(var, b[1].clone())],
@@ -940,7 +961,7 @@ impl Skeleton {
         };
         let mut features = Vec::new();
         for (k, bounds) in annotations {
-            if !self.meter(self.vars) {
+            if !self.meter(cx, self.vars) {
                 return;
             }
             let Some(var) = self.origin[*k].filter(|_| self.reads(*k)) else { continue };
@@ -953,7 +974,7 @@ impl Skeleton {
             features.push(Feature { kind: Kind::Symbol(k), ..boxed(var, &b) });
         }
         for k in 0..problem.objects.len() {
-            if !self.meter(self.vars) {
+            if !self.meter(cx, self.vars) {
                 return;
             }
             let Some(var) = self.origin[k] else { continue };
@@ -997,7 +1018,7 @@ impl Skeleton {
         self.features = features;
     }
 
-    fn groups_of_tree(&mut self, problem: &LevelProblem, s: &Structure) {
+    fn groups_of_tree(&mut self, cx: Cx<'_>, problem: &LevelProblem, s: &Structure) {
         let boxes: BTreeMap<usize, Feature> = self
             .features
             .iter()
@@ -1007,7 +1028,7 @@ impl Skeleton {
             })
             .collect();
         for (n, node) in s.tree.nodes.iter().enumerate().skip(1) {
-            if !self.meter(node.members.len()) {
+            if !self.meter(cx, node.members.len()) {
                 return;
             }
             let mut members: BTreeSet<usize> = node.members.iter().copied().collect();
@@ -1057,13 +1078,13 @@ impl Skeleton {
         }
     }
 
-    fn usages(&mut self, problem: &LevelProblem) {
+    fn usages(&mut self, cx: Cx<'_>, problem: &LevelProblem) {
         // A modern semantic usage has a coordinate object even without a symbol.
         // Its roles still describe a structure, including when another role names
         // that coordinate object instead of referring to the usage entry directly.
         let mut semantic = BTreeMap::new();
         for (u, usage) in problem.usages.iter().enumerate() {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             if let Some(k) = usage.object.filter(|&k| problem.objects[k].symbol.is_none()) {
@@ -1071,24 +1092,25 @@ impl Skeleton {
             }
         }
         fn objects_of(
+            cx: Cx<'_>,
             problem: &LevelProblem,
             semantic: &BTreeMap<usize, usize>,
             u: usize,
             depth: usize,
             out: &mut BTreeSet<usize>,
         ) {
-            if depth > 16 || !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if depth > 16 || !cx.permit(crate::budget::Step::Structure, 1) {
                 return;
             }
             for role in &problem.usages[u].roles {
                 for m in &role.members {
-                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                    if !cx.permit(crate::budget::Step::Structure, 1) {
                         return;
                     }
                     match m {
                         Filler::Object(k) => {
                             if let Some(&v) = semantic.get(k) {
-                                objects_of(problem, semantic, v, depth + 1, out);
+                                objects_of(cx, problem, semantic, v, depth + 1, out);
                             } else {
                                 out.insert(*k);
                             }
@@ -1097,7 +1119,7 @@ impl Skeleton {
                             out.insert(*object);
                         }
                         Filler::Usage(v) if *v < problem.usages.len() => {
-                            objects_of(problem, semantic, *v, depth + 1, out);
+                            objects_of(cx, problem, semantic, *v, depth + 1, out);
                         }
                         _ => {}
                     }
@@ -1105,21 +1127,21 @@ impl Skeleton {
             }
         }
         for (u, usage) in problem.usages.iter().enumerate() {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             if usage.object.is_some_and(|k| !semantic.contains_key(&k)) {
                 continue;
             }
             let mut objects = BTreeSet::new();
-            objects_of(problem, &semantic, u, 0, &mut objects);
+            objects_of(cx, problem, &semantic, u, 0, &mut objects);
             for k in objects {
                 self.usages_of.entry(k).or_default().insert(u);
             }
         }
     }
 
-    fn spots_of(&mut self) {
+    fn spots_of(&mut self, cx: Cx<'_>) {
         let n = self.vertices.len();
         let mut parent: Vec<usize> = (0..n).collect();
         fn find(parent: &mut [usize], mut i: usize) -> usize {
@@ -1130,7 +1152,7 @@ impl Skeleton {
             i
         }
         for seg in &self.segs {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             if seg.along.is_none() && !seg.slant {
@@ -1140,7 +1162,7 @@ impl Skeleton {
         }
         let mut index: BTreeMap<usize, usize> = BTreeMap::new();
         for v in 0..n {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             let r = find(&mut parent, v);
@@ -1158,7 +1180,7 @@ impl Skeleton {
             }
         }
         for (i, seg) in self.segs.iter().enumerate() {
-            if !self.meter(1) {
+            if !self.meter(cx, 1) {
                 return;
             }
             if seg.along.is_some() || seg.slant {
@@ -1418,14 +1440,15 @@ mod tests {
     use rnl_runtime::problem::{FactKind, Reference};
     use rnl_runtime::solution::RoutedWire;
 
-    fn structure(p: &LevelProblem) -> Structure {
+    fn structure(cx: Cx<'_>, p: &LevelProblem) -> Structure {
         let o = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(p, &o, &crate::StoppedClock);
-        crate::structure::analyse(p, &resolved, &o, crate::options::CAPS, &mut Work::default())
+        let resolved = crate::resolve::resolve(cx, p, &o, &crate::StoppedClock);
+        crate::structure::analyse(cx, p, &resolved, &o, crate::options::CAPS, &mut Work::default())
     }
 
     #[test]
     fn semantic_usage_coordinates_preserve_structure_merge_hints() {
+        let cx = Cx::default();
         use rnl_runtime::problem::{ObjectKind, RoleFill, UsageEntry};
 
         let mut point = crate::resolve::tests::point();
@@ -1455,8 +1478,8 @@ mod tests {
             usage(None, vec![Filler::Object(2), Filler::Object(3)]),
         ];
         let memberships = |p: &LevelProblem| {
-            let s = structure(p);
-            read(p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false).unwrap().usages_of
+            let s = structure(cx, p);
+            read(cx, p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false).unwrap().usages_of
         };
         let expected =
             BTreeMap::from([(0, BTreeSet::from([0, 1, 3])), (1, BTreeSet::from([0, 1, 3])), (3, BTreeSet::from([3]))]);
@@ -1466,9 +1489,10 @@ mod tests {
             u.label = "renamed".into();
         }
         assert_eq!(memberships(&p), expected);
-        let s = structure(&p);
-        let run = || {
-            read(&p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false).map(|sk| sk.usages_of)
+        let s = structure(cx, &p);
+        let run = |cx: Cx<'_>| {
+            read(cx, &p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false)
+                .map(|sk| sk.usages_of)
         };
         for seconds in [0., 1., 20., 200., 2000.] {
             let (timed, budget) = crate::budget::with(
@@ -1485,9 +1509,10 @@ mod tests {
 
     #[test]
     fn coordinate_pin_anchors_have_no_electrical_spot_or_lead() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance()], vec![]);
         p.version = "0.4".into();
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let electrical = PointRef::SymbolPin { object: 0, pin: 0, reference: Reference::Anonymous };
         let coordinate = PointRef::PinPosition { object: 0, pin: 0, reference: Reference::Anonymous };
         let mut routing = Routing::default();
@@ -1499,7 +1524,7 @@ mod tests {
             routing.paths.push(vec![[int(-3), int(0)], [int(-3), int(5 * (i + 1) as i64)]]);
             routing.drawn.push(i);
         }
-        let sk = read(&p, &s, &s.witness, &routing, &|_| true, false, false, None, false).unwrap();
+        let sk = read(cx, &p, &s, &s.witness, &routing, &|_| true, false, false, None, false).unwrap();
         let at: Vec<_> = sk.vertices.iter().filter(|v| matches!(v.key, Key::Pin(..) | Key::PinPosition(..))).collect();
         assert_eq!(at.len(), 3);
         assert_eq!(at.iter().map(|v| v.spot).collect::<BTreeSet<_>>().len(), 3);
@@ -1510,15 +1535,16 @@ mod tests {
 
     #[test]
     fn body_links_use_the_alternate_text_column_position() {
+        let cx = Cx::default();
         let mut p =
             problem_of(vec![instance(), label(None)], vec![fact(FactKind::Orient { object: 0, code: Orient::MX })]);
         p.version = "0.4".into();
-        let mut s = structure(&p);
+        let mut s = structure(cx, &p);
         let id = s.model.point(&p, &PointRef::Origin(1), 0).unwrap();
         let info = s.model.points.get_mut(&id).unwrap();
         info.alternate_local = Some((int(3), int(5)));
         let var = info.var;
-        let sk = read(&p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false).unwrap();
+        let sk = read(cx, &p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false).unwrap();
         for (axis, expected) in [int(3), int(-5)].into_iter().enumerate() {
             assert!(sk.made[axis]
                 .iter()
@@ -1528,11 +1554,12 @@ mod tests {
 
     #[test]
     fn interrupted_read_never_returns_partial_fact_constraints() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance()], vec![]);
         p.version = "0.4".into();
-        let s = structure(&p);
-        let (sk, budget) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, || {
-            read(&p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false)
+        let s = structure(cx, &p);
+        let (sk, budget) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, |cx| {
+            read(cx, &p, &s, &s.witness, &Routing::default(), &|_| true, false, false, None, false)
         });
         assert!(sk.is_none());
         assert_eq!(budget.work, 0);
@@ -1540,6 +1567,7 @@ mod tests {
 
     #[test]
     fn authored_wire_modes_read_the_same_path_as_the_renderer() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         for mode in ["straight", "auto", "horizontal-vertical", "vertical-horizontal", "manhattan", "manhattan45"] {
             for end in [[12, 4], [4, 12], [-12, 4], [4, -12], [6, 6], [6, 0]] {
@@ -1555,11 +1583,11 @@ mod tests {
                     default_auto: mode == "auto",
                     generated: false,
                 });
-                let s = structure(&p);
+                let s = structure(cx, &p);
                 let mut g = s.witness.clone();
                 g.origin[0] = [int(0), int(0)];
                 g.origin[1] = end.map(int);
-                let sk = read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
+                let sk = read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
                 let actual: Vec<_> = sk.paths[0].vertices.iter().map(|&v| sk.vertices[v].at.clone()).collect();
                 assert_eq!(actual, crate::route::written_path(&p, &g, 0).unwrap().unwrap(), "{mode} {end:?}");
             }
@@ -1568,6 +1596,7 @@ mod tests {
 
     #[test]
     fn authored_auto_keeps_distinct_coincident_waypoint_identities() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         let mut p = problem_of(vec![instance(), instance(), instance(), instance()], vec![]);
         p.version = "0.4".into();
@@ -1581,12 +1610,12 @@ mod tests {
             default_auto: true,
             generated: false,
         });
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let mut g = s.witness.clone();
         for (k, point) in [[0, 0], [2, 3], [2, 3], [8, 1]].into_iter().enumerate() {
             g.origin[k] = point.map(int);
         }
-        let sk = read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
+        let sk = read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
         let path = &sk.paths[0].vertices;
         let actual: Vec<_> = path.iter().map(|&v| sk.vertices[v].at.clone()).collect();
         assert_eq!(actual, crate::route::written_path(&p, &g, 0).unwrap().unwrap());
@@ -1604,6 +1633,7 @@ mod tests {
     /// lead of every lead must not ask one of them: the constraints as read would have no solution.
     #[test]
     fn a_default_auto_wire_keeps_a_piece_shorter_than_a_lead_in_a_read_of_whole_leads() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
@@ -1620,17 +1650,17 @@ mod tests {
             default_auto: true,
             generated: false,
         });
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let mut g = s.witness.clone();
         let options = SolverOptions::without_time_limit();
         let solves = |p: &rnl_runtime::problem::LevelProblem, g: &Geometry| {
             for whole in [true, false] {
-                let mut sk =
-                    read_for_compaction(p, &s, g, &Routing::default(), &|_| true, whole, None, false).expect("read");
+                let mut sk = read_for_compaction(cx, p, &s, g, &Routing::default(), &|_| true, whole, None, false)
+                    .expect("read");
                 assert!(sk.paths[0].default_auto);
                 assert!(sk.segs.iter().all(|seg| seg.default_auto));
                 for axis in 0..2 {
-                    let report = super::super::pass::pass(&mut sk, axis, &options, &mut Work::default(), None);
+                    let report = super::super::pass::pass(cx, &mut sk, axis, &options, &mut Work::default(), None);
                     assert_eq!(report.failed, None, "whole {whole}, axis {axis}");
                 }
             }
@@ -1659,7 +1689,8 @@ mod tests {
         g.origin[1] = [int(0), int(-4) - half.clone()];
         assert_eq!(crate::route::written_path(&p, &g, 0).unwrap().unwrap().len(), 2);
         let least = |whole: bool| {
-            let sk = read_for_compaction(&p, &s, &g, &Routing::default(), &|_| true, whole, None, false).expect("read");
+            let sk =
+                read_for_compaction(cx, &p, &s, &g, &Routing::default(), &|_| true, whole, None, false).expect("read");
             assert!(sk.segs.iter().all(|seg| seg.default_auto));
             let wires = sk.made[1].iter().filter_map(|m| match m {
                 Made::AtLeast(_, _, _, _, least, Why::Wire) => Some(least.clone()),
@@ -1673,6 +1704,7 @@ mod tests {
 
     #[test]
     fn authored_auto_respects_wire_source_marker() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
@@ -1686,16 +1718,17 @@ mod tests {
             default_auto: false,
             generated: false,
         });
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let mut g = s.witness.clone();
         g.origin[1] = [int(4), int(3)];
-        let sk = read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
+        let sk = read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
         let actual: Vec<_> = sk.paths[0].vertices.iter().map(|&v| sk.vertices[v].at.clone()).collect();
         assert_eq!(actual, vec![[int(0), int(0)], [int(4), int(3)]]);
     }
 
     #[test]
     fn authored_auto_preserves_pin_and_position_endpoint_identities() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
@@ -1712,10 +1745,10 @@ mod tests {
             default_auto: true,
             generated: false,
         });
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let mut g = s.witness.clone();
         g.origin[1] = [int(8), int(3)];
-        let sk = read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
+        let sk = read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
         let path = &sk.paths[0].vertices;
         let actual: Vec<_> = path.iter().map(|&v| sk.vertices[v].at.clone()).collect();
         assert_eq!(actual, crate::route::written_path(&p, &g, 0).unwrap().unwrap());
@@ -1725,6 +1758,7 @@ mod tests {
 
     #[test]
     fn authored_auto_unrepresentable_geometry_rejects_skeleton_read() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         let mut p = problem_of(vec![instance(), instance()], vec![]);
         p.version = "0.4".into();
@@ -1738,15 +1772,16 @@ mod tests {
             default_auto: true,
             generated: false,
         });
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let mut g = s.witness.clone();
         g.origin[1] = [crate::rational::parse_decimal("1e-400").unwrap(), int(1)];
         assert!(crate::route::written_path(&p, &g, 0).is_err());
-        assert!(read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).is_none());
+        assert!(read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).is_none());
     }
 
     #[test]
     fn authored_centre_anchor_uses_the_model_centre_and_keeps_the_path() {
+        let cx = Cx::default();
         use rnl_runtime::problem::ProblemWire;
         let mut p = problem_of(vec![instance(), instance(), instance()], vec![]);
         p.version = "0.4".into();
@@ -1764,12 +1799,12 @@ mod tests {
             default_auto: false,
             generated: false,
         });
-        let s = structure(&p);
+        let s = structure(cx, &p);
         let mut g = s.witness.clone();
         for (k, point) in [[0, 0], [6, 12], [18, 0]].into_iter().enumerate() {
             g.origin[k] = point.map(int);
         }
-        let sk = read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
+        let sk = read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).unwrap();
         let actual: Vec<_> = sk.paths[0].vertices.iter().map(|&v| sk.vertices[v].at.clone()).collect();
         assert_eq!(actual, crate::route::written_path(&p, &g, 0).unwrap().unwrap());
         let centre = sk.vertices.iter().find(|v| v.key == Key::Coordinate(0, 1)).unwrap();
@@ -1779,6 +1814,7 @@ mod tests {
 
     #[test]
     fn an_unheld_retained_choice_is_not_silently_omitted() {
+        let cx = Cx::default();
         use rnl_runtime::problem::{Axis, Sense};
         let mut p = problem_of(
             vec![instance(), instance()],
@@ -1792,12 +1828,12 @@ mod tests {
             })],
         );
         p.version = "0.4".into();
-        let s = structure(&p);
+        let s = structure(cx, &p);
         assert_eq!(s.kept, vec![0]);
         assert!(!s.model.units[0].choices.is_empty());
         let mut g = s.witness.clone();
         g.origin[1] = g.origin[0].clone();
-        assert!(read(&p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).is_none());
-        assert!(read(&p, &s, &g, &Routing::default(), &|_| false, false, false, None, false).is_some());
+        assert!(read(cx, &p, &s, &g, &Routing::default(), &|_| true, false, false, None, false).is_none());
+        assert!(read(cx, &p, &s, &g, &Routing::default(), &|_| false, false, false, None, false).is_some());
     }
 }

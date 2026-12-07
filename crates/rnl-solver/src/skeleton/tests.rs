@@ -23,6 +23,7 @@ fn simplification_keeps_electrical_anchors_and_branches_at_coincident_coordinate
 
 #[test]
 fn strict_compaction_repairs_distribution_and_rejects_unfinished_repairs() {
+    let cx = Cx::default();
     let mut p = problem_of(
         vec![instance(), instance(), instance()],
         vec![fact(FactKind::Distribute {
@@ -33,8 +34,8 @@ fn strict_compaction_repairs_distribution_and_rejects_unfinished_repairs() {
     );
     p.version = "0.4".into();
     let options = SolverOptions::without_time_limit();
-    let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-    let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+    let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
     let mut geometry = s.witness.clone();
     for (k, x) in [0, 20, 50].into_iter().enumerate() {
         geometry.origin[k] = [int(x), int(0)];
@@ -48,9 +49,9 @@ fn strict_compaction_repairs_distribution_and_rejects_unfinished_repairs() {
         undecided: false,
     };
     let routing = Routing::default();
-    assert!(read::read(&p, &s, &placed.geometry, &routing, &|_| true, false, false, None, false).is_none());
-    let run = || compact_strict(&p, &s, &placed, &routing, &options, &mut Work::default(), None, &[]);
-    let full = run();
+    assert!(read::read(cx, &p, &s, &placed.geometry, &routing, &|_| true, false, false, None, false).is_none());
+    let run = |cx: Cx<'_>| compact_strict(cx, &p, &s, &placed, &routing, &options, &mut Work::default(), None, &[]);
+    let full = run(cx);
     assert!(!full.failed && !full.interrupted, "{:?}", full.notes);
     let equal = |made: &Placed| &made.origins[1][0] - &made.origins[0][0] == &made.origins[2][0] - &made.origins[1][0];
     assert!(equal(&full.placed));
@@ -79,6 +80,7 @@ fn strict_compaction_repairs_distribution_and_rejects_unfinished_repairs() {
 
 #[test]
 fn compaction_does_not_drop_an_unsatisfied_disjunctive_fact() {
+    let cx = Cx::default();
     let mut p = problem_of(
         vec![instance(), instance()],
         vec![fact(FactKind::Distance {
@@ -92,8 +94,8 @@ fn compaction_does_not_drop_an_unsatisfied_disjunctive_fact() {
     );
     p.version = "0.4".into();
     let options = SolverOptions::without_time_limit();
-    let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-    let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+    let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
     assert_eq!(s.kept.len(), 1);
     assert!(!s.model.units[0].choices.is_empty());
     let mut geometry = s.witness.clone();
@@ -107,13 +109,14 @@ fn compaction_does_not_drop_an_unsatisfied_disjunctive_fact() {
         optimised: true,
         undecided: false,
     };
-    let made = compact_strict(&p, &s, &placed, &Routing::default(), &options, &mut Work::default(), None, &[]);
+    let made = compact_strict(cx, &p, &s, &placed, &Routing::default(), &options, &mut Work::default(), None, &[]);
     assert!(made.failed);
     assert_eq!(made.placed, placed);
 }
 
 #[test]
 fn compaction_keeps_distribution_and_replays_every_interrupted_pass() {
+    let cx = Cx::default();
     let mut p = problem_of(
         vec![instance(), instance(), instance()],
         vec![fact(FactKind::Distribute {
@@ -124,8 +127,8 @@ fn compaction_keeps_distribution_and_replays_every_interrupted_pass() {
     );
     p.version = "0.4".into();
     let options = SolverOptions::without_time_limit();
-    let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-    let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+    let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
     let mut g = s.witness.clone();
     for (k, origin) in g.origin[..3].iter_mut().enumerate() {
         *origin = [int(20 * k as i64), int(0)];
@@ -140,17 +143,17 @@ fn compaction_keeps_distribution_and_replays_every_interrupted_pass() {
     };
     let routing = Routing::default();
     for strict in [false, true] {
-        let run = || {
+        let run = |cx: Cx<'_>| {
             if strict {
-                let made = compact_strict(&p, &s, &placed, &routing, &options, &mut Work::default(), None, &[]);
+                let made = compact_strict(cx, &p, &s, &placed, &routing, &options, &mut Work::default(), None, &[]);
                 let mut notes = made.notes;
                 notes.push(format!("failed={}, interrupted={}", made.failed, made.interrupted));
                 (made.placed, made.routing, notes)
             } else {
-                compact(&p, &s, &placed, &routing, &|_| true, &options, &mut Work::default())
+                compact(cx, &p, &s, &placed, &routing, &|_| true, &options, &mut Work::default())
             }
         };
-        let full = run();
+        let full = run(cx);
         assert!(full.0.origins[2][0].clone() - &full.0.origins[0][0] < int(40), "{:?}", full.2);
         for seconds in 0..100 {
             let (timed, used) = crate::budget::with(&Ticks::default(), RunLimit::Time(seconds as f64), None, run);
@@ -166,6 +169,7 @@ fn compaction_keeps_distribution_and_replays_every_interrupted_pass() {
 
 #[test]
 fn centre_positioned_pin_keeps_its_fact_and_matches_the_written_wire() {
+    let cx = Cx::default();
     use rnl_runtime::geom::Orient;
     let mut objects = vec![instance(), instance(), instance()];
     objects[2].position = Position::At(PointRef::Centre(vec![PointRef::Origin(0), PointRef::Origin(1)]));
@@ -175,8 +179,8 @@ fn centre_positioned_pin_keeps_its_fact_and_matches_the_written_wire() {
     let mut p = problem_of(objects, facts);
     p.version = "0.4".into();
     let options = SolverOptions::without_time_limit();
-    let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-    let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+    let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
     assert_eq!(s.kept.len(), p.facts.len());
     let mut g = s.witness.clone();
     g.origin[0] = [int(0), int(0)];
@@ -195,7 +199,7 @@ fn centre_positioned_pin_keeps_its_fact_and_matches_the_written_wire() {
         .push(RoutedWire { route: 0, points: vec![WirePoint::Anchor(pin.clone()), WirePoint::Bend((0., 8.))] });
     routing.paths.push(vec![[int(8), int(8)], [int(0), int(8)]]);
     routing.drawn.push(0);
-    let (made, wires, notes) = compact(&p, &s, &placed, &routing, &|_| true, &options, &mut Work::default());
+    let (made, wires, notes) = compact(cx, &p, &s, &placed, &routing, &|_| true, &options, &mut Work::default());
     assert!(notes.iter().any(|n| n.contains("x pass")), "{notes:?}");
     for (axis, expected) in wires.paths[0][0].iter().enumerate() {
         let actual = crate::resolve::point_value(&p, &made.geometry, &pin, axis, 0).unwrap();
@@ -206,6 +210,7 @@ fn centre_positioned_pin_keeps_its_fact_and_matches_the_written_wire() {
 
 #[test]
 fn group_spacing_applies_when_the_level_spacing_is_zero() {
+    let cx = Cx::default();
     use rnl_runtime::problem::ProblemGroup;
     let mut p = problem_of(vec![instance(), instance(), instance()], vec![]);
     p.version = "0.4".into();
@@ -219,8 +224,8 @@ fn group_spacing_applies_when_the_level_spacing_is_zero() {
         members: vec![0, 1],
     });
     let options = SolverOptions::without_time_limit();
-    let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-    let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+    let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
     let mut g = s.witness.clone();
     for (k, x) in [0, 5, 40].into_iter().enumerate() {
         g.origin[k] = [int(x), int(0)];
@@ -234,11 +239,11 @@ fn group_spacing_applies_when_the_level_spacing_is_zero() {
         undecided: false,
     };
     let routing = Routing::default();
-    let run = || {
-        let made = space::space(&p, &s, &placed, &routing, [0, 0], &options, &mut Work::default());
+    let run = |cx: Cx<'_>| {
+        let made = space::space(cx, &p, &s, &placed, &routing, [0, 0], &options, &mut Work::default());
         (made.placed, made.routing, made.notes, made.moved)
     };
-    let full = run();
+    let full = run(cx);
     assert_eq!(&full.0.origins[1][0] - &full.0.origins[0][0], int(10), "{:?}", full.2);
     assert_eq!(full.0.origins.iter().map(|p| p[1].clone()).collect::<Vec<_>>(), vec![int(0); 3]);
     for seconds in 0..80 {
@@ -250,6 +255,7 @@ fn group_spacing_applies_when_the_level_spacing_is_zero() {
 
 #[test]
 fn an_inner_zero_spacing_keeps_its_gap_while_the_outer_group_expands() {
+    let cx = Cx::default();
     use rnl_runtime::problem::ProblemGroup;
     let mut p = problem_of(vec![instance(); 4], vec![]);
     p.version = "0.4".into();
@@ -265,8 +271,8 @@ fn an_inner_zero_spacing_keeps_its_gap_while_the_outer_group_expands() {
         });
     }
     let options = SolverOptions::without_time_limit();
-    let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-    let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+    let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+    let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
     let mut g = s.witness.clone();
     for (k, x) in [0, 5, 40, 45].into_iter().enumerate() {
         g.origin[k] = [int(x), int(0)];
@@ -279,13 +285,14 @@ fn an_inner_zero_spacing_keeps_its_gap_while_the_outer_group_expands() {
         optimised: true,
         undecided: false,
     };
-    let made = space::space(&p, &s, &placed, &Routing::default(), [0, 0], &options, &mut Work::default());
+    let made = space::space(cx, &p, &s, &placed, &Routing::default(), [0, 0], &options, &mut Work::default());
     assert_eq!(&made.placed.origins[1][0] - &made.placed.origins[0][0], int(5), "{:?}", made.notes);
     assert_eq!(&made.placed.origins[3][0] - &made.placed.origins[2][0], int(13), "{:?}", made.notes);
 }
 
 #[test]
 fn nested_anonymous_definition_coordinates_remain_relative_after_each_compaction() {
+    let cx = Cx::default();
     use num_traits::Zero;
     use rnl_runtime::{diag::Severity, source::MemoryProvider, Options};
     let text = r#"* nested relative coordinates
@@ -312,15 +319,15 @@ R2 b c 1k
     assert!(p.facts.iter().filter(|f| !f.chain.is_empty()).count() >= 12);
     for tree in [false, true] {
         let options = SolverOptions::without_time_limit();
-        let solve = || crate::driver::solve_exact(p, &options);
+        let solve = || crate::driver::solve_exact(cx, p, &options);
         let (solved, exact) = if tree { crate::driver::tree_only(solve) } else { solve() };
         assert_eq!(solved.report.kept.len(), p.facts.len());
         let s = &exact.structure;
-        let compacted = compact(p, s, &exact.placed, &exact.routing, &|_| true, &options, &mut Work::default());
+        let compacted = compact(cx, p, s, &exact.placed, &exact.routing, &|_| true, &options, &mut Work::default());
         assert!(compacted.2.iter().any(|n| n.contains("x pass")), "{:?}", compacted.2);
-        let strict = compact_strict(p, s, &exact.placed, &exact.routing, &options, &mut Work::default(), None, &[]);
+        let strict = compact_strict(cx, p, s, &exact.placed, &exact.routing, &options, &mut Work::default(), None, &[]);
         assert!(!strict.failed, "{:?}", strict.notes);
-        let spaced = space::space(p, s, &exact.placed, &exact.routing, [4, 2], &options, &mut Work::default());
+        let spaced = space::space(cx, p, s, &exact.placed, &exact.routing, [4, 2], &options, &mut Work::default());
         assert!(!spaced.notes.is_empty());
         for made in [compacted.0, strict.placed, spaced.placed] {
             let r1 = p.objects.iter().position(|o| o.label == "#R1").unwrap();
@@ -348,6 +355,7 @@ R2 b c 1k
 
 #[test]
 fn strict_swaps_make_45_degree_crosses_or_keep_the_routed_shape_when_facts_prevent_them() {
+    let cx = Cx::default();
     use crate::resolve::tests::point;
     use rnl_runtime::problem::RouteIntent;
     let positions = [[-10, 0], [10, 6], [-10, 8], [10, 2]];
@@ -378,8 +386,8 @@ fn strict_swaps_make_45_degree_crosses_or_keep_the_routed_shape_when_facts_preve
             });
         }
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         let mut g = s.witness.clone();
         for (k, xy) in positions.into_iter().enumerate() {
             g.origin[k] = xy.map(int);
@@ -409,12 +417,12 @@ fn strict_swaps_make_45_degree_crosses_or_keep_the_routed_shape_when_facts_preve
             });
             routing.drawn.push(i);
         }
-        assert_eq!(cross::find(&p, &s, &placed.geometry, &routing, None).len(), 1);
+        assert_eq!(cross::find(cx, &p, &s, &placed.geometry, &routing, None).len(), 1);
         if !fixed {
             // A text belonging to a point (not a symbol component) occupies the swap box.
             let mut covered = s.clone();
             covered.offset_labels.insert(0, vec![[int(9), int(3), int(11), int(5)]]);
-            assert!(cross::find(&p, &covered, &placed.geometry, &routing, None).is_empty());
+            assert!(cross::find(cx, &p, &covered, &placed.geometry, &routing, None).is_empty());
             use rnl_runtime::problem::{Filler, Slot, TextInfo};
             let mut with_text = p.clone();
             with_text.objects.push(instance());
@@ -437,24 +445,31 @@ fn strict_swaps_make_45_degree_crosses_or_keep_the_routed_shape_when_facts_preve
             for (object, axis, value) in [(4, Axis::X, -20.), (4, Axis::Y, 4.), (5, Axis::X, 0.)] {
                 with_text.facts.push(fact(FactKind::Place { at: PointRef::Origin(object), axis, value }));
             }
-            let resolved = crate::resolve::resolve(&with_text, &options, &StoppedClock);
-            let text_structure =
-                crate::structure::analyse(&with_text, &resolved, &options, crate::options::CAPS, &mut Work::default());
+            let resolved = crate::resolve::resolve(cx, &with_text, &options, &StoppedClock);
+            let text_structure = crate::structure::analyse(
+                cx,
+                &with_text,
+                &resolved,
+                &options,
+                crate::options::CAPS,
+                &mut Work::default(),
+            );
             let mut geometry = text_structure.witness.clone();
             for (k, xy) in positions.into_iter().enumerate() {
                 geometry.origin[k] = xy.map(int);
             }
             assert!(!text_structure.text_offsets(&with_text, &geometry, 5).is_empty());
-            assert!(cross::find(&with_text, &text_structure, &geometry, &routing, None).is_empty());
-            let sk = read::read(&with_text, &text_structure, &geometry, &routing, &|_| true, false, false, None, false)
-                .unwrap();
+            assert!(cross::find(cx, &with_text, &text_structure, &geometry, &routing, None).is_empty());
+            let sk =
+                read::read(cx, &with_text, &text_structure, &geometry, &routing, &|_| true, false, false, None, false)
+                    .unwrap();
             assert!(
                 sk.features.iter().any(|f| f.kind == read::Kind::Text(5)),
                 "replaced-axis text must constrain compaction too"
             );
         }
-        let run = || compact_strict(&p, &s, &placed, &routing, &options, &mut Work::default(), None, &[]);
-        let made = run();
+        let run = |cx: Cx<'_>| compact_strict(cx, &p, &s, &placed, &routing, &options, &mut Work::default(), None, &[]);
+        let made = run(cx);
         assert!(!made.failed, "fixed={fixed}: {:?}", made.notes);
         // drawn as routed, the two jogs count four bends read and three compacted; as an X, two
         let bends = if fixed { "bends of the wires read 4, made 3" } else { "bends of the wires read 2, made 2" };
@@ -462,7 +477,7 @@ fn strict_swaps_make_45_degree_crosses_or_keep_the_routed_shape_when_facts_preve
         let mut spaced_options = options.clone();
         spaced_options.settings.spacing = [3, 2];
         let mut spacing_notes = Vec::new();
-        let final_drawing = spaced(&p, &s, made.clone(), &spaced_options, &mut Work::default(), &mut spacing_notes);
+        let final_drawing = spaced(cx, &p, &s, made.clone(), &spaced_options, &mut Work::default(), &mut spacing_notes);
         assert!(!spacing_notes.is_empty());
         for (tree, objects) in [[0, 1], [2, 3]].into_iter().enumerate() {
             for object in objects {
@@ -517,6 +532,7 @@ fn strict_swaps_make_45_degree_crosses_or_keep_the_routed_shape_when_facts_preve
 
 #[test]
 fn spacing_shrinks_to_its_floor_and_grows_only_as_far_as_retained_facts_allow() {
+    let cx = Cx::default();
     use rnl_runtime::problem::Sense;
     for fixed in [false, true] {
         let mut facts = vec![fact(FactKind::Distribute {
@@ -537,8 +553,8 @@ fn spacing_shrinks_to_its_floor_and_grows_only_as_far_as_retained_facts_allow() 
         let mut p = problem_of(vec![instance(); 3], facts);
         p.version = "0.4".into();
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         assert_eq!(s.kept.len(), p.facts.len());
         let mut g = s.witness.clone();
         for (k, origin) in g.origin[..3].iter_mut().enumerate() {
@@ -553,6 +569,7 @@ fn spacing_shrinks_to_its_floor_and_grows_only_as_far_as_retained_facts_allow() 
             undecided: false,
         };
         let made = space::space(
+            cx,
             &p,
             &s,
             &placed,

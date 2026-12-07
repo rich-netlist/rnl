@@ -2,11 +2,12 @@
 //! Read only retained facts; these implications guide groups before all endpoints
 //! are present together, without adding facts to the problem or consulting names.
 
+use crate::budget::Cx;
 use std::collections::BTreeMap;
 
 use rnl_runtime::problem::{Axis, FactKind, LevelProblem, PointRef};
 
-use crate::budget::{permit, Step};
+use crate::budget::Step;
 use crate::model::{Model, PointId};
 use crate::structure::Structure;
 
@@ -22,7 +23,12 @@ type SpanPosition = (usize, PointId, PointId, usize, usize);
 /// Resolve already modeled coordinates without allocating new model variables.
 /// Explicit nested sets flatten, but an object positioned at a centre remains a
 /// point when it occurs inside another set.
-fn point(model: &Model, centres: &BTreeMap<&[PointId], usize>, reference: &PointRef) -> Result<Option<PointId>, ()> {
+fn point(
+    cx: Cx<'_>,
+    model: &Model,
+    centres: &BTreeMap<&[PointId], usize>,
+    reference: &PointRef,
+) -> Result<Option<PointId>, ()> {
     let direct = |r: &PointRef| match r {
         PointRef::Origin(k) => model.origin_point.get(*k).copied().flatten(),
         PointRef::Pin { object, pin, .. } | PointRef::SymbolPin { object, pin, .. } => {
@@ -31,14 +37,14 @@ fn point(model: &Model, centres: &BTreeMap<&[PointId], usize>, reference: &Point
         PointRef::PinPosition { object, pin, .. } => Some(PointId::PinPosition(*object, *pin)),
         PointRef::Centre(_) => None,
     };
-    if !permit(Step::Structure, 1) {
+    if !cx.permit(Step::Structure, 1) {
         return Err(());
     }
     let mut id = if let PointRef::Centre(members) = reference {
         let mut pending: Vec<_> = members.iter().collect();
         let mut ids = Vec::new();
         while let Some(r) = pending.pop() {
-            if !permit(Step::Structure, 1) {
+            if !cx.permit(Step::Structure, 1) {
                 return Err(());
             }
             if let PointRef::Centre(inner) = r {
@@ -61,7 +67,7 @@ fn point(model: &Model, centres: &BTreeMap<&[PointId], usize>, reference: &Point
         let PointId::Centre(c) = id else { break };
         let Some(centre) = model.centres.get(c) else { return Ok(None) };
         let [member] = centre.members.as_slice() else { break };
-        if !permit(Step::Structure, 1) {
+        if !cx.permit(Step::Structure, 1) {
             return Err(());
         }
         id = *member;
@@ -73,10 +79,10 @@ fn point(model: &Model, centres: &BTreeMap<&[PointId], usize>, reference: &Point
     Ok(Some(id))
 }
 
-pub(super) fn alignments(problem: &LevelProblem, s: &Structure) -> Option<Vec<Alignment>> {
+pub(super) fn alignments(cx: Cx<'_>, problem: &LevelProblem, s: &Structure) -> Option<Vec<Alignment>> {
     let mut centres = BTreeMap::new();
     for (c, centre) in s.model.centres.iter().enumerate() {
-        if !permit(Step::Structure, centre.members.len().max(1)) {
+        if !cx.permit(Step::Structure, centre.members.len().max(1)) {
             return None;
         }
         centres.insert(centre.members.as_slice(), c);
@@ -86,7 +92,7 @@ pub(super) fn alignments(problem: &LevelProblem, s: &Structure) -> Option<Vec<Al
     let mut at: BTreeMap<SpanPosition, (PointId, &PointRef)> = BTreeMap::new();
     let mut out = Vec::new();
     for &f in &s.kept {
-        if !permit(Step::Structure, 1) {
+        if !cx.permit(Step::Structure, 1) {
             return None;
         }
         let FactKind::Distribute { axis, members, .. } = &problem.facts[f].kind else { continue };
@@ -95,12 +101,12 @@ pub(super) fn alignments(problem: &LevelProblem, s: &Structure) -> Option<Vec<Al
         }
         let axis = usize::from(*axis == Axis::Y);
         let n = members.len() - 1;
-        let first = point(&s.model, &centres, &members[0]).ok()?;
-        let last = point(&s.model, &centres, &members[n]).ok()?;
+        let first = point(cx, &s.model, &centres, &members[0]).ok()?;
+        let last = point(cx, &s.model, &centres, &members[n]).ok()?;
         let (Some(first), Some(last)) = (first, last) else { continue };
         let reverse = last < first;
         for (i, member) in members.iter().enumerate().take(n).skip(1) {
-            let Some(id) = point(&s.model, &centres, member).ok()? else { continue };
+            let Some(id) = point(cx, &s.model, &centres, member).ok()? else { continue };
             let i = if reverse { n - i } else { i };
             let gcd = num_integer::gcd(i, n);
             let key = (axis, first.min(last), first.max(last), i / gcd, n / gcd);
@@ -125,14 +131,15 @@ mod tests {
         fact(FactKind::Distribute { axis, sense: Sense::Either, members })
     }
 
-    fn structure(p: &LevelProblem) -> Structure {
+    fn structure(cx: Cx<'_>, p: &LevelProblem) -> Structure {
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(p, &options, &StoppedClock);
-        crate::structure::analyse(p, &resolved, &options, crate::options::CAPS, &mut Work::default())
+        let resolved = crate::resolve::resolve(cx, p, &options, &StoppedClock);
+        crate::structure::analyse(cx, p, &resolved, &options, crate::options::CAPS, &mut Work::default())
     }
 
     #[test]
     fn equal_fractions_use_both_retained_spans_and_respect_axes() {
+        let cx = Cx::default();
         use PointRef::Origin as o;
         let mut p = problem_of(
             vec![object(); 8],
@@ -144,24 +151,25 @@ mod tests {
             ],
         );
         p.version = "0.4".into();
-        let mut s = structure(&p);
+        let mut s = structure(cx, &p);
         assert_eq!(s.kept.len(), 4);
         assert_eq!(
-            alignments(&p, &s).unwrap(),
+            alignments(cx, &p, &s).unwrap(),
             vec![Alignment { axis: 0, from: o(2), to: o(4) }, Alignment { axis: 0, from: o(4), to: o(7) },]
         );
-        let run = || alignments(&p, &s);
+        let run = |cx: Cx<'_>| alignments(cx, &p, &s);
         for seconds in [0., 1., 5., 10., 30., 100.] {
             let (timed, report) = crate::budget::with(&Ticks::default(), RunLimit::Time(seconds), None, run);
             let (replayed, _) = crate::budget::with(&StoppedClock, RunLimit::Work(report.work), None, run);
             assert_eq!(timed, replayed);
         }
         s.kept = vec![0, 2];
-        assert!(alignments(&p, &s).unwrap().is_empty(), "discarded distributions imply nothing");
+        assert!(alignments(cx, &p, &s).unwrap().is_empty(), "discarded distributions imply nothing");
     }
 
     #[test]
     fn endpoint_aliases_and_singleton_sets_share_coordinate_identity() {
+        let cx = Cx::default();
         use PointRef::Origin as o;
         let mut p = problem_of(
             vec![object(); 5],
@@ -172,13 +180,14 @@ mod tests {
         );
         p.version = "0.4".into();
         p.objects[4].position = Position::At(o(0));
-        let s = structure(&p);
+        let s = structure(cx, &p);
         assert_eq!(s.kept.len(), 2);
-        assert_eq!(alignments(&p, &s).unwrap(), vec![Alignment { axis: 0, from: o(2), to: o(3) }]);
+        assert_eq!(alignments(cx, &p, &s).unwrap(), vec![Alignment { axis: 0, from: o(2), to: o(3) }]);
     }
 
     #[test]
     fn a_point_at_a_centre_stays_a_point_inside_another_set() {
+        let cx = Cx::default();
         use PointRef::Origin as o;
         let mut p = problem_of(
             vec![object(); 7],
@@ -189,8 +198,8 @@ mod tests {
         );
         p.version = "0.4".into();
         p.objects[6].position = Position::At(PointRef::Centre(vec![o(0), o(1)]));
-        let s = structure(&p);
+        let s = structure(cx, &p);
         assert_eq!(s.kept.len(), 2);
-        assert!(alignments(&p, &s).unwrap().is_empty());
+        assert!(alignments(cx, &p, &s).unwrap().is_empty());
     }
 }

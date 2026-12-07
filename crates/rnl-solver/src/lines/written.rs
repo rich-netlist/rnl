@@ -1,5 +1,6 @@
 //! Materialize routed geometry and explicit junctions for writeback, preserving tree identity.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::Zero;
@@ -16,6 +17,7 @@ type AnchoredPath = Vec<(WirePoint, [Q; 2])>;
 /// Refresh only complete, unmerged two-anchor trees whose default is still clear
 /// of every other wire. Authored and branched topology is never replaced here.
 pub(super) fn defaults(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &crate::structure::Structure,
     placed: &crate::coords::Placed,
@@ -23,11 +25,11 @@ pub(super) fn defaults(
     within: Option<&BTreeSet<usize>>,
     final_output: bool,
 ) -> bool {
-    let _span = crate::profile::span(if final_output { "output" } else { "lines" }, "auto-defaults");
+    let _span = crate::profile::span(cx, if final_output { "output" } else { "lines" }, "auto-defaults");
     if problem.routes.is_empty()
         || routing.written_path_error.is_some()
         || routing.annotation_error.is_some()
-        || !final_output && crate::budget::stopped()
+        || !final_output && cx.stopped()
     {
         return false;
     }
@@ -48,7 +50,7 @@ pub(super) fn defaults(
     let written = layout.written.len();
     let mut changed = false;
     for (i, route) in problem.routes.iter().enumerate() {
-        if !final_output && crate::budget::stopped() {
+        if !final_output && cx.stopped() {
             break;
         }
         if !super::settle::complete_auto_route(route, &refs[i]) {
@@ -75,7 +77,7 @@ pub(super) fn defaults(
         let path = if final_output {
             crate::route::default_geometry(&layout, i)
         } else {
-            crate::route::default_candidate(&layout, i)
+            crate::route::default_candidate(cx, &layout, i)
         };
         let Some(mut path) = path else { continue };
         if reverse {
@@ -113,8 +115,14 @@ fn anchor_key(point: &WirePoint) -> Option<AnchorKey> {
 }
 
 /// A branch point within `tolerance` of a point a wire is written through is at it (11.7).
-pub(crate) fn branch_at_points(problem: &LevelProblem, g: &Geometry, routing: Routing, tolerance: f64) -> Routing {
-    let _span = crate::profile::span("output", "branch-at-points");
+pub(crate) fn branch_at_points(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    g: &Geometry,
+    routing: Routing,
+    tolerance: f64,
+) -> Routing {
+    let _span = crate::profile::span(cx, "output", "branch-at-points");
     let at = |k: usize| {
         Some((
             to_f64(&point_value(problem, g, &PointRef::Origin(k), 0, 0)?),
@@ -240,11 +248,12 @@ fn within(p: &[Q; 2], a: &[Q; 2], b: &[Q; 2]) -> bool {
 type WrittenPath = (usize, Vec<(WirePoint, [Q; 2])>, bool);
 
 pub(crate) fn finish(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     g: &Geometry,
     mut routing: Routing,
 ) -> (Routing, Vec<WireRoute>, Vec<PointRef>) {
-    let _span = crate::profile::span("output", "materialize");
+    let _span = crate::profile::span(cx, "output", "materialize");
     let tree_of = |w: &RoutedWire| w.route;
     loop {
         let mut by_tree: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -655,6 +664,7 @@ mod tests {
 
     #[test]
     fn a_partial_multi_anchor_tree_keeps_its_path_until_the_tree_is_complete() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance(); 3], vec![]);
         p.version = "0.4".into();
         p.symbols[0].bbox = [0.0; 4];
@@ -665,7 +675,8 @@ mod tests {
         p.routes = vec![RouteIntent { pins: (0..3).map(pin).collect(), ..route(vec![]) }];
         let options = crate::SolverOptions::without_time_limit();
         let resolved = crate::resolve(&p, &options);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut crate::Work::default());
+        let s =
+            crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut crate::Work::default());
         let g = geometry(&[(0, 0), (4, 3), (100, 100)]);
         let placed = crate::coords::Placed {
             origins: s.origins(&p, &g),
@@ -686,18 +697,19 @@ mod tests {
         };
         let before = routing.clone();
         let inside = BTreeSet::from([0, 1]);
-        assert!(!defaults(&p, &s, &placed, &mut routing, Some(&inside), false));
+        assert!(!defaults(cx, &p, &s, &placed, &mut routing, Some(&inside), false));
         assert_eq!(routing, before);
 
         // A complete two-anchor tree inside the same group still follows the core rule.
         p.routes[0].pins.pop();
         p.routes[0].pins.push(PointRef::SymbolPin { object: 0, pin: 0, reference: Reference::Anonymous });
-        assert!(defaults(&p, &s, &placed, &mut routing, Some(&inside), false));
+        assert!(defaults(cx, &p, &s, &placed, &mut routing, Some(&inside), false));
         assert_eq!(routing.paths[0], vec![[int(0), int(0)], [int(4), int(0)], [int(4), int(3)]]);
     }
 
     #[test]
     fn independent_routes_on_one_net_are_not_split_or_dotted_at_coincident_places() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![point(); 4], vec![]);
         p.version = "0.4".into();
         p.routes = vec![route(vec![]), route(vec![])];
@@ -712,13 +724,13 @@ mod tests {
             drawn: vec![0, 1],
             ..Default::default()
         };
-        let (out, written, dots) = finish(&p, &g, routing.clone());
+        let (out, written, dots) = finish(cx, &p, &g, routing.clone());
         assert_eq!(out, routing);
         assert!(written.is_empty() && dots.is_empty());
         let mut joined = routing;
         joined.wires[1].route = 0;
         joined.drawn[1] = 0;
-        let (out, _, dots) = finish(&p, &g, joined);
+        let (out, _, dots) = finish(cx, &p, &g, joined);
         assert_eq!(out.wires.len(), 3);
         assert_eq!(dots, vec![PointRef::Origin(2)]);
     }
@@ -728,6 +740,7 @@ mod tests {
     /// wires through it end at, cut in two, whether a wire bends there or runs straight through.
     #[test]
     fn a_junction_at_a_bend_is_a_branch_point_the_wires_through_it_end_at() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![point(); 4], vec![]);
         p.version = "0.4".into();
         p.routes = vec![route(vec![])];
@@ -758,7 +771,7 @@ mod tests {
                 drawn: vec![0; wires.len()],
                 ..Default::default()
             };
-            let (out, _, dots) = finish(&p, &g, routing);
+            let (out, _, dots) = finish(cx, &p, &g, routing);
             assert!(dots.is_empty(), "{dots:?}");
             assert_eq!(out.branches, vec![Branch { at: (0., 0.), junction: true }]);
             assert_eq!(out.wires.len(), 4, "{out:?}");
@@ -782,7 +795,7 @@ mod tests {
             drawn: vec![0],
             ..Default::default()
         };
-        let (out, written, _) = finish(&p, &g, routing);
+        let (out, written, _) = finish(cx, &p, &g, routing);
         assert_eq!(out.branches, vec![Branch { at: (0., 0.), junction: true }]);
         assert_eq!(out.wires.len(), 2, "{out:?}");
         assert_eq!(written.len(), 1, "{written:?}");
@@ -791,12 +804,14 @@ mod tests {
 
     #[test]
     fn final_default_refresh_uses_final_coordinates_and_keeps_obstructed_routes() {
-        let (mut p, _, mut placed, mut routing) = super::super::reads::tests::fixture();
+        let cx = Cx::default();
+        let (mut p, _, mut placed, mut routing) = super::super::reads::tests::fixture(cx);
         p.symbols[0].bbox = [0.; 4];
         p.symbols[0].pins[0].dir = None;
         let options = crate::SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &crate::StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut crate::Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &crate::StoppedClock);
+        let s =
+            crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut crate::Work::default());
         placed.geometry.orient.fill(rnl_runtime::geom::Orient::R0);
         placed.geometry.origin[1] = [int(4), int(3)];
         placed.origins = s.origins(&p, &placed.geometry);
@@ -804,14 +819,14 @@ mod tests {
         routing.paths = vec![vec![[int(0), int(0)], [int(0), int(5)], [int(4), int(5)], [int(4), int(3)]]];
         routing.drawn.truncate(1);
         let saved = routing.clone();
-        let (changed, stop) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, || {
-            defaults(&p, &s, &placed, &mut routing, None, true)
+        let (changed, stop) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, |cx| {
+            defaults(cx, &p, &s, &placed, &mut routing, None, true)
         });
         assert!(changed);
         assert_eq!(stop.work, 0, "final materialization does not restart search");
         assert_eq!(routing.paths[0], vec![[int(0), int(0)], [int(4), int(0)], [int(4), int(3)]]);
         assert_eq!(routing.wires[0].points.len(), routing.paths[0].len());
-        assert!(!defaults(&p, &s, &placed, &mut routing, None, true), "idempotent");
+        assert!(!defaults(cx, &p, &s, &placed, &mut routing, None, true), "idempotent");
         routing = saved;
         routing
             .wires
@@ -819,7 +834,7 @@ mod tests {
         routing.paths.push(vec![[int(2), int(-1)], [int(2), int(1)]]);
         routing.drawn.push(1);
         let obstructed = routing.clone();
-        assert!(!defaults(&p, &s, &placed, &mut routing, None, true));
+        assert!(!defaults(cx, &p, &s, &placed, &mut routing, None, true));
         assert_eq!(routing, obstructed);
     }
 
@@ -841,6 +856,7 @@ mod tests {
 
     #[test]
     fn splitting_a_written_wire_keeps_its_mode_geometry_and_explicit_tree_membership() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![point(); 2], vec![]);
         p.version = "0.4".into();
         p.wires = vec![wire(vec![PointRef::Origin(0), PointRef::Origin(1)], "horizontal-vertical")];
@@ -853,11 +869,11 @@ mod tests {
             drawn: vec![1],
             ..Default::default()
         };
-        let (_, written, _) = finish(&p, &g, routing.clone());
+        let (_, written, _) = finish(cx, &p, &g, routing.clone());
         assert!(written.is_empty(), "same net alone does not put the written wire in a route");
         routing.wires[0].route = 0;
         routing.drawn[0] = 0;
-        let (_, written, _) = finish(&p, &g, routing);
+        let (_, written, _) = finish(cx, &p, &g, routing);
         assert_eq!(written.len(), 1);
         assert_eq!(
             written[0].points,
@@ -872,6 +888,7 @@ mod tests {
 
     #[test]
     fn shared_pins_combine_directions_only_at_their_identity() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance(), point(), point()], vec![]);
         p.version = "0.4".into();
         p.symbols[0].pins[0].pos = (0., 0.);
@@ -892,13 +909,13 @@ mod tests {
             drawn: vec![0, 1],
             ..Default::default()
         };
-        let (out, _, dots) = finish(&p, &g, routing.clone());
+        let (out, _, dots) = finish(cx, &p, &g, routing.clone());
         assert_eq!(out, routing);
         assert_eq!(dots, vec![pin]);
         let position = PointRef::PinPosition { object: 0, pin: 0, reference: Reference::Anonymous };
         p.routes[1].pins.clear();
         routing.wires[1].points[0] = WirePoint::Anchor(position);
-        let (_, _, dots) = finish(&p, &g, routing);
+        let (_, _, dots) = finish(cx, &p, &g, routing);
         assert!(dots.is_empty());
     }
     #[test]
@@ -1011,6 +1028,7 @@ mod tests {
 
     #[test]
     fn whole_wire_keeps_coincident_waypoints_and_effective_source_version() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![point(); 4], vec![]);
         let anchors: Vec<_> = (0..4).map(PointRef::Origin).collect();
         p.wires = vec![wire(anchors.clone(), "auto")];
@@ -1028,16 +1046,16 @@ mod tests {
         assert_eq!(path[1].1, [int(0), int(4)], "whole-wire continuation selects the other first bend");
         p.wires[0].generated = true;
         assert_eq!(
-            finish(&p, &g, Routing::default()).1.len(),
+            finish(cx, &p, &g, Routing::default()).1.len(),
             1,
             "effective 0.4 source keeps the core path even in generated content"
         );
         p.wires[0].default_auto = false;
-        assert!(finish(&p, &g, Routing::default()).1.is_empty(), "effective legacy source stays legacy");
+        assert!(finish(cx, &p, &g, Routing::default()).1.is_empty(), "effective legacy source stays legacy");
         p.wires[0].default_auto = true;
         let mut invalid = g;
         invalid.origin[1][0] = crate::rational::parse_decimal("1e-400").unwrap();
-        let (routing, wires, dots) = finish(&p, &invalid, Routing::default());
+        let (routing, wires, dots) = finish(cx, &p, &invalid, Routing::default());
         assert_eq!(routing.written_path_error, Some(0));
         assert!(wires.is_empty() && dots.is_empty());
     }

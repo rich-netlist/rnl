@@ -33,6 +33,7 @@
 //! implementation (`crate::options::CAPS`), a relation then dropped or an LP left where the
 //! resolution put the drawing. Each falls back to the best found so far, and the report says so.
 
+use crate::budget::Cx;
 use std::collections::BTreeMap;
 
 use rnl_runtime::geom::Orient;
@@ -110,12 +111,18 @@ pub(crate) struct Exact {
     pub score: Vec<Q>,
 }
 
-pub(crate) fn solve(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Solved {
-    solve_exact_with(problem, options, clock, CAPS).0
+pub(crate) fn solve(cx: Cx<'_>, problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Solved {
+    solve_exact_with(cx, problem, options, clock, CAPS).0
 }
 
-pub(crate) fn solve_skeleton(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock, rounds: u8) -> Solved {
-    solve_exact_mode(problem, options, clock, CAPS, Some(rounds), None).0
+pub(crate) fn solve_skeleton(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    options: &SolverOptions,
+    clock: &dyn Clock,
+    rounds: u8,
+) -> Solved {
+    solve_exact_mode(cx, problem, options, clock, CAPS, Some(rounds), None).0
 }
 
 /// What a respace starts from, and why it is refused, when it is.
@@ -138,14 +145,15 @@ pub(crate) const RESPACE_NOTE: &str = "the facts are resolved (8.5), each object
 /// The level as its previous result has it, spaced again ([`crate::respace_with_clock`]). A run
 /// that its limit stops is refused, as its drawing is not the one the settings ask for.
 pub(crate) fn respace(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     options: &SolverOptions,
     clock: &dyn Clock,
     from: &Respace<'_>,
 ) -> Solved {
-    let solved = solve_exact_mode(problem, options, clock, CAPS, None, Some(from)).0;
+    let solved = solve_exact_mode(cx, problem, options, clock, CAPS, None, Some(from)).0;
     // stopped in its resolution (`budget::search_cut`) or in its routing and spacing
-    if crate::budget::stopped() || crate::budget::search_cut() {
+    if cx.stopped() || cx.search_cut() {
         from.refuse(
             "the limit of the run stopped it before the drawing was routed and spaced; give it a higher limit".into(),
         );
@@ -166,8 +174,8 @@ pub(crate) fn count(n: usize, noun: &str) -> String {
 /// Solves a level, and gives the exact result with it: the time limit never reached, the caps of
 /// the implementation.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn solve_exact(problem: &LevelProblem, options: &SolverOptions) -> (Solved, Exact) {
-    solve_exact_with(problem, options, &StoppedClock, CAPS)
+pub(crate) fn solve_exact(cx: Cx<'_>, problem: &LevelProblem, options: &SolverOptions) -> (Solved, Exact) {
+    solve_exact_with(cx, problem, options, &StoppedClock, CAPS)
 }
 
 /// Solves a level with the time limit of the options on `clock`, and the solver's own resolutions,
@@ -175,15 +183,17 @@ pub(crate) fn solve_exact(problem: &LevelProblem, options: &SolverOptions) -> (S
 /// (other caps only in the tests; the witness taken as written in the resolution always has
 /// `CAPS`), and gives the exact result with it.
 pub(crate) fn solve_exact_with(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     options: &SolverOptions,
     clock: &dyn Clock,
     caps: Caps,
 ) -> (Solved, Exact) {
-    solve_exact_mode(problem, options, clock, caps, None, None)
+    solve_exact_mode(cx, problem, options, clock, caps, None, None)
 }
 
 fn solve_exact_mode(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     options: &SolverOptions,
     clock: &dyn Clock,
@@ -203,51 +213,51 @@ fn solve_exact_mode(
         count(problem.facts.len(), "fact"),
         count(problem.routes.len(), "ROUTE")
     ));
-    let phase = crate::profile::stage("resolve");
-    let resolved = crate::resolve::resolve(problem, options, clock);
+    let phase = crate::profile::stage(cx, "resolve");
+    let resolved = crate::resolve::resolve(cx, problem, options, clock);
     drop(phase);
     notes.extend(resolved.notes.iter().cloned());
     let mut work = resolved.work;
-    let phase = crate::profile::stage("structure");
-    let structure = analyse(problem, &resolved, options, caps, &mut work);
+    let phase = crate::profile::stage(cx, "structure");
+    let structure = analyse(cx, problem, &resolved, options, caps, &mut work);
     let mut layout_skeleton = None;
-    let structure = crate::search_choices::for_layout(&structure, &mut work);
+    let structure = crate::search_choices::for_layout(cx, &structure, &mut work);
     notes.extend(structure.notes.iter().cloned());
     drop(phase);
     let (candidate, placed, routing, entry) = if let Some(previous) = previous {
-        respaced(problem, &structure, previous, options, &mut work, &mut notes)
+        respaced(cx, problem, &structure, previous, options, &mut work, &mut notes)
     } else {
         // the layout, as `method_note` says it
         let laid = if let Some(rounds) = skeleton {
-            crate::skeleton::lay_out(problem, &structure, options, &mut work, rounds)
+            crate::skeleton::lay_out(cx, problem, &structure, options, &mut work, rounds)
         } else if tree_alone() {
-            crate::tree::lay_out(problem, &structure, options, &mut work, &crate::tree::Stop::default())
+            crate::tree::lay_out(cx, problem, &structure, options, &mut work, &crate::tree::Stop::default())
         } else {
-            let phase = crate::profile::stage("lines");
-            let (laid, description) = crate::lines::lay_out(problem, &structure, options, &mut work);
+            let phase = crate::profile::stage(cx, "lines");
+            let (laid, description) = crate::lines::lay_out(cx, problem, &structure, options, &mut work);
             drop(phase);
             layout_skeleton = Some(description);
             laid
         };
         notes.extend(laid.notes);
-        crate::budget::best(cost(&laid.entry));
+        cx.best(cost(&laid.entry));
         (laid.candidate, laid.placed, laid.routing, laid.entry)
     };
     // the drawing is taken: what is left of its finish has the rest of the limit (`budget::finish`)
-    crate::budget::finish();
+    cx.finish();
     // A level never comes out unrouted where it has nets to route: when its search was stopped
     // before the router of the drawing taken could start, no cell is expanded and every net is
     // joined through the obstacles as a router that failed joins it (`Routing::forced`); the
     // drawing is then routed in its finish, within the rest of the limit, its work counted with the
     // rest. A routing that the limit stops there joins what it could not as before.
-    let (routing, mut entry) = if crate::budget::search_cut()
-        && !crate::budget::stopped()
+    let (routing, mut entry) = if cx.search_cut()
+        && !cx.stopped()
         && entry.written_path_error.is_none()
         && entry.annotation_error.is_none()
         && routing.expansions == 0
         && !routing.forced.is_empty()
     {
-        let routed = route(problem, &structure, &placed.geometry, &placed.origins, options, &mut work);
+        let routed = route(cx, problem, &structure, &placed.geometry, &placed.origins, options, &mut work);
         if routed.expansions == 0 {
             (routing, entry)
         } else {
@@ -256,7 +266,7 @@ fn solve_exact_mode(
                  drawing"
                     .to_string(),
             );
-            let entry = crate::lines::engine::entry(problem, &structure, &placed, &routed, &entry.code);
+            let entry = crate::lines::engine::entry(cx, problem, &structure, &placed, &routed, &entry.code);
             (routed, entry)
         }
     } else {
@@ -265,8 +275,9 @@ fn solve_exact_mode(
     // Materialize the chosen drawing for writeback, including authored auto-wire bends.
     // This deterministic output conversion also runs after search has reached its limit.
     let (routing, wire_routes, junctions) = if entry.written_path_error.is_none() && entry.annotation_error.is_none() {
-        let routing = crate::lines::written::branch_at_points(problem, &placed.geometry, routing, options.tolerance);
-        crate::lines::written::finish(problem, &placed.geometry, routing)
+        let routing =
+            crate::lines::written::branch_at_points(cx, problem, &placed.geometry, routing, options.tolerance);
+        crate::lines::written::finish(cx, problem, &placed.geometry, routing)
     } else {
         (routing, Vec::new(), Vec::new())
     };
@@ -277,7 +288,7 @@ fn solve_exact_mode(
     }
     let score = entry.layers.clone();
     if !placed.optimised {
-        notes.push(if crate::budget::stopped() {
+        notes.push(if cx.stopped() {
             "the coordinate LP did not run to its end, the limit of the solve reached: the objects are where the \
              resolution of the candidate put them"
                 .to_string()
@@ -310,7 +321,7 @@ fn solve_exact_mode(
     // taken alone, in its finish, within the rest of the limit, their work counted with the rest; a
     // question that the limit stops gives the cause `Budget`
     let mut placed = placed;
-    crate::coords::ask_causes(&structure, &mut placed, &crate::coords::grid_of(options), &mut work);
+    crate::coords::ask_causes(cx, &structure, &mut placed, &crate::coords::grid_of(options), &mut work);
     for o in &placed.overlaps {
         let why = match o.cause {
             Cause::Facts => "the facts kept, with the orientations taken, leave no side to put them apart",
@@ -401,8 +412,8 @@ fn solve_exact_mode(
     // and outside its budget, in as much work again as the level took: asking for them changes
     // nothing the solve keeps or places
     let mut resolved = resolved;
-    let allowance = crate::budget::active().then(crate::budget::consumed);
-    crate::resolve::seek_low_groups(problem, options, clock, &mut resolved, allowance);
+    let allowance = cx.active().then(|| cx.consumed());
+    crate::resolve::seek_low_groups(cx, problem, options, clock, &mut resolved, allowance);
     let report = SolveReport {
         fatal_written_wire: entry.written_path_error,
         fatal_annotation: entry.annotation_error.map(|error| error.index),
@@ -478,6 +489,7 @@ pub(crate) fn left_free(s: &Structure, k: usize) -> bool {
 /// A record that does not keep a fact the resolution kept is refused: it is not this solver's
 /// drawing of the level, such as after an edit to the record itself.
 fn respaced(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     from: &Respace<'_>,
@@ -485,7 +497,7 @@ fn respaced(
     work: &mut crate::Work,
     notes: &mut Vec<String>,
 ) -> (Candidate, Placed, Routing, Entry) {
-    crate::budget::enter("respace");
+    cx.enter("respace");
     let mut geometry = s.witness.clone();
     for p in &from.previous.placements {
         for (axis, value) in [p.x, p.y].into_iter().enumerate() {
@@ -525,9 +537,9 @@ fn respaced(
             count(broken, "fact")
         ));
     }
-    let routing = route(problem, s, &placed.geometry, &placed.origins, options, work);
+    let routing = route(cx, problem, s, &placed.geometry, &placed.origins, options, work);
     let spacing = options.settings.spacing.map(i64::from);
-    let spaced = crate::skeleton::space::space(problem, s, &placed, &routing, spacing, options, work);
+    let spaced = crate::skeleton::space::space(cx, problem, s, &placed, &routing, spacing, options, work);
     notes.extend(spaced.notes);
     let moved = (0..placed.geometry.origin.len())
         .filter(|&k| placed.geometry.origin[k] != spaced.placed.geometry.origin[k])
@@ -539,15 +551,15 @@ fn respaced(
         spacing[1]
     ));
     let (placed, routing) = (spaced.placed, spaced.routing);
-    let entry = match drawn(problem, s, &placed.geometry, &routing) {
+    let entry = match drawn(cx, problem, s, &placed.geometry, &routing) {
         Ok(wires) => Entry {
             annotation_error: crate::annotation::bounds(problem, &placed.geometry).err(),
             written_path_error: None,
             overlaps: placed.overlaps.len(),
-            crowding: crowding(s, &placed.origins, &placed.geometry.orient, &placed.dropped),
-            misleading: crate::score::false_joins(problem, s, &placed.origins, &placed.geometry, &wires),
+            crowding: crowding(cx, s, &placed.origins, &placed.geometry.orient, &placed.dropped),
+            misleading: crate::score::false_joins(cx, problem, s, &placed.origins, &placed.geometry, &wires),
             joins_left: routing.joins_left(),
-            layers: measured_layers(problem, s, &placed, Some(&wires)),
+            layers: measured_layers(cx, problem, s, &placed, Some(&wires)),
             code: Vec::new(),
         },
         Err(wire) => Entry {
@@ -561,7 +573,7 @@ fn respaced(
             code: Vec::new(),
         },
     };
-    crate::budget::best(cost(&entry));
+    cx.best(cost(&entry));
     // the orientation of each free class, read off its root as the record turns it
     let values = s
         .open

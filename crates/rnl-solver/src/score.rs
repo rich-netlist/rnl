@@ -18,6 +18,7 @@
 //! code breaking what is left tied. An objective that is off has no layer, so it neither ranks nor
 //! breaks ties.
 
+use crate::budget::Cx;
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_traits::{One, Zero};
@@ -58,7 +59,13 @@ pub(crate) struct Entry {
 /// routed, each with its net, and the wires written, drawn by their mode. A wire written on a
 /// net that a ROUTE asks for counts as of that net, so that the routed wires that meet it do not
 /// count as crossing another net.
-pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing: &Routing) -> Result<Routed, usize> {
+pub(crate) fn drawn(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    s: &Structure,
+    g: &Geometry,
+    routing: &Routing,
+) -> Result<Routed, usize> {
     let drawn = &s.connections.drawn;
     // a net by the first entry drawn with its name
     let mut first_by_name: BTreeMap<&str, usize> = BTreeMap::new();
@@ -70,7 +77,7 @@ pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing
         routing.drawn.iter().zip(&routing.paths).map(|(d, path)| (net(*d), path.clone())).collect();
     let first_written = drawn.len().saturating_sub(problem.wires.len());
     for w in 0..problem.wires.len() {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             break;
         }
         if let Some(path) = written_path(problem, g, w).map_err(|error| error.wire)? {
@@ -101,6 +108,7 @@ pub(crate) fn drawn(problem: &LevelProblem, s: &Structure, g: &Geometry, routing
 /// Nets are compared by name, a wire of a bus being on each of its nets: two wires are of
 /// different nets when they share none. A wire on no net is left out.
 pub(crate) fn misleading(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     origins: &[[Q; 2]],
@@ -152,7 +160,7 @@ pub(crate) fn misleading(
         }
         h_max_len.insert(y, ml);
         for (m, &(_, hi_a, i)) in list.iter().enumerate() {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for &(lo_c, _, j) in &list[m + 1..] {
@@ -177,7 +185,7 @@ pub(crate) fn misleading(
         }
         v_max_len.insert(x, ml);
         for (m, &(_, hi_a, i)) in list.iter().enumerate() {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for &(lo_c, _, j) in &list[m + 1..] {
@@ -193,7 +201,7 @@ pub(crate) fn misleading(
     // H-V touches: Pass 1 checks H endpoints (hx0, y) and (hx1, y) against V segments at x == hx.
     for (&y, list) in &h_by_y {
         for &(hx0, hx1, i) in list {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for hx in [hx0, hx1] {
@@ -216,7 +224,7 @@ pub(crate) fn misleading(
     // so corners (x == hx0 or x == hx1) counted in Pass 1 are never double-counted.
     for (&x, list) in &v_by_x {
         for &(vy0, vy1, j) in list {
-            if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+            if !cx.permit(crate::budget::Step::Structure, 1) {
                 return count;
             }
             for vy in [vy0, vy1] {
@@ -236,7 +244,7 @@ pub(crate) fn misleading(
         }
     }
     for (pos, &idx) in oblique.iter().enumerate() {
-        if !crate::budget::permit(crate::budget::Step::Structure, segments.len()) {
+        if !cx.permit(crate::budget::Step::Structure, segments.len()) {
             return count;
         }
         let (i, a, b) = segments[idx];
@@ -281,7 +289,7 @@ pub(crate) fn misleading(
         pins_by_x.entry(&p[0]).or_default().push((&p[1], *names));
     }
     for &(i, a, b) in &segments {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         let (lo_x, hi_x) = span(a, b, 0);
@@ -330,17 +338,19 @@ pub(crate) fn misleading(
 /// `wire_over_symbol` ([`wire_over_symbol`]). A drawing with one is
 /// wrong, not a worse preference, so it ranks before every objective, configured or not ([`order`]).
 pub(crate) fn false_joins(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     origins: &[[Q; 2]],
     g: &Geometry,
     routed: &Routed,
 ) -> usize {
-    misleading(problem, s, origins, g, routed) + wire_over_symbol(problem, s, origins, g, routed)
+    misleading(cx, problem, s, origins, g, routed) + wire_over_symbol(cx, problem, s, origins, g, routed)
 }
 
 /// Segments through symbol interiors, excluding leads ending at an internal pin.
 pub(crate) fn wire_over_symbol(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     origins: &[[Q; 2]],
@@ -399,7 +409,7 @@ pub(crate) fn wire_over_symbol(
     by_y.sort_by(|&a, &b| bodies[a].0[1].cmp(&bodies[b].0[1]));
     let mut count = 0;
     for &(lo_x, hi_x, p, q) in &segments {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         if p[1] == q[1] {
@@ -446,23 +456,25 @@ pub(crate) fn wire_over_symbol(
 
 /// Score the placed drawing, preserving the released scoring path for old inputs.
 pub(crate) fn measured_layers(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &crate::coords::Placed,
     routed: Option<&Routed>,
 ) -> Vec<Q> {
-    measured_layers_with_joins(problem, s, placed, routed).0
+    measured_layers_with_joins(cx, problem, s, placed, routed).0
 }
 
 /// Score the placed drawing and return the total false-join count (`misleading + wire_over_symbol`)
 /// computed during measurement so callers do not recompute both sweeps.
 pub(crate) fn measured_layers_with_joins(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &crate::coords::Placed,
     routed: Option<&Routed>,
 ) -> (Vec<Q>, usize) {
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return (vec![int(i64::MAX); s.active.layers.len()], 0);
     }
     let written;
@@ -470,22 +482,19 @@ pub(crate) fn measured_layers_with_joins(
         Some(w) => w,
         None => {
             // Callers must validate written paths before measuring a candidate.
-            written =
-                drawn(problem, s, &placed.geometry, &Routing::default()).expect("candidate written paths validated");
+            written = drawn(cx, problem, s, &placed.geometry, &Routing::default())
+                .expect("candidate written paths validated");
             &written
         }
     };
     let annotation_overlaps = crate::annotation::overlaps(problem, s, &placed.geometry, &placed.origins)
         .expect("candidate annotation bounds validated");
-    let crowding_count = crowding(s, &placed.origins, &placed.geometry.orient, &placed.dropped)
-        + if crate::budget::stopped() { 0 } else { texts_on_texts(problem, s, &placed.geometry, &placed.origins) };
+    let crowding_count = crowding(cx, s, &placed.origins, &placed.geometry.orient, &placed.dropped)
+        + if cx.stopped() { 0 } else { texts_on_texts(cx, problem, s, &placed.geometry, &placed.origins) };
     let misleading_count =
-        if crate::budget::stopped() { 0 } else { misleading(problem, s, &placed.origins, &placed.geometry, wires) };
-    let over_symbol_count = if crate::budget::stopped() {
-        0
-    } else {
-        wire_over_symbol(problem, s, &placed.origins, &placed.geometry, wires)
-    };
+        if cx.stopped() { 0 } else { misleading(cx, problem, s, &placed.origins, &placed.geometry, wires) };
+    let over_symbol_count =
+        if cx.stopped() { 0 } else { wire_over_symbol(cx, problem, s, &placed.origins, &placed.geometry, wires) };
     let drawing = Drawing {
         overlaps: placed.overlaps.len() + annotation_overlaps,
         crowding: crowding_count,
@@ -493,11 +502,11 @@ pub(crate) fn measured_layers_with_joins(
         wire_over_symbol: over_symbol_count,
     };
     let joins = misleading_count + over_symbol_count;
-    if crate::budget::stopped() {
+    if cx.stopped() {
         return (vec![int(i64::MAX); s.active.layers.len()], joins);
     }
     let view = View { s, at: &placed.origins, orient: &placed.geometry.orient };
-    (s.active.score_drawing(&view, routed, &drawing), joins)
+    (s.active.score_drawing(cx, &view, routed, &drawing), joins)
 }
 
 /// What crowds a placed candidate, in the order of candidates after the symbols that overlap and
@@ -506,8 +515,8 @@ pub(crate) fn measured_layers_with_joins(
 /// resolution dropped), as its neighbours may then lie on each other's texts; and each text drawn
 /// over another symbol ([`texts_over`]). A DISTRIBUTE whose members a candidate puts in another
 /// order drops such gaps, its even steps then as short as the facts allow.
-pub(crate) fn crowding(s: &Structure, origins: &[[Q; 2]], ori: &[Orient], dropped: &[RelKind]) -> usize {
-    dropped.iter().filter(|k| **k == RelKind::Gap).count() + texts_over(s, origins, ori)
+pub(crate) fn crowding(cx: Cx<'_>, s: &Structure, origins: &[[Q; 2]], ori: &[Orient], dropped: &[RelKind]) -> usize {
+    dropped.iter().filter(|k| **k == RelKind::Gap).count() + texts_over(cx, s, origins, ori)
 }
 
 /// The pairs of texts of two objects drawn over each other with some area, as a reader sees one
@@ -522,7 +531,13 @@ pub(crate) fn crowding(s: &Structure, origins: &[[Q; 2]], ori: &[Orient], droppe
 /// other, which the overlaps count already (`annotation::collisions`). A stub's texts and its
 /// host's are counted as `rnl check` counts them. What the solution leaves free is not drawn, and
 /// an annotation whose box cannot be read counts nothing here, its error being the candidate's.
-pub(crate) fn texts_on_texts(problem: &LevelProblem, s: &Structure, geometry: &Geometry, origins: &[[Q; 2]]) -> usize {
+pub(crate) fn texts_on_texts(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    s: &Structure,
+    geometry: &Geometry,
+    origins: &[[Q; 2]],
+) -> usize {
     use rnl_runtime::problem::{Filler, Position};
     let owner = |k: usize| match (&problem.objects[k].text, &problem.objects[k].position) {
         (
@@ -556,7 +571,7 @@ pub(crate) fn texts_on_texts(problem: &LevelProblem, s: &Structure, geometry: &G
     texts.sort_by(|a, b| a.2[0].cmp(&b.2[0]));
     let mut count = 0;
     for (i, (a, note_a, ta)) in texts.iter().enumerate() {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         count += texts[i + 1..]
@@ -577,7 +592,7 @@ pub(crate) fn texts_on_texts(problem: &LevelProblem, s: &Structure, geometry: &G
 /// neither way. A known gap of the measure: a stub's own texts drawn over its host's body, such
 /// as the `vdd` of a `$SUPPLY_STUB` turned MX, are not counted, as the pair of the stub and its
 /// host is left out whole (review of the fix of phase 2: 5 of 20 levels of a transistor sweep).
-pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> usize {
+pub(crate) fn texts_over(cx: Cx<'_>, s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> usize {
     let mut bodies: Vec<(usize, [Q; 4])> =
         (0..s.objects.len()).filter(|&k| solid(s, k)).filter_map(|k| Some((k, s.box_at(origins, ori, k)?))).collect();
     if bodies.is_empty() {
@@ -595,7 +610,7 @@ pub(crate) fn texts_over(s: &Structure, origins: &[[Q; 2]], ori: &[Orient]) -> u
     let owners: BTreeSet<usize> = s.labels.keys().chain(s.offset_labels.keys()).copied().collect();
     let mut count = 0;
     for k in owners.into_iter().filter(|&k| !s.objects[k].left_free) {
-        if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+        if !cx.permit(crate::budget::Step::Structure, 1) {
             return count;
         }
         let (Some(at), Some(&o)) = (origins.get(k), ori.get(k)) else { continue };
@@ -895,7 +910,7 @@ mod tests {
     }
 
     /// The one level of a netlist given as text, as a solver reads it, and its structure.
-    fn level(text: &str) -> (LevelProblem, Structure) {
+    fn level(cx: Cx<'_>, text: &str) -> (LevelProblem, Structure) {
         let files = rnl_runtime::source::MemoryProvider::new().with("t.sp", text);
         let mut ps = rnl_view::interpret("t.sp", None, &files, &rnl_runtime::Options::solver()).unwrap().problems;
         assert_eq!(ps.len(), 1);
@@ -903,7 +918,7 @@ mod tests {
         let options = crate::SolverOptions::without_time_limit();
         let resolved = crate::resolve(&p, &options);
         let mut work = resolved.work;
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut work);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut work);
         (p, s)
     }
 
@@ -929,7 +944,8 @@ mod tests {
     /// of `b` among the wires written, with.
     #[test]
     fn wires_written_mislead_over_pins_of_other_nets_and_where_they_meet_one() {
-        let (p, s) = level(
+        let cx = Cx::default();
+        let (p, s) = level(cx,
             "* t\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-spice\", version=\"0.4\") }\n\
              R1 c z1 1k\nR2 c z2 1k\nR3 b z3 1k\nR4 b z4 1k\nR5 Q<1> z5 1k\nR6 Q<0> z6 1k\nR7 d z7 1k\nR8 e z8 1k\n\
              R9 a z9 1k\n* @RNL {\n\
@@ -950,7 +966,7 @@ mod tests {
         assert_eq!(nets, ["e", "a", "Q<1>,Q<0>", "Q<1>", "d", "b"]);
         let route_b = s.connections.drawn.iter().position(|d| d.routed && d.net == "b").unwrap();
         assert_eq!(route_b, 0);
-        let written = drawn(&p, &s, &g, &Routing::default()).unwrap();
+        let written = drawn(cx, &p, &s, &g, &Routing::default()).unwrap();
         assert_eq!(written.paths.len(), p.wires.len());
         // the wire written of b is of the ROUTE's net, the others their own
         assert_eq!(written.paths[5].0, route_b);
@@ -964,7 +980,7 @@ mod tests {
             if routed {
                 paths.push(routed_b.clone());
             }
-            misleading(&p, &s, &origins, &g, &Routed { paths })
+            misleading(cx, &p, &s, &origins, &g, &Routed { paths })
         };
         assert_eq!(count(&[1], false), 1, "the pin of R1 on the wire of a");
         assert_eq!(count(&[2, 3], false), 0, "a bus and a wire of one of its nets");

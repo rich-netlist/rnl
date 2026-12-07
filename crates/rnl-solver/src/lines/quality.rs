@@ -2,7 +2,8 @@
 //! An interrupted measurement cannot rank ahead of a completed drawing.
 
 use super::{axis, current, dots, reads, virtuals};
-use crate::budget::{permit, Step};
+use crate::budget::Cx;
+use crate::budget::Step;
 use crate::coords::Placed;
 use crate::rational::{int, Q};
 use crate::route::Routing;
@@ -210,6 +211,7 @@ impl LabOrder {
 /// Re-evaluate coordinate-dependent annotation graphics after every accepted move.
 /// The second count prevents compaction from moving wires through visible graphics.
 pub(super) fn annotation_cost(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
@@ -223,7 +225,7 @@ pub(super) fn annotation_cost(
     }
     let boxes = crate::annotation::bounds(problem, &placed.geometry).ok()?;
     let overlaps = crate::annotation::overlaps(problem, s, &placed.geometry, &placed.origins).ok()?;
-    let drawing = crate::score::drawn(problem, s, &placed.geometry, routing).ok()?;
+    let drawing = crate::score::drawn(cx, problem, s, &placed.geometry, routing).ok()?;
     let hits = boxes
         .iter()
         .map(|(_, bounds)| {
@@ -240,18 +242,20 @@ pub(super) fn annotation_cost(
 }
 
 pub(super) fn annotations_preserved(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     before: (&Placed, &Routing),
     after: (&Placed, &Routing),
 ) -> bool {
-    match (annotation_cost(problem, s, before.0, before.1), annotation_cost(problem, s, after.0, after.1)) {
+    match (annotation_cost(cx, problem, s, before.0, before.1), annotation_cost(cx, problem, s, after.0, after.1)) {
         (Some(before), Some(after)) => after <= before,
         _ => false,
     }
 }
 
 pub(super) fn lab_order(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
@@ -259,12 +263,12 @@ pub(super) fn lab_order(
     ranking: &Ranking,
     within: Option<&BTreeSet<usize>>,
 ) -> LabOrder {
-    let mut l = lab_measure(problem, s, placed, routing, ranking, within);
+    let mut l = lab_measure(cx, problem, s, placed, routing, ranking, within);
     if within.is_none() && !l.interrupted {
-        let objectives = crate::score::drawn(problem, s, &placed.geometry, routing)
-            .map(|w| crate::score::measured_layers(problem, s, placed, Some(&w)))
+        let objectives = crate::score::drawn(cx, problem, s, &placed.geometry, routing)
+            .map(|w| crate::score::measured_layers(cx, problem, s, placed, Some(&w)))
             .unwrap_or_default();
-        if crate::budget::stopped() {
+        if cx.stopped() {
             return LabOrder::interrupted(ranking.weights);
         }
         l.rules =
@@ -274,6 +278,7 @@ pub(super) fn lab_order(
 }
 
 pub(super) fn lab_measure(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     placed: &Placed,
@@ -284,7 +289,7 @@ pub(super) fn lab_measure(
     use rnl_runtime::problem::PointRef;
     let weights = ranking.weights;
     use rnl_runtime::solution::WirePoint;
-    if !crate::budget::permit_size(
+    if !cx.permit_size(
         Step::Structure,
         crate::annotation::with_estimated_work(
             problem.objects.len().saturating_add(problem.wires.len()).saturating_add(routing.wires.len()),
@@ -294,7 +299,7 @@ pub(super) fn lab_measure(
         return LabOrder::interrupted(weights);
     }
     let annotation_cost = if within.is_none() {
-        annotation_cost(problem, s, placed, routing)
+        annotation_cost(cx, problem, s, placed, routing)
     } else {
         crate::annotation::bounds(problem, &placed.geometry).ok().map(|_| (0, 0))
     };
@@ -327,7 +332,7 @@ pub(super) fn lab_measure(
     let reads = |k: usize| within.is_none_or(|w| w.contains(&k));
     let mut written: Vec<PathEnds<Vec<[Q; 2]>>> = Vec::new();
     for (w, wire) in problem.wires.iter().enumerate() {
-        if !permit(Step::Structure, 1) {
+        if !cx.permit(Step::Structure, 1) {
             return LabOrder::interrupted(weights);
         }
         if !wire.anchors.iter().all(|r| reads::reads_reference(r, &reads)) {
@@ -349,7 +354,7 @@ pub(super) fn lab_measure(
         .chain(written.iter().map(|(p, a, b)| (p, a.clone(), b.clone())))
         .collect();
     for (i, (path, first, last)) in all.into_iter().enumerate() {
-        if !permit(Step::Structure, path.len()) {
+        if !cx.permit(Step::Structure, path.len()) {
             return LabOrder::interrupted(weights);
         }
         let mut pts: Vec<&[Q; 2]> = Vec::new();
@@ -438,7 +443,7 @@ pub(super) fn lab_measure(
         };
         for (i, (wa, a0, a1, sa, ra)) in segs.iter().enumerate() {
             for (wb, b0, b1, sb, rb) in &segs[i + 1..] {
-                if !permit(Step::Structure, 1) {
+                if !cx.permit(Step::Structure, 1) {
                     return LabOrder::interrupted(weights);
                 }
                 if wa == wb {
@@ -485,7 +490,7 @@ pub(super) fn lab_measure(
                 vertical.push((*w, &a0[0], y0, y1));
             }
         }
-        let Some(mut hv_total) = sweep_hv_crossings(&horizontal, &vertical) else {
+        let Some(mut hv_total) = sweep_hv_crossings(cx, &horizontal, &vertical) else {
             return LabOrder::interrupted(weights);
         };
         let mut h_by_wire: std::collections::BTreeMap<usize, Vec<(usize, &Q, &Q, &Q)>> =
@@ -500,7 +505,7 @@ pub(super) fn lab_measure(
         }
         for (w, hs) in &h_by_wire {
             if let Some(vs) = v_by_wire.get(w) {
-                let Some(same) = sweep_hv_crossings(hs, vs) else {
+                let Some(same) = sweep_hv_crossings(cx, hs, vs) else {
                     return LabOrder::interrupted(weights);
                 };
                 hv_total -= same;
@@ -513,7 +518,7 @@ pub(super) fn lab_measure(
                 if j == i || (*sb && oblique[..pos].contains(&j)) {
                     continue;
                 }
-                if !permit(Step::Structure, 1) {
+                if !cx.permit(Step::Structure, 1) {
                     return LabOrder::interrupted(weights);
                 }
                 if wa == wb {
@@ -571,7 +576,7 @@ pub(super) fn lab_measure(
         current: current::against(s, placed, within),
         cb: weights.0 * crossings + weights.1 * bends,
         off_axis: axis::off_axis(s, placed, within),
-        near_dots: dots::near_pins(problem, s, placed, routing, within),
+        near_dots: dots::near_pins(cx, problem, s, placed, routing, within),
         lines: xs.len() + ys.len(),
         crosses: crosses.0.len() + crosses.1.len(),
         length,
@@ -584,14 +589,14 @@ pub(super) fn lab_measure(
         quality: Vec::new(),
     };
     result.rank_by(ranking);
-    if crate::budget::stopped() {
+    if cx.stopped() {
         LabOrder::interrupted(weights)
     } else {
         result
     }
 }
 
-fn sweep_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q, &Q, &Q)]) -> Option<u64> {
+fn sweep_hv_crossings(cx: Cx<'_>, horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q, &Q, &Q)]) -> Option<u64> {
     if horizontal.is_empty() || vertical.is_empty() {
         return Some(0);
     }
@@ -627,7 +632,7 @@ fn sweep_hv_crossings(horizontal: &[(usize, &Q, &Q, &Q)], vertical: &[(usize, &Q
     };
     let mut total = 0u64;
     for (_, kind, idx) in events {
-        if !permit(Step::Structure, 1) {
+        if !cx.permit(Step::Structure, 1) {
             return None;
         }
         match kind {
@@ -765,9 +770,10 @@ mod tests {
     /// the fixture's first object, made the object of a usage, takes a column of its own.
     #[test]
     fn a_line_only_virtual_symbols_take_counts_the_virtual_weight() {
-        let (mut p, s, placed, routing) = reads::tests::fixture();
+        let cx = Cx::default();
+        let (mut p, s, placed, routing) = reads::tests::fixture(cx);
         p.objects[0].kind = rnl_runtime::problem::ObjectKind::Usage;
-        let at = |w: &str| lab_order(&p, &s, &placed, &routing, &ranking(&format!("virtual_weight={w}")), None);
+        let at = |w: &str| lab_order(cx, &p, &s, &placed, &routing, &ranking(&format!("virtual_weight={w}")), None);
         let (half, one, none) = (at("0.5"), at("1"), at("0"));
         assert_eq!(half.crosses, one.crosses);
         assert_eq!(one.crosses_weighed, int(one.crosses as i64));
@@ -776,7 +782,7 @@ mod tests {
         // the alignment layer: the rows and columns of the symbols weighed, and the lines of the wires twice
         assert_eq!(half.quality()[2], &half.crosses_weighed + int(2 * half.lines as i64));
         // an instance's row is not weighed: with no symbol_lines in the order nothing is weighed
-        let off = lab_order(&p, &s, &placed, &routing, &ranking("lines_order=\"length\""), None);
+        let off = lab_order(cx, &p, &s, &placed, &routing, &ranking("lines_order=\"length\""), None);
         assert_eq!(off.crosses_weighed, int(off.crosses as i64));
     }
 
@@ -784,8 +790,9 @@ mod tests {
     /// bends; drawn as two jogs that cross once, one crossing and four bends.
     #[test]
     fn an_x_counts_one_crossing_and_two_bends() {
+        let cx = Cx::default();
         use rnl_runtime::solution::{RoutedWire, WirePoint};
-        let (p, s, placed, routing) = reads::tests::fixture();
+        let (p, s, placed, routing) = reads::tests::fixture(cx);
         let with = |paths: [[[i64; 2]; 4]; 2]| {
             let mut r = routing.clone();
             for (route, path) in paths.into_iter().enumerate() {
@@ -794,9 +801,9 @@ mod tests {
                 r.paths.push(path.iter().map(|xy| xy.map(int)).collect());
                 r.drawn.push(r.wires.len() - 1);
             }
-            lab_order(&p, &s, &placed, &r, &Ranking::default(), None)
+            lab_order(cx, &p, &s, &placed, &r, &Ranking::default(), None)
         };
-        let base = lab_order(&p, &s, &placed, &routing, &Ranking::default(), None);
+        let base = lab_order(cx, &p, &s, &placed, &routing, &Ranking::default(), None);
         let x = with([[[20, 2], [22, 2], [24, 0], [26, 0]], [[20, 0], [22, 0], [24, 2], [26, 2]]]);
         let jogs = with([[[20, 2], [23, 2], [23, 0], [26, 0]], [[20, -1], [24, -1], [24, 3], [26, 3]]]);
         assert_eq!((x.crossings - base.crossings, x.bends - base.bends), (1, 2));
@@ -806,9 +813,10 @@ mod tests {
 
     #[test]
     fn interrupted_measurements_never_beat_completed_drawings_and_replay_exactly() {
-        let (p, s, placed, routing) = reads::tests::fixture();
-        let run = || lab_order(&p, &s, &placed, &routing, &Ranking::default(), None);
-        let full = run();
+        let cx = Cx::default();
+        let (p, s, placed, routing) = reads::tests::fixture(cx);
+        let run = |cx: Cx<'_>| lab_order(cx, &p, &s, &placed, &routing, &Ranking::default(), None);
+        let full = run(cx);
         assert!(!full.interrupted);
         assert_eq!(full.cb, full.crossings + 4 * full.bends);
         let mut interrupted = false;
@@ -826,8 +834,8 @@ mod tests {
             }
         }
         assert!(interrupted && complete);
-        let (stopped, _) = crate::budget::with(&StoppedClock, RunLimit::Work(0), None, || {
-            lab_order(&p, &s, &placed, &routing, &Ranking::default(), None)
+        let (stopped, _) = crate::budget::with(&StoppedClock, RunLimit::Work(0), None, |cx| {
+            lab_order(cx, &p, &s, &placed, &routing, &Ranking::default(), None)
         });
         assert!(stopped.interrupted && stopped > full);
     }
@@ -840,6 +848,7 @@ mod tests {
     /// for a drawing that could not be measured.
     #[test]
     fn a_default_auto_wire_that_turns_back_counts_its_bends_and_its_length() {
+        let cx = Cx::default();
         use crate::resolve::tests::{instance, problem_of};
         use crate::{SolverOptions, Work};
         use rnl_runtime::geom::Orient;
@@ -860,8 +869,8 @@ mod tests {
             generated: false,
         });
         let options = SolverOptions::without_time_limit();
-        let resolved = crate::resolve::resolve(&p, &options, &StoppedClock);
-        let s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let resolved = crate::resolve::resolve(cx, &p, &options, &StoppedClock);
+        let s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         let placed_at = |first: Orient, origin: [i64; 2]| {
             let mut geometry = s.witness.clone();
             geometry.orient[0] = first;
@@ -887,17 +896,17 @@ mod tests {
         let turned = placed_at(sideways, origin_for(sideways).each_ref().map(whole));
         let facing = placed_at(down, origin_for(down).each_ref().map(whole));
         let routing = Routing::default();
-        let back = lab_order(&p, &s, &turned, &routing, &Ranking::default(), None);
-        let straight = lab_order(&p, &s, &facing, &routing, &Ranking::default(), None);
+        let back = lab_order(cx, &p, &s, &turned, &routing, &Ranking::default(), None);
+        let straight = lab_order(cx, &p, &s, &facing, &routing, &Ranking::default(), None);
         assert!(!back.interrupted && !straight.interrupted);
         assert_eq!((back.crossings, back.bends, back.length.clone()), (0, 1, int(1)));
         assert_eq!((straight.crossings, straight.bends, straight.length.clone()), (0, 0, int(1)));
         assert!(straight < back);
         // the routing objectives are given the same paths
-        let drawn = crate::score::drawn(&p, &s, &turned.geometry, &routing).expect("a wire that can be drawn");
+        let drawn = crate::score::drawn(cx, &p, &s, &turned.geometry, &routing).expect("a wire that can be drawn");
         assert_eq!(drawn.paths.len(), 1);
         assert_eq!(drawn.paths[0].1.len(), 2);
-        let drawn = crate::score::drawn(&p, &s, &facing.geometry, &routing).expect("a wire that can be drawn");
+        let drawn = crate::score::drawn(cx, &p, &s, &facing.geometry, &routing).expect("a wire that can be drawn");
         assert_eq!(drawn.paths[0].1.len(), 2);
     }
 }

@@ -5,6 +5,7 @@
 //! selected. Here the sets taken are then projected onto the elements laid out. Names affect only
 //! the diagnostic text.
 
+use crate::budget::Cx;
 use crate::structure::{GroupNode, GroupTree, NodeKind};
 use rnl_runtime::group_tree::{nest, select, Declaration, Fate, Selection, Step};
 use rnl_runtime::problem::LevelProblem;
@@ -16,8 +17,8 @@ fn root(elements: &[usize]) -> GroupTree {
 }
 
 #[cfg(test)]
-fn from_problem(problem: &LevelProblem, elements: &[usize]) -> (GroupTree, Vec<String>) {
-    let (tree, notes, _) = analyse(problem, elements, &BTreeMap::new());
+fn from_problem(cx: Cx<'_>, problem: &LevelProblem, elements: &[usize]) -> (GroupTree, Vec<String>) {
+    let (tree, notes, _) = analyse(cx, problem, elements, &BTreeMap::new());
     (tree, notes)
 }
 
@@ -27,6 +28,7 @@ fn from_problem(problem: &LevelProblem, elements: &[usize]) -> (GroupTree, Vec<S
 /// symbols in too, so that the group of the element nests in it; a group that would then cross
 /// another keeps the members it was given.
 pub(crate) fn analyse(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     elements: &[usize],
     attached: &BTreeMap<usize, Vec<usize>>,
@@ -50,7 +52,7 @@ pub(crate) fn analyse(
             Step::Declaration(g) => problem.groups[g].members.len() as u64,
             Step::Compare(n) | Step::Place(n) => crate::budget::product(elements.len(), n),
         };
-        crate::budget::permit_size(crate::budget::Step::Structure, size)
+        cx.permit_size(crate::budget::Step::Structure, size)
     };
     let Some(Selection { fates, order, taken }) = select(&declarations, &mut permit) else {
         return fallback();
@@ -107,7 +109,7 @@ pub(crate) fn analyse(
     let mut sets = unique;
     let group_count = sets.len();
     for (e, symbols) in attached {
-        if crate::budget::stopped() {
+        if cx.stopped() {
             return fallback();
         }
         let set: BTreeSet<usize> =
@@ -166,49 +168,52 @@ mod tests {
     }
     #[test]
     fn provenance_and_order_choose_crossing_groups_without_reading_names() {
+        let cx = Cx::default();
         let mut p = problem_of((0..5).map(|_| instance()).collect(), vec![]);
         p.groups = vec![
             group(0, true, "looks-expanded", &[0, 1]),
             group(1, false, "%looks-direct", &[1, 2]),
             group(2, true, "other", &[3, 4]),
         ];
-        let (tree, notes) = from_problem(&p, &[0, 1, 2, 3, 4]);
+        let (tree, notes) = from_problem(cx, &p, &[0, 1, 2, 3, 4]);
         assert_eq!(notes.len(), 1);
         assert!(tree.nodes.iter().any(|n| n.kind == NodeKind::Group(0)));
         assert!(!tree.nodes.iter().any(|n| n.kind == NodeKind::Group(1)));
         p.groups[0].label = "%changed".into();
         p.groups[1].label = "changed".into();
-        assert_eq!(from_problem(&p, &[0, 1, 2, 3, 4]).0, tree);
+        assert_eq!(from_problem(cx, &p, &[0, 1, 2, 3, 4]).0, tree);
         p.groups[1].direct = true;
-        let tree = from_problem(&p, &[0, 1, 2, 3, 4]).0;
+        let tree = from_problem(cx, &p, &[0, 1, 2, 3, 4]).0;
         assert!(tree.nodes.iter().any(|n| n.kind == NodeKind::Group(1)));
         assert!(!tree.nodes.iter().any(|n| n.kind == NodeKind::Group(0)));
     }
     #[test]
     fn first_group_per_handle_and_latest_equal_member_set_are_distinct_rules() {
+        let cx = Cx::default();
         let mut p = problem_of((0..3).map(|_| instance()).collect(), vec![]);
         p.groups =
             vec![group(0, false, "body", &[0, 1]), group(1, true, "cross", &[1, 2]), group(0, true, "again", &[0, 1])];
-        let tree = from_problem(&p, &[0, 1, 2]).0;
+        let tree = from_problem(cx, &p, &[0, 1, 2]).0;
         assert!(tree.nodes.iter().any(|n| n.kind == NodeKind::Group(1)));
         assert_eq!(tree.nodes.len(), 2);
         p.groups[2].identity = 2;
-        let tree = from_problem(&p, &[0, 1, 2]).0;
+        let tree = from_problem(cx, &p, &[0, 1, 2]).0;
         assert!(tree.nodes.iter().any(|n| n.kind == NodeKind::Group(2)));
         assert_eq!(tree.nodes.len(), 2);
     }
     #[test]
     fn shared_non_element_member_still_makes_groups_cross() {
+        let cx = Cx::default();
         let mut p = problem_of((0..5).map(|_| instance()).collect(), vec![]);
         p.groups = vec![group(0, true, "left", &[0, 1, 4]), group(1, true, "right", &[2, 3, 4])];
-        let (tree, notes) = from_problem(&p, &[0, 1, 2, 3]);
+        let (tree, notes) = from_problem(cx, &p, &[0, 1, 2, 3]);
         assert_eq!(notes.len(), 1);
         assert_eq!(tree.nodes.len(), 2);
         assert_eq!(tree.nodes[1].kind, NodeKind::Group(1));
         assert_eq!(tree.nodes[0].own, vec![0, 1]);
         // A one-element group participates in selection before it is omitted as a block.
         p.groups[1].members = vec![2, 4];
-        let (tree, notes) = from_problem(&p, &[0, 1, 2, 3]);
+        let (tree, notes) = from_problem(cx, &p, &[0, 1, 2, 3]);
         assert_eq!(notes.len(), 1);
         assert_eq!(tree, root(&[0, 1, 2, 3]));
     }
@@ -217,10 +222,11 @@ mod tests {
     /// in takes them in: B and C attached to A, with {A D} declared, give {A B C} within {A B C D}.
     #[test]
     fn symbols_attached_to_an_element_group_with_it_within_its_groups() {
+        let cx = Cx::default();
         let mut p = problem_of((0..5).map(|_| instance()).collect(), vec![]);
         p.groups = vec![group(0, true, "g", &[0, 3])];
         let attached = BTreeMap::from([(0, vec![1, 2])]);
-        let (tree, _, _) = analyse(&p, &[0, 1, 2, 3, 4], &attached);
+        let (tree, _, _) = analyse(cx, &p, &[0, 1, 2, 3, 4], &attached);
         let node = |kind: NodeKind| tree.nodes.iter().position(|n| n.kind == kind).unwrap();
         let (outer, inner) = (node(NodeKind::Group(0)), node(NodeKind::Attached(0)));
         assert_eq!(tree.nodes[outer].members, vec![0, 1, 2, 3]);
@@ -234,16 +240,17 @@ mod tests {
     /// of the declarations; and two groups made equal by them are one node.
     #[test]
     fn attached_symbols_widen_nested_groups_from_the_outside_and_equal_groups_merge() {
+        let cx = Cx::default();
         let mut p = problem_of((0..5).map(|_| instance()).collect(), vec![]);
         let attached = BTreeMap::from([(0, vec![1])]);
         p.groups = vec![group(0, true, "outer", &[0, 3, 4]), group(1, true, "inner", &[0, 3])];
-        let (tree, _, _) = analyse(&p, &[0, 1, 2, 3, 4], &attached);
+        let (tree, _, _) = analyse(cx, &p, &[0, 1, 2, 3, 4], &attached);
         let members = |kind: NodeKind| tree.nodes.iter().find(|n| n.kind == kind).map(|n| n.members.clone());
         assert_eq!(members(NodeKind::Group(0)), Some(vec![0, 1, 3, 4]));
         assert_eq!(members(NodeKind::Group(1)), Some(vec![0, 1, 3]));
         assert_eq!(members(NodeKind::Attached(0)), Some(vec![0, 1]));
         p.groups = vec![group(0, true, "a", &[0, 2]), group(1, true, "b", &[0, 1, 2])];
-        let (tree, _, _) = analyse(&p, &[0, 1, 2, 3, 4], &attached);
+        let (tree, _, _) = analyse(cx, &p, &[0, 1, 2, 3, 4], &attached);
         let sets: Vec<&Vec<usize>> = tree.nodes[1..].iter().map(|n| &n.members).collect();
         assert_eq!(sets.iter().filter(|m| ***m == vec![0, 1, 2]).count(), 1, "{sets:?}");
         assert_eq!(tree.nodes[0].own, vec![3, 4]);
@@ -253,8 +260,9 @@ mod tests {
     fn shared_budget_stop_returns_a_valid_complete_root() {
         let mut p = problem_of((0..3).map(|_| instance()).collect(), vec![]);
         p.groups = vec![group(0, true, "g", &[0, 1])];
-        let ((tree, notes), _) =
-            crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, || from_problem(&p, &[0, 1, 2]));
+        let ((tree, notes), _) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(0), None, |cx| {
+            from_problem(cx, &p, &[0, 1, 2])
+        });
         assert_eq!(tree, root(&[0, 1, 2]));
         assert_eq!(notes.len(), 1);
     }

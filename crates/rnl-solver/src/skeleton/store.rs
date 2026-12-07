@@ -2,6 +2,7 @@
 //! and the shared simplex for general linear bounds. Optional trials are transactional;
 //! rejected or interrupted trials restore the previous graph and class values.
 
+use crate::budget::Cx;
 use std::collections::{BTreeSet, VecDeque};
 
 use num_traits::Zero;
@@ -311,7 +312,7 @@ impl Store {
         root
     }
 
-    pub(crate) fn settle(&mut self) -> bool {
+    pub(crate) fn settle(&mut self, cx: Cx<'_>) -> bool {
         if let Some(why) = &self.fixed_conflict {
             self.failure = Some(Outcome::Conflict(why.clone()));
             return false;
@@ -320,7 +321,7 @@ impl Store {
         for &r in &roots {
             self.least[r] = self.wall[r].clone();
         }
-        self.failure = match self.relax(roots, None) {
+        self.failure = match self.relax(cx, roots, None) {
             Err(None) => Some(Outcome::Undecided),
             Err(Some(why)) => Some(Outcome::Conflict(why)),
             Ok(()) if self.zero_holds() => None,
@@ -353,7 +354,7 @@ impl Store {
         !self.value(self.zero).is_positive()
     }
 
-    fn relax(&mut self, queue: Vec<usize>, start: Option<usize>) -> Result<(), Option<Vec<Why>>> {
+    fn relax(&mut self, cx: Cx<'_>, queue: Vec<usize>, start: Option<usize>) -> Result<(), Option<Vec<Why>>> {
         let budget = RELAX_PER_VAR * self.len() as u64 + 1000;
         let mut made = 0u64;
         let mut waiting = vec![false; self.len()];
@@ -363,7 +364,7 @@ impl Store {
         self.pred.fill(None);
         let mut fifo: VecDeque<usize> = queue.into_iter().collect();
         while let Some(r) = fifo.pop_front() {
-            if !crate::budget::permit(crate::budget::Step::Structure, self.members[r].len()) {
+            if !cx.permit(crate::budget::Step::Structure, self.members[r].len()) {
                 return Err(None);
             }
             waiting[r] = false;
@@ -371,7 +372,7 @@ impl Store {
             for m in members {
                 let base = &self.least[r] + &self.find(m).1;
                 for e in 0..self.out[m].len() {
-                    if !crate::budget::permit(crate::budget::Step::Structure, 1) {
+                    if !cx.permit(crate::budget::Step::Structure, 1) {
                         return Err(None);
                     }
                     let (to, w, why) = {
@@ -434,8 +435,8 @@ impl Store {
         out
     }
 
-    pub(crate) fn try_equal(&mut self, a: usize, ca: &Q, b: usize, cb: &Q, why: Why) -> Outcome {
-        if !crate::budget::permit(crate::budget::Step::Structure, self.len()) {
+    pub(crate) fn try_equal(&mut self, cx: Cx<'_>, a: usize, ca: &Q, b: usize, cb: &Q, why: Why) -> Outcome {
+        if !cx.permit(crate::budget::Step::Structure, self.len()) {
             return Outcome::Undecided;
         }
         let mark = self.trail.len();
@@ -452,7 +453,7 @@ impl Store {
         }
         let reasons = self.reasons(a, b, why);
         let root = self.unite(ra, rb, d, reasons);
-        let outcome = match self.relax(vec![root], Some(root)) {
+        let outcome = match self.relax(cx, vec![root], Some(root)) {
             Err(None) => Outcome::Undecided,
             Err(Some(whys)) => Outcome::Conflict(with(whys, why)),
             Ok(()) if !self.zero_holds() => {
@@ -474,7 +475,7 @@ impl Store {
             self.trail.clear();
             return Outcome::Kept;
         }
-        match self.simplex_check(&form, &c, why) {
+        match self.simplex_check(cx, &form, &c, why) {
             Outcome::Kept => {
                 self.trail.clear();
                 Outcome::Kept
@@ -486,8 +487,9 @@ impl Store {
         }
     }
 
-    pub(crate) fn try_at_least(&mut self, a: usize, ca: &Q, b: usize, cb: &Q, w: &Q, why: Why) -> Outcome {
-        if !crate::budget::permit(crate::budget::Step::Structure, self.len()) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_at_least(&mut self, cx: Cx<'_>, a: usize, ca: &Q, b: usize, cb: &Q, w: &Q, why: Why) -> Outcome {
+        if !cx.permit(crate::budget::Step::Structure, self.len()) {
             return Outcome::Undecided;
         }
         let weight = w + cb - ca;
@@ -505,7 +507,7 @@ impl Store {
         let mark = self.trail.len();
         self.out[b].push(Edge { to: a, w: weight.clone(), why });
         self.trail.push(Undo::Edge(b));
-        let outcome = match self.relax(vec![rb], Some(rb)) {
+        let outcome = match self.relax(cx, vec![rb], Some(rb)) {
             Err(None) => Outcome::Undecided,
             Err(Some(whys)) => Outcome::Conflict(with(whys, why)),
             Ok(()) if !self.zero_holds() => {
@@ -528,13 +530,13 @@ impl Store {
         }
         let values: Vec<Q> = (0..self.len()).map(|v| self.value(v)).collect();
         let cap = self.pivot_cap;
-        let refused = match self.simplex(&|v| values[v].clone()) {
+        let refused = match self.simplex(cx, &|v| values[v].clone()) {
             Ok(sx) => {
                 let m = sx.checkpoint();
                 let before = sx.pivots();
                 sx.set_pivot_limit(Some(before + cap));
-                let r = match sx.assert(&form, Rel::Ge, &weight, why) {
-                    Ok(()) => sx.check(),
+                let r = match sx.assert(cx, &form, Rel::Ge, &weight, why) {
+                    Ok(()) => sx.check(cx),
                     Err(e) => Err(e),
                 };
                 let outcome = match r {
@@ -588,13 +590,13 @@ impl Store {
         }
     }
 
-    pub(crate) fn simplex(&mut self, seed: &dyn Fn(usize) -> Q) -> Result<&mut Simplex<Why>, ()> {
+    pub(crate) fn simplex(&mut self, cx: Cx<'_>, seed: &dyn Fn(usize) -> Q) -> Result<&mut Simplex<Why>, ()> {
         if let Some(why) = &self.fixed_conflict {
             self.failure = Some(Outcome::Conflict(why.clone()));
             return Err(());
         }
         self.failure = None;
-        if !crate::budget::permit(crate::budget::Step::Structure, self.len().saturating_add(self.pending.len())) {
+        if !cx.permit(crate::budget::Step::Structure, self.len().saturating_add(self.pending.len())) {
             self.failure = Some(Outcome::Undecided);
             return Err(());
         }
@@ -617,7 +619,7 @@ impl Store {
         let sx = self.sx.as_mut().expect("made");
         let mark = sx.checkpoint();
         for (e, rel, c, why) in &pending {
-            if let Err(error) = sx.assert(e, *rel, c, *why) {
+            if let Err(error) = sx.assert(cx, e, *rel, c, *why) {
                 sx.backtrack(mark);
                 self.pending = pending;
                 self.failure = Some(match error {
@@ -629,7 +631,7 @@ impl Store {
         }
         let before = sx.pivots();
         sx.set_pivot_limit(Some(before + cap));
-        let checked = sx.check();
+        let checked = sx.check(cx);
         let (pivots, rows) = (sx.pivots() - before, sx.row_count());
         self.count_pivots(pivots, rows);
         match checked {
@@ -648,15 +650,15 @@ impl Store {
         self.failure.as_ref()
     }
 
-    fn simplex_check(&mut self, form: &LinExpr, c: &Q, why: Why) -> Outcome {
+    fn simplex_check(&mut self, cx: Cx<'_>, form: &LinExpr, c: &Q, why: Why) -> Outcome {
         let values: Vec<Q> = (0..self.len()).map(|v| self.value(v)).collect();
         let cap = self.pivot_cap;
-        let Ok(sx) = self.simplex(&|v| values[v].clone()) else { return Outcome::Undecided };
+        let Ok(sx) = self.simplex(cx, &|v| values[v].clone()) else { return Outcome::Undecided };
         let mark = sx.checkpoint();
         let before = sx.pivots();
         sx.set_pivot_limit(Some(before + cap));
-        let result = match sx.assert(form, Rel::Eq, c, why) {
-            Ok(()) => sx.check(),
+        let result = match sx.assert(cx, form, Rel::Eq, c, why) {
+            Ok(()) => sx.check(cx),
             Err(e) => Err(e),
         };
         let pivots = sx.pivots() - before;
@@ -713,39 +715,42 @@ mod tests {
 
     #[test]
     fn rejected_pending_bounds_remain_rejected_on_retry() {
+        let cx = Cx::default();
         let mut s = Store::new(vec![q(0); 2], 1, 1000);
         s.pending.push((LinExpr::var(0), Rel::Ge, q(2), Why::Fact(0)));
         s.pending.push((LinExpr::var(0), Rel::Le, q(1), Why::Fact(1)));
         for _ in 0..2 {
-            assert!(s.simplex(&|_| q(0)).is_err());
+            assert!(s.simplex(cx, &|_| q(0)).is_err());
             assert_eq!(s.pending.len(), 2);
         }
     }
 
     #[test]
     fn interrupted_merge_restores_classes_and_coordinates() {
+        let cx = Cx::default();
         let mut s = Store::new(vec![q(0); 4], 3, 1000);
         let z = q(0);
         s.at_least(1, &z, 0, &z, &q(2), Why::Body);
-        assert!(s.settle());
+        assert!(s.settle(cx));
         let before: Vec<_> = (0..s.len()).map(|v| (s.find(v), s.value(v))).collect();
-        let (outcome, report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(16), None, || {
-            s.try_equal(1, &z, 2, &z, Why::Candidate(0))
+        let (outcome, report) = crate::budget::with(&crate::StoppedClock, crate::RunLimit::Work(16), None, |cx| {
+            s.try_equal(cx, 1, &z, 2, &z, Why::Candidate(0))
         });
         assert_eq!(outcome, Outcome::Undecided);
         assert_eq!(report.work, 16);
         assert_eq!((0..s.len()).map(|v| (s.find(v), s.value(v))).collect::<Vec<_>>(), before);
-        assert_eq!(s.try_equal(1, &z, 2, &z, Why::Candidate(0)), Outcome::Kept);
+        assert_eq!(s.try_equal(cx, 1, &z, 2, &z, Why::Candidate(0)), Outcome::Kept);
     }
 
     #[test]
     fn a_positive_cycle_is_a_conflict() {
+        let cx = Cx::default();
         let mut s = Store::new(vec![q(-10), q(-10), q(0)], 2, 1000);
         s.equal(0, &q(0), 2, &q(0), Why::Fact(1));
         s.equal(1, &q(0), 2, &q(3), Why::Fact(3));
-        assert!(s.settle());
+        assert!(s.settle(cx));
         assert_eq!(s.value(1), q(3));
-        match s.try_equal(0, &q(0), 1, &q(0), Why::Fact(2)) {
+        match s.try_equal(cx, 0, &q(0), 1, &q(0), Why::Fact(2)) {
             Outcome::Conflict(whys) => {
                 assert!(whys.contains(&Why::Fact(1)) && whys.contains(&Why::Fact(3)), "{whys:?}")
             }
@@ -757,6 +762,7 @@ mod tests {
 
     #[test]
     fn merged_coordinate_inequalities_detect_positive_self_cycles() {
+        let cx = Cx::default();
         for offset in [-3, 0, 5] {
             for extra in [-1, 0, 1] {
                 for equality_first in [false, true] {
@@ -771,14 +777,14 @@ mod tests {
                         equal(&mut s);
                     }
                     if extra > 0 {
-                        assert!(!s.settle());
+                        assert!(!s.settle(cx));
                         let Some(Outcome::Conflict(why)) = s.failure() else {
                             panic!("a positive self-cycle is a proof, not an exhausted relaxation limit");
                         };
                         assert!(why.contains(&Why::Fact(0)) && why.contains(&Why::Fact(1)));
                         assert_eq!(s.relaxations, 1);
                     } else {
-                        assert!(s.settle());
+                        assert!(s.settle(cx));
                         assert_eq!(s.value(1) - s.value(0), q(offset));
                     }
                 }
@@ -788,37 +794,40 @@ mod tests {
 
     #[test]
     fn longest_path_and_a_merge() {
+        let cx = Cx::default();
         let mut s = Store::new(vec![q(0); 5], 4, 1000);
         let z = q(0);
         s.at_least(1, &z, 0, &z, &q(3), Why::Apart(0, 0));
         s.at_least(3, &z, 1, &z, &q(2), Why::Apart(0, 0));
         s.at_least(2, &z, 0, &z, &q(1), Why::Apart(0, 0));
         s.at_least(3, &z, 2, &z, &q(6), Why::Apart(0, 0));
-        assert!(s.settle());
+        assert!(s.settle(cx));
         assert_eq!((s.value(0), s.value(1), s.value(2), s.value(3)), (q(0), q(3), q(1), q(7)));
-        assert_eq!(s.try_equal(1, &z, 2, &z, Why::Candidate(0)), Outcome::Kept);
+        assert_eq!(s.try_equal(cx, 1, &z, 2, &z, Why::Candidate(0)), Outcome::Kept);
         assert_eq!((s.value(2), s.value(3)), (q(3), q(9)));
-        assert!(matches!(s.try_equal(0, &z, 3, &z, Why::Candidate(1)), Outcome::Conflict(_)));
+        assert!(matches!(s.try_equal(cx, 0, &z, 3, &z, Why::Candidate(1)), Outcome::Conflict(_)));
         assert_eq!(s.value(3), q(9));
     }
 
     #[test]
     fn a_distribute_is_decided_by_the_simplex() {
+        let cx = Cx::default();
         let mut s = Store::new(vec![q(0); 4], 3, 1000);
         let z = q(0);
         s.at_least(1, &z, 0, &z, &q(2), Why::Apart(0, 0));
         s.at_least(2, &z, 1, &z, &q(2), Why::Apart(0, 0));
         let e = LinExpr::from_terms([(0, q(1)), (1, q(-2)), (2, q(1))], q(0));
         s.bound(&e, Some(&q(0)), Some(&q(0)), Why::Fact(0));
-        assert!(s.settle());
+        assert!(s.settle(cx));
         let drawn = [q(0), q(4), q(8), q(0)];
-        assert!(s.simplex(&|v| drawn[v].clone()).is_ok());
-        assert_eq!(s.try_equal(2, &z, 0, &q(6), Why::Candidate(0)), Outcome::Kept);
-        assert!(matches!(s.try_equal(1, &z, 0, &q(2), Why::Candidate(1)), Outcome::Conflict(_)));
+        assert!(s.simplex(cx, &|v| drawn[v].clone()).is_ok());
+        assert_eq!(s.try_equal(cx, 2, &z, 0, &q(6), Why::Candidate(0)), Outcome::Kept);
+        assert!(matches!(s.try_equal(cx, 1, &z, 0, &q(2), Why::Candidate(1)), Outcome::Conflict(_)));
     }
 }
 #[test]
 fn contradictory_fixed_constraints_remain_conflicts() {
+    let cx = Cx::default();
     use crate::rational::int as q;
     for case in 0..4 {
         let mut s = Store::new(vec![q(0); 2], 1, 1000);
@@ -832,10 +841,10 @@ fn contradictory_fixed_constraints_remain_conflicts() {
             _ => s.bound(&LinExpr::from_terms([], q(2)), Some(&q(3)), None, Why::Fact(1)),
         }
         for _ in 0..2 {
-            assert!(!s.settle(), "case {case}");
+            assert!(!s.settle(cx), "case {case}");
             assert!(!s.unsettled().is_empty());
             assert!(matches!(s.failure(), Some(Outcome::Conflict(_))));
-            assert!(s.simplex(&|_| q(0)).is_err());
+            assert!(s.simplex(cx, &|_| q(0)).is_err());
             assert!(matches!(s.failure(), Some(Outcome::Conflict(_))));
         }
     }
@@ -843,6 +852,6 @@ fn contradictory_fixed_constraints_remain_conflicts() {
     s.equal(0, &q(0), 0, &q(0), Why::Wire);
     s.at_least(0, &q(1), 0, &q(0), &q(1), Why::Wire);
     s.bound(&LinExpr::from_terms([], q(2)), Some(&q(2)), Some(&q(2)), Why::Fact(0));
-    assert!(s.settle());
-    assert!(s.simplex(&|_| q(0)).is_ok());
+    assert!(s.settle(cx));
+    assert!(s.simplex(cx, &|_| q(0)).is_ok());
 }

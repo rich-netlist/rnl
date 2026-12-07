@@ -16,6 +16,7 @@
 //! The module also has what the layouts share: the boxes of the objects with what hangs on them
 //! ([`effective_box`]), the gaps between them, and the domain of a free class ([`domain`]).
 
+use crate::budget::Cx;
 use std::collections::BTreeSet;
 
 use num_traits::Zero;
@@ -257,6 +258,7 @@ pub(crate) struct Taken {
 /// own use of the resolution: bounded by the caps of work of the structure, not by the time limit
 /// of 8.5, so that the candidates do not depend on the machine.
 pub(crate) fn with_relations<R>(
+    cx: Cx<'_>,
     s: &Structure,
     relations: &[Tagged],
     work: &mut Work,
@@ -272,16 +274,16 @@ pub(crate) fn with_relations<R>(
     if !ways.is_empty() {
         // Alternatives are one trial: if any conflicts, restore the whole batch. Kept
         // predicates are replayed unchanged, including when the budget has expired.
-        let mut trial = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
+        let mut trial = Resolver::new(cx, &model, s.objects.len(), Limits::Caps(s.caps));
         trial.seed(s.witness.clone());
-        crate::budget::required(|| {
+        cx.required(|| {
             for &f in &s.kept {
-                let kept = trial.add_at_witness(f);
+                let kept = trial.add_at_witness(cx, f);
                 debug_assert_eq!(kept, Outcome::Kept);
             }
         });
         let fit = ways.iter().all(|i| {
-            let outcome = trial.add(base + i);
+            let outcome = trial.add(cx, base + i);
             way_undecided |= outcome == Outcome::Undecided;
             outcome == Outcome::Kept
         });
@@ -309,15 +311,15 @@ pub(crate) fn with_relations<R>(
             }
         }
     }
-    let mut r = Resolver::new(&model, s.objects.len(), Limits::Caps(s.caps));
+    let mut r = Resolver::new(cx, &model, s.objects.len(), Limits::Caps(s.caps));
     r.seed(s.witness.clone());
-    crate::budget::required(|| {
+    cx.required(|| {
         for &f in &s.kept {
-            let kept = r.add_at_witness(f);
+            let kept = r.add_at_witness(cx, f);
             debug_assert_eq!(kept, Outcome::Kept, "the facts kept hold at the witness");
         }
     });
-    let outcomes: Vec<Outcome> = (0..relations.len()).map(|i| r.add(base + i)).collect();
+    let outcomes: Vec<Outcome> = (0..relations.len()).map(|i| r.add(cx, base + i)).collect();
     let taken = Taken {
         kept: outcomes.iter().map(|o| *o == Outcome::Kept).collect(),
         undecided: way_undecided || outcomes.contains(&Outcome::Undecided),
@@ -623,11 +625,12 @@ mod tests {
 
     #[test]
     fn row_boxes_include_pin_text_at_the_main_geometry_anchor() {
+        let cx = Cx::default();
         let mut p = problem_of(vec![instance()], Vec::new());
         p.version = "0.4".into();
         let options = SolverOptions::without_time_limit();
         let resolved = crate::resolve(&p, &options);
-        let mut s = crate::structure::analyse(&p, &resolved, &options, crate::options::CAPS, &mut Work::default());
+        let mut s = crate::structure::analyse(cx, &p, &resolved, &options, crate::options::CAPS, &mut Work::default());
         s.pin_texts.insert((0, 0), vec![[int(0), int(0), int(10), int(2)]]);
         assert_eq!(effective_box(&s, 0, &[Orient::R0])[2], int(7));
         assert_eq!(effective_box(&s, 0, &[Orient::MY])[2], int(13));
@@ -635,8 +638,9 @@ mod tests {
 
     #[test]
     fn a_relation_between_two_points_is_one_bound_and_between_sets_a_separator() {
+        let cx = Cx::default();
         let p = problem_of(vec![instance(), instance(), instance()], Vec::new());
-        let mut model = Model::new(&p, Q::zero());
+        let mut model = Model::new(cx, &p, Q::zero());
         let o = PointId::Origin;
         let one = (Q::one(), Q::one());
         let rel = Relation::Apart {

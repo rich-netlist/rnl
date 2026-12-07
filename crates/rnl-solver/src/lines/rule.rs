@@ -1,5 +1,6 @@
 //! Orientation filters from retained local facts, and the least bends between directed pins.
 
+use crate::budget::Cx;
 use crate::rational::Q;
 use crate::structure::Structure;
 use rnl_runtime::geom::Orient;
@@ -30,6 +31,7 @@ pub(super) fn minbend(a: (i64, i64), b: (i64, i64), v: (f64, f64)) -> u32 {
 
 /// Check the actual candidate orientations, after applying authored alternatives.
 pub(super) fn allowed(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     orientations: impl IntoIterator<Item = (usize, Orient)>,
@@ -55,7 +57,7 @@ pub(super) fn allowed(
             | FactKind::Distribute { members, .. } => members.len(),
             _ => 1,
         };
-        if !crate::budget::permit(crate::budget::Step::Structure, size.max(1)) {
+        if !cx.permit(crate::budget::Step::Structure, size.max(1)) {
             return false;
         }
         match &problem.facts[f].kind {

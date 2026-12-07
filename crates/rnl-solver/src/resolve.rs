@@ -118,6 +118,7 @@
 //! made within the caps is the witness the one of the resolution, which satisfies the facts kept
 //! within the tolerance.
 
+use crate::budget::Cx;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -146,15 +147,15 @@ pub(crate) struct Deadline<'c> {
 
 impl<'c> Deadline<'c> {
     /// A limit of `limit` seconds from now, or none.
-    pub(crate) fn new(clock: &'c dyn Clock, limit: Option<f64>) -> Deadline<'c> {
-        let at = limit.filter(|_| !crate::budget::active()).map(|l| clock.elapsed() + l);
+    pub(crate) fn new(cx: Cx<'_>, clock: &'c dyn Clock, limit: Option<f64>) -> Deadline<'c> {
+        let at = limit.filter(|_| !cx.active()).map(|l| clock.elapsed() + l);
         Deadline { clock, at, out: Cell::new(false) }
     }
 
     /// Whether the time is out: the clock is read, until it is.
-    pub(crate) fn passed(&self) -> bool {
-        if crate::budget::active() {
-            return !crate::budget::permit(crate::budget::Step::Resolve, 1);
+    pub(crate) fn passed(&self, cx: Cx<'_>) -> bool {
+        if cx.active() {
+            return !cx.permit(crate::budget::Step::Resolve, 1);
         }
         if self.out.get() {
             return true;
@@ -162,15 +163,15 @@ impl<'c> Deadline<'c> {
         let Some(at) = self.at else { return false };
         let out = self.clock.elapsed() > at;
         if out {
-            crate::profile::set("deadline_reached", 1);
+            crate::profile::set(cx, "deadline_reached", 1);
         }
         self.out.set(out);
         out
     }
 
     /// Whether the time was out when the clock was last read; the clock is not read.
-    pub(crate) fn has_passed(&self) -> bool {
-        self.out.get() || crate::budget::stopped()
+    pub(crate) fn has_passed(&self, cx: Cx<'_>) -> bool {
+        self.out.get() || cx.stopped()
     }
 }
 
@@ -193,16 +194,16 @@ impl Limits<'_> {
     }
 
     /// Whether the time is out, reading the clock.
-    fn out_of_time(&self) -> bool {
-        if crate::budget::active() {
-            return !crate::budget::permit(crate::budget::Step::Resolve, 1);
+    fn out_of_time(&self, cx: Cx<'_>) -> bool {
+        if cx.active() {
+            return !cx.permit(crate::budget::Step::Resolve, 1);
         }
-        matches!(self, Limits::Time(d) if d.passed())
+        matches!(self, Limits::Time(d) if d.passed(cx))
     }
 
     /// Whether the time was out at the last reading, without reading the clock.
-    fn was_out(&self) -> bool {
-        crate::budget::stopped() || matches!(self, Limits::Time(d) if d.has_passed())
+    fn was_out(&self, cx: Cx<'_>) -> bool {
+        cx.stopped() || matches!(self, Limits::Time(d) if d.has_passed(cx))
     }
 }
 
@@ -479,7 +480,7 @@ pub(crate) struct Resolver<'a> {
 
 impl<'a> Resolver<'a> {
     /// A resolution with nothing taken in yet, every object at the origin with R0.
-    pub(crate) fn new(model: &'a Model, n_objects: usize, limits: Limits<'a>) -> Resolver<'a> {
+    pub(crate) fn new(cx: Cx<'_>, model: &'a Model, n_objects: usize, limits: Limits<'a>) -> Resolver<'a> {
         let mut sx = [Simplex::new(), Simplex::new()];
         for s in &mut sx {
             for _ in 0..model.vars.len() {
@@ -490,12 +491,12 @@ impl<'a> Resolver<'a> {
             }
         }
         // the centres are defined from the start: the definitions restrict no point
-        crate::budget::required(|| {
+        cx.required(|| {
             for c in 0..model.centres.len() {
                 for (axis, s) in sx.iter_mut().enumerate() {
                     for b in model.centre_definition(c, axis) {
                         // a definition alone always has a solution
-                        let _ = assert_bound(s, &b, Tag::Def);
+                        let _ = assert_bound(cx, s, &b, Tag::Def);
                     }
                 }
             }
@@ -562,18 +563,18 @@ impl<'a> Resolver<'a> {
     }
 
     /// Takes a unit in (8.5), trying authored orientation alternatives in order.
-    pub(crate) fn add(&mut self, u: usize) -> Outcome {
+    pub(crate) fn add(&mut self, cx: Cx<'_>, u: usize) -> Outcome {
         let count = match &self.model.units[u].orient {
             OrientEffect::FixOneOf { codes, .. } => codes.len(),
             OrientEffect::RelateOneOf { relations, .. } => relations.len(),
-            _ => return self.add_at_witness(u),
+            _ => return self.add_at_witness(cx, u),
         };
         let mut reasons = BTreeSet::new();
         let mut stopped = false;
         for value in 0..count {
             let learned_before = self.nogoods.len();
             self.trying = Some((u, value));
-            let outcome = self.add_at_witness(u);
+            let outcome = self.add_at_witness(cx, u);
             // These explanations were proved under one alternative, not under the full list.
             self.nogoods.truncate(learned_before);
             self.trying = None;
@@ -592,12 +593,12 @@ impl<'a> Resolver<'a> {
 
     /// Takes a fact at the current witness when possible, searching otherwise. Replaying a fact
     /// already verified at a seeded witness does not retry earlier alternatives of its list.
-    pub(crate) fn add_at_witness(&mut self, u: usize) -> Outcome {
-        crate::profile::add("fact_add_calls", 1);
-        crate::profile::checkpoint();
+    pub(crate) fn add_at_witness(&mut self, cx: Cx<'_>, u: usize) -> Outcome {
+        crate::profile::add(cx, "fact_add_calls", 1);
+        crate::profile::checkpoint(cx);
         if self.holds(u) {
             let saved = self.save();
-            if self.commit(u).is_ok() && self.hold_new(u).is_ok() {
+            if self.commit(cx, u).is_ok() && self.hold_new(cx, u).is_ok() {
                 for &(axis, p) in &self.touched_trail[saved.touched..] {
                     self.sx[axis].mark_dirty(self.model.var(p));
                 }
@@ -610,7 +611,7 @@ impl<'a> Resolver<'a> {
             }
             self.restore(saved);
         }
-        self.decide(u)
+        self.decide(cx, u)
     }
 
     /// Checks a unit on its own (the draft 0.3, 8.5, facts that contradict themselves): takes it in
@@ -618,13 +619,13 @@ impl<'a> Resolver<'a> {
     /// the resolution is again as [`Resolver::new`] made it, every object at the origin with R0.
     /// Kept when the unit has a solution alone, a conflict, which names no other unit, when it has
     /// none, undecided when its check did not finish. Only while nothing is taken in.
-    pub(crate) fn alone(&mut self, u: usize) -> Outcome {
-        crate::profile::add("individual_checks", 1);
-        crate::profile::checkpoint();
+    pub(crate) fn alone(&mut self, cx: Cx<'_>, u: usize) -> Outcome {
+        crate::profile::add(cx, "individual_checks", 1);
+        crate::profile::checkpoint(cx);
         debug_assert!(self.kept.is_empty() && self.held.is_empty());
         let saved = self.save();
         self.track_geom = true;
-        let outcome = self.add(u);
+        let outcome = self.add(cx, u);
         self.track_geom = false;
         self.restore(saved);
         for k in self.geom_origin_changed.drain(..) {
@@ -749,14 +750,14 @@ impl<'a> Resolver<'a> {
     /// The bounds in the simplex made again from the units kept, then those of `extra`, and, with
     /// `held`, those of the literals held. The bounds of `extra` may contradict those of the units
     /// kept at once: that conflict is given.
-    fn rebuild(&mut self, extra: Option<usize>, held: bool) -> Result<(), Failure<Tag>> {
+    fn rebuild(&mut self, cx: Cx<'_>, extra: Option<usize>, held: bool) -> Result<(), Failure<Tag>> {
         self.backtrack(self.fixed_cp);
         let model = self.model;
-        crate::budget::required(|| {
+        cx.required(|| {
             for i in self.fixed_kept..self.kept.len() {
                 let u = self.kept[i];
                 for b in &model.units[u].fixed {
-                    let r = assert_bound(&mut self.sx[b.axis], b, Tag::Fact(u));
+                    let r = assert_bound(cx, &mut self.sx[b.axis], b, Tag::Fact(u));
                     debug_assert!(r.is_ok(), "the units kept hold together");
                 }
             }
@@ -767,15 +768,15 @@ impl<'a> Resolver<'a> {
         }
         if let Some(u) = extra {
             for b in &model.units[u].fixed {
-                assert_bound(&mut self.sx[b.axis], b, Tag::Fact(u))?;
+                assert_bound(cx, &mut self.sx[b.axis], b, Tag::Fact(u))?;
             }
         }
         if held {
             let entries: Vec<(Held, u32)> = self.held.iter().map(|(h, v)| (*h, *v)).collect();
-            crate::budget::required(|| {
+            cx.required(|| {
                 for (h, v) in entries {
                     for (b, tag) in self.held_bounds(h, v) {
-                        let r = assert_bound(&mut self.sx[b.axis], &b, tag);
+                        let r = assert_bound(cx, &mut self.sx[b.axis], &b, tag);
                         debug_assert!(r.is_ok(), "the literals held hold with the units kept");
                     }
                 }
@@ -812,7 +813,7 @@ impl<'a> Resolver<'a> {
     /// Holds the literals that a unit just put in opens: its choices, the extremes of the centres
     /// it constrains, the links of the objects whose orientation now matters; each at the value
     /// the witness gives it.
-    fn hold_new(&mut self, u: usize) -> Result<(), Failure<Tag>> {
+    fn hold_new(&mut self, cx: Cx<'_>, u: usize) -> Result<(), Failure<Tag>> {
         let model = self.model;
         let unit = &model.units[u];
         let mut new: Vec<(Held, u32)> = Vec::new();
@@ -853,7 +854,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             for (b, tag) in self.held_bounds(h, v) {
-                assert_bound(&mut self.sx[b.axis], &b, tag)?;
+                assert_bound(cx, &mut self.sx[b.axis], &b, tag)?;
             }
             self.insert_held(h, v);
         }
@@ -893,7 +894,7 @@ impl<'a> Resolver<'a> {
     /// choices among the literals, and last its bounds into the simplex. A conflict found on the
     /// way gives the tags of what it involves: the facts of a cycle of orientations, or the bounds
     /// that the unit's contradict at once, which may be those of a literal held.
-    fn commit(&mut self, u: usize) -> Result<(), Failure<Tag>> {
+    fn commit(&mut self, cx: Cx<'_>, u: usize) -> Result<(), Failure<Tag>> {
         let model = self.model;
         let unit = &model.units[u];
         self.apply_orient(u)
@@ -910,7 +911,7 @@ impl<'a> Resolver<'a> {
         }
         self.choices.extend((0..unit.choices.len()).map(|c| (u, c)));
         for b in &unit.fixed {
-            assert_bound(&mut self.sx[b.axis], b, Tag::Fact(u))?;
+            assert_bound(cx, &mut self.sx[b.axis], b, Tag::Fact(u))?;
         }
         Ok(())
     }
@@ -980,9 +981,9 @@ impl<'a> Resolver<'a> {
     /// the literals held at the witness's values and the new ones too, and one check; when the
     /// conflict names a literal, a search, which may change any. Undecided when the time is out
     /// before or during the check, or a cap runs out.
-    fn decide(&mut self, u: usize) -> Outcome {
-        crate::profile::add("fact_checks", 1);
-        if self.limits.out_of_time() {
+    fn decide(&mut self, cx: Cx<'_>, u: usize) -> Outcome {
+        crate::profile::add(cx, "fact_checks", 1);
+        if self.limits.out_of_time(cx) {
             return Outcome::Undecided;
         }
         let saved = self.save();
@@ -1006,7 +1007,7 @@ impl<'a> Resolver<'a> {
             }
             _ => false,
         };
-        match self.commit(u) {
+        match self.commit(cx, u) {
             Ok(()) => {}
             // its bounds contradict a literal held: the search may change the literal
             Err(Failure::Conflict(tags)) if names_literal(&tags) => quickly = false,
@@ -1020,14 +1021,14 @@ impl<'a> Resolver<'a> {
             }
         }
         if quickly {
-            if quick_orient.is_some() && self.limits.out_of_time() {
+            if quick_orient.is_some() && self.limits.out_of_time(cx) {
                 self.restore(saved);
                 return Outcome::Undecided;
             }
             self.nodes += 1;
-            crate::profile::add("resolve_nodes", 1);
-            let quick = match self.hold_new(u) {
-                Ok(()) => self.check(),
+            crate::profile::add(cx, "resolve_nodes", 1);
+            let quick = match self.hold_new(cx, u) {
+                Ok(()) => self.check(cx),
                 Err(err) => Err(err),
             };
             match quick {
@@ -1060,16 +1061,16 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        match self.rebuild(Some(u), false) {
+        match self.rebuild(cx, Some(u), false) {
             Ok(()) => {}
             Err(Failure::Conflict(tags)) => {
                 self.restore(saved);
-                let _ = self.rebuild(None, true);
+                let _ = self.rebuild(cx, None, true);
                 return Outcome::Conflict(facts_of(&tags, u));
             }
             Err(_) => {
                 self.restore(saved);
-                let _ = self.rebuild(None, true);
+                let _ = self.rebuild(cx, None, true);
                 return Outcome::Undecided;
             }
         }
@@ -1097,7 +1098,7 @@ impl<'a> Resolver<'a> {
             lit_of_root,
             predicate_roots,
         };
-        let result = self.node(&lits, &mut Vec::new(), &mut search);
+        let result = self.node(cx, &lits, &mut Vec::new(), &mut search);
         self.nodes += search.nodes;
         match result {
             Node::Sat => {
@@ -1106,17 +1107,17 @@ impl<'a> Resolver<'a> {
                 self.backtrack(cp);
                 self.replace_held(held_from(&lits, &values));
                 self.kept.push(u);
-                let _ = self.rebuild(None, true);
+                let _ = self.rebuild(cx, None, true);
                 Outcome::Kept
             }
             Node::Conflict(tags) => {
                 self.restore(saved);
-                let _ = self.rebuild(None, true);
+                let _ = self.rebuild(cx, None, true);
                 Outcome::Conflict(facts_of(&tags, u))
             }
             Node::Stopped => {
                 self.restore(saved);
-                let _ = self.rebuild(None, true);
+                let _ = self.rebuild(cx, None, true);
                 if search.too_deep {
                     self.too_deep.insert(u);
                 }
@@ -1403,17 +1404,17 @@ impl<'a> Resolver<'a> {
 
     /// One node of the search: the literals in `decided` hold their values; the others take the
     /// witness's (see the module).
-    fn node(&mut self, lits: &[Lit], decided: &mut Vec<(usize, u32)>, search: &mut Search) -> Node {
+    fn node(&mut self, cx: Cx<'_>, lits: &[Lit], decided: &mut Vec<(usize, u32)>, search: &mut Search) -> Node {
         if decided.len() >= MAX_SEARCH_DEPTH {
             search.too_deep = true;
             return Node::Stopped;
         }
-        if search.nodes >= search.limit || self.limits.out_of_time() {
+        if search.nodes >= search.limit || self.limits.out_of_time(cx) {
             return Node::Stopped;
         }
         search.nodes += 1;
-        crate::profile::add("resolve_nodes", 1);
-        crate::profile::checkpoint();
+        crate::profile::add(cx, "resolve_nodes", 1);
+        crate::profile::checkpoint(cx);
         let cp = self.checkpoint();
         let mut conflict = self.orientation_conflict(lits, decided, search);
         'assert: for (i, lit) in lits.iter().enumerate() {
@@ -1424,7 +1425,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             for (b, tag) in &lit.defaults {
-                match assert_bound(&mut self.sx[b.axis], b, *tag) {
+                match assert_bound(cx, &mut self.sx[b.axis], b, *tag) {
                     Ok(()) => {}
                     Err(Failure::Conflict(tags)) => {
                         conflict = Some(tags);
@@ -1438,14 +1439,14 @@ impl<'a> Resolver<'a> {
             }
         }
         if conflict.is_none() {
-            match self.check() {
+            match self.check(cx) {
                 Ok(()) => {
                     let values = (0..lits.len())
                         .map(|i| decided.iter().find(|(j, _)| *j == i).map_or(lits[i].default, |(_, v)| *v))
                         .collect();
                     search.solution = Some(values);
                     self.backtrack(cp);
-                    crate::profile::add("feasible_leaves", 1);
+                    crate::profile::add(cx, "feasible_leaves", 1);
                     return Node::Sat;
                 }
                 Err(Failure::Conflict(tags)) => conflict = Some(tags),
@@ -1467,14 +1468,14 @@ impl<'a> Resolver<'a> {
         let mut union: BTreeSet<Tag> = BTreeSet::new();
         let mut involved: BTreeSet<usize> = BTreeSet::new();
         for v in self.values(lit, search) {
-            crate::profile::add("branch_attempts", 1);
+            crate::profile::add(cx, "branch_attempts", 1);
             let result = if let Some(n) = self.pruned(lits, decided, (i, v)) {
                 Node::Conflict(self.nogoods[n].lits.iter().chain(&self.nogoods[n].facts).copied().collect())
             } else {
                 let cp = self.checkpoint();
                 let mut result = None;
                 for (b, tag) in self.lit_bounds(lit, v) {
-                    match assert_bound(&mut self.sx[b.axis], &b, tag) {
+                    match assert_bound(cx, &mut self.sx[b.axis], &b, tag) {
                         Ok(()) => {}
                         Err(Failure::Conflict(tags)) => {
                             result = Some(Node::Conflict(tags.into_iter().filter(|t| *t != Tag::Def).collect()));
@@ -1487,9 +1488,9 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 let result = result.unwrap_or_else(|| {
-                    crate::profile::add("branches", 1);
+                    crate::profile::add(cx, "branches", 1);
                     decided.push((i, v));
-                    let r = self.node(lits, decided, search);
+                    let r = self.node(cx, lits, decided, search);
                     decided.pop();
                     r
                 });
@@ -1561,11 +1562,11 @@ impl<'a> Resolver<'a> {
     }
 
     /// Checks both axes; when the resolution has a time limit, a check stops once it is out.
-    fn check(&mut self) -> Result<(), Failure<Tag>> {
+    fn check(&mut self, cx: Cx<'_>) -> Result<(), Failure<Tag>> {
         let limits = self.limits;
-        let out_of_time = move || limits.out_of_time();
-        self.sx[0].check_until(&out_of_time)?;
-        self.sx[1].check_until(&out_of_time)
+        let out_of_time = move || limits.out_of_time(cx);
+        self.sx[0].check_until(cx, &out_of_time)?;
+        self.sx[1].check_until(cx, &out_of_time)
     }
 
     /// A nogood that the literals decided and `extra` match, by index.
@@ -1842,15 +1843,15 @@ fn facts_of(tags: &[Tag], u: usize) -> Vec<usize> {
 }
 
 /// Asserts a bound with a tag; a conflict or budget stop is returned as [`Failure`].
-fn assert_bound(s: &mut Simplex<Tag>, b: &Bound, tag: Tag) -> Result<(), Failure<Tag>> {
+fn assert_bound(cx: Cx<'_>, s: &mut Simplex<Tag>, b: &Bound, tag: Tag) -> Result<(), Failure<Tag>> {
     match (&b.lo, &b.hi) {
-        (Some(lo), Some(hi)) if lo == hi => s.assert(&b.expr, Rel::Eq, lo, tag),
+        (Some(lo), Some(hi)) if lo == hi => s.assert(cx, &b.expr, Rel::Eq, lo, tag),
         (lo, hi) => {
             if let Some(lo) = lo {
-                s.assert(&b.expr, Rel::Ge, lo, tag)?;
+                s.assert(cx, &b.expr, Rel::Ge, lo, tag)?;
             }
             if let Some(hi) = hi {
-                s.assert(&b.expr, Rel::Le, hi, tag)?;
+                s.assert(cx, &b.expr, Rel::Le, hi, tag)?;
             }
             Ok(())
         }
@@ -1985,33 +1986,37 @@ pub(crate) fn point_value(problem: &LevelProblem, g: &Geometry, r: &PointRef, ax
 /// witness taken as written (see the module). The other groups of a fact of priority low, which
 /// [`SolverOptions::hints_for_low`] may ask for, are left to [`seek_low_groups`], outside the
 /// limit, so that asking for them changes nothing that is kept or placed.
-pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Resolved {
+pub(crate) fn resolve(cx: Cx<'_>, problem: &LevelProblem, options: &SolverOptions, clock: &dyn Clock) -> Resolved {
     let tol = from_f64(options.tolerance)
         .filter(|t| *t >= Q::zero())
         .unwrap_or_else(|| from_f64(rnl_runtime::geom::TOL).unwrap_or_default());
     let n = problem.objects.len();
-    crate::profile::add("deadline_reached", 0);
-    let deadline = Deadline::new(clock, options.time_limit);
+    crate::profile::add(cx, "deadline_reached", 0);
+    let deadline = Deadline::new(cx, clock, options.time_limit);
     let limits = Limits::Time(&deadline);
     let seconds = fmt_num(options.time_limit.unwrap_or_default());
     let mut work = Work::default();
     // Facts that contradict themselves (the draft 0.3, 8.5): each fact is first checked on its
     // own, within the limit, as this is checking too. One with no solution fails (7.6) and takes
     // no part in the resolution; one whose check does not finish is discarded undecided.
-    let phase = crate::profile::span("resolve_phase", "individual_checks");
-    let whole = Model::new(problem, tol.clone());
-    if crate::profile::enabled() {
-        crate::profile::set("disjunction_facts", whole.units.iter().filter(|u| !u.choices.is_empty()).count() as u64);
-        crate::profile::set("selectors", whole.units.iter().map(|u| u.choices.len() as u64).sum());
+    let phase = crate::profile::span(cx, "resolve_phase", "individual_checks");
+    let whole = Model::new(cx, problem, tol.clone());
+    if crate::profile::enabled(cx) {
+        crate::profile::set(
+            cx,
+            "disjunction_facts",
+            whole.units.iter().filter(|u| !u.choices.is_empty()).count() as u64,
+        );
+        crate::profile::set(cx, "selectors", whole.units.iter().map(|u| u.choices.len() as u64).sum());
     }
     let mut failed = Vec::new();
     let mut undecided: Vec<usize> = whole.unfinished.iter().copied().collect();
-    let mut alone = Resolver::new(&whole, n, limits);
+    let mut alone = Resolver::new(cx, &whole, n, limits);
     for f in 0..problem.facts.len() {
         if whole.unfinished.contains(&f) {
             continue;
         }
-        match alone.alone(f) {
+        match alone.alone(cx, f) {
             Outcome::Kept => {}
             Outcome::Conflict(_) => failed.push(f),
             Outcome::Undecided => undecided.push(f),
@@ -2022,19 +2027,19 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
     let mut too_deep = std::mem::take(&mut alone.too_deep);
     drop(alone);
     drop(phase);
-    let phase = crate::profile::span("resolve_phase", "ordered_selection");
+    let phase = crate::profile::span(cx, "resolve_phase", "ordered_selection");
     // the others are resolved on the model without them, as if they were not written
     let model = if failed.is_empty() {
         whole
     } else {
-        Model::with_exact(problem, tol, BTreeSet::new(), failed.iter().chain(&whole.unfinished).copied().collect())
+        Model::with_exact(cx, problem, tol, BTreeSet::new(), failed.iter().chain(&whole.unfinished).copied().collect())
     };
     let mut kept = Vec::new();
     let mut conflicts: Vec<(usize, Vec<usize>)> = Vec::new();
-    let mut r = Resolver::new(&model, n, limits);
+    let mut r = Resolver::new(cx, &model, n, limits);
     let decided: BTreeSet<usize> = failed.iter().chain(&undecided).copied().collect();
     for f in (0..problem.facts.len()).filter(|f| !decided.contains(f)) {
-        match r.add(f) {
+        match r.add(cx, f) {
             Outcome::Kept => kept.push(f),
             Outcome::Conflict(set) => conflicts.push((f, set)),
             Outcome::Undecided => undecided.push(f),
@@ -2044,7 +2049,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
     work.resolve_nodes += r.nodes;
     work.pivots += r.pivots();
     drop(phase);
-    let phase = crate::profile::span("resolve_phase", "conflict_groups");
+    let phase = crate::profile::span(cx, "resolve_phase", "conflict_groups");
     undecided.sort_unstable();
     let warnings = undecided
         .iter()
@@ -2056,7 +2061,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
                     fact_name(problem, f)
                 );
             }
-            if crate::budget::active() {
+            if cx.active() {
                 return format!(
                     "the fact {} was not decided within the shared solve budget and is discarded (8.5)",
                     fact_name(problem, f)
@@ -2085,7 +2090,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
         .collect();
     let mut found = Vec::new();
     for (f, set) in conflicts {
-        let (group, minimal) = minimize(&model, n, limits, f, set, &mut work);
+        let (group, minimal) = minimize(cx, &model, n, limits, f, set, &mut work);
         let groups = if minimal { vec![group] } else { Vec::new() };
         found.push(Discarded { fact: f, groups, complete: false, undecided: false });
     }
@@ -2097,7 +2102,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
             continue;
         }
         let before: Vec<usize> = kept.iter().copied().take_while(|&k| k < d.fact).collect();
-        (d.groups, d.complete) = all_groups(&model, n, limits, d.fact, &before, first, &mut work);
+        (d.groups, d.complete) = all_groups(cx, &model, n, limits, d.fact, &before, first, &mut work);
     }
     discarded.extend(found);
     discarded.sort_by_key(|d| d.fact);
@@ -2117,8 +2122,8 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
     }
     let low_unsought = if options.hints_for_low { first_only } else { Vec::new() };
     drop(phase);
-    let _phase = crate::profile::span("resolve_phase", "witness_as_written");
-    let placed = taken_as_written(problem, &model, &kept, &mut work);
+    let _phase = crate::profile::span(cx, "resolve_phase", "witness_as_written");
+    let placed = taken_as_written(cx, problem, &model, &kept, &mut work);
     if placed.is_none() {
         notes.push(
             "a cap of work ran out while the facts kept were resolved again with their constants as written: the \
@@ -2156,6 +2161,7 @@ pub(crate) fn resolve(problem: &LevelProblem, options: &SolverOptions, clock: &d
 /// the same unless the time stopped them first. A fact whose groups were not all found so is not
 /// [`Discarded::complete`].
 pub(crate) fn seek_low_groups(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     options: &SolverOptions,
     clock: &dyn Clock,
@@ -2167,8 +2173,8 @@ pub(crate) fn seek_low_groups(
     }
     let unsought = std::mem::take(&mut resolved.low_unsought);
     let seconds = options.time_limit.or(options.safety_seconds);
-    let seek = |resolved: &mut Resolved, limit: Option<f64>| {
-        let deadline = Deadline::new(clock, limit);
+    let seek = |cx: Cx<'_>, resolved: &mut Resolved, limit: Option<f64>| {
+        let deadline = Deadline::new(cx, clock, limit);
         let limits = Limits::Time(&deadline);
         let n = problem.objects.len();
         // not the level's work: the work of a solve that reports them is that of one that does not
@@ -2177,15 +2183,16 @@ pub(crate) fn seek_low_groups(
             let Some(d) = resolved.discarded.iter_mut().find(|d| d.fact == f) else { continue };
             let Some(first) = d.groups.first().cloned() else { continue };
             let before: Vec<usize> = resolved.kept.iter().copied().take_while(|&k| k < f).collect();
-            (d.groups, d.complete) = all_groups(&resolved.model, n, limits, d.fact, &before, first, &mut work);
+            (d.groups, d.complete) = all_groups(cx, &resolved.model, n, limits, d.fact, &before, first, &mut work);
         }
     };
-    crate::budget::without(|| match allowance {
+    let cx = cx.without();
+    match allowance {
         Some(units) => {
-            crate::budget::with(clock, crate::RunLimit::Work(units.max(1)), seconds, || seek(resolved, None));
+            cx.with(clock, crate::RunLimit::Work(units.max(1)), seconds, |cx| seek(cx, resolved, None));
         }
-        None => seek(resolved, seconds),
-    });
+        None => seek(cx, resolved, seconds),
+    }
     resolved.statements = statement_hints(problem, &resolved.discarded);
 }
 
@@ -2257,22 +2264,21 @@ fn witness_of(r: &Resolver, model: &Model) -> Witness {
 /// kept do not hold again on that model, as when a cap runs out. Bounded by the caps of work
 /// ([`CAPS`]), not timed.
 fn taken_as_written(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     model: &Model,
     kept: &[usize],
     work: &mut Work,
 ) -> Option<(Witness, bool, Model)> {
-    if !crate::budget::permit_size(
-        crate::budget::Step::Resolve,
-        crate::budget::product(problem.facts.len(), problem.objects.len()),
-    ) {
+    if !cx.permit_size(crate::budget::Step::Resolve, crate::budget::product(problem.facts.len(), problem.objects.len()))
+    {
         return None;
     }
     let n = problem.objects.len();
     let limits = Limits::Caps(CAPS);
-    let exact = Model::with_exact(problem, Q::zero(), BTreeSet::new(), model.left_out.clone());
-    let mut e = Resolver::new(&exact, n, limits);
-    let all = kept.iter().all(|&f| e.add(f) == Outcome::Kept);
+    let exact = Model::with_exact(cx, problem, Q::zero(), BTreeSet::new(), model.left_out.clone());
+    let mut e = Resolver::new(cx, &exact, n, limits);
+    let all = kept.iter().all(|&f| e.add(cx, f) == Outcome::Kept);
     work.resolve_nodes += e.nodes;
     work.pivots += e.pivots();
     let witness = all.then(|| witness_of(&e, model));
@@ -2280,13 +2286,13 @@ fn taken_as_written(
     if let Some(witness) = witness {
         return Some((witness, true, exact));
     }
-    let exact_facts = held_as_written(problem, model, kept, work);
-    if crate::budget::stopped() {
+    let exact_facts = held_as_written(cx, problem, model, kept, work);
+    if cx.stopped() {
         return None;
     }
-    let placing = Model::with_exact(problem, model.tol.clone(), exact_facts, model.left_out.clone());
-    let mut w = Resolver::new(&placing, n, limits);
-    let holds = kept.iter().all(|&f| w.add(f) == Outcome::Kept);
+    let placing = Model::with_exact(cx, problem, model.tol.clone(), exact_facts, model.left_out.clone());
+    let mut w = Resolver::new(cx, &placing, n, limits);
+    let holds = kept.iter().all(|&f| w.add(cx, f) == Outcome::Kept);
     work.resolve_nodes += w.nodes;
     work.pivots += w.pivots();
     let witness = holds.then(|| witness_of(&w, model));
@@ -2304,7 +2310,13 @@ fn taken_as_written(
 /// a run of them from the first that doubles until it does not hold, then halves to the first fact
 /// that cannot be held so. Each trial resolves every fact kept again, so a level with `k` such facts
 /// among `m` takes about `k` times the logarithm of `m` trials instead of `m`.
-fn held_as_written(problem: &LevelProblem, model: &Model, kept: &[usize], work: &mut Work) -> BTreeSet<usize> {
+fn held_as_written(
+    cx: Cx<'_>,
+    problem: &LevelProblem,
+    model: &Model,
+    kept: &[usize],
+    work: &mut Work,
+) -> BTreeSet<usize> {
     let n = problem.objects.len();
     let widened: Vec<usize> = kept
         .iter()
@@ -2325,14 +2337,14 @@ fn held_as_written(problem: &LevelProblem, model: &Model, kept: &[usize], work: 
     // whether the facts kept hold with those of `exact` and `more` as written; none when the
     // budget does not allow the trial
     let holds = |exact: &BTreeSet<usize>, more: &[usize], work: &mut Work| -> Option<bool> {
-        if !crate::budget::permit_size(crate::budget::Step::Resolve, crate::budget::product(problem.facts.len(), n)) {
+        if !cx.permit_size(crate::budget::Step::Resolve, crate::budget::product(problem.facts.len(), n)) {
             return None;
         }
         let mut with = exact.clone();
         with.extend(more.iter().copied());
-        let trial = Model::with_exact(problem, model.tol.clone(), with, model.left_out.clone());
-        let mut t = Resolver::new(&trial, n, Limits::Caps(CAPS));
-        let all = kept.iter().all(|&g| t.add(g) == Outcome::Kept);
+        let trial = Model::with_exact(cx, problem, model.tol.clone(), with, model.left_out.clone());
+        let mut t = Resolver::new(cx, &trial, n, Limits::Caps(CAPS));
+        let all = kept.iter().all(|&g| t.add(cx, g) == Outcome::Kept);
         work.resolve_nodes += t.nodes;
         work.pivots += t.pivots();
         Some(all)
@@ -2384,27 +2396,35 @@ fn held_as_written(problem: &LevelProblem, model: &Model, kept: &[usize], work: 
 /// the filter or during it, the filter stops, and the set it has reached, which still conflicts
 /// with `f`, is not known to be minimal: a test that did not finish keeps its fact. The caller
 /// then leaves it out of the groups. An empty set is minimal as it is.
-fn minimize(model: &Model, n: usize, limits: Limits, f: usize, set: Vec<usize>, work: &mut Work) -> (Vec<usize>, bool) {
+fn minimize(
+    cx: Cx<'_>,
+    model: &Model,
+    n: usize,
+    limits: Limits,
+    f: usize,
+    set: Vec<usize>,
+    work: &mut Work,
+) -> (Vec<usize>, bool) {
     let mut set = set;
     let mut tried: BTreeSet<usize> = BTreeSet::new();
     // the latest fact of the set not tried yet
     while let Some(c) = set.iter().rev().copied().find(|c| !tried.contains(c)) {
-        if limits.was_out() {
+        if limits.was_out(cx) {
             return (set, false);
         }
         tried.insert(c);
         let rest: Vec<usize> = set.iter().copied().filter(|&g| g != c).collect();
-        let mut r = Resolver::new(model, n, limits);
-        let fits = rest.iter().all(|&g| r.add(g) == Outcome::Kept);
+        let mut r = Resolver::new(cx, model, n, limits);
+        let fits = rest.iter().all(|&g| r.add(cx, g) == Outcome::Kept);
         if fits {
-            if let Outcome::Conflict(smaller) = r.add(f) {
+            if let Outcome::Conflict(smaller) = r.add(cx, f) {
                 // what the conflict without `c` needs: a subset of `rest`
                 set = if smaller.iter().all(|g| rest.contains(g)) { smaller } else { rest };
             }
         }
         work.resolve_nodes += r.nodes;
         work.pivots += r.pivots();
-        if limits.was_out() {
+        if limits.was_out(cx) {
             return (set, false);
         }
     }
@@ -2425,7 +2445,9 @@ fn minimize(model: &Model, n: usize, limits: Limits, f: usize, set: Vec<usize>, 
 /// left, every group is found: a group not found would be a subset of no set that fits and hold
 /// none of the groups found. The nodes of the search of the map are counted in `work` with those
 /// of the resolutions.
+#[allow(clippy::too_many_arguments)]
 fn all_groups(
+    cx: Cx<'_>,
     model: &Model,
     n: usize,
     limits: Limits,
@@ -2438,25 +2460,25 @@ fn all_groups(
     let mut map = Map::new(before.len(), at(&first));
     let mut groups = vec![first];
     let complete = loop {
-        if limits.out_of_time() {
+        if limits.out_of_time(cx) {
             break false;
         }
-        let seed = match map.seed(limits) {
+        let seed = match map.seed(cx, limits) {
             Seed::Found(seed) => seed,
             Seed::None => break true,
             Seed::Stopped => break false,
         };
         let facts: Vec<usize> = seed.iter().map(|&i| before[i]).collect();
-        let mut r = Resolver::new(model, n, limits);
-        let fits = facts.iter().all(|&g| r.add(g) == Outcome::Kept);
+        let mut r = Resolver::new(cx, model, n, limits);
+        let fits = facts.iter().all(|&g| r.add(cx, g) == Outcome::Kept);
         // the facts kept before `f` hold together, so every seed does, unless the time is out
-        let outcome = if fits { r.add(f) } else { Outcome::Undecided };
+        let outcome = if fits { r.add(cx, f) } else { Outcome::Undecided };
         work.resolve_nodes += r.nodes;
         work.pivots += r.pivots();
         match outcome {
             Outcome::Kept => map.add_fit((0..before.len()).filter(|i| seed.binary_search(i).is_err()).collect()),
             Outcome::Conflict(explanation) => {
-                let (group, minimal) = minimize(model, n, limits, f, explanation, work);
+                let (group, minimal) = minimize(cx, model, n, limits, f, explanation, work);
                 if !minimal {
                     break false;
                 }
@@ -2580,7 +2602,7 @@ impl Map {
     /// grow, so no subset before it in that order is unexplored, and the next is found after it.
     /// Without either, a map of `k` independent groups costs a search exponential in `k` for each
     /// of its 2^k sets that fit.
-    fn seed(&mut self, limits: Limits) -> Seed {
+    fn seed(&mut self, cx: Cx<'_>, limits: Limits) -> Seed {
         if self.groups.iter().chain(&self.fits).any(Vec::is_empty) {
             return Seed::None;
         }
@@ -2597,9 +2619,9 @@ impl Map {
                 return Seed::None;
             }
             self.nodes += 1;
-            crate::profile::add("resolve_nodes", 1);
+            crate::profile::add(cx, "resolve_nodes", 1);
             if self.nodes.is_multiple_of(SEED_NODES_PER_READ) {
-                crate::profile::checkpoint();
+                crate::profile::checkpoint(cx);
             }
         }
         for &(c, want) in &fresh {
@@ -2616,11 +2638,11 @@ impl Map {
                 return Seed::None;
             }
             self.nodes += 1;
-            crate::profile::add("resolve_nodes", 1);
+            crate::profile::add(cx, "resolve_nodes", 1);
             if self.nodes.is_multiple_of(SEED_NODES_PER_READ) {
-                crate::profile::checkpoint();
+                crate::profile::checkpoint(cx);
             }
-            if self.nodes.is_multiple_of(SEED_NODES_PER_READ) && limits.out_of_time() {
+            if self.nodes.is_multiple_of(SEED_NODES_PER_READ) && limits.out_of_time(cx) {
                 return Seed::Stopped;
             }
         }

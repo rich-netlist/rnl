@@ -1,10 +1,11 @@
 //! Optional observations of a solve. The caller owns the clock and any output.
 //!
-//! The scope is local to the current thread (also on single-threaded wasm). No solver result,
-//! option, budget or deadline depends on these events. A disabled observer reads no extra clock.
-use std::cell::RefCell;
+//! The observer goes down with the run's context ([`Cx`]), from the clock of the public entry
+//! point (`Clock::profiler`). No solver result, option, budget or deadline depends on these
+//! events. A disabled observer reads no extra clock.
 use std::rc::Rc;
 
+use crate::budget::Cx;
 use crate::Clock;
 
 /// A caller-owned observer. Timing must use the existing `Clock` interface. Implementations
@@ -30,94 +31,78 @@ pub enum ProfileEvent {
     Checkpoint,
 }
 
-thread_local! {
-    static OBSERVER: RefCell<Option<ProfileHandle>> = const { RefCell::new(None) };
+/// Whether the run has an observer: without one, no event is made, and no extra clock is read.
+pub(crate) fn enabled(cx: Cx<'_>) -> bool {
+    cx.observer.is_some()
 }
 
-pub(crate) fn enabled() -> bool {
-    OBSERVER.with(|o| o.borrow().is_some())
-}
-
-pub(crate) fn emit(event: ProfileEvent) {
-    let observer = OBSERVER.with(|o| o.borrow().clone());
-    if let Some(observer) = observer {
+pub(crate) fn emit(cx: Cx<'_>, event: ProfileEvent) {
+    if let Some(observer) = cx.observer {
         observer.record(event);
     }
 }
 
-pub(crate) fn add(name: &'static str, value: u64) {
-    if enabled() {
-        emit(ProfileEvent::Add { name, value });
+pub(crate) fn add(cx: Cx<'_>, name: &'static str, value: u64) {
+    if enabled(cx) {
+        emit(cx, ProfileEvent::Add { name, value });
     }
 }
 
-pub(crate) fn max(name: &'static str, value: u64) {
-    if enabled() {
-        emit(ProfileEvent::Max { name, value });
+pub(crate) fn max(cx: Cx<'_>, name: &'static str, value: u64) {
+    if enabled(cx) {
+        emit(cx, ProfileEvent::Max { name, value });
     }
 }
 
-pub(crate) fn set(name: &'static str, value: u64) {
-    if enabled() {
-        emit(ProfileEvent::Set { name, value });
+pub(crate) fn set(cx: Cx<'_>, name: &'static str, value: u64) {
+    if enabled(cx) {
+        emit(cx, ProfileEvent::Set { name, value });
     }
 }
 
-pub(crate) fn checkpoint() {
-    if enabled() {
-        emit(ProfileEvent::Checkpoint);
+pub(crate) fn checkpoint(cx: Cx<'_>) {
+    if enabled(cx) {
+        emit(cx, ProfileEvent::Checkpoint);
     }
 }
 
-pub(crate) struct Span(bool);
+/// A span of the profile, ended when it is dropped; nothing without an observer.
+pub(crate) struct Span<'a>(Option<&'a dyn ProfileObserver>);
 
-pub(crate) fn span(category: &'static str, name: impl Into<String>) -> Span {
-    let active = enabled();
-    if active {
-        emit(ProfileEvent::Begin { category, name: name.into() });
+pub(crate) fn span<'a>(cx: Cx<'a>, category: &'static str, name: impl Into<String>) -> Span<'a> {
+    if let Some(observer) = cx.observer {
+        observer.record(ProfileEvent::Begin { category, name: name.into() });
     }
-    Span(active)
+    Span(cx.observer)
 }
 
 /// A span of the solver's own stages, of which the budget's observer is told too.
-pub(crate) fn stage(name: &'static str) -> Span {
-    crate::budget::enter(name);
-    span("stage", name)
+pub(crate) fn stage<'a>(cx: Cx<'a>, name: &'static str) -> Span<'a> {
+    cx.enter(name);
+    span(cx, "stage", name)
 }
 
 /// A stage within one of [`stage`], such as a step of the lines layout: the profile counts its time
 /// apart from that of the stage around it, as its own stage, and the budget's observer, which knows
 /// the stage around it, is not told of it.
-pub(crate) fn part(name: &'static str) -> Span {
-    span("stage", name)
+pub(crate) fn part<'a>(cx: Cx<'a>, name: &'static str) -> Span<'a> {
+    span(cx, "stage", name)
 }
 
-pub(crate) fn span_lazy(category: &'static str, name: impl FnOnce() -> String) -> Span {
-    if enabled() {
-        span(category, name())
+pub(crate) fn span_lazy<'a>(cx: Cx<'a>, category: &'static str, name: impl FnOnce() -> String) -> Span<'a> {
+    if enabled(cx) {
+        span(cx, category, name())
     } else {
-        Span(false)
+        Span(None)
     }
 }
 
-impl Drop for Span {
+impl Drop for Span<'_> {
     fn drop(&mut self) {
-        if self.0 {
-            emit(ProfileEvent::End);
+        if let Some(observer) = self.0 {
+            observer.record(ProfileEvent::End);
         }
     }
-}
-
-pub(crate) fn with<R>(observer: Option<ProfileHandle>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<ProfileHandle>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            OBSERVER.with(|o| *o.borrow_mut() = self.0.take());
-        }
-    }
-    let previous = OBSERVER.with(|o| o.replace(observer));
-    let _restore = Restore(previous);
-    f()
 }
 
 #[cfg(test)]
@@ -184,38 +169,6 @@ mod tests {
             let events = observer.0.borrow();
             assert!(matches!(events.first(), Some(ProfileEvent::Level { hash: h, .. }) if h == &hash));
             assert!(matches!(events.last(), Some(ProfileEvent::LevelEnd)));
-            assert!(!enabled());
         }
-    }
-
-    #[test]
-    fn observer_scope_is_restored_after_unwinding() {
-        let observer = Rc::new(Observer::default());
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| with(Some(observer), || panic!("test"))));
-        assert!(!enabled());
-    }
-    #[test]
-    fn nested_scopes_restore_observers_and_threads_are_isolated() {
-        let outer = Rc::new(Observer::default());
-        let inner = Rc::new(Observer::default());
-        with(Some(outer.clone()), || {
-            add("outer", 1);
-            with(None, || {
-                assert!(!enabled());
-                add("disabled", 1);
-            });
-            assert!(enabled());
-            with(Some(inner.clone()), || add("inner", 1));
-            std::thread::spawn(|| {
-                assert!(!enabled());
-                add("other_thread", 1);
-            })
-            .join()
-            .unwrap();
-            add("outer", 1);
-        });
-        assert!(!enabled());
-        assert_eq!(outer.0.borrow().len(), 2);
-        assert_eq!(inner.0.borrow().len(), 1);
     }
 }

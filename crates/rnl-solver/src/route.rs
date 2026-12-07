@@ -61,6 +61,7 @@
 //! takes its nodes in a fixed order and breaks ties by the index of the state, so the same layout
 //! gives the same wires on every platform.
 
+use crate::budget::Cx;
 use std::cmp::Reverse;
 // Released inputs retain the original path and costs described above. For 0.4, each route
 // entry is a separate tree, text boxes carry a soft cost, and leads along a symbol edge are
@@ -519,8 +520,8 @@ const FREE: u32 = u32::MAX;
 const SHARED: u32 = u32::MAX - 1;
 
 impl<'a> Grid<'a> {
-    fn new(layout: &'a Layout) -> Result<Grid<'a>, Failure> {
-        if !crate::budget::permit(crate::budget::Step::Route, layout.nets.len()) {
+    fn new(cx: Cx<'_>, layout: &'a Layout) -> Result<Grid<'a>, Failure> {
+        if !cx.permit(crate::budget::Step::Route, layout.nets.len()) {
             return Err(Failure::Budget);
         }
         let mut extent: Option<[Q; 4]> = None;
@@ -571,7 +572,7 @@ impl<'a> Grid<'a> {
         let Some(extent) = extent else { return Err(Failure::Lattice) };
         let lat = Lattice::new(&extent, CLEARANCE + MARGIN, [&extra[0], &extra[1]], [&near[0], &near[1]])?;
         let n = lat.len();
-        if !crate::budget::permit(crate::budget::Step::Route, n) {
+        if !cx.permit(crate::budget::Step::Route, n) {
             return Err(Failure::Budget);
         }
         let mut g = Grid {
@@ -936,19 +937,20 @@ impl<'a> Grid<'a> {
     /// `budget` is what the net may still expand.
     fn search(
         &mut self,
+        cx: Cx<'_>,
         sources: &[usize],
         targets: &[usize],
         budget: &mut u64,
         expansions: &mut u64,
     ) -> Result<Vec<usize>, Failure> {
-        let _path = crate::profile::span("route_path", "astar");
-        crate::profile::add("astar_searches", 1);
-        crate::profile::add("astar_expansions", 0);
-        crate::profile::set("sources", sources.len() as u64);
-        crate::profile::set("targets", targets.len() as u64);
+        let _path = crate::profile::span(cx, "route_path", "astar");
+        crate::profile::add(cx, "astar_searches", 1);
+        crate::profile::add(cx, "astar_expansions", 0);
+        crate::profile::set(cx, "sources", sources.len() as u64);
+        crate::profile::set(cx, "targets", targets.len() as u64);
         let unit = self.lat.unit;
         if targets.is_empty() || sources.is_empty() {
-            crate::profile::add("astar_no_path_failures", 1);
+            crate::profile::add(cx, "astar_no_path_failures", 1);
             return Err(Failure::NoPath);
         }
         // the box of the targets, for a heuristic that never overestimates
@@ -974,15 +976,15 @@ impl<'a> Grid<'a> {
             if f > g + h(&self.lat, node) {
                 continue;
             }
-            if *budget == 0 || !crate::budget::permit(crate::budget::Step::Route, 1) {
-                crate::profile::add("astar_budget_failures", 1);
+            if *budget == 0 || !cx.permit(crate::budget::Step::Route, 1) {
+                crate::profile::add(cx, "astar_budget_failures", 1);
                 return Err(Failure::Budget);
             }
             *budget -= 1;
             *expansions += 1;
-            crate::profile::add("astar_expansions", 1);
+            crate::profile::add(cx, "astar_expansions", 1);
             if (*expansions).is_multiple_of(256) {
-                crate::profile::checkpoint();
+                crate::profile::checkpoint(cx);
             }
             if self.has(node, TARGET) {
                 let mut nodes = vec![node];
@@ -1051,13 +1053,13 @@ impl<'a> Grid<'a> {
                 }
             }
         }
-        crate::profile::add("astar_no_path_failures", 1);
+        crate::profile::add(cx, "astar_no_path_failures", 1);
         Err(Failure::NoPath)
     }
 
     /// Routes one net, the `index`th of the layout (see the module); `budget` is the expansions it
     /// may make.
-    fn route_net(&mut self, index: usize, mut budget: u64, expansions: &mut u64) -> NetOut {
+    fn route_net(&mut self, cx: Cx<'_>, index: usize, mut budget: u64, expansions: &mut u64) -> NetOut {
         let net = &self.layout.nets[index];
         self.net = index as u32;
         self.exempt = net
@@ -1155,7 +1157,7 @@ impl<'a> Grid<'a> {
         let mut joined = vec![false; parts.len()];
         let mut failed = walled.clone();
         let mut failure = None;
-        let mut previous_failures = crate::profile::enabled().then(BTreeSet::new);
+        let mut previous_failures = crate::profile::enabled(cx).then(BTreeSet::new);
 
         // the two nearest parts first
         let dist = |lat: &Lattice, a: &[usize], b: &[usize]| -> i64 {
@@ -1177,10 +1179,10 @@ impl<'a> Grid<'a> {
                 tree.entry(nodes[x].unwrap_or(0)).or_insert(TreeNode::Anchor(x));
             }
             if previous_failures.as_ref().is_some_and(|failed| failed.contains(&a)) {
-                crate::profile::add("join_retries", 1);
+                crate::profile::add(cx, "join_retries", 1);
             }
-            crate::profile::add("join_attempts", 1);
-            match self.join(&parts, a, &tree, &nodes, &exit, &mut budget, expansions) {
+            crate::profile::add(cx, "join_attempts", 1);
+            match self.join(cx, &parts, a, &tree, &nodes, &exit, &mut budget, expansions) {
                 Ok(path) => {
                     self.grow(&mut tree, &mut made, &mut branches, &parts[a], &nodes, path);
                     joined[a] = true;
@@ -1189,7 +1191,7 @@ impl<'a> Grid<'a> {
                     break;
                 }
                 Err(f) => {
-                    crate::profile::add("failed_join_attempts", 1);
+                    crate::profile::add(cx, "failed_join_attempts", 1);
                     if let Some(failed) = &mut previous_failures {
                         failed.insert(a);
                     }
@@ -1218,10 +1220,10 @@ impl<'a> Grid<'a> {
                 .min();
             let Some((_, p)) = next else { break };
             if previous_failures.as_ref().is_some_and(|failed| failed.contains(&p)) {
-                crate::profile::add("join_retries", 1);
+                crate::profile::add(cx, "join_retries", 1);
             }
-            crate::profile::add("join_attempts", 1);
-            match self.join(&parts, p, &tree, &nodes, &exit, &mut budget, expansions) {
+            crate::profile::add(cx, "join_attempts", 1);
+            match self.join(cx, &parts, p, &tree, &nodes, &exit, &mut budget, expansions) {
                 Ok(path) => {
                     self.grow(&mut tree, &mut made, &mut branches, &parts[p], &nodes, path);
                     joined[p] = true;
@@ -1230,7 +1232,7 @@ impl<'a> Grid<'a> {
                     failed.clone_from(&walled);
                 }
                 Err(Failure::NoPath) => {
-                    crate::profile::add("failed_join_attempts", 1);
+                    crate::profile::add(cx, "failed_join_attempts", 1);
                     if let Some(failed) = &mut previous_failures {
                         failed.insert(p);
                     }
@@ -1238,7 +1240,7 @@ impl<'a> Grid<'a> {
                     failure = Some(Failure::NoPath);
                 }
                 Err(f) => {
-                    crate::profile::add("failed_join_attempts", 1);
+                    crate::profile::add(cx, "failed_join_attempts", 1);
                     if let Some(failed) = &mut previous_failures {
                         failed.insert(p);
                     }
@@ -1263,7 +1265,7 @@ impl<'a> Grid<'a> {
                     if start == 1 {
                         candidate.reverse();
                     }
-                    if let Some(nodes) = self.clear_preferred(&candidate) {
+                    if let Some(nodes) = self.clear_preferred(cx, &candidate) {
                         made[0].nodes = nodes;
                     }
                 }
@@ -1281,7 +1283,7 @@ impl<'a> Grid<'a> {
 
     /// Validate every lattice edge of a candidate against the current occupancy,
     /// box and text checks. In particular do not erase markings for previous trees.
-    fn clear_preferred(&self, points: &[[Q; 2]]) -> Option<Vec<usize>> {
+    fn clear_preferred(&self, cx: Cx<'_>, points: &[[Q; 2]]) -> Option<Vec<usize>> {
         let nodes: Vec<usize> = points.iter().map(|p| self.lat.at(p)).collect::<Option<_>>()?;
         for (leg, pair) in nodes.windows(2).enumerate() {
             let (mut at, target) = (pair[0], pair[1]);
@@ -1300,7 +1302,7 @@ impl<'a> Grid<'a> {
                 return None;
             };
             while at != target {
-                if !crate::budget::permit(crate::budget::Step::Route, 1) {
+                if !cx.permit(crate::budget::Step::Route, 1) {
                     return None;
                 }
                 let next = self.lat.step(at, d)?;
@@ -1375,6 +1377,7 @@ impl<'a> Grid<'a> {
     #[allow(clippy::too_many_arguments)]
     fn join(
         &mut self,
+        cx: Cx<'_>,
         parts: &[Vec<usize>],
         p: usize,
         tree: &BTreeMap<usize, TreeNode>,
@@ -1405,7 +1408,7 @@ impl<'a> Grid<'a> {
             self.set_role(n, TARGET, e);
             targets.push(n);
         }
-        self.search(&sources, &targets, budget, expansions)
+        self.search(cx, &sources, &targets, budget, expansions)
     }
 
     /// Adds a path from part `part` to the tree: the wire, a branch point where it meets a wire
@@ -1501,7 +1504,7 @@ pub(crate) fn meets_inside(b: &[Q; 4], a: &[Q; 2], c: &[Q; 2]) -> bool {
 
 /// Routes the nets of a layout, each with `budget` expansions, the smallest first; what each
 /// net became, in the order of `layout.nets`, and the expansions made.
-pub(crate) fn route_layout(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
+pub(crate) fn route_layout(cx: Cx<'_>, layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
     let mut expansions = 0;
     let wanted = |n: &NetIn| n.anchors.len() >= 2;
     if !layout.nets.iter().any(wanted) {
@@ -1511,7 +1514,7 @@ pub(crate) fn route_layout(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
         );
     }
     let mut order = first_order(layout);
-    let mut best = match route_in_order(layout, &order, budget, &mut expansions) {
+    let mut best = match route_in_order(cx, layout, &order, budget, &mut expansions) {
         Ok(outs) => outs,
         Err(f) => {
             let mut outs: Vec<NetOut> = layout
@@ -1542,7 +1545,7 @@ pub(crate) fn route_layout(layout: &Layout, budget: u64) -> (Vec<NetOut>, u64) {
             break;
         }
         order = again;
-        let Ok(outs) = route_in_order(layout, &order, budget, &mut expansions) else { break };
+        let Ok(outs) = route_in_order(cx, layout, &order, budget, &mut expansions) else { break };
         if joins_left(&outs) < joins_left(&best) {
             best = outs.clone();
         }
@@ -1687,15 +1690,21 @@ fn joins_left(outs: &[NetOut]) -> usize {
 }
 
 /// The nets of a layout routed one after the other, each around the wires of those before it.
-fn route_in_order(layout: &Layout, order: &[usize], budget: u64, expansions: &mut u64) -> Result<Vec<NetOut>, Failure> {
-    let mut grid = Grid::new(layout)?;
-    crate::profile::set("grid_width", grid.lat.nx() as u64);
-    crate::profile::set("grid_height", grid.lat.ny() as u64);
-    crate::profile::set("grid_cells", grid.lat.len() as u64);
-    crate::profile::set("grid_states", grid.best.len() as u64);
+fn route_in_order(
+    cx: Cx<'_>,
+    layout: &Layout,
+    order: &[usize],
+    budget: u64,
+    expansions: &mut u64,
+) -> Result<Vec<NetOut>, Failure> {
+    let mut grid = Grid::new(cx, layout)?;
+    crate::profile::set(cx, "grid_width", grid.lat.nx() as u64);
+    crate::profile::set(cx, "grid_height", grid.lat.ny() as u64);
+    crate::profile::set(cx, "grid_cells", grid.lat.len() as u64);
+    crate::profile::set(cx, "grid_states", grid.best.len() as u64);
     let mut outs: Vec<NetOut> = vec![NetOut::default(); layout.nets.len()];
     for &i in order {
-        if !crate::budget::permit_size(
+        if !cx.permit_size(
             crate::budget::Step::Route,
             crate::budget::product(layout.nets[i].anchors.len(), layout.nets[i].anchors.len()),
         ) {
@@ -1703,10 +1712,10 @@ fn route_in_order(layout: &Layout, order: &[usize], budget: u64, expansions: &mu
             outs[i] = NetOut { parts, failure: (parts > 1).then_some(Failure::Budget), ..NetOut::default() };
             continue;
         }
-        let _net = crate::profile::span_lazy("route_net", || format!("net_{i}"));
-        crate::profile::add("nets", 1);
-        crate::profile::set("endpoints", layout.nets[i].anchors.len() as u64);
-        outs[i] = grid.route_net(i, budget, expansions);
+        let _net = crate::profile::span_lazy(cx, "route_net", || format!("net_{i}"));
+        crate::profile::add(cx, "nets", 1);
+        crate::profile::set(cx, "endpoints", layout.nets[i].anchors.len() as u64);
+        outs[i] = grid.route_net(cx, i, budget, expansions);
         // its wires are other wires now: the leads it kept and did not take are free
         for n in std::mem::take(&mut grid.kept_by[i]) {
             if grid.kept[n] == i as u32 {
@@ -2011,7 +2020,7 @@ fn clear_static_default(layout: &Layout, index: usize, path: &[[Q; 2]]) -> bool 
 
 /// The core default path for an eligible two-anchor tree, clear of static geometry.
 /// Callers check route mode and authored-wire merges before requesting it.
-pub(crate) fn default_candidate(layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>> {
+pub(crate) fn default_candidate(cx: Cx<'_>, layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>> {
     let n = layout.nets.get(i)?;
     if n.anchors.len() != 2 || !n.joined.is_empty() {
         return None;
@@ -2023,7 +2032,7 @@ pub(crate) fn default_candidate(layout: &Layout, i: usize) -> Option<Vec<[Q; 2]>
         .saturating_add(layout.pins.len())
         .saturating_add(layout.nets.iter().map(|net| net.anchors.len()).sum::<usize>())
         .saturating_add(layout.written.iter().map(|wire| wire.len()).sum::<usize>());
-    if !crate::budget::permit(crate::budget::Step::Route, 4096usize.saturating_add(obstacle_work)) {
+    if !cx.permit(crate::budget::Step::Route, 4096usize.saturating_add(obstacle_work)) {
         return None;
     }
     default_geometry(layout, i)
@@ -2090,6 +2099,7 @@ fn wire_point(problem: &LevelProblem, r: &PointRef) -> Option<Point> {
 /// Routes the ROUTEs of a placed candidate (see the module): `g` is its placement, `origins` the
 /// origin of every object (`Structure::origins`). The expansions are added to `work`.
 pub(crate) fn route(
+    cx: Cx<'_>,
     problem: &LevelProblem,
     s: &Structure,
     g: &Geometry,
@@ -2104,7 +2114,7 @@ pub(crate) fn route(
     let jobs = jobs(problem);
     if jobs.is_empty() {
         for w in 0..problem.wires.len() {
-            if !crate::budget::permit(crate::budget::Step::Route, 1) {
+            if !cx.permit(crate::budget::Step::Route, 1) {
                 break;
             }
             if let Err(error) = written_path(problem, g, w) {
@@ -2192,12 +2202,12 @@ pub(crate) fn route(
         {
             continue;
         }
-        layout.nets[i].preferred = default_candidate(&layout, i);
-        if crate::budget::stopped() {
+        layout.nets[i].preferred = default_candidate(cx, &layout, i);
+        if cx.stopped() {
             break;
         }
     }
-    let (outs, expansions) = route_layout(&layout, options.budget.astar_expansions);
+    let (outs, expansions) = route_layout(cx, &layout, options.budget.astar_expansions);
     work.astar_expansions += expansions;
     let mut routing = Routing { expansions, ..Routing::default() };
     for (j, (job, out)) in jobs.iter().zip(outs).enumerate() {
