@@ -152,6 +152,15 @@ const document = await core.build({ entry: design.entry, files: design.files, po
 
 `files` holds the text of every file by its path under `/<id>/` (or the `root` given), `bytes` their bytes, `pool` the manifest's pool in its order, `formats` the parse format chosen for some files by the same paths, and `level` the level the files open on, a subcircuit's name or `"(top)"`. Files are fetched from their own `url` or from the manifest's `base` joined with their path, https addresses (http only on this computer), and their bytes checked before they are decoded. A file that does not match or cannot be fetched rejects with a `ManifestError` whose `file` names it. A fetched manifest's files are at most 300, 2 MB each and 20 MB in all.
 
+Format 2, planned and not read yet, describes a library of units read in place, such as one an external tool keeps: `units` by opaque ids, each with its `dir`, `entry`, `definitions`, optional `symbol` and `label`, and `uses`, which binds a name its netlist instantiates to a unit and one of its definitions; `entries`, the units offered to open; `leaves`, names meant to stay outside the library; and `packageDirs` and `searchPaths` that every unit shares. Each unit is built as its own document, its names bound by its own `uses`, so units may define the same names. Files read in place need no hashes; files fetched from an address do. The web viewer's README describes it in full, with an example ([Libraries read in place](https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#libraries-read-in-place-format-2)):
+
+```json
+{ "format": 2, "entries": ["tb"],
+  "units": {
+    "tb": { "dir": "benches/tb", "entry": "tb.scs", "uses": { "dut": "cmp-a" } },
+    "cmp-a": { "dir": "units/cmp-a", "entry": "cmp.scs", "definitions": ["strongarm_comp"], "symbol": "interfaces/cmp/symbol.rnl" } } }
+```
+
 `loadManifest(json, { readFile })` reads a manifest already parsed, such as a project's, with `readFile(path)` giving each file's bytes from its archive; `writeManifest({ files, entry, pool, formats, level, archive })` writes one, with the SHA-256 and size of each file's bytes, and checks it as a reader would. Node 18 and later, and browsers, are supported.
 
 ## Solver
