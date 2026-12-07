@@ -382,6 +382,84 @@ impl Interp<'_> {
             }
         }
         self.hint_undefined(s);
+        self.tell_bound(s);
+    }
+
+    /// Whether an instance names a subcircuit meant to stay outside a library read in place
+    /// ([`super::Options::leaves`]), compared as its file compares names.
+    pub(crate) fn is_leaf(&self, inst: &crate::host::Instance) -> bool {
+        let Some(name) = inst.model.as_deref() else { return false };
+        let case = self.doc.rules(&inst.file).case_sensitive && inst.case_sensitive;
+        self.leaves.iter().any(|leaf| if case { leaf == name } else { leaf.eq_ignore_ascii_case(name) })
+    }
+
+    /// The diagnostics of the instances of the level whose names are bound to the interfaces of
+    /// other files ([`crate::host::Binding`]): one for each binding that gives them nothing, its
+    /// entry not read or not defining it, and one for each instance whose nodes are not as many as
+    /// the ports it is bound to; and a hint for a binding that takes the place of a subcircuit the
+    /// document defines.
+    fn tell_bound(&mut self, s: SceneId) {
+        let mut by_binding: Vec<(usize, Vec<ObjId>)> = Vec::new();
+        for o in self.scenes[s].insts.clone() {
+            let inst = self.inst_of(o);
+            let Some(k) = self.doc.bound_of(inst) else { continue };
+            match by_binding.iter_mut().find(|(b, _)| *b == k) {
+                Some((_, v)) => v.push(o),
+                None => by_binding.push((k, vec![o])),
+            }
+        }
+        for (k, insts) in by_binding {
+            let interface = self.doc.interfaces[k].clone();
+            let binding = &interface.binding;
+            let first = self.inst_of(insts[0]).clone();
+            let at = Some(Loc::line(first.file.clone(), first.line.max(1)));
+            if let Some(why) = &interface.error {
+                let names: Vec<String> = insts.iter().map(|o| self.inst_of(*o).name.clone()).collect();
+                let shown = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+                let more = if names.len() > 8 { format!(" and {} more", names.len() - 8) } else { String::new() };
+                let verb = if names.len() == 1 { "is" } else { "are" };
+                self.sink.error(
+                    codes::VIEW_BINDING_UNDEFINED,
+                    format!(
+                        "{} is bound to {} of {}, which gives no ports: {why}; so {shown}{more} {verb} drawn as a box of its nodes",
+                        binding.name, binding.definition, binding.entry
+                    ),
+                    at.clone(),
+                );
+                continue;
+            }
+            for o in &insts {
+                let inst = self.inst_of(*o).clone();
+                if inst.nodes.len() != interface.ports.len() {
+                    self.sink.warning(
+                        codes::VIEW_BINDING_PORTS,
+                        format!(
+                            "{} has {} nodes and {} of {}, which {} is bound to, has {} ports: they are paired in order",
+                            inst.name,
+                            inst.nodes.len(),
+                            binding.definition,
+                            binding.entry,
+                            binding.name,
+                            interface.ports.len()
+                        ),
+                        Some(Loc::line(inst.file.clone(), inst.line.max(1))),
+                    );
+                }
+            }
+            let name = binding.name.clone();
+            let case = self.doc.rules(&first.file).case_sensitive && first.case_sensitive;
+            if let Some(local) = self.doc.subckt_for(&name, case) {
+                let local = &self.doc.levels[local];
+                self.sink.hint(
+                    codes::VIEW_BINDING_SHADOWS,
+                    format!(
+                        "{name} is bound to {} of {}, which takes the place of the subcircuit {} that {} defines",
+                        binding.definition, binding.entry, local.name, local.file
+                    ),
+                    at,
+                );
+            }
+        }
     }
 
     /// One hint for each subcircuit that instances of the level name, that no file read defines,
@@ -396,7 +474,8 @@ impl Interp<'_> {
             }
             let inst = self.inst_of(o);
             let Some(master) = inst.model.clone().filter(|_| inst.is_subckt) else { continue };
-            if self.doc.subckt_of(inst).is_some() {
+            // a bound name is told of by its binding; a leaf is meant to stay outside a library
+            if self.doc.subckt_of(inst).is_some() || self.doc.bound_of(inst).is_some() || self.is_leaf(inst) {
                 continue;
             }
             match by_master.iter_mut().find(|(m, _)| *m == master) {
@@ -536,7 +615,7 @@ impl Interp<'_> {
     /// name of the instance is above the box and its model below.
     fn default_block_symbol(&mut self, s: SceneId, inst: ObjId) -> ObjId {
         let i = self.inst_of(inst).clone();
-        let by_port = i.is_subckt && self.doc.subckt_of(&i).is_some();
+        let by_port = i.is_subckt && self.doc.ports_of(&i).is_some();
         let terms = self.owner_terms(s, inst);
         let n = terms.len();
         let (left, right) = (n.div_ceil(2), n - n.div_ceil(2));

@@ -36,6 +36,39 @@ pub enum LevelKind {
     Package,
 }
 
+/// A name that the instances of a build name, bound to a subcircuit of another file: a library
+/// read in place, one unit at a time. The instances of the build's own files that name `name`
+/// take the ports of `definition`, as the file `entry` defines it, and are drawn with `symbol`
+/// when it is given. The binding comes before every definition of the build's own files. It is a
+/// tool's input, not RNL: a viewer gives it from the manifest of a library.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Binding {
+    /// The name as the instances write it, compared as each instance's file compares names.
+    pub name: String,
+    /// The file that defines `definition`, read for its ports alone ([`Interface`]).
+    pub entry: String,
+    /// The subcircuit of `entry` that `name` stands for.
+    pub definition: String,
+    /// The RNL package file that the bound instances are drawn with.
+    pub symbol: Option<String>,
+}
+
+/// What a [`Binding`] gives its instances: the ports and the parameters of its definition, as
+/// `entry` writes them, read from that file alone, its RNL and its includes not read; or why not.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Interface {
+    pub binding: Binding,
+    pub ports: Vec<String>,
+    pub params: Vec<(String, String)>,
+    /// Whether the definition's names compare by case, as its file's do.
+    pub case_sensitive: bool,
+    /// Why the definition gives nothing: its entry cannot be read, or does not define it.
+    pub error: Option<String>,
+    /// What tells the text of `entry` the interface was read from from another, as the reader
+    /// gives it; empty when it cannot be read.
+    pub text_hash: String,
+}
+
 /// One element of the netlist.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Instance {
@@ -291,6 +324,12 @@ pub struct HostDocument {
     /// and so did not include: the name as an instance writes it, whether it compares by case,
     /// and the definitions, in the Library's order. Empty without Auto Include.
     pub library_candidates: Vec<(String, bool, Vec<crate::source::LibraryDefinition>)>,
+    /// The interfaces of the bindings of the build, in their order ([`HostDocument::bind`]).
+    pub interfaces: Vec<Interface>,
+    /// The index in [`HostDocument::interfaces`] of each binding by its name as written, and of
+    /// those of each name in lower case, in order.
+    bound_exact: HashMap<String, usize>,
+    bound_folded: HashMap<String, Vec<usize>>,
 }
 
 impl HostDocument {
@@ -313,6 +352,51 @@ impl HostDocument {
             unselected_sections: Vec::new(),
             spice_mode: Vec::new(),
             library_candidates: Vec::new(),
+            interfaces: Vec::new(),
+            bound_exact: HashMap::new(),
+            bound_folded: HashMap::new(),
+        }
+    }
+
+    /// Bind names to the interfaces of other files ([`Binding`]): a later binding of a name
+    /// written the same way is not taken.
+    pub fn bind(&mut self, interfaces: Vec<Interface>) {
+        self.bound_exact.clear();
+        self.bound_folded.clear();
+        for (k, interface) in interfaces.iter().enumerate() {
+            let name = &interface.binding.name;
+            if self.bound_exact.contains_key(name) {
+                continue;
+            }
+            self.bound_exact.insert(name.clone(), k);
+            self.bound_folded.entry(name.to_ascii_lowercase()).or_default().push(k);
+        }
+        self.interfaces = interfaces;
+    }
+
+    /// The binding an instance's subcircuit name is bound to ([`HostDocument::bind`]): by the
+    /// rules of the file it is written in, as [`HostDocument::subckt_of`] finds a subcircuit; a
+    /// name bound twice without case, and spelt as neither, by the first.
+    pub fn bound_of(&self, inst: &Instance) -> Option<usize> {
+        if !inst.is_subckt || self.interfaces.is_empty() {
+            return None;
+        }
+        let name = inst.model.as_deref()?;
+        if let Some(&k) = self.bound_exact.get(name) {
+            return Some(k);
+        }
+        if self.rules(&inst.file).case_sensitive && inst.case_sensitive {
+            return None;
+        }
+        self.bound_folded.get(&name.to_ascii_lowercase()).and_then(|ks| ks.first().copied())
+    }
+
+    /// The ports an instance's subcircuit has: of the subcircuit it names, or of the interface
+    /// it is bound to when that gives them. None for an instance of no subcircuit found.
+    pub fn ports_of(&self, inst: &Instance) -> Option<&[String]> {
+        match self.bound_of(inst) {
+            Some(k) => self.interfaces[k].error.is_none().then(|| self.interfaces[k].ports.as_slice()),
+            None => self.subckt_of(inst).map(|lv| self.levels[lv].ports.as_slice()),
         }
     }
 
@@ -536,6 +620,10 @@ impl HostDocument {
     /// The subcircuit an instance names, by the rules of the file it is written in, without case
     /// for one written where Spectre ignores case (3.6).
     pub fn subckt_of(&self, inst: &Instance) -> Option<LevelId> {
+        // a bound name names no subcircuit of the document (a library read in place)
+        if self.bound_of(inst).is_some() {
+            return None;
+        }
         let name = inst.model.as_deref()?;
         self.subckt_for(name, self.rules(&inst.file).case_sensitive && inst.case_sensitive)
     }

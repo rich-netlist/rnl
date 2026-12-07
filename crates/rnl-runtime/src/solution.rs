@@ -1233,6 +1233,12 @@ impl<'a> LevelFinisher<'a> {
         finished
     }
 
+    /// The bindings of the names of the readings it finishes ([`Options::bindings`]): a document
+    /// read for [`Self::finish_read`] is read with them.
+    pub fn bindings(&self) -> &[crate::host::Binding] {
+        &self.options.bindings
+    }
+
     /// A record that uses a number ([`record_uses_numbers`]) finished as [`Self::finish`] finishes
     /// it, the document read again being `doc`: the host document read from its files with
     /// `record` written into the level's file in place of its records of the solver, as the solve

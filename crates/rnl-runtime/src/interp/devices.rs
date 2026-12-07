@@ -59,11 +59,7 @@ impl Interp<'_> {
             } else {
                 self.doc.language_at(&inst.file, inst.line)
             };
-            let ports = if inst.is_subckt {
-                self.doc.subckt_of(&inst).map(|lv| self.doc.levels[lv].ports.clone())
-            } else {
-                None
-            };
+            let ports = if inst.is_subckt { self.doc.ports_of(&inst).map(<[String]>::to_vec) } else { None };
             let mut info = DeviceInfo {
                 terminals: ports.clone().or_else(|| self.default_terminals(&inst)).unwrap_or_default(),
                 mtype: inst.mtype.clone(),
