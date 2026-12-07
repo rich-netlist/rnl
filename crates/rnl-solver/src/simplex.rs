@@ -30,9 +30,11 @@
 //!   order, and the rows stay, bounding nothing. Undoing only loosens bounds, so the assignment
 //!   stays as valid as the tableau needs: no pivot is undone.
 //! - **Optimum** ([`Simplex::minimize`]): the primal simplex from the current solution over the
-//!   same tableau, with Bland's rule, for the layers of the lexicographic LP of the coordinates.
-//!   The objective is a row like any form, so its reduced costs are read off that row, which the
-//!   pivots keep up to date.
+//!   same tableau, for the layers of the lexicographic LP of the coordinates. The objective is a
+//!   row like any form, so its reduced costs are read off that row, which the pivots keep up to
+//!   date. Of the variables that lower the objective, it moves the one whose pivot costs least, as
+//!   the check does; after [`BLAND_AFTER_DEGENERATE`] steps in a row that move nothing, it takes
+//!   Bland's rule for the rest of the minimisation, which terminates.
 //!
 //! Every number is a [`Q`]: no decision compares floating point, and the result is the same on
 //! every platform. The pivots are counted, and with a limit ([`Simplex::set_pivot_limit`])
@@ -425,6 +427,11 @@ pub(crate) struct Simplex<T> {
 /// not finished after this many pivots more than there are variables chooses by Bland's rule,
 /// which terminates.
 pub(crate) const BLAND_AFTER: u64 = 1000;
+
+/// How many steps in a row of one [`Simplex::minimize`] may move no variable (a step of length 0,
+/// which only changes the basis) before it chooses by Bland's rule for the rest of that
+/// minimisation. The simplex can only cycle through such steps, and Bland's rule terminates.
+pub(crate) const BLAND_AFTER_DEGENERATE: u64 = 64;
 
 /// How many pivots of one [`Simplex::check_until`] pass between two questions to the caller
 /// whether its time is out: a pivot over exact rationals costs far more than reading a clock, so
@@ -860,13 +867,47 @@ impl<T: Clone + Ord> Simplex<T> {
         let mut tracked_row: Option<usize> = None;
         let mut improving: BTreeSet<Var> = BTreeSet::new();
         let mut touched: Vec<Var> = Vec::new();
+        // the steps in a row that moved nothing
+        let mut degenerate: u64 = 0;
         loop {
             let lowers = |vars: &[VarState<T>], v: Var, d: &Q| {
                 let x = &vars[v];
                 let negative = d.is_negative() != flip;
                 (negative && x.can_increase()) || (!negative && x.can_decrease())
             };
+            let bland = degenerate >= BLAND_AFTER_DEGENERATE;
+            // the terms of the objective's row read to choose the variable that enters
+            let mut read = 0;
             let entering = match self.vars[s].row {
+                Some(r) if !bland => {
+                    let row = &self.rows[r].terms;
+                    if row.len() > LARGE_ROW_THRESHOLD {
+                        if tracked_row != Some(r) {
+                            improving.clear();
+                            let vars = &self.vars;
+                            row.for_each(|v, d| {
+                                if lowers(vars, v, d) {
+                                    improving.insert(v);
+                                }
+                            });
+                            tracked_row = Some(r);
+                            read += row.len();
+                        }
+                        read += improving.len();
+                        self.cheapest(improving.iter().map(|&v| (v, row.get(v).expect("in objective row"))), flip)
+                    } else {
+                        tracked_row = None;
+                        read += row.len();
+                        let vars = &self.vars;
+                        let mut lowering = Vec::new();
+                        row.for_each(|v, d| {
+                            if lowers(vars, v, d) {
+                                lowering.push((v, d.is_negative()));
+                            }
+                        });
+                        self.cheapest_signed(lowering, flip)
+                    }
+                }
                 Some(r) => {
                     if self.rows[r].terms.len() > LARGE_ROW_THRESHOLD {
                         if tracked_row != Some(r) {
@@ -921,8 +962,13 @@ impl<T: Clone + Ord> Simplex<T> {
                 }
             }
             let Some((theta, xl)) = step else { return Err(Failure::Unbounded) };
+            if theta.is_zero() {
+                degenerate += 1;
+            } else if !bland {
+                degenerate = 0;
+            }
             let exchange = (xl != xk).then(|| self.vars[xl].row.expect("basic"));
-            if self.out_of_budget(self.pivot_cost(self.cols[xk].len(), xk, exchange)) {
+            if self.out_of_budget(self.pivot_cost(self.cols[xk].len().saturating_add(read), xk, exchange)) {
                 return Err(Failure::Budget);
             }
             if xl == xk {
@@ -993,6 +1039,29 @@ impl<T: Clone + Ord> Simplex<T> {
         Ok(())
     }
 
+    /// Of the variables `candidates` that lower the objective, each with its reduced cost, the one
+    /// [`Simplex::minimize`] moves: the one whose pivot costs least, by the order of
+    /// [`Simplex::entering`] (no bound on the side it moves towards first, then the fewest rows,
+    /// then the smallest), with whether its reduced cost is negative.
+    fn cheapest<'q>(&self, candidates: impl Iterator<Item = (Var, &'q Q)>, flip: bool) -> Option<(Var, bool)> {
+        self.cheapest_signed(candidates.map(|(v, d)| (v, d.is_negative())), flip)
+    }
+
+    /// [`Simplex::cheapest`], each candidate with whether its reduced cost is negative.
+    fn cheapest_signed(&self, candidates: impl IntoIterator<Item = (Var, bool)>, flip: bool) -> Option<(Var, bool)> {
+        let mut best: Option<((bool, usize), (Var, bool))> = None;
+        for (v, negative) in candidates {
+            let x = &self.vars[v];
+            let bounded = if negative != flip { x.upper.is_some() } else { x.lower.is_some() };
+            let key = (bounded, self.cols[v].len());
+            // the candidates come in variable order, so of equal keys the first is the smallest
+            if best.as_ref().is_none_or(|(k, _)| key < *k) {
+                best = Some((key, (v, negative)));
+            }
+        }
+        best.map(|(_, chosen)| chosen)
+    }
+
     fn out_of_budget(&self, cost: u64) -> bool {
         self.pivot_limit.is_some_and(|limit| self.pivots >= limit)
             || !crate::budget::permit_size(crate::budget::Step::Pivot, cost)
@@ -1000,15 +1069,16 @@ impl<T: Clone + Ord> Simplex<T> {
 
     /// The work of the next step of [`Simplex::check`] or [`Simplex::minimize`]: the elements it
     /// touches. `scanned` is what it reads to choose the step, the terms of the row whose
-    /// variable [`Simplex::check`] brings within its bounds, or the rows of the entering variable
-    /// that the ratio test of [`Simplex::minimize`] reads. When the variable `xj` enters the
-    /// basis in row `r`, the step writes the row made from `r` into each row that `xj` occurs
-    /// in, and the values of their basic variables with it; when it only moves `xj` to a bound
-    /// (`r` none), the values of the basic variables of those rows. Not the size of the tableau:
-    /// the basic variable out of its bounds is the first of a set kept as bounds change, and a
-    /// step touches the rows of one variable. Not the search of an objective's row for the
-    /// variable that enters, which stops at the first that lowers it, or, for a long row, reads
-    /// a set kept as pivots change it.
+    /// variable [`Simplex::check`] brings within its bounds, or, for [`Simplex::minimize`], the
+    /// terms of the objective's row it chooses the entering variable from (for a long row, the
+    /// set of those that lower it, kept as pivots change the row) and the rows of that variable
+    /// that its ratio test reads. When the variable `xj` enters the basis in row `r`, the step
+    /// writes the row made from `r` into each row that `xj` occurs in, and the values of their
+    /// basic variables with it; when it only moves `xj` to a bound (`r` none), the values of the
+    /// basic variables of those rows. Not the size of the tableau: the basic variable out of its
+    /// bounds is the first of a set kept as bounds change, and a step touches the rows of one
+    /// variable. Not the search by Bland's rule, which stops at the first variable that lowers
+    /// the objective.
     fn pivot_cost(&self, scanned: usize, xj: Var, r: Option<usize>) -> u64 {
         let written = match r {
             Some(r) => crate::budget::product(self.cols[xj].len(), self.rows[r].terms.len().saturating_add(1)),
