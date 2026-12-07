@@ -1,0 +1,60 @@
+[package]
+name = "rnl-fuzz"
+description = "Fuzz targets for the readers of the RNL core: run locally with cargo-fuzz, never in CI"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace, so that the repository's workspace, its lock file and CI never build it.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rnl-runtime = { path = "../crates/rnl-runtime" }
+rnl-view = { path = "../crates/rnl-view" }
+rnl-edit = { path = "../crates/rnl-edit" }
+rnl-solver-io = { path = "../crates/rnl-solver-io" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "spice"
+path = "fuzz_targets/spice.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spectre"
+path = "fuzz_targets/spectre.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit"
+path = "fuzz_targets/edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "solver_io"
+path = "fuzz_targets/solver_io.rs"
+test = false
+doc = false
+bench = false
