@@ -120,6 +120,13 @@ pub struct SolveOptions {
     /// level gives it to replay them. None by default: a share of the level's limit
     /// ([`JUNCTION_SHARE`]).
     pub junction_work: Option<u64>,
+    /// The names bound to subcircuits of other files, read for their ports alone
+    /// ([`Options::bindings`]): a library read in place, solved as the viewer draws it. None by
+    /// default.
+    pub bindings: Vec<rnl_runtime::host::Binding>,
+    /// The subcircuit names meant to stay outside a library read in place ([`Options::leaves`]).
+    /// None by default.
+    pub leaves: Vec<String>,
     /// The readings the solve hands on ([`SolveRun::readings`]) are of the whole document, as a
     /// preview of the whole document draws it ([`crate::preview::preview`] sets it). Otherwise, in a
     /// document with levels in several files, the record of each level is checked to read back on
@@ -146,6 +153,8 @@ impl Default for SolveOptions {
             solver: SolverOptions::default(),
             total_seconds: None,
             junction_work: None,
+            bindings: Vec::new(),
+            leaves: Vec::new(),
             whole_readings: false,
             check_whole: false,
         }
@@ -168,6 +177,8 @@ impl SolveOptions {
                 .collect(),
             only_file: self.level.as_ref().and(self.file.clone()),
             check_whole: self.check_whole,
+            bindings: self.bindings.clone(),
+            leaves: self.leaves.clone(),
             ..Options::solver()
         }
     }

@@ -75,7 +75,7 @@ pub use snapshot::{
     PackageUse, Parts, PinLabel, PinView, PointView, ShapeView, Slot, Snapshot, SymbolDefinition, SymbolPin,
     SymbolPrim, SymbolRef, TextView, UsageOf, Vertex, WireView, SCHEMA,
 };
-pub use workspace::{Opened, RequestFiles};
+pub use workspace::{Opened, RequestBinding, RequestFiles};
 
 include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 

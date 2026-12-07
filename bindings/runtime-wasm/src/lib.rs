@@ -118,7 +118,7 @@ pub struct Request {
     /// ([`rnl_runtime::Options::bindings`]). A binding comes before a definition of the same name
     /// in the files read. Empty when not given.
     #[serde(default)]
-    pub bindings: Vec<BindingRequest>,
+    pub bindings: Vec<rnl_view::RequestBinding>,
     /// The subcircuit names meant to stay outside a library read in place: an instance of one that
     /// no file defines is drawn as a box, with no hint of a missing include
     /// ([`rnl_runtime::Options::leaves`]). Empty when not given.
@@ -188,26 +188,6 @@ pub struct Request {
 
 fn yes() -> bool {
     true
-}
-
-/// A binding of a build request ([`Request::bindings`], [`rnl_runtime::host::Binding`]).
-#[derive(Deserialize, Debug)]
-pub struct BindingRequest {
-    /// The name as the instances write it.
-    pub name: String,
-    /// The file that defines the subcircuit, among the paths of `files`.
-    pub entry: String,
-    /// The subcircuit of `entry` that `name` stands for.
-    pub definition: String,
-    /// The package file the bound instances are drawn with; not read yet.
-    #[serde(default)]
-    pub symbol: Option<String>,
-}
-
-impl From<BindingRequest> for rnl_runtime::host::Binding {
-    fn from(b: BindingRequest) -> rnl_runtime::host::Binding {
-        rnl_runtime::host::Binding { name: b.name, entry: b.entry, definition: b.definition, symbol: b.symbol }
-    }
 }
 
 /// The parts of a snapshot ([`rnl_view::Parts`]): the Document unless `drawing` is false, and

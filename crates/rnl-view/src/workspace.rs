@@ -15,6 +15,28 @@ use serde::Deserialize;
 
 use crate::LibraryIndex;
 
+/// A binding of a name to a subcircuit of another file, as a build or a solve request gives it
+/// ([`rnl_runtime::host::Binding`]): `bindings` of the WebAssembly core's build request, of its
+/// solver module's request and of `rnl preview --request`.
+#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
+pub struct RequestBinding {
+    /// The name as the instances write it.
+    pub name: String,
+    /// The file that defines the subcircuit, among the paths of the request's files.
+    pub entry: String,
+    /// The subcircuit of `entry` that `name` stands for.
+    pub definition: String,
+    /// The package file the bound instances are drawn with; not read yet.
+    #[serde(default)]
+    pub symbol: Option<String>,
+}
+
+impl From<RequestBinding> for rnl_runtime::host::Binding {
+    fn from(b: RequestBinding) -> rnl_runtime::host::Binding {
+        rnl_runtime::host::Binding { name: b.name, entry: b.entry, definition: b.definition, symbol: b.symbol }
+    }
+}
+
 /// The files of a build or a solve, as a request gives them. Its fields are those of the
 /// WebAssembly core's build request.
 #[derive(Deserialize, Default, Debug, Clone, PartialEq)]

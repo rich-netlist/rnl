@@ -354,6 +354,8 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
         solver,
         total_seconds: args.solver.timeall,
         junction_work: args.solver.junction_work,
+        bindings: input.bindings.clone(),
+        leaves: input.leaves.clone(),
         whole_readings: false,
         check_whole: false,
     };
@@ -499,6 +501,8 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
         solver,
         total_seconds: args.solver.timeall,
         junction_work: args.solver.junction_work,
+        bindings: Vec::new(),
+        leaves: Vec::new(),
         whole_readings: false,
         check_whole: false,
     };

@@ -277,6 +277,8 @@ fn the_report_of_a_solve_tells_of_each_fact_and_the_document_with_its_record_kee
         solver: SolverOptions::default(),
         total_seconds: None,
         junction_work: None,
+        bindings: Vec::new(),
+        leaves: Vec::new(),
         whole_readings: false,
         check_whole: false,
     };
