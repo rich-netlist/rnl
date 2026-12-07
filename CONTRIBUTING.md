@@ -36,7 +36,7 @@ Do not copy material that cannot be licensed this way. This includes code or tex
 
 When you add files or change licensing, run [`reuse lint`](https://reuse.software/) from the repository root; it must report the project as compliant. Keep relative Markdown links working.
 
-When you change the Rust crates, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --workspace` must pass. When a change is meant to alter the results of the [conformance corpus](tests/conformance/README.md), write its expected files again with `RNL_BLESS=1`, or `RNL_BLESS_0_3=1` for the cases of 0.3, and review the difference.
+When you change the Rust crates, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --workspace` must pass. Debug builds and tests optimize the dependencies, `rnl-runtime` and `rnl-solver` (`opt-level = 2` in `Cargo.toml`), with debug assertions and overflow checks still on; to step through one of them in a debugger, set it back with `cargo test --config 'profile.dev.package.rnl-runtime.opt-level=0'`. When a change is meant to alter the results of the [conformance corpus](tests/conformance/README.md), write its expected files again with `RNL_BLESS=1`, or `RNL_BLESS_0_3=1` for the cases of 0.3, and review the difference.
 
 When you change the pages of the site, edit the English in `site/src/`; translations are in `i18n/<lang>/site/`, as described in [`site/README.md`](site/README.md). Missing translations fall back to English; `python site/build.py --check` must pass. Locale identities, fonts and the English of the shared interface messages live in `i18n/languages.json`.
 

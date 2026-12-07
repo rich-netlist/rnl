@@ -53,6 +53,18 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
+
+# The interpreter and the solver, with the dependencies above, optimized in debug builds and tests
+# too: their tests ran about 6 times faster (rnl-solver 1,453 s to 239 s, rnl-view 455 s to 187 s
+# and rnl-cli 576 s to 257 s, build and run, one machine), while an edit of rnl-runtime takes about
+# 20 s longer to build. Debug assertions and overflow checks stay on. To step through one of them in
+# a debugger, set its opt-level back to 0 here or in .cargo/config.toml.
+[profile.dev.package.rnl-runtime]
+opt-level = 2
+
+[profile.dev.package.rnl-solver]
+opt-level = 2
 
 # The WebAssembly binding, fast rather than small: the readings of a large document take seconds,
 # and opt-level 3 makes them about 15% faster than "s" (bindings/runtime-wasm/README.md):
