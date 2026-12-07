@@ -137,6 +137,15 @@ pub struct Options {
     /// record, so it is off by default. A reading does not take it ([`ReadOptions`]).
     #[doc(hidden)]
     pub check_whole: bool,
+    /// The names that the instances of the build's own files name, bound to subcircuits of other
+    /// files, read for their ports alone ([`crate::host::Binding`]): a library read in place, one
+    /// unit at a time. A viewer's reading of the document binds them
+    /// ([`crate::host::HostDocument::bind`]). None by default.
+    pub bindings: Vec<crate::host::Binding>,
+    /// The subcircuit names that are meant to stay outside a library read in place: an instance
+    /// of one that no file read defines is drawn as a box of its terminals, as any is, but no hint
+    /// tells of a missing include. None by default.
+    pub leaves: Vec<String>,
 }
 
 impl Default for Options {
@@ -153,6 +162,8 @@ impl Default for Options {
             symbols_only: false,
             only_level: None,
             check_whole: false,
+            bindings: Vec::new(),
+            leaves: Vec::new(),
         }
     }
 }
@@ -177,6 +188,8 @@ impl Options {
             symbols_only: self.symbols_only,
             only_level: self.only_level,
             junction: self.solver_config.iter().filter(|s| s.key == "junction").cloned().collect(),
+            bindings: self.bindings.clone(),
+            leaves: self.leaves.clone(),
         }
     }
 
@@ -205,6 +218,8 @@ pub struct ReadOptions {
     /// The tool's settings for the solver ([`Options::solver_config`]) that a reading takes: those of
     /// `junction` (13.2). The others are the solver's alone.
     pub junction: Vec<crate::problem::SolverSetting>,
+    pub bindings: Vec<crate::host::Binding>,
+    pub leaves: Vec<String>,
 }
 
 /// An alias that the header record of a file imports from an alias package with @USE-ALIASES
@@ -409,6 +424,8 @@ pub struct Interp<'p> {
     /// The tolerance of the checks against written coordinates (`Options::tolerance`, 11.7).
     pub(crate) tol: f64,
     tool_junction: Vec<crate::problem::SolverSetting>,
+    /// [`Options::leaves`].
+    leaves: Vec<String>,
     /// The standard package that `include_std` adds for the files of each language version (16.3).
     pub(crate) std_units: HashMap<String, Option<UnitId>>,
     /// The version of the standard package that the reading asks for ([`Options::std_version`]),
@@ -637,6 +654,7 @@ impl<'p> Interp<'p> {
             symbols_only: options.symbols_only && options.only_level.is_none(),
             tol: options.tolerance,
             tool_junction: options.junction.clone(),
+            leaves: options.leaves.clone(),
             std_units: HashMap::new(),
             missing_std: None,
             std_alias_reported: HashSet::new(),

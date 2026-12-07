@@ -5,6 +5,7 @@
 
 import type { Catalog } from "./catalog.js";
 import type {
+  BoundTo,
   Diagnostic,
   Document,
   FileCall,
@@ -27,6 +28,7 @@ import type {
 import type { Snapshot } from "./snapshot.js";
 
 export type {
+  BoundTo,
   Catalog,
   Document,
   FileCall,
@@ -140,6 +142,20 @@ export interface Request {
    * parameters, is a warning.
    */
   bind?: { subckt: string; params?: Record<string, string> };
+  /**
+   * The names the instances of the build's own files name, bound to subcircuits of other files,
+   * read for their ports alone: a library read in place, one unit at a time. Instances that name
+   * `name` take the ports of `definition` as the file `entry`, a path among `files`, defines it,
+   * and give `Child.bound`. A binding comes before a definition of the same name in the files
+   * read, and Auto Include does not look for a bound name. `symbol` is not read yet. Empty when
+   * not given.
+   */
+  bindings?: { name: string; entry: string; definition: string; symbol?: string }[];
+  /**
+   * The subcircuit names meant to stay outside a library read in place: an instance of one that
+   * no file defines is drawn as a box, with no hint of a missing include. Empty when not given.
+   */
+  leaves?: string[];
   /**
    * Leave the drawings of the objects without a position, `Level.unplaced[].svg` and `primitives`,
    * out of the Document and keep them to give on request (`DrawingsRequest`), until the next build

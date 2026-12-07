@@ -37,12 +37,12 @@ pub struct LibraryIndex {
 /// drawn once in the process, 128 bits in all. A text an entry was read from is not kept, as a
 /// library file can be large; two texts are taken for the same when their fingerprints are.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Fingerprint {
+pub(crate) struct Fingerprint {
     len: usize,
     hash: [u64; 2],
 }
 
-fn fingerprint(text: &str) -> Fingerprint {
+pub(crate) fn fingerprint(text: &str) -> Fingerprint {
     static KEYS: OnceLock<[RandomState; 2]> = OnceLock::new();
     let keys = KEYS.get_or_init(|| [RandomState::new(), RandomState::new()]);
     Fingerprint { len: text.len(), hash: [keys[0].hash_one(text), keys[1].hash_one(text)] }
@@ -319,9 +319,10 @@ pub(crate) fn resolve(
         for lv in &doc.levels {
             for inst in &lv.instances {
                 let Some(model) = inst.model.as_deref() else { continue };
-                // a name some definition has, or more than one, is no subcircuit to look for
+                // a name some definition has, or more than one, is no subcircuit to look for, nor is
+                // one bound to the interface of another file
                 let found = doc.subckt_candidates(model, doc.rules(&inst.file).case_sensitive);
-                if !inst.is_subckt || !found.is_empty() {
+                if !inst.is_subckt || !found.is_empty() || doc.bound_of(inst).is_some() {
                     continue;
                 }
                 let key = if inst.case_sensitive { model.to_string() } else { model.to_lowercase() };

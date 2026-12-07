@@ -524,8 +524,9 @@ impl Interp<'_> {
         }
         let i = self.inst_of(inst).clone();
         if i.is_subckt {
-            if let Some(sub) = self.doc.subckt_of(&i) {
-                return self.doc.levels[sub].ports.clone();
+            // a subcircuit's ports, or those of the interface its name is bound to
+            if let Some(ports) = self.doc.ports_of(&i) {
+                return ports.to_vec();
             }
         }
         self.device_pins(s, &i).unwrap_or_default()

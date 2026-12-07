@@ -350,6 +350,30 @@ pub struct Child {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<SubcktParam>>", optional))]
     pub effective: Vec<SubcktParam>,
+    /// When its name is bound to a subcircuit of another file, a library read in place
+    /// ([`rnl_runtime::Options::bindings`]): that file and that subcircuit; left out otherwise.
+    /// Its ports are those of the subcircuit, and `level` is None.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub bound: Option<BoundTo>,
+}
+
+/// The subcircuit of another file that an instance's name is bound to ([`Child::bound`]).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BoundTo {
+    /// The file that defines it, as the binding names it.
+    pub entry: String,
+    /// The subcircuit, as the binding names it.
+    pub definition: String,
+}
+
+impl BoundTo {
+    /// What the binding of an instance gives, when its name is bound.
+    pub(crate) fn of(doc: &rnl_runtime::host::HostDocument, inst: &rnl_runtime::host::Instance) -> Option<BoundTo> {
+        let b = &doc.interfaces[doc.bound_of(inst)?].binding;
+        Some(BoundTo { entry: b.entry.clone(), definition: b.definition.clone() })
+    }
 }
 
 /// A definition of a subcircuit in the Library that Auto Include could include.
@@ -695,6 +719,7 @@ pub(crate) fn document(
                     candidates,
                     params: actuals,
                     effective,
+                    bound: BoundTo::of(&r.doc, i),
                 }
             })
             .collect();

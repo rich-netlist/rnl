@@ -4716,6 +4716,27 @@
    "sections": []
   },
   {
+   "number": "RNL8718",
+   "name": "view-binding-undefined",
+   "severity": "error",
+   "message": "{name} is bound to {definition} of {entry}, which gives no ports: {why}; so {instances}[ and {n} more] {is|are} drawn as a box of its nodes",
+   "sections": []
+  },
+  {
+   "number": "RNL8719",
+   "name": "view-binding-ports",
+   "severity": "warning",
+   "message": "{instance} has {n} nodes and {definition} of {entry}, which {name} is bound to, has {m} ports: they are paired in order",
+   "sections": []
+  },
+  {
+   "number": "RNL8720",
+   "name": "view-binding-shadows",
+   "severity": "hint",
+   "message": "{name} is bound to {definition} of {entry}, which takes the place of the subcircuit {subckt} that {file} defines",
+   "sections": []
+  },
+  {
    "number": "RNL9000",
    "name": "host-element-defined-twice",
    "severity": "error",

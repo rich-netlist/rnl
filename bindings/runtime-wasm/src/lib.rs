@@ -113,6 +113,17 @@ pub struct Request {
     /// ([`rnl_view::BuildOptions::bind`]): only the Document's lists of parameters change.
     #[serde(default)]
     pub bind: Option<rnl_view::Bind>,
+    /// The names the instances of the build's own files name, bound to subcircuits of other
+    /// files, read for their ports alone: a library read in place, one unit at a time
+    /// ([`rnl_runtime::Options::bindings`]). A binding comes before a definition of the same name
+    /// in the files read. Empty when not given.
+    #[serde(default)]
+    pub bindings: Vec<BindingRequest>,
+    /// The subcircuit names meant to stay outside a library read in place: an instance of one that
+    /// no file defines is drawn as a box, with no hint of a missing include
+    /// ([`rnl_runtime::Options::leaves`]). Empty when not given.
+    #[serde(default)]
+    pub leaves: Vec<String>,
     /// Leave the drawings of the objects without a position out of the Document and keep them to
     /// give on request ([`DrawingsRequest`]), until the next build that asks for it; false, the
     /// Document carrying them, when not given.
@@ -177,6 +188,26 @@ pub struct Request {
 
 fn yes() -> bool {
     true
+}
+
+/// A binding of a build request ([`Request::bindings`], [`rnl_runtime::host::Binding`]).
+#[derive(Deserialize, Debug)]
+pub struct BindingRequest {
+    /// The name as the instances write it.
+    pub name: String,
+    /// The file that defines the subcircuit, among the paths of `files`.
+    pub entry: String,
+    /// The subcircuit of `entry` that `name` stands for.
+    pub definition: String,
+    /// The package file the bound instances are drawn with; not read yet.
+    #[serde(default)]
+    pub symbol: Option<String>,
+}
+
+impl From<BindingRequest> for rnl_runtime::host::Binding {
+    fn from(b: BindingRequest) -> rnl_runtime::host::Binding {
+        rnl_runtime::host::Binding { name: b.name, entry: b.entry, definition: b.definition, symbol: b.symbol }
+    }
 }
 
 /// The parts of a snapshot ([`rnl_view::Parts`]): the Document unless `drawing` is false, and
@@ -569,6 +600,8 @@ pub fn respond(request: &[u8]) -> Response {
             std: request.std,
             include_std: request.include_std,
             std_version: request.std_version.clone(),
+            bindings: request.bindings.into_iter().map(Into::into).collect(),
+            leaves: request.leaves,
             ..Options::default()
         },
         svg: request.svg,
