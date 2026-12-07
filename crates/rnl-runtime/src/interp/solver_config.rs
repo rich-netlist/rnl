@@ -1,6 +1,6 @@
 //! Literal solver settings: every value of each key, in the order of 14.10.
 use super::ctx::Ctx;
-use super::eval::{ArgV, MOST_COORDINATE, R};
+use super::eval::{ArgV, MOST_COORDINATE, MOST_COORDINATE_TEXT, R};
 use super::obj::{Lit, ObjId, Pos, RecId, SceneId, UnitId, WStr, NOTHING};
 use super::unit::UnitKind;
 use super::Interp;
@@ -92,7 +92,7 @@ fn spacing_within(key: &str, value: &Lit) -> bool {
 fn spacing_too_long(key: &str, value: &Lit) -> String {
     let shown = value.num().unwrap_or_default();
     format!(
-        "{key}={shown} of @SOLVER-CONFIG is longer than this implementation's limit of {MOST_COORDINATE} units; \
+        "{key}={shown} of @SOLVER-CONFIG is longer than this implementation's limit of {MOST_COORDINATE_TEXT} units; \
          the value is left out, and the one before it stays in effect (1.6, 14.10)"
     )
 }

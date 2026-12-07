@@ -25,6 +25,9 @@ use super::{Interp, Memo};
 /// keeps the solver's exact arithmetic and the drawing's grids within numbers they hold exactly.
 pub const MOST_COORDINATE: f64 = 1_000_000.0;
 
+/// [`MOST_COORDINATE`] as the messages write it, as the standard writes it (1.6).
+pub const MOST_COORDINATE_TEXT: &str = "1,000,000";
+
 /// How many names forced before their statement (6.6), at a level, in a definition's body or in a
 /// set, and applications of definitions (9.4) may be evaluated one inside another, counted
 /// together; the statement evaluated first counts as one. Each takes stack, most of all in the
@@ -1266,7 +1269,7 @@ impl<'p> Interp<'p> {
         self.fail(
             ctx,
             codes::COORDINATE_TOO_LARGE,
-            format!("the coordinate {x} lies past this implementation's limit of {MOST_COORDINATE} units from 0, and the statement fails (1.6)"),
+            format!("the coordinate {x} lies past this implementation's limit of {MOST_COORDINATE_TEXT} units from 0, and the statement fails (1.6)"),
             off,
         )
     }
@@ -1280,7 +1283,7 @@ impl<'p> Interp<'p> {
         self.fail(
             ctx,
             codes::LENGTH_TOO_LARGE,
-            format!("{what} is longer than this implementation's limit of {MOST_COORDINATE} units, and the statement fails (1.6)"),
+            format!("{what} is longer than this implementation's limit of {MOST_COORDINATE_TEXT} units, and the statement fails (1.6)"),
             off,
         )
     }

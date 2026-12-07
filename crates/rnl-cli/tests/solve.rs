@@ -2127,7 +2127,7 @@ fn a_coordinate_too_far_out_fails_with_the_implementation_limit() {
     assert!(r.errors[0].contains("x = 1000001, past this implementation's limit of 1000000 units from 0 (1.6)"));
     let lines = rnl_solve::solve::report(level, true);
     let line = format!(
-        "    failed {}: the drawing it puts would lie past this implementation's limit of 1000000 units from 0 (1.6)",
+        "    failed {}: the drawing it puts would lie past this implementation's limit of 1,000,000 units from 0 (1.6)",
         describe_fact(p, place)
     );
     assert!(lines.contains(&line), "{line}\n{lines:#?}");
