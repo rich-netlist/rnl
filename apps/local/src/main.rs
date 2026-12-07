@@ -9,7 +9,7 @@
 //!   --no-browser      show no browser: print the address, which works once, to open in one
 //!   --browser PATH    the browser to use, a name on the PATH or a path ($RNL_BROWSER does too)
 //!   --allow FOLDER    let the page read and write below FOLDER too (the folder of each file opened, and the one above it,
-//!                     are allowed already); may be repeated
+//!                     are allowed already; for a library's manifest, the folders it names); may be repeated
 //!   --site DIR        serve the web viewer from DIR instead of the copy in the program
 //!   --settings FILE   keep the settings in FILE
 //!   --version, --help
@@ -19,6 +19,7 @@ mod assets;
 mod files;
 mod http;
 mod launch;
+mod library;
 mod security;
 mod service;
 mod settings;
@@ -107,7 +108,8 @@ usage: rnl-viewer-local [OPTIONS] [FILE]...
   --no-browser      show no browser: print the address, which works once, to open in one
   --browser PATH    the browser to use: a name on the PATH or a path ($RNL_BROWSER does too)
   --allow FOLDER    let the page read and write below FOLDER too; may be repeated. The folder of each file
-                    opened, and the one above it, are allowed already
+                    opened, and the one above it, are allowed already; for a library's manifest, the
+                    folders it names
   --site DIR        serve the web viewer from DIR instead of the copy in the program
   --settings FILE   keep the settings in FILE (default: ~/.config/rnl-viewer-local/settings.json)
   --version, --help
@@ -193,7 +195,10 @@ fn run(options: Options) -> Result<(), String> {
         if !absolute.is_file() {
             return Err(format!("{} is not a file", file.display()));
         }
-        roots.allow_file(&absolute)?;
+        // (a library's manifest allows the folders it names when the page opens it, and not its own: library.rs)
+        if rnl_viewer_files::library::manifest_text(&absolute).is_none() {
+            roots.allow_file(&absolute)?;
+        }
         initial.push(files::canonical(&absolute).unwrap_or(absolute));
     }
 

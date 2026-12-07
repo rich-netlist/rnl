@@ -293,22 +293,20 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   // the constraints of each level, for the Solve view (constraints.js)
   if (constraints) request.constraints = true;
   // a unit of a library read in place (units.js): the names it binds and the library's folders; the files of the units
-  // it uses, and the packages of the library's folders, which the core lists rather than asks for, are read from the
-  // folder chosen
+  // it uses, and the packages of the library's folders, which the core lists rather than asks for, are read: of the
+  // folder chosen on the web, of those the local program listed for the library (`libraryFiles`, local.js)
   const unit = unitOf(source);
   if (unit) {
     withUnit(source, request);
-    if (source.files) {
-      const dirs = request.package_dirs.filter((d) => !d.startsWith("/<"));
-      const wanted = new Set(unit.library.boundFiles(unit.id));
-      for (const path of source.files.keys()) {
-        if (/\.rnl$/i.test(path) && dirs.some((d) => path.startsWith(`${d}/`) && path.slice(d.length + 1).split("/").length <= 2)) wanted.add(path);
-      }
-      for (const path of wanted) {
-        if (files[path] !== undefined) continue;
-        const text = await source.read(path, again);
-        if (text !== null) files[path] = text;
-      }
+    const dirs = request.package_dirs.filter((d) => !d.startsWith("/<"));
+    const wanted = new Set(unit.library.boundFiles(unit.id));
+    for (const path of source.files ? source.files.keys() : source.libraryFiles ?? []) {
+      if (/\.rnl$/i.test(path) && dirs.some((d) => path.startsWith(`${d}/`) && path.slice(d.length + 1).split("/").length <= 2)) wanted.add(path);
+    }
+    for (const path of wanted) {
+      if (files[path] !== undefined) continue;
+      const text = await source.read(path, again);
+      if (text !== null) files[path] = text;
     }
   }
   // API packages are request-local until the newest request commits them to Library.

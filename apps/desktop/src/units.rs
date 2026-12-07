@@ -4,15 +4,12 @@
 //! reads with it ([`Unit`]), finds a manifest among the files the user opens by its content ([`library_manifest`]),
 //! and lists the folder the user chooses for File > Open Library Folder ([`pick_library`]).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rnl_runtime::host::Binding;
+use rnl_viewer_files::library;
 use tauri::WebviewWindow;
 use tauri_plugin_dialog::DialogExt;
-
-/// The most bytes of a file looked at for a library's manifest, as the page looks at one (library-open.js).
-const MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
 
 /// What a reading, a solve or an image of a unit takes besides its files, as the page gives it from the manifest
 /// (units.js `request`): the names its netlist instantiates bound to definitions of other units, the names meant to
@@ -60,38 +57,13 @@ impl Unit {
     }
 }
 
-/// Whether the text `text` is a library's manifest: JSON of format 2 with units, as the page tells one
-/// (library-open.js); the page checks the rest of it.
-fn is_manifest(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|json| {
-        json.get("format").and_then(serde_json::Value::as_u64) == Some(2)
-            && json.get("units").is_some_and(serde_json::Value::is_object)
-    })
-}
-
-/// The text of the file at `path` when it is a library's manifest; None for any other file. A file whose first
-/// character other than a blank is not `{` is not read further, so that a netlist opened is not read twice.
-fn manifest_text(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MANIFEST_BYTES {
-        return None;
-    }
-    let mut head = [0u8; 512];
-    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
-    let head = head[..n].strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&head[..n]);
-    if head.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-        return None;
-    }
-    let text = std::fs::read_to_string(path).ok()?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    is_manifest(text).then(|| text.to_string())
-}
-
 /// The text of the file at `path` when it is a library's manifest, by its content, whatever its suffix; None for any
 /// other file, which opens as itself: what the page asks of a file opened from the command line or with File > Open.
 #[tauri::command]
 pub async fn library_manifest(path: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || manifest_text(Path::new(&path))).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || library::manifest_text(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// A folder chosen for File > Open Library Folder: its path, and the JSON files in it, which may be its manifest.
@@ -108,24 +80,12 @@ pub struct Candidate {
     size: u64,
 }
 
-/// The JSON files of the folder `dir` itself, not of the folders in it nor hidden, by name: the files that may be the
-/// manifest of the library it holds.
+/// The JSON files of the folder `dir` itself, not of the folders in it nor hidden, by name ([`library::folder_candidates`]).
 fn folder_candidates(dir: &Path) -> LibraryFolder {
-    let mut manifests: Vec<Candidate> = std::fs::read_dir(dir)
-        .map(|read| read.filter_map(Result::ok).collect::<Vec<_>>())
-        .unwrap_or_default()
+    let manifests = library::folder_candidates(dir)
         .into_iter()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            !rnl_view::folder::hidden(&name)
-                && Path::new(&name).extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))
-        })
-        .filter_map(|e| {
-            let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
-            Some(Candidate { path: rnl_files::path_str(&e.path()), size: meta.len() })
-        })
+        .map(|(path, size)| Candidate { path: rnl_files::path_str(&path), size })
         .collect();
-    manifests.sort_by(|a, b| a.path.cmp(&b.path));
     LibraryFolder { root: rnl_files::path_str(dir), manifests }
 }
 
@@ -151,29 +111,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[test]
-    fn a_manifest_is_told_by_its_content_whatever_its_suffix() {
-        let dir = temp("manifest");
-        let library = r#"{ "format": 2, "entries": ["tb"], "units": { "tb": { "dir": ".", "entry": "tb.sp" } } }"#;
-        for (name, text, told) in [
-            ("library.json", library, true),
-            ("library.txt", library, true),
-            ("bom.json", &format!("\u{feff}  {library}") as &str, true),
-            ("format1.json", r#"{ "format": 1, "files": {} }"#, false),
-            ("no-units.json", r#"{ "format": 2, "units": [] }"#, false),
-            ("broken.json", r#"{ "format": 2, "units": {"#, false),
-            ("tb.sp", "* tb\nR1 a 0 1k\n.end\n", false),
-        ] {
-            std::fs::write(dir.join(name), text).unwrap();
-            assert_eq!(manifest_text(&dir.join(name)).is_some(), told, "{name}");
-        }
-        assert_eq!(manifest_text(&dir.join("library.json")).as_deref(), Some(library));
-        assert_eq!(manifest_text(&dir.join("bom.json")).map(|t| t.trim().to_string()).as_deref(), Some(library));
-        assert_eq!(manifest_text(&dir.join("missing.json")), None);
-        assert_eq!(manifest_text(&dir), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

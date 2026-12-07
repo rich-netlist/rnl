@@ -46,7 +46,9 @@ export async function openLibraryFolder() {
       items: found.map((x) => ({ label: x.file.name, value: x })),
     });
     if (!one) return;
-    await openLibrary(one.json, folderOf(one.file.path), picked.sourceFor, one.file.name);
+    // (a shell that makes a library's folders readable only once it is opened, the local program's, opens it now)
+    const opened = one.file.open ? await one.file.open() : null;
+    await openLibrary(one.json, folderOf(one.file.path), opened?.sourceFor ?? picked.sourceFor, one.file.name);
   } catch (error) {
     await inform({ title: m("Open Library Folder"), paragraphs: [m`Could not open the library: ${error.message || error}`] });
   } finally {
@@ -57,11 +59,12 @@ export async function openLibraryFolder() {
 /**
  * Open the library whose manifest is the file `source` that the user opened (File > Open, the command line, Open With),
  * as its shell found it to be one by its content (`shell.libraryManifest`): `text`, and `sourceFor`, the shell's
- * source of a file of the library. What is wrong with the manifest is told.
+ * source of a file of the library. What is wrong with the manifest is told, and so is `error`, why the shell refused it.
  */
-export async function openManifestFile({ text, sourceFor }, source) {
+export async function openManifestFile({ text, sourceFor, error: refused }, source) {
   const path = source.path.replaceAll("\\", "/");
   try {
+    if (refused) throw refused;
     return await openLibrary(JSON.parse(text), folderOf(path), sourceFor, path.slice(path.lastIndexOf("/") + 1));
   } catch (error) {
     await inform({ title: m("Open"), paragraphs: [m`Could not open the library: ${error.message || error}`] });

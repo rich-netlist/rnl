@@ -11,7 +11,10 @@ import { m, tr } from "../i18n.js";
 //
 // A file of the machine is a source whose path is its path on that machine, so that Document paths, diagnostics and Save say
 // the same as on the desktop; the page reads it, and the files it includes, from `/f/<path>`, which the program serves below
-// the folders it was told to allow (the folder of each file opened, and the one above it).
+// the folders it was told to allow (the folder of each file opened, and the one above it). A library read in place
+// (units.js) is opened as on the desktop, from its manifest named on the command line, chosen with File › Open, or found in
+// the folder chosen with File › Open Library Folder; the program then allows exactly the folders the manifest names
+// (apps/local/src/library.rs), not the manifest's own.
 
 import web, { useBundledPackages } from "./web.js";
 import { decodeText } from "../core/client.js";
@@ -131,8 +134,6 @@ document.addEventListener("drop", (e) => {
 const {
   includeLibrary: _library, publicPackages: _published, includePackage: _include, externalFile: _external,
   pickManifest: _pickManifest, sourceFromManifestJson: _manifestJson, saveManifest: _saveManifest,
-  // (a library read in place is opened from the machine's folders, not from files the browser hands over)
-  pickLibrary: _pickLibrary,
   // (the web's limit is of a page that holds a project's texts in its core; the desktop has none, nor has this)
   projectLimits: _limits, ...shared
 } = web;
@@ -158,6 +159,27 @@ async function writeChosen({ name, start, title }, make) {
 }
 
 const folderOf = (path) => (path ? path.slice(0, path.lastIndexOf("/")) || "/" : "");
+
+/**
+ * Open the library whose manifest is the file of the machine at `path`: the program allows the folders it names and
+ * gives its text, and the files of its package folders, which a unit's build is given (web.js `prepare`); null, with
+ * nothing allowed, when the file is no library's manifest. What the program refuses is said as the library's error.
+ */
+async function openLibraryAt(path) {
+  let library;
+  try {
+    ({ library } = await api("api/library", { method: "POST", body: { path } }));
+  } catch (error) {
+    error.refused = true;
+    throw error;
+  }
+  if (!library) return null;
+  const sourceFor = (file) => ({ ...serverSource(file), libraryFiles: library.packages });
+  return { text: library.text, sourceFor };
+}
+
+// a library's manifest chosen with File › Open, opened already (`pick`), until the page asks about it (`libraryManifest`)
+const chosenLibraries = new Map();
 // the archive of the project saved or opened last, whose folder and name Save Project offers again, as the desktop does
 let lastProject = null;
 // the folder the user chose to open a project in, ending in "/" (projectRoot)
@@ -201,8 +223,40 @@ export default {
     if (kind !== "file") return null;
     const chosen = await chooseOnServer(api, { kind: "file", start: lastDir, browser: null, remember });
     if (!chosen) return null;
+    // a library's manifest allows the folders it names: not its own and the one above, which a netlist opened allows
+    const library = await openLibraryAt(chosen.path).catch((error) => ({ error }));
+    if (library) {
+      chosenLibraries.set(chosen.path, library);
+      return serverSource(chosen.path);
+    }
     await api("api/open", { method: "POST", body: { path: chosen.path } });
     return serverSource(chosen.path);
+  },
+  /**
+   * A library read in place (library-open.js): the manifest among the files opened, told by its content, whose folders
+   * the program then allows; and the folder chosen for File › Open Library Folder, with the JSON files of the folder
+   * itself, each read without anything allowed, and the one chosen opened as a manifest opened is.
+   */
+  async libraryManifest(path) {
+    const chosen = chosenLibraries.get(path);
+    chosenLibraries.delete(path);
+    if (chosen?.error) throw chosen.error;
+    return chosen ?? openLibraryAt(path);
+  },
+  async pickLibrary() {
+    const chosen = await chooseOnServer(api, { kind: "folder", start: lastDir, title: m("Open Library Folder"), browser: null, action: tr("Open"), remember });
+    if (!chosen) return null;
+    const folder = await api("api/library-folder", { method: "POST", body: { dir: chosen.path } });
+    const read = async (path) => (await api("api/manifest", { method: "POST", body: { path } })).text ?? "";
+    const open = async (path) => {
+      const library = await openLibraryAt(path);
+      if (!library) throw new Error(m`${path} is no longer a library's manifest.`);
+      return library;
+    };
+    const manifests = folder.manifests.map(({ path, size }) => ({
+      path, name: path.slice(folder.root.length + 1), size, read: () => read(path), open: () => open(path),
+    }));
+    return { root: folder.root, manifests, sourceFor: serverSource };
   },
   /** Include File, and Include Folder: from the machine of the program. */
   async include(kind) {

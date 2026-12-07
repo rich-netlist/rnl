@@ -369,6 +369,37 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             app.watcher.watch(&real);
             Ok(Response::json(200, &json!({ "path": files::page_path(&real) })))
         }
+        "/api/library" | "/api/manifest" if method == "POST" => {
+            // a file the page opens that may be a library's manifest (library.rs): `/api/manifest` gives its text alone,
+            // for File > Open Library Folder to choose among; `/api/library` opens it, allowing what it names
+            #[derive(Deserialize)]
+            struct Library {
+                path: String,
+            }
+            let library: Library = json_body(request)?;
+            let path = files::machine_path(&library.path);
+            if !path.is_absolute() {
+                return Err(bad("the path is not absolute"));
+            }
+            if request.path == "/api/manifest" {
+                let text = crate::library::manifest(&path).map_err(forbidden)?;
+                return Ok(Response::json(200, &json!({ "text": text })));
+            }
+            let opened = crate::library::open(&app.roots, &path).map_err(forbidden)?;
+            Ok(Response::json(200, &json!({ "library": opened })))
+        }
+        "/api/library-folder" if method == "POST" => {
+            #[derive(Deserialize)]
+            struct Folder {
+                dir: String,
+            }
+            let folder: Folder = json_body(request)?;
+            let dir = files::machine_path(&folder.dir);
+            if !dir.is_absolute() {
+                return Err(bad("the path is not absolute"));
+            }
+            Ok(Response::json(200, &crate::library::folder(&dir).map_err(forbidden)?))
+        }
         "/api/allow" if method == "POST" => {
             #[derive(Deserialize)]
             struct Allow {

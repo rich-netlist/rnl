@@ -273,6 +273,109 @@ test("Add Folder to PATH (with Sub-folders) chooses a folder of the machine, who
   await expect(group.locator(".pool-open")).toHaveText(["amp.sp", "cells/inv.inc"]);
 });
 
+/**
+ * A library read in place (apps/web/README.md, format 2) in the folder `name` of the test's folder: a test bench whose
+ * instance is bound to a comparator's definition, and a folder beside them that the manifest does not name. `units` adds
+ * units to the manifest.
+ */
+function writeLibrary(name, units = {}) {
+  const lib = join(work, name);
+  const put = (rel, text) => {
+    mkdirSync(dirname(join(lib, rel)), { recursive: true });
+    writeFileSync(join(lib, rel), text);
+  };
+  put("benches/tb/tb.sp", "* A test bench\nX1 in out dut\nR1 out 0 1k\n.end\n");
+  put("units/cmp/cmp.sp", "* A comparator\n.subckt comp a b\nR1 a b 1k\n.ends\n");
+  put("notes/secret.txt", "not named by the manifest\n");
+  put("library.json", JSON.stringify({ format: 2, entries: ["tb"], units: {
+    tb: { dir: "benches/tb", entry: "tb.sp", uses: { dut: "cmp" } },
+    cmp: { dir: "units/cmp", entry: "cmp.sp", definitions: ["comp"] },
+    ...units,
+  } }));
+  return lib;
+}
+
+/** A path of the machine as the page names it. */
+const pagePath = (path) => (process.platform === "win32" ? `/${path.replaceAll("\\", "/")}` : path);
+/** The status the program answers the page's read of the file at `path` with. */
+const served = (page, path) => page.evaluate(async (path) => (await fetch(`f${path.split("/").map(encodeURIComponent).join("/")}`, { cache: "no-store" })).status, pagePath(path));
+/** Wait until the page shows the entry whose path ends with `end` and has done loading it: a command given while it loads is not taken. */
+async function shows(page, end) {
+  await page.waitForFunction((end) => window.viewer.doc?.path.endsWith(end), end);
+  await expect.poll(() => page.evaluate(async () => (await import("./open.js")).isLoading())).toBe(false);
+}
+/** The instances of the Document shown that are bound to another unit: their names, and the definitions and entries bound to. */
+const boundOf = (page) => page.evaluate(() => window.viewer.doc.levels.flatMap((l) => l.children).filter((c) => c.bound).map((c) => [c.instance, c.bound.definition, c.bound.entry]));
+
+test("a library's manifest named on the command line opens its entry unit, bound to the other, and only the folders it names are served", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  server.kill();
+  ({ child: server, base, address } = await start(join(lib, "library.json")));
+  await open(page);
+  await shows(page, "benches/tb/tb.sp");
+  const bound = await boundOf(page);
+  expect(bound.map(([instance, definition]) => [instance, definition])).toEqual([["X1", "comp"]]);
+  expect(bound[0][2]).toMatch(/lib\/units\/cmp\/cmp\.sp$/);
+  expect(await page.evaluate(() => window.viewer.doc.diagnostics.filter((d) => d.severity === "error").map((d) => d.message))).toEqual([]);
+  // the program serves the folders the manifest names, not the manifest's own, one it does not name, nor any above them
+  expect(await served(page, join(lib, "units", "cmp", "cmp.sp"))).toBe(200);
+  expect(await served(page, join(lib, "library.json"))).toBe(403);
+  expect(await served(page, join(lib, "notes", "secret.txt"))).toBe(403);
+  expect(await served(page, join(work, "outside.inc"))).toBe(403);
+  // entering the bound instance opens the comparator's unit, read from the machine
+  await page.evaluate(async () => {
+    const o = window.viewer.doc.objects.findIndex((x) => x.kind === "instance" && x.name === "X1");
+    (await import("./selection.js")).select(o);
+    window.viewer.command("descend");
+  });
+  await shows(page, "units/cmp/cmp.sp");
+});
+
+test("File > Open and Open Library Folder open a library chosen on the machine; a manifest naming a hidden folder is refused, and says why", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  const other = writeLibrary("lib2");
+  mkdirSync(join(work, "bad"), { recursive: true });
+  writeFileSync(join(work, "bad", "bad.json"), JSON.stringify({ format: 2, entries: ["x"], units: { x: { dir: "units/.private", entry: "x.sp" } } }));
+  await open(page);
+  const dialog = page.locator("dialog.dialog");
+  const options = dialog.locator(".dialog-option");
+  const up = async (action) => {
+    await options.filter({ hasText: "Parent folder" }).click();
+    await dialog.getByRole("button", { name: action }).click();
+  };
+  // File > Open: from the netlist's folder up twice, into lib, its manifest
+  await page.evaluate(() => window.viewer.command("open"));
+  await up("Open");
+  await up("Open");
+  await options.filter({ hasText: "lib/" }).dblclick();
+  await options.filter({ hasText: "library.json" }).dblclick();
+  await shows(page, "lib/benches/tb/tb.sp");
+  expect((await boundOf(page)).map(([instance]) => instance)).toEqual(["X1"]);
+  expect(await served(page, join(lib, "units", "cmp", "cmp.sp"))).toBe(200);
+  expect(await served(page, join(lib, "library.json"))).toBe(403);
+  // File > Open Library Folder: lib2 chosen, its manifest found among its own JSON files, and nothing else of it served
+  // (not awaited: the command ends when the library is open)
+  await page.evaluate(() => { void window.viewer.command("open-library"); });
+  await expect(dialog.locator(".dialog-title")).toHaveText("Open Library Folder");
+  await up("Open");
+  await options.filter({ hasText: "lib2/" }).dblclick();
+  await options.filter({ hasText: "Choose this folder" }).click();
+  await dialog.getByRole("button", { name: "Open" }).click();
+  await shows(page, "lib2/benches/tb/tb.sp");
+  expect(await served(page, join(other, "units", "cmp", "cmp.sp"))).toBe(200);
+  expect(await served(page, join(other, "library.json"))).toBe(403);
+  expect(await served(page, join(other, "notes", "secret.txt"))).toBe(403);
+  // a manifest that names a hidden folder: the program refuses it, the page says why, and the document shown stays
+  await page.evaluate(() => window.viewer.command("open"));
+  await up("Open");
+  await options.filter({ hasText: "bad/" }).dblclick();
+  await options.filter({ hasText: "bad.json" }).dblclick();
+  await expect(dialog).toContainText("Could not open the library");
+  await expect(dialog).toContainText("units/.private");
+  expect((await document(page)).path).toMatch(/lib2\/benches\/tb\/tb\.sp$/);
+  expect(await served(page, join(work, "bad", "bad.json"))).toBe(403);
+});
+
 test("the settings are kept in a file of the user's own, and survive the program", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("toggle-currents"));
