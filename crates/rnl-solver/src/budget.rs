@@ -139,6 +139,8 @@ struct Control<'a> {
     /// and what stopped the search, if a limit did.
     finished_at: Cell<Option<u64>>,
     search_reason: Cell<Option<StopReason>>,
+    /// How many [`required`] scopes are open: work charged in them is never refused.
+    required: Cell<u32>,
 }
 
 /// How much of a level's limit its search may use, so that the rest is kept for the finish of the
@@ -290,6 +292,7 @@ pub(crate) fn with_search<T>(
         search,
         finished_at: Cell::new(None),
         search_reason: Cell::new(None),
+        required: Cell::new(0),
     };
     let result = ACTIVE.set(Some(&control), f);
     control.step.set("complete");
@@ -361,8 +364,40 @@ pub(crate) fn without<T>(f: impl FnOnce() -> T) -> T {
     ACTIVE.set(None, f)
 }
 
+/// `f`, work the solver has to finish whatever the limit, such as replaying in a new tableau the
+/// facts it has kept: each step is admitted, and [`stopped`] is false, as without a budget, but
+/// the steps are charged as any other. A limit passed in `f` stops the next step after it. A step
+/// after a stop is not charged, so that the work reported still replays the run: a run limited
+/// by that work stops at the same step and leaves out the same work after it.
+pub(crate) fn required<T>(f: impl FnOnce() -> T) -> T {
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            if active() {
+                ACTIVE.with(|c| {
+                    let c = c.unwrap();
+                    c.required.set(c.required.get() - 1);
+                });
+            }
+        }
+    }
+    if !active() {
+        return f();
+    }
+    ACTIVE.with(|c| {
+        let c = c.unwrap();
+        c.required.set(c.required.get() + 1);
+    });
+    let _open = Open;
+    f()
+}
+
 pub(crate) fn stopped() -> bool {
-    active() && ACTIVE.with(|c| c.unwrap().stopped.get().is_some())
+    active()
+        && ACTIVE.with(|c| {
+            let c = c.unwrap();
+            c.required.get() == 0 && c.stopped.get().is_some()
+        })
 }
 
 /// The product of two counts, as a size: made in `u64`, so that it saturates where it would on
@@ -389,6 +424,12 @@ pub(crate) fn permit_weighted(step: Step, cost: u64) -> bool {
     !active()
         || ACTIVE.with(|c| {
             let c = c.unwrap();
+            if c.required.get() > 0 {
+                if c.stopped.get().is_none() {
+                    c.used.set(c.used.get().saturating_add(cost));
+                }
+                return true;
+            }
             let admitted = c.permit(cost);
             if admitted {
                 c.step.set(step.name());
@@ -709,6 +750,50 @@ mod tests {
         });
         assert_eq!(report.work, 5);
         assert!(!active());
+    }
+
+    /// Work that has to be done is charged and never refused, and the work reported still replays
+    /// the run: a required step that passes the limit stops the next step, and one after a stop
+    /// is not charged.
+    #[test]
+    fn required_work_is_charged_never_refused_and_replays() {
+        // a run of optional steps with a required stretch in the middle, and one after it stops
+        let run = || {
+            let mut admitted = Vec::new();
+            for i in 0..20u64 {
+                if i == 5 || i == 12 {
+                    let all = required(|| {
+                        assert!(!stopped());
+                        (0..4).all(|_| permit(Step::Resolve, 3))
+                    });
+                    assert!(all);
+                }
+                if permit(Step::Route, 2) {
+                    admitted.push(i);
+                }
+            }
+            admitted
+        };
+        let (all, report) = with(&StoppedClock, RunLimit::Unlimited, None, run);
+        assert_eq!(all.len(), 20);
+        assert_eq!(report.work, 20 * 2 + 2 * 4 * 8 * 3);
+        // a limit inside the first required stretch stops the step after it; the second is not
+        // charged
+        let (cut, report) = with(&StoppedClock, RunLimit::Work(20), None, run);
+        assert_eq!(cut, vec![0, 1, 2, 3, 4]);
+        assert_eq!(report.work, 5 * 2 + 4 * 8 * 3);
+        assert_eq!(report.reason, StopReason::Work);
+        let (again, replayed) = with(&StoppedClock, RunLimit::Work(report.work), None, run);
+        assert_eq!(again, cut);
+        assert_eq!(replayed.work, report.work);
+        // a limit between the two stretches: the run up to it replays by the work reported
+        for limit in [120, 121, 130, 140] {
+            let (cut, report) = with(&StoppedClock, RunLimit::Work(limit), None, run);
+            let (again, replayed) = with(&StoppedClock, RunLimit::Work(report.work), None, run);
+            assert_eq!((again, replayed.work), (cut, report.work), "limit {limit}");
+        }
+        // without a budget, nothing
+        assert!(required(|| permit(Step::Route, 1)));
     }
 
     /// A product of two counts is charged as it is made in `u64`, past what a 32-bit `usize`
