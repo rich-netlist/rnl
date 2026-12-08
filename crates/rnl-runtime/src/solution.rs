@@ -688,8 +688,22 @@ fn junction_point_exists(p: &LevelProblem, point: &PointRef) -> bool {
 /// of 8.5.
 ///
 /// The record is not finished: when it uses a number, [`finish_record`] gives it the check of its
-/// numbers.
+/// numbers. Its head has no `circuit`; [`write_record_for`] writes one.
 pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &str) -> Written {
+    write_record_for(p, solution, author, hash, None)
+}
+
+/// [`write_record`] with `circuit`, the check of the circuit of the level as the solver read it
+/// ([`crate::circuit::check`], 17), after `hash` in the head when it is given. A solve writes it,
+/// so that a reading of the level once its circuit has changed tells that the record is out of
+/// date.
+pub fn write_record_for(
+    p: &LevelProblem,
+    solution: &Solution,
+    author: &str,
+    hash: &str,
+    circuit: Option<&str>,
+) -> Written {
     let mut refs = Refs { p, names: generated_names(p), offsets: vec![None; p.usages.len()] };
     let mut unsolved = Vec::new();
     let mut notes = Vec::new();
@@ -972,8 +986,9 @@ pub fn write_record(p: &LevelProblem, solution: &Solution, author: &str, hash: &
         }
     }
 
+    let circuit = circuit.map(|c| format!(", circuit={}", written_string(c))).unwrap_or_default();
     let head = format!(
-        "@RNL(type=\"generated\", priority=\"high\", author={}, hash={})",
+        "@RNL(type=\"generated\", priority=\"high\", author={}, hash={}{circuit})",
         written_string(author),
         written_string(hash)
     );
