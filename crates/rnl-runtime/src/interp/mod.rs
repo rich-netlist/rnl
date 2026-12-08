@@ -147,6 +147,11 @@ pub struct Options {
     /// of one that no file read defines is drawn as a box of its terminals, as any is, but no hint
     /// tells of a missing include. None by default.
     pub leaves: Vec<String>,
+    /// Read a record of the solver whose `circuit` no longer matches its level as if it matched:
+    /// it takes effect, and gives no hint. The language reading is that such a record takes no
+    /// effect (17); a tool offers this as an option of its own, such as "use the old layout
+    /// anyway". False by default.
+    pub ignore_circuit: bool,
 }
 
 impl Default for Options {
@@ -165,6 +170,7 @@ impl Default for Options {
             check_whole: false,
             bindings: Vec::new(),
             leaves: Vec::new(),
+            ignore_circuit: false,
         }
     }
 }
@@ -191,6 +197,7 @@ impl Options {
             junction: self.solver_config.iter().filter(|s| s.key == "junction").cloned().collect(),
             bindings: self.bindings.clone(),
             leaves: self.leaves.clone(),
+            ignore_circuit: self.ignore_circuit,
         }
     }
 
@@ -221,6 +228,7 @@ pub struct ReadOptions {
     pub junction: Vec<crate::problem::SolverSetting>,
     pub bindings: Vec<crate::host::Binding>,
     pub leaves: Vec<String>,
+    pub ignore_circuit: bool,
 }
 
 /// An alias that the header record of a file imports from an alias package with @USE-ALIASES
@@ -430,6 +438,11 @@ pub struct Interp<'p> {
     tool_junction: Vec<crate::problem::SolverSetting>,
     /// [`Options::leaves`].
     leaves: Vec<String>,
+    /// [`Options::ignore_circuit`].
+    ignore_circuit: bool,
+    /// The check of the circuit of each level that a record of the solver with `circuit` is
+    /// compared with, computed once (17).
+    circuit_checks: HashMap<LevelId, String>,
     /// The standard package that `include_std` adds for the files of each language version (16.3).
     pub(crate) std_units: HashMap<String, Option<UnitId>>,
     /// The version of the standard package that the reading asks for ([`Options::std_version`]),
@@ -660,6 +673,8 @@ impl<'p> Interp<'p> {
             tol: options.tolerance,
             tool_junction: options.junction.clone(),
             leaves: options.leaves.clone(),
+            ignore_circuit: options.ignore_circuit,
+            circuit_checks: HashMap::new(),
             std_units: HashMap::new(),
             missing_std: None,
             std_alias_reported: HashSet::new(),

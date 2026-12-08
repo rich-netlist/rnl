@@ -157,6 +157,11 @@ export interface Request {
    */
   leaves?: string[];
   /**
+   * Let a record of the solver whose circuit has changed take effect all the same, with no hint;
+   * the language reading is that it takes no effect (17). False when not given.
+   */
+  ignore_circuit?: boolean;
+  /**
    * Leave the drawings of the objects without a position, `Level.unplaced[].svg` and `primitives`,
    * out of the Document and keep them to give on request (`DrawingsRequest`), until the next build
    * that asks for it; false, the Document carrying them, when not given.

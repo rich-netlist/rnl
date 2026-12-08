@@ -65,6 +65,8 @@ options:
                       pinned in a header record still comes first (16.3), and V not found is an
                       error only for the files that do not pin one. rnl solve does not take it
   --no-generated      read the netlist without its type=\"generated\" records, as a solver does (2.8)
+  --ignore-circuit    let a record of the solver whose circuit has changed take effect all the same,
+                      with no hint; the language reading is that it takes no effect (17)
   --dialect NAME      the format of FILE, spice, spectre, rnl or text, instead of guessing from it
   --format PATH=NAME  read the file PATH with the format NAME, spice, spectre, rnl or text; repeatable.
                       PATH is relative to the current directory or absolute, as FILE may be; one
@@ -174,6 +176,8 @@ struct Args {
     include_std: bool,
     std_version: Option<String>,
     generated: bool,
+    /// `--ignore-circuit`: records of the solver take effect whatever their `circuit` (17).
+    ignore_circuit: bool,
     dialect: Option<String>,
     /// `--format`: the formats set for files by path.
     formats: BTreeMap<String, String>,
@@ -321,6 +325,7 @@ fn parse_args() -> Result<Args, Said> {
     let mut include_std = false;
     let mut std_version = None;
     let mut generated = true;
+    let mut ignore_circuit = false;
     let mut dialect = None;
     let mut formats = BTreeMap::new();
     let (mut svg, mut primitives, mut status) = (true, false, false);
@@ -392,6 +397,7 @@ fn parse_args() -> Result<Args, Said> {
                 std_version = Some(it.next().ok_or_else(|| needs("--std-version needs a version, such as 0.4"))?)
             }
             "--no-generated" => generated = false,
+            "--ignore-circuit" => ignore_circuit = true,
             "--dialect" => {
                 dialect = Some(it.next().ok_or_else(|| needs("--dialect needs spice, spectre, rnl or text"))?)
             }
@@ -562,6 +568,7 @@ fn parse_args() -> Result<Args, Said> {
         include_std,
         std_version,
         generated,
+        ignore_circuit,
         dialect,
         formats,
         svg,
@@ -631,6 +638,7 @@ fn options(args: &Args) -> Options {
         include_std: args.include_std,
         std_version: args.std_version.clone(),
         generated: args.generated,
+        ignore_circuit: args.ignore_circuit,
         ..Options::default()
     }
 }

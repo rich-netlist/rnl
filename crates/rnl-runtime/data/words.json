@@ -8,6 +8,7 @@
     "author": {"type": "string", "affects": false},
     "hash": {"type": "string", "affects": false},
     "numbering": {"type": "string", "affects": true},
+    "circuit": {"type": "string", "affects": true},
     "modified": {"type": "string", "affects": false},
     "language": {"values": ["spice", "spectre"], "affects": true}
   },

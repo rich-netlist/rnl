@@ -4,6 +4,7 @@
 //! references, applies the effect rules of the language and reports diagnostics. It does not read
 //! files itself: host adapters and the embedding application provide file contents.
 
+pub mod circuit;
 pub mod diag;
 pub mod geom;
 pub mod group_nodes;

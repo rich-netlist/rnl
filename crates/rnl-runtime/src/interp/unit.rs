@@ -172,13 +172,24 @@ pub struct Header {
     /// The check of the numbers that the record of the solver uses, as written: a field only with
     /// `type="generated"` (5.9).
     pub numbering: Option<String>,
+    /// The check of the circuit of its level that the record of the solver was made for, as
+    /// written: a field only with `type="generated"` (17), and the offset of the field in the
+    /// record, where the hint of a circuit that has changed is given.
+    pub circuit: Option<(String, usize)>,
     /// Host sections on which this record acts (2.8); ALL when no field is written.
     pub languages: Languages,
 }
 
 impl Default for Header {
     fn default() -> Header {
-        Header { type_: "authored".into(), priority: None, scope: None, numbering: None, languages: Languages::ALL }
+        Header {
+            type_: "authored".into(),
+            priority: None,
+            scope: None,
+            numbering: None,
+            circuit: None,
+            languages: Languages::ALL,
+        }
     }
 }
 
@@ -957,6 +968,17 @@ impl Interp<'_> {
                 self.units[u].other_records += 1;
                 continue;
             }
+            // a record of the solver made for a circuit that has changed takes no effect, with
+            // one hint (17); one with scope= is compared with each level it acts in, when it is
+            // published there ([`Self::publish_scope_names`])
+            if header.scope.is_none() {
+                if let Some(lv) = self.units[u].level.filter(|_| self.units[u].kind == UnitKind::Level) {
+                    if self.circuit_changed(&header, lv, rec, &pkg) {
+                        self.units[u].other_records += 1;
+                        continue;
+                    }
+                }
+            }
             // the record of the solver whose numbering does not match the level: its statements
             // that use a number are left out, as if they were not written, with one hint (5.9)
             let stale = self.numbers.stale.contains(&rec);
@@ -1311,7 +1333,7 @@ impl Interp<'_> {
                 &pkg,
             );
         }
-        let (mut numbering_at, mut scope_at, mut language_value) = (None, None, None);
+        let (mut numbering_at, mut scope_at, mut language_value, mut circuit_at) = (None, None, None, None);
         for n in &params.named {
             let loc = self.recs[rec].loc(n.off);
             let fields = || words().header_fields.iter();
@@ -1390,6 +1412,20 @@ impl Interp<'_> {
                     h.numbering = Some(v.clone());
                     numbering_at = Some(loc);
                 }
+                "circuit" => {
+                    if !crate::circuit::is_check(v) {
+                        self.diag_in(
+                            Severity::Error,
+                            codes::RECORD_HEADER_CIRCUIT_MALFORMED,
+                            format!("record header field circuit holds a check of 16 hexadecimal digits (17), not {v:?}; treated as not written (2.8)"),
+                            Some(loc),
+                            &pkg,
+                        );
+                        continue;
+                    }
+                    h.circuit = Some((v.clone(), n.off));
+                    circuit_at = Some(loc);
+                }
                 _ => {}
             }
         }
@@ -1436,6 +1472,17 @@ impl Interp<'_> {
         if let (Some(loc), Some((code, msg))) = (numbering_at, wrong) {
             self.diag_in(Severity::Error, code, msg, Some(loc), &pkg);
             h.numbering = None;
+        }
+        // circuit is written only in a record of the solver (2.8, 17)
+        if let (Some(loc), false) = (circuit_at, h.type_ == "generated") {
+            self.diag_in(
+                Severity::Error,
+                codes::RECORD_HEADER_CIRCUIT_NOT_GENERATED,
+                "record header field circuit is written only with type=\"generated\", in a record of the solver; treated as not written (2.8, 17)",
+                Some(loc),
+                &pkg,
+            );
+            h.circuit = None;
         }
         if self.units[u].kind == UnitKind::Package && (h.scope.is_some() || h.type_ == "generated") {
             let loc = self.recs[rec].loc(0);
@@ -2611,6 +2658,33 @@ impl Interp<'_> {
         None
     }
 
+    /// Whether the record of the solver `rec`, with `header`, was made for a circuit of the level
+    /// `lv` that has changed: its `circuit` is not the check of the level as it is read now (17).
+    /// Such a record takes no effect, and this gives its one hint; a record without `circuit` is
+    /// not checked, and with [`super::Options::ignore_circuit`] none has changed.
+    pub(crate) fn circuit_changed(&mut self, header: &Header, lv: LevelId, rec: RecId, pkg: &str) -> bool {
+        let Some((written, off)) = header.circuit.clone().filter(|_| header.type_ == "generated") else {
+            return false;
+        };
+        if self.ignore_circuit {
+            return false;
+        }
+        let doc = &self.doc;
+        let now = self.circuit_checks.entry(lv).or_insert_with(|| crate::circuit::check(doc, lv));
+        if written.eq_ignore_ascii_case(now) {
+            return false;
+        }
+        let loc = self.recs[rec].loc(off);
+        self.diag_in(
+            Severity::Hint,
+            codes::GENERATED_CIRCUIT_CHANGED,
+            "the circuit of the level has changed since it was solved: solve it again; this record of the solver takes no effect (17)",
+            Some(loc),
+            pkg,
+        );
+        true
+    }
+
     // ------------------------------------------------------------------ names (6.6)
 
     /// The records written above a subcircuit with scope= commit their statements to it, and the
@@ -2647,6 +2721,11 @@ impl Interp<'_> {
                 let place = -((above.len() - depth) as i64);
                 for i in ks {
                     let (rec, ast, header) = self.units[au].scope_records[i].clone();
+                    // its statements act in this level, so its circuit is this level's (2.6, 17)
+                    let pkg = self.units[au].pkg().to_string();
+                    if self.circuit_changed(&header, lv, rec, &pkg) {
+                        continue;
+                    }
                     self.units[unit].scope_places.insert(rec, place);
                     for (k, m) in ast.body.as_ref().unwrap().members.iter().enumerate() {
                         if m.error.is_some() {

@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:2adc09eec4f4 -->
+<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
 ## 附錄 A 關鍵字簽名（規範性）
 
 本附錄由詞彙表 `rnl-words-0.4.json` 產生（5.3）；兩者若有差異，則為勘誤。表中列出每個關鍵字接收與給出的內容；其含義見最後一欄所標示的章節。
@@ -21,6 +21,7 @@
 | `author` | 字串 | — | 否 |
 | `hash` | 字串 | — | 否 |
 | `numbering` | 字串 | — | 是 |
+| `circuit` | 字串 | — | 是 |
 | `modified` | 字串 | — | 否 |
 | `language` | `"spice"`、`"spectre"` | — | 是 |
 

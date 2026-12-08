@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:2adc09eec4f4 -->
+<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
 ## Anexo A Firmas de las palabras clave (normativo)
 
 Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3); donde ambos difieran, se trata de una errata. Enumera qué admite y qué devuelve cada palabra clave; su significado se encuentra en la sección indicada en la última columna.
@@ -21,6 +21,7 @@ Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3)
 | `author` | cadena | — | no |
 | `hash` | cadena | — | no |
 | `numbering` | cadena | — | sí |
+| `circuit` | cadena | — | sí |
 | `modified` | cadena | — | no |
 | `language` | `"spice"`, `"spectre"` | — | sí |
 
