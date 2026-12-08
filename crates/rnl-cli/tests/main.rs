@@ -77,6 +77,7 @@ mod free_text04;
 mod free_text_clear04;
 mod gauge_shift_exact04;
 mod gauge_shown_coordinate04;
+mod generated_name_not_found;
 mod generated_pin_writeback04;
 mod generation_snapshot;
 mod global_bindings04;

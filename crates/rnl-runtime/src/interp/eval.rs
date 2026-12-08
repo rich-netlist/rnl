@@ -44,6 +44,18 @@ pub(crate) fn too_deep(what: &str) -> String {
     )
 }
 
+/// The statements of a record of the solver that name what the level no longer has (17): they take
+/// no effect, and the record gives one warning at its head.
+#[derive(Clone, Debug)]
+pub(crate) struct Gone {
+    /// The warning, once added.
+    pub diag: Option<DiagId>,
+    /// The first reference that names nothing, by its offset in the record, as written.
+    pub first: (usize, String),
+    /// The statements that take no effect, by their offsets in the record.
+    pub statements: HashSet<usize>,
+}
+
 /// Why evaluation stopped.
 #[derive(Clone, Debug)]
 pub enum Stop {
@@ -471,9 +483,69 @@ impl<'p> Interp<'p> {
         off: usize,
         cause: Option<DiagId>,
     ) -> DiagId {
+        // a statement of a record of the solver that fails because of what the level no longer
+        // has takes no effect too, and is counted in the record's one warning (17)
+        if let Some(c) = cause.filter(|c| self.gone_diags.contains(c)) {
+            if let Some(rec) = Self::solver_statement(ctx) {
+                self.count_gone(rec, ctx, off);
+                return c;
+            }
+        }
         let loc = self.rec_loc(ctx.rec, off);
         let pkg = self.ctx_pkg(ctx);
         self.sink.add(Severity::Error, code, msg, loc, Extra { cause, origin: ctx.origin.to_string(), in_package: pkg })
+    }
+
+    /// The record of the solver that `ctx` is a statement of, written in it, not in a definition
+    /// body it applies (2.8, 17).
+    fn solver_statement(ctx: &Ctx) -> Option<RecId> {
+        ctx.rec.filter(|_| ctx.header.type_ == "generated" && ctx.frame.is_none())
+    }
+
+    /// A reference that names nothing: an error (6.6), but in a statement of a record of the solver
+    /// the statement takes no effect, with the one warning of the record (7.6, 17). `written` is the
+    /// reference as written.
+    fn fail_not_found<T>(&mut self, ctx: &Ctx, code: Code, msg: String, off: usize, written: &str) -> R<T> {
+        let Some(rec) = Self::solver_statement(ctx) else {
+            return self.fail(ctx, code, msg, off);
+        };
+        let pkg = self.ctx_pkg(ctx);
+        let gone = self.gone.entry(rec).or_insert_with(|| Gone {
+            diag: None,
+            first: (off, written.to_string()),
+            statements: HashSet::new(),
+        });
+        if off < gone.first.0 {
+            gone.first = (off, written.to_string());
+        }
+        let diag = match gone.diag {
+            Some(d) => d,
+            None => {
+                let loc = self.rec_loc(Some(rec), 0);
+                let extra = Extra { cause: None, origin: String::new(), in_package: pkg };
+                let d = self.sink.add(Severity::Warning, codes::GENERATED_NAME_NOT_FOUND, String::new(), loc, extra);
+                self.gone.get_mut(&rec).unwrap().diag = Some(d);
+                self.gone_diags.insert(d);
+                d
+            }
+        };
+        self.count_gone(rec, ctx, off);
+        Err(Stop::Fail(Some(diag)))
+    }
+
+    /// Count the statement of `ctx` among those of the record of the solver `rec` that take no
+    /// effect, and write the record's warning again with the count.
+    fn count_gone(&mut self, rec: RecId, ctx: &Ctx, off: usize) {
+        let Some(gone) = self.gone.get_mut(&rec) else { return };
+        gone.statements.insert(ctx.stmt.as_ref().map_or(off, |s| s.start));
+        let (n, first) = (gone.statements.len(), gone.first.1.clone());
+        let Some(d) = gone.diag else { return };
+        let message = if n == 1 {
+            format!("1 statement of this record of the solver names what the level no longer has, {first}: it takes no effect; solve the level again (17)")
+        } else {
+            format!("{n} statements of this record of the solver name what the level no longer has, first {first}: they take no effect; solve the level again (17)")
+        };
+        self.sink.set_message(d, message);
     }
 
     pub(crate) fn fail<T>(&mut self, ctx: &Ctx, code: Code, msg: impl Into<String>, off: usize) -> R<T> {
@@ -1459,7 +1531,11 @@ impl<'p> Interp<'p> {
             closest(&name, names.iter().map(String::as_str))
         };
         let hint = close.map(|c| format!(", did you mean {}{c}?", e.prefix)).unwrap_or_default();
-        self.fail(ctx, codes::REF_NOT_FOUND, format!("{}{name} cannot be found{hint} (6.6)", e.prefix), e.start)
+        let msg = format!("{}{name} cannot be found{hint} (6.6)", e.prefix);
+        if e.prefix == '$' {
+            return self.fail(ctx, codes::REF_NOT_FOUND, msg, e.start);
+        }
+        self.fail_not_found(ctx, codes::REF_NOT_FOUND, msg, e.start, &e.text())
     }
 
     pub(crate) fn resolve_ref(&mut self, e: &Ref, ctx: &Ctx) -> R<(ObjId, bool)> {
@@ -1660,11 +1736,12 @@ impl<'p> Interp<'p> {
                     Some(n) => match self.scene_inst(scene, n) {
                         Some(o) => o,
                         None => {
-                            return self.fail(
+                            return self.fail_not_found(
                                 ctx,
                                 codes::REF_NO_INSTANCE,
                                 format!("this level has no instance {n} (6.3)"),
                                 e.start,
+                                &e.text(),
                             )
                         }
                     },
@@ -1674,7 +1751,13 @@ impl<'p> Interp<'p> {
                 match self.scene_net(scene, &n) {
                     Some(o) => o,
                     None => {
-                        return self.fail(ctx, codes::REF_NO_NET, format!("this level has no net {n} (6.3)"), e.start)
+                        return self.fail_not_found(
+                            ctx,
+                            codes::REF_NO_NET,
+                            format!("this level has no net {n} (6.3)"),
+                            e.start,
+                            &e.text(),
+                        )
                     }
                 }
             };
@@ -1844,7 +1927,8 @@ impl<'p> Interp<'p> {
             }
             let written = if p.name == "net" { "net".to_string() } else { format!("{} (net)", p.name) };
             let l = self.label(obj);
-            return self.fail(ctx, codes::REF_NO_SUBOBJECT, format!("{l} has no sub-object {written} (6.5)"), e.start);
+            let msg = format!("{l} has no sub-object {written} (6.5)");
+            return self.fail_not_found(ctx, codes::REF_NO_SUBOBJECT, msg, e.start, &e.text());
         }
         if let ObjData::Usage(u) = self.o(obj) {
             if let Some(r) = u.role(&name) {
@@ -1897,7 +1981,8 @@ impl<'p> Interp<'p> {
         }
         let written = if p.name == name { name.clone() } else { format!("{} ({name})", p.name) };
         let l = self.label(obj);
-        self.fail(ctx, codes::REF_NO_SUBOBJECT, format!("{l} has no sub-object {written} (6.5)"), e.start)
+        let msg = format!("{l} has no sub-object {written} (6.5)");
+        self.fail_not_found(ctx, codes::REF_NO_SUBOBJECT, msg, e.start, &e.text())
     }
 
     /// The name after `::`, read through the aliases of the file that writes it (6.5, 16.5): the
@@ -2025,11 +2110,12 @@ impl<'p> Interp<'p> {
                 Some(t) => out.push(t),
                 None => {
                     let l = self.label(obj);
-                    return self.fail(
+                    return self.fail_not_found(
                         ctx,
                         codes::REF_NO_TERMINAL,
                         format!("{l} has no terminal {nm} (6.4, 6.12)"),
                         e.start,
+                        &e.text(),
                     );
                 }
             }

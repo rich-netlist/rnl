@@ -1521,6 +1521,16 @@
    ]
   },
   {
+   "number": "RNL2607",
+   "name": "generated-name-not-found",
+   "severity": "warning",
+   "message": "{n} statements of this record of the solver name what the level no longer has, first {name}: they take no effect; solve the level again (17)",
+   "sections": [
+    "7.6",
+    "17"
+   ]
+  },
+  {
    "number": "RNL2700",
    "name": "cycle-of-sets",
    "severity": "error",
