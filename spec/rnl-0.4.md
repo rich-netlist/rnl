@@ -294,7 +294,7 @@ The meaning of the language itself is stated in the present tense: "the statemen
 | key | The name of a text on the object it is attached to: a TEXT with `key="wl"` on M1 is `#M1::wl` (13.3) |
 | keyword | `@` followed by an upper-case word, such as `@PLACE`, or a declared alias (16.5); at most one per segment (4.1, 5.3) |
 | label | A TEXT attached to an object; it can refer to the object's attributes, such as its name or value (13.3) |
-| level | A range of text: the file level of the main file (the top level of the circuit), the file level of an included file, or one subcircuit definition; each package is a level too. Levels form a tree by textual containment (2.6, 6.1) |
+| level | A range of text: the file level of the main file (the top level of the circuit), or one subcircuit definition; each package is a level too. Levels form a tree by textual containment (2.6, 6.1) |
 | local object | A named object in the body of a general definition; each usage has its own, referred to from outside as `%c1::mid` (9.4) |
 | main object | The object that fills the first role of a usage; texts refer to it through the role (13.6). A usage is drawn at its own point, not at its main object (12.1) |
 | member, segment, statement | A member is a part of a set separated by `;`. A segment is a part of a member separated by `=>` (a name alone after `=>` is not a segment, 4.2). A statement is a segment with a keyword, or an object in a segment without one (4.2, 5.3) |
@@ -460,7 +460,7 @@ Records are written in whole-line comments of the host; such comment lines are c
 
 - Levels are divided by the text; their hierarchy is in 6.1:
   - The file level of the main file: what is written in the main file outside every `.subckt … .ends`. It is the top level of the circuit.
-  - The file level of each included file. The sections of `.lib` are treated the same way.
+  - An included file has no level of its own outside its subcircuits: the records of its file level belong to the level that includes it (6.1). The sections of `.lib` are treated the same way.
   - Each `.subckt … .ends`.
   - The file level of each Verilog-A file that the netlist brings in, and each module in it (2.9).
 - A record belongs to the level it is written in (Principles 2.5).
@@ -548,6 +548,7 @@ The fields in the brackets of `@RNL(…)` apply to every statement of the record
   - `"authored"`, the default: written by hand, by an editor or by an import.
   - `"generated"`: the result of the solver. When the solver solves, the level is interpreted without the records with `type="generated"`: they add no objects, names or facts, and do not constrain the result. How else the solver uses them is up to it. Afterwards it replaces them as a whole, whoever their author is and whether or not it understands their statements: the rule of 16.4 that a tool keeps the statements it does not understand when it rewrites its own records does not apply to this replacement. What is to be kept is written in a record of another type. Wires that an editor redraws while a device is dragged are solver results too (14.8, chapter 17). `type` implies no priority: the solver writes `priority="high"` explicitly.
   - `"header"`: the settings of the file (16.1). The header record may be left out. When it is written, it is at the file level, not inside `.subckt` or a module of Verilog-A (2.9), and has no `scope`; the header records are the first records of the file, at most one without `language` and one for each language (see `language` below). It holds VERSION (16.1), the aliases of ALIAS and the alias packages of USE-ALIASES (16.5), the terminal names and types of DEVICE (6.12), the packages at the root of USE-PACKAGE (16.3) and the settings of SOLVER-CONFIG (14.10); a package file also writes PACKAGE there (2.7, 16.2). The header record itself is read in the standard spelling, without aliases (16.5). A header record written after other records, or a second one without `language` or for the same language, is an error and is ignored as a whole; the records already read are not revisited. A section of `.lib` that is read counts as a file (2.6): its header record is the first record in the section. A tool writes the header record with a comment marker of the language mode where it writes it (2.2). When the first statement of a file comes after a `simulator lang=` line, the header record may go right after that line, in the mode of the rest of the file, or before it, such as at line 2, in the mode that the file starts in; in either place it is the first record of the file.
+  - `"comment"`: a comment record (2.10).
 - **language** makes a record act only on the objects in sections of that language.
   - **Sections**: the adapter divides each file into sections by language mode, by `simulator lang=` (2.2). The values are `"spice"` for the SPICE family, HSPICE and the other dialects of SPICE included, and `"spectre"`; later versions may add a language that is not compatible with these. Values are case-sensitive.
   - **Nominal scope**: the levels a record reaches are the same as without `language`: a record written in a level reaches that level and the levels below, and a record in a package reaches the levels that use the package (16.2). Of what it reaches, a record with `language` acts only on the objects in sections of its language; a record without `language` acts on all sections, so in a Spectre file it acts on a SPICE section too.
@@ -1236,17 +1237,15 @@ R1 vdd out 10k
 - **Levels follow the text.** The RNL of a level applies to that level and to the levels that it contains in its text; which subcircuit instantiates which plays no part.
   - A file contains the subcircuits it defines and the files it includes.
   - An `.include` written in a subcircuit, and a `.subckt` definition nested in a subcircuit (a local definition in SPICE3 and ngspice), are below that subcircuit.
-- From the top, the chain of levels down to a subcircuit is: the packages at the root (the packages of USE-PACKAGE in header records, the standard package first among them, 16.3) → the file level of the main file → … (the included files, one within another) → the file that defines the subcircuit → the subcircuit itself. For example:
+- From the top, the chain of levels down to a subcircuit is: the packages at the root (the packages of USE-PACKAGE in header records, the standard package first among them, 16.3) → the top level, the file level of the main file with the top-level records of the files it includes (2.6) → … (the subcircuits that contain it in their text, one within another, in whichever file each is written) → the subcircuit itself. For example:
 
   ```text
   packages at the root (such as the standard package)
-  └─ file level of tb.sp (the top level)
-     ├─ load                    a subcircuit defined in tb.sp
-     ├─ file level of ota.sp    a file included by tb.sp
-     │  ├─ ota                  ota instantiates cell
-     │  └─ cell
-     └─ file level of bias.sp
-        └─ bias                 also instantiates cell, but neither the RNL of bias.sp nor that of bias reaches cell
+  └─ the top level: the file level of tb.sp, with the top-level records of ota.sp and bias.sp
+     ├─ load    a subcircuit defined in tb.sp
+     ├─ ota     defined in ota.sp, a file included by tb.sp; ota instantiates cell
+     ├─ cell    defined in ota.sp
+     └─ bias    defined in bias.sp; also instantiates cell, but the RNL of bias does not reach cell
   ```
 
 - **The RNL of a subcircuit covers only the subcircuit.** In resolving conflicts its statements come after the content of the file levels, and so take precedence over it (8.5); but they are not passed to the subcircuits it instantiates, except to those defined inside it. When amp instantiates cell, the definitions and rules of amp do not reach cell.
@@ -1277,7 +1276,7 @@ R1 vdd out 10k
 ### 6.3 Host references
 
 - `#M1` and `&vss` are resolved only in the host of this level, never in another level (Principles 2.5). Instances with the same name in different subcircuits are unrelated.
-- A host reference that is not found fails (Principles 2.4). The file level of an included file has no circuit of its own, so every host reference there fails (6.1).
+- A host reference that is not found fails (Principles 2.4).
 - A name may be followed directly by a subscript, which stands for one or several host names, such as `&D<3>` and `#XI0<3:0>` (6.11).
 - The host adapter decides which nets a level has, following the semantics of the host:
   - Local nets: the nodes that the netlist lines of the level use, ports included.
@@ -1338,7 +1337,7 @@ R1 vdd out 10k
 
 ### 6.8 Inheritance and hiding
 
-- `$` definitions are inherited down the hierarchy of levels (6.1), never up: into the subcircuits of the file and of the files it includes. The top-level `$` definitions of an included file are definitions of the level that includes it (6.1). A level does not see the `$` definitions of the files it includes; to provide definitions to upper levels, make a package and use it with USE-PACKAGE (16.2). The block symbol of a subcircuit is the only exception that goes up (9.2.6).
+- `$` definitions are inherited down the hierarchy of levels (6.1), never up: into the subcircuits of the file and of the files it includes. The top-level `$` definitions of an included file are definitions of the level that includes it (6.1). A level does not see the `$` definitions of the subcircuits of the files it includes; to provide definitions to upper levels, make a package and use it with USE-PACKAGE (16.2). The block symbol of a subcircuit is the only exception that goes up (9.2.6).
 - A `$X` defined in a lower level with the same name as an inherited one hides the inherited definition in that level and the levels below, and gives a hint; the upper level still sees its own.
 - The `$` definitions of a package used with USE-PACKAGE in a level count as one level above that level (16.2). When they hide definitions of the levels above or of the packages at the root, a hint is given, as for any hiding. A hint is also given when a package used in a header record defines a name of the standard package, or of a package placed at the root before it (16.3).
 - `%` names hold only in their own level and are not inherited: not into the subcircuits of the file, and not across include. The `%` definitions of a package are private helpers of the package.
@@ -2986,7 +2985,7 @@ This chapter covers the language version of a file, packages and package files, 
 **What a package contains.**
 
 - A package holds definitions, `$` sets and rules. The header record of a package file holds VERSION and PACKAGE, and may also hold USE-PACKAGE, DEVICE (6.12) and SOLVER-CONFIG (14.10), which apply to the levels that use the package, and ALIAS and USE-ALIASES, which apply to that file only (16.5). USE-PACKAGE references other packages (below), and may also stand in a header record for one language (2.8). An alias package is a package file with only a header record, loaded with USE-ALIASES (16.5).
-- A package has no circuit of its own, like the file level of an included file (6.1):
+- A package has no circuit of its own:
   - statements that name particular host objects (`#M1`, `&vss`, `#:inp`) fail; a lone `#` is still the level in which a rule is evaluated, also in the body of a general definition (9.4);
   - a statement that is not a rule and draws a single scene object, such as `(0, 0) @RECTANGLE …`, has no level to be drawn in and is an error;
   - `scope=` and `type="generated"` in a record head are errors (2.8);
