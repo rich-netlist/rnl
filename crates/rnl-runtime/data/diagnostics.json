@@ -1531,6 +1531,16 @@
    ]
   },
   {
+   "number": "RNL2608",
+   "name": "generated-of-lower-file",
+   "severity": "hint",
+   "message": "the records of the solver of {file} take no effect in this level, {n} from this one on: {other file}, which includes it, has its own (17)",
+   "sections": [
+    "6.1",
+    "17"
+   ]
+  },
+  {
    "number": "RNL2700",
    "name": "cycle-of-sets",
    "severity": "error",

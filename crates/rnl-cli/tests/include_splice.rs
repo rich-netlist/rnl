@@ -177,3 +177,71 @@ fn records_spliced_from_an_include_line_above_do_not_come_before_the_header_reco
     let errors: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Error).map(|d| (d.1, d.3)).collect();
     assert!(errors.contains(&(codes::HEADER_RECORD_NOT_FIRST.to_string(), 6)), "{errors:?}");
 }
+
+/// A record of the solver placing an instance, from line 2 of its file.
+fn solved(name: &str, at: (i32, i32)) -> String {
+    format!("* solved\n* @RNL(type=\"generated\") {{ #{name} @PLACE({}, {}) }}\n", at.0, at.1)
+}
+
+#[test]
+fn the_records_of_the_solver_of_the_topmost_file_of_an_include_chain_take_effect() {
+    // lib.inc was solved on its own; once the top file has records of the solver of its own, the two
+    // of lib.inc are left out, with one hint at the first (17)
+    let top =
+        "* top\nR1 a b 1k\nR2 b 0 1k\n.include \"lib.inc\"\n* @RNL(type=\"generated\") { #R2 @PLACE(0, 8) }\n.end\n";
+    let lib = format!(
+        "{}* @RNL(type=\"generated\") {{ #R1 @TEXT(\"r\") }}
+",
+        solved("R1", (4, 0))
+    );
+    let r = read(&[("/w/top.sp", top), ("/w/lib.inc", &lib)]);
+    let lower = codes::GENERATED_OF_LOWER_FILE.to_string();
+    assert_eq!(shown(&r), [(Severity::Hint, lower.clone(), "lib.inc".to_string(), 2)]);
+    let hint = r.diagnostics().into_iter().find(|d| d.code == codes::GENERATED_OF_LOWER_FILE).unwrap();
+    assert_eq!(
+        hint.message,
+        "the records of the solver of lib.inc take no effect in this level, 2 from this one on: top.sp, which includes it, has its own (17)"
+    );
+    assert_eq!(at(&r, "R1"), None);
+    assert_eq!(at(&r, "R2"), Some((0.0, 8.0)));
+    // without them, or with only those whose circuit has changed, lib.inc's take effect
+    for top in [
+        top.replace("* @RNL(type=\"generated\") { #R2 @PLACE(0, 8) }\n", ""),
+        top.replace("type=\"generated\"", "type=\"generated\", circuit=\"0000000000000000\""),
+    ] {
+        let r = read(&[("/w/top.sp", &top), ("/w/lib.inc", &lib)]);
+        assert!(shown(&r).iter().all(|d| d.1 != lower), "{:?}", shown(&r));
+        assert_eq!(at(&r, "R1"), Some((4.0, 0.0)));
+    }
+}
+
+#[test]
+fn the_topmost_file_with_records_of_the_solver_overrides_every_file_below_it() {
+    // b.inc includes c.inc: b.inc's override c.inc's; the top file's, when it has them, override both
+    let top = "* top\nR1 a b 1k\nR2 b 0 1k\n.include \"b.inc\"\n.end\n";
+    let b = format!("{}.include \"c.inc\"\n", solved("R1", (4, 0)));
+    let c = solved("R2", (0, 4));
+    let r = read(&[("/w/top.sp", top), ("/w/b.inc", &b), ("/w/c.inc", &c)]);
+    let hints: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::GENERATED_OF_LOWER_FILE).collect();
+    assert_eq!(hints.len(), 1, "{:?}", shown(&r));
+    assert!(hints[0]
+        .message
+        .starts_with("the records of the solver of c.inc take no effect in this level, 1 from this one on: b.inc,"));
+    assert_eq!((at(&r, "R1"), at(&r, "R2")), (Some((4.0, 0.0)), None));
+    let top = top.replace(".end", "* @RNL(type=\"generated\") { #R2 @PLACE(0, 8) }\n.end");
+    let r = read(&[("/w/top.sp", &top), ("/w/b.inc", &b), ("/w/c.inc", &c)]);
+    let hints: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::GENERATED_OF_LOWER_FILE).collect();
+    assert_eq!(hints.len(), 2, "{:?}", shown(&r));
+    assert!(hints.iter().all(|h| h.message.contains(": top.sp, which includes it")));
+    assert!(hints[0].message.contains("of b.inc") && hints[1].message.contains("of c.inc"));
+    assert_eq!((at(&r, "R1"), at(&r, "R2")), (None, Some((0.0, 8.0))));
+}
+
+#[test]
+fn the_records_of_the_solver_of_files_side_by_side_all_take_effect() {
+    // neither file includes the other: both take effect, in the order of their include lines (2.2)
+    let top = "* top\nR1 a b 1k\nR2 b 0 1k\n.include \"a.inc\"\n.include \"b.inc\"\n.end\n";
+    let r = read(&[("/w/top.sp", top), ("/w/a.inc", &solved("R1", (4, 0))), ("/w/b.inc", &solved("R2", (0, 4)))]);
+    assert!(shown(&r).is_empty(), "{:?}", shown(&r));
+    assert_eq!((at(&r, "R1"), at(&r, "R2")), (Some((4.0, 0.0)), Some((0.0, 4.0))));
+}
