@@ -301,7 +301,11 @@ function integersControl(setting) {
     const label = setting.labels?.[k] ?? String(k + 1);
     setAttr(input, "aria-label", `${setting.key} ${label}`);
     inputs.push(input);
-    el.push(span("settings-element", label), input);
+    // (each box with its name, which a narrow dialog moves to the next row together, never breaking the name)
+    const pair = document.createElement("span");
+    pair.className = "settings-pair";
+    append(pair, span("settings-element", label), input);
+    el.push(pair);
   }
   return {
     el,

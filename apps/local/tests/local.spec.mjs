@@ -214,6 +214,25 @@ test("the chooser lists the machine's files, goes up and in, and opens the one c
   expect((await document(page)).path.replaceAll("\\", "/")).toMatch(/proj\/sim\/other\.sp$/);
 });
 
+test("in a window as narrow as an agent's browser panel, the chooser fits, with nothing past its sides", async ({ page }) => {
+  await page.setViewportSize({ width: 380, height: 800 });
+  await open(page);
+  await page.evaluate(() => { void window.viewer.command("open"); });
+  const dialog = page.locator("dialog.dialog[open]");
+  await expect(dialog.locator(".dialog-option").filter({ hasText: "other.sp" })).toHaveCount(1);
+  const box = await dialog.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(380);
+  expect(box.y + box.height).toBeLessThanOrEqual(800);
+  // each row of the list, and each button, within the dialog
+  for (const part of await dialog.locator(".dialog-option, .dialog-buttons button").all()) {
+    const b = await part.boundingBox();
+    expect(b.x).toBeGreaterThanOrEqual(box.x - 1);
+    expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(380);
+});
+
 test("Add Folder to PATH (with Sub-folders) chooses a folder of the machine, whose files the Library lists and opens, and no other folder is listed", async ({ page }) => {
   mkdirSync(join(work, "lib", "cells"), { recursive: true });
   mkdirSync(join(work, "lib", ".hidden"), { recursive: true });

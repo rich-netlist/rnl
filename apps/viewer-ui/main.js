@@ -22,7 +22,7 @@ import { showManifestLevel } from "./manifest-bar.js";
 import { offerDisplay } from "./display.js";
 import { restoreSession } from "./navigation.js";
 import {
-  setIndexHeight, setPane, setProblems, setProblemsHeight, setShowFailed, setSidebar, setSidebarWidth, phone, lowPhone,
+  defaultSidebarWidth, setIndexHeight, setPane, setProblems, setProblemsHeight, setShowFailed, setSidebar, setSidebarWidth, phone, lowPhone,
 } from "./panels.js";
 import { loadShell } from "./shell.js";
 import { startSolvePanel } from "./solve.js";
@@ -47,7 +47,7 @@ async function start() {
   }
   setBackground(load("background", "light"));
   startUsages();
-  setSidebarWidth(load("sidebar-width", 420));
+  setSidebarWidth(load("sidebar-width", defaultSidebarWidth()));
   setProblemsHeight(load("problems-height", 180));
   // a phone starts on the drawing's page; the side panel's is a tap away
   setSidebar(phone.matches ? false : load("sidebar-shown", true));

@@ -1444,7 +1444,10 @@ body.menubar-shown { grid-template-rows: auto minmax(0, 1fr) auto; }
 .settings { display: flex; flex-direction: column; gap: 10px; }
 .settings fieldset { display: flex; flex-direction: column; gap: 2px; }
 .settings-line { flex-wrap: wrap; column-gap: 12px; }
-.settings-label { display: flex; align-items: center; gap: 8px; }
+/* a row wraps in a narrow dialog (a side panel's width), a box with its name */
+.settings-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.settings-pair { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.settings-element { white-space: nowrap; }
 .settings-label .name { min-width: 8em; }
 .dialog-body .dialog-form .settings-label input[type="number"] { width: 9em; }
 /* a setting's own check box (a boolean), not the width of a text box, which WebKit shrinks to nothing in the row */
@@ -1463,6 +1466,8 @@ body.menubar-shown { grid-template-rows: auto minmax(0, 1fr) auto; }
 .settings-key { font-weight: 600; }
 .settings-label select { max-width: 14em; }
 .settings-label label { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
+/* a check box's caption that is a sentence wraps, on a row of its own in a narrow dialog, rather than run past it */
+.settings-label label.dialog-choice { white-space: normal; flex: 0 1 auto; min-width: 0; }
 .settings-label input[type="text"] { flex: 0 1 18em; min-width: 8em; }
 .settings-given { margin-top: 6px; }
 .settings-given-list { margin: 2px 0 0; padding-left: 18px; font-size: 12px; }
