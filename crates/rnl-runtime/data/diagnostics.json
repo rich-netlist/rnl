@@ -1777,15 +1777,6 @@
    ]
   },
   {
-   "number": "RNL3019",
-   "name": "keyword-scene-only-in-included-file",
-   "severity": "error",
-   "message": "the file level of an included file has no circuit: a statement that only draws a scene object has no level to draw in (6.1)",
-   "sections": [
-    "6.1"
-   ]
-  },
-  {
    "number": "RNL3020",
    "name": "keyword-scene-only-in-package",
    "severity": "error",
@@ -2201,15 +2192,6 @@
    "message": "a definition body cannot reference host objects; they come in through roles (6.9)",
    "sections": [
     "6.9"
-   ]
-  },
-  {
-   "number": "RNL3210",
-   "name": "ref-host-in-included-file",
-   "severity": "error",
-   "message": "the file level of an included file has no circuit of its own: host references fail (6.1)",
-   "sections": [
-    "6.1"
    ]
   },
   {
@@ -5346,6 +5328,16 @@
   }
  ],
  "retired": [
+  {
+   "number": "RNL3210",
+   "name": "ref-host-in-included-file",
+   "last": "0.6.5"
+  },
+  {
+   "number": "RNL3019",
+   "name": "keyword-scene-only-in-included-file",
+   "last": "0.6.5"
+  },
   {
    "number": "RNL5806",
    "name": "table-too-deep",

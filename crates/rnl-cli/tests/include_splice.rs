@@ -245,3 +245,29 @@ fn the_records_of_the_solver_of_files_side_by_side_all_take_effect() {
     assert!(shown(&r).is_empty(), "{:?}", shown(&r));
     assert_eq!((at(&r, "R1"), at(&r, "R2")), (Some((4.0, 0.0)), Some((0.0, 4.0))));
 }
+
+#[test]
+fn an_include_line_in_a_subcircuit_splices_into_that_subcircuit() {
+    // the nearest level above the included file with a circuit is the subcircuit: host references
+    // find its instances, and its records come at the place of the include line in its text (6.1, 2.2)
+    let top = "* top\nX1 a b cell\n.subckt cell p n\nR5 p m 1k\nR6 m n 1k\n* @RNL { #R5 @PLACE(0, 0) }\n\
+               .include \"cell.inc\"\n* @RNL { #R6 @PLACE(0, 8) }\n.ends cell\n.end\n";
+    let inc = "* cell\n* @RNL { #R5 @PLACE(4, 0); #R6 @PLACE(0, 4) }\n";
+    let r = read(&[("/w/top.sp", top), ("/w/cell.inc", inc)]);
+    let errors: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Error).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let cell = r.model.levels.iter().find(|l| l.title == "cell").expect("the level of the subcircuit");
+    let at = |name: &str| {
+        cell.objects.iter().find(|o| o.kind == "instance" && o.id == format!("#{name}")).and_then(|o| o.at)
+    };
+    assert_eq!(at("R5"), Some((4.0, 0.0)));
+    assert_eq!(at("R6"), Some((0.0, 8.0)));
+    // the same file included above the subcircuit splices into the top level, which has neither
+    let top = top.replace(
+        ".subckt cell p n\nR5 p m 1k\nR6 m n 1k\n* @RNL { #R5 @PLACE(0, 0) }\n.include \"cell.inc\"\n",
+        ".include \"cell.inc\"\n.subckt cell p n\nR5 p m 1k\nR6 m n 1k\n",
+    );
+    let r = read(&[("/w/top.sp", &top), ("/w/cell.inc", inc)]);
+    let errors: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Error).map(|d| (d.2, d.3)).collect();
+    assert_eq!(errors, [("cell.inc".to_string(), 2), ("cell.inc".to_string(), 2)], "{:?}", shown(&r));
+}

@@ -1705,18 +1705,13 @@ impl<'p> Interp<'p> {
             return Ok(LEVEL);
         }
         let Some(scene) = ctx.scene else {
-            if self.units[ctx.unit].kind == UnitKind::Package {
-                return self.fail(
-                    ctx,
-                    codes::REF_HOST_IN_PACKAGE,
-                    "a package has no circuit of its own: statements that name host objects fail (16.2)",
-                    e.start,
-                );
-            }
+            // only a package reads statements without a scene: an included file's records are read in
+            // the level that includes it (6.1)
+            debug_assert_eq!(self.units[ctx.unit].kind, UnitKind::Package);
             return self.fail(
                 ctx,
-                codes::REF_HOST_IN_INCLUDED_FILE,
-                "the file level of an included file has no circuit of its own: host references fail (6.1)",
+                codes::REF_HOST_IN_PACKAGE,
+                "a package has no circuit of its own: statements that name host objects fail (16.2)",
                 e.start,
             );
         };
@@ -2796,17 +2791,16 @@ impl<'p> Interp<'p> {
         }
     }
 
-    /// A statement that only draws a scene object, written where there is no circuit.
+    /// A statement that only draws a scene object, written where there is no circuit: in a package,
+    /// the only unit read without a scene (6.1, 16.2).
     pub(crate) fn scene_only<T>(&mut self, ctx: &Ctx, off: usize) -> R<T> {
-        if self.units[ctx.unit].kind == UnitKind::Package {
-            return self.fail(
-                ctx,
-                codes::KEYWORD_SCENE_ONLY_IN_PACKAGE,
-                "a statement that only draws a scene object has no level to draw in, in a package (16.2)",
-                off,
-            );
-        }
-        self.fail(ctx, codes::KEYWORD_SCENE_ONLY_IN_INCLUDED_FILE, "the file level of an included file has no circuit: a statement that only draws a scene object has no level to draw in (6.1)", off)
+        debug_assert_eq!(self.units[ctx.unit].kind, UnitKind::Package);
+        self.fail(
+            ctx,
+            codes::KEYWORD_SCENE_ONLY_IN_PACKAGE,
+            "a statement that only draws a scene object has no level to draw in, in a package (16.2)",
+            off,
+        )
     }
 
     /// A statement whose input is a selection: evaluated at its phase (8.2, 10.4).
