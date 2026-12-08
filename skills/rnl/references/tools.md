@@ -8,6 +8,7 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | Node 18 or later and a network | the npm package `@rich-netlist/runtime` | the same core as WebAssembly: a Document with diagnostics and an SVG for each level |
 | a person with a browser | the web viewer <https://rich-netlist.github.io/rnl/viewer/> | the drawing, the text and the problems list, with nothing to install |
 | Windows, Linux or macOS with a desktop session | the [desktop viewer downloads](https://rich-netlist.github.io/rnl/en/tools.html#desktop) | the same page in an app that reads local files, edits/saves text and solves as a preview; an agent can launch it with the netlist path |
+| an agent app with a browser panel | the [local viewer](#the-local-viewer-in-an-agents-browser-panel) `rnl-viewer-local` | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
 
 All four are the same core, so they read a file the same way. The language is a draft that changes between versions (0.x makes no promise of compatibility), and so does the toolkit. Core releases use `core-vX.Y.Z`: the CLI and npm package share X.Y.Z, independently of Viewer and language versions. Historical npm previews used `runtime-v0.1.0-preview.N`. The npm dist-tag `latest` follows the latest core release; install an exact version to pin one.
 
@@ -411,6 +412,58 @@ or generate a netlist does not require installing an application.
    from "drawing verified" when only process checks are possible. Do not invoke
    the repository's installer smoke tests for a normal installation: those tests
    uninstall the application afterward.
+
+## The local viewer in an agent's browser panel
+
+An agent app with a browser panel (one that shows a page beside the chat) can show
+the schematic of a netlist the agent writes or changes, there, with the local
+viewer `rnl-viewer-local`: the web viewer served on `127.0.0.1` by one program,
+which reads the netlist and what it includes from disk by their paths, notes when
+a file changes, and solves with the core's own solver
+([its README](https://github.com/rich-netlist/rnl/tree/main/apps/local#readme)).
+Use it when the user wants to see the drawing in the app; `rnl render` is enough
+for an SVG to look at once.
+
+1. **Get the program.** A `viewer-v*` release (found as for the desktop viewer,
+   below) has `rnl-viewer-local-VERSION-linux-x86_64.tar.gz` for Linux x86_64;
+   check it against the release's `SHA256SUMS.txt` before running it. Builds for
+   Windows and macOS are made in CI but not released yet: there, build it from an
+   RNL checkout (`node apps/web/build.mjs --no-solver`, then in `apps/local`,
+   `RNL_SITE_DIR=../web/dist cargo build --release`), or use the desktop viewer.
+2. **Start it once, in the background**, on the absolute path of the entry file:
+
+   ```sh
+   rnl-viewer-local --no-browser --reload-on-change /abs/path/top.sp
+   ```
+
+   With `--no-browser` it opens no window and prints the address to open,
+   `http://127.0.0.1:PORT/__start?t=TOKEN`, which works **once**. From the
+   Viewer release after 0.6.4 it is the **first line**, alone, and the text after
+   it gives the page's own address and the program's process id; in 0.6.4 and
+   before, take the line that matches that pattern, and the process id from the
+   way the program was started. `--reload-on-change` (also after 0.6.4) turns on
+   the page's File › Reload Changed Files Automatically for that run, without
+   saving it: the netlist shown is read again as soon as a file of it changes on
+   disk, keeping the level, the zoom and the selection, unless the page has
+   changes not saved. Without it, the page notes the change and F5 reads it
+   again. Nothing watches the page with `--no-browser`, so the program keeps
+   running while the panel is hidden.
+3. **Open that address in the browser panel.** The program goes on to
+   the page's own address, `http://127.0.0.1:PORT/?shell=local`, and the page
+   keeps the key of the session in that tab.
+4. **After changing the netlist**, the page reads it again by itself
+   (`--reload-on-change`), or reload the same tab (F5) or open the page's own
+   address in it. Never open the first address again: it has been used, and says
+   so. Keep the program and the page's own address for the rest of the work: do
+   not start another program for each look. A tab that was closed, or a new one,
+   has no key: start the program again then, and stop the old one.
+5. **Stop it when the work is done**, by its process id (or Ctrl-C in its
+   terminal), so that programs do not pile up.
+
+A panel that shows pages in an `iframe`, such as VS Code's Simple Browser, shows
+nothing: the page may not be framed. The page fits a panel 380 pixels wide and
+more; a narrow one shows the drawing and the side panel as two pages, switched at
+the bottom.
 
 ## Licences
 
