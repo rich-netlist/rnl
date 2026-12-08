@@ -383,6 +383,63 @@ impl Interp<'_> {
         }
         self.hint_undefined(s);
         self.tell_bound(s);
+        self.warn_port_counts(s);
+    }
+
+    /// One warning for each definition and node count of the level whose instances have not as
+    /// many nodes as the definition has ports: they are paired in order (6.4), so the last ports
+    /// have no node, or the last nodes have no port name. A bound name is told of by its binding
+    /// ([`Self::tell_bound`]), and a name that no file read defines by [`Self::hint_undefined`].
+    fn warn_port_counts(&mut self, s: SceneId) {
+        let mut groups: Vec<(crate::host::LevelId, usize, Vec<ObjId>)> = Vec::new();
+        let mut index: HashMap<(crate::host::LevelId, usize), usize> = HashMap::new();
+        for o in self.scenes[s].insts.clone() {
+            let inst = self.inst_of(o);
+            if !inst.is_subckt || self.doc.bound_of(inst).is_some() {
+                continue;
+            }
+            let Some(lv) = self.doc.subckt_of(inst) else { continue };
+            let nodes = inst.nodes.len();
+            if nodes == self.doc.levels[lv].ports.len() {
+                continue;
+            }
+            match index.get(&(lv, nodes)) {
+                Some(&at) => groups[at].2.push(o),
+                None => {
+                    index.insert((lv, nodes), groups.len());
+                    groups.push((lv, nodes, vec![o]));
+                }
+            }
+        }
+        for (lv, nodes, insts) in groups {
+            let level = &self.doc.levels[lv];
+            let (what, name, ports) =
+                (if level.circuit { "subcircuit" } else { "module" }, level.name.clone(), level.ports.clone());
+            let names: Vec<String> = insts.iter().map(|o| self.inst_of(*o).name.clone()).collect();
+            let first = self.inst_of(insts[0]).clone();
+            let shown = names.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+            let more = if names.len() > 8 { format!(" and {} more", names.len() - 8) } else { String::new() };
+            let verb = if names.len() == 1 { "has" } else { "have" };
+            let rest = if nodes < ports.len() {
+                let missing = &ports[nodes..];
+                match missing {
+                    [one] => format!("the port {one} has no node"),
+                    _ => format!("the ports {} have no node", missing.join(", ")),
+                }
+            } else {
+                format!("the nodes from {} on have no port name", ports.len() + 1)
+            };
+            self.sink.warning(
+                codes::SUBCKT_INSTANCE_PORTS,
+                format!(
+                    "{shown}{more} {verb} {nodes} {} and the {what} {name} has {} {}: they are paired in order; {rest}",
+                    if nodes == 1 { "node" } else { "nodes" },
+                    ports.len(),
+                    if ports.len() == 1 { "port" } else { "ports" }
+                ),
+                Some(Loc::line(first.file.clone(), first.line.max(1))),
+            );
+        }
     }
 
     /// Whether an instance names a subcircuit meant to stay outside a library read in place

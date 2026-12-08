@@ -4880,6 +4880,13 @@
    "sections": []
   },
   {
+   "number": "RNL9018",
+   "name": "subckt-instance-ports",
+   "severity": "warning",
+   "message": "{instances}[ and {n} more] {has|have} {nodes} {node|nodes} and the {subcircuit|module} {name} has {m} {port|ports}: they are paired in order; {the port {port} has no node|the ports {ports} have no node|the nodes from {k} on have no port name}",
+   "sections": []
+  },
+  {
    "number": "RNL9100",
    "name": "record-at-not-after-space",
    "severity": "warning",
