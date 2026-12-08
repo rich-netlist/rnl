@@ -27,6 +27,7 @@
 //! level put in place of the records of that level, in the file that holds it, with no merging and
 //! no other line changed.
 
+pub mod comments;
 mod error;
 pub use error::{Refusal, Written};
 pub mod form;
@@ -556,7 +557,7 @@ fn record(author: &str, statements: &[String], marker: &str) -> String {
 }
 
 /// The header record: on one line when it fits, else one statement a line.
-fn header(packages: &[String], marker: &str, version: &str) -> String {
+pub(crate) fn header(packages: &[String], marker: &str, version: &str) -> String {
     let statements: Vec<String> =
         std::iter::once(format!("@VERSION({})", form::quote(version))).chain(packages.iter().cloned()).collect();
     let one = format!("@RNL(type=\"header\") {{ {}}}", statements.join("; "));

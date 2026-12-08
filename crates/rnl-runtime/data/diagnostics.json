@@ -4499,6 +4499,62 @@
    "sections": []
   },
   {
+   "number": "RNL8412",
+   "name": "writeback-comment-not-found",
+   "severity": "error",
+   "message": "no comment record has the id {id} in {file}",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL8413",
+   "name": "writeback-comment-elsewhere",
+   "severity": "error",
+   "message": "the comment {id} is in {other}, not in {file}: a comment is changed in the file that holds it",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL8414",
+   "name": "writeback-comment-level-elsewhere",
+   "severity": "error",
+   "message": "the level {title} is in {other}, not in {file}: write the comment at a level of {file}, with scope= for a subcircuit below it",
+   "sections": [
+    "2.6",
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL8415",
+   "name": "writeback-comment-too-long",
+   "severity": "error",
+   "message": "the comment is not written: its {field} does not fit on a line of {n} characters, and a string cannot go on to the next line (2.2, 3.7)",
+   "sections": [
+    "2.2",
+    "3.7"
+   ]
+  },
+  {
+   "number": "RNL8416",
+   "name": "writeback-comment-no-place",
+   "severity": "error",
+   "message": "the comment is not written: {level} has no place for a record, lines {a} to {b} of {file} (2.2)",
+   "sections": [
+    "2.2"
+   ]
+  },
+  {
+   "number": "RNL8417",
+   "name": "writeback-comment-unread",
+   "severity": "error",
+   "message": "the comment is not written: {problems}",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
    "number": "RNL8500",
    "name": "status-constraints",
    "severity": "hint",

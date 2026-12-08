@@ -1,0 +1,526 @@
+//! Writing comment records (2.10) at the user's request: adding a comment or a reply, resolving or
+//! reopening one, changing its text, deleting it, and making a comment file for a netlist.
+//!
+//! Each change is made to one file, the entry of the reading, and to its comment records alone:
+//! every other byte of it stays as it is, line endings included, and no other file is touched. A
+//! tool changes comments only when its user asks (17). A new comment goes at the end of the level's
+//! own text, as any new record does ([`record_line`]), in the comment carrier of the file, in the
+//! standard form (4.3), its lines at most [`LINE`] characters long; a file without a header record
+//! gets one first, which stays the first record of the file (2.8). A comment that is changed keeps
+//! its place and its marks; its head is written anew in the standard form.
+//!
+//! The file is read again with the change, and nothing is written unless the comment reads back
+//! with no error in its lines. The time and the randomness of a new `id` are the caller's
+//! ([`Stamp`]), so that the same request writes the same text in a test, and a host such as a web
+//! page, where the library has neither, gives its own.
+
+use serde::Deserialize;
+
+use rnl_runtime::diag::{codes, Code, Severity, Sink};
+use rnl_runtime::host::{file_name, HostDocument, LevelId, LevelKind, Record};
+use rnl_runtime::source::{normalize, Layered, MemoryProvider, Provider};
+use rnl_runtime::syntax::{parse_record_head, Params, Value};
+use rnl_runtime::writeback::{add_header, carried, carrier, carrier_in_mode, record_line, record_type, Refused};
+use rnl_runtime::Options;
+
+use crate::form::{quote, wrap};
+use crate::replace::{Failure, Reading};
+use crate::{LINE, VERSION};
+
+/// A change to the comments of a file, as a request names it: `{"op": "add-comment", …}`.
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum CommentOp {
+    /// A new comment, at the end of a level of the file.
+    AddComment {
+        /// The title of the level the comment is written in, a subcircuit of the file by its name
+        /// or the file by its file name; None for the file level.
+        #[serde(default)]
+        level: Option<String>,
+        /// `scope=`: the subcircuit below the level that the comment is about (2.6), as a comment
+        /// file, which has no subcircuit of its own, writes a comment on one of its source.
+        #[serde(default)]
+        scope: Option<String>,
+        /// `anchor=`: what the comment is about, as a reference of RNL, such as `#M1`; None for
+        /// the level itself.
+        #[serde(default)]
+        anchor: Option<String>,
+        /// The words; a line break in them is written `\\`.
+        text: String,
+        /// `by=`: who wrote it.
+        #[serde(default)]
+        by: Option<String>,
+        /// The marks of its body, each a statement of RNL such as `@RECTANGLE {(-2, -3) (10, 6)}`.
+        #[serde(default)]
+        marks: Vec<String>,
+    },
+    /// An answer to the comment `to`, written after the last record of the level that holds it,
+    /// with its `scope`.
+    Reply {
+        to: String,
+        text: String,
+        #[serde(default)]
+        by: Option<String>,
+    },
+    /// `status=`: "resolved", or "open", which is the default and is written by leaving it out.
+    SetStatus { id: String, status: String },
+    /// New words for a comment.
+    EditText { id: String, text: String },
+    /// Take a comment out. Its replies stay, as comments without the one they answer.
+    DeleteComment { id: String },
+}
+
+/// What a new comment takes from its caller: `time=`, as `2026-12-07T10:02Z` ([`utc_minute`]), and
+/// a seed for its `id` ([`new_id`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub time: String,
+    pub seed: u64,
+}
+
+/// The new text of the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentWritten {
+    /// The path of the file, as the reading names it, `/`-separated.
+    pub path: String,
+    /// Its new text.
+    pub text: String,
+    /// The `id` of the comment written or changed.
+    pub id: String,
+}
+
+/// Make the change `op` to the comments of the file `reading.entry`, read with `files`.
+pub fn edit_comments(
+    reading: &Reading,
+    files: &dyn Provider,
+    op: &CommentOp,
+    stamp: &Stamp,
+) -> Result<CommentWritten, Failure> {
+    let mut sink = Sink::new();
+    let doc = rnl_view::read_host_with(reading.entry, reading.dialect, reading.formats, files, &mut sink)
+        .map_err(Failure::Unreadable)?;
+    let file = doc.main().file.clone();
+    let path = normalize(&doc.main().path);
+    let text = match doc.source(&file) {
+        Some(text) => text.to_string(),
+        None => files.read(&path).ok_or_else(|| Failure::Unreadable(format!("cannot read {path}")))?,
+    };
+    let options = Options { generated: true, problems: false, ..reading.options.clone() };
+    let reread = |new: &str| {
+        let memory = MemoryProvider::new().with(&path, new);
+        let both = Layered { layers: vec![&memory, files] };
+        rnl_view::interpret_with(reading.entry, reading.dialect, reading.formats, &both, &options)
+            .map_err(Failure::Unreadable)
+    };
+    let shown = file_name(&file).to_string();
+
+    let (id, text, lines) = match op {
+        CommentOp::AddComment { level, scope, anchor, text: words, by, marks } => {
+            let level = level_of(&doc, &file, level.as_deref())?;
+            let id = new_id(stamp.seed, &ids(&doc));
+            let fields = vec![
+                ("type", Some("comment".to_string())),
+                ("scope", scope.clone()),
+                ("anchor", anchor.clone()),
+                ("id", Some(id.clone())),
+                ("by", by.clone()),
+                ("time", Some(stamp.time.clone())),
+                ("text", Some(words_of(words)?)),
+            ];
+            let head = written_fields(&fields);
+            let (text, lines) = add(&doc, &file, &text, level, &head, marks, &reread)?;
+            (id, text, lines)
+        }
+        CommentOp::Reply { to, text: words, by } => {
+            let (level, parent) = comment(&doc, &file, to)?;
+            let id = new_id(stamp.seed, &ids(&doc));
+            let scope = head_of(parent)?.get("scope").and_then(string).map(str::to_string);
+            let fields = vec![
+                ("type", Some("comment".to_string())),
+                ("scope", scope),
+                ("reply", Some(to.clone())),
+                ("id", Some(id.clone())),
+                ("by", by.clone()),
+                ("time", Some(stamp.time.clone())),
+                ("text", Some(words_of(words)?)),
+            ];
+            let head = written_fields(&fields);
+            let (text, lines) = add(&doc, &file, &text, level, &head, &[], &reread)?;
+            (id, text, lines)
+        }
+        CommentOp::SetStatus { id, status } => {
+            let value = match status.as_str() {
+                "resolved" => Some(quote("resolved")),
+                "open" => None,
+                other => {
+                    return Err(refused(
+                        codes::EDIT_FIELD_INVALID,
+                        format!("status `{other}` is not open or resolved (2.10)"),
+                    ))
+                }
+            };
+            let (_, rec) = comment(&doc, &file, id)?;
+            let (text, lines) = change(&doc, &file, &text, rec, Some(("status", value)))?;
+            (id.clone(), text, lines)
+        }
+        CommentOp::EditText { id, text: words } => {
+            let value = Some(quote(&words_of(words)?));
+            let (_, rec) = comment(&doc, &file, id)?;
+            let (text, lines) = change(&doc, &file, &text, rec, Some(("text", value)))?;
+            (id.clone(), text, lines)
+        }
+        CommentOp::DeleteComment { id } => {
+            let (_, rec) = comment(&doc, &file, id)?;
+            let text = rnl_runtime::writeback::rewrite_record(&doc, &file, &text, rec, None);
+            (id.clone(), text, None)
+        }
+    };
+
+    // the file as it reads with the change: no error in the lines of the comment, and the comment
+    // there, once, or gone
+    let read = reread(&text)?;
+    if let Some((first, last)) = lines {
+        let mut problems: Vec<(u32, String)> = read
+            .diagnostics()
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .filter_map(|d| {
+                d.loc.as_ref().filter(|l| l.file == file && (first..=last).contains(&l.line)).map(|l| (l.line, d))
+            })
+            .map(|(line, d)| (line, d.message.clone()))
+            .collect();
+        problems.sort();
+        problems.dedup();
+        if let Some((line, message)) = problems.first() {
+            let more = if problems.len() > 1 { format!(", and {} more", problems.len() - 1) } else { String::new() };
+            return Err(refused(
+                codes::WRITEBACK_COMMENT_UNREAD,
+                format!("the comment is not written: line {line} of {shown}: {message}{more}"),
+            ));
+        }
+    }
+    let found = comments_with(&read.doc, &file, &id).len();
+    let expected = usize::from(lines.is_some());
+    if found != expected {
+        return Err(refused(
+            codes::WRITEBACK_COMMENT_UNREAD,
+            format!(
+                "the comment is not written: {shown} reads back with {found} comment records of the id {id}, not \
+                 {expected}"
+            ),
+        ));
+    }
+    Ok(CommentWritten { path, text, id })
+}
+
+/// The text of a comment file for the netlist `source`, a file name beside it, in `dialect`,
+/// "spice" or "spectre": a title, the include of the source, so that its levels and records are
+/// read as they are (6.1), and the header record (2.8). A Spectre comment file goes into Spectre's
+/// language first, as a file that is not a `.scs` file starts in SPICE's (2.2).
+pub fn comment_file(source: &str, dialect: &str) -> Result<String, Failure> {
+    if source.is_empty() || source.contains(['"', '\n', '\r']) {
+        return Err(refused(codes::EDIT_FIELD_INVALID, format!("`{source}` is not a file name a netlist includes")));
+    }
+    let header = crate::header(&[], "*", VERSION);
+    let lines = match dialect {
+        "spice" => vec![format!("* comments for {source}"), format!(".include \"{source}\""), format!("* {header}")],
+        "spectre" => vec![
+            format!("* comments for {source}"),
+            "simulator lang=spectre".to_string(),
+            format!("include \"{source}\""),
+            format!("// {header}"),
+        ],
+        other => {
+            return Err(refused(codes::EDIT_DIALECT_UNKNOWN, format!("dialect \"{other}\" is not spice or spectre")))
+        }
+    };
+    Ok(lines.iter().map(|l| format!("{l}\n")).collect())
+}
+
+/// A new `id`: six characters of `0-9a-z`, drawn from `seed`, and none of `taken`.
+pub fn new_id(seed: u64, taken: &[String]) -> String {
+    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut state = seed;
+    loop {
+        // splitmix64
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        let id: String = (0..6).map(|k| DIGITS[((z >> (k * 8)) % 36) as usize] as char).collect();
+        if !taken.contains(&id) {
+            return id;
+        }
+    }
+}
+
+/// A time as `time=` writes it, UTC to the minute, such as `2026-12-07T10:02Z`, from seconds since
+/// 1970-01-01 UTC.
+pub fn utc_minute(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // the civil date of a day count (Howard Hinnant's days_from_civil, inverted)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}Z", rest / 3600, rest % 3600 / 60)
+}
+
+fn refused(code: Code, message: impl Into<String>) -> Failure {
+    Failure::Refused(Refused { code, message: message.into() })
+}
+
+/// The words of a comment as `text=` holds them: a line break is `\\` (2.10, 13.6).
+fn words_of(words: &str) -> Result<String, Failure> {
+    let words = words.replace("\r\n", "\n").replace('\r', "\n");
+    if words.trim().is_empty() {
+        return Err(refused(codes::EDIT_FIELD_MISSING, "a comment has words: its text is empty (2.10)"));
+    }
+    Ok(words.split('\n').collect::<Vec<_>>().join("\\\\"))
+}
+
+/// The fields given, each as `name="value"`, in their order.
+fn written_fields(fields: &[(&str, Option<String>)]) -> Vec<(String, String)> {
+    fields.iter().filter_map(|(name, value)| Some((name.to_string(), quote(value.as_ref()?)))).collect()
+}
+
+fn string(v: &Value) -> Option<&str> {
+    match v {
+        Value::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The level of the file titled `title`, or its file level.
+fn level_of(doc: &HostDocument, file: &str, title: Option<&str>) -> Result<LevelId, Failure> {
+    let Some(title) = title else { return Ok(0) };
+    let named = |lv: &rnl_runtime::host::Level| {
+        lv.kind != LevelKind::Package
+            && (lv.title() == title || (lv.kind == LevelKind::Subckt && lv.same_name(&lv.name, title)))
+    };
+    if let Some(k) = doc.levels.iter().position(|lv| lv.file == file && named(lv)) {
+        return Ok(k);
+    }
+    let shown = file_name(file);
+    match doc.levels.iter().find(|lv| named(lv)) {
+        Some(lv) => Err(refused(
+            codes::WRITEBACK_COMMENT_LEVEL_ELSEWHERE,
+            format!(
+                "the level {title} is in {}, not in {shown}: write the comment at a level of {shown}, with scope= for \
+                 a subcircuit below it",
+                file_name(&lv.file)
+            ),
+        )),
+        None => {
+            Err(refused(codes::WRITEBACK_REPLACE_LEVEL_NOT_FOUND, format!("no level of {shown} is titled {title}")))
+        }
+    }
+}
+
+/// The head of a record, which a record that was read has.
+fn head_of(rec: &Record) -> Result<Params, Failure> {
+    parse_record_head(&rec.text)
+        .ok_or_else(|| refused(codes::WRITEBACK_COMMENT_UNREAD, "the comment record has no head it can be read by"))
+}
+
+/// The comment records of `file` whose `id` is `id`, each with its level.
+fn comments_with<'a>(doc: &'a HostDocument, file: &str, id: &str) -> Vec<(LevelId, &'a Record)> {
+    all_comments(doc).into_iter().filter(|(_, r)| r.file == file && id_of(r).as_deref() == Some(id)).collect()
+}
+
+/// The comment records of the reading, each once, with its level.
+fn all_comments(doc: &HostDocument) -> Vec<(LevelId, &Record)> {
+    let mut out: Vec<(LevelId, &Record)> = Vec::new();
+    for (k, lv) in doc.levels.iter().enumerate() {
+        for r in lv.records.iter().filter(|r| record_type(r) == "comment") {
+            // a file read twice, such as a library section selected twice, has its records once
+            if !out.iter().any(|(_, o)| (&o.file, o.lines) == (&r.file, r.lines)) {
+                out.push((k, r));
+            }
+        }
+    }
+    out
+}
+
+fn id_of(rec: &Record) -> Option<String> {
+    parse_record_head(&rec.text)?.get("id").and_then(string).map(str::to_string)
+}
+
+/// The `id`s of the comments of the reading, in all its files.
+fn ids(doc: &HostDocument) -> Vec<String> {
+    all_comments(doc).into_iter().filter_map(|(_, r)| id_of(r)).collect()
+}
+
+/// The comment `id` of `file`, with its level.
+fn comment<'a>(doc: &'a HostDocument, file: &str, id: &str) -> Result<(LevelId, &'a Record), Failure> {
+    if let Some(&found) = comments_with(doc, file, id).first() {
+        return Ok(found);
+    }
+    let shown = file_name(file);
+    match all_comments(doc).into_iter().find(|(_, r)| id_of(r).as_deref() == Some(id)) {
+        Some((_, r)) => Err(refused(
+            codes::WRITEBACK_COMMENT_ELSEWHERE,
+            format!(
+                "the comment {id} is in {}, not in {shown}: a comment is changed in the file that holds it",
+                file_name(&r.file)
+            ),
+        )),
+        None => {
+            Err(refused(codes::WRITEBACK_COMMENT_NOT_FOUND, format!("no comment record has the id {id} in {shown}")))
+        }
+    }
+}
+
+/// A comment record in the standard form, for the carrier `marker`: its head on one line when it
+/// fits, else broken after its commas; its marks one a line.
+fn record(head: &[(String, String)], marks: &[String], marker: &str) -> Result<String, Failure> {
+    // "* " carries the record
+    let width = LINE.saturating_sub(marker.len() + 1);
+    let fields: Vec<String> = head.iter().map(|(name, value)| format!("{name}={value}")).collect();
+    let open = format!("@RNL({}) {}", fields.join(", "), if marks.is_empty() { "{}" } else { "{" });
+    let mut out = wrap(&open, width, 2);
+    if let Some(long) = out.iter().find(|l| l.chars().count() > width) {
+        let field = head
+            .iter()
+            .find(|(name, value)| long.contains(&format!("{name}={value}")))
+            .map_or("head", |(name, _)| name.as_str());
+        return Err(refused(
+            codes::WRITEBACK_COMMENT_TOO_LONG,
+            format!(
+                "the comment is not written: its {field} does not fit on a line of {LINE} characters, and a string \
+                 cannot go on to the next line (2.2, 3.7)"
+            ),
+        ));
+    }
+    for (k, mark) in marks.iter().enumerate() {
+        let mark = if k + 1 < marks.len() { format!("{};", mark.trim()) } else { mark.trim().to_string() };
+        let lines = wrap(&mark, width.saturating_sub(2), 4);
+        if lines.iter().any(|l| l.chars().count() + 2 > width) {
+            return Err(refused(
+                codes::WRITEBACK_COMMENT_TOO_LONG,
+                format!(
+                    "the comment is not written: its mark `{mark}` does not fit on lines of {LINE} characters (2.2)"
+                ),
+            ));
+        }
+        out.extend(lines.into_iter().map(|l| format!("  {l}")));
+    }
+    if !marks.is_empty() {
+        out.push("}".into());
+    }
+    Ok(out.join("\n"))
+}
+
+/// The lines a change writes, the first and the last, 1-based.
+type Written = (String, Option<(u32, u32)>);
+
+/// Add a comment record at the end of `level`, giving the file a header record first when it has
+/// none.
+fn add(
+    doc: &HostDocument,
+    file: &str,
+    text: &str,
+    level: LevelId,
+    head: &[(String, String)],
+    marks: &[String],
+    reread: &dyn Fn(&str) -> Result<rnl_runtime::Interpretation, Failure>,
+) -> Result<Written, Failure> {
+    let with_header = add_header(doc, file, text, |marker| crate::header(&[], marker, VERSION));
+    let reading;
+    let doc = if with_header == text {
+        doc
+    } else {
+        reading = reread(&with_header)?;
+        &reading.doc
+    };
+    let text = with_header;
+    let at = record_line(doc, level, &text).map_err(|(a, b)| {
+        refused(
+            codes::WRITEBACK_COMMENT_NO_PLACE,
+            format!(
+                "the comment is not written: {} has no place for a record, lines {a} to {b} of {} (2.2)",
+                doc.levels[level].title(),
+                file_name(file)
+            ),
+        )
+    })?;
+    let marker = carrier_in_mode(doc, file, at, carrier(doc, file, &text));
+    let written = record(head, marks, marker)?;
+    let count = carried(&written, marker).len() as u32;
+    let new = rnl_runtime::writeback::append_record(doc, level, &text, &written);
+    Ok((new, Some((at, at + count - 1))))
+}
+
+/// Write the record `rec` again with the field `name` set to a value, or left out when None.
+fn change(
+    doc: &HostDocument,
+    file: &str,
+    text: &str,
+    rec: &Record,
+    set: Option<(&str, Option<String>)>,
+) -> Result<Written, Failure> {
+    let params = head_of(rec)?;
+    let mut head: Vec<(String, String)> = Vec::new();
+    for named in &params.named {
+        let value = match &named.value {
+            Value::Str(s) => quote(s),
+            Value::Num { text, .. } => text.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Word(w) => w.clone(),
+            Value::Arr(_) | Value::Hole(_) => {
+                return Err(refused(
+                    codes::WRITEBACK_COMMENT_UNREAD,
+                    format!("the comment is not changed: its field `{}` is not a string (2.10)", named.name),
+                ))
+            }
+        };
+        head.push((named.name.clone(), value));
+    }
+    if let Some((name, value)) = set {
+        let at = head.iter().position(|(n, _)| n == name);
+        match (at, value) {
+            (Some(k), Some(v)) => head[k].1 = v,
+            (Some(k), None) => {
+                head.remove(k);
+            }
+            // a new field goes before `text`, as the standard form writes it, or last
+            (None, Some(v)) => {
+                let k = head.iter().position(|(n, _)| n == "text").unwrap_or(head.len());
+                head.insert(k, (name.to_string(), v));
+            }
+            (None, None) => {}
+        }
+    }
+    // the body as it is written, from its `{`
+    let body = rec.text.get(params.end..).unwrap_or_default().trim_start();
+    let fields: Vec<String> = head.iter().map(|(name, value)| format!("{name}={value}")).collect();
+    let line = rec.lines.0;
+    let marker = carrier_in_mode(doc, file, line, carrier(doc, file, text));
+    let width = LINE.saturating_sub(marker.len() + 1);
+    let mut first = wrap(&format!("@RNL({})", fields.join(", ")), width, 2);
+    if first.iter().any(|l| l.chars().count() > width) {
+        return Err(refused(
+            codes::WRITEBACK_COMMENT_TOO_LONG,
+            format!(
+                "the comment is not written: its head does not fit on lines of {LINE} characters, and a string cannot \
+                 go on to the next line (2.2, 3.7)"
+            ),
+        ));
+    }
+    let mut body_lines = body.split('\n');
+    let opening = body_lines.next().unwrap_or("{}");
+    let last = first.pop().unwrap_or_default();
+    first.push(format!("{last} {opening}"));
+    // the lines after the first keep what follows their carrier, less the one space after it
+    first.extend(body_lines.map(|l| l.strip_prefix(' ').unwrap_or(l).to_string()));
+    let new = first.join("\n");
+    let count = new.lines().count() as u32;
+    let text = rnl_runtime::writeback::rewrite_record(doc, file, text, rec, Some(&new));
+    Ok((text, Some((line, line + count - 1))))
+}

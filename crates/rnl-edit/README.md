@@ -50,6 +50,41 @@ It refuses, giving no text, a `Failure::Refused` with the kind and the reason of
 
 `rnl replace-records` ([`rnl-cli`](../rnl-cli/README.md#replace-records)) and the `replace_records` request of the [WebAssembly binding](../../bindings/runtime-wasm/README.md#replacing-the-records-of-a-level) call it.
 
+## Comments
+
+Comment records (`type="comment"`, 2.10) are written only at the user's request (17), one change at a time, into one file:
+
+```rust
+pub fn comments::edit_comments(
+    reading: &replace::Reading,
+    files: &dyn Provider,
+    op: &comments::CommentOp,
+    stamp: &comments::Stamp,
+) -> Result<comments::CommentWritten, replace::Failure>
+```
+
+The file changed is the entry of `reading`, which may be the netlist itself or a comment file that includes it (`comment_file` below). The ops, which read from JSON as `{"op": "add-comment", …}`:
+
+- `add-comment`: `text`, and optionally `level` (a level of the file, by its title; the file level when left out), `scope` (a subcircuit below it, 2.6), `anchor` (a reference, such as `#M1`), `by`, and `marks`, each a graphic of RNL such as `@RECTANGLE {(-2, -3) (10, 6)}`. It goes at the end of the level's own text, as any new record does (`writeback::record_line`). A line break in `text` is written `\`. A file without a header record gets one first, with VERSION 0.4 (2.8).
+- `reply`: `to`, the `id` of the comment it answers, `text` and `by`. It goes at the end of the level that holds that comment, with its `scope`.
+- `set-status`: `id` and `status`, `resolved`, or `open`, which is written by leaving `status` out.
+- `edit-text`: `id` and `text`.
+- `delete-comment`: `id`. The replies to it stay.
+
+A new comment has a new `id`, six characters of `0-9a-z` that no comment of the reading has, and `time` from the `Stamp` the caller gives: `utc_minute(seconds)` writes a time as `2026-12-07T10:02Z`, and `seed` draws the `id` (`new_id`), so that a test writes the same text each time and a host such as a web page gives its own. The record is in the standard form: its head on one line when it fits in 132 characters, else broken after a comma; its marks one a line. A comment that is changed keeps its place, its marks as written and its other fields; its head is written anew. Every other byte of the file stays.
+
+It refuses, giving no text, with a kind from RNL8412 to RNL8417: no comment of the file has the `id`; the comment is in another file, such as the netlist that a comment file includes, where it is changed; the level is in another file (a comment file names a subcircuit of its netlist with `scope=`); a field does not fit on a line, as a string cannot go on to the next (2.2); the level has no place for a record; or the comment does not read, such as a mark that is not a graphic at literal coordinates: the file is read again with the change, and an error in its lines refuses. An empty `text` is RNL8604 and a `status` that is not `open` or `resolved` RNL8603.
+
+`comments::comment_file(source, dialect)` gives the text of a new comment file for the netlist `source`, a file name beside it: a title, its include, and the header record. In Spectre's dialect, it goes into Spectre's language first, as a file that is not a `.scs` file starts in SPICE's (2.2):
+
+```spice
+* comments for amp.sp
+.include "amp.sp"
+* @RNL(type="header") { @VERSION("0.4")}
+```
+
+Where such a file is kept and what it is named is the tool's choice.
+
 With `language_version="0.4"`, structured text and pin labels accept `kind:"sqrt"` with `radicand` runs, and the optional run style `upright`. The writer checks that a formula reads back with the same content and style. Expanded literal attributes with spaces or unsupported styled fragments may have no equivalent in the formula subset; provide their original `markup` instead of reconstructed `lines`. Such requests are refused rather than changing their text. Existing runs and the default output version keep their behavior.
 
 
