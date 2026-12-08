@@ -191,6 +191,8 @@ let solved = null;
 export default {
   ...shared,
   platform: "desktop",
+  // a file that changes on disk is read again at once in this run: --reload-on-change (disk-changes.js)
+  reloadOnChange: session.reloadOnChange === true,
   // a file of an earlier version of the language: the release of the old viewer, which has no local program, and the old
   // web viewer, where the file is opened by hand (old-version.js)
   oldViewer: "release-and-page",

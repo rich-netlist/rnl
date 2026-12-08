@@ -541,7 +541,11 @@ export default {
         watchFiles(paths) {
           fake.watched = paths;
         },
-        fileChanges: async (since) => fake.changesOnDisk ?? { version: since, changed: [] },
+        // (as the shells answer: what changed after the version `since` the page has, once)
+        fileChanges: async (since) => {
+          const changes = fake.changesOnDisk;
+          return changes && changes.version > since ? changes : { version: Math.max(since, changes?.version ?? 0), changed: [] };
+        },
         onCloseRequested(h) {
           closing = h;
         },

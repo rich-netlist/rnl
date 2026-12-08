@@ -422,6 +422,24 @@ test("Use Outdated Layouts shows a layout solved for an earlier circuit, which t
   expect(Object.keys(JSON.parse(settings)).filter((k) => /outdated|circuit/i.test(k))).toEqual([]);
 });
 
+test("--reload-on-change reads the netlist shown again at once when it changes on disk, keeping the selection, and is not kept", async ({ page, viewer }) => {
+  const file = join(work, "proj", "sim", "top.sp");
+  server.kill();
+  ({ child: server, base, address } = await start("--reload-on-change", file));
+  await open(page);
+  expect(await page.evaluate(() => window.viewer.checked("toggle-reload-changed"))).toBe(true);
+  await viewer.click("R2");
+  await viewer.selected("instance R2 in top.sp");
+  // another program (an agent, say) writes the file: the page reads it again by itself
+  writeFileSync(file, readFileSync(file, "utf8").replace("R2 b 0 1k\n", "R2 b 0 1k\nR3 b 0 2k\n"));
+  await page.waitForFunction(() => window.viewer.doc?.objects.some((o) => o.name.toLowerCase() === "r3"), null, { timeout: 30000 });
+  await expect(page.locator("#note")).toHaveText("top.sp changed on disk, and was read again.");
+  await viewer.selected("instance R2 in top.sp");
+  // for this run alone: the settings file has nothing of it
+  const settings = existsSync(join(work, "settings.json")) ? readFileSync(join(work, "settings.json"), "utf8") : "{}";
+  expect(JSON.parse(settings)["reload-changed"]).toBeUndefined();
+});
+
 test("the settings are kept in a file of the user's own, and survive the program", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("toggle-currents"));

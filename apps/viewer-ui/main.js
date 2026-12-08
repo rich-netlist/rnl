@@ -12,7 +12,7 @@ import { startNetlistColors } from "./netlist-colors.js";
 import { setBackground } from "./background.js";
 import { command, isChecked, runStartupShortcuts, setCheck, startCommands } from "./commands.js";
 import { closeRequested, note } from "./editor.js";
-import { watchDisk } from "./disk-changes.js";
+import { setReloadChanged, watchDisk } from "./disk-changes.js";
 import { dirtyPaths, unappliedPaths } from "./edits.js";
 import { gridState, setGrid } from "./grid.js";
 import { setHoverNames, setHoverRoles } from "./hover.js";
@@ -61,6 +61,8 @@ async function start() {
   setCheck("toggle-edit", false);
   // and Use Outdated Layouts is off at start, as the language reads (outdated-layouts.js)
   setCheck("toggle-outdated-layouts", false);
+  // a file that changed on disk is read again at once only when the user said so (the local program's --reload-on-change: for its run)
+  setReloadChanged(shell.reloadOnChange === true || load("reload-changed", false), { persist: false });
   setIndexHeight(load("index-height", 260));
   // the grid: dots at the integer points, and no axes, since the origin means nothing in particular
   setGrid({

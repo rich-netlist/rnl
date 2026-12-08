@@ -450,6 +450,7 @@ test.describe("with a native menu", () => {
       ["toggle-skeleton-symbols", false],
       ["toggle-skeleton-wires", false],
       ["toggle-outdated-layouts", false],
+      ["toggle-reload-changed", false],
     ];
     expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining(marks));
     await page.keyboard.press("Control+B");

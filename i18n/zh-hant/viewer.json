@@ -848,5 +848,8 @@
   "{0} MB": "{0} MB",
   "Use &Outdated Layouts": "使用過期佈局(&O)",
   "Use Outdated Layouts": "使用過期佈局",
-  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "仍要顯示為先前電路求解的佈局：求解 › 使用過期佈局。"
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "仍要顯示為先前電路求解的佈局：求解 › 使用過期佈局。",
+  "Reload Changed Files Auto&matically": "自動重新載入已變更的檔案(&M)",
+  "{0} changed on disk, and was read again.": "{0} 在磁碟上已變更，已重新載入。",
+  "{0} changed on disk, and is not read again while there are changes not saved or not applied. F5 reloads the netlist.": "{0} 在磁碟上已變更；有未儲存或未套用的變更時不會重新載入。按 F5 重新載入網表。"
 }

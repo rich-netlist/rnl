@@ -74,6 +74,8 @@ pub struct App {
     pub project_root: Mutex<Option<PathBuf>>,
     /// The folder of the public packages bundled beside the program, as it is on disk: read only.
     pub bundled: Option<PathBuf>,
+    /// `--reload-on-change`: the page reads a file that changes on disk again at once, in this run (not kept in the settings).
+    pub reload_on_change: bool,
 }
 
 impl App {
@@ -331,6 +333,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 "home": files::home().map(|h| files::page_path(&h)),
                 "allowed": app.roots.list().iter().map(|p| files::page_path(p)).collect::<Vec<_>>(),
                 "settings": app.settings.path().to_string_lossy(),
+                "reloadOnChange": app.reload_on_change,
             }),
         )),
         "/api/settings" if get => Ok(Response::json(
@@ -682,6 +685,7 @@ mod tests {
             last_solve: Default::default(),
             project_root: Mutex::new(None),
             bundled: None,
+            reload_on_change: false,
         };
         app.roots.allow_file(&top).unwrap();
         (app, token, dir)

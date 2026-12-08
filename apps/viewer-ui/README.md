@@ -117,6 +117,13 @@ from an older open cannot clear the newer open's indicator. Reduced-motion prefe
 Reload (F5) reads the document again with `{ fresh: true }`: no reading kept is used, and those it makes are kept
 (see [Reading the file shown alone](#reading-the-file-shown-alone)).
 
+Where the shell looks at files (the desktop and the local program), a file of the document shown that changes on disk is
+told of in a note (`disk-changes.js`). File › Reload Changed Files Automatically (`toggle-reload-changed`, kept in the
+settings as `reload-changed`, off by default; the shell's `reloadOnChange`, the local program's `--reload-on-change`,
+turns it on for a run without keeping it) reads it again at once instead, as Reload does, keeping the level, the view
+and the selection; not while the document has changes not saved or not applied, nor over a solve's preview, where the
+note says so. The web reads no file of a disk, and has no such item.
+
 Files over 200 lines keep their full text and lexical state but render only the viewport and 40
 overscan rows on each side. Diagnostics, selected statements, scope and not-drawn marks are attached
 to logical lines and reapplied to recycled rows. File switches, hierarchy/Problems jumps, sidebar
