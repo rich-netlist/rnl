@@ -120,7 +120,8 @@ jobs:
         run: |
           name="rnl-viewer-local-$VERSION-$PLATFORM"
           work="$RUNNER_TEMP/package"
-          mkdir -p "$work" packages
+          # (local-packages/, not packages/: the repository has a packages/ folder of its own, the npm package)
+          mkdir -p "$work" local-packages
           lay() { # DIRECTORY: the program, its README and the licences (those of the fonts and files that the page carries)
             mkdir -p "$1"
             cp "apps/local/target/release/$EXE" "$1/$EXE"
@@ -134,16 +135,16 @@ jobs:
           test -f "$work/$name-with-packages/public-packages/public-packages.json"
           for dir in "$name" "$name-with-packages"; do
             if [ "$PLATFORM" = windows-x64 ]; then
-              (cd "$work" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/packages/$dir.zip" "$dir")
+              (cd "$work" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/local-packages/$dir.zip" "$dir")
             else
-              tar -C "$work" -czf "packages/$dir.tar.gz" "$dir"
+              tar -C "$work" -czf "local-packages/$dir.tar.gz" "$dir"
             fi
           done
           # (sha256sum on Windows, shasum on macOS)
-          sums=$(cd packages && { command -v sha256sum >/dev/null && sha256sum ./* || shasum -a 256 ./*; })
+          sums=$(cd local-packages && { command -v sha256sum >/dev/null && sha256sum ./* || shasum -a 256 ./*; })
           # ("HASH  NAME", as sha256sum -c reads it: without the ./, and the * of Windows's binary mode)
-          echo "$sums" | sed 's| [ *]\{0,1\}\./|  |' > packages/SHA256SUMS.txt
-          cat packages/SHA256SUMS.txt
+          echo "$sums" | sed 's| [ *]\{0,1\}\./|  |' > local-packages/SHA256SUMS.txt
+          cat local-packages/SHA256SUMS.txt
       - name: The package runs as it is unpacked, and the one with packages has them beside the program
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -154,9 +155,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unpacked"
           for dir in "$name" "$name-with-packages"; do
             if [ "$PLATFORM" = windows-x64 ]; then
-              7z x -bso0 "packages/$dir.zip" -o"$RUNNER_TEMP/unpacked"
+              7z x -bso0 "local-packages/$dir.zip" -o"$RUNNER_TEMP/unpacked"
             else
-              tar -xzf "packages/$dir.tar.gz" -C "$RUNNER_TEMP/unpacked"
+              tar -xzf "local-packages/$dir.tar.gz" -C "$RUNNER_TEMP/unpacked"
             fi
             "$RUNNER_TEMP/unpacked/$dir/$EXE" --version
           done
@@ -165,6 +166,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-packages-${{ matrix.platform }}
-          path: packages/
+          path: local-packages/
           if-no-files-found: error
           retention-days: 14
