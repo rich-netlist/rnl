@@ -14,8 +14,8 @@
 //!
 //! [`sig2`] is the hash of chapter 17 over a problem: `sig2:` then two digests of 16 hexadecimal
 //! digits joined by `.`, the first of the solver's input, the second of the solver's options. A
-//! viewer without a solver computes the first and compares only it ([`same_input`]), also for a
-//! `sig1` hash that tools wrote before, over the problem without its nets.
+//! viewer without a solver computes the first and compares only it ([`same_input`]). A hash with
+//! any other tag, such as the `sig1` that tools wrote before, is not compared.
 
 use crate::diag::Loc;
 use crate::geom::{fmt_num, Orient, Pt};
@@ -1025,9 +1025,6 @@ pub fn written_lit(v: &Lit) -> String {
 
 // ---------------------------------------------------------------------------- the hash (17)
 
-/// The tag of the algorithm (17).
-pub const SIG1: &str = "sig1";
-
 /// The 64-bit FNV-1a hash of some bytes.
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1038,19 +1035,13 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-/// The tag of the algorithm that a solver writes now (17): that of [`SIG1`], with the nets.
+/// The tag of the algorithm that a solver writes (17).
 pub const SIG2: &str = "sig2";
 
 /// The digest of the solver's input: 16 hexadecimal digits over [`canonical`]. A viewer without
 /// a solver computes it from a problem built without the generated records ([`crate::Options::solver`]).
 pub fn input_digest(p: &LevelProblem) -> String {
     format!("{:016x}", fnv1a(canonical(p).as_bytes()))
-}
-
-/// The digest of the input that a `sig1` hash gives: over [`canonical_sig1`], without the nets.
-/// Tools read it and no longer write it.
-pub fn input_digest_sig1(p: &LevelProblem) -> String {
-    format!("{:016x}", fnv1a(canonical_sig1(p).as_bytes()))
 }
 
 /// The digest of the solver's options: 16 hexadecimal digits over the options as the solver
@@ -1075,37 +1066,34 @@ pub fn options_digest(options: &str) -> String {
 /// counting as one without a reference: they follow from the text, which the check of the record
 /// of the solver covers (5.9).
 ///
-/// `sig2` is `sig1` with the nets of the level (6.3): each net, the pins on it, the wires and the
-/// ROUTEs on it, its place among the ports, and the nets of each object, so that connecting a
-/// terminal elsewhere changes it. A record with a `sig1` hash, written before, is still compared,
-/// over what that hash covers ([`same_input`]).
+/// The nets of the level (6.3) are in it too: each net, the pins on it, the wires and the ROUTEs
+/// on it, its place among the ports, and the nets of each object, so that connecting a terminal
+/// elsewhere changes it.
 pub fn sig2(p: &LevelProblem, solver_options: &str) -> String {
     format!("{SIG2}:{}.{}", input_digest(p), options_digest(solver_options))
 }
 
 /// Does a `hash` written in a record head match the input of the level now? Only the input
-/// digest is compared: a viewer does not know the solver's options. A `sig2` hash is compared
-/// with [`input_digest`]; a `sig1` hash, which tools wrote before and no longer write, with
-/// [`input_digest_sig1`], what it covers, so that a record written so reads as it did. None when
-/// the value is neither, which a tool does not compare (17).
+/// digest is compared: a viewer does not know the solver's options. None when the value is not
+/// a `sig2` hash, which a tool does not compare (17): the `sig1` hash that tools wrote before is
+/// such a value.
 pub fn same_input(hash: &str, p: &LevelProblem) -> Option<bool> {
-    let (digest, rest): (fn(&LevelProblem) -> String, &str) = match hash.split_once(':') {
-        Some((SIG2, rest)) => (input_digest, rest),
-        Some((SIG1, rest)) => (input_digest_sig1, rest),
+    let rest = match hash.split_once(':') {
+        Some((SIG2, rest)) => rest,
         _ => return None,
     };
     let input = rest.split('.').next()?;
     if input.len() != 16 || !input.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    Some(input.eq_ignore_ascii_case(&digest(p)))
+    Some(input.eq_ignore_ascii_case(&input_digest(p)))
 }
 
-/// The canonical text of a problem that [`input_digest`] hashes: that of [`canonical_sig1`], then
-/// the nets, each net's name, reference, pins, wires, ROUTEs and place among the ports, and the
-/// nets of each object.
+/// The canonical text of a problem that [`input_digest`] hashes: that of [`canonical_without_nets`],
+/// then the nets, each net's name, reference, pins, wires, ROUTEs and place among the ports, and
+/// the nets of each object.
 pub fn canonical(p: &LevelProblem) -> String {
-    let mut c = Canon(canonical_sig1(p));
+    let mut c = Canon(canonical_without_nets(p));
     c.word("nets");
     for n in &p.nets {
         c.str(&n.name);
@@ -1207,10 +1195,9 @@ pub fn canonical(p: &LevelProblem) -> String {
     c.0
 }
 
-/// The canonical text of a problem that a `sig1` hash covers ([`input_digest_sig1`]): every field
-/// but those that say where things are written and the nets, in a fixed order, numbers by
-/// [`fmt_num`] and strings quoted.
-pub fn canonical_sig1(p: &LevelProblem) -> String {
+/// The first part of [`canonical`]: every field but those that say where things are written and
+/// the nets, in a fixed order, numbers by [`fmt_num`] and strings quoted.
+fn canonical_without_nets(p: &LevelProblem) -> String {
     let mut c = Canon(String::new());
     c.word("level");
     c.str(&p.title);
@@ -1662,7 +1649,7 @@ impl Canon {
                     self.str(s);
                 }
             }
-            // numbers are left out of the hash (`sig2`, and `sig1` before it)
+            // numbers are left out of the hash (`sig2`)
             Reference::Number { .. } | Reference::GeneratedNumber { .. } | Reference::Anonymous => {
                 self.word("anonymous")
             }
@@ -1772,9 +1759,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hash_of_sig1_is_compared_over_what_it_covers() {
-        // a record written before sig2 has a sig1 hash, over the problem without its nets: it is
-        // compared over that, so that it reads as it did; a sig2 hash covers the nets too
+    fn a_hash_of_sig1_is_not_compared() {
+        // a record written before sig2 may have a sig1 hash, over the problem without its nets:
+        // it is not compared, as any other tag (17); a sig2 hash covers the nets
         let net = |name: &str, port: Option<usize>| ProblemNet {
             name: name.into(),
             reference: Reference::Name(format!("&{name}")),
@@ -1811,14 +1798,13 @@ mod tests {
             currents: Vec::new(),
             ids: ProblemIds::default(),
         };
-        let old = format!("{SIG1}:{}.{}", input_digest_sig1(&p), options_digest("o"));
-        assert_eq!(same_input(&old, &p), Some(true));
-        assert!(canonical(&p).starts_with(&canonical_sig1(&p)) && canonical(&p) != canonical_sig1(&p));
-        // the nets changed: the sig2 hash sees it, the sig1 hash does not cover them
+        let old = format!("sig1:{:016x}.{}", fnv1a(canonical_without_nets(&p).as_bytes()), options_digest("o"));
+        assert_eq!(same_input(&old, &p), None);
+        assert!(canonical(&p).starts_with(&canonical_without_nets(&p)) && canonical(&p) != canonical_without_nets(&p));
+        // the nets changed: the sig2 hash sees it
         let other = LevelProblem { nets: vec![net("a", Some(0))], ..p.clone() };
+        assert_eq!(same_input(&sig2(&p, "o"), &p), Some(true));
         assert_eq!(same_input(&sig2(&p, "o"), &other), Some(false));
-        assert_eq!(same_input(&old, &other), Some(true));
-        let renamed = LevelProblem { title: "u.sp".into(), ..p.clone() };
-        assert_eq!(same_input(&old, &renamed), Some(false));
+        assert_eq!(same_input(&old, &other), None);
     }
 }

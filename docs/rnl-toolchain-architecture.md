@@ -149,7 +149,7 @@ This section was originally the model set by the review discussion. Standard 0.2
     - With no limit, or when no decision reaches the limit, the result is the one defined above; when the limit is reached, the result may differ from it, and from run to run.
 - **The hash only gives a hint (chapter 17).**
   - The hash is computed from the level's actual input after inheritance: the rules that flow down and take effect, the symbols chosen, the versions of the packages and the solver options, not the records of the solver or metadata.
-  - The algorithm belongs to the tool, and the value carries an algorithm label. The toolkit's `sig1` has two parts, `sig1:<input>.<options>`; the viewer does not know the solver options used then and compares only the input part.
+  - The algorithm belongs to the tool, and the value carries an algorithm label. The toolkit's `sig2` has two parts, `sig2:<input>.<options>`, and a `sig1` hash that it wrote before is not compared; the viewer does not know the solver options used then and compares only the input part.
   - When it does not match, the old result takes effect as usual, and the viewer suggests solving again.
   - Draft 0.3 also has the `numbering` check value, defined by the standard, which only answers "do the numbers still point right": when it does not match, the statements that use numbers take no effect, those objects go back to waiting to be solved, and the rest are as usual.
 - **The user's changes (14.8, chapter 17).**

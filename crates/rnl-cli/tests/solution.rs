@@ -259,7 +259,7 @@ fn a_solution_reads_back_as_it_was_solved() {
         placements: vec![Placement { object: bend, x: Some(1.0), y: Some(1.0), orient: None }],
         ..Solution::default()
     };
-    let written = write_record(back, &again, "rnl-solver test", "sig1:0000000000000000.0000000000000000");
+    let written = write_record(back, &again, "rnl-solver test", "sig2:0000000000000000.0000000000000000");
     assert_eq!(
         written.unsolved.iter().map(|u| u.to_string()).collect::<Vec<_>>(),
         ["the position of (8, 25): it is an object of a record of the solver, which this record replaces: a solver reads the level without them (2.8)"]
@@ -370,7 +370,7 @@ fn the_writer_says_what_it_does_not_write_and_what_a_solver_should_not_do() {
         placements: vec![Placement { object: 0, x: Some(f64::INFINITY), y: Some(0.0), orient: None }],
         ..Solution::default()
     };
-    let written = write_record(p, &solution, "rnl-solver test", "sig1:0000000000000000.0000000000000000");
+    let written = write_record(p, &solution, "rnl-solver test", "sig2:0000000000000000.0000000000000000");
     assert_eq!(written.notes.len(), 2, "{:?}", written.notes);
     assert!(written.notes[0].starts_with("the route of %w: the wire is not \"auto\" but \"manhattan\""));
     assert!(written.notes[1].starts_with("the route of %v does not keep the points of the wire in order"));
@@ -440,7 +440,7 @@ fn a_position_on_one_axis_is_written_on_that_axis_alone() {
         ],
         ..Solution::default()
     };
-    let written = write_record(p, &solution, "rnl-solver test", "sig1:0000000000000000.0000000000000000");
+    let written = write_record(p, &solution, "rnl-solver test", "sig2:0000000000000000.0000000000000000");
     assert!(written.unsolved.is_empty(), "{:?}", written.unsolved);
     for statement in ["#R1 @PLACE(x=4)", "#R2 @PLACE(y=-2)", "#R3 @PLACE(1, 2)", "%p @PLACE(x=7)"] {
         assert!(written.record.contains(statement), "{statement}\n{}", written.record);
