@@ -183,6 +183,21 @@ pub struct Header {
     pub circuit: Option<(String, usize)>,
     /// Host sections on which this record acts (2.8); ALL when no field is written.
     pub languages: Languages,
+    /// The fields of a comment record (2.10), those written right; None in another record.
+    pub comment: Option<CommentHead>,
+}
+
+/// The fields of the head of a comment record that are written right (2.8, 2.10).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommentHead {
+    pub text: Option<String>,
+    pub anchor: Option<String>,
+    pub id: Option<String>,
+    pub by: Option<String>,
+    pub time: Option<String>,
+    pub reply: Option<String>,
+    /// `status="resolved"`.
+    pub resolved: bool,
 }
 
 impl Default for Header {
@@ -194,6 +209,7 @@ impl Default for Header {
             numbering: None,
             circuit: None,
             languages: Languages::ALL,
+            comment: None,
         }
     }
 }
@@ -1099,9 +1115,11 @@ impl Interp<'_> {
                 self.note_failed(Some(rec), 0, n, false);
                 continue;
             }
-            if header.type_ == "comment" {
+            if let Some(head) = header.comment.as_ref().filter(|_| header.type_ == "comment") {
                 // a comment record is not interpreted as RNL of the level: it makes no objects,
-                // binds no names and states no facts, so it is no input of the solver (2.10)
+                // binds no names and states no facts, so it is no input of the solver; it is read
+                // for the comment list of its level (2.10)
+                self.read_comment(u, rec, &ast, header.scope.as_deref(), head);
                 continue;
             }
             // `$` aliases replace whole name tokens, in references and bindings alike (16.5)
@@ -1486,7 +1504,7 @@ impl Interp<'_> {
                     h.circuit = Some((v.clone(), n.off));
                     circuit_at = Some(loc);
                 }
-                name if COMMENT_FIELDS.contains(&name) => comment_fields.push((n.name.clone(), loc)),
+                name if COMMENT_FIELDS.contains(&name) => comment_fields.push((n.name.clone(), v.clone(), loc)),
                 _ => {}
             }
         }
@@ -1504,8 +1522,25 @@ impl Interp<'_> {
             }
             h.priority = None;
             (h.numbering, numbering_at, h.circuit, circuit_at, language_value) = (None, None, None, None, None);
+            let mut head = CommentHead::default();
+            for (name, value, _) in comment_fields {
+                let field = match name.as_str() {
+                    "text" => &mut head.text,
+                    "anchor" => &mut head.anchor,
+                    "id" => &mut head.id,
+                    "by" => &mut head.by,
+                    "time" => &mut head.time,
+                    "reply" => &mut head.reply,
+                    _ => {
+                        head.resolved = value == "resolved";
+                        continue;
+                    }
+                };
+                *field = Some(value);
+            }
+            h.comment = Some(head);
         } else {
-            for (name, loc) in comment_fields {
+            for (name, _, loc) in comment_fields {
                 self.diag_in(
                     Severity::Error,
                     codes::RECORD_HEADER_COMMENT_FIELD,

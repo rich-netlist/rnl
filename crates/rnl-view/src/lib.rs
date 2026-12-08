@@ -52,9 +52,9 @@ pub use constraints::{
     LevelConstraints, SolverLiteral, SolverSettingView,
 };
 pub use document::{
-    AutoIncludeCandidate, BoundTo, Child, Diagnostic, Document, Drawings, FileHints, FileRest, Hit, InspectedLabel,
-    InspectedPin, InspectedSymbol, Level, LevelHint, MemberOf, NetLabel, Object, PinObject, RoleOf, RuleAt, SourceFile,
-    SourceInclude, Span, Unplaced, UnplacedDrawing, Usage, UsageRole,
+    AutoIncludeCandidate, BoundTo, Child, Comment, CommentMark, Diagnostic, Document, Drawings, FileHints, FileRest,
+    Hit, InspectedLabel, InspectedPin, InspectedSymbol, Level, LevelHint, MemberOf, NetLabel, Object, PinObject,
+    RoleOf, RuleAt, SourceFile, SourceInclude, Span, Unplaced, UnplacedDrawing, Usage, UsageRole,
 };
 pub use file_result::{
     core_version, FileCall, FileChild, FileInput, FileInputs, FileOutline, FileResult, FileSymbols, SubcktSymbol,
@@ -1674,6 +1674,34 @@ R1 p q 1k
         ];
         assert_eq!(keys, want);
         assert_eq!(v["missing"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn the_comments_of_a_level_are_in_the_document_and_not_in_its_drawing() {
+        let text = "* a\nR1 a b 1k\n* @RNL { #R1 @PLACE(3, 4) }\n\
+            * @RNL(type=\"comment\", anchor=\"#R1\", id=\"k3f9ab\", by=\"reviewer\", text=\"Why 1k?\") {\n\
+            *   @RECTANGLE(fill=\"none\") {(-2, -3) (10, 6)}\n\
+            * }\n.end\n";
+        let options = BuildOptions { primitives: true, ..BuildOptions::default() };
+        let level = |files: &MemoryProvider| {
+            let d = build("a.sp", files, &options).unwrap();
+            serde_json::to_value(&d).unwrap()["levels"][0].clone()
+        };
+        let l = level(&MemoryProvider::new().with("a.sp", text));
+        let comment = serde_json::json!({
+            "id": "k3f9ab", "reply": null, "by": "reviewer", "time": null, "resolved": false, "text": "Why 1k?",
+            "anchor": "#R1", "target": "#R1", "origin": [3.0, 4.0],
+            "marks": [{"kind": "RECTANGLE", "points": [[-2.0, -3.0], [10.0, 6.0]], "text": null, "params": {"fill": "none"}}],
+            "file": "a.sp", "file_index": 0, "line": 4
+        });
+        assert_eq!(l["comments"], serde_json::json!([comment]));
+        // a level without comments has no key, and the drawing is the same as without the record:
+        // host comments in its place keep the lines
+        let plain = "* a\nR1 a b 1k\n* @RNL { #R1 @PLACE(3, 4) }\n* remark\n* remark\n* remark\n.end\n";
+        let without = level(&MemoryProvider::new().with("a.sp", plain));
+        assert!(without.get("comments").is_none());
+        assert_eq!(l["primitives"], without["primitives"]);
+        assert_eq!(l["svg"], without["svg"]);
     }
 
     #[test]

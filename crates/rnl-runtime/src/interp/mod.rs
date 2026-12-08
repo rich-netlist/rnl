@@ -13,6 +13,7 @@ mod bindings;
 mod body_rules;
 mod bound_symbols;
 pub mod catalog;
+mod comments;
 mod conflicts;
 mod constraints;
 mod conversions;
@@ -493,6 +494,8 @@ pub struct Interp<'p> {
     pub(crate) rec_header: HashMap<RecId, Rc<Header>>,
     /// Qualified package records whose checks need the final effective package graph (2.8).
     pub(crate) pending_language_records: Vec<RecId>,
+    /// The comment records read, for the comment lists of their levels (2.10).
+    pub(crate) comments: Vec<comments::PendingComment>,
     pub(crate) host_languages: languages::HostLanguages,
     /// The objects that may be numbered, as they were made, and each one's index there (5.9).
     pub(crate) births: Vec<Birth>,
@@ -711,6 +714,7 @@ impl<'p> Interp<'p> {
             checking_path: None,
             rec_header: HashMap::new(),
             pending_language_records: Vec::new(),
+            comments: Vec::new(),
             host_languages: languages::HostLanguages::default(),
             births: Vec::new(),
             birth_of: HashMap::new(),
@@ -1421,8 +1425,9 @@ impl<'p> Interp<'p> {
             Model::default()
         } else {
             self.check_auto_wire_geometry();
-            let model = self.build_model();
+            let mut model = self.build_model();
             self.hint_crowded_nodes(&model);
+            self.place_comments(&mut model);
             model
         };
         // the objects of the authored records for another reading (5.9): a reading that counts

@@ -424,6 +424,53 @@ pub struct LevelView {
     /// The junction dots of a 0.4 level (14.10); None in a level before 0.4, and when no definition
     /// is selected.
     pub junction: Option<JunctionInfo>,
+    /// The comment records of the level (2.10), those written for it with scope= in a level above
+    /// included, ordered by `time`, then by the text. They are not part of the drawing: nothing
+    /// above draws them, and an export leaves them out.
+    pub comments: Vec<CommentView>,
+}
+
+/// A comment record of a level (2.10).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommentView {
+    pub id: Option<String>,
+    /// The `id` of the comment it answers.
+    pub reply: Option<String>,
+    pub by: Option<String>,
+    pub time: Option<String>,
+    /// `status="resolved"`; otherwise the comment is open.
+    pub resolved: bool,
+    /// Its words, each `\\` of `text` a line break.
+    pub text: String,
+    /// What it is about, as `anchor` writes it; none for the level.
+    pub anchor: Option<String>,
+    /// What the anchor names in the level: the id of an object (`ObjectInfo::id`) or of a point
+    /// (`PointInfo::id`), or a net, `&name`; none when there is no anchor or it is not found.
+    pub target: Option<String>,
+    /// Where the offsets of its marks start, in scene units: where the anchor is drawn, `(0, 0)`
+    /// for a net and for the level. None when the marks are not drawn: the anchor is not found or
+    /// has no position in this reading.
+    pub origin: Option<Pt>,
+    /// The marks of its body, in the order written, at their offsets.
+    pub marks: Vec<CommentMark>,
+    /// The file of the record and the line it starts on.
+    pub file: String,
+    pub line: u32,
+}
+
+/// A mark in the body of a comment record: a graphic at literal coordinates (2.10).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommentMark {
+    /// Its keyword: "TEXT", "LINE", "RECTANGLE", "CIRCLE", "ELLIPSE", "ARC" or "BEZIER".
+    pub kind: &'static str,
+    /// Its points as written: offsets from the comment's origin, following the anchor's translation
+    /// and not its rotation or mirroring.
+    pub points: Vec<Pt>,
+    /// TEXT's text, as written.
+    pub text: Option<String>,
+    /// Its parameters as written, those that are wrong left out: `width`, `fill`, `halign`, the
+    /// style properties and the like.
+    pub params: Vec<(String, Lit)>,
 }
 
 /// The definition of a 0.4 level's junction dots ([`LevelView::junction`]): the one that

@@ -144,6 +144,59 @@ pub struct Level {
     /// its symbol drawn alone, in the order of the netlist (their number is the one `status`
     /// gives).
     pub unplaced: Vec<Unplaced>,
+    /// The comment records of the level (2.10), ordered by `time`, then by the text; left out when
+    /// it has none. They are not part of the drawing: neither `svg` nor `primitives` draws them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<Comment>>", optional))]
+    pub comments: Vec<Comment>,
+}
+
+/// A comment record of a level ([`Level::comments`], 2.10).
+#[derive(Serialize, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Comment {
+    pub id: Option<String>,
+    /// The `id` of the comment it answers.
+    pub reply: Option<String>,
+    pub by: Option<String>,
+    /// An ISO 8601 time in UTC, as written.
+    pub time: Option<String>,
+    /// `status="resolved"`; otherwise the comment is open.
+    pub resolved: bool,
+    /// Its words, with a line break where `text` writes `\\`.
+    pub text: String,
+    /// What it is about, as `anchor` writes it; null for the level.
+    pub anchor: Option<String>,
+    /// What the anchor names in the level, as the runtime's model names it: an object such as
+    /// `#M1` or `%dp1`, a terminal such as `#M1:2`, a point or a net such as `&vout`; null when
+    /// there is no anchor or it is not found.
+    pub target: Option<String>,
+    /// In scene units, y up: where the offsets of the marks start, where the anchor is drawn, or
+    /// `[0, 0]` for a net and for the level; null when the marks are not drawn, the anchor not
+    /// found or without a position.
+    pub origin: Option<[f64; 2]>,
+    /// The marks of its body, in the order written.
+    pub marks: Vec<CommentMark>,
+    /// The file of the record as shown, and its index in `Document::files` when it is one.
+    pub file: String,
+    pub file_index: Option<usize>,
+    pub line: u32,
+}
+
+/// A mark in the body of a comment: a graphic at literal coordinates (2.10).
+#[derive(Serialize, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CommentMark {
+    /// "TEXT", "LINE", "RECTANGLE", "CIRCLE", "ELLIPSE", "ARC" or "BEZIER".
+    pub kind: &'static str,
+    /// Its points as written, in scene units: offsets from the comment's `origin`.
+    pub points: Vec<[f64; 2]>,
+    /// TEXT's text, as written.
+    pub text: Option<String>,
+    /// Its parameters as written, by name, in scene units where they are lengths: `width`,
+    /// `fill`, `halign`, the style properties and the like.
+    #[cfg_attr(test, ts(type = "Record<string, string | number | boolean | Array<unknown>>"))]
+    pub params: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A geometry hint of a level ([`Level::hints`]).
@@ -546,6 +599,39 @@ pub struct Diagnostic {
     pub cause: Option<String>,
 }
 
+/// A comment of the runtime's model as the Document gives it ([`Level::comments`]).
+fn comment(
+    c: &rnl_runtime::model::CommentView,
+    shown_file: &dyn Fn(&str) -> String,
+    file_index: &HashMap<String, usize>,
+) -> Comment {
+    let marks = c
+        .marks
+        .iter()
+        .map(|m| CommentMark {
+            kind: m.kind,
+            points: m.points.iter().map(|&(x, y)| [x, y]).collect(),
+            text: m.text.clone(),
+            params: m.params.iter().map(|(name, v)| (name.clone(), crate::snapshot::lit(v))).collect(),
+        })
+        .collect();
+    Comment {
+        id: c.id.clone(),
+        reply: c.reply.clone(),
+        by: c.by.clone(),
+        time: c.time.clone(),
+        resolved: c.resolved,
+        text: c.text.clone(),
+        anchor: c.anchor.clone(),
+        target: c.target.clone(),
+        origin: c.origin.map(|(x, y)| [x, y]),
+        marks,
+        file: shown_file(&c.file),
+        file_index: file_index.get(&c.file).copied(),
+        line: c.line,
+    }
+}
+
 /// The geometry hints of the level `lv` of `r`, read with its problems, as [`Level::hints`] gives
 /// them: their files shown by `shown_file` and numbered by `file_index`, as the Document's files.
 fn level_hint_list(
@@ -656,6 +742,9 @@ pub(crate) fn document(
         for (k, lv) in r.model.levels.iter().enumerate() {
             levels[k].hints = level_hint_list(r, lv, &shown_file, &file_index);
         }
+    }
+    for (k, lv) in r.model.levels.iter().enumerate() {
+        levels[k].comments = lv.comments.iter().map(|c| comment(c, &shown_file, &file_index)).collect();
     }
     let (mut params, notes) = Params::new(&r.doc, options.bind.as_ref());
     let drawn: HashMap<usize, usize> = r.model.levels.iter().enumerate().map(|(k, lv)| (lv.level, k)).collect();
@@ -1342,6 +1431,7 @@ impl<'a> Index<'a> {
             params: Vec::new(),
             constraints: None,
             unplaced: self.unplaced(lv, &render, options, lazy),
+            comments: Vec::new(),
         }
     }
 

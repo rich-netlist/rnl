@@ -1477,6 +1477,43 @@
    ]
   },
   {
+   "number": "RNL2500",
+   "name": "comment-anchor-not-found",
+   "severity": "hint",
+   "message": "the anchor {anchor} of this comment is not found in {level}: the comment is kept, and its marks are not drawn (2.10)",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL2501",
+   "name": "comment-anchor-unplaced",
+   "severity": "hint",
+   "message": "the anchor {anchor} of this comment has no position yet: its marks are not drawn until it has one (2.10)",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL2502",
+   "name": "comment-body-statement",
+   "severity": "error",
+   "message": "{what}: the body of a comment holds only TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC and BEZIER at literal coordinates, and refers to no object; this statement is not drawn (2.10)",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL2503",
+   "name": "comment-scope-not-found",
+   "severity": "hint",
+   "message": "scope=\"{target}\" finds no subcircuit below this level: the comment is kept, without the level it is about (2.6, 2.10)",
+   "sections": [
+    "2.6",
+    "2.10"
+   ]
+  },
+  {
    "number": "RNL2600",
    "name": "number-cycle",
    "severity": "error",
