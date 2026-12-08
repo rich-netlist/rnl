@@ -443,6 +443,11 @@ pub struct Interp<'p> {
     /// The check of the circuit of each level that a record of the solver with `circuit` is
     /// compared with, computed once (17).
     circuit_checks: HashMap<LevelId, String>,
+    /// The records of the solver with statements that name what the level does not have, each
+    /// with its one warning (17).
+    pub(crate) gone: HashMap<RecId, eval::Gone>,
+    /// The warnings of [`Self::gone`]: a failure caused by one is not an error of its own.
+    pub(crate) gone_diags: HashSet<DiagId>,
     /// The standard package that `include_std` adds for the files of each language version (16.3).
     pub(crate) std_units: HashMap<String, Option<UnitId>>,
     /// The version of the standard package that the reading asks for ([`Options::std_version`]),
@@ -675,6 +680,8 @@ impl<'p> Interp<'p> {
             leaves: options.leaves.clone(),
             ignore_circuit: options.ignore_circuit,
             circuit_checks: HashMap::new(),
+            gone: HashMap::new(),
+            gone_diags: HashSet::new(),
             std_units: HashMap::new(),
             missing_std: None,
             std_alias_reported: HashSet::new(),

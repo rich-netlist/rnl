@@ -1841,7 +1841,9 @@ impl Interp<'_> {
         let (Err(Stop::Fail(diag)), Some(s)) = (&result, ctx.scene) else {
             return result;
         };
-        if ctx.frame.is_some() || ctx.selected {
+        // nor one of a record of the solver that names what the level no longer has, which takes
+        // no effect (17)
+        if ctx.frame.is_some() || ctx.selected || diag.is_some_and(|d| self.gone_diags.contains(&d)) {
             return result;
         }
         let npiped = usize::from(seg.piped).min(args.len());

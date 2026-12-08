@@ -181,6 +181,18 @@ impl Sink {
         &self.items[id.0 as usize]
     }
 
+    /// Give a diagnostic kept another message, such as a count that has grown since it was added.
+    pub(crate) fn set_message(&mut self, id: DiagId, message: impl Into<String>) {
+        let d = &mut self.items[id.0 as usize];
+        let old = (d.severity, d.message.clone(), d.loc.clone(), d.origin.clone());
+        d.message = message.into();
+        let new = (d.severity, d.message.clone(), d.loc.clone(), d.origin.clone());
+        if self.seen.get(&old) == Some(&id.0) {
+            self.seen.remove(&old);
+            self.seen.insert(new, id.0);
+        }
+    }
+
     /// Resolve a deferred cause using ids from this interpretation only.
     pub(crate) fn set_cause(&mut self, id: DiagId, cause: Option<DiagId>) {
         self.items[id.0 as usize].cause = cause;
