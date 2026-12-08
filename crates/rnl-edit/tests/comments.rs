@@ -19,9 +19,8 @@ X1 d g cell\n\
 * @RNL { #M1 @PLACE(0, 0) }\n\
 .end\n";
 
-fn stamp(seed: u64) -> Stamp {
-    Stamp { time: "2026-12-09T10:31Z".into(), seed }
-}
+/// The time of the changes, but where a test gives another.
+const TIME: &str = "2026-12-09T10:31Z";
 
 /// The comment file of amp.sp and amp.sp beside it.
 fn files(comments: &str) -> MemoryProvider {
@@ -30,10 +29,21 @@ fn files(comments: &str) -> MemoryProvider {
 
 /// Make the change to `entry` of `files`, and give the new text, or the refusal.
 fn edit(files: &MemoryProvider, entry: &str, op: &CommentOp, seed: u64) -> Result<(String, String), Failure> {
+    edit_at(files, entry, op, seed, TIME)
+}
+
+/// [`edit`] at the time `time`.
+fn edit_at(
+    files: &MemoryProvider,
+    entry: &str,
+    op: &CommentOp,
+    seed: u64,
+    time: &str,
+) -> Result<(String, String), Failure> {
     let formats = BTreeMap::new();
     let options = Options::default();
     let reading = Reading { entry, dialect: None, formats: &formats, options: &options };
-    edit_comments(&reading, files, op, &stamp(seed)).map(|w| (w.text, w.id))
+    edit_comments(&reading, files, op, &Stamp { time: time.into(), seed }).map(|w| (w.text, w.id))
 }
 
 fn code(result: Result<(String, String), Failure>) -> String {
@@ -96,22 +106,39 @@ fn a_comment_and_its_thread_are_written_into_the_comment_file() {
          text=\"Changed W to 2u\") {{}}\n"
     )));
 
-    // resolved and open again: the record keeps its place and its marks
+    // resolved and open again: the record keeps its place, its marks and its time, and `modified`
+    // is the time of the change
     let resolve = CommentOp::SetStatus { id: id.clone(), status: "resolved".into() };
-    let (resolved, _) = edit(&files(&text), entry, &resolve, 3).unwrap();
+    let (resolved, _) = edit_at(&files(&text), entry, &resolve, 3, "2026-12-09T11:05Z").unwrap();
     assert!(resolved.contains(&format!(
         "* @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", by=\"reviewer\", time=\"2026-12-09T10:31Z\", \
          status=\"resolved\",\n\
-         *   text=\"Why W=4u?\\\\Ask the owner\") {{\n\
+         *   modified=\"2026-12-09T11:05Z\", text=\"Why W=4u?\\\\Ask the owner\") {{\n\
          *   @RECTANGLE {{(-2, -3) (10, 6)}}\n\
          * }}\n"
     )));
     let reopen = CommentOp::SetStatus { id: id.clone(), status: "open".into() };
-    assert_eq!(edit(&files(&resolved), entry, &reopen, 4).unwrap().0, text);
+    let (reopened, _) = edit_at(&files(&resolved), entry, &reopen, 4, "2026-12-09T11:40Z").unwrap();
+    assert!(reopened.contains(&format!(
+        "* @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", by=\"reviewer\", time=\"2026-12-09T10:31Z\", \
+         modified=\"2026-12-09T11:40Z\",\n\
+         *   text=\"Why W=4u?\\\\Ask the owner\") {{\n\
+         *   @RECTANGLE {{(-2, -3) (10, 6)}}\n\
+         * }}\n"
+    )));
 
+    // new words: `time` stays, and `modified` is added, or replaced where it is
     let words = CommentOp::EditText { id: reply_id.clone(), text: "W is 2u now".into() };
-    let (edited, _) = edit(&files(&text), entry, &words, 5).unwrap();
-    assert_eq!(edited, text.replace("text=\"Changed W to 2u\"", "text=\"W is 2u now\""));
+    let (edited, _) = edit_at(&files(&text), entry, &words, 5, "2026-12-09T12:00Z").unwrap();
+    let head = format!(
+        "* @RNL(type=\"comment\", reply=\"{id}\", id=\"{reply_id}\", by=\"agent\", time=\"2026-12-09T10:31Z\", \
+         modified=\"2026-12-09T12:00Z\",\n\
+         *   text=\"W is 2u now\") {{}}\n"
+    );
+    assert!(edited.ends_with(&head));
+    let words = CommentOp::EditText { id: reply_id.clone(), text: "W is 2u".into() };
+    let (again, _) = edit_at(&files(&edited), entry, &words, 6, "2026-12-09T12:30Z").unwrap();
+    assert!(again.ends_with(&head.replace("12:00Z", "12:30Z").replace("W is 2u now", "W is 2u")));
 
     // deleting the first leaves its reply
     let delete = CommentOp::DeleteComment { id: id.clone() };

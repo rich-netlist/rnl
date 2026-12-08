@@ -7,7 +7,8 @@
 //! own text, as any new record does ([`record_line`]), in the comment carrier of the file, in the
 //! standard form (4.3), its lines at most [`LINE`] characters long; a file without a header record
 //! gets one first, which stays the first record of the file (2.8). A comment that is changed keeps
-//! its place and its marks; its head is written anew in the standard form.
+//! its place, its marks and its `time`; its head is written anew in the standard form, with
+//! `modified=`, the time of the last change (2.8), set to the caller's time.
 //!
 //! The file is read again with the change, and nothing is written unless the comment reads back
 //! with no error in its lines. The time and the randomness of a new `id` are the caller's
@@ -62,16 +63,18 @@ pub enum CommentOp {
         #[serde(default)]
         by: Option<String>,
     },
-    /// `status=`: "resolved", or "open", which is the default and is written by leaving it out.
+    /// `status=`: "resolved", or "open", which is the default and is written by leaving it out;
+    /// `modified=` is set to the caller's time.
     SetStatus { id: String, status: String },
-    /// New words for a comment.
+    /// New words for a comment; `modified=` is set to the caller's time.
     EditText { id: String, text: String },
     /// Take a comment out. Its replies stay, as comments without the one they answer.
     DeleteComment { id: String },
 }
 
-/// What a new comment takes from its caller: `time=`, as `2026-12-07T10:02Z` ([`utc_minute`]), and
-/// a seed for its `id` ([`new_id`]).
+/// What a change takes from its caller: the time, as `2026-12-07T10:02Z` ([`utc_minute`]), the
+/// `time=` of a new comment and the `modified=` of a changed one; and a seed for a new `id`
+/// ([`new_id`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub time: String,
@@ -160,13 +163,15 @@ pub fn edit_comments(
                 }
             };
             let (_, rec) = comment(&doc, &file, id)?;
-            let (text, lines) = change(&doc, &file, &text, rec, Some(("status", value)))?;
+            let modified = Some(quote(&stamp.time));
+            let (text, lines) = change(&doc, &file, &text, rec, &[("status", value), ("modified", modified)])?;
             (id.clone(), text, lines)
         }
         CommentOp::EditText { id, text: words } => {
             let value = Some(quote(&words_of(words)?));
             let (_, rec) = comment(&doc, &file, id)?;
-            let (text, lines) = change(&doc, &file, &text, rec, Some(("text", value)))?;
+            let modified = Some(quote(&stamp.time));
+            let (text, lines) = change(&doc, &file, &text, rec, &[("text", value), ("modified", modified)])?;
             (id.clone(), text, lines)
         }
         CommentOp::DeleteComment { id } => {
@@ -457,13 +462,13 @@ fn add(
     Ok((new, Some((at, at + count - 1))))
 }
 
-/// Write the record `rec` again with the field `name` set to a value, or left out when None.
+/// Write the record `rec` again with each field of `set` given its value, or left out when None.
 fn change(
     doc: &HostDocument,
     file: &str,
     text: &str,
     rec: &Record,
-    set: Option<(&str, Option<String>)>,
+    set: &[(&str, Option<String>)],
 ) -> Result<Written, Failure> {
     let params = head_of(rec)?;
     let mut head: Vec<(String, String)> = Vec::new();
@@ -482,17 +487,17 @@ fn change(
         };
         head.push((named.name.clone(), value));
     }
-    if let Some((name, value)) = set {
+    for (name, value) in set {
         let at = head.iter().position(|(n, _)| n == name);
         match (at, value) {
-            (Some(k), Some(v)) => head[k].1 = v,
+            (Some(k), Some(v)) => head[k].1 = v.clone(),
             (Some(k), None) => {
                 head.remove(k);
             }
             // a new field goes before `text`, as the standard form writes it, or last
             (None, Some(v)) => {
                 let k = head.iter().position(|(n, _)| n == "text").unwrap_or(head.len());
-                head.insert(k, (name.to_string(), v));
+                head.insert(k, (name.to_string(), v.clone()));
             }
             (None, None) => {}
         }
