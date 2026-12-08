@@ -13,6 +13,8 @@ for (const platform of ["desktop", "web"]) {
   test(`${platform}: Use Outdated Layouts is off at start, reads the netlist again with its changes kept, and is not saved`, async ({ page, viewer }) => {
     await viewer.open("04-hierarchy", { platform, settings: "1" });
     expect(await page.evaluate((id) => window.viewer.checked(id), ID)).toBe(false);
+    // the shell is told so at start: a native menu's check item starts checked
+    expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining([[ID, false]]));
     await page.evaluate(() => window.viewer.command("toggle-edit"));
     const text = await page.locator("#source textarea:visible").inputValue();
     await page.locator("#source textarea:visible").fill(text + "\n* pending text\n");
