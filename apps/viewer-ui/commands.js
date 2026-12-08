@@ -14,6 +14,7 @@ import { duplicateWindow } from "./navigation.js";
 import { gridCommand } from "./grid.js";
 import { hoverNamesOn, hoverRolesOn, setHoverNames, setHoverRoles } from "./hover.js";
 import { loadClipboard, pickAndOpen, reload } from "./open.js";
+import { toggleReloadChanged } from "./disk-changes.js";
 import { setProblems, setSidebar, showPane } from "./panels.js";
 import { clearSelection } from "./selection.js";
 import { downloads, shell } from "./shell.js";
@@ -119,6 +120,7 @@ export function command(id, options = {}) {
     case "open-url": pickAndOpen("url"); break;
     case "load-clipboard": loadClipboard(); break;
     case "reload": reload(); break;
+    case "toggle-reload-changed": return toggleReloadChanged();
     case "reload-library": return reloadLibrary();
     case "toggle-auto-include": return toggleAutoInclude();
     case "memory-cache": return memoryCache();

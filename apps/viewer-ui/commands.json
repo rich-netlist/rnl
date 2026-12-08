@@ -15,6 +15,7 @@
         { "id": "open-library", "label": "Open Librar&y Folder...", "with": "pickLibrary" },
         { "id": "load-clipboard", "label": "Load from &Clipboard...", "keys": ["Ctrl+Shift+V"] },
         { "id": "reload", "label": "&Reload", "keys": ["F5"] },
+        { "id": "toggle-reload-changed", "label": "Reload Changed Files Auto&matically", "check": true, "platforms": ["desktop"] },
         { "id": "reload-library", "label": "Reload Li&brary" },
         { "id": "toggle-auto-include", "label": "Auto Includ&e", "check": true },
         { "id": "memory-cache", "label": "Memory Cac&he...", "with": "reader" },

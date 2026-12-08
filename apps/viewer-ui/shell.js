@@ -74,6 +74,8 @@
  *   version of the language, 0.2 or 0.3, sends the user (old-version.js): "page", the site's old web viewer, on the same
  *   circuit (the web); "release", the release of RNL Viewer 0.5.3, to download (the desktop); "release-and-page", both,
  *   the file opened there by hand (the local program). "page" when not given.
+ * @property {boolean} [reloadOnChange] Whether a file of the document shown that changes on disk is read again at once in
+ *   this run, whatever the settings say (the local program's `--reload-on-change`; disk-changes.js).
  * @property {boolean} [perFile] Whether the page reads the file of a source alone, in the context of its entry, with
  *   `reader` (file-reading.js; see the README's Reading the file shown alone); the page then names the file by the
  *   source's `view` (visit-source.js).
