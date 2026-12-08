@@ -666,6 +666,9 @@ mod tests {
             .join(format!("rnl-local-app-{}-{}", std::process::id(), &crate::security::random_hex()[..8]))
             .join("work");
         std::fs::create_dir_all(&dir).unwrap();
+        // (as the file system resolves it, as the program gives the paths it writes: the temporary folder may be named
+        // through a link, /var for /private/var on macOS, or by a short name, RUNNER~1 on a Windows runner)
+        let dir = files::canonical(&dir).unwrap();
         let top = dir.join("top.sp");
         std::fs::write(&top, "R1 a b 1k\n.end\n").unwrap();
         let (auth, token) = Auth::new();

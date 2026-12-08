@@ -1,0 +1,171 @@
+# The local viewer (apps/local) built and tested on Windows and macOS, beside its Linux build (local-linux.yml): on Windows
+# x64, macOS arm64 and macOS x86_64, each on a runner of its own, the program's unit tests, a release build with the web
+# viewer in it, and the page against that build in Chromium and WebKit (tests/local.spec.mjs). It makes two packages of each,
+# the program with its README and licences, and the same with the public packages beside it, where the program finds them:
+#
+#   rnl-viewer-local-VERSION-windows-x64.zip                    rnl-viewer-local-VERSION-windows-x64-with-packages.zip
+#   rnl-viewer-local-VERSION-macos-arm64.tar.gz                 rnl-viewer-local-VERSION-macos-arm64-with-packages.tar.gz
+#   rnl-viewer-local-VERSION-macos-x86_64.tar.gz                rnl-viewer-local-VERSION-macos-x86_64-with-packages.tar.gz
+#
+# and keeps them as the run's artifacts. It publishes nothing: no release takes them yet (viewer-release.yml attaches the Linux
+# packages only). On these systems the program finds no browser by itself unless one is named (--browser, $RNL_BROWSER) or on
+# the PATH; with --no-browser it prints the address to open, as an agent's browser panel does (apps/local/README.md).
+name: Local viewer, Windows and macOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/local/**"
+      - "apps/viewer-ui/**"
+      - "apps/web/**"
+      - "i18n/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tests/viewer/package*.json"
+      - ".github/workflows/local-windows-macos.yml"
+  # a pull request of the local program itself only: these packages are not released, and a macOS runner can be long to come,
+  # so the core's and the page's pull requests do not wait on it; a break they make shows on main, the same day
+  pull_request:
+    paths:
+      - "apps/local/**"
+      - "Cargo.lock"
+      - ".github/workflows/local-windows-macos.yml"
+  workflow_dispatch:
+
+# A newer push to the same pull request cancels this run. A run on main or on a tag, and a manual,
+# scheduled or called run, has a group of its own, so it is never cancelled or held back.
+concurrency:
+  group: local-windows-macos-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, platform: windows-x64, exe: rnl-viewer-local.exe}
+          - {os: macos-15, platform: macos-arm64, exe: rnl-viewer-local}
+          - {os: macos-15-intel, platform: macos-x86_64, exe: rnl-viewer-local}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install Playwright, and Chromium and WebKit
+        working-directory: tests/viewer
+        timeout-minutes: 20
+        run: |
+          npm ci
+          npx playwright install chromium webkit
+      - name: Write the web fonts
+        run: pip install fonttools==4.58.0 brotli==1.2.0 && python scripts/fonts.py web
+      - name: Build the web viewer
+        run: node apps/web/build.mjs --no-solver
+      - name: The version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/local/Cargo.toml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "the program is $version"
+      - name: Test the program, and build it with the web viewer in it
+        working-directory: apps/local
+        env:
+          RNL_SITE_DIR: ${{ github.workspace }}/apps/web/dist
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+          target/release/${{ matrix.exe }} --version
+      - name: Test the page against the program, in Chromium and WebKit
+        working-directory: apps/local
+        env:
+          RNL_LOCAL_BIN: ${{ github.workspace }}/apps/local/target/release/${{ matrix.exe }}
+        run: npx --prefix ../../tests/viewer playwright test --config playwright.config.mjs --project chromium --project webkit
+      - name: Keep browser evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-${{ matrix.platform }}-report
+          path: apps/local/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Fetch the public packages, as the desktop's release bundles them
+        run: |
+          python scripts/bundle_packages.py fetch --out "$RUNNER_TEMP/public-packages"
+          python scripts/bundle_packages.py check "$RUNNER_TEMP/public-packages"
+      - name: Make the packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          name="rnl-viewer-local-$VERSION-$PLATFORM"
+          work="$RUNNER_TEMP/package"
+          # (local-packages/, not packages/: the repository has a packages/ folder of its own, the npm package)
+          mkdir -p "$work" local-packages
+          lay() { # DIRECTORY: the program, its README and the licences (those of the fonts and files that the page carries)
+            mkdir -p "$1"
+            cp "apps/local/target/release/$EXE" "$1/$EXE"
+            cp apps/local/README.md "$1/README.md"
+            cp LICENSE "$1/LICENSE"
+            cp -r LICENSES "$1/LICENSES"
+          }
+          lay "$work/$name"
+          lay "$work/$name-with-packages"
+          cp -r "$RUNNER_TEMP/public-packages" "$work/$name-with-packages/public-packages"
+          test -f "$work/$name-with-packages/public-packages/public-packages.json"
+          for dir in "$name" "$name-with-packages"; do
+            if [ "$PLATFORM" = windows-x64 ]; then
+              (cd "$work" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/local-packages/$dir.zip" "$dir")
+            else
+              tar -C "$work" -czf "local-packages/$dir.tar.gz" "$dir"
+            fi
+          done
+          # (sha256sum on Windows, shasum on macOS)
+          sums=$(cd local-packages && { command -v sha256sum >/dev/null && sha256sum ./* || shasum -a 256 ./*; })
+          # ("HASH  NAME", as sha256sum -c reads it: without the ./, and the * of Windows's binary mode)
+          echo "$sums" | sed 's| [ *]\{0,1\}\./|  |' > local-packages/SHA256SUMS.txt
+          cat local-packages/SHA256SUMS.txt
+      - name: The package runs as it is unpacked, and the one with packages has them beside the program
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          name="rnl-viewer-local-$VERSION-$PLATFORM"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          for dir in "$name" "$name-with-packages"; do
+            if [ "$PLATFORM" = windows-x64 ]; then
+              7z x -bso0 "local-packages/$dir.zip" -o"$RUNNER_TEMP/unpacked"
+            else
+              tar -xzf "local-packages/$dir.tar.gz" -C "$RUNNER_TEMP/unpacked"
+            fi
+            "$RUNNER_TEMP/unpacked/$dir/$EXE" --version
+          done
+          if [ -e "$RUNNER_TEMP/unpacked/$name/public-packages" ]; then echo "the plain package has public packages"; exit 1; fi
+          test -f "$RUNNER_TEMP/unpacked/$name-with-packages/public-packages/public-packages.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-packages-${{ matrix.platform }}
+          path: local-packages/
+          if-no-files-found: error
+          retention-days: 14

@@ -445,7 +445,8 @@ mod tests {
         }
         assert_eq!(gate.waiting.lock().unwrap().len(), MAX_WAITING);
         // the first was closed to make room for the last: it reads the end of the stream, the others still wait
-        servers[0].set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        // (macOS refuses a time limit on a socket that was shut down, which then reads its end at once)
+        let _ = servers[0].set_read_timeout(Some(Duration::from_millis(500)));
         assert_eq!(servers[0].read(&mut [0u8; 1]).unwrap_or(0), 0);
         let last = servers.last_mut().unwrap();
         last.set_read_timeout(Some(Duration::from_millis(100))).unwrap();

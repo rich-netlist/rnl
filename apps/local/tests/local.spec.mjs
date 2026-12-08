@@ -5,7 +5,7 @@
 // the page tests' own fixture, which has the page freeze what it keeps (viewer.js `freezeKept`)
 import { test, expect } from "../../../tests/viewer/viewer.js";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +39,9 @@ test.beforeAll(() => {
 });
 
 test.beforeEach(async () => {
-  work = mkdtempSync(join(tmpdir(), "rnl-local-test-"));
+  // (as the file system resolves it, as the program names the folders it keeps: the temporary folder may be named through a
+  // link, /var for /private/var on macOS, or by a short name, RUNNER~1 on a Windows runner)
+  work = realpathSync.native(mkdtempSync(join(tmpdir(), "rnl-local-test-")));
   mkdirSync(join(work, "proj", "sim"), { recursive: true });
   mkdirSync(join(work, "proj", "models"), { recursive: true });
   writeFileSync(join(work, "proj", "models", "m.inc"), "* a model\n");
