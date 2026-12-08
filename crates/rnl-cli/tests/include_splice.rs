@@ -156,3 +156,24 @@ fn the_objects_a_spliced_record_makes_are_numbered_with_the_level_at_their_place
     let at = |t: &str| top_level.authored.iter().position(|line| line.contains(t)).unwrap();
     assert!(at("first") < at("second") && at("second") < at("third"), "{:?}", top_level.authored);
 }
+
+#[test]
+fn records_spliced_from_an_include_line_above_do_not_come_before_the_header_record_of_the_file() {
+    // the order of header records is that of each file (2.8): the main file's header record below an
+    // include line is still its first record, though the included file's records come before it in
+    // the level (6.1, 2.2)
+    let top = "* top\n.include \"lib.inc\"\nR1 a b 1k\nR2 b 0 1k\n\
+               * @RNL(type=\"header\") { @VERSION(\"0.4\"); @ALIAS(\"@SETZ\", \"@PLACE\") }\n\
+               * @RNL { #R2 @SETZ(0, 8) }\n.end\n";
+    let lib = "* lib\n* @RNL { #R1 @PLACE(4, 0) }\n";
+    let r = read(&[("/w/top.sp", top), ("/w/lib.inc", lib)]);
+    let all: Vec<_> = r.diagnostics().into_iter().map(|d| d.code).collect();
+    assert!(!all.contains(&codes::HEADER_RECORD_NOT_FIRST) && !all.contains(&codes::HEADER_RECORD_MISSING), "{all:?}");
+    assert_eq!(shown(&r), []);
+    assert_eq!((at(&r, "R1"), at(&r, "R2")), (Some((4.0, 0.0)), Some((0.0, 8.0))));
+    // a record of the file itself above its header record still puts it out of order
+    let wrong = top.replace("R2 b 0 1k\n", "R2 b 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n");
+    let r = read(&[("/w/top.sp", &wrong), ("/w/lib.inc", lib)]);
+    let errors: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Error).map(|d| (d.1, d.3)).collect();
+    assert!(errors.contains(&(codes::HEADER_RECORD_NOT_FIRST.to_string(), 6)), "{errors:?}");
+}

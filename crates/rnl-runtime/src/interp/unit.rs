@@ -1017,7 +1017,9 @@ impl Interp<'_> {
                         codes::HEADER_RECORD_SECOND,
                         "a file has at most one header record without language and one per language (2.8); this one is ignored",
                     ))
-                } else if self.units[u].other_records != 0
+                } else if (self.units[u].other_records != 0 && self.splice_rank_in(u, rec).is_none())
+                    // the order of 2.8 is that of the file: records spliced into its level from the
+                    // files it includes do not come before its header records (6.1)
                     || (header.languages == Languages::ALL && !self.units[u].header_records.is_empty())
                     || self.after_a_record_of_its_file(u, rec)
                 {
