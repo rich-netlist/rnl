@@ -21,6 +21,7 @@ mod block_symbol_prescan04;
 mod bundle_rules04;
 mod bundle_terminals;
 mod bus_taps04;
+mod circuit_check;
 mod cli;
 mod coincident_route04;
 mod conflict_sets;

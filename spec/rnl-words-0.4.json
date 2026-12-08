@@ -57,6 +57,12 @@
     "since": "0.3"
    },
    {
+    "name": "circuit",
+    "type": "string",
+    "affects_interpretation": true,
+    "since": "0.4"
+   },
+   {
     "name": "modified",
     "type": "string",
     "affects_interpretation": false,

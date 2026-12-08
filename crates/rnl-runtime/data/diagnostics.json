@@ -370,6 +370,26 @@
    ]
   },
   {
+   "number": "RNL1019",
+   "name": "record-header-circuit-malformed",
+   "severity": "error",
+   "message": "record header field circuit holds a check of 16 hexadecimal digits (17), not {value:?}; treated as not written (2.8)",
+   "sections": [
+    "2.8",
+    "17"
+   ]
+  },
+  {
+   "number": "RNL1020",
+   "name": "record-header-circuit-not-generated",
+   "severity": "error",
+   "message": "record header field circuit is written only with type=\"generated\", in a record of the solver; treated as not written (2.8, 17)",
+   "sections": [
+    "2.8",
+    "17"
+   ]
+  },
+  {
    "number": "RNL1100",
    "name": "syntax-angle-point",
    "severity": "error",
@@ -1489,6 +1509,15 @@
    "message": "this record of the solver is out of date for the objects without a name: its numbering is not the check of the level, so its statements that use a number take no effect; solve the level again (5.9)",
    "sections": [
     "5.9"
+   ]
+  },
+  {
+   "number": "RNL2606",
+   "name": "generated-circuit-changed",
+   "severity": "hint",
+   "message": "the circuit of the level has changed since it was solved: solve it again; this record of the solver takes no effect (17)",
+   "sections": [
+    "17"
    ]
   },
   {
@@ -4883,7 +4912,7 @@
    "number": "RNL9018",
    "name": "subckt-instance-ports",
    "severity": "warning",
-   "message": "{instances}[ and {n} more] {has|have} {nodes} {node|nodes} and the {subcircuit|module} {name} has {m} {port|ports}: they are paired in order; {the port {port} has no node|the ports {ports} have no node|the nodes from {k} on have no port name}",
+   "message": "{instances}[ and {n} more] {has|have} {nodes} {node|nodes} and the {subcircuit|module} {name} has {m} {port|ports}: they are paired in order; {the port {port} has no node|the ports {ports}[ and {n} more] have no node|the nodes from {k} on have no port name}",
    "sections": []
   },
   {

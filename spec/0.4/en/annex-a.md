@@ -20,6 +20,7 @@ This annex is generated from the word list `rnl-words-0.4.json` (5.3); where the
 | `author` | string | — | no |
 | `hash` | string | — | no |
 | `numbering` | string | — | yes |
+| `circuit` | string | — | yes |
 | `modified` | string | — | no |
 | `language` | `"spice"`, `"spectre"` | — | yes |
 

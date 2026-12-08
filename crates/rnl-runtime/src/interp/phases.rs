@@ -424,7 +424,12 @@ impl Interp<'_> {
                 let missing = &ports[nodes..];
                 match missing {
                     [one] => format!("the port {one} has no node"),
-                    _ => format!("the ports {} have no node", missing.join(", ")),
+                    _ => {
+                        let shown = missing.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+                        let more =
+                            if missing.len() > 8 { format!(" and {} more", missing.len() - 8) } else { String::new() };
+                        format!("the ports {shown}{more} have no node")
+                    }
                 }
             } else {
                 format!("the nodes from {} on have no port name", ports.len() + 1)

@@ -124,6 +124,10 @@ pub struct Request {
     /// ([`rnl_runtime::Options::leaves`]). Empty when not given.
     #[serde(default)]
     pub leaves: Vec<String>,
+    /// Let a record of the solver whose circuit has changed take effect all the same, with no
+    /// hint ([`rnl_runtime::Options::ignore_circuit`], 17); false when not given.
+    #[serde(default)]
+    pub ignore_circuit: bool,
     /// Leave the drawings of the objects without a position out of the Document and keep them to
     /// give on request ([`DrawingsRequest`]), until the next build that asks for it; false, the
     /// Document carrying them, when not given.
@@ -582,6 +586,7 @@ pub fn respond(request: &[u8]) -> Response {
             std_version: request.std_version.clone(),
             bindings: request.bindings.into_iter().map(Into::into).collect(),
             leaves: request.leaves,
+            ignore_circuit: request.ignore_circuit,
             ..Options::default()
         },
         svg: request.svg,

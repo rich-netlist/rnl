@@ -52,6 +52,8 @@ options:
                       pinned in a header record still comes first (16.3), and V not found is an
                       error only for the files that do not pin one. rnl solve does not take it
   --no-generated      read the netlist without its type="generated" records, as a solver does (2.8)
+  --ignore-circuit    let a record of the solver whose circuit has changed take effect all the same,
+                      with no hint; the language reading is that it takes no effect (17)
   --dialect NAME      spice, spectre, rnl or text, instead of guessing from the file
 dump options:
   --file F            build only the levels written in the file F of the document, as the reading of

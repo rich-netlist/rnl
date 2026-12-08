@@ -101,3 +101,14 @@ fn a_spectre_instance_and_a_module_instance_are_told_too() {
         ]
     );
 }
+
+#[test]
+fn the_ports_without_a_node_are_named_up_to_eight() {
+    let ports: Vec<String> = (1..=11).map(|k| format!("p{k}")).collect();
+    let text = format!("* t\n.subckt wide {}\nR1 p1 p2 1k\n.ends\nX1 n1 wide\n.end\n", ports.join(" "));
+    let r = read("t.sp", &text);
+    assert_eq!(
+        warnings(&r),
+        [(5, "X1 has 1 node and the subcircuit wide has 11 ports: they are paired in order; the ports p2, p3, p4, p5, p6, p7, p8, p9 and 2 more have no node".to_string())]
+    );
+}

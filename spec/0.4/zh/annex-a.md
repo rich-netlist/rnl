@@ -20,6 +20,7 @@
 | `author` | 字符串 | — | 否 |
 | `hash` | 字符串 | — | 否 |
 | `numbering` | 字符串 | — | 是 |
+| `circuit` | 字符串 | — | 是 |
 | `modified` | 字符串 | — | 否 |
 | `language` | `"spice"`、`"spectre"` | — | 是 |
 

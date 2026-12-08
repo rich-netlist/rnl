@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:2adc09eec4f4 -->
+<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
 ## 付録 A キーワードシグネチャ（規範的）
 
 本付録は標準語リスト `rnl-words-0.4.json` から生成される（5.3）。両者が異なる場合は正誤表による訂正事項とする。ここでは各キーワードがとるものと返すものを列挙し、その意味は最終列に挙げた節で説明する。
@@ -21,6 +21,7 @@
 | `author` | 文字列 | — | なし |
 | `hash` | 文字列 | — | なし |
 | `numbering` | 文字列 | — | あり |
+| `circuit` | 文字列 | — | あり |
 | `modified` | 文字列 | — | なし |
 | `language` | `"spice"`, `"spectre"` | — | あり |
 
