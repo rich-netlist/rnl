@@ -145,6 +145,9 @@ pub struct Ctx {
     pub scene: Option<SceneId>,
     /// Where the text is written (names).
     pub unit: UnitId,
+    /// The unit whose file's aliases the text is read with (16.5): `unit`, but for a record
+    /// spliced into `unit`'s level from an included file, that file's unit (6.1).
+    pub text: UnitId,
     pub rec: Option<RecId>,
     pub header: Rc<Header>,
     pub pos: Pos,

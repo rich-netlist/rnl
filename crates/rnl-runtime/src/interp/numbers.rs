@@ -202,7 +202,8 @@ impl Interp<'_> {
         let u = self.level_unit[self.scenes[s].level];
         let mut authored = HashMap::new();
         let mut solver = Vec::new();
-        for &rec in &self.unit_recs[u] {
+        // with the records spliced into the level from the files it includes, at their places (6.1)
+        for rec in self.unit_order(u) {
             let Some(h) = self.rec_header.get(&rec) else { continue };
             if h.scope.is_some() {
                 continue; // its statements belong to the subcircuit it names (2.6)

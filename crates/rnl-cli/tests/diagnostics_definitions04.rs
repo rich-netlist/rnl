@@ -148,18 +148,13 @@ fn device_takes_the_names_of_the_terminals() {
 }
 
 #[test]
-fn the_file_level_of_an_included_file_has_no_circuit() {
-    // neither a host reference nor a statement that only draws a scene object (6.1)
+fn the_records_of_an_included_file_are_records_of_the_level_that_includes_it() {
+    // a host reference and a statement that only draws a scene object act in the main file's level,
+    // where the included file's elements are (6.1)
     let main = "* main\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n.include \"child.inc\"\nR1 a b 1k\n.end\n";
-    for (code, body) in [
-        (codes::REF_HOST_IN_INCLUDED_FILE, "#R5 @PLACE(0, 0)"),
-        (codes::KEYWORD_SCENE_ONLY_IN_INCLUDED_FILE, "(0, 0) (1, 0) @LINE"),
-    ] {
+    for body in ["#R5 @PLACE(0, 0)", "(0, 0) (1, 0) @LINE"] {
         let child = format!("* child\nR5 c d 1k\n* @RNL {{ {body} }}\n");
         let found = read(&[("main.sp", main), ("child.inc", &child)]);
-        assert!(
-            found.iter().any(|f| f.0 == code && f.1 == Severity::Error && f.2.ends_with("child.inc") && f.3 == 3),
-            "{code:?}: {found:?}"
-        );
+        assert!(!found.iter().any(|f| f.1 == Severity::Error), "{body}: {found:?}");
     }
 }

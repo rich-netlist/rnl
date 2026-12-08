@@ -814,7 +814,9 @@ impl Interp<'_> {
     /// The ordering position of a member of a unit in this scene (8.3, 8.5).
     pub(crate) fn position_of(&mut self, s: SceneId, u: UnitId, rec: Option<RecId>, k: Option<usize>) -> Pos {
         let lv = self.scenes[s].level;
-        let tail = [rec.map(|r| r as i64).unwrap_or(0), k.map(|k| k as i64).unwrap_or(0)];
+        // the records of a level that files are spliced into are in the order of its text (2.2)
+        let place = rec.map(|r| self.splice_rank(r).unwrap_or(r as i64));
+        let tail = [place.unwrap_or(0), k.map(|k| k as i64).unwrap_or(0)];
         if self.units[u].kind == UnitKind::Level {
             let ul = self.units[u].level;
             // a record written above with scope= comes after the level's own text (2.6), in the

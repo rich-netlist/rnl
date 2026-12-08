@@ -52,7 +52,7 @@ impl Interp<'_> {
                     }
                 }
                 if matches!(
-                    self.kw(&call.kw, ctx.unit).as_str(),
+                    self.kw(&call.kw, ctx.text).as_str(),
                     "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE"
                 ) {
                     continue;
@@ -92,7 +92,7 @@ impl Interp<'_> {
                 level = matches!(segment.args.first().map(|a| &a.obj), Some(ObjExpr::Ref(reference)) if reference.is_bare_level());
             }
             if let Some(call) = &segment.call {
-                let keyword = self.kw(&call.kw, ctx.unit);
+                let keyword = self.kw(&call.kw, ctx.text);
                 if level && keyword == "SET-SYMBOL" {
                     let diagnostic = self.err(
                         ctx,

@@ -43,10 +43,18 @@ impl Interp<'_> {
         self.bindings.valid.insert((key.clone(), scene), valid);
     }
 
-    /// Bindings compete in written order; a leading name still names the whole pipe.
+    /// Bindings compete in written order; a leading name still names the whole pipe. Of a name that
+    /// a later file binds again (6.6), those of the binding's epoch.
     pub(super) fn binding_candidates(&self, binding: &Binding) -> Vec<Binding> {
         let unit = &self.units[binding.owner];
         let key = (binding.prefix, binding.name.clone());
+        if let Some(heads) = unit.epochs.get(&key) {
+            let same = |b: &&Binding| b.prefix == binding.prefix && b.name == binding.name;
+            let all: Vec<Binding> = heads.iter().chain(unit.dups.iter().filter(same)).cloned().collect();
+            if let Some((_, list)) = self.epoch_of(binding, &all) {
+                return list.into_iter().cloned().collect();
+            }
+        }
         let first = unit.names.get(&key).unwrap_or(binding);
         let mut candidates = vec![first.clone()];
         candidates.extend(unit.dups.iter().filter(|b| b.prefix == binding.prefix && b.name == binding.name).cloned());
@@ -89,7 +97,7 @@ impl Interp<'_> {
     pub(super) fn first_valid_binding_value(&mut self, binding: &Binding, ctx: &Ctx) -> R<ObjId> {
         let mut first_failed = None;
         let scene = if self.places.rules.contains(&binding.key()) { ctx.scene } else { self.home_scene(binding.owner) };
-        let name = (binding.owner, binding.prefix, binding.name.clone(), scene);
+        let name = self.binding_name(binding, scene);
         let planned =
             self.bindings.specific_names.contains(&name).then(|| self.bindings.plans.get(&name).cloned()).flatten();
         if planned.is_some() {
@@ -148,7 +156,7 @@ impl Interp<'_> {
         if candidates.len() == 1 {
             return Some(binding);
         }
-        let name = (binding.owner, binding.prefix, binding.name.clone(), scene);
+        let name = self.binding_name(&binding, scene);
         self.bindings.queries.insert(name.clone(), binding);
         let choice = self.bindings.plans.get(&name)?;
         candidates.into_iter().find(|candidate| (candidate.key(), candidate.off) == *choice)
@@ -184,10 +192,24 @@ impl Interp<'_> {
         changed
     }
 
+    /// The name a binding's choice is planned by: of a name that a later file binds again (6.6), its
+    /// epoch's.
+    fn binding_name(&self, binding: &Binding, scene: Option<SceneId>) -> BindingName {
+        let mut name = binding.name.clone();
+        if let Some((epoch, _)) = self.epoch_of(binding, &[]).filter(|(epoch, _)| *epoch > 0) {
+            name.push_str(&format!("\u{0}{epoch}"));
+        }
+        (binding.owner, binding.prefix, name, scene)
+    }
+
     pub(super) fn check_binding_duplicates(&mut self, unit: UnitId, scene: Option<SceneId>) {
         let package = if scene.is_none() { self.units[unit].pkg().to_string() } else { String::new() };
-        for key in self.units[unit].name_order.clone() {
-            let binding = self.units[unit].names[&key].clone();
+        let keys = self.units[unit].name_order.clone();
+        // each epoch of a name that a later file binds again on its own (6.6)
+        let heads = keys.into_iter().flat_map(|key| {
+            self.units[unit].epochs.get(&key).cloned().unwrap_or_else(|| vec![self.units[unit].names[&key].clone()])
+        });
+        for binding in heads.collect::<Vec<_>>() {
             let mut first = None;
             for candidate in self.binding_candidates(&binding) {
                 let Some(Memo::Val(default)) = self.memo.get(&(candidate.key(), scene)) else { continue };

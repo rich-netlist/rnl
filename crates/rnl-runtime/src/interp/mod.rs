@@ -47,6 +47,7 @@ mod scene_pins;
 mod selections;
 mod solver_config;
 mod specific;
+mod splice;
 mod table;
 /// The name of the standard package that the setting of 16.3 brings in at the root.
 pub use packages::{standard_package_name, STANDARD_PACKAGE};
@@ -348,6 +349,8 @@ pub struct Interp<'p> {
     pub(crate) level_unit: Vec<UnitId>,
     pub(crate) level_scene: Vec<Option<SceneId>>,
     pub(crate) unit_recs: Vec<Vec<RecId>>,
+    /// The records of included files spliced into the levels that include them (6.1).
+    pub(crate) splice: splice::Splice,
     pub(crate) recs: Vec<Record>,
     /// The unit whose text each record is in.
     pub(crate) rec_unit: Vec<UnitId>,
@@ -626,6 +629,7 @@ impl<'p> Interp<'p> {
             level_unit: vec![0; nlevels],
             level_scene: vec![None; nlevels],
             unit_recs: Vec::new(),
+            splice: splice::Splice::default(),
             recs: Vec::new(),
             rec_unit: Vec::new(),
             asts: Vec::new(),
@@ -762,16 +766,35 @@ impl<'p> Interp<'p> {
         it.read_file_versions();
         it.check_host_diagnostics();
         it.check_host_input_diagnostics();
+        it.plan_splices();
+        // a file spliced into a level is read before it: its header records give the aliases its
+        // spliced records are read with (6.1, 16.5)
+        let mut done = vec![false; it.doc.levels.len()];
         for lv in 0..it.doc.levels.len() {
-            let u = it.level_unit[lv];
-            if it.reads(lv) {
-                it.read_unit(u);
-            } else {
-                it.read_level_packages(lv);
+            for f in it.spliced_into(lv) {
+                if !done[f] {
+                    done[f] = true;
+                    it.read_level(f);
+                }
+            }
+            if !done[lv] {
+                done[lv] = true;
+                it.read_level(lv);
             }
         }
         it.publish_scope_names();
         it
+    }
+
+    /// Read the records of the level `lv`, or with [`Options::only_file`] the packages of a
+    /// subcircuit this reading does not read ([`Self::reads`]).
+    fn read_level(&mut self, lv: LevelId) {
+        let u = self.level_unit[lv];
+        if self.reads(lv) {
+            self.read_unit(u);
+        } else {
+            self.read_level_packages(lv);
+        }
     }
 
     /// Prepare the check of a package file on its own (2.7): the standard package is the tool's.
@@ -1061,9 +1084,9 @@ impl<'p> Interp<'p> {
             // other rule, which is a statement for the objects it selects (10.4)
             if matches!(r, Err(Stop::LocalRef))
                 && self.units[w.u].level != Some(lv)
-                && self.generation_rule(&w.m.m, w.u)
-                && !self.scoped_selection(&w.m.m, w.u)
-                && !self.stays_in_its_level(&w.m.m, w.u)
+                && self.generation_rule(&w.m.m, self.text_unit(w.u, w.m.rec))
+                && !self.scoped_selection(&w.m.m, self.text_unit(w.u, w.m.rec))
+                && !self.stays_in_its_level(&w.m.m, self.text_unit(w.u, w.m.rec))
             {
                 let at = w.m.m.segments.first().map(|sg| sg.start).unwrap_or(w.m.m.start);
                 let loc = self.rec_loc(w.m.rec, at);
@@ -1319,7 +1342,7 @@ impl<'p> Interp<'p> {
                     continue;
                 }
                 let mut statements = Vec::new();
-                self.block_symbol_statements(&m.m, u, &mut statements);
+                self.block_symbol_statements(&m.m, self.text_unit(u, m.rec), &mut statements);
                 for statement in statements {
                     let statement = statement.as_ref().unwrap_or(&m.m);
                     let _ = self.eval_member_at(u, m.rec, m.k, m.embedded, statement, None, m.header.clone(), None, "");

@@ -157,7 +157,7 @@ impl Interp<'_> {
                 kinds = None;
             }
             if let Some(call) = &segment.call {
-                let keyword = self.kw(&call.kw, owner.def_unit);
+                let keyword = self.kw(&call.kw, self.text_unit(owner.def_unit, owner.rec));
                 let output = &words().keyword(&keyword)?.output;
                 match output.as_str() {
                     "pass" => {}

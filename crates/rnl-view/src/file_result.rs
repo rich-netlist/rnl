@@ -208,6 +208,29 @@ fn file_symbols_hash(hashes: &[String]) -> String {
 
 /// Make the Document of a reading of `file` a [`FileResult`]: the hosts of the subcircuits its
 /// levels instantiate, the texts of the other files left out, and what it depends on.
+/// The files included into the level `lv` with a circuit, through files included in turn, whose
+/// file-level records are records of `lv` (6.1), in the order of the levels.
+fn spliced_files(doc: &rnl_runtime::host::HostDocument, lv: usize) -> Vec<String> {
+    use rnl_runtime::host::LevelKind;
+    let mut out: Vec<String> = Vec::new();
+    for (k, level) in doc.levels.iter().enumerate() {
+        // a file whose records are all header records keeps them for itself (6.1)
+        let spliced = level.records.iter().any(|r| !r.text.split('{').next().unwrap_or("").contains("type=\"header\""));
+        if k == 0 || level.kind != LevelKind::File || !spliced {
+            continue;
+        }
+        // the nearest level above with a circuit
+        let mut at = level.parent;
+        while let Some(p) = at.filter(|&p| !doc.levels[p].circuit) {
+            at = doc.levels[p].parent;
+        }
+        if at == Some(lv) && !out.contains(&level.file) {
+            out.push(level.file.clone());
+        }
+    }
+    out
+}
+
 pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Document) -> FileResult {
     let doc = &r.doc;
     let given: Vec<usize> = (0..doc.levels.len()).filter(|&lv| doc.levels[lv].file == file).collect();
@@ -271,6 +294,12 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
     };
     for &lv in &given {
         for f in above(lv) {
+            add("context", &f, text_of(&f), Some(crate::outline::records_hash(doc, &f)));
+        }
+    }
+    // the files included into a level drawn, whose records are records of that level (6.1)
+    for &lv in &given {
+        for f in spliced_files(doc, lv) {
             add("context", &f, text_of(&f), Some(crate::outline::records_hash(doc, &f)));
         }
     }

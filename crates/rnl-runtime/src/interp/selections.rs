@@ -13,7 +13,7 @@ impl Interp<'_> {
     pub(super) fn writes_selection(&self, member: &crate::syntax::Member, ctx: &Ctx) -> bool {
         member.segments.iter().any(|segment| {
             if let Some(call) = &segment.call {
-                let keyword = self.kw(&call.kw, ctx.unit);
+                let keyword = self.kw(&call.kw, ctx.text);
                 if keyword.starts_with("SELECT-") {
                     return true;
                 }
@@ -34,15 +34,15 @@ impl Interp<'_> {
         use crate::syntax::{ObjExpr, Value};
         member.segments.iter().any(|segment| {
             if let Some(call) = &segment.call {
-                let keyword = self.kw(&call.kw, ctx.unit);
+                let keyword = self.kw(&call.kw, ctx.text);
                 if keyword.starts_with("SELECT-")
                     && call.params.as_ref().is_some_and(|params| {
                         params.named.iter().any(|param| {
-                            let name = if param.quoted { param.name.clone() } else { self.word(&param.name, ctx.unit) };
+                            let name = if param.quoted { param.name.clone() } else { self.word(&param.name, ctx.text) };
                             name == "recursive"
                                 && match &param.value {
                                     Value::Bool(value) => *value,
-                                    Value::Word(word) => self.word(word, ctx.unit) == "true",
+                                    Value::Word(word) => self.word(word, ctx.text) == "true",
                                     Value::Hole(name) => ctx.frame.as_ref().is_some_and(|frame| {
                                         frame
                                             .borrow()

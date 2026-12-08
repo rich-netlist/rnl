@@ -301,6 +301,9 @@ pub struct Unit {
     pub pkg_version: String,
     pub version: String,
     pub names: HashMap<(char, String), Binding>,
+    /// For a name that a later file binds again in this level (6.6), each binding that takes effect
+    /// from its place on, in the order of the text; `names` holds the last.
+    pub epochs: HashMap<(char, String), Vec<Binding>>,
     pub name_order: Vec<(char, String)>,
     pub dups: Vec<Binding>,
     pub members: Vec<UnitMember>,
@@ -350,6 +353,7 @@ impl Unit {
             pkg_version: String::new(),
             version: String::new(),
             names: HashMap::new(),
+            epochs: HashMap::new(),
             name_order: Vec::new(),
             dups: Vec::new(),
             members: Vec::new(),
@@ -803,11 +807,6 @@ impl Interp<'_> {
         c
     }
 
-    /// The records of a unit's level, in text order.
-    fn unit_records(&self, u: UnitId) -> Vec<RecId> {
-        self.unit_recs[u].clone()
-    }
-
     // ------------------------------------------------------------------ reading a unit
 
     /// Discover file versions before interpreting any file's header or body (16.1).
@@ -860,9 +859,10 @@ impl Interp<'_> {
             return;
         }
         let u = self.level_unit[lv];
-        let aliased =
-            self.file_unit(u).is_some_and(|f| self.units[f].aliases.keys().any(|alias| alias.starts_with('@')));
-        for rec in self.unit_records(u) {
+        for rec in self.unit_order(u) {
+            let tu = self.text_unit(u, Some(rec));
+            let aliased =
+                self.file_unit(tu).is_some_and(|f| self.units[f].aliases.keys().any(|alias| alias.starts_with('@')));
             let text = &self.recs[rec].text;
             if !aliased && !text.contains("USE-PACKAGE") {
                 continue;
@@ -888,7 +888,7 @@ impl Interp<'_> {
             // a USE-PACKAGE with a body brings in a package of its own, which may replace one of the
             // same name in effect on the subcircuit, and so the home of that one (16.2): its body
             // is read with the `$` aliases of the file, as `read_unit` reads it
-            if let Some(fu) = self.file_unit(u) {
+            if let Some(fu) = self.file_unit(tu) {
                 let table: HashMap<String, String> = self.units[fu]
                     .aliases
                     .iter()
@@ -906,7 +906,7 @@ impl Interp<'_> {
                     continue;
                 }
                 if let [segment] = m.segments.as_slice() {
-                    if segment.call.as_ref().is_some_and(|call| self.kw(&call.kw, u) == "USE-PACKAGE") {
+                    if segment.call.as_ref().is_some_and(|call| self.kw(&call.kw, tu) == "USE-PACKAGE") {
                         self.use_decl(u, Some(rec), k, segment, false);
                     }
                 }
@@ -917,7 +917,8 @@ impl Interp<'_> {
     pub(crate) fn read_unit(&mut self, u: UnitId) {
         if self.units[u].kind == UnitKind::Level && self.units[u].level.is_some_and(|lv| !self.file_ok(lv)) {
             // An unread file contributes no names, rules, aliases, DEVICE declarations or
-            // packages. Supported ancestors still contribute through the host hierarchy.
+            // packages. Supported ancestors still contribute through the host hierarchy. Its level
+            // is not interpreted, with the records spliced into it from the files it includes (6.1).
             self.units[u].ok = false;
             return;
         }
@@ -929,8 +930,16 @@ impl Interp<'_> {
             .level
             .filter(|&lv| self.units[u].kind == UnitKind::Level && self.doc.is_veriloga(&self.doc.levels[lv].file))
             .and(level_kind);
-        for rec in self.unit_records(u) {
+        for rec in self.unit_order(u) {
             let ast = self.parse(rec);
+            if self.rec_unit[rec] == u && self.spliced_away(rec) {
+                // a record of an included file's file level is read in the level that includes it,
+                // as one of its records (6.1); it still comes before a header record written after it
+                self.units[u].other_records += 1;
+                continue;
+            }
+            // the unit whose file the record is written in: its aliases and its directory (16.5)
+            let tu = self.text_unit(u, Some(rec));
             if !self.read_generated && self.units[u].kind == UnitKind::Level && is_generated_record(&ast) {
                 // a solver does not read the solver's records, nor what they would report (2.8, 14.8)
                 continue;
@@ -1008,7 +1017,9 @@ impl Interp<'_> {
                         codes::HEADER_RECORD_SECOND,
                         "a file has at most one header record without language and one per language (2.8); this one is ignored",
                     ))
-                } else if self.units[u].other_records != 0
+                } else if (self.units[u].other_records != 0 && self.splice_rank_in(u, rec).is_none())
+                    // the order of 2.8 is that of the file: records spliced into its level from the
+                    // files it includes do not come before its header records (6.1)
                     || (header.languages == Languages::ALL && !self.units[u].header_records.is_empty())
                     || self.after_a_record_of_its_file(u, rec)
                 {
@@ -1055,7 +1066,7 @@ impl Interp<'_> {
             }
             // `$` aliases replace whole name tokens, in references and bindings alike (16.5)
             let mut ast_body = ast.body.clone().unwrap();
-            if let Some(fu) = self.file_unit(u) {
+            if let Some(fu) = self.file_unit(tu) {
                 let table: HashMap<String, String> = self.units[fu]
                     .aliases
                     .iter()
@@ -1123,7 +1134,7 @@ impl Interp<'_> {
                 // USE-PACKAGE written in the level (16.2)
                 if m.segments.len() == 1 {
                     if let Some(call) = &m.segments[0].call {
-                        if self.kw(&call.kw, u) == "USE-PACKAGE" {
+                        if self.kw(&call.kw, tu) == "USE-PACKAGE" {
                             let seg = m.segments[0].clone();
                             self.use_decl(u, Some(rec), k, &seg, false);
                         }
@@ -1225,7 +1236,7 @@ impl Interp<'_> {
         if m.error.is_some() {
             return;
         }
-        let fu = self.file_unit(u);
+        let fu = self.file_unit(self.text_unit(u, Some(rec)));
         let aliases = fu.map(|f| self.units[f].aliases.clone()).unwrap_or_default();
         let pkg = self.units[u].pkg().to_string();
         for (word, off) in &m.free_words {
@@ -1263,7 +1274,7 @@ impl Interp<'_> {
             }
         }
         for (index, segment) in m.segments.iter().enumerate() {
-            let keyword = segment.call.as_ref().map(|c| self.kw(&c.kw, u));
+            let keyword = segment.call.as_ref().map(|c| self.kw(&c.kw, self.text_unit(u, Some(rec))));
             // Inline package bodies have their own unit and are checked there. Its private
             // names must not leak into this enclosing lexical scope.
             if keyword.as_deref() == Some("USE-PACKAGE") {
@@ -1282,7 +1293,10 @@ impl Interp<'_> {
             if keyword.as_deref() == Some("DEFINE") {
                 if let Some(params) = segment.call.as_ref().and_then(|c| c.params.as_ref()) {
                     for parameter in &params.named {
-                        if !matches!(self.word(&parameter.name, u).as_str(), "roles" | "parameters") {
+                        if !matches!(
+                            self.word(&parameter.name, self.text_unit(u, Some(rec))).as_str(),
+                            "roles" | "parameters"
+                        ) {
                             continue;
                         }
                         if let Value::Arr(items) = &parameter.value {
@@ -2411,7 +2425,8 @@ impl Interp<'_> {
             let mut u = Unit::new(UnitKind::Package, &format!("{} (embedded)", decl.name));
             u.pkg_name = decl.name.clone();
             u.version = decl.version.clone().unwrap_or_default();
-            u.alias_from = self.file_unit(decl.unit); // the body is the file's text: the file's aliases (16.5)
+            // the body is the file's text: the file's aliases (16.5)
+            u.alias_from = self.file_unit(self.text_unit(decl.unit, decl.rec));
             u.embedded = true;
             let id = self.units.len();
             self.units.push(u);
@@ -2421,7 +2436,7 @@ impl Interp<'_> {
         }
         let mut cand: Option<(String, String, String)> = None;
         if let Some(path) = &decl.path {
-            let target = join(&base.unwrap_or_else(|| self.file_dir(decl.unit)), path);
+            let target = join(&base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec))), path);
             let mut reason = format!("path={path:?} for {kind} {} cannot be read", decl.name);
             if let Some(header) = self.path_header(&target) {
                 if let Some((n, v)) = header {
@@ -2769,7 +2784,21 @@ impl Interp<'_> {
                 written,
                 header: header.clone(),
             };
-            if self.units[u].names.contains_key(&key) {
+            if let Some(existing) = self.units[u].names.get(&key).cloned() {
+                // a later file that binds the name again binds it anew from its place on (6.6)
+                if let Some((other, at)) = self.rebinds_by_file(u, &existing, rec) {
+                    let file = self.binding_file(u, rec);
+                    let loc = self.rec_loc(rec, b.off);
+                    let msg = format!(
+                        "{}{} is bound again here, in {file}, after {other} bound it at {at}: this binding takes effect from here on (6.6)",
+                        b.prefix, b.name
+                    );
+                    self.sink.hint(codes::NAME_REBOUND_BY_FILE, msg, loc);
+                    let heads = self.units[u].epochs.entry(key.clone()).or_insert_with(|| vec![existing]);
+                    heads.push(binding.clone());
+                    self.units[u].names.insert(key, binding);
+                    continue;
+                }
                 self.units[u].dups.push(binding);
                 continue;
             }

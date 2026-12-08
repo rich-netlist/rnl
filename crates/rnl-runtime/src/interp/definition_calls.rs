@@ -238,7 +238,8 @@ impl Interp<'_> {
         let Some(call) = &segment.call else {
             return self.static_callee(&segment.args[0].obj, owner, ctx, scopes, seen);
         };
-        if self.kw(&call.kw, owner.def_unit) != "DEFINE" {
+        let text = self.text_unit(owner.def_unit, owner.rec);
+        if self.kw(&call.kw, text) != "DEFINE" {
             return None;
         }
         if call.params.as_ref().is_some_and(|params| {
@@ -253,10 +254,10 @@ impl Interp<'_> {
         let ObjExpr::Set(body) = &segment.args[0].obj else { return None };
         let mut declaration_context = ctx.clone();
         declaration_context.unit = owner.def_unit;
+        declaration_context.text = text;
         declaration_context.rec = owner.rec;
         let version = self.version_of(Some(self.source_unit(&declaration_context)));
-        let params =
-            definition_header_params(call.params.as_ref(), |name| self.word(name, owner.def_unit), &version).ok()?;
+        let params = definition_header_params(call.params.as_ref(), |name| self.word(name, text), &version).ok()?;
         let mut fields = Vec::new();
         let mut known_roles = true;
         let mut known_params = true;
@@ -350,7 +351,7 @@ impl Interp<'_> {
             .chain(names.iter().cloned())
             .chain(source.data.local_names())
             .collect();
-        if let Some(table) = self.file_unit(ctx.unit).and_then(|u| self.units[u].scoped.get(&source.label)) {
+        if let Some(table) = self.file_unit(ctx.text).and_then(|u| self.units[u].scoped.get(&source.label)) {
             for (alias, (original, _)) in table {
                 if !taken.contains(alias) && names.contains(original) {
                     names.push(alias.clone());
@@ -384,7 +385,7 @@ impl Interp<'_> {
             .chain(data.local_names())
             .collect();
         let scoped: Vec<_> = self
-            .file_unit(ctx.unit)
+            .file_unit(ctx.text)
             .and_then(|unit| self.units[unit].scoped.get(label))
             .filter(|_| label.starts_with('$'))
             .map(|table| {

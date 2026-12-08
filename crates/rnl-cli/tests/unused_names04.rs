@@ -130,10 +130,12 @@ fn aliases_follow_lower_level_definitions_and_other_bound_names() {
 
 #[test]
 fn included_declarations_follow_their_own_version_and_aliases_stay_in_their_file() {
+    // in a subcircuit of the included file, a level of its own read in that file's version: the
+    // included file's top-level records are records of the main file's level, read with it (6.1)
     for (parent, child, expected) in [("0.3", "0.4", 1), ("0.4", "0.3", 0)] {
         let top = format!("{}\n.include defs.sp\n", source(parent, "", ""));
         let included = format!(
-            "* definitions\n* @RNL(type=\"header\") {{ @VERSION(\"{child}\"); {ALIAS} }}\n* @RNL {{ {DEF} }}\n"
+            "* definitions\n* @RNL(type=\"header\") {{ @VERSION(\"{child}\"); {ALIAS} }}\n.subckt cell a\nR2 a 0 2k\n* @RNL {{ {DEF} }}\n.ends cell\n"
         );
         let r = read(&MemoryProvider::new().with("main.sp", &top).with("defs.sp", &included), "main.sp");
         assert_eq!(count(&r, codes::ALIAS_SCOPED_LIKE_OWN_NAME), expected, "{:?}", r.diagnostics());

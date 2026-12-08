@@ -131,7 +131,8 @@ fn multiple_argument_dependent_bindings_are_not_given_a_guessed_kind() {
 fn the_definitions_source_version_controls_unused_body_checks() {
     for (main, child, expected) in [("0.4", "0.3", 0), ("0.3", "0.4", 1)] {
         let top = format!("title\n* @RNL(type=\"header\") {{ @VERSION(\"{main}\") }}\n.include child.inc\n");
-        let child=format!("title\n* @RNL(type=\"header\") {{ @VERSION(\"{child}\") }}\n* @RNL {{ $D = @DEFINE(roles=[]) {{ (0,0) @LAYER(\"top\") }} }}\n");
+        // in a subcircuit of the included file, a level of its own read in that file's version (6.1)
+        let child=format!("title\n* @RNL(type=\"header\") {{ @VERSION(\"{child}\") }}\n.subckt cell a\nR2 a 0 2k\n* @RNL {{ $D = @DEFINE(roles=[]) {{ (0,0) @LAYER(\"top\") }} }}\n.ends cell\n");
         let r = rnl_solve::interpret_file(
             Path::new("top.sp"),
             None,

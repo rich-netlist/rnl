@@ -1585,6 +1585,16 @@
    ]
   },
   {
+   "number": "RNL2803",
+   "name": "name-rebound-by-file",
+   "severity": "hint",
+   "message": "{prefix}{name} is bound again here, in {file}, after {other file} bound it at {loc}: this binding takes effect from here on (6.6)",
+   "sections": [
+    "6.1",
+    "6.6"
+   ]
+  },
+  {
    "number": "RNL3000",
    "name": "keyword-alias-original-not-standard",
    "severity": "error",
