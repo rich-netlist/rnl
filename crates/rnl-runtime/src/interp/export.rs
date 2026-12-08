@@ -43,6 +43,10 @@ impl Interp<'_> {
         let mut problems = Vec::new();
         let mut results = Vec::new();
         for s in 0..self.scenes.len() {
+            // a level above the file read alone is built for its rules, and its problem is not given
+            if !self.gives(self.scenes[s].level) {
+                continue;
+            }
             let (p, result) = self.level_problem(s);
             problems.push(p);
             results.extend(result);
