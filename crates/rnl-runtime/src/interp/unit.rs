@@ -930,6 +930,13 @@ impl Interp<'_> {
             .level
             .filter(|&lv| self.units[u].kind == UnitKind::Level && self.doc.is_veriloga(&self.doc.levels[lv].file))
             .and(level_kind);
+        // the records of the solver of lower files in the include chain, left out (17)
+        let lower = match self.units[u].level.filter(|_| self.units[u].kind == UnitKind::Level) {
+            Some(lv) => self.generated_of_lower_files(u, lv),
+            None => HashMap::new(),
+        };
+        // one hint for each lower file, at its first record left out
+        let mut lower_hinted: HashSet<LevelId> = HashSet::new();
         for rec in self.unit_order(u) {
             let ast = self.parse(rec);
             if self.rec_unit[rec] == u && self.spliced_away(rec) {
@@ -987,6 +994,25 @@ impl Interp<'_> {
                         continue;
                     }
                 }
+            }
+            if let Some(&top) = lower.get(&rec) {
+                let f = self.file_level_of(u, rec);
+                if lower_hinted.insert(f) {
+                    let off = ast
+                        .header
+                        .as_ref()
+                        .and_then(|h| h.named.iter().find(|n| n.name == "type"))
+                        .map_or(0, |n| n.off);
+                    let loc = self.recs[rec].loc(off);
+                    let n = lower.keys().filter(|&&r| self.file_level_of(u, r) == f).count();
+                    let message = format!(
+                        "the records of the solver of {} take no effect in this level, {n} from this one on: {}, which includes it, has its own (17)",
+                        self.doc.levels[f].name, self.doc.levels[top].name
+                    );
+                    self.diag_in(Severity::Hint, codes::GENERATED_OF_LOWER_FILE, message, Some(loc), &pkg);
+                }
+                self.units[u].other_records += 1;
+                continue;
             }
             // the record of the solver whose numbering does not match the level: its statements
             // that use a number are left out, as if they were not written, with one hint (5.9)

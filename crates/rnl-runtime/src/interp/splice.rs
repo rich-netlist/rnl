@@ -189,7 +189,7 @@ impl Interp<'_> {
     }
 
     /// The file level whose text the record `rec`, read in the unit `u`, is in.
-    fn file_level_of(&self, u: UnitId, rec: RecId) -> LevelId {
+    pub(crate) fn file_level_of(&self, u: UnitId, rec: RecId) -> LevelId {
         let text = self.text_unit(u, Some(rec));
         self.file_unit(text).and_then(|f| self.units[f].level).unwrap_or(0)
     }
@@ -252,6 +252,50 @@ impl Interp<'_> {
         let index = heads.iter().rposition(|h| place(h) <= me).unwrap_or(0);
         let (from, to) = (place(&heads[index]), heads.get(index + 1).map_or((i64::MAX, usize::MAX), place));
         Some((index, all.iter().filter(|b| (from..to).contains(&place(b))).collect()))
+    }
+
+    /// The records of the solver of the unit `u`, the level `lv`, that a file above theirs in the
+    /// include chain overrides (17): of the records of the solver that take effect in the level,
+    /// whose `circuit` matches or who have none, only those of the topmost file of a chain take
+    /// effect. Each record left out comes with that file. Files side by side, neither including
+    /// the other, keep theirs.
+    pub(crate) fn generated_of_lower_files(&mut self, u: UnitId, lv: LevelId) -> HashMap<RecId, LevelId> {
+        let mut out = HashMap::new();
+        if !self.read_generated || !self.splice.order.contains_key(&u) {
+            return out;
+        }
+        let mut taking: Vec<(RecId, LevelId)> = Vec::new();
+        for rec in self.unit_order(u) {
+            let ast = self.parse(rec);
+            if ast.error.is_some() || !super::unit::is_generated_record(&ast) {
+                continue;
+            }
+            let head = ast.header.as_ref();
+            if head.is_some_and(|h| h.get("scope").is_some()) {
+                continue;
+            }
+            let written = head.and_then(|h| h.get("circuit")).and_then(|v| match v {
+                Value::Str(s) if crate::circuit::is_check(s) => Some(s.clone()),
+                _ => None,
+            });
+            if let Some(written) = written.filter(|_| !self.ignore_circuit) {
+                let doc = &self.doc;
+                let now = self.circuit_checks.entry(lv).or_insert_with(|| crate::circuit::check(doc, lv));
+                if !written.eq_ignore_ascii_case(now) {
+                    continue;
+                }
+            }
+            taking.push((rec, self.file_level_of(u, rec)));
+        }
+        let files: Vec<LevelId> = taking.iter().map(|&(_, f)| f).collect();
+        for &(rec, f) in &taking {
+            // the topmost file above it with records of its own: one no other such file includes
+            let above = files.iter().copied().filter(|&g| g != f && self.includes(g, f));
+            if let Some(top) = above.clone().find(|&g| !files.iter().any(|&h| h != g && self.includes(h, g))) {
+                out.insert(rec, top);
+            }
+        }
+        out
     }
 
     /// The levels spliced into `target`, which are read before it.
