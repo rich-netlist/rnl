@@ -240,7 +240,12 @@ fn start(app: &App, request: &Request) -> Response {
             // (the key is in the fragment: no server is sent it, and the page moves it into its own storage and takes it from the address)
             Response::redirect(&format!("/?shell=local#k={key}"))
         }
-        None => Response::text(403, "this address works once, and has been used or is wrong: start the program again"),
+        // (a browser panel that goes back to the address it was given lands here: the page's own address is the way)
+        None => Response::text(
+            403,
+            "this address works once, and has been used or is wrong. The page it opened reads again in the same tab with F5, \
+             or with its own address, /?shell=local on this port; in a new tab, start the program again",
+        ),
     }
 }
 
@@ -746,8 +751,10 @@ mod tests {
         assert_eq!(ask(&app, &get("/api/session", Some(&cookie)), b"").0, 200);
         let foreign = format!("GET /api/session HTTP/1.1\nHost: example.com\nX-RNL-Key: {cookie}\n");
         assert_eq!(ask(&app, &foreign, b"").0, 403);
-        // the token worked once
-        assert_eq!(ask(&app, &get(&format!("/__start?t={token}"), None), b"").0, 403);
+        // the token worked once, and the answer says the way back to the page: its own address
+        let (status, _, body) = ask(&app, &get(&format!("/__start?t={token}"), None), b"");
+        assert_eq!(status, 403);
+        assert!(String::from_utf8_lossy(&body).contains("/?shell=local"));
     }
 
     #[test]

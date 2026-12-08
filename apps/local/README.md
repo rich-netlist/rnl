@@ -9,13 +9,25 @@ rnl-viewer-local [OPTIONS] [FILE]...
 | Option | |
 | --- | --- |
 | `--port N` | The port to listen on (the system gives one by default). Use the same port on both sides of `ssh -L`. |
-| `--no-browser` | Show no browser: print the address, which works once, to open in one. |
+| `--no-browser` | Show no browser: print the address, which works once, to open in one. It is the **first line** of the output, alone. |
 | `--browser PATH` | The browser to use: a name on the PATH, or a path (`$RNL_BROWSER` does too). |
 | `--allow FOLDER` | Let the page read and write below `FOLDER` too; may be repeated. |
 | `--site DIR` | Serve the web viewer from `DIR` instead of the copy in the program. |
 | `--settings FILE` | Keep the settings in `FILE` (default `~/.config/rnl-viewer-local/settings.json`). |
 
-The files named on the command line are opened; the first is shown. A library's manifest (format 2, apps/web/README.md) opens its library, as on the desktop. Close the browser window, or press Ctrl-C, to stop the program; it also stops when the page has said nothing for three minutes.
+The files named on the command line are opened; the first is shown. A library's manifest (format 2, apps/web/README.md) opens its library, as on the desktop. Close the browser window, or press Ctrl-C, to stop the program; it also stops when the page has said nothing for three minutes. Those two are of a browser the program started: with `--no-browser`, nothing watches the page, and only Ctrl-C (or the end of the process) stops the program.
+
+## In an agent's browser panel
+
+An agent that writes or changes a netlist can show its schematic in the browser panel of the app it runs in:
+
+1. Start the program in the background on the file: `rnl-viewer-local --no-browser FILE`. The **first line** it prints is the address, which works once, alone: `http://127.0.0.1:PORT/__start?t=TOKEN`.
+2. Open that address in the panel. The program goes on to the page's own address, `http://127.0.0.1:PORT/?shell=local`, and the page keeps the key of the session in the tab's own storage.
+3. After the file changes, the page notes it (F5 reads it again). To read the page again, **reload the same tab**, or open the page's own address in it; never the first address, which has been used (the program then says so, and names the page's own address). A new tab, or a panel that was closed, has no key: start the program again.
+
+With `--no-browser` the program keeps running while the panel is hidden or in the background, where a browser slows the page's timers: the three-minute stop is only for a browser the program started itself. Stop it when it is no longer wanted: the text after the first line gives its process id, to end it with. An agent reuses the program it started, with the page's own address, rather than starting another for each look.
+
+The page is not to be framed (`frame-ancestors 'none'`, below), so a panel that shows pages in an `iframe`, such as VS Code's Simple Browser, shows nothing: such a panel is not supported. A VS Code extension is to be the way there.
 
 ## The browser
 
