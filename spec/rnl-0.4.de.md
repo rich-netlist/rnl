@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:0cc8c8aaa953 -->
+<!-- translated from en/front.md sha256:5a7bc9e2125c -->
 
 # RNL-Sprachstandard, Version 0.4
 
@@ -9,6 +9,18 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 - Die Prinzipien von RNL stehen in `rich-netlist.md` (englisch, maßgeblich; Übersetzungen: `rich-netlist.<lang>.md`); dieser Standard verweist darauf als „Prinzipien“.
 - Versionen 0.x geben keine Zusicherung gegenseitiger Kompatibilität (16.1).
 - Dieser Text überarbeitet Version 0.3 gemäß dem Entwurf der Version 0.4 vom 2026-11-19; Anhang D führt die Änderungen auf.
+
+**Änderungen in dieser Überarbeitung von 0.4**, von denen jede das Lesen einer zuvor geschriebenen Datei ändern kann:
+
+1. Die Einträge der obersten Ebene einer eingebundenen Datei sind Einträge der Ebene, die sie einbindet (6.1). Ihre Regeln wirken dort, ihre `$`- und `%`-Namen sind die dieser Ebene, und die Stelle der Einbindungszeile ordnet sie (2.6).
+2. Ein Name, den eine spätere Datei erneut bindet, überschreibt, mit einem Hinweis (6.6).
+3. Von den Einträgen des Solvers aus mehreren Dateien einer Einbindungskette werden die der obersten Datei wirksam (17).
+4. Kommentareinträge, `type="comment"` (2.10).
+5. `circuit` an Einträgen des Solvers: ein Eintrag, dessen Schaltung sich geändert hat, hat keine Wirkung (17).
+6. In einem Eintrag des Solvers ist ein nicht gefundener Name eine Warnung, kein Fehler (7.6, 17).
+7. Die `numbering`-Prüfung aus 5.9 wird mit FNV-1a statt mit SHA-256 berechnet. Bei einer zuvor geschriebenen Datei sind die nummerierten Anweisungen aus, bis ihre Ebenen erneut gelöst werden.
+8. `hash` ist nur noch ein Hinweis eines Werkzeugs; der Standard beschreibt nicht mehr, was er abdeckt (17).
+9. Der Standard nennt keine Dateiendungen mehr; die Sprache, in der eine Datei beginnt, und ob sie eine Paketdatei ist, sind Eingaben an das Werkzeug (2.2, 2.7).
 
 ## Inhalt
 
@@ -29,6 +41,7 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
   - [2.7 Paketdateien](#27-paketdateien)
   - [2.8 Eintragskopf](#28-eintragskopf)
   - [2.9 Verilog-A-Dateien](#29-verilog-a-dateien)
+  - [2.10 Kommentareinträge](#210-kommentareinträge)
 - [3 Lexikalische Struktur](#3-lexikalische-struktur)
   - [3.1 Zeichen](#31-zeichen)
   - [3.2 Tokens](#32-tokens)
@@ -166,7 +179,7 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 - [Anhang C Für spätere Versionen reserviert (informativ)](#anhang-c-für-spätere-versionen-reserviert-informativ)
 - [Anhang D Änderungen gegenüber Version 0.3 (informativ)](#anhang-d-änderungen-gegenüber-version-03-informativ)
 
-<!-- translated from en/ch01.md sha256:cd4395e95641 -->
+<!-- translated from en/ch01.md sha256:d31e320416e3 -->
 
 ## 1 Überblick
 
@@ -285,7 +298,7 @@ Die Bedeutung der Sprache selbst wird im Präsens angegeben: „die Anweisung sc
 | key | key | Der Name eines Texts an dem Objekt, an das er angehängt ist: ein TEXT mit `key="wl"` an M1 ist `#M1::wl` (13.3) |
 | Schlüsselwort | keyword | `@` gefolgt von einem Wort in Großbuchstaben wie `@PLACE`, oder ein deklarierter Alias (16.5); höchstens eines je Segment (4.1, 5.3) |
 | Beschriftung | label | Ein an ein Objekt angehängter TEXT; er kann auf Attribute des Objekts wie dessen Namen oder Wert verweisen (13.3) |
-| Ebene | level | Ein Textbereich: die Dateiebene der Hauptdatei (die oberste Ebene der Schaltung), die Dateiebene einer eingebundenen Datei oder eine Teilschaltungsdefinition; jedes Paket ist ebenfalls eine Ebene. Ebenen bilden durch textuelle Enthaltung einen Baum (2.6, 6.1) |
+| Ebene | level | Ein Textbereich: die Dateiebene der Hauptdatei (die oberste Ebene der Schaltung) oder eine Teilschaltungsdefinition; jedes Paket ist ebenfalls eine Ebene. Ebenen bilden durch textuelle Enthaltung einen Baum (2.6, 6.1) |
 | lokales Objekt | local object | Ein benanntes Objekt im Rumpf einer allgemeinen Definition; jede Anwendung hat ihr eigenes, das von außen als `%c1::mid` angesprochen wird (9.4) |
 | Hauptobjekt | main object | Das Objekt, das die erste Rolle einer Anwendung füllt; Texte verweisen über die Rolle darauf (13.6). Eine Anwendung wird an ihrem eigenen Punkt gezeichnet, nicht an ihrem Hauptobjekt (12.1) |
 | Mitglied, Segment, Anweisung | member, segment, statement | Ein Mitglied ist ein durch `;` abgetrennter Teil einer Menge. Ein Segment ist ein durch `=>` abgetrennter Teil eines Mitglieds (ein Name allein nach `=>` ist kein Segment, 4.2). Eine Anweisung ist ein Segment mit einem Schlüsselwort oder ein Objekt in einem Segment ohne Schlüsselwort (4.2, 5.3) |
@@ -367,7 +380,7 @@ Dieser Standard definiert weder, wie ein Solver unter Positionen wählt, die die
 
 **Konformitätstests** prüfen die Fehler samt ihren Ortsangaben und dem Umfang jedes Fehlschlags sowie die entstehende Szene. Warnungen dürfen als optionale Erwartungen geprüft werden; Hinweise werden nicht geprüft (7.6).
 
-<!-- translated from en/ch02.md sha256:d05e3ab5094a -->
+<!-- translated from en/ch02.md sha256:6a9029bf9c1a -->
 
 ## 2 Einbettung in den Host
 
@@ -393,8 +406,8 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
   | Host | Kommentarzeichen |
   |---|---|
   | Die SPICE-Familie: SPICE3, ngspice, HSPICE, Xyce, LTspice, PSpice, WRspice, Eldo sowie CDL-Netzlisten | `*` |
-  | Abschnitte im Spectre-Sprachmodus: `.scs`-Dateien oder Text nach `simulator lang=spectre` | `//` oder `*` |
-  | Abschnitte im SPICE-Sprachmodus von Spectre, einschließlich eingebundener Dateien ohne `.scs`-Endung, die nicht mit `simulator lang=spectre` beginnen | `*` |
+  | Abschnitte im Spectre-Sprachmodus: Dateien, die in ihm beginnen (unten), oder Text nach `simulator lang=spectre` | `//` oder `*` |
+  | Abschnitte im SPICE-Sprachmodus von Spectre: Dateien, die in ihm beginnen, oder Text nach `simulator lang=spice` | `*` |
 
   - `*` ist in beiden Sprachmodi von Spectre ein Kommentar. `//` ist nur für den Spectre-Sprachmodus dokumentiert, nicht jedoch bei Eldo oder CDL.
   - Die Zeilen eines Eintrags dürfen `//` und `*` mischen. Ein Werkzeug, das einen Eintrag schreibt, muss den bereits in der Datei vorhandenen Einträgen folgen; gibt es noch keine, schreibt es `*` im SPICE-Modus und `//` im Spectre-Modus.
@@ -413,7 +426,7 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
 - **Stellen, die mit einer Warnung gelesen werden:**
   - Kommentarzeilen zwischen einer Anweisung und ihren Fortsetzungszeilen (`+`-Zeilen). Ihre Bedeutung für RNL ist eindeutig, daher werden sie gelesen; Hosts behandeln sie jedoch unterschiedlich (PSpice meldet einen Fehler, SPICE 3f4 hängt die folgende `+`-Zeile an den Kommentar an). Sie liefern eine Warnung, und Werkzeuge dürfen dort nicht schreiben.
   - Unverschlüsselt geschriebene geschützte Bereiche (`.prot … .unprot`, `protect … unprotect`). Sie werden mit einer Warnung gelesen: sobald der Bereich verschlüsselt wird, gehen die Einträge verloren.
-- **Die Sprache, in der eine Datei beginnt,** ist eine Eingabe an das Werkzeug. Standardmäßig entscheidet die Dateiendung: `.scs` für den Spectre-Modus und jede andere Datei für den SPICE-Modus, wie Spectre selbst es tut; der Benutzer kann dies für jede Datei ändern, auch für eingebundene Dateien. Nach dem Anfang folgt jede Zeile den obigen Regeln (`simulator lang=`). Welche Zeilen im SPICE-Modus und welche im Spectre-Modus stehen, entscheidet darüber, worauf Einträge mit `language` wirken (2.8), sodass ein Werkzeug jede Datei in der vom Benutzer gewählten Sprache liest; wie ein Werkzeug dem Benutzer diese Wahl ermöglicht, ist nicht Teil dieses Standards.
+- **Die Sprache, in der eine Datei beginnt,** ist eine Eingabe an das Werkzeug, für jede Datei, auch für eingebundene Dateien. Nach dem Anfang folgt jede Zeile den obigen Regeln (`simulator lang=`). Welche Zeilen im SPICE-Modus und welche im Spectre-Modus stehen, entscheidet darüber, worauf Einträge mit `language` wirken (2.8), sodass ein Werkzeug jede Datei in der vom Benutzer gewählten Sprache liest; wie ein Werkzeug dem Benutzer diese Wahl ermöglicht, ist nicht Teil dieses Standards.
 - **Empfehlungen zum Schreiben:**
   - RNL begrenzt die Zeilenlänge nicht (2.4). Generatoren sollten Zeilen an Leerraum umbrechen, mit höchstens 132 Zeichen pro Zeile: dem Limit älterer PSpice-Versionen, dem strengsten unter den gängigen Hosts (HSPICE erlaubt 1024, Eldo 2000). Ein Adapter, der das Limit seines Hosts kennt, folgt dem Host. Passt ein einzelnes Token nicht in eine Zeile, muss das Werkzeug einen Fehler melden und darf es nicht schreiben (Zeichenketten können nicht auf der nächsten Zeile fortgesetzt werden, 3.7).
   - Zur Zeichenkodierung siehe 3.1.
@@ -453,11 +466,11 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
 
 - Ebenen werden durch den Text unterteilt; ihre Hierarchie steht in 6.1:
   - Die Dateiebene der Hauptdatei: was in der Hauptdatei außerhalb aller `.subckt … .ends` steht. Sie ist die oberste Ebene der Schaltung.
-  - Die Dateiebene jeder eingebundenen Datei. Die Abschnitte von `.lib` werden ebenso behandelt.
+  - Eine eingebundene Datei hat außerhalb ihrer Teilschaltungen keine eigene Ebene: die Einträge ihrer Dateiebene gehören zu der Ebene, die sie einbindet (6.1). Die Abschnitte von `.lib` werden ebenso behandelt.
   - Jedes `.subckt … .ends`.
-  - Die Dateiebene jeder Verilog-A-Datei, die die Netzliste einbringt, und jedes Modul darin (2.9).
+  - Jedes Modul einer Verilog-A-Datei, die die Netzliste einbringt (2.9). Die Dateiebene einer solchen Datei enthält nur Kopfeinträge und ist, wie die einer eingebundenen Datei, keine eigene Ebene.
 - Ein Eintrag gehört zu der Ebene, in der er geschrieben steht (Prinzipien 2.5).
-- **Reihenfolge über Dateien hinweg.** Eine eingebundene Datei ist eine eigene Ebene unterhalb der Ebene, die sie einbindet (6.1). Daher beeinflusst die Stelle der Einbindungszeile die Reihenfolge nicht, anders als bei USE-PACKAGE (16.2), und nebeneinander eingebundene Dateien beeinflussen einander nicht. Innerhalb einer Ebene gilt die Reihenfolge des Texts.
+- **Reihenfolge über Dateien hinweg.** Die Einträge, die eine eingebundene Datei in eine Ebene bringt, stehen an der Stelle ihrer Einbindungszeile im Text dieser Ebene (6.1); untereinander in der Reihenfolge ihrer Datei. Nebeneinander eingebundene Dateien stehen in der Reihenfolge ihrer Einbindungszeilen. Die Einträge der Teilschaltungen einer Datei stehen in diesen Teilschaltungen.
 - **scope.** Ein Eintrag kann mit `@RNL(scope="name")` eine Zielebene benennen. Der Name ist der Name einer Teilschaltung und bezeichnet die Definition dieser Teilschaltung. In der folgenden Datei steht der letzte Eintrag in der Hauptdatei und wird auf die Teilschaltung `ota` angewendet:
 
   ```spice
@@ -481,7 +494,7 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
 
 ### 2.7 Paketdateien
 
-Ein Paket kann als eigene Paketdatei geschrieben werden, die USE-PACKAGE auffindet (16.2). Eine Paketdatei ist eine reine RNL-Datei; ihre empfohlene Endung ist `.rnl`, und sie wird in UTF-8 geschrieben. Sie ist keine Netzliste und wird nicht mit `.include` geladen.
+Ein Paket kann als eigene Paketdatei geschrieben werden, die USE-PACKAGE auffindet (16.2). Eine Paketdatei ist eine reine RNL-Datei in UTF-8, mit PACKAGE in ihrem Kopfeintrag (2.7, 16.2). Sie ist keine Netzliste und wird nicht mit `.include` geladen. Ob eine Datei als Paketdatei oder als Netzliste gelesen wird, ist eine Eingabe an das Werkzeug, wie die Sprache, in der eine Datei beginnt (2.2).
 
 - Eine Paketdatei wird wie die Trägerzeilen einer Netzliste **gelesen** (2.2, 2.4), mit dem Unterschied, dass jede Zeile eine Trägerzeile ist und sowohl das Kommentarzeichen als auch das Leerzeichen danach entfallen:
   - ein `@` am Zeilenanfang zählt so, als stünde ein Leerzeichen davor (2.3), sodass `@RNL` und Schlüsselwörter in Spalte 1 beginnen dürfen;
@@ -512,7 +525,7 @@ Die Felder in den Klammern von `@RNL(…)` gelten für jede Anweisung des Eintra
 ```rnl
 * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}    /* the first record of the file: read as version 0.4 (16.1) */
 * @RNL { %dp1 = #M1(left) #M2(right) #M5(tail) @AS $DIFFERENTIAL_PAIR_N}    /* no type: "authored" */
-* @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:9f3a62c1") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.3") {
 *   #M1 @PLACE(12, 20); #M2 @PLACE(28, 20)
 * }
 * @RNL(author="rnl-editor 0.1") { #M2 @PLACE(x=30, priority="high")}
@@ -520,19 +533,28 @@ Die Felder in den Klammern von `@RNL(…)` gelten für jede Anweisung des Eintra
 
 | Feld | Bedeutung | Beeinflusst die Interpretation |
 |---|---|---|
-| `type` | Die Art des Eintrags: `"authored"` (Standard), `"generated"`, `"header"` | ja |
+| `type` | Die Art des Eintrags: `"authored"` (Standard), `"generated"`, `"header"`, `"comment"` | ja |
 | `scope` | Die Zielteilschaltung (2.6) | ja |
 | `priority` | Die Standardpriorität der Anweisungen im Eintrag; bei AS und ATTACH nur `"disabled"` (14.8) | ja |
 | `author` | Der Autor, das Werkzeug und seine Version, die Version eines Pakets usw.; beliebige Zeichenkette | nein |
-| `hash` | Ein Hash der Eingabe des Solvers (Kapitel 17) | nein |
+| `hash` | Ein Digest der Eingabe des Solvers, wie das Werkzeug ihn berechnet; nur ein Hinweis (Kapitel 17) | nein |
 | `numbering` | Die Prüfsumme der Nummern, die der Eintrag verwendet (5.9); nur bei `type="generated"` | ja |
+| `circuit` | Die Prüfung der Schaltung der Ebene, für die der Eintrag des Solvers erstellt wurde (Kapitel 17); nur in einem Eintrag mit `type="generated"` | ja |
 | `modified` | Der Zeitpunkt der letzten Änderung, eine Zeichenkette nach ISO 8601 | nein |
 | `language` | Die Netzlistensprache, auf deren Abschnitte der Eintrag wirkt: `"spice"` oder `"spectre"` (unten) | ja |
+| `text` | Der Kommentar, reiner Text: `\\` ist ein Zeilenumbruch; darin werden kein Markup und kein `${…}` (13.6) gelesen | nein |
+| `anchor` | Worauf sich der Kommentar bezieht: ein Host-Verweis, ein Name oder ein Netz der Ebene, etwa `"#M1"`, `"%dp1"`, `"&vout"`; weggelassen die Ebene | nein |
+| `id` | Die Kennung des Kommentars, eindeutig unter den Kommentareinträgen der Datei | nein |
+| `by` | Wer ihn geschrieben hat; darf leer sein | nein |
+| `time` | Wann, eine ISO-8601-Zeit in UTC, etwa `"2026-12-07T10:02Z"` | nein |
+| `status` | `"open"` (Standard) oder `"resolved"`: der Zustand allein dieses Kommentars | nein |
+| `reply` | Die `id` des Kommentars, auf den er antwortet | nein |
 
 - **type**: Die Werte sind fest, und jeder hat ein definiertes Verhalten.
   - `"authored"`, der Standardwert: von Hand, durch einen Editor oder durch einen Import geschrieben.
   - `"generated"`: das Ergebnis des Solvers. Wenn der Solver löst, wird die Ebene ohne die Einträge mit `type="generated"` interpretiert: sie fügen keine Objekte, Namen oder Fakten hinzu und schränken das Ergebnis nicht ein. Wie der Solver sie sonst nutzt, ist ihm überlassen. Danach ersetzt er sie als Ganzes, unabhängig von ihrem Autor und davon, ob er ihre Anweisungen versteht: die Regel aus 16.4, dass ein Werkzeug beim Neuschreiben eigener Einträge unverstandene Anweisungen behält, gilt für diese Ersetzung nicht. Was erhalten bleiben soll, wird in einem Eintrag anderen Typs geschrieben. Leitungen, die ein Editor beim Ziehen eines Bauteils neu zeichnet, sind ebenfalls Solver-Ergebnisse (14.8, Kapitel 17). `type` impliziert keine Priorität: der Solver schreibt `priority="high"` explizit.
   - `"header"`: die Einstellungen der Datei (16.1). Der Kopfeintrag darf weggelassen werden. Wenn er geschrieben wird, steht er auf Dateiebene, nicht innerhalb von `.subckt` oder eines Verilog-A-Moduls (2.9), und hat kein `scope`; die Kopfeinträge sind die ersten Einträge der Datei, höchstens einer ohne `language` und einer für jede Sprache (siehe `language` unten). Er enthält VERSION (16.1), die Aliase von ALIAS und die Alias-Pakete von USE-ALIASES (16.5), die Anschlussnamen und Typen von DEVICE (6.12), die Pakete an der Wurzel von USE-PACKAGE (16.3) sowie die Einstellungen von SOLVER-CONFIG (14.10); eine Paketdatei schreibt dort außerdem PACKAGE (2.7, 16.2). Der Kopfeintrag selbst wird in der Standardschreibweise ohne Aliase gelesen (16.5). Ein Kopfeintrag nach anderen Einträgen oder ein zweiter ohne `language` bzw. für dieselbe Sprache ist ein Fehler und wird als Ganzes ignoriert; bereits gelesene Einträge werden nicht erneut betrachtet. Ein gelesener Abschnitt von `.lib` zählt als Datei (2.6): sein Kopfeintrag ist der erste Eintrag im Abschnitt. Ein Werkzeug schreibt den Kopfeintrag mit einem Kommentarzeichen des Sprachmodus an der Schreibstelle (2.2). Folgt die erste Anweisung einer Datei auf eine `simulator lang=`-Zeile, darf der Kopfeintrag unmittelbar nach dieser Zeile im Modus des restlichen Dateiteils stehen oder davor, etwa in Zeile 2, in dem Modus, in dem die Datei beginnt; an beiden Stellen ist er der erste Eintrag der Datei.
+  - `"comment"`: ein Kommentareintrag (2.10).
 - **language** lässt einen Eintrag ausschließlich auf Objekte in Abschnitten dieser Sprache wirken.
   - **Abschnitte**: Der Adapter unterteilt jede Datei anhand von `simulator lang=` nach Sprachmodus in Abschnitte (2.2). Die Werte sind `"spice"` für die SPICE-Familie, HSPICE und die übrigen SPICE-Dialekte eingeschlossen, sowie `"spectre"`; spätere Versionen können eine mit diesen nicht kompatible Sprache hinzufügen. Werte unterscheiden Groß- und Kleinschreibung.
   - **Nomineller Geltungsbereich**: Die Ebenen, die ein Eintrag erreicht, sind dieselben wie ohne `language`: ein in einer Ebene geschriebener Eintrag erreicht diese Ebene und die Ebenen darunter, und ein Eintrag in einem Paket erreicht die Ebenen, die das Paket verwenden (16.2). Von dem, was er erreicht, wirkt ein Eintrag mit `language` nur auf die Objekte in Abschnitten seiner Sprache; ein Eintrag ohne `language` wirkt auf alle Abschnitte, in einer Spectre-Datei also auch auf einen SPICE-Abschnitt.
@@ -542,11 +564,18 @@ Die Felder in den Klammern von `@RNL(…)` gelten für jede Anweisung des Eintra
   - **Kopfeinträge**: Eine Datei darf einen Kopfeintrag ohne `language` und für jede Sprache einen Kopfeintrag mit ihr enthalten. Sie stehen zuerst hintereinander, der ohne `language` zuerst. VERSION, PACKAGE, ALIAS und USE-ALIASES stehen nur im Kopfeintrag ohne `language`; ein Kopfeintrag mit `language` enthält nur USE-PACKAGE und DEVICE, die dann nur auf die Abschnitte seiner Sprache wirken (6.12, 16.2). Alle Kopfeinträge werden gemeinsam wirksam. Dasselbe Paket in zwei Kopfeinträgen mit verschiedenen Versionen oder verschiedenem Inline-Inhalt ist ein Fehler, da eine Ebene Abschnitte beider Sprachen enthalten kann und ein Paket eines Namens nur einmal verwendet (16.2): das USE-PACKAGE des Kopfeintrags mit `language` schlägt fehl, und das im Kopfeintrag ohne `language` wird für jeden Abschnitt wirksam; zwischen zwei Kopfeinträgen mit `language` schlägt der spätere fehl.
   - Ein Eintrag mit `type="generated"` kann kein `language` haben: der Solver löst eine ganze Ebene und ersetzt deren Einträge als Ganzes. Dort geschrieben ist `language` ein Fehler und wird als nicht geschrieben behandelt.
   - Ein Wert, den diese Version nicht auflistet, lässt den Eintrag auf nichts wirken, mit einer Warnung, die den nächstliegenden Wert nennt; dies ist eine Ausnahme von der Regel unten, dass ein falsch geschriebenes bekanntes Feld als nicht geschrieben gilt, was den Eintrag auf jeden Abschnitt wirken ließe. Werkzeuge, die `language` schreiben, schreiben `@VERSION("0.4")` in den Kopfeintrag ohne `language` (16.1). Neu von Werkzeugen geschriebene Einträge haben kein `language`; Einträge, die es tragen, bleiben unverändert erhalten (16.4).
-- **Metadaten**: `author`, `hash` und `modified` beeinflussen die Interpretation nicht; die Zeichnung bleibt gleich, wenn sie gelöscht werden. Werkzeuge nutzen sie zur Entscheidung, wie ein Eintrag zu behandeln ist (Kapitel 17). Weder `type` noch `author` beeinflusst die Auflösungsreihenfolge (8.3).
+- **Metadaten**: `author`, `hash` und `modified` beeinflussen die Interpretation nicht; die Zeichnung bleibt gleich, wenn sie gelöscht werden. Werkzeuge nutzen sie zur Entscheidung, wie ein Eintrag zu behandeln ist (Kapitel 17). Weder `type` noch `author` beeinflusst die Auflösungsreihenfolge (8.3). `circuit` und `numbering` sind keine Metadaten: sie entscheiden, ob Anweisungen des Eintrags wirksam werden (5.9, 17).
 - **Fehler**:
   - Ein unbekanntes Feld liefert nur eine Warnung und wird ignoriert; es beeinflusst weder den Eintrag noch die übrigen Felder. Dies lässt Raum für spätere Erweiterungen. Wird die Warnung ausgegeben, muss sie den nächstliegenden Feldnamen nennen. Hinweis: Infolgedessen erhält ein verschriebenes Feld, das die Interpretation beeinflussen würde (etwa `priorty="low"`), nur eine Warnung, und der Eintrag wird mit Priorität `"normal"` wirksam; später hinzugefügte Felder dieser Art verlassen sich auf die Version (16.1), um alten Werkzeugen mitzuteilen, dass sie veraltet sind.
   - Ein falsch geschriebenes bekanntes Feld (ein falscher Wert, `numbering` in einem Eintrag, dessen `type` nicht `"generated"` ist oder der `scope` hat, oder das doppelte Schreiben des Feldes) ist ein Fehler, und das Feld wird als nicht geschrieben behandelt: `priority` fällt auf `"normal"` zurück, `type` auf `"authored"`, und Metadaten werden verworfen. Die Ausnahme ist ein `scope`, dessen Ziel nicht gefunden wird: die Anweisungen des Eintrags haben keine Ebene zur Auflösung und schlagen sämtlich fehl (2.6). Ein nach Position angegebenes Feld ist ein Fehler und wird ignoriert.
-- Einträge haben keine Bezeichner. Werkzeuge finden ihre eigenen Einträge über `type`, `author` und die Schlüssel der Anweisungen (5.8); auf ein Objekt wird aus einem anderen Eintrag über seinen Namen verwiesen oder aus dem Eintrag des Solvers über seine Nummer (5.9). Weitere Bemerkungen stehen in Kommentaren.
+  - Dies sind Fehler, und das Feld wird als nicht geschrieben behandelt:
+    - `text`, `anchor`, `id`, `by`, `time`, `status` oder `reply` in einem Eintrag, dessen `type` nicht `"comment"` ist;
+    - `priority`, `numbering`, `circuit`, `language` oder `hash` in einem Kommentareintrag.
+  - Ein `status`, der weder `"open"` noch `"resolved"` ist, ist ein Fehler und wird als `"open"` behandelt.
+  - Ein `circuit` in einem Eintrag, dessen `type` nicht `"generated"` ist, oder einer, der nicht aus 16 Hexadezimalziffern besteht, ist ein Fehler, und das Feld wird als nicht geschrieben behandelt.
+- Einträge haben keine Bezeichner, außer Kommentareinträgen (2.10), die eine `id` tragen, damit Antworten auf sie verweisen können.
+- Werkzeuge finden ihre eigenen Einträge über `type`, `author` und die Schlüssel der Anweisungen (5.8).
+- Auf ein Objekt wird aus einem anderen Eintrag über seinen Namen verwiesen oder aus dem Eintrag des Solvers über seine Nummer (5.9).
 - Ein Solver-Ergebnis ist kein Vorschlag, der erst angenommen werden müsste: es wird unmittelbar wirksam, und ein veraltetes Ergebnis liefert lediglich einen Hinweis (Kapitel 17).
 
 ### 2.9 Verilog-A-Dateien
@@ -582,7 +611,7 @@ Eine Spectre-Netzliste, die `ahdl_include "vco.va"` und `I1 (ctl out vdd 0) vco 
 
 - **Welche Dateien.** Die Verilog-A-Quelldateien, die die Netzliste einbringt: mit `ahdl_include` in Spectre, in beiden Sprachmodi, und mit `.hdl` in HSPICE. Eine solche Datei wird dort gelesen, wo sie eingebracht wird, wie eine eingebundene Datei (6.1). Bei `ahdl_include … -master name` von Spectre ist das Modul unter diesem Namen in der Netzliste bekannt, und sein Blocksymbol geht an die Instanzen dieses Namens. Ein Modell, das ein Host kompiliert einbringt, wie eine `.osdi`-Datei von ngspice, hat keinen lesbaren Text; seine Instanzen haben das Standard-Blocksymbol mit einem Pin für jeden Knoten auf ihren Zeilen (9.2.6), und eine obere Ebene kann ihnen per Regel ein Symbol geben.
 - **Träger.** Ganzzeilenkommentare `//`, nach den Regeln aus 2.2: `//` in Spalte 1, gefolgt von nichts, nur Leerraum oder genau einem Leerzeichen und dem Inhalt. Kommentare am Zeilenende und `/* */`-Kommentare werden nicht gelesen, und `@RNL` darin liefert eine Warnung. Zeile 1 wird gelesen: eine Verilog-A-Datei hat keine Titelzeile. Text, den der Verilog-A-Präprozessor weglassen kann, zwischen `` `ifdef `` oder `` `ifndef `` und seinem `` `endif ``, wird nicht gelesen, und `@RNL` dort liefert eine Warnung, wie bei den in 2.2 genannten Bereichen, die der Adapter nicht einordnen kann.
-- **Ebenen.** Der Text außerhalb aller `module … endmodule` (und `macromodule … endmodule`) ist die Dateiebene der Verilog-A-Datei. Jedes Modul ist eine eigene Ebene, eine Modulebene (module level), unterhalb jener Dateiebene, die unterhalb der Ebene liegt, deren Text die Datei einbringt (6.1).
+- **Ebenen.** Der Text außerhalb aller `module … endmodule` (und `macromodule … endmodule`) ist die Dateiebene der Verilog-A-Datei; wie die einer eingebundenen Datei ist sie keine eigene Ebene (6.1). Jedes Modul ist eine eigene Ebene, eine Modulebene (module level), unterhalb der Ebene, deren Text die Datei einbringt (6.1).
   - Die Dateiebene enthält ausschließlich die Kopfeinträge (2.8), geschrieben vor dem ersten Modul. Jeder andere Eintrag dort ist ein Fehler und schlägt fehl.
   - Eine Modulebene hat keine Schaltung und keinen Schaltplan: nichts darin wird gezeichnet oder gelöst, und sie hat keinen Eintrag des Solvers.
 - **Was eine Modulebene enthält.** DEFINE-SYMBOL und DEFINE-STYLE sowie eine Anweisung `# @SET-SYMBOL` mit einem Symbol, wobei `#` das Modul selbst ist. Dieses SET-SYMBOL gibt das Blocksymbol des Moduls mit allem, was 9.2.6 über das Blocksymbol einer Teilschaltung sagt: es gilt überall, wo das Modul instanziiert wird, und sein Platz in der Symbol-Warteschlange ist derselbe (8.3). Alles andere in einer Modulebene ist ein Fehler und schlägt fehl: Host-Verweise, Bedingungen, PLACE, ORIENT, WIRE, ein TEXT außerhalb eines Symbolrumpfes, andere Regeln als `# @SET-SYMBOL`, AS und ATTACH, Zusicherungen, `scope`, DEVICE und SOLVER-CONFIG. USE-PACKAGE steht ausschließlich im Kopfeintrag der Datei.
@@ -591,6 +620,36 @@ Eine Spectre-Netzliste, die `ahdl_include "vco.va"` und `I1 (ctl out vdd 0) vco 
   - Ein Modul gibt seinen Instanzen keinen Typ (6.12); DEVICE in der Netzliste kann ihnen wie anderen Instanzen einen geben.
 - **Versionen und Pakete.** Der Kopfeintrag einer Verilog-A-Datei ist der einer eingebundenen Datei: ohne ihn oder ohne VERSION übernimmt die Datei die Version der Datei, die sie einbringt (16.1), und ihr USE-PACKAGE gilt nur für die Datei und ihre Module (16.2).
 - **Schreiben.** Ein Werkzeug schreibt `//` in einer Verilog-A-Datei und ausschließlich den Kopfeintrag sowie die Einträge von Blocksymbolen; es schreibt dort keine Ausgabe des Solvers (Kapitel 17).
+
+### 2.10 Kommentareinträge
+
+```spice
+* @RNL(type="comment", anchor="#M1", id="k3f9", by="reviewer", time="2026-12-07T10:02Z", text="Why W=4u here?") {
+*   @RECTANGLE {(-2, -3) (10, 6)};
+* }
+* @RNL(type="comment", reply="k3f9", by="agent", time="2026-12-07T10:20Z", status="resolved", text="Changed W to 2u") {}
+```
+
+- **Was er ist.** Ein Kommentareintrag hält eine Bemerkung zu einem Objekt einer Ebene oder zur Ebene, geschrieben von einer Person oder einem Werkzeug. Ihre Worte stehen in `text`, und sein Rumpf enthält Markierungen, die nahe dem gezeichnet werden, worauf er sich bezieht. Eine Bemerkung, die nicht die Zeichnung betrifft, wird in einen gewöhnlichen Kommentar des Hosts geschrieben.
+- **Rumpf.**
+  - Er enthält nur Grafik: TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC und BEZIER, mit ihren Stilparametern (13.3, 13.4), an literalen Koordinaten.
+  - Er verweist auf kein Objekt: kein Host-Verweis, kein `$`- oder `%`-Name, kein `_` für eine Koordinate und kein `${…}` in einem TEXT.
+  - Jede andere Anweisung ist ein Fehler, und diese Anweisung wird nicht gezeichnet; die anderen Markierungen des Eintrags schon.
+  - Der Rumpf darf leer sein: der Kommentar ist dann allein sein Text.
+- **Wo die Markierungen gezeichnet werden.** Die Koordinaten des Rumpfs sind Versätze von der Stelle, an der der Anker gezeichnet wird; sie folgen seiner Verschiebung, nicht seiner Drehung oder Spiegelung:
+  - eine Instanz, ein Bündel, ein Pin oder ein Anschluss mit Pin: von seinem Ursprung aus;
+  - eine mit einem Symbol gezeichnete Anwendung (ein Port, eine Masse, ein Label): von ihrem eigenen Punkt aus, dem Ursprung ihres Symbols, wo immer ein Solver sie platziert hat;
+  - eine Anwendung ohne Symbol, etwa `%dp1`: von ihrem Hauptobjekt aus, dem Objekt, das ihre erste Rolle füllt (1.4 Hauptobjekt, 13.6), und so weiter abwärts, wenn dieses ebenfalls eine Anwendung ist; ein Netz dort ergibt absolute Koordinaten;
+  - ein Netz oder kein `anchor` (die Ebene): absolute Koordinaten.
+- **Ein Anker ohne Position** im Lesen (noch nicht platziert, oder ein Anschluss ohne Pin): die Markierungen werden nicht gezeichnet, und ein Hinweis sagt es. Sie werden nie ersatzweise an absoluten Koordinaten gezeichnet, sodass ein neues Symbol oder ein neues Lösen einen Kommentar nicht anderswohin verschiebt.
+- **Ein nicht gefundener Anker** (gelöscht oder umbenannt): der Kommentar bleibt erhalten, seine Markierungen werden nicht gezeichnet, und ein Hinweis sagt es. Werkzeuge zeigen ihn als Kommentar ohne Ziel, mit seinem `anchor` wie geschrieben. Ein nicht gefundener `scope` ist ebenfalls ein Hinweis, kein Fehler (2.6).
+- **Neutral.** Ein Kommentareintrag wird nicht als RNL der Ebene interpretiert:
+  - er erzeugt keine Objekte, bindet keine Namen, sagt keine Fakten aus und erhält keine Nummern (5.9);
+  - er ist keine Eingabe des Solvers, noch seines `circuit` oder `hash` (Kapitel 17);
+  - das Löschen aller Kommentareinträge lässt die Zeichnung, wie sie war.
+- **Eigene Schicht.** Seine Markierungen werden auf einer eigenen Schicht über der Zeichnung gezeichnet. Keine Regel wählt sie aus, und keine Stilregel ändert sie (10, 11). Ein Export der Zeichnung lässt sie weg.
+- **Erhalten.** Jedes Werkzeug erhält Kommentareinträge unverändert, wenn es eine Datei schreibt, wo immer sie stehen: in einer Ebene, die es löst, in einer Datei, die es auf eine andere Version bringt (16.1), in einer Ebene, die es umschreibt. Ein Kommentareintrag ist nie `type="generated"`; der Solver liest und schreibt keinen.
+- **Threads.** Ein Kommentar antwortet auf einen anderen mit `reply`, das dessen `id` nennt. `status` ist der des Kommentars, in dem es geschrieben steht; wie ein Viewer den Zustand eines Threads zeigt, liegt bei ihm. Kommentare sind nach `time` geordnet, dann nach dem Text.
 
 <!-- translated from en/ch03.md sha256:20945cfd26f5 -->
 
@@ -882,7 +941,7 @@ Ein Standardsatz ist eine Anweisung in der Standardform mit zwischen ihre Tokens
 
 Der Standardsatz jedes Schlüsselworts ist in Anhang B aufgeführt.
 
-<!-- translated from en/ch05.md sha256:53b51cde1141 -->
+<!-- translated from en/ch05.md sha256:a1181f00cf8b -->
 
 ## 5 Objekte und Anweisungen
 
@@ -1155,7 +1214,7 @@ R1 vdd out 10k
 *   &out @WIRE {#M1:1 (_, _) #R1:2};         /* %#1: the wire; %#2: the free point */
 *   {#M1 #R1} @TEXT("${name}")               /* %#3: the label of M1; %#4: that of R1 */
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig1:…", numbering="…") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", circuit="1ba44e960acc55a4", numbering="…") {
 *   #M1 @PLACE(10, 0); #R1 @PLACE(10, 8);
 *   %#2 @PLACE(12, 4);
 *   %#1 @WIRE(mode="straight") {#M1:1 (12, 2) %#2 (12, 6) #R1:2};
@@ -1175,15 +1234,15 @@ R1 vdd out 10k
 - **Prüfsumme.** `numbering` enthält eine Prüfsumme dafür, wie die nummerierten Objekte erzeugt werden. Für jede Nummer gibt es der Reihe nach eine Zeile:
   - die Tokens des Mitglieds des Eintrags oder des Definitionsrumpfes, das das Objekt erzeugt, mit all seinen Segmenten (4.1), ohne Freitext und Kommentare, getrennt durch ein Leerzeichen. Ein Token ist hier eine lexikalische Einheit: ein Schlüsselwort; ein Verweis mit seinen Anschlüssen, Unterobjekten und seinem Subskript ohne Leerraum; eine Zeichenkette oder Zahl wie geschrieben; ein Name; `_`; oder eines von `{ } ( ) [ ] , = ; =>` bzw. ein Teil von Mitgliedspositionen (`:`, `end`, `-`, 5.2.3). So ergibt `&out @WIRE {#M1:1 (_, _) #R1:2}` die Zeile `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
   - für ein Objekt im Rumpf einer Anwendung steht die Zeile der Anwendung zuerst, auf dieselbe Weise gebildet, unabhängig davon, ob die Anwendung eine Nummer hat, dann ein Tabulator und die Tokens des Mitglieds des Rumpfes, wie die Definition es schreibt;
-  - erzeugt das Token ein Objekt für jedes Mitglied einer Menge, folgen ein Tabulator und das Handle des Mitglieds, geschrieben als Verweis: eine Host-Instanz oder ein Netz durch seinen Namen; ein Anschluss durch seine Instanz und Anschlussnummer wie `#M1:1`; ein Pin durch sein Objekt und den Namen des Pins wie `#X1::vdd_t`, oder ohne Namen durch seinen Anschluss; die Position eines Objekts oder ein Text auf einem Schlüssel durch das Objekt gefolgt von `::position` oder `::` und dem Schlüssel; ein RNL-Objekt durch einen `%`-Namen, den die Ebene daran bindet, den in der Reihenfolge von 2.6 zuerst gebundenen bei mehreren, unabhängig davon, mit welchem Namen die Menge geschrieben wurde; ein Objekt ohne solchen Namen durch seine Nummer oder, als lokales Objekt einer Anwendung, durch den nach denselben Regeln gebildeten Verweis der Anwendung, `::` und seinen lokalen Namen: den im Rumpf der Definition zuerst gebundenen Namen bei mehreren, auch innerhalb eines Mitglieds (in `%p = (0, 0) => %q` ist es `p`), unabhängig vom Namen, mit dem die Menge geschrieben wurde, und über die zuerst angewendete Anwendung, wenn mehrere Anwendungen es als lokales Objekt haben. Ein Name wird unverändert geschrieben, wenn er nur aus ASCII-Buchstaben, Ziffern und `_` besteht, sonst in doppelten Anführungszeichen mit verdoppeltem `"` (3.6). Beispielsweise hat nach `%p = (0, 0); %q = %p; %s = {%q}` die durch `%s @TEXT("x")` erzeugte Anmerkung die Zeile `%s @TEXT ( "x" )`, einen Tabulator und `%p`, und die Prüfsumme ist `675df5171032726d`. Mit `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}` endet die Zeile von `%s @TEXT("x")` mit einem Tabulator und `%u::p`, und die Prüfsumme ist `a8c9571193175903`.
+  - erzeugt das Token ein Objekt für jedes Mitglied einer Menge, folgen ein Tabulator und das Handle des Mitglieds, geschrieben als Verweis: eine Host-Instanz oder ein Netz durch seinen Namen; ein Anschluss durch seine Instanz und Anschlussnummer wie `#M1:1`; ein Pin durch sein Objekt und den Namen des Pins wie `#X1::vdd_t`, oder ohne Namen durch seinen Anschluss; die Position eines Objekts oder ein Text auf einem Schlüssel durch das Objekt gefolgt von `::position` oder `::` und dem Schlüssel; ein RNL-Objekt durch einen `%`-Namen, den die Ebene daran bindet, den in der Reihenfolge von 2.6 zuerst gebundenen bei mehreren, unabhängig davon, mit welchem Namen die Menge geschrieben wurde; ein Objekt ohne solchen Namen durch seine Nummer oder, als lokales Objekt einer Anwendung, durch den nach denselben Regeln gebildeten Verweis der Anwendung, `::` und seinen lokalen Namen: den im Rumpf der Definition zuerst gebundenen Namen bei mehreren, auch innerhalb eines Mitglieds (in `%p = (0, 0) => %q` ist es `p`), unabhängig vom Namen, mit dem die Menge geschrieben wurde, und über die zuerst angewendete Anwendung, wenn mehrere Anwendungen es als lokales Objekt haben. Ein Name wird unverändert geschrieben, wenn er nur aus ASCII-Buchstaben, Ziffern und `_` besteht, sonst in doppelten Anführungszeichen mit verdoppeltem `"` (3.6). Beispielsweise hat nach `%p = (0, 0); %q = %p; %s = {%q}` die durch `%s @TEXT("x")` erzeugte Anmerkung die Zeile `%s @TEXT ( "x" )`, einen Tabulator und `%p`, und die Prüfsumme ist `63807b18b9090c51`. Mit `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}` endet die Zeile von `%s @TEXT("x")` mit einem Tabulator und `%u::p`, und die Prüfsumme ist `073232bfa2642ff0`.
 
-  Die Prüfsumme sind die ersten 16 Hexadezimalziffern in Kleinbuchstaben des SHA-256 dieser Zeilen in UTF-8, jeweils abgeschlossen durch einen Zeilenvorschub (LF).
+  Die Prüfsumme ist der 64-Bit-FNV-1a-Hash dieser Zeilen in UTF-8, jeweils abgeschlossen durch einen Zeilenvorschub (LF), geschrieben als 16 Hexadezimalziffern in Kleinbuchstaben (die Funktion aus Kapitel 17).
 - Stimmt die Prüfsumme eines Eintrags nicht mit der Ebene überein, haben die Anweisungen des Eintrags, die eine Nummer verwenden, keine Wirkung, und falls es solche gibt, liefert der Eintrag einen Hinweis: die Lösung ist für die Objekte ohne Namen veraltet. Ein Eintrag, der keine Nummer verwendet, braucht kein `numbering`. Die übrigen Anweisungen des Eintrags werden wie üblich wirksam (Kapitel 17). Eine Nummer jenseits des letzten nummerierten Objekts ist ein Fehler.
 - Im Beispiel hat die Prüfsumme je eine Zeile für sechs Nummern: das WIRE-Mitglied zweimal (für die Leitung, dann für den Punkt), das TEXT-Mitglied zweimal, gefolgt von `#M1` und `#R1`, sowie das neuschreibende WIRE noch zweimal, da die beiden darin als Koordinaten geschriebenen Punkte Objekte des Eintrags selbst sind mit den Nummern 5 und 6. Ein Viewer, der nicht löst, zeichnet den freien Punkt, den Pfad der Leitung und die beiden Beschriftungen so, wie der Solver sie gewählt hat.
 - Schreibt man stattdessen `{#R1 #M1}`, werden die Beschriftungen 3 und 4 vertauscht: die Prüfsumme stimmt nicht mehr, und die Anweisungen mit Nummern haben keine Wirkung, bis die Ebene erneut gelöst wird, während M1 und R1 ihre Positionen behalten. Das Ändern des ALIGN oder das Verschieben von M1 lässt die Nummern unverändert.
 - Hinweis: Die Prüfsumme erfasst nur, wie die nummerierten Objekte erzeugt werden. Das Verschieben eines Bauteils oder das Ändern einer Anweisung, die kein Objekt ohne Namen erzeugt, lässt die Nummern unverändert; das Einfügen, Entfernen, Ändern oder Umordnen eines Mitglieds, das solche Objekte erzeugt, macht sie veraltet, bis die Ebene erneut gelöst wird. Ein Eintrag des Solvers enthält normalerweise keine Anweisungen, die Mengen oder Definitionen ändern; Punkt 1 wird ohne solche Einträge in jedem Fall gezählt.
 
-<!-- translated from en/ch06.md sha256:01f4618ca3e4 -->
+<!-- translated from en/ch06.md sha256:97eb225853da -->
 
 ## 6 Namen und Geltungsbereich
 
@@ -1192,24 +1251,26 @@ R1 vdd out 10k
 - **Ebenen folgen dem Text.** Das RNL einer Ebene gilt für diese Ebene und für die Ebenen, die sie in ihrem Text enthält; welche Teilschaltung welche instanziiert, spielt keine Rolle.
   - Eine Datei enthält die Teilschaltungen, die sie definiert, und die Dateien, die sie einbindet.
   - Ein in einer Teilschaltung geschriebenes `.include` und eine in einer Teilschaltung geschachtelte `.subckt`-Definition (eine lokale Definition in SPICE3 und ngspice) liegen unterhalb dieser Teilschaltung.
-- Von oben nach unten lautet die Kette der Ebenen bis zu einer Teilschaltung: die Pakete an der Wurzel (die Pakete von USE-PACKAGE in Kopfeinträgen, mit dem Standardpaket an erster Stelle, 16.3) → die Dateiebene der Hauptdatei → … (die eingebundenen Dateien, eine innerhalb der anderen) → die Datei, die die Teilschaltung definiert → die Teilschaltung selbst. Zum Beispiel:
+- Von oben nach unten lautet die Kette der Ebenen bis zu einer Teilschaltung: die Pakete an der Wurzel (die Pakete von USE-PACKAGE in Kopfeinträgen, mit dem Standardpaket an erster Stelle, 16.3) → die oberste Ebene, die Dateiebene der Hauptdatei mit den Einträgen der obersten Ebene der Dateien, die sie einbindet (2.6) → … (die Teilschaltungen, die sie in ihrem Text enthalten, eine innerhalb der anderen, in welcher Datei auch immer jede geschrieben ist) → die Teilschaltung selbst. Zum Beispiel:
 
   ```text
   packages at the root (such as the standard package)
-  └─ file level of tb.sp (the top level)
-     ├─ load                    a subcircuit defined in tb.sp
-     ├─ file level of ota.sp    a file included by tb.sp
-     │  ├─ ota                  ota instantiates cell
-     │  └─ cell
-     └─ file level of bias.sp
-        └─ bias                 also instantiates cell, but neither the RNL of bias.sp nor that of bias reaches cell
+  └─ the top level: the file level of tb.sp, with the top-level records of ota.sp and bias.sp
+     ├─ load    a subcircuit defined in tb.sp
+     ├─ ota     defined in ota.sp, a file included by tb.sp; ota instantiates cell
+     ├─ cell    defined in ota.sp
+     └─ bias    defined in bias.sp; also instantiates cell, but the RNL of bias does not reach cell
   ```
 
-- **Das RNL einer Teilschaltung gilt nur für die Teilschaltung.** Bei der Konfliktauflösung stehen ihre Anweisungen nach dem Inhalt der Dateiebenen und haben daher Vorrang davor (8.5); sie werden jedoch nicht an die Teilschaltungen weitergegeben, die sie instanziiert, außer an jene, die in ihr selbst definiert sind. Wenn amp cell instanziiert, erreichen die Definitionen und Regeln von amp cell nicht.
-- **Eine eingebundene Datei beeinflusst die sie einbindende Ebene nicht.** Die Definitionen, Regeln und USE-PACKAGE ihrer Dateiebene gelten nur für ihre Teilschaltungen und für die Dateien, die sie ihrerseits einbindet. In der Netzliste gehören die außerhalb von Teilschaltungen geschriebenen Bauteile zur einbindenden Ebene, doch ihr RNL kann sie nicht ändern. So wird eine Datei niemals von den Dateien geändert, die sie einbindet.
-- **Die Dateiebene einer eingebundenen Datei hat keine eigene Schaltung.** Nur die Dateiebene der Hauptdatei ist eine Schaltung. Host-Verweise (`#M1`, `&vss`) auf der Dateiebene einer eingebundenen Datei schlagen fehl (6.3); dort haben nur Definitionen, Regeln, USE-PACKAGE und `scope` Wirkung. Eine für sich geöffnete Datei ist die Hauptdatei.
-- **Eine eingebundene Datei erbt von der sie einbindenden Ebene.** Der Hausstil der Hauptdatei (ihre Regeln und die Pakete ihrer USE-PACKAGE) vererbt sich nach unten in die Teilschaltungen von Bibliotheksdateien. So kann eine Bibliotheksdatei unter verschiedenen Hauptdateien oder beim Öffnen für sich unterschiedlich gezeichnet werden, während ihr Solver-Ergebnis nur einmal gespeichert wird (Kapitel 17). Um die Symbole einer Bibliothek frei von den Darstellungsregeln oberer Ebenen zu halten, verwendet man das Standardpaket in der Bibliotheksdatei oder Teilschaltung erneut mit USE-PACKAGE (16.2). Um nur die Version des Standardpakets festzulegen und dennoch den Hausstil von oben überschreiben zu lassen, schreibt man das USE-PACKAGE in den Kopfeintrag der Bibliotheksdatei (16.3). Regeln der Hauptdatei gelten nur für deren oberste Ebene, sofern ihre Auswahl nicht `recursive=true` angibt (10.1); die Regeln eines Hausstils, die Bibliotheksdateien erreichen sollen, geben dies an.
-- **Verilog-A-Dateien.** Eine Verilog-A-Datei, die die Netzliste mit `ahdl_include` oder `.hdl` einbringt, steht dort, wo sie eingebracht wird, wie eine eingebundene Datei, und jedes ihrer Module ist eine Ebene unterhalb ihrer Dateiebene, die keine Schaltung und keinen Schaltplan hat und dem Modul nur sein Blocksymbol gibt (2.9).
+- **Das RNL einer Teilschaltung gilt nur für die Teilschaltung.** Bei der Konfliktauflösung stehen ihre Anweisungen nach dem Inhalt der Ebenen über ihr und haben daher Vorrang davor (8.5); sie werden jedoch nicht an die Teilschaltungen weitergegeben, die sie instanziiert, außer an jene, die in ihr selbst definiert sind. Wenn amp cell instanziiert, erreichen die Definitionen und Regeln von amp cell nicht.
+- **Das RNL der obersten Ebene einer eingebundenen Datei gehört zu der Ebene, die sie einbindet.**
+  - Die Einträge ihrer Dateiebene, außer ihren Kopfeinträgen, sind Einträge der einbindenden Ebene, an der Stelle der Einbindungszeile, so wie die Elemente, die sie außerhalb von Teilschaltungen schreibt, Elemente dieser Ebene sind (2.6).
+  - Sie werden in der Version und mit den Aliasen ihrer eigenen Datei gelesen (16.1, 16.5); ihre Namen sind die der einbindenden Ebene (6.7).
+  - Ihre Kopfeinträge behalten ihre Bedeutung allein für diese Datei: VERSION, ALIAS und USE-ALIASES, DEVICE, SOLVER-CONFIG sowie die Pakete ihres USE-PACKAGE im Kopf, die nur an der Wurzel ihrer Datei stehen (16.3).
+- **Ihre Teilschaltungen sind eigene Ebenen unterhalb dieser Ebene**, wie bisher: die Definitionen, Regeln und USE-PACKAGE in einer Teilschaltung einer eingebundenen Datei gelten für diese Teilschaltung und darunter.
+- **Eine für sich geöffnete Datei ist die Hauptdatei**: ihre Einträge der obersten Ebene sind dann die der obersten Ebene.
+- **Eine eingebundene Datei erbt von der sie einbindenden Ebene.** Der Hausstil der Hauptdatei (ihre Regeln und die Pakete ihrer USE-PACKAGE) vererbt sich nach unten in die Teilschaltungen von Bibliotheksdateien. So kann eine Bibliotheksdatei unter verschiedenen Hauptdateien oder beim Öffnen für sich unterschiedlich gezeichnet werden, während ihr Solver-Ergebnis nur einmal gespeichert wird (Kapitel 17). Um die Symbole einer Bibliothek frei von den Darstellungsregeln oberer Ebenen zu halten, verwendet man das Standardpaket in der Teilschaltung erneut mit USE-PACKAGE (16.2); auf der Dateiebene der Bibliotheksdatei wäre es ein USE-PACKAGE der Ebene, die sie einbindet (6.1). Um nur die Version des Standardpakets festzulegen und dennoch den Hausstil von oben überschreiben zu lassen, schreibt man das USE-PACKAGE in den Kopfeintrag der Bibliotheksdatei (16.3). Regeln der Hauptdatei gelten nur für deren oberste Ebene, sofern ihre Auswahl nicht `recursive=true` angibt (10.1); die Regeln eines Hausstils, die Bibliotheksdateien erreichen sollen, geben dies an.
+- **Verilog-A-Dateien.** Eine Verilog-A-Datei, die die Netzliste mit `ahdl_include` oder `.hdl` einbringt, steht dort, wo sie eingebracht wird, wie eine eingebundene Datei. Ihre Dateiebene enthält nur ihre Kopfeinträge und ist keine eigene Ebene; jedes ihrer Module ist eine Ebene unterhalb der Ebene, die die Datei einbringt. Eine Modulebene hat keine Schaltung und keinen Schaltplan und gibt dem Modul nur sein Blocksymbol (2.9).
 - **Ein Schaltplan pro Teilschaltung.** Ein Viewer löst Teilschaltungen nicht auf: eine Instanz einer Teilschaltung wird stets mit ihrem Symbol gezeichnet, und das Innere der Teilschaltung wird gesondert gezeichnet und gelöst. Jede Teilschaltung hat genau eine Kette oberer Ebenen, sodass in einem Dokument jede Teilschaltung genau einen Schaltplan besitzt.
 - **Pakete.** Die `$`-Definitionen eines Pakets werden in der Ebene wirksam, in der `@USE-PACKAGE` steht, sowie in den Ebenen darunter; seine Regeln gelten als in jener Ebene geschrieben und erreichen mit `recursive=true` die Ebenen darunter (16.2, 10.4). Die Pakete von USE-PACKAGE in einem Kopfeintrag stehen an der Wurzel, mit dem Standardpaket darunter, wenn es dort angegeben oder durch eine Werkzeugeinstellung hinzugefügt wird (16.3). Ein Include stellt eine Datei unterhalb der Ebene, und die Datei erbt von der Ebene; ein USE-PACKAGE stellt ein Paket über die Ebene, und die Ebene erbt vom Paket.
 - **Regeln gelten standardmäßig für ihre eigene Ebene.** Eine in einer Ebene geschriebene Regel wird nur in dieser Ebene ausgewertet. Erreicht sie die Ebenen darunter — über `recursive=true` in einer in ihr geschriebenen Auswahl oder, falls sie keine enthält, über die von ihr verwendeten Mengen (10.1) —, wird sie auch einmal in jeder Ebene darunter ausgewertet, wobei jeweils nur jene Ebene betrachtet wird (10.4). Dies entspricht dem, was Prinzipien 2.5 von Regeln verlangt: eine Regel kann ihre Wirkung auf die aktuelle Ebene beschränken oder sie an die unteren Ebenen vererben lassen und gilt standardmäßig für ihre eigene Ebene, während `$`-Definitionen standardmäßig vererbt werden (6.8).
@@ -1229,7 +1290,7 @@ R1 vdd out 10k
 ### 6.3 Host-Verweise
 
 - `#M1` und `&vss` werden ausschließlich im Host dieser Ebene aufgelöst, niemals in einer anderen Ebene (Prinzipien 2.5). Gleichnamige Instanzen in verschiedenen Teilschaltungen stehen in keiner Beziehung zueinander.
-- Ein nicht gefundener Host-Verweis schlägt fehl (Prinzipien 2.4). Die Dateiebene einer eingebundenen Datei hat keine eigene Schaltung, sodass dort jeder Host-Verweis fehlschlägt (6.1).
+- Ein nicht gefundener Host-Verweis schlägt fehl (Prinzipien 2.4).
 - Auf einen Namen darf unmittelbar ein Subskript folgen, das für einen oder mehrere Host-Namen steht, etwa `&D<3>` und `#XI0<3:0>` (6.11).
 - Der Host-Adapter entscheidet gemäß der Semantik des Hosts, welche Netze eine Ebene besitzt:
   - Lokale Netze: die Knoten, die die Netzlistenzeilen der Ebene verwenden, Ports eingeschlossen.
@@ -1277,6 +1338,9 @@ R1 vdd out 10k
 - `$name` bindet eine Definition oder eine Menge, einschließlich des Ergebnisses einer Auswahl. Eine in einer Ebene ausgewertete `$`-Menge enthält nur die Mitglieder jener Ebene (10.3). Andere Szenenobjekte gehören zu einer Ebene und können keinen `$`-Namen haben.
 - `%name` kann jedes Objekt dieser Ebene binden: ein von der Anweisung erzeugtes Objekt, ein bestehendes Objekt (`%tail = #M5`), eine Menge (`%pair_set = {#M1 #M2}`) oder eine nur in dieser Ebene verwendete Definition.
 - **Ein Name wird in einer Ebene nur einmal gebunden.** Ihn erneut an dasselbe Objekt zu binden, ist zulässig, etwa zweimal geschriebenes `%x = #M1`; ihn an ein anderes Objekt zu binden, ist ein Fehler, und der Name behält seine erste gültige Bindung. Was eine Bindung bindet, folgt 5.5. Ein Segment, das das Handle seiner Eingabe behält, etwa PLACE oder ORIENT, bindet dieses Handle auch dann, wenn das Segment fehlschlägt, und eine solche Bindung ist genau dann gültig, wenn dieses Handle gültig ist: ist die Eingabe selbst ein fehlgeschlagenes Objekt, wie nach einem fehlgeschlagenen BUNDLE, ist auch die Bindung nicht gültig (5.5). Ein Segment, das ein neues Objekt erzeugt, bindet es, und die Bindung ist gültig, wenn jenes Segment beim Einlesen und Erzeugen der Ebene nicht fehlschlägt (Schritte 1 bis 3 von 8.2); schlägt es später fehl, bei einer Prüfung nach der Zuweisung der Symbole (8.2), behält es den Namen, eine spätere Bindung übernimmt ihn nicht, und der Name verweist fortan auf das fehlgeschlagene Objekt. Nur wenn keine seiner Bindungen gültig ist, ist der Name an ein fehlgeschlagenes Objekt gebunden (7.2). Eine nicht gültige Bindung belegt den Namen nicht, sodass eine spätere Bindung an ein anderes Objekt nicht der Fehler des doppelten Bindens ist: nach dem fehlgeschlagenen Bündel aus 5.5 bindet `%s = #XI1` `%s` an XI1. Dies gilt gleichermaßen für Anweisungen, die Objekte, Definitionen, Mengen oder Ergebnisse von Auswahlen erzeugen.
+- Innerhalb der Einträge einer Datei wird ein Name nur einmal gebunden, wie oben.
+- **Ein Name, den eine Datei erneut bindet, nachdem eine von ihr eingebundene Datei ihn gebunden hat,** wird ab dieser Stelle neu gebunden: die spätere Bindung wird von dort an wirksam, und ein Hinweis nennt beide. So überschreibt eine obere Datei, was eine eingebundene Datei definiert.
+- Zwei nebeneinander eingebundene Dateien, die denselben Namen binden: die Bindung der späteren Einbindung wird wirksam, mit einem Hinweis.
 - Überschreiben gilt für Fakten, nicht für Namen: um ein von RNL erzeugtes Objekt zu ändern, schreibt man eine Anweisung, die es modifiziert, etwa `%g0 @PLACE(40, 38)` (5.8).
 
 ### 6.7 Geltungsbereich von Namen
@@ -1287,7 +1351,7 @@ R1 vdd out 10k
 
 ### 6.8 Vererbung und Verdeckung
 
-- `$`-Definitionen werden in der Ebenenhierarchie nach unten vererbt (6.1), niemals nach oben: in die Teilschaltungen der Datei und in eingebundene Dateien. Eine Ebene sieht die `$`-Definitionen der von ihr eingebundenen Dateien nicht; um oberen Ebenen Definitionen bereitzustellen, erstellt man ein Paket und verwendet es mit USE-PACKAGE (16.2). Das Blocksymbol einer Teilschaltung ist die einzige Ausnahme, die nach oben wirkt (9.2.6).
+- `$`-Definitionen werden in der Ebenenhierarchie nach unten vererbt (6.1), niemals nach oben: in die Teilschaltungen der Datei und der Dateien, die sie einbindet. Die `$`-Definitionen der obersten Ebene einer eingebundenen Datei sind Definitionen der Ebene, die sie einbindet (6.1). Eine Ebene sieht die `$`-Definitionen der Teilschaltungen der von ihr eingebundenen Dateien nicht; um oberen Ebenen Definitionen bereitzustellen, erstellt man ein Paket und verwendet es mit USE-PACKAGE (16.2). Das Blocksymbol einer Teilschaltung ist die einzige Ausnahme, die nach oben wirkt (9.2.6).
 - Ein in einer unteren Ebene unter demselben Namen wie eine geerbte Definition definiertes `$X` verdeckt die geerbte Definition in dieser Ebene und den Ebenen darunter und liefert einen Hinweis; die obere Ebene sieht weiterhin ihre eigene.
 - Die `$`-Definitionen eines mit USE-PACKAGE in einer Ebene verwendeten Pakets zählen als eine Ebene oberhalb dieser Ebene (16.2). Verdecken sie Definitionen der oberen Ebenen oder der Pakete an der Wurzel, wird ein Hinweis gegeben wie bei jeder Verdeckung. Ein Hinweis wird auch gegeben, wenn ein in einem Kopfeintrag verwendetes Paket einen Namen des Standardpakets oder eines zuvor an der Wurzel platzierten Pakets definiert (16.3).
 - `%`-Namen gelten nur in ihrer eigenen Ebene und werden nicht vererbt: nicht in die Teilschaltungen der Datei und nicht über Include hinweg. Die `%`-Definitionen eines Pakets sind private Helfer des Pakets.
@@ -1362,7 +1426,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Abgleich**: `name` wird mit dem Instanznamen verglichen und `model` mit dem in der Instanzzeile geschriebenen Modellnamen oder Teilschaltungsnamen (in Spectre dem Master der Instanz, etwa `resistor` für ein Grundelement); beide dürfen den Platzhalter `*` (beliebig viele Zeichen) verwenden und werden nach den Groß-/Kleinschreibungsregeln des Hosts verglichen. Eines von beiden darf weggelassen werden, aber nicht beide, und ein DEVICE passt auf eine Instanz, wenn die geschriebenen Angaben passen. Ein DEVICE gibt `terminals`, `type` oder beides an; eines ohne `name` und `model` oder ohne `terminals` und `type` ist ein Fehler und schlägt fehl. Die Auswahlbedingungen, die Namen vergleichen, nehmen `*` nach denselben Regeln (10.1).
 - **Typ**: `type` ist eine Zeichenkette wie `"nmos"`; die Wörter der Tabelle unten sind die Standardwörter. Es ist der Typ, den die Bedingung `type` (10.1), `${type}` (13.6) und die Zusicherungen (15.3) für eine Instanz lesen, der der Host keinen gibt, etwa eine X-Instanz, einschließlich in der Netzliste nicht definierter PDK-Bauteile. Eine Instanz einer Modellkarte behält den Typ ihres Modells (unten): ein DEVICE mit abweichendem Typ liefert eine Warnung und ändert ihn nicht, wie bei den Portnamen von Teilschaltungen.
 - **Passen mehrere, zählt das spätere Eintragspunkt für Punkt**: für die Anschlussnamen und für den Typ getrennt zählt das zuletzt passende DEVICE, das den Punkt angibt, sodass ein DEVICE die Namen und ein späteres den Typ vergeben kann und ein späteres DEVICE, das einen Punkt weglässt, diesen nicht ändert. Die Vorgaben des Adapters kommen zuerst, dann die DEVICE-Anweisungen der von der Ebene verwendeten Pakete (in der Reihenfolge der Positionen der Pakete, 16.2), dann die in den Kopfeinträgen der äußeren Dateien, dann die der eingebundenen Dateien; innerhalb eines Kopfeintrags in der geschriebenen Reihenfolge, und von den Kopfeinträgen einer Datei zuerst der ohne `language`, dann jene mit `language` in der geschriebenen Reihenfolge, die jeweils nur auf die Instanzen in Abschnitten ihrer Sprache wirken (2.8). So überschreibt das in einer Datei Geschriebene ihre Pakete, Pakete überschreiben den Adapter, und spezifische Anweisungen sollten nach allgemeinen stehen. Die DEVICE-Anweisungen aller Pakete stehen vor denen der Dateien, wo immer ihr USE-PACKAGE steht: der Kopfeintrag steht immer am Dateianfang, sodass ein Platzieren eines Pakets bei seinem USE-PACKAGE es das in der Datei selbst Geschriebene überschreiben ließe. Ein DEVICE mit `model` wird nicht als spezifischer eingestuft; es gibt keine gesonderte Spezifitätsregel.
-- **Geltungsbereich**: DEVICE im Kopfeintrag einer Datei gilt für diese Datei und die von ihr eingebundenen Dateien; eine eingebundene Datei kann nur sich selbst und die wiederum von ihr eingebundenen Dateien ändern (6.1). DEVICE im Kopfeintrag einer Paketdatei gilt für die Ebenen, die das Paket verwenden (16.2). Beispielsweise kann ein Paket für sky130 DEVICE-Anweisungen, Symbole und die Regeln zur Symbolwahl enthalten, und ein Benutzer, der `@USE-PACKAGE(name="sky130-rnl")` schreibt, erhält Anschlussnamen, Typen und Symbole.
+- **Geltungsbereich**: DEVICE im Kopfeintrag einer Datei gilt für die Instanzen, die in dieser Datei und in den von ihr eingebundenen Dateien geschrieben stehen, in welcher Ebene sie auch sind (6.1); eine eingebundene Datei kann nur sich selbst und die wiederum von ihr eingebundenen Dateien ändern (6.1). DEVICE im Kopfeintrag einer Paketdatei gilt für die Ebenen, die das Paket verwenden (16.2). Beispielsweise kann ein Paket für sky130 DEVICE-Anweisungen, Symbole und die Regeln zur Symbolwahl enthalten, und ein Benutzer, der `@USE-PACKAGE(name="sky130-rnl")` schreibt, erhält Anschlussnamen, Typen und Symbole.
 - **Vorgaben des Adapters**: die Standard-Elementdefinitionen jedes Dialekts, die als auf der äußersten Ebene geschrieben gelten. Sie müssen nicht in der Datei stehen, und ein Werkzeug darf sie ausschreiben. Werkzeuge für denselben Dialekt müssen dieselben Definitionen liefern. Es sind die Vorgaben der Version der Datei, in der die Instanzzeile steht (16.1), so als stünde ein DEVICE im Kopfeintrag dieser Datei. Für die SPICE-Familie:
 
   ```rnl header
@@ -1406,7 +1470,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Groß-/Kleinschreibung**: die von DEVICE vergebenen Anschlussnamen werden nach den Regeln des Hosts verglichen (6.4).
 - Nummern funktionieren immer, ebenso Portnamen von Teilschaltungen, die nicht nur aus Ziffern bestehen, und `#:port`.
 
-<!-- translated from en/ch07.md sha256:7d1065e7e655 -->
+<!-- translated from en/ch07.md sha256:fe439fef50d5 -->
 
 ## 7 Fehlschläge und Diagnosemeldungen
 
@@ -1453,7 +1517,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Prüfen und Interpretieren sind ein Vorgang.** Ein Interpreter liest die Eingabe und liefert die entstehende Szene zusammen mit einer einzigen Menge von Diagnosemeldungen; ausschließlich zur Prüfung eingesetzt, wird er auch Lint genannt. Dieser Standard definiert ausschließlich diese eine Menge von Diagnosemeldungen. Die lokalen Prüfungen, die ein Editor für sofortige Rückmeldung vornimmt, etwa Syntaxhervorhebung, sind keine Diagnosemeldungen in diesem Sinne: dieser Abschnitt gilt dafür nicht, und sie können die Diagnosemeldungen nicht ersetzen.
 - **Elemente.** Ein Fehlschlag bezieht sich auf ein Element: ein Feld eines Eintragskopfs, eine Anweisung, einen Eintrag, eine Datei oder die gesamte Interpretation. Welches gemeint ist, wird jeweils dort angegeben, wo der Fehlschlag definiert ist (siehe Umfang eines Fehlschlags unten).
 - **Vier Arten von Meldungen**:
-  - **Fehler**: ein Element schlägt fehl, ob die Ursache im Element selbst, in einem anderen Element oder vorgelagert in etwas liegt, wovon es abhängt. Zu den Fehlern gehören die Grundfehler aus Prinzipien 2.4 (Syntaxfehler, unbekannte Wörter, nicht passende Signatur, nicht gefundener Verweis, falsche Art, Selbstwiderspruch, nicht unterstützte Version), die weiteren in diesem Standard definierten Fehlschläge (etwa ORIENT auf einer Anwendung ohne Symbol oder ein Anschluss ohne Pin in seinem Symbol; 12.1, 9.2.4) sowie die daraus folgenden Fehlschläge (7.2).
+  - **Fehler**: ein Element schlägt fehl, ob die Ursache im Element selbst, in einem anderen Element oder vorgelagert in etwas liegt, wovon es abhängt. Zu den Fehlern gehören die Grundfehler aus Prinzipien 2.4 (Syntaxfehler, unbekannte Wörter, nicht passende Signatur, nicht gefundener Verweis, außer in einem Eintrag mit `type="generated"`, wo er eine Warnung des Eintrags ist und seine Anweisung keine Wirkung hat (17), falsche Art, Selbstwiderspruch, nicht unterstützte Version), die weiteren in diesem Standard definierten Fehlschläge (etwa ORIENT auf einer Anwendung ohne Symbol oder ein Anschluss ohne Pin in seinem Symbol; 12.1, 9.2.4) sowie die daraus folgenden Fehlschläge (7.2).
   - **Warnung**: das Element ist gültig und wird wie üblich wirksam, sofern dieser Standard nichts anderes bestimmt (wie bei einem Fakt, der verworfen wird, weil seine Prüfung nicht abgeschlossen wurde, 8.5), entspricht aber möglicherweise nicht der Absicht des Verfassers, etwa eine für einen Slot für einzelne Objekte ausgeschriebene leere Menge wie `{} @PLACE(1, 2)` (5.2.1); eine unbenannte Definition direkt als Mitglied eines Eintrags, nicht in einer Anweisung geschachtelt (9.1); eine Rolle einer Generierungsregel, die die unteren Ebenen erreicht (10.1), gefüllt mit einem Objekt der eigenen Ebene, das jene Ebenen nicht haben (10.5); ein unbekanntes Feld in einem Eintragskopf (2.8); eine durch eine andere ersetzte Paketversion (16.2); eine Leitung an einen Anschluss, der nicht auf dem von der Leitung benannten Netz liegt (13.1); ein geometrischer Fakt, der verworfen wird, weil seine Prüfung innerhalb des Limits des Solvers nicht abgeschlossen wurde (8.5).
   - **Hinweis**: eine häufige Überschreibung, Verdeckung oder Auflösung, die ebenfalls ein Versehen sein kann, etwa eine untere Ebene oder ein darin verwendetes Paket, das eine Definition einer oberen Ebene oder der Pakete an der Wurzel verdeckt (6.8); ein Paket eines späteren USE-PACKAGE, das eines eines früheren USE-PACKAGE verdeckt (16.2); ein bei der Konfliktauflösung verworfener geometrischer Fakt (8.5); die mangels Angabe verwendete neueste Version eines Pakets (16.2); eine Hauptdatei ohne deklarierte Version, die mit der Standardversion des Werkzeugs gelesen wird (16.1); nicht gefundene Namen des Standardpakets, wo das Standardpaket nicht verwendet wird (16.3); ein Eintrag des Solvers, dessen Nummern veraltet sind (5.9).
   - **Verstoß**: eine Aussage der Datei über die Schaltung gilt nicht: eine Zusicherung, deren Prüfung nicht hält (15.3, 15.4), oder die CURRENT-Anweisungen eines Netzes, die seinen gesamten Strom in eine Richtung lenken (15.2). Nichts schlägt fehl, und die Prüfung sowie ihre Meldung ändern nichts an der Zeichnung: eine Zusicherung zeichnet so, als stünde sie nicht dort, und die von der Prüfung gelesenen CURRENT-Anweisungen bleiben wirksam. Die Meldung richtet sich an den Verfasser und an Werkzeuge zur Dateiprüfung. Ein Viewer darf sie unter einer eigenen Bezeichnung anzeigen.
@@ -1554,7 +1618,7 @@ Geometrische Fakten können zusammen keine Lösung haben, auch wenn keine zwei v
 - Das Verwerfen ist eine zulässige Auflösung und liefert einen Hinweis, den eine Implementierung zu einer Warnung hochstufen darf. Wird er gegeben, nennt der Hinweis jede Menge aufgenommener Fakten, die zusammen mit dem verworfenen Fakt keine Lösung hat und aus der kein Fakt weggelassen werden kann, jeden Fakt über die Anweisung, die ihn geschrieben hat (7.6). Jede Anweisung, deren Fakten zu einer solchen Menge gehören, erhält ebenfalls einen Hinweis, der die ihretwegen verworfenen Fakten nennt, sodass der Verfasser sieht, welche Anweisungen durch sie ihre Wirkung verloren haben. Wird das Auffinden all dieser Mengen innerhalb des Zeitlimits nicht fertig, besagt der Hinweis, dass seine Liste unvollständig ist. Das Verwerfen eines `"low"`-Fakts ist zu erwarten, und seine Hinweise dürfen entfallen (7.6): eine Implementierung muss weder die Mengen von Fakten aufführen, mit denen er in Konflikt steht, noch den Anweisungen darin einen Hinweis geben.
 - Ein Konflikt ist kein Fehlschlag (7.5). Konflikte höherstufiger Bedeutung zwischen Anweisungen sowie die Übereinstimmung mit der Netzliste müssen nicht geprüft werden (Prinzipien 2.4).
 
-<!-- translated from en/ch09.md sha256:6683c3ad47d6 -->
+<!-- translated from en/ch09.md sha256:2a1361188148 -->
 
 ## 9 Definitionen
 
@@ -1660,7 +1724,7 @@ Geschrieben innerhalb der Teilschaltung `.subckt ota5t … .ends`:
 - Es ist die Ausnahme von der Regel aus Prinzipien 2.5, dass Definitionen nur nach unten wirken: es gilt für die Ebenen, die die Teilschaltung instanziieren.
 - Die Bus-Ports einer Teilschaltung sind in der Netzliste bereits in einzelne Ports aufgespalten (6.11); ein Blocksymbol zeichnet sie mit einem Bus-Pin gemeinsam als einen (9.2.4).
 - In der Symbol-Warteschlange steht es nach den Regeln der Pakete an der Wurzel und vor den Regeln der Ebenen, einschließlich der in einer Ebene verwendeten Pakete, sodass eine obere Ebene es durch eine Regel oder ein SET-SYMBOL für eine einzelne Instanz ersetzen kann (8.3).
-- Keine Instanz instanziiert eine Dateiebene, daher hat in einer Dateiebene geschriebenes `# @SET-SYMBOL` keine Wirkung.
+- `#` in den Einträgen der obersten Ebene einer eingebundenen Datei ist die Ebene, die sie einbindet (6.1). Daher gibt `# @SET-SYMBOL` dort ein Blocksymbol, wenn diese Ebene eine Teilschaltung ist, und hat auf der obersten Ebene keine Wirkung, da keine Instanz sie instanziiert.
 - Ein Verilog-A-Modul gibt sein Blocksymbol auf dieselbe Weise, mit `# @SET-SYMBOL` innerhalb des Moduls in seiner Verilog-A-Datei; seine Pins entsprechen den Ports des Moduls nach Namen, und ein Vektorport entspricht einem Anschluss für jedes Bit (2.9).
 - **Das Standard-Blocksymbol.** Eine Instanz, der keine Regel, keine Anweisung und kein Blocksymbol ein Symbol zuweist, wird mit dem Standard-Blocksymbol gezeichnet, das aus ihren Anschlüssen gebildet wird:
   - **Pins.** Es hat einen Pin für jeden Anschluss. Bei einer Instanz einer Teilschaltung oder eines Moduls, das die Datei liest (2.9), sind es die Ports in der Reihenfolge der Definition, jeder Pin nach seinem Port benannt, etwa `terminal="inp"`. Bei jeder anderen Instanz, etwa der einer Zelle, deren Definition die Datei nicht liest, oder eines Bauteils, dessen Art keine Regel angibt, sind es die Knoten auf ihrer Zeile, jeder Pin nach seiner Nummer benannt, etwa `terminal=1`. Die erste Hälfte der Pins steht auf der linken Seite und der Rest auf der rechten; ist ihre Zahl ungerade, hat die linke Seite einen mehr. Jeder Pin ist im Rahmen mit dem Namen seines Ports beschriftet, sonst mit dem Namen seines Anschlusses (6.12), sonst mit seiner Nummer.
@@ -2616,7 +2680,7 @@ $NMOS_M = @DEFINE-SYMBOL {
 - **Viewer, die nicht lösen**, zeichnen Luftlinien oder nichts, wie der Viewer entscheidet (Prinzipien 2.7).
 - Ein Hausstilpaket wählt mit Mengen und Regeln aus, welche Netze als Leitungen gezeichnet werden, wie im Beispiel; es gibt kein Schlüsselwort dafür, wie ein Netz gezeigt wird.
 
-<!-- translated from en/ch14.md sha256:174fcdac5545 -->
+<!-- translated from en/ch14.md sha256:267a436bb7ae -->
 
 ## 14 Layout-Absicht
 
@@ -2743,12 +2807,12 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **Die Priorität einer Anwendung wirkt nach unten**: die Priorität einer Anwendung (ihr eigener Parameter oder eine PRIORITY-Anweisung auf ihr) gilt für alle Fakten, zu denen sie expandiert, einschließlich jener geschachtelter Anwendungen, und überschreibt deren eigene Prioritäten; bei Schachtelung entscheidet die äußerste Anwendung mit einer Priorität. Um nur einen Teil darin anzupassen, schreibt man von außen über `::` direkt auf jenes lokale Objekt (9.4): dies ist spezifischer als die Priorität der Anwendung und überschreibt sie: die spezifischere gewinnt. Eine solche im Rumpf einer umschließenden Definition geschriebene Anweisung unterliegt weiterhin der Priorität der umschließenden Anwendung. Jede Anweisung eines Eintrags kann direkt geändert werden, sodass der Eintragskopf nur einen Standardwert vorgibt.
   - Im Einzelnen: die Priorität einer Anwendung bestimmt über jede im Rumpf ihrer Definition geschriebene PRIORITY-Anweisung, die dann keine Wirkung hat. Ein von außen über `::` direkt auf eine lokale Anwendung geschriebenes PRIORITY bestimmt ebenso: jene Anwendung zählt als die äußerste mit einer Priorität, und die Anweisung entscheidet für alles, wozu diese Anwendung expandiert. Unter den Anweisungen, über die nichts bestimmt, gewinnt die auf dem innersten Objekt geschriebene; auf demselben Objekt gewinnt eine von außerhalb des Rumpfes, der das Objekt erzeugt, geschriebene gegenüber einer in jenem Rumpf geschriebenen; danach gewinnt die spätere.
   - Beispielsweise sind bei deaktiviertem `%o1`, `%o1::in @PRIORITY("high")` oben und `%in::row @PRIORITY("low")` im Rumpf der Definition von `%o1` die Fakten von `row` auf `"high"`: über die Anweisung im Rumpf bestimmt die Priorität von `%o1`, welche die Anweisung oben für `in` überschreibt. Hätte `%o1` keine Priorität, wären sie `"low"`, geschrieben auf dem innereren Objekt. Um in beiden Fällen `"low"` zu haben, schreibt man `%o1::in::row @PRIORITY("low")` von außen.
-- **Die Ausgabe des Solvers**: der Solver schreibt seine Ergebnisse als PLACE, ORIENT usw. mit `"high"` in den letzten Eintrag des eigenen Texts der Ebene, etwa `@RNL(type="generated", priority="high") {…}`. Bei einer Teilschaltung steht dies innerhalb ihres `.subckt … .ends`, auch wenn es in einer eingebundenen Datei liegt; bei der obersten Ebene steht es auf der Dateiebene der Hauptdatei (Kapitel 17). Wenn der Solver löst, wird die Ebene ohne die Einträge mit `type="generated"` interpretiert (2.8), sodass alte Ergebnisse den nächsten Lösevorgang nicht einschränken; nach dem Lösen entfernt er sie und schreibt die neuen Ergebnisse am Ende hinein.
+- **Die Ausgabe des Solvers**: der Solver schreibt seine Ergebnisse als PLACE, ORIENT usw. mit `"high"` in den letzten Eintrag des eigenen Texts der Ebene, etwa `@RNL(type="generated", priority="high") {…}`. Bei einer Teilschaltung steht dies innerhalb ihres `.subckt … .ends`, auch wenn es in einer eingebundenen Datei liegt; bei der obersten Ebene steht es auf der Dateiebene der geöffneten Datei, nach deren eigenem Text (Kapitel 17). Wenn der Solver löst, wird die Ebene ohne die Einträge mit `type="generated"` interpretiert (2.8), sodass alte Ergebnisse den nächsten Lösevorgang nicht einschränken; nach dem Lösen entfernt er sie und schreibt die neuen Ergebnisse am Ende hinein.
   - Zwischen Lösevorgängen wird eine neue Anweisung normaler Priorität, die mit den Ergebnissen des Solvers in Konflikt steht, verworfen und erst nach dem nächsten Lösevorgang wirksam. Ein Viewer darf anhand des Hashes im Eintragskopf ein erneutes Lösen vorschlagen; solche Verwerfungen müssen nicht einzeln gemeldet werden.
   - Ein Ziehen in einem Editor wird als PLACE mit `"high"` geschrieben, ebenfalls im eigenen Text der Ebene, nach dem Eintrag des Solvers. Dies legt die Position fest: jeder spätere Lösevorgang nimmt sie als harte Bedingung. Um sie freizugeben, löscht man diese Anweisung.
 - **Was der Solver schreibt.** Der Eintrag des Solvers muss jede Position, Ausrichtung und jeden Pfad enthalten, die der Solver entschieden hat und die der Text offenlässt: nach Namen oder Schlüssel für die Objekte, die einen haben, nach Nummer für die anderen (5.9), mit WIRE für den Pfad einer Leitung (13.1) und als explizite Anweisungen für die Objekte, die Regeln generieren (10.5). Eine Entscheidung, die dort nicht geschrieben steht, ist kein Ergebnis: das Objekt bleibt frei, als wäre die Ebene nicht gelöst worden. So zeichnet ein Viewer, der nicht löst, die Ebene exakt so, wie der Solver sie gezeichnet hat. Der Solver entscheidet nichts, worauf er nicht verweisen kann, etwa die Position eines Texts ohne Schlüssel, den eine Generierungsregel direkt erzeugt; ein solcher Text wird vom Viewer platziert (13.3). Der eigene Punkt einer von einer Regel erzeugten Anwendung wird ebenfalls nicht geschrieben, wenn diese Anwendung nicht ausgeschrieben werden kann, etwa wenn ihre Definition paketprivat ist (16.2), weder Symbol noch Text hat und kein anderes Objekt und keine Leitung über ihren Punkt platziert wird: ein solcher Punkt hilft nur dem Solver, nichts Gezeichnetes steht auf ihm, und ihn frei zu lassen ändert keine Zeichnung; er zählt nicht als ungeschrieben gebliebene Entscheidung.
 - **Die Ergebnisse eines Solvers sind RNL.** Gibt ein Solver seine Ergebnisse in einer anderen Form an andere Werkzeuge weiter, etwa in den Nachrichten zwischen einem Solver und einem Viewer, darf diese Form nur das enthalten, was ein Eintrag des Solvers enthalten kann, sodass jedes Ergebnis als ein solcher Eintrag gespeichert werden kann.
-- **Die Ziele eines Solvers** wählen lediglich unter den Layouts, die jeden behaltenen Fakt erfüllen; ein behaltener Fakt ist hart, gleich welcher Priorität. Die Ziele sind nicht Teil der Sprache: die Arten der Ziele und ihre Reihenfolge unterscheiden sich zwischen Solvern, und dieser Standard kann kein gemeinsames Vokabular dafür festlegen. Ein Standard ist festgelegt: eine `"auto"`-Leitung, der nichts im Weg steht und die nicht mit anderen Leitungen zusammengeführt wird, wird zu ihrem Standardpfad gelöst (13.1), der zuerst Knicke und als Zweites Länge zählt. Optionen des Solvers gehören zu der Eingabe, die der Hash abdeckt (Kapitel 17); eine Datei hält sie mit SOLVER-CONFIG fest, damit ein Ergebnis reproduziert werden kann (14.10).
+- **Die Ziele eines Solvers** wählen lediglich unter den Layouts, die jeden behaltenen Fakt erfüllen; ein behaltener Fakt ist hart, gleich welcher Priorität. Die Ziele sind nicht Teil der Sprache: die Arten der Ziele und ihre Reihenfolge unterscheiden sich zwischen Solvern, und dieser Standard kann kein gemeinsames Vokabular dafür festlegen. Ein Standard ist festgelegt: eine `"auto"`-Leitung, der nichts im Weg steht und die nicht mit anderen Leitungen zusammengeführt wird, wird zu ihrem Standardpfad gelöst (13.1), der zuerst Knicke und als Zweites Länge zählt. Eine Datei hält die Optionen des Solvers mit SOLVER-CONFIG fest, damit ein Ergebnis reproduziert werden kann (14.10).
 
 ### 14.9 Ausrichtungsbeziehung: ORIENT-RELATION
 
@@ -2785,7 +2849,6 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **Reihenfolge**: Einstellungen überschreiben Schlüssel für Schlüssel, die spätere über die frühere: die Standardwerte des Solvers, die Kopfeinträge der von der Ebene verwendeten Pakete in der Reihenfolge ihrer Positionen (wie bei DEVICE, 6.12), die Kopfeinträge der äußeren Dateien, dann jene der eingebundenen Dateien, die Einträge der Ebene, dann die dem Werkzeug gegebenen Einstellungen, etwa auf der Befehlszeile oder in einer Seite eines Viewers. Ein Werkzeug übernimmt diese in demselben Text wie die Klammern, sodass sie in beide Richtungen kopiert werden können.
 - **Ein Wert, der nicht angenommen wird**, etwa eine Zeichenkette, wo eine Zahl angenommen wird, ist ein Fehler nur für diesen Schlüssel (16.4): der Schlüssel gilt an dieser Stelle als nicht geschrieben, sodass der Wert von vorher gültig bleibt, und die anderen Schlüssel derselben Anweisung gelten wie gewohnt. Ein Wert wird in jeder Ebene beurteilt, für die er gilt: ein `junction` in einem Kopfeintrag, das in einer Ebene keine Definition benennt, wird nur in dieser Ebene nicht angenommen, und die anderen Ebenen verwenden es weiter. Der Kern beurteilt die Werte der Schlüssel, die dieser Standard benennt, und lässt die aus, die er nicht annimmt; der Solver beurteilt die Werte seiner eigenen Schlüssel. Die Einstellungen, die ein Solver erhält, sind also eine Liste in der obigen Reihenfolge, in der ein Schlüssel mehrmals vorkommen kann, und für jeden Schlüssel nimmt der Solver den letzten Wert, den er akzeptiert.
 - **Zeit- oder Arbeitsbudgets** (8.5) gibt nur das Werkzeug vor, etwa auf der Befehlszeile oder in einer Seite eines Viewers, nie die Datei: Ein Budget hängt vom Rechner ab, der löst. Die Schlüssel eines Solvers, die ein Budget setzen, etwa `limit`, `seconds` und `work` des eingebauten Solvers, sind seine werkzeugeigenen Schlüssel: In SOLVER-CONFIG geschrieben, in jedem Eintrag, wird ein solcher Schlüssel wie ein unbekannter Schlüssel mit einer Warnung ignoriert, und das vom Werkzeug gegebene Budget oder der Standardwert des Solvers bleibt in Kraft.
-- Die für eine Ebene wirksamen Einstellungen, jene der Pakete eingeschlossen, gehören zu der Eingabe, die der Hash des Solvers abdeckt (Kapitel 17).
 
 ### 14.11 Tabellen: TABLE
 
@@ -2899,7 +2962,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
   - `"star"`: ein Netz wird von allen Mitgliedern geteilt, und keine zwei Mitglieder teilen ein anderes Netz.
   - `"loop"`: mindestens drei Mitglieder. Im Kreis der Reihe nach, das letzte und das erste eingeschlossen, teilen je zwei benachbarte genau ein Netz, diese Netze sind alle verschieden, und zwei nicht benachbarte Mitglieder teilen keines. Bei zwei Mitgliedern liefert `"loop"` einen Verstoß; man schreibt `"parallel"`.
 
-<!-- translated from en/ch16.md sha256:fa0479c7afe6 -->
+<!-- translated from en/ch16.md sha256:86fc055bef0c -->
 
 ## 16 Dateien, Versionen, Pakete und Aliase
 
@@ -2943,8 +3006,8 @@ Dieses Kapitel behandelt die Sprachversion einer Datei, Pakete und Paketdateien,
 
 **Wo ein Paket wirksam wird.**
 
-- Die `$`-Definitionen eines Pakets werden in der Ebene wirksam, in der sein USE-PACKAGE geschrieben steht, sowie in den Ebenen darunter. Seine Regeln zählen als in jener Ebene geschrieben: sie werden dort angewendet, und in den Ebenen darunter nur, wenn sie diese über `recursive=true` in einer darin geschriebenen Auswahl erreichen oder, falls sie keine haben, über die von ihnen verwendeten Mengen (10.1, 10.4). Diese Version hat kein USE-PACKAGE, das nur für seine eigene Ebene gilt. In einer Teilschaltung geschrieben, gilt ein Paket nur für diese Teilschaltung; auf Dateiebene geschrieben, für die Teilschaltungen der Datei und die von ihr eingebundenen Dateien (6.1); im Kopfeintrag geschrieben, für dieselben Ebenen wie auf Dateiebene, jedoch an die Wurzel gestellt (16.3).
-- Die Pakete an der Wurzel, ob im Kopfeintrag geschrieben oder durch eine Einstellung des Werkzeugs hinzugefügt (16.3), zählen als auf der obersten Ebene der Datei verwendet: in der Hauptdatei auf deren oberster Ebene. Daher erreichen die Regeln eines im Kopfeintrag verwendeten Hausstilpakets die Teilschaltungen nur mit `recursive=true`, so wie das Standardpaket sie schreibt.
+- Die `$`-Definitionen eines Pakets werden in der Ebene wirksam, in der sein USE-PACKAGE geschrieben steht, sowie in den Ebenen darunter. Seine Regeln zählen als in jener Ebene geschrieben: sie werden dort angewendet, und in den Ebenen darunter nur, wenn sie diese über `recursive=true` in einer darin geschriebenen Auswahl erreichen oder, falls sie keine haben, über die von ihnen verwendeten Mengen (10.1, 10.4). Diese Version hat kein USE-PACKAGE, das nur für seine eigene Ebene gilt. In einer Teilschaltung geschrieben, gilt ein Paket nur für diese Teilschaltung; auf der Dateiebene der Hauptdatei geschrieben, für deren oberste Ebene und die Ebenen darunter; auf der Dateiebene einer eingebundenen Datei geschrieben, ist es ein USE-PACKAGE der Ebene, die sie einbindet (6.1); im Kopfeintrag geschrieben, wie 16.3 sagt, an die Wurzel gestellt.
+- Die Pakete an der Wurzel, ob im Kopfeintrag geschrieben oder durch eine Einstellung des Werkzeugs hinzugefügt (16.3), zählen als auf der obersten Ebene der Datei verwendet: in der Hauptdatei auf deren oberster Ebene; in einer eingebundenen Datei auf der Ebene unmittelbar über ihren Teilschaltungen. Daher erreichen die Regeln eines im Kopfeintrag verwendeten Hausstilpakets die Teilschaltungen nur mit `recursive=true`, so wie das Standardpaket sie schreibt.
 - **Platz in der Reihenfolge.** Der Inhalt eines Pakets wird an die Stelle seines USE-PACKAGE gesetzt, und innerhalb des Pakets in der Reihenfolge seines Texts, genau wie die aus einer Definition expandierten Fakten die Position der AS- oder ATTACH-Anweisung einnehmen. Konfliktauflösung (8.5) und die Darstellungswarteschlangen (8.3) verwenden diese Position. Ein vor den Anweisungen einer Ebene verwendetes Paket wirkt als Satz von Vorgaben; danach verwendet, können seine Regeln frühere Anweisungen überschreiben. Ein USE-PACKAGE im Kopfeintrag wird an die Wurzel gestellt (16.3).
 
 **Namen in einem Paket.** Nur der Platz folgt dem USE-PACKAGE; die Namen eines Pakets bleiben seine eigenen.
@@ -2956,7 +3019,7 @@ Dieses Kapitel behandelt die Sprachversion einer Datei, Pakete und Paketdateien,
 **Was ein Paket enthält.**
 
 - Ein Paket enthält Definitionen, `$`-Mengen und Regeln. Der Kopfeintrag einer Paketdatei enthält VERSION und PACKAGE und darf außerdem USE-PACKAGE, DEVICE (6.12) und SOLVER-CONFIG (14.10) enthalten, die für die Ebenen gelten, die das Paket verwenden, sowie ALIAS und USE-ALIASES, die nur für diese Datei gelten (16.5). USE-PACKAGE verweist auf andere Pakete (unten) und darf auch in einem Kopfeintrag für eine Sprache stehen (2.8). Ein Alias-Paket ist eine Paketdatei nur mit Kopfeintrag, geladen mit USE-ALIASES (16.5).
-- Ein Paket hat keine eigene Schaltung, wie die Dateiebene einer eingebundenen Datei (6.1):
+- Ein Paket hat keine eigene Schaltung:
   - Anweisungen, die bestimmte Host-Objekte benennen (`#M1`, `&vss`, `#:inp`), schlagen fehl; ein alleinstehendes `#` ist weiterhin die Ebene, in der eine Regel ausgewertet wird, auch im Rumpf einer allgemeinen Definition (9.4);
   - eine Anweisung, die keine Regel ist und ein einzelnes Szenenobjekt zeichnet, wie `(0, 0) @RECTANGLE …`, hat keine Ebene, in der sie gezeichnet werden könnte, und ist ein Fehler;
   - `scope=` und `type="generated"` in einem Eintragskopf sind Fehler (2.8);
@@ -3003,11 +3066,11 @@ Dieses Kapitel behandelt die Sprachversion einer Datei, Pakete und Paketdateien,
 - Ein Name wird in dieser Reihenfolge nachgeschlagen: diese Ebene → die in dieser Ebene verwendeten Pakete (das spätere zuerst) → die Ebene darüber → die in der Ebene darüber verwendeten Pakete → … → die Pakete an der Wurzel (das später platzierte zuerst).
 - Diese Version hat keine paketqualifizierten Namen, andere Namen für Pakete oder Ebenen-Tags (wie `$acme.DIFFERENTIAL_PAIR` oder `as=`). Hinweis: eine spätere Version, die sie hinzufügt, benötigt eine andere Form als ein `.` nach dem Namen, der am Ende eines Satzes üblich ist (`align #M1 and #M2.`).
 
-**Welches USE-PACKAGE wirksam wird.** Auf der Kette der Ebenen von der Wurzel hinab bis zu einer Ebene ist ein Paket nur einmal wirksam. Das USE-PACKAGE, das in der dieser Ebene nächsten Ebene geschrieben steht, wird wirksam, mit seiner Version und seinem Inline-Inhalt; innerhalb einer Ebene zählt das spätere als näher, und eines im Kopfeintrag zählt als ganz am Anfang der Dateiebene geschrieben. Ein über andere Pakete eingebrachtes Paket zählt als an dem USE-PACKAGE geschrieben, das es einbringt, mit seiner Version wie in „Pakete, die auf Pakete verweisen“ oben gewählt. Das Paket wird an der Position dieses USE-PACKAGE platziert, oder an der Wurzel, wenn dieses USE-PACKAGE im Kopfeintrag steht.
+**Welches USE-PACKAGE wirksam wird.** Auf der Kette der Ebenen von der Wurzel hinab bis zu einer Ebene ist ein Paket nur einmal wirksam. Das USE-PACKAGE, das in der dieser Ebene nächsten Ebene geschrieben steht, wird wirksam, mit seiner Version und seinem Inline-Inhalt; innerhalb einer Ebene zählt das spätere als näher, und eines im Kopfeintrag zählt als ganz am Anfang der Dateiebene der Hauptdatei geschrieben, oder, bei einer eingebundenen Datei, in der Ebene, die sie einbindet, an ihrer Einbindungszeile, vor den Einträgen, die sie mitbringt (6.1). Ein über andere Pakete eingebrachtes Paket zählt als an dem USE-PACKAGE geschrieben, das es einbringt, mit seiner Version wie in „Pakete, die auf Pakete verweisen“ oben gewählt. Das Paket wird an der Position dieses USE-PACKAGE platziert, oder an der Wurzel, wenn dieses USE-PACKAGE im Kopfeintrag steht.
 
 Hinweis: Andernfalls würden die Generierungsregeln eines Pakets, wie die Masse-Ergänzung, in einer Ebene darunter erneut laufen und ihre Objekte doppelt erzeugen.
 
-**Erneutes Verwenden eines Pakets.** Eine Teilschaltung oder eine Bibliotheksdatei darf das Standardpaket auf ihrer Dateiebene oder in einer Teilschaltung erneut verwenden. Die Darstellungsregeln des Standardpakets werden dann nach den von den oberen Ebenen herabfließenden Regeln (etwa denen der Hauptdatei) platziert und überschreiben diese erneut, und die `$`-Namen des Pakets, die als zur Ebene unmittelbar über diesem USE-PACKAGE gehörig zählen, verdecken die gleichnamigen Definitionen aus den Ebenen darüber. Die in dieser Ebene verwendeten Symbole werden dann von den Darstellungsregeln der Ebenen darüber nicht beeinflusst (6.1).
+**Erneutes Verwenden eines Pakets.** Eine Teilschaltung darf das Standardpaket in der Teilschaltung erneut verwenden. Die Darstellungsregeln des Standardpakets werden dann nach den von den oberen Ebenen herabfließenden Regeln (etwa denen der Hauptdatei) platziert und überschreiben diese erneut, und die `$`-Namen des Pakets, die als zur Ebene unmittelbar über diesem USE-PACKAGE gehörig zählen, verdecken die gleichnamigen Definitionen aus den Ebenen darüber. Die in dieser Ebene verwendeten Symbole werden dann von den Darstellungsregeln der Ebenen darüber nicht beeinflusst (6.1). Ein USE-PACKAGE auf der Dateiebene einer eingebundenen Datei ist eines der Ebene, die sie einbindet (6.1).
 
 - Dies betrifft nur Symbole und Namen. Die von den Ebenen darüber herabfließenden geometrischen und generierenden Regeln gelten weiterhin; veraltet eine Lösung ihretwegen, wird ein Hinweis ausgegeben, erneut zu lösen (Kapitel 17).
 - Um nur die Version festzulegen und dennoch den Stil der Ebenen darüber das Paket überschreiben zu lassen, schreibt man das USE-PACKAGE in den Kopfeintrag (16.3).
@@ -3054,18 +3117,19 @@ Hinweis: Andernfalls würden die Generierungsregeln eines Pakets, wie die Masse-
   * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}
   ```
 
-  - Sein Geltungsbereich ist der eines USE-PACKAGE auf Dateiebene: die Datei, die es schreibt, und die Dateien, die sie einbindet. Eines in einer eingebundenen Datei gilt für diese Datei und die Dateien, die diese ihrerseits einbindet, nicht für die Datei, die sie einbindet (6.1).
-  - Es wird an die Wurzel gestellt: vor die Regeln aller Ebenen und auch vor Blocksymbole (8.3, Gruppe 1). Seine `$`-Namen stehen ebenfalls an der Wurzel, sodass eine gleichnamige Definition in einer Ebene, etwa in der Hauptdatei, sie weiterhin verdeckt. Ein USE-PACKAGE auf Dateiebene wird stattdessen an seiner eigenen Position platziert: es verwendet das Paket erneut (16.2), sodass es die herabfließenden Regeln überschreibt und seine `$`-Namen als zur Ebene darüber gehörig zählen. Im Kopfeintrag geschrieben, besagt ein Paket: „diese Datei hängt von dieser Version ab, und der Stil der Ebenen darüber darf sie weiterhin überschreiben“; auf Dateiebene geschrieben, besagt es: „diese Datei verwendet das Paket, um ihre eigene Zeichnung festzulegen“.
-  - Welches USE-PACKAGE wirksam wird, richtet sich nach 16.2: das in der dieser Ebene nächsten Ebene geschriebene, wobei eines im Kopfeintrag als ganz am Anfang der Dateiebene geschrieben zählt.
+  - Sein Geltungsbereich sind die Ebenen der Datei, die es schreibt: in der Hauptdatei deren oberste Ebene und die Ebenen darunter; in einer eingebundenen Datei ihre Teilschaltungen und die Dateien, die sie einbindet, sowie die Namen ihrer eigenen Einträge der obersten Ebene, nie die Regeln der Ebene, die sie einbindet (6.1).
+  - Es wird an die Wurzel gestellt: vor die Regeln aller Ebenen und auch vor Blocksymbole (8.3, Gruppe 1). Seine `$`-Namen stehen ebenfalls an der Wurzel, sodass eine gleichnamige Definition in einer Ebene, etwa in der Hauptdatei, sie weiterhin verdeckt. Ein USE-PACKAGE auf Dateiebene wird stattdessen an seiner eigenen Position platziert: es verwendet das Paket erneut (16.2), sodass es die herabfließenden Regeln überschreibt und seine `$`-Namen als zur Ebene darüber gehörig zählen. Im Kopfeintrag geschrieben, besagt ein Paket: „diese Datei hängt von dieser Version ab, und der Stil der Ebenen darüber darf sie weiterhin überschreiben“; auf Dateiebene geschrieben, besagt es: „diese Ebene verwendet das Paket, um ihre Zeichnung festzulegen“: bei einer eingebundenen Datei ist das die Ebene, die sie einbindet (6.1).
+  - Welches USE-PACKAGE wirksam wird, richtet sich nach 16.2: das in der dieser Ebene nächsten Ebene geschriebene, wobei eines im Kopfeintrag als ganz am Anfang der Dateiebene der Hauptdatei geschrieben, oder, bei einer eingebundenen Datei, in der Ebene, die sie einbindet, an ihrer Einbindungszeile, vor den Einträgen, die sie mitbringt (6.1) zählt.
   - Die Reihenfolge der Pakete an der Wurzel: zuerst das Standardpaket `rnl-std-all`, wo immer ein Kopfeintrag es schreibt und auch wenn eine Einstellung des Werkzeugs es hinzufügt, dann die übrigen in der Reihenfolge der ersten Datei, die jedes schreibt (von der äußersten Datei nach innen), und ihres Kopfeintrags. Schreibt der Kopfeintrag einer inneren Datei dasselbe Paket erneut, ändert dies nur die in den Ebenen dieser Datei verwendete Version oder den Inline-Inhalt; der Platz bleibt erhalten, sodass das Festlegen einer Version die Reihenfolge nicht ändert.
   - Ein Paket in einem Kopfeintrag, das einen `$`-Namen des Standardpakets oder eines vor ihm an die Wurzel gestellten Pakets definiert, verdeckt diese Definition und liefert einen Hinweis (6.8).
+  - Pakete an der Wurzel, die eine Einstellung des Werkzeugs hinzufügt, können als Dateien gegeben werden. Jedes wird als Inline-Kopie gelesen: ein Inline-Paket mit dem Text seiner Datei, eine eigene Kopie (16.2).
   - Das Festlegen einer Version ist Entscheidung des Verfassers. Eine Hauptdatei sollte sie festlegen. Eine eingebundene Datei, die sie nicht festlegt, folgt der Datei, die sie einbindet; sie sollte eine Version nur festlegen, wenn sie von einer abhängt. Werkzeuge dürfen eingebundenen Dateien von sich aus keine Versionen hinzufügen, außer der Festlegung, die das Hochstufen einer Datei älterer Version schreibt (16.1).
-  - Eine Version sollte nicht mit einem USE-PACKAGE auf Dateiebene der Hauptdatei festgelegt werden: dort wird das Paket nach den Blocksymbolen platziert, und wenn die Datei anderswo eingebunden wird, verwendet das USE-PACKAGE das Paket erneut (16.2) und ändert die Bedeutung der Datei.
+  - Eine Version sollte nicht mit einem USE-PACKAGE auf Dateiebene der Hauptdatei festgelegt werden: dort wird das Paket nach den Blocksymbolen platziert, und wenn die Datei anderswo eingebunden wird, tritt dieses USE-PACKAGE der Ebene bei, die sie einbindet (6.1), und ändert dort die Zeichnung.
 - **Beispiel.** Der Kopfeintrag von `tb.sp` schreibt `@USE-PACKAGE(name="rnl-std-all", version="1.2")`, und der von `ota.sp`, das `tb.sp` einbindet, schreibt Version `"1.0"`.
   - Die oberste Ebene von `tb.sp` und die in `tb.sp` definierten Teilschaltungen verwenden `"1.2"`; die Teilschaltungen in `ota.sp` verwenden `"1.0"`. Die Stilregeln von `tb.sp` fließen weiterhin nach `ota.sp` und überschreiben die Vorgaben von `"1.0"`.
   - Standardwahlen treffen Regeln im Standardpaket, etwa die Regel, die den Anwendungen von `$GROUND` ein Massesymbol gibt. Jede Version wählt in den Ebenen, die sie verwenden, ihr eigenes `$GROUND` aus, sodass `ota.sp` wie gewohnt gezeichnet wird.
   - Gleichnamige Definitionen in den beiden Versionen sind zwei Definitionen (16.2). Daher findet eine Regel aus `tb.sp`, die nach Definition auswählt, etwa `# @SELECT-USAGE(recursive=true) $GROUND => @SET-SYMBOL $MY_GND`, nur die Anwendungen des `$GROUND` von `"1.2"`; `ota.sp` folgt ihr nur, wenn es keine eigene Version festlegt. Regeln, die nach Eigenschaften des Hosts auswählen, etwa `# @SELECT-INSTANCE(type="nmos", recursive=true) => …`, sind nicht betroffen.
-  - Damit seine Symbole frei von den Regeln von `tb.sp` sind, verwendet `ota.sp` das Paket auf seiner Dateiebene (16.2).
+  - Damit seine Symbole frei von den Regeln von `tb.sp` sind, verwendet `ota.sp` das Paket in seinen Teilschaltungen erneut (16.2).
 - **Weniger vom Standardpaket.** Eine Einstellung des Werkzeugs fügt ausschließlich den Paketnamen `rnl-std-all` hinzu.
   - Um einige Pakete wegzulassen, lässt man sie mit leeren Inline-Paketen desselben Namens weg: `@USE-PACKAGE(name="rnl-std-fill") {}` schaltet die automatische Ergänzung aus. Ein Paket desselben Namens ist nur einmal wirksam, niemals zweimal.
   - Um nur einige wenige zu verwenden, schreibt man sie einzeln, mit einem leeren `rnl-std-all`, damit eine Einstellung des Werkzeugs nicht zusätzlich die Sammlung hinzufügt:
@@ -3157,7 +3221,7 @@ Hinweis: Andernfalls würden die Generierungsregeln eines Pakets, wie die Masse-
   - Freitext, Kommentare und Zeichenketten werden nicht übersetzt, außer Aufzählungswerten und Attributnamen in `${…}`.
   - LLMs, Solver und Editoren schreiben die Standardschreibweise. Ändern sie eine mit Aliasen geschriebene Datei, stehen die von ihnen hinzugefügten Anweisungen ebenfalls in der Standardschreibweise; Mischen ist gültig.
 
-<!-- translated from en/ch17.md sha256:801f28995842 -->
+<!-- translated from en/ch17.md sha256:16bf8e8982ee -->
 
 ## 17 Änderungsmodell
 
@@ -3165,14 +3229,63 @@ Hinweis: Andernfalls würden die Generierungsregeln eines Pakets, wie die Masse-
   - es gibt keine Rückgängig- oder Löschoperationen; Löschen ist das Bearbeiten des Texts;
   - es gibt keine relativen Verschiebungen; ein Editor schreibt neue absolute Werte.
 - **Wer welche Einträge ändert.** Der Solver ersetzt die Einträge mit `type="generated"`. Andere Werkzeuge dürfen nur die Einträge ändern, deren `author` sie selbst sind, etwa ein Editor, der die von ihm geschriebenen Änderungen bereinigt, oder ein neuer Import, der ersetzt, was der vorherige Import geschrieben hat. Werkzeuge dürfen von Verfassern geschriebene Einträge ohne `author` nicht antasten (2.8).
+- **Kommentareinträge** sind Inhalte des Benutzers, wie verfasste Einträge ohne `author`.
+  - Ein Benutzer darf sie ändern oder löschen.
+  - Ein Werkzeug ändert sie nur, wenn der Benutzer etwas tut, das danach verlangt, etwa in einem Viewer eine Markierung verschieben, den Text bearbeiten oder einen Thread als erledigt markieren.
+  - Ein Werkzeug, das auf Wunsch des Benutzers ein Objekt umbenennt, darf in derselben Änderung den `anchor` der Kommentare umschreiben, die es nennen.
+  - Werkzeuge ändern oder löschen Kommentare nie von sich aus, und der Solver lässt sie, wie sie sind.
 - Später angehängte Beschreibungen überschreiben frühere der Reihe nach (8.4); bei geometrischen Fakten wird zuerst die Priorität verglichen (8.5). `type` und `author` beeinflussen die Reihenfolge nicht (8.3).
-- **Die Ausgabe gehört zur Teilschaltung.** Die Ausgabe des Solvers und die Änderungen, die ein Benutzer in einem Editor vornimmt, werden in den eigenen Text der Ebene geschrieben: bei einer Teilschaltung innerhalb ihres `.subckt … .ends`, auch wenn sie in einer eingebundenen Datei liegt; bei der obersten Ebene auf der Dateiebene der Hauptdatei. Der Solver schreibt seine Ausgabe mit `priority="high"` an das Ende des eigenen Texts der Ebene; wenn er löst, werden die Einträge mit `type="generated"` bei der Interpretation weggelassen (2.8), und danach ersetzt er sie (14.8). Er muss jede von ihm getroffene Entscheidung zurückschreiben (14.8). `scope=` ist nur für Anweisungen gedacht, die der Verfasser bewusst außen schreibt (2.6). Ob eine schreibgeschützte Datei gespeichert wird, liegt beim Werkzeug.
+- **Die Ausgabe gehört zur Teilschaltung.** Die Ausgabe des Solvers und die Änderungen, die ein Benutzer in einem Editor vornimmt, werden in den eigenen Text der Ebene geschrieben: bei einer Teilschaltung innerhalb ihres `.subckt … .ends`, auch wenn sie in einer eingebundenen Datei liegt; bei der obersten Ebene auf der Dateiebene der geöffneten Datei, nach deren eigenem Text. Der Solver schreibt seine Ausgabe mit `priority="high"` an das Ende des eigenen Texts der Ebene; wenn er löst, werden die Einträge mit `type="generated"` bei der Interpretation weggelassen (2.8), und danach ersetzt er sie (14.8). Er muss jede von ihm getroffene Entscheidung zurückschreiben (14.8). `scope=` ist nur für Anweisungen gedacht, die der Verfasser bewusst außen schreibt (2.6). Ob eine schreibgeschützte Datei gespeichert wird, liegt beim Werkzeug.
+- **Einträge des Solvers aus mehreren Dateien.**
+  - Eine Ebene kann Einträge mit `type="generated"` aus mehreren Dateien ihrer Einbindungskette enthalten, etwa jene, die eine eingebundene Datei erhielt, als sie für sich gelöst wurde. Von denen, die wirksam werden (ihr `circuit` stimmt überein, 17, oder sie haben keinen), werden nur die der obersten Datei der Kette wirksam. Die der Dateien darunter werden weggelassen, mit einem Hinweis.
+  - So gewinnt die eigene Ausgabe der geöffneten Datei, sobald sie eine hat. Eine Kommentardatei, die nur ihre Quelle einbindet, fügt keine Instanz hinzu, sodass die eigene Lösung der Quelle übereinstimmt und bleibt.
+  - Einträge zweier nebeneinander eingebundener Dateien, von denen keine über der anderen steht, werden beide wirksam, in der Reihenfolge von 2.2; Fakten mit Schlüssel überschreiben einander wie in 8.4.
 - **Verilog-A-Dateien.** Auf einer Modulebene gibt es nichts zu lösen, und sie erhält keine Ausgabe des Solvers. In einer Verilog-A-Datei ändert ein Werkzeug ausschließlich den Kopfeintrag und die Einträge von Blocksymbolen innerhalb ihrer Module, geschrieben mit `//` (2.9).
-- **Eine veraltete Lösung liefert nur einen Hinweis.** Ändert sich eine obere Ebene oder ein Paket, kann die Lösung einer Teilschaltung in einer Bibliothek veralten, etwa wenn die Hauptdatei ein Symbol ändert. Die alte Lösung bleibt wirksam; ein Viewer, der feststellt, dass der `hash` im Eintragskopf nicht zur aktuellen Eingabe passt, gibt einen Hinweis, erneut zu lösen (2.8).
-  - Der Hash wird aus der tatsächlichen Eingabe der Ebene nach Vererbung berechnet: den herabfließenden und wirksam werdenden Regeln, den gewählten Symbolen, den Versionen der Pakete und den Optionen des Solvers, ohne die Einträge mit `type="generated"` und ohne die Metadatenfelder. Er wird je Ebene berechnet, nicht je Datei, und nicht allein aus dem eigenen Text der Teilschaltung, da sonst Änderungen in der Hauptdatei unbemerkt blieben.
-  - Der Hash ändert die Interpretation nicht. Sein Algorithmus gehört den Werkzeugen; der Wert sollte eine Kennung für den Algorithmus tragen, etwa `"sig1:…"`, und ein Werkzeug, das den Algorithmus nicht kennt, vergleicht ihn nicht.
-  - Hinweis: Würde ein nicht übereinstimmender Hash bedeuten, dass die alte Lösung nicht verwendet wird, würde der Algorithmus Teil der Sprache, jedes Werkzeug müsste ihn auf dieselbe Weise berechnen, und ein Viewer, der nicht löst, könnte die Ebene nicht zeichnen.
-  - Nummern sind die Ausnahme: ändern sich die Anweisungen, die unbenannte Objekte erzeugen, stimmt die Prüfung der Nummern nicht mehr überein, und die Anweisungen, die Nummern verwenden, haben keine Wirkung, bis die Ebene erneut gelöst wird (5.9). Die Prüfung umfasst nur den Text der Ebene und der von ihr verwendeten Definitionen, sodass jedes Werkzeug sie auf dieselbe Weise berechnet und der Rest der alten Lösung weiterhin gezeichnet wird.
+- **Die Schaltungsprüfung.** Ein Eintrag mit `type="generated"` darf `circuit` tragen: die Prüfung der Schaltung seiner Ebene, wie der Solver sie gelesen hat. Wenn die Prüfung der Ebene, wie sie jetzt gelesen wird, abweicht, hat der Eintrag keine Wirkung und gibt einen Hinweis: „die Schaltung der Ebene hat sich seit dem Lösen geändert: erneut lösen“. Ein Eintrag ohne `circuit` wird nicht geprüft.
+  - Ein Solver darf einen solchen Eintrag dennoch als sein vorheriges Ergebnis lesen (14.8).
+  - Ein Werkzeug darf anbieten, den Eintrag trotzdem zu zeichnen, als Option des Werkzeugs. Nach der Sprache hat der Eintrag keine Wirkung.
+- **Was die Prüfung abdeckt.** Die Schaltung der Ebene nach dem Einfügen der Einbindungen (6.1): ihre Ports und ihre Instanzen, mit denen der Dateien, die sie einbindet, und der ausgewählten Abschnitte von `.lib` (2.6).
+  - Die Instanzen jedes Zweigs einer bedingten Anweisung des Hosts, etwa `if` in Spectre, zählen: der Standard wertet weder Bedingungen noch Parameter aus.
+  - Ein Bereich, den das Lesen nicht lesen kann, etwa ein verschlüsselter `protect`-Bereich (2.2), hat keine Instanzen: das Verschlüsseln eines Bereichs ändert die Prüfung.
+  - Weggelassen: die Namen der Netze, die Namen der Anschlüsse, Parameter, das RNL der Ebene (auch ihre virtuellen Bauteile, 12) sowie Kommentare, Leerraum und die Reihenfolge der Instanzzeilen.
+- **Die Zeilen.** Die Prüfung wird über diese Zeilen berechnet:
+  - für jeden Port der Ebene, der Reihe nach: `port`, ein Leerzeichen und die Nummer seines Netzes;
+  - dann für jede Instanz, in der Reihenfolge ihrer Namen (wie unten geschrieben, verglichen nach ihren UTF-8-Bytes): `inst`, ein Leerzeichen, der Name der Instanz, ein Leerzeichen, der Name an ihrer Modellposition (10.1 `model`) oder `-`, wenn sie keinen hat, und für jeden Anschluss der Reihe nach ein Leerzeichen und die Nummer seines Netzes;
+  - Netze werden ab 1 in der Reihenfolge nummeriert, in der sie in diesen Zeilen zuerst erscheinen;
+  - ein Name wird geschrieben, wie der Host ihn angibt (6.3, 6.11: `D\<3\>` ist `D<3>`), mit `A`–`Z` als `a`–`z` geschrieben, wo die Datei, in der er steht, Namen ohne Groß- und Kleinschreibung vergleicht (3.6).
+- **Der Wert** ist der 64-Bit-FNV-1a-Hash der Zeilen in UTF-8, jeweils abgeschlossen durch einen Zeilenvorschub, geschrieben als 16 Hexadezimalziffern in Kleinbuchstaben.
+  - FNV-1a beginnt mit der Offset-Basis `cbf29ce484222325`. Für jedes Byte bildet es das exklusive Oder des Hashs und des Bytes und multipliziert dann mit der Primzahl `100000001b3` modulo 2^64.
+  - Der Wert hat keine Kennung. Der Standard definiert einen Algorithmus, und eine Version der Sprache, die ihn ändert, ändert diesen Text (16.1); eine Kennung würde Werkzeuge einladen, andere zu schreiben.
+- **Beispiel.** Die Teilschaltung `amp` aus 5.9:
+
+  ```spice
+  .subckt amp in out vdd vss
+  M1 out in vss vss nch
+  R1 vdd out 10k
+  ```
+
+  Sie ergibt diese Zeilen:
+
+  ```
+  port 1
+  port 2
+  port 3
+  port 4
+  inst m1 nch 2 1 4 4
+  inst r1 - 3 2
+  ```
+
+  und die Prüfung `1ba44e960acc55a4`.
+  - Das Umbenennen des Netzes `out` lässt sie unverändert.
+  - `R1` an `vdd` und `in` zu verlegen oder eine Instanz hinzuzufügen, ändert sie.
+- **Nicht gefundene Namen in einem Eintrag des Solvers.** In einem Eintrag mit `type="generated"` lässt ein nicht gefundener Host-Verweis oder Name seine Anweisung ohne Wirkung. Es ist kein Fehler.
+  - Der Eintrag gibt an seinem Kopf eine Warnung aus: den ersten nicht gefundenen und die Anzahl der Anweisungen ohne Wirkung, etwa „3 Anweisungen nennen, was die Ebene nicht mehr hat, zuerst `&out`; die Ebene erneut lösen“. Werkzeuge dürfen diese Anweisungen mit ihr auflisten.
+  - Die anderen Anweisungen des Eintrags werden wirksam.
+  - So zeigt sich ein umbenanntes Netz, ein umbenannter Port einer Teilschaltung oder ein gelöschtes benanntes virtuelles Bauteil, wenn die Schaltungsprüfung noch übereinstimmt.
+- **Nummern** werden geprüft, wie 5.9 sagt. Ändern sich die Anweisungen, die unbenannte Objekte erzeugen, stimmt die Prüfung der Nummern nicht mehr überein, und die Anweisungen, die Nummern verwenden, haben keine Wirkung, bis die Ebene erneut gelöst wird; der Rest des Eintrags wird weiterhin gezeichnet.
+- **`hash`.** Ein Solver darf auch `hash` schreiben: einen Digest seiner Eingabe, nach eigenem Algorithmus und über eigene Inhalte. Er ändert die Interpretation nicht. Ein Werkzeug, das feststellt, dass er nicht mehr übereinstimmt, darf vorschlagen, erneut zu lösen.
+- Wenn eine eingebundene Datei eine Instanz der obersten Ebene hinzufügt, entfernt oder neu verbindet, stimmt der `circuit` des Eintrags des Solvers der obersten Ebene nicht mehr überein, und der Eintrag hat keine Wirkung (17).
+- Wenn sie nur Einträge ändert, kann der `hash` eines Werkzeugs auf erneutes Lösen hinweisen (17).
 - **Generierte Objekte.** Hat der Solver von Regeln generierte Objekte platziert und verdrahtet, schreibt er sie als explizite Anweisungen samt den Leitungen in seinen eigenen Eintrag. Das explizite Objekt hat Vorrang, und die Ergänzungsregeln erzeugen dasselbe Objekt nicht mehr (10.5). Auf Objekte in ihren Rümpfen ohne lokalen Namen wird über Nummern verwiesen (5.9).
 - **Ändern dessen, was der Solver erzeugt hat.** Ein Name, den der Solver einem von ihm ausgeschriebenen Objekt gibt, ist nur in seinem eigenen Eintrag gebunden, der beim Lösen der Ebene weggelassen wird (2.8). Daher findet eine Anweisung eines anderen Eintrags, die diesen Namen verwendet, beim Lösen nichts, und der Solver kann sie nicht berücksichtigen. Um ein solches Objekt für sich zu beschreiben, schreibt ein Editor es von Hand in seinen eigenen Eintrag, wie 10.5 angibt, und fügt die Änderung hinzu, etwa `%g_r4 = $GROUND_STUB @ATTACH #R4:2; %g_r4::g @PLACE(30, -4, priority="high")`: die Leitung des Stubs macht den Pin verdrahtet, die Ergänzung überspringt ihn, und der nächste Lösevorgang schreibt jenes Objekt nicht mehr; bis dahin wird auch das Objekt im Eintrag des Solvers gezeichnet. Ist das geänderte Objekt die generierte Anwendung selbst, etwa eine Port-Markierung, erreicht eine Auswahl vom Host-Objekt aus sie sowohl beim Lösen als auch beim Zeichnen, etwa `&out @SELECT-ANCESTOR-USAGE $IO_PORT => @PLACE(40, 20, priority="high")`; die lokalen Objekte einer Anwendung können nicht über die Anwendung ausgewählt werden, sondern nur nach Namen oder als Objekte der Ebene (9.4).
 - Die Felder eines Eintragskopfs gelten für jede Anweisung im Eintrag (2.8).
@@ -3191,7 +3304,7 @@ Hinweis: Andernfalls würden die Generierungsregeln eines Pakets, wie die Masse-
   *   #M1 #RD @DISTANCE("bottom-to-top", min=2);
   *   &vdd @ADD-TO $SUPPLY_NET_SET
   * }
-  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:5be1c09a") {
+  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", circuit="d89b9a9b9987a396") {
   *   #M1 @PLACE(10, 0); #RD @PLACE(10, 8); #VIN @PLACE(0, -2); #VDD @PLACE(20, 4)
   * }
   * @RNL(author="rnl-editor 0.1") { #VIN @PLACE(x=-4, priority="high")}
@@ -3639,7 +3752,7 @@ Dieser Anhang führt auf, was diese Version des Standards auslässt und wovon si
 | Ein Erweiterungsmechanismus: Schlüsselwörter mit einem Herstellerpräfix, etwa `@ACME.ROUTE`, im Kopfeintrag als erforderliche oder optionale Erweiterungen deklariert | 2.8, 16.4 |
 | Exaktes RNL, also die Bedingungen, unter denen eine Datei ohne Solver gezeichnet werden kann, sowie Kriterien für Round-Trips; diese dürfen stattdessen zwischen Werkzeugen vereinbart werden | 17 |
 
-<!-- translated from en/annex-d.md sha256:97c2ed5331a6 -->
+<!-- translated from en/annex-d.md sha256:66c212a9a525 -->
 
 ## Anhang D Änderungen gegenüber Version 0.3 (informativ)
 
@@ -3667,7 +3780,7 @@ Version 0.4 schreibt jeden Positionsfakt mit seiner Richtung, sodass ein Fakt ei
 | Das Spectre-Grundelement `tline` hat die Standardanschlussnamen `p1`, `n1`, `p2` und `n2`, wie T in SPICE; die Tabelle der Modellfamilien ergänzt Master und die MESFET-Familie | 6.12 |
 | Eine Instanz, der keine Anweisung und keine Regel ein Symbol gibt, hat das Standard-Blocksymbol: einen quadratischen Rahmen, zentriert auf ihrem Ursprung, mit einem Pin für jeden Port, oder für jeden Knoten bei einer Instanz, deren Definition nicht gelesen wird; keine Instanz bleibt ungezeichnet, und ein Viewer zeichnet keine eigene Ersatzdarstellung mehr | 9.2.6, 9.2.8 |
 | Das Eintragskopffeld `language` lässt einen Eintrag nur auf die Objekte in Abschnitten jener Netzlistensprache wirken; eine Datei darf für jede Sprache neben dem gemeinsamen einen Kopfeintrag haben. Die Standardserie 0.4 nutzt dies, um den SPICE-Abschnitten einer Spectre-Datei die Regeln von SPICE zu geben; die Serie 0.4 lässt das Paket des anderen Dialekts nicht mehr implizit weg, wie es die Serie 0.3 tat | 2.8, 2.2, 6.12, 16.3, Anhang C |
-| Die Sprache, in der eine Datei beginnt, ist eine Eingabe an das Werkzeug, standardmäßig nach ihrer Endung, und der Benutzer kann sie für jede Datei ändern | 2.2 |
+| Die Sprache, in der eine Datei beginnt, ist eine Eingabe an das Werkzeug, und der Benutzer kann sie für jede Datei wählen | 2.2 |
 | Regeln gelten standardmäßig für ihre eigene Ebene: `recursive` ist standardmäßig `false`, und eine Regel mit einer darin geschriebenen Auswahl erreicht die Ebenen darunter nur mit `recursive=true` auf einer dieser Auswahlen, und eine Regel ohne eine solche erreicht so weit wie die von ihr verwendeten Mengen; jede Auswahl und Menge der Regel wählt dann in jeder Ebene aus. In 0.3 hatte jede Auswahl ihr eigenes `recursive`. Eine Regel in einem Paket zählt als in der Ebene ihres USE-PACKAGE geschrieben, und ein Paket an der Wurzel auf der obersten Ebene seiner Datei, sodass die Regeln des Standardpakets `recursive=true` schreiben; eine Generierungsregel warnt nur dann wegen Objekten ihrer Ebene, wenn sie die Ebenen darunter erreicht. Eine Regel, die die Ebenen darunter erreicht und deren andere Slots Host-Objekte ihrer Ebene benennen, hat in den Ebenen darunter keine Wirkung, ohne Warnung | 10.1, 10.3, 10.4, 10.5, 6.1, 8.3, 16.2, 4.5, Anhang B, Prinzipien 2.5 |
 | SOLVER-CONFIG hält die Einstellungen des Solvers in der Datei fest, oder im Kopfeintrag eines Pakets für die Ebenen, die es verwenden: benannte Parameter, deren Schlüssel der Solver definiert und von denen der Standard nur `spacing_x`, `spacing_y` und `junction`, die Definition der Punkte, mit der jeder Solver zeichnet, benennt; spätere Einstellungen überschreiben frühere Schlüssel für Schlüssel; der Kern reicht die Einstellungen wie geschrieben der Reihe nach an den Solver weiter; ein Wert, der nicht angenommen wird, lässt nur seinen Schlüssel fehlschlagen, und der Wert von vorher bleibt; Zeit- oder Arbeitsbudgets gibt nur das Werkzeug vor | 14.10, 14.8, Anhang C |
 | CURRENT ist kein geometrischer Fakt, sondern nur ein Hinweis für den Solver; ORDER vergleicht Punkte, und das Auseinanderhalten der Rahmen von Symbolen ist ein Kriterium des Solvers; ORDER steht kurz für ein DISTANCE mit `min=1` zwischen Nachbarn; ein Renderer ohne Ergebnis zeichnet den ersten Code einer ORIENT-Liste | 15.2, 14.3, 11.2 |

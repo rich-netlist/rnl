@@ -8,6 +8,18 @@ RNL (Rich Netlist) is written in the comments of a circuit netlist. It describes
 - Versions 0.x make no promise of compatibility with each other (16.1).
 - This text revises version 0.3 by the draft of version 0.4 of 2026-11-19; Annex D lists the changes.
 
+**Changes in this revision of 0.4**, each of which can change the reading of a file written before:
+
+1. An included file's top-level records are records of the level that includes it (6.1). Its rules act there, its `$` and `%` names are that level's, and the include line's place orders them (2.6).
+2. A name that a later file binds again overrides, with a hint (6.6).
+3. Of the records of the solver of several files in an include chain, the topmost file's take effect (17).
+4. Comment records, `type="comment"` (2.10).
+5. `circuit` on records of the solver: a record whose circuit has changed takes no effect (17).
+6. In a record of the solver, a name not found is a warning, not an error (7.6, 17).
+7. The `numbering` check of 5.9 is computed with FNV-1a instead of SHA-256. A file written before has its numbered statements off until its levels are solved again.
+8. `hash` is a tool's hint only; the standard no longer describes what it covers (17).
+9. The standard no longer names file suffixes; the language a file starts in, and whether it is a package file, are inputs to the tool (2.2, 2.7).
+
 ## Contents
 
 - [1 Overview](#1-overview)
@@ -27,6 +39,7 @@ RNL (Rich Netlist) is written in the comments of a circuit netlist. It describes
   - [2.7 Package files](#27-package-files)
   - [2.8 Record head](#28-record-head)
   - [2.9 Verilog-A files](#29-verilog-a-files)
+  - [2.10 Comment records](#210-comment-records)
 - [3 Lexical structure](#3-lexical-structure)
   - [3.1 Characters](#31-characters)
   - [3.2 Tokens](#32-tokens)
@@ -281,7 +294,7 @@ The meaning of the language itself is stated in the present tense: "the statemen
 | key | The name of a text on the object it is attached to: a TEXT with `key="wl"` on M1 is `#M1::wl` (13.3) |
 | keyword | `@` followed by an upper-case word, such as `@PLACE`, or a declared alias (16.5); at most one per segment (4.1, 5.3) |
 | label | A TEXT attached to an object; it can refer to the object's attributes, such as its name or value (13.3) |
-| level | A range of text: the file level of the main file (the top level of the circuit), the file level of an included file, or one subcircuit definition; each package is a level too. Levels form a tree by textual containment (2.6, 6.1) |
+| level | A range of text: the file level of the main file (the top level of the circuit), or one subcircuit definition; each package is a level too. Levels form a tree by textual containment (2.6, 6.1) |
 | local object | A named object in the body of a general definition; each usage has its own, referred to from outside as `%c1::mid` (9.4) |
 | main object | The object that fills the first role of a usage; texts refer to it through the role (13.6). A usage is drawn at its own point, not at its main object (12.1) |
 | member, segment, statement | A member is a part of a set separated by `;`. A segment is a part of a member separated by `=>` (a name alone after `=>` is not a segment, 4.2). A statement is a segment with a keyword, or an object in a segment without one (4.2, 5.3) |
@@ -387,8 +400,8 @@ Records are written in whole-line comments of the host; such comment lines are c
   | Host | Comment character |
   |---|---|
   | The SPICE family: SPICE3, ngspice, HSPICE, Xyce, LTspice, PSpice, WRspice, Eldo, and CDL netlists | `*` |
-  | Sections in the Spectre language mode: `.scs` files, or text after `simulator lang=spectre` | `//` or `*` |
-  | Sections in the SPICE language mode of Spectre, including included files that have no `.scs` suffix and do not start with `simulator lang=spectre` | `*` |
+  | Sections in the Spectre language mode: files that start in it (below), or text after `simulator lang=spectre` | `//` or `*` |
+  | Sections in the SPICE language mode of Spectre: files that start in it, or text after `simulator lang=spice` | `*` |
 
   - `*` is a comment in both language modes of Spectre. `//` is documented only for the Spectre language mode, and not by Eldo or CDL.
   - The lines of one record may mix `//` and `*`. A tool that writes a record must follow the records already in the file; when there are none, it writes `*` in the SPICE mode and `//` in the Spectre mode.
@@ -407,7 +420,7 @@ Records are written in whole-line comments of the host; such comment lines are c
 - **Places that are read with a warning:**
   - Comment lines between a statement and its continuation lines (`+` lines). Their meaning for RNL is unique, so they are read; but hosts treat them differently (PSpice reports an error, SPICE 3f4 joins the following `+` line to the comment). They give a warning, and tools must not write there.
   - Encrypted regions written in plain text (`.prot … .unprot`, `protect … unprotect`). They are read, with a warning: once the region is encrypted, the records are gone.
-- **The language a file starts in** is an input to the tool. By default the suffix decides, `.scs` the Spectre mode and any other file the SPICE mode, as Spectre itself does; the user can change it for each file, included files too. After the start, each line follows the rules above (`simulator lang=`). Which lines are in the SPICE mode and which in the Spectre mode decides what the records with `language` act on (2.8), so a tool reads each file in the language its user chose; how a tool lets the user choose is not part of this standard.
+- **The language a file starts in** is an input to the tool, for each file, included files too. After the start, each line follows the rules above (`simulator lang=`). Which lines are in the SPICE mode and which in the Spectre mode decides what the records with `language` act on (2.8), so a tool reads each file in the language its user chose; how a tool lets the user choose is not part of this standard.
 - **Recommendations for writing:**
   - RNL does not limit the length of lines (2.4). Generators should break lines at white space, with at most 132 characters on a line: the limit of older versions of PSpice, the strictest among the common hosts (HSPICE allows 1024, Eldo 2000). An adapter that knows the limit of its host follows the host. When a single token does not fit on a line, the tool must report an error and must not write it (strings cannot continue on the next line, 3.7).
   - For the encoding, see 3.1.
@@ -447,11 +460,11 @@ Records are written in whole-line comments of the host; such comment lines are c
 
 - Levels are divided by the text; their hierarchy is in 6.1:
   - The file level of the main file: what is written in the main file outside every `.subckt … .ends`. It is the top level of the circuit.
-  - The file level of each included file. The sections of `.lib` are treated the same way.
+  - An included file has no level of its own outside its subcircuits: the records of its file level belong to the level that includes it (6.1). The sections of `.lib` are treated the same way.
   - Each `.subckt … .ends`.
-  - The file level of each Verilog-A file that the netlist brings in, and each module in it (2.9).
+  - Each module of a Verilog-A file that the netlist brings in (2.9). The file level of such a file holds only header records and, as that of an included file, is not a level of its own.
 - A record belongs to the level it is written in (Principles 2.5).
-- **Order across files.** An included file is a level of its own, below the level that includes it (6.1). So where the include line is written does not affect the order, unlike USE-PACKAGE (16.2), and files included side by side do not affect each other. Within one level, the order is the order of the text.
+- **Order across files.** The records an included file brings into a level come at the position of its include line in the text of that level (6.1); within them, the order of their file. Files included side by side are in the order of their include lines. The records of a file's subcircuits are in those subcircuits.
 - **scope.** A record can name a target level with `@RNL(scope="name")`. The name is the name of a subcircuit and means the definition of that subcircuit. In the following file, the last record is written in the main file and applies to the subcircuit `ota`:
 
   ```spice
@@ -475,7 +488,7 @@ Records are written in whole-line comments of the host; such comment lines are c
 
 ### 2.7 Package files
 
-A package can be written as a package file of its own, which USE-PACKAGE finds (16.2). A package file is a pure RNL file; its suggested extension is `.rnl`, and it is written in UTF-8. It is not a netlist and is not loaded with `.include`.
+A package can be written as a package file of its own, which USE-PACKAGE finds (16.2). A package file is a pure RNL file written in UTF-8, with PACKAGE in its header record (2.7, 16.2). It is not a netlist and is not loaded with `.include`. Whether a file is read as a package file or as a netlist is an input to the tool, as the language a file starts in is (2.2).
 
 - A package file is **read** like the carriers of a netlist (2.2, 2.4), except that every line is a carrier, and the comment character and the space after it are both empty:
   - an `@` at the start of a line counts as having a space before it (2.3), so `@RNL` and keywords may start in column 1;
@@ -506,7 +519,7 @@ The fields in the brackets of `@RNL(…)` apply to every statement of the record
 ```rnl
 * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}    /* the first record of the file: read as version 0.4 (16.1) */
 * @RNL { %dp1 = #M1(left) #M2(right) #M5(tail) @AS $DIFFERENTIAL_PAIR_N}    /* no type: "authored" */
-* @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:9f3a62c1") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.3") {
 *   #M1 @PLACE(12, 20); #M2 @PLACE(28, 20)
 * }
 * @RNL(author="rnl-editor 0.1") { #M2 @PLACE(x=30, priority="high")}
@@ -514,19 +527,28 @@ The fields in the brackets of `@RNL(…)` apply to every statement of the record
 
 | Field | Meaning | Affects the interpretation |
 |---|---|---|
-| `type` | The kind of record: `"authored"` (default), `"generated"`, `"header"` | yes |
+| `type` | The kind of record: `"authored"` (default), `"generated"`, `"header"`, `"comment"` | yes |
 | `scope` | The target subcircuit (2.6) | yes |
 | `priority` | The default priority of the statements in the record; to AS and ATTACH only `"disabled"` (14.8) | yes |
 | `author` | The author, the tool and its version, the version of a package and so on; any string | no |
-| `hash` | A hash of the input of the solver (chapter 17) | no |
+| `hash` | A digest of the input of the solver, as the tool computes it; a hint only (chapter 17) | no |
 | `numbering` | The check of the numbers that the record uses (5.9); only with `type="generated"` | yes |
+| `circuit` | The check of the circuit of the level that the record of the solver was made for (chapter 17); only in a record with `type="generated"` | yes |
 | `modified` | The time of the last change, an ISO 8601 string | no |
 | `language` | The netlist language whose sections the record acts on: `"spice"` or `"spectre"` (below) | yes |
+| `text` | The comment, plain text: `\\` is a line break; no markup and no `${…}` (13.6) are read in it | no |
+| `anchor` | What the comment is about: one host reference, name or net of the level, such as `"#M1"`, `"%dp1"`, `"&vout"`; left out, the level | no |
+| `id` | The comment's identifier, unique among the comment records of the file | no |
+| `by` | Who wrote it; may be empty | no |
+| `time` | When, an ISO 8601 time in UTC, such as `"2026-12-07T10:02Z"` | no |
+| `status` | `"open"` (default) or `"resolved"`: the state of this comment alone | no |
+| `reply` | The `id` of the comment it answers | no |
 
 - **type**: the values are fixed, and each has a defined behaviour.
   - `"authored"`, the default: written by hand, by an editor or by an import.
   - `"generated"`: the result of the solver. When the solver solves, the level is interpreted without the records with `type="generated"`: they add no objects, names or facts, and do not constrain the result. How else the solver uses them is up to it. Afterwards it replaces them as a whole, whoever their author is and whether or not it understands their statements: the rule of 16.4 that a tool keeps the statements it does not understand when it rewrites its own records does not apply to this replacement. What is to be kept is written in a record of another type. Wires that an editor redraws while a device is dragged are solver results too (14.8, chapter 17). `type` implies no priority: the solver writes `priority="high"` explicitly.
   - `"header"`: the settings of the file (16.1). The header record may be left out. When it is written, it is at the file level, not inside `.subckt` or a module of Verilog-A (2.9), and has no `scope`; the header records are the first records of the file, at most one without `language` and one for each language (see `language` below). It holds VERSION (16.1), the aliases of ALIAS and the alias packages of USE-ALIASES (16.5), the terminal names and types of DEVICE (6.12), the packages at the root of USE-PACKAGE (16.3) and the settings of SOLVER-CONFIG (14.10); a package file also writes PACKAGE there (2.7, 16.2). The header record itself is read in the standard spelling, without aliases (16.5). A header record written after other records, or a second one without `language` or for the same language, is an error and is ignored as a whole; the records already read are not revisited. A section of `.lib` that is read counts as a file (2.6): its header record is the first record in the section. A tool writes the header record with a comment marker of the language mode where it writes it (2.2). When the first statement of a file comes after a `simulator lang=` line, the header record may go right after that line, in the mode of the rest of the file, or before it, such as at line 2, in the mode that the file starts in; in either place it is the first record of the file.
+  - `"comment"`: a comment record (2.10).
 - **language** makes a record act only on the objects in sections of that language.
   - **Sections**: the adapter divides each file into sections by language mode, by `simulator lang=` (2.2). The values are `"spice"` for the SPICE family, HSPICE and the other dialects of SPICE included, and `"spectre"`; later versions may add a language that is not compatible with these. Values are case-sensitive.
   - **Nominal scope**: the levels a record reaches are the same as without `language`: a record written in a level reaches that level and the levels below, and a record in a package reaches the levels that use the package (16.2). Of what it reaches, a record with `language` acts only on the objects in sections of its language; a record without `language` acts on all sections, so in a Spectre file it acts on a SPICE section too.
@@ -536,11 +558,18 @@ The fields in the brackets of `@RNL(…)` apply to every statement of the record
   - **Header records**: a file may have one header record without `language` and, for each language, one header record with it. They are written first, one after another, the one without `language` first. VERSION, PACKAGE, ALIAS and USE-ALIASES are written only in the header record without `language`; a header record with `language` holds only USE-PACKAGE and DEVICE, which then act only on the sections of its language (6.12, 16.2). All header records take effect together. The same package written in two header records with different versions or different inline content is an error, since one level may have sections of both languages and uses one package of a name only once (16.2): the USE-PACKAGE of the header record with `language` fails, and the one in the header record without `language` takes effect for every section; between two header records with `language`, the later one fails.
   - A record with `type="generated"` cannot have `language`: the solver solves a whole level and replaces its records as a whole. Written there, `language` is an error and is treated as not written.
   - A value that this version does not list makes the record act on nothing, with a warning that names the closest value; this is an exception to the rule below that a known field written wrong is treated as not written, which would make the record act on every section. Tools that write `language` write `@VERSION("0.4")` in the header record without `language` (16.1). Records that tools write new have no `language`; records that have it are kept as they are (16.4).
-- **Metadata**: `author`, `hash` and `modified` do not affect the interpretation; the drawing is the same when they are deleted. Tools use them to decide how to treat a record (chapter 17). Neither `type` nor `author` affects the order of resolution (8.3).
+- **Metadata**: `author`, `hash` and `modified` do not affect the interpretation; the drawing is the same when they are deleted. Tools use them to decide how to treat a record (chapter 17). Neither `type` nor `author` affects the order of resolution (8.3). `circuit` and `numbering` are not metadata: they decide whether statements of the record take effect (5.9, 17).
 - **Errors**:
   - An unknown field gives only a warning and is ignored; it does not affect the record or the other fields. This leaves room for later extensions. When the warning is given, it must name the closest field name. Note: as a consequence, a misspelled field that would affect the interpretation (such as `priorty="low"`) gets only a warning, and the record takes effect with priority `"normal"`; fields of that kind added later rely on the version (16.1) to tell old tools that they are out of date.
   - A known field written wrong (a wrong value, `numbering` in a record whose `type` is not `"generated"` or that has `scope`, or the field written twice) is an error, and the field is treated as not written: `priority` falls back to `"normal"`, `type` to `"authored"`, and metadata is dropped. The exception is a `scope` whose target is not found: the statements of the record have no level to be resolved in, and all fail (2.6). A field given by position is an error and is ignored.
-- Records have no identifiers. Tools find their own records by `type`, `author` and the keys of the statements (5.8); an object is referred to from another record by its name, or, from the record of the solver, by its number (5.9). Other remarks are written in comments.
+  - These are errors, and the field is treated as not written:
+    - `text`, `anchor`, `id`, `by`, `time`, `status` or `reply` in a record whose `type` is not `"comment"`;
+    - `priority`, `numbering`, `circuit`, `language` or `hash` in a comment record.
+  - A `status` that is neither `"open"` nor `"resolved"` is an error and is treated as `"open"`.
+  - A `circuit` in a record whose `type` is not `"generated"`, or one that is not 16 hexadecimal digits, is an error, and the field is treated as not written.
+- Records have no identifiers, except comment records (2.10), which carry an `id` so that replies can refer to them.
+- Tools find their own records by `type`, `author` and the keys of the statements (5.8).
+- An object is referred to from another record by its name, or, from the record of the solver, by its number (5.9).
 - A solver result is not a proposal that has to be adopted: it takes effect directly, and a stale result only gives a hint (chapter 17).
 
 ### 2.9 Verilog-A files
@@ -576,7 +605,7 @@ A Spectre netlist that writes `ahdl_include "vco.va"` and `I1 (ctl out vdd 0) vc
 
 - **Which files.** The Verilog-A source files that the netlist brings in: with `ahdl_include` in Spectre, in either language mode, and with `.hdl` in HSPICE. Such a file is read where it is brought in, as an included file is (6.1). With `ahdl_include … -master name` of Spectre, the module is known by that name in the netlist, and its block symbol goes to the instances of that name. A model that a host brings in compiled, such as an `.osdi` file of ngspice, has no text to read; its instances have the default block symbol, with a pin for each node on their lines (9.2.6), and an upper level can give them a symbol with a rule.
 - **Carriers.** Whole-line comments `//`, with the rules of 2.2: `//` in column 1, followed by nothing, by white space only, or by one space and the content. End-of-line comments and `/* */` comments are not read, and `@RNL` in them gives a warning. Line 1 is read: a Verilog-A file has no title line. Text that the preprocessor of Verilog-A may leave out, between `` `ifdef `` or `` `ifndef `` and its `` `endif ``, is not read, and `@RNL` there gives a warning, as for the regions of 2.2 that the adapter cannot classify.
-- **Levels.** The text outside every `module … endmodule` (and `macromodule … endmodule`) is the file level of the Verilog-A file. Each module is a level of its own, a module level, below that file level, which is below the level whose text brings the file in (6.1).
+- **Levels.** The text outside every `module … endmodule` (and `macromodule … endmodule`) is the file level of the Verilog-A file; as that of an included file, it is not a level of its own (6.1). Each module is a level of its own, a module level, below the level whose text brings the file in (6.1).
   - The file level holds only the header records (2.8), written before the first module. Any other record there is an error and fails.
   - A module level has no circuit and no schematic: nothing in it is drawn or solved, and it has no record of the solver.
 - **What a module level holds.** DEFINE-SYMBOL and DEFINE-STYLE, and one statement `# @SET-SYMBOL` with a symbol, where `#` is the module itself. This SET-SYMBOL gives the block symbol of the module, with all that 9.2.6 says of the block symbol of a subcircuit: it applies wherever the module is instantiated, and its place in the symbol queue is the same (8.3). Anything else written in a module level is an error and fails: host references, constraints, PLACE, ORIENT, WIRE, a TEXT outside the body of a symbol, rules other than `# @SET-SYMBOL`, AS and ATTACH, assertions, `scope`, DEVICE and SOLVER-CONFIG. USE-PACKAGE is written only in the header record of the file.
@@ -585,6 +614,36 @@ A Spectre netlist that writes `ahdl_include "vco.va"` and `I1 (ctl out vdd 0) vc
   - A module gives its instances no type (6.12); DEVICE in the netlist can give them one, as for other instances.
 - **Versions and packages.** The header record of a Verilog-A file is that of an included file: without it, or without VERSION, the file takes the version of the file that brings it in (16.1), and its USE-PACKAGE applies to the file and its modules only (16.2).
 - **Writing.** A tool writes `//` in a Verilog-A file, and only the header record and the records of block symbols; it writes no output of the solver there (chapter 17).
+
+### 2.10 Comment records
+
+```spice
+* @RNL(type="comment", anchor="#M1", id="k3f9", by="reviewer", time="2026-12-07T10:02Z", text="Why W=4u here?") {
+*   @RECTANGLE {(-2, -3) (10, 6)};
+* }
+* @RNL(type="comment", reply="k3f9", by="agent", time="2026-12-07T10:20Z", status="resolved", text="Changed W to 2u") {}
+```
+
+- **What it is.** A comment record holds one remark about one object of a level, or about the level, written by a person or a tool. Its words are in `text`, and its body holds marks drawn near what it is about. A remark that is not about the drawing is written in an ordinary comment of the host.
+- **Body.**
+  - It holds only graphics: TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC and BEZIER, with their style parameters (13.3, 13.4), at literal coordinates.
+  - It refers to no object: no host reference, no `$` or `%` name, no `_` for a coordinate, and no `${…}` in a TEXT.
+  - Any other statement is an error, and that statement is not drawn; the other marks of the record are.
+  - The body may be empty: the comment is then its text alone.
+- **Where the marks are drawn.** The coordinates of the body are offsets from where the anchor is drawn; they follow its translation, not its rotation or mirroring:
+  - an instance, a bundle, a pin, or a terminal that has a pin: from its origin;
+  - a usage drawn with a symbol (a port, a ground, a label): from its own point, the origin of its symbol, wherever a solver placed it;
+  - a usage without a symbol, such as `%dp1`: from its main object, the object that fills its first role (1.4 main object, 13.6), and so on down when that is a usage too; a net there gives absolute coordinates;
+  - a net, or no `anchor` (the level): absolute coordinates.
+- **An anchor with no position** in the reading (not placed yet, or a terminal without a pin): the marks are not drawn, and a hint says so. They are never drawn at absolute coordinates instead, so a new symbol or a new solve does not move a comment elsewhere.
+- **An anchor that is not found** (deleted or renamed): the comment is kept, its marks are not drawn, and a hint says so. Tools show it as a comment without a target, with its `anchor` as written. A `scope` that is not found is a hint as well, not an error (2.6).
+- **Neutral.** A comment record is not interpreted as RNL of the level:
+  - it makes no objects, binds no names, states no facts and takes no numbers (5.9);
+  - it is no input of the solver, nor of its `circuit` or `hash` (chapter 17);
+  - deleting every comment record leaves the drawing as it was.
+- **Its own layer.** Its marks are drawn on a layer of their own, above the drawing. No rule selects them, and no style rule changes them (10, 11). An export of the drawing leaves them out.
+- **Kept.** Every tool keeps comment records as they are when it writes a file, wherever they are: in a level it solves, in a file it moves to another version (16.1), in a level it rewrites. A comment record is never `type="generated"`; the solver neither reads nor writes one.
+- **Threads.** A comment answers another by `reply`, naming its `id`. `status` is that of the comment it is written in; how a viewer shows the state of a thread is up to it. Comments are ordered by `time`, then by the text.
 
 ## 3 Lexical structure
 
@@ -1143,7 +1202,7 @@ R1 vdd out 10k
 *   &out @WIRE {#M1:1 (_, _) #R1:2};         /* %#1: the wire; %#2: the free point */
 *   {#M1 #R1} @TEXT("${name}")               /* %#3: the label of M1; %#4: that of R1 */
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig1:…", numbering="…") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", circuit="1ba44e960acc55a4", numbering="…") {
 *   #M1 @PLACE(10, 0); #R1 @PLACE(10, 8);
 *   %#2 @PLACE(12, 4);
 *   %#1 @WIRE(mode="straight") {#M1:1 (12, 2) %#2 (12, 6) #R1:2};
@@ -1163,9 +1222,9 @@ R1 vdd out 10k
 - **Check.** `numbering` holds a check of how the numbered objects are made. For each number, in order, there is one line:
   - the tokens of the member of the record, or of the definition body, that makes the object, with all its segments (4.1), without free text and comments, separated by one space. Here a token is a lexical unit: a keyword; a reference, with its terminals, sub-objects and subscript, written without white space; a string or a number as written; a name; `_`; or one of `{ } ( ) [ ] , = ; =>`, or a part of member places (`:`, `end`, `-`, 5.2.3). So `&out @WIRE {#M1:1 (_, _) #R1:2}` gives `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
   - for an object in the body of a usage, the line of the usage comes first, formed in the same way whether or not the usage has a number, then a tab and the tokens of the member of the body, as the definition writes it;
-  - when the token makes an object for each member of a set, a tab and the handle of the member follow, written as a reference: a host instance or net by its name; a terminal by its instance and terminal number, such as `#M1:1`; a pin by its object and the name of the pin, such as `#X1::vdd_t`, or, without a name, by its terminal; the position of an object, or a text on a key, by the object followed by `::position`, or by `::` and the key; an RNL object by a `%` name that the level binds to it, the one bound first in the order of 2.6 when there are several, whatever name the set was written with; an object without such a name by its number, or, as a local object of a usage, by the reference of the usage, formed by these same rules, `::` and its local name: the name bound first in the body of the definition when there are several, also within one member (in `%p = (0, 0) => %q` it is `p`), whatever name the set was written with, and through the usage applied first when several usages have it as a local object. A name is written as it is when it consists of ASCII letters, digits and `_` only, and otherwise in double quotes, with each `"` doubled (3.6). For example, after `%p = (0, 0); %q = %p; %s = {%q}`, the annotation that `%s @TEXT("x")` makes has the line `%s @TEXT ( "x" )`, a tab and `%p`, and the check `675df5171032726d`. With `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, the line of `%s @TEXT("x")` ends with a tab and `%u::p`, and the check is `a8c9571193175903`.
+  - when the token makes an object for each member of a set, a tab and the handle of the member follow, written as a reference: a host instance or net by its name; a terminal by its instance and terminal number, such as `#M1:1`; a pin by its object and the name of the pin, such as `#X1::vdd_t`, or, without a name, by its terminal; the position of an object, or a text on a key, by the object followed by `::position`, or by `::` and the key; an RNL object by a `%` name that the level binds to it, the one bound first in the order of 2.6 when there are several, whatever name the set was written with; an object without such a name by its number, or, as a local object of a usage, by the reference of the usage, formed by these same rules, `::` and its local name: the name bound first in the body of the definition when there are several, also within one member (in `%p = (0, 0) => %q` it is `p`), whatever name the set was written with, and through the usage applied first when several usages have it as a local object. A name is written as it is when it consists of ASCII letters, digits and `_` only, and otherwise in double quotes, with each `"` doubled (3.6). For example, after `%p = (0, 0); %q = %p; %s = {%q}`, the annotation that `%s @TEXT("x")` makes has the line `%s @TEXT ( "x" )`, a tab and `%p`, and the check `63807b18b9090c51`. With `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, the line of `%s @TEXT("x")` ends with a tab and `%u::p`, and the check is `073232bfa2642ff0`.
 
-  The check is the first 16 hexadecimal digits, in lower case, of the SHA-256 of these lines in UTF-8, each ended by a line feed.
+  The check is the 64-bit FNV-1a hash of these lines in UTF-8, each ended by a line feed, written as 16 hexadecimal digits in lower case (the function of chapter 17).
 - When the check of a record does not match the level, the statements of the record that use a number take no effect, and, when there are any, the record gives one hint: the solution is out of date for the objects without a name. A record that uses no number need not have `numbering`. The other statements of the record take effect as usual (chapter 17). A number beyond the last numbered object is an error.
 - In the example, the check has one line for each of six numbers: the WIRE member twice (for the wire, then for the point), the TEXT member twice, followed by `#M1` and by `#R1`, and the rewriting WIRE twice more, since the two points written as coordinates in it are objects of the record itself, with the numbers 5 and 6. A viewer that does not solve draws the free point, the route of the wire and the two labels as the solver chose them.
 - Writing `{#R1 #M1}` instead swaps the labels 3 and 4: the check no longer matches, and the statements with numbers take no effect until the level is solved again, while M1 and R1 keep their positions. Writing the ALIGN differently, or moving M1, leaves the numbers as they are.
@@ -1178,24 +1237,26 @@ R1 vdd out 10k
 - **Levels follow the text.** The RNL of a level applies to that level and to the levels that it contains in its text; which subcircuit instantiates which plays no part.
   - A file contains the subcircuits it defines and the files it includes.
   - An `.include` written in a subcircuit, and a `.subckt` definition nested in a subcircuit (a local definition in SPICE3 and ngspice), are below that subcircuit.
-- From the top, the chain of levels down to a subcircuit is: the packages at the root (the packages of USE-PACKAGE in header records, the standard package first among them, 16.3) → the file level of the main file → … (the included files, one within another) → the file that defines the subcircuit → the subcircuit itself. For example:
+- From the top, the chain of levels down to a subcircuit is: the packages at the root (the packages of USE-PACKAGE in header records, the standard package first among them, 16.3) → the top level, the file level of the main file with the top-level records of the files it includes (2.6) → … (the subcircuits that contain it in their text, one within another, in whichever file each is written) → the subcircuit itself. For example:
 
   ```text
   packages at the root (such as the standard package)
-  └─ file level of tb.sp (the top level)
-     ├─ load                    a subcircuit defined in tb.sp
-     ├─ file level of ota.sp    a file included by tb.sp
-     │  ├─ ota                  ota instantiates cell
-     │  └─ cell
-     └─ file level of bias.sp
-        └─ bias                 also instantiates cell, but neither the RNL of bias.sp nor that of bias reaches cell
+  └─ the top level: the file level of tb.sp, with the top-level records of ota.sp and bias.sp
+     ├─ load    a subcircuit defined in tb.sp
+     ├─ ota     defined in ota.sp, a file included by tb.sp; ota instantiates cell
+     ├─ cell    defined in ota.sp
+     └─ bias    defined in bias.sp; also instantiates cell, but the RNL of bias does not reach cell
   ```
 
-- **The RNL of a subcircuit covers only the subcircuit.** In resolving conflicts its statements come after the content of the file levels, and so take precedence over it (8.5); but they are not passed to the subcircuits it instantiates, except to those defined inside it. When amp instantiates cell, the definitions and rules of amp do not reach cell.
-- **An included file does not affect the level that includes it.** The definitions, rules and USE-PACKAGE of its file level apply only to its subcircuits and to the files it includes in turn. In the netlist, the devices it writes outside subcircuits belong to the level that includes it, but its RNL cannot change them. So a file is never changed by the files it includes.
-- **The file level of an included file has no circuit of its own.** Only the file level of the main file is a circuit. Host references (`#M1`, `&vss`) at the file level of an included file fail (6.3); only definitions, rules, USE-PACKAGE and `scope` have effect there. A file opened on its own is the main file.
-- **An included file inherits from the level that includes it.** The house style of the main file (its rules and the packages of its USE-PACKAGE) passes down into the subcircuits of library files. So one library file may be drawn differently under different main files, or when opened on its own, while its solver result is stored only once (chapter 17). To keep the symbols that a library uses free of the appearance rules of upper levels, use the standard package again with USE-PACKAGE in the library file or the subcircuit (16.2). To pin only the version of the standard package and still let the house style from above override it, write the USE-PACKAGE in the header record of the library file (16.3). Rules of the main file apply only to its top level unless their selection writes `recursive=true` (10.1); the rules of a house style that should reach the library files write it.
-- **Verilog-A files.** A Verilog-A file that the netlist brings in with `ahdl_include` or `.hdl` sits where it is brought in, as an included file does, and each of its modules is a level below its file level, which has no circuit and no schematic and only gives the module its block symbol (2.9).
+- **The RNL of a subcircuit covers only the subcircuit.** In resolving conflicts its statements come after the content of the levels above it, and so take precedence over it (8.5); but they are not passed to the subcircuits it instantiates, except to those defined inside it. When amp instantiates cell, the definitions and rules of amp do not reach cell.
+- **An included file's top-level RNL belongs to the level that includes it.**
+  - The records of its file level, other than its header records, are records of the level that includes it, at the position of the include line, as the elements it writes outside subcircuits are elements of that level (2.6).
+  - They are read in the version and with the aliases of their own file (16.1, 16.5); their names are those of the including level (6.7).
+  - Its header records keep their meaning for that file alone: VERSION, ALIAS and USE-ALIASES, DEVICE, SOLVER-CONFIG, and the packages of its header USE-PACKAGE, which are at the root of its file only (16.3).
+- **Its subcircuits are levels of their own, below that level**, as before: the definitions, rules and USE-PACKAGE written in a subcircuit of an included file apply to that subcircuit and below.
+- **A file opened on its own is the main file**: its top-level records are then those of the top level.
+- **An included file inherits from the level that includes it.** The house style of the main file (its rules and the packages of its USE-PACKAGE) passes down into the subcircuits of library files. So one library file may be drawn differently under different main files, or when opened on its own, while its solver result is stored only once (chapter 17). To keep the symbols that a library uses free of the appearance rules of upper levels, use the standard package again with USE-PACKAGE in the subcircuit (16.2); at the file level of the library file it would be a USE-PACKAGE of the level that includes it (6.1). To pin only the version of the standard package and still let the house style from above override it, write the USE-PACKAGE in the header record of the library file (16.3). Rules of the main file apply only to its top level unless their selection writes `recursive=true` (10.1); the rules of a house style that should reach the library files write it.
+- **Verilog-A files.** A Verilog-A file that the netlist brings in with `ahdl_include` or `.hdl` sits where it is brought in, as an included file does. Its file level holds only its header records and is not a level of its own; each of its modules is a level below the level that brings the file in. A module level has no circuit and no schematic, and only gives the module its block symbol (2.9).
 - **One schematic for each subcircuit.** A viewer does not expand subcircuits: an instance of a subcircuit is always drawn with its symbol, and the inside of the subcircuit is drawn and solved separately. Each subcircuit has one chain of upper levels, so in a document each subcircuit has exactly one schematic.
 - **Packages.** The `$` definitions of a package take effect in the level where `@USE-PACKAGE` is written and in the levels below; its rules count as written in that level and reach the levels below with `recursive=true` (16.2, 10.4). The packages of USE-PACKAGE in a header record are placed at the root, the standard package among them when it is written or added by a setting of the tool (16.3). An include places a file below the level, and the file inherits from the level; a USE-PACKAGE places a package above the level, and the level inherits from the package.
 - **Rules apply to their own level by default.** A rule written in a level is evaluated in that level only. When it reaches the levels below, through `recursive=true` in a selection written in it or, if it has none, through the sets it uses (10.1), it is evaluated also once in each level below, each time looking only at that level (10.4). This is what Principles 2.5 asks of rules: a rule can limit its effect to the current level or let the levels below inherit it, and applies to its own level by default, while `$` definitions are inherited by default (6.8).
@@ -1215,7 +1276,7 @@ R1 vdd out 10k
 ### 6.3 Host references
 
 - `#M1` and `&vss` are resolved only in the host of this level, never in another level (Principles 2.5). Instances with the same name in different subcircuits are unrelated.
-- A host reference that is not found fails (Principles 2.4). The file level of an included file has no circuit of its own, so every host reference there fails (6.1).
+- A host reference that is not found fails (Principles 2.4).
 - A name may be followed directly by a subscript, which stands for one or several host names, such as `&D<3>` and `#XI0<3:0>` (6.11).
 - The host adapter decides which nets a level has, following the semantics of the host:
   - Local nets: the nodes that the netlist lines of the level use, ports included.
@@ -1263,6 +1324,9 @@ R1 vdd out 10k
 - `$name` binds a definition or a set, including the result of a selection. A `$` set evaluated in a level holds only the members of that level (10.3). Other scene objects belong to a level and cannot have a `$` name.
 - `%name` can bind any object of this level: an object made by the statement, an existing object (`%tail = #M5`), a set (`%pair_set = {#M1 #M2}`), or a definition used only in this level.
 - **A name is bound only once in a level.** Binding it again to the same object is allowed, such as `%x = #M1` written twice; binding it to another object is an error, and the name keeps its first valid binding. What a binding binds follows 5.5. A segment that keeps the handle of its input, such as PLACE or ORIENT, binds that handle, also when the segment fails, and such a binding is valid exactly when that handle is: when the input itself is a failed object, as after a BUNDLE that fails, the binding is not valid either (5.5). A segment that makes a new object binds it, and the binding is valid when that segment does not fail as the level is read and created (steps 1 to 3 of 8.2); when it fails later, at a check made after the symbols are given (8.2), it keeps the name, a later binding does not take it over, and the name refers to the failed object from then on. Only when none of its bindings is valid is the name bound to a failed object (7.2). A binding that is not valid does not hold the name, so a later binding to another object is not the error of binding twice: after the failed bundle of 5.5, `%s = #XI1` binds `%s` to XI1. This holds alike for statements that create objects, definitions, sets and the results of selections.
+- Within the records of one file, a name is bound only once, as above.
+- **A name that a file binds again after a file it includes bound it** binds anew from that point: the later binding takes effect from there on, and a hint names both. This is how an upper file overrides what an included file defines.
+- Two files included side by side that bind the same name: the later include's binding takes effect, with a hint.
 - Overriding applies to facts, not to names: to change an object made by RNL, write a statement that modifies it, such as `%g0 @PLACE(40, 38)` (5.8).
 
 ### 6.7 Scope of names
@@ -1273,7 +1337,7 @@ R1 vdd out 10k
 
 ### 6.8 Inheritance and hiding
 
-- `$` definitions are inherited down the hierarchy of levels (6.1), never up: into the subcircuits of the file and into included files. A level does not see the `$` definitions of the files it includes; to provide definitions to upper levels, make a package and use it with USE-PACKAGE (16.2). The block symbol of a subcircuit is the only exception that goes up (9.2.6).
+- `$` definitions are inherited down the hierarchy of levels (6.1), never up: into the subcircuits of the file and of the files it includes. The top-level `$` definitions of an included file are definitions of the level that includes it (6.1). A level does not see the `$` definitions of the subcircuits of the files it includes; to provide definitions to upper levels, make a package and use it with USE-PACKAGE (16.2). The block symbol of a subcircuit is the only exception that goes up (9.2.6).
 - A `$X` defined in a lower level with the same name as an inherited one hides the inherited definition in that level and the levels below, and gives a hint; the upper level still sees its own.
 - The `$` definitions of a package used with USE-PACKAGE in a level count as one level above that level (16.2). When they hide definitions of the levels above or of the packages at the root, a hint is given, as for any hiding. A hint is also given when a package used in a header record defines a name of the standard package, or of a package placed at the root before it (16.3).
 - `%` names hold only in their own level and are not inherited: not into the subcircuits of the file, and not across include. The `%` definitions of a package are private helpers of the package.
@@ -1348,7 +1412,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Matching**: `name` is compared with the instance name, and `model` with the model name or subcircuit name written on the instance line (in Spectre, the master of the instance, such as `resistor` for a primitive); both may use the wildcard `*` (any number of characters) and are compared by the case rules of the host. Either may be left out, but not both, and a DEVICE matches an instance when those written match. A DEVICE gives `terminals`, `type` or both; one that has neither `name` nor `model`, or neither `terminals` nor `type`, is an error and fails. The conditions of selections that compare names take `*` by the same rules (10.1).
 - **Type**: `type` is a string, such as `"nmos"`; the words of the table below are the standard ones. It is the type that the condition `type` (10.1), `${type}` (13.6) and the assertions (15.3) read, for an instance whose host gives it none, such as an X instance, including the PDK devices that the netlist does not define. An instance of a model card keeps the type of its model (below): a DEVICE whose type differs gives a warning and does not change it, as for the port names of subcircuits.
 - **When several match, the later one counts, item by item**: for the terminal names and for the type separately, the last matching DEVICE that writes the item counts, so one DEVICE can give the names and a later one the type, and a later DEVICE that leaves an item out does not change it. The defaults of the adapter come first, then the DEVICE statements of the packages used by the level (in the order of the packages' positions, 16.2), then those in the header records of the outer files, then those of the included files; within one header record, in the order written, and of the header records of one file, the one without `language` first, then those with `language` in the order written, each acting only on the instances in sections of its language (2.8). So what a file writes overrides its packages, packages override the adapter, and specific statements should be written after general ones. The DEVICE statements of all packages come before those of the files, wherever their USE-PACKAGE is written: the header record is always at the start of the file, so placing a package at its USE-PACKAGE would let it override what the file itself writes. A DEVICE that gives `model` is not ranked as more specific; there is no separate rule of specificity.
-- **Scope**: DEVICE in the header record of a file applies to that file and the files it includes; an included file can change only itself and the files it includes in turn (6.1). DEVICE in the header record of a package file applies to the levels that use the package (16.2). For example, a package for sky130 can hold DEVICE statements, symbols and the rules that choose the symbols, and a user who writes `@USE-PACKAGE(name="sky130-rnl")` gets terminal names, types and symbols.
+- **Scope**: DEVICE in the header record of a file applies to the instances written in that file and in the files it includes, in whichever level they are (6.1); an included file can change only itself and the files it includes in turn (6.1). DEVICE in the header record of a package file applies to the levels that use the package (16.2). For example, a package for sky130 can hold DEVICE statements, symbols and the rules that choose the symbols, and a user who writes `@USE-PACKAGE(name="sky130-rnl")` gets terminal names, types and symbols.
 - **Defaults of the adapter**: the standard element definitions of each dialect, which count as written at the outermost level. They need not be written in the file, and a tool may write them out. Tools for the same dialect must give the same definitions. They are the defaults of the version of the file in which the instance line stands (16.1), as a DEVICE in the header record of that file is. For the SPICE family:
 
   ```rnl header
@@ -1437,7 +1501,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Checking and interpreting are one process.** An interpreter reads the input and gives the resulting scene together with one set of diagnostics; used only for checking, it is also called lint. This standard defines only this one set of diagnostics. The local checks that an editor makes for immediate feedback, such as syntax highlighting, are not diagnostics in this sense: this section does not apply to them, and they cannot replace the diagnostics.
 - **Items.** A failure applies to an item: a field of a record head, a statement, a record, a file, or the whole interpretation. Which one is said where each failure is defined (see the extent of a failure below).
 - **Four kinds of report**:
-  - **Error**: an item fails, whether the cause lies in the item itself, in another item, or upstream in something it depends on. Errors include the basic errors of Principles 2.4 (syntax errors, unknown words, a mismatched signature, a reference not found, a wrong kind, self-contradiction, an unsupported version), the further failures defined in this standard (such as ORIENT applied to a usage without a symbol, or a terminal without a pin in its symbol; 12.1, 9.2.4), and the failures that follow from them (7.2).
+  - **Error**: an item fails, whether the cause lies in the item itself, in another item, or upstream in something it depends on. Errors include the basic errors of Principles 2.4 (syntax errors, unknown words, a mismatched signature, a reference not found, except in a record with `type="generated"`, where it is a warning of the record and its statement takes no effect (17), a wrong kind, self-contradiction, an unsupported version), the further failures defined in this standard (such as ORIENT applied to a usage without a symbol, or a terminal without a pin in its symbol; 12.1, 9.2.4), and the failures that follow from them (7.2).
   - **Warning**: the item is valid and takes effect as usual, unless this standard says otherwise (as for a fact discarded because its check did not finish, 8.5), but may not be what the author meant, such as an empty set written out for a slot that takes single objects, as in `{} @PLACE(1, 2)` (5.2.1); an unnamed definition written directly as a member of a record, not nested in a statement (9.1); a role of a generation rule that reaches the levels below (10.1), filled with an object of its own level that those levels do not have (10.5); an unknown field in a record head (2.8); a package version replaced by another (16.2); a wire connected to a terminal that is not on the net the wire names (13.1); a geometric fact discarded because the check for it did not finish within the limit of the solver (8.5).
   - **Hint**: a common override, hiding or resolution that may also be a mistake, such as a lower level, or a package used in it, hiding a definition of an upper level or of the packages at the root (6.8); a package of a later USE-PACKAGE hiding one of an earlier USE-PACKAGE (16.2); a geometric fact discarded in conflict resolution (8.5); the latest version of a package used because none is written (16.2); a main file without a declared version, read with the tool's default version (16.1); names of the standard package not found where the standard package is not in use (16.3); a record of the solver whose numbers are out of date (5.9).
   - **Violation**: a statement that the file makes about the circuit does not hold: an assertion whose check does not hold (15.3, 15.4), or the CURRENT statements of a net that send all its current one way (15.2). Nothing fails, and the check and its report change nothing in the drawing: an assertion draws as if it were not written, and the CURRENT statements that the check reads stay in effect. The report is for the author and for tools that check a file. A viewer may show it under a name of its own.
@@ -1640,7 +1704,7 @@ Written inside the subcircuit `.subckt ota5t … .ends`:
 - It is the exception to the rule of Principles 2.5 that definitions take effect only downward: it applies to the levels that instantiate the subcircuit.
 - The bus ports of a subcircuit are already split into single ports in the netlist (6.11); a block symbol draws them as one with a bus pin (9.2.4).
 - In the symbol queue it comes after the rules of the packages at the root and before the rules of the levels, including packages used in a level, so an upper level can replace it with a rule or with a SET-SYMBOL for an individual instance (8.3).
-- No instance instantiates a file level, so `# @SET-SYMBOL` written in a file level has no effect.
+- `#` in the top-level records of an included file is the level that includes it (6.1). So `# @SET-SYMBOL` there gives a block symbol when that level is a subcircuit, and has no effect at the top level, which no instance instantiates.
 - A module of Verilog-A gives its block symbol in the same way, with `# @SET-SYMBOL` written in the module in its Verilog-A file; its pins correspond to the ports of the module by name, and a vector port to one terminal for each bit (2.9).
 - **The default block symbol.** An instance that no rule, statement or block symbol gives a symbol is drawn with the default block symbol, made from its terminals:
   - **Pins.** It has a pin for each terminal. For an instance of a subcircuit or of a module that the file reads (2.9), they are the ports in the order of the definition, each pin named by its port, such as `terminal="inp"`. For any other instance, such as one of a cell whose definition the file does not read or a device whose kind no rule tells, they are the nodes on its line, each pin named by its number, such as `terminal=1`. The first half of the pins are on the left side and the rest on the right; when their number is odd, the left side has one more. Each pin is labelled inside the box with the name of its port, or else with the name of its terminal (6.12), or else with its number.
@@ -2713,12 +2777,12 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **The priority of a usage goes down**: the priority of a usage (its own parameter, or a PRIORITY statement on it) applies to all facts that it expands to, including those of nested usages, and overrides their own priorities; with nesting, the outermost usage that has a priority decides. To adjust only a part inside, write directly on that local object from outside, through `::` (9.4): this is more specific than the priority of the usage and overrides it: the more specific one wins. Such a statement written in the body of an enclosing definition is still subject to the priority of the enclosing usage. Every statement of a record can be changed directly, so the record head gives only a default.
   - In full: the priority of a usage governs every PRIORITY statement written in the body of its definition, which then has no effect. A PRIORITY written from outside through `::` directly on a local usage governs in the same way: that usage counts as the outermost one with a priority, and the statement decides for everything that the usage expands to. Among the statements that nothing governs, the one written on the innermost object wins; on the same object, one written from outside the body that makes the object wins over one written in that body; then the later one wins.
   - For example, with `%o1` disabled, `%o1::in @PRIORITY("high")` at the top and `%in::row @PRIORITY("low")` in the body of the definition of `%o1`, the facts of `row` are `"high"`: the statement in the body is governed by the priority of `%o1`, which the statement at the top overrides for `in`. If `%o1` had no priority, they would be `"low"`, written on the more inner object. To have `"low"` in both cases, write `%o1::in::row @PRIORITY("low")` from outside.
-- **The output of the solver**: the solver writes its results as PLACE, ORIENT and so on, with `"high"`, in the last record of the level's own text, such as `@RNL(type="generated", priority="high") {…}`. For a subcircuit, this is inside its `.subckt … .ends`, even when that is in an included file; for the top level, it is in the file level of the main file (chapter 17). When the solver solves, the level is interpreted without the records with `type="generated"` (2.8), so old results do not constrain the next solve; after solving, it removes them and writes the new results at the end.
+- **The output of the solver**: the solver writes its results as PLACE, ORIENT and so on, with `"high"`, in the last record of the level's own text, such as `@RNL(type="generated", priority="high") {…}`. For a subcircuit, this is inside its `.subckt … .ends`, even when that is in an included file; for the top level, at the file level of the opened file, after its own text (chapter 17). When the solver solves, the level is interpreted without the records with `type="generated"` (2.8), so old results do not constrain the next solve; after solving, it removes them and writes the new results at the end.
   - Between solves, a new statement of normal priority that conflicts with the results of the solver is discarded and takes effect only after the next solve. A viewer may suggest solving again, by the hash in the record head; such discards need not be reported one by one.
   - A drag in an editor is written as a PLACE with `"high"`, also in the level's own text, after the record of the solver. This fixes the position: every later solve takes it as a hard constraint. To release it, delete that statement.
 - **What the solver writes.** The record of the solver must hold every position, orientation and route that the solver decided and that the text leaves free: by name or key for the objects that have one, by number for the others (5.9), with WIRE for the route of a wire (13.1), and as explicit statements for the objects that rules generate (10.5). A decision that is not written there is not a result: the object stays free, as if the level had not been solved. So a viewer that does not solve draws the level exactly as the solver drew it. The solver does not decide what it cannot refer to, such as the position of a text without a key that a generation rule makes directly; the viewer places such a text (13.3). The own point of a usage that a rule makes is not written either when that usage cannot be written out, as when its definition is private to a package (16.2), has no symbol and no text, and no other object or wire is placed by its point: such a point only helps the solver, nothing drawn stands on it, and leaving it free changes no drawing; it does not count as a decision left unwritten.
 - **The results of a solver are RNL.** When a solver passes its results to other tools in another form, such as the messages between a solver and a viewer, that form must hold only what a record of the solver can hold, so that every result can be saved as such a record.
-- **The objectives of a solver** choose only among the layouts that satisfy every fact that is kept; a fact that is kept is hard, whatever its priority. The objectives are not part of the language: the kinds of objectives and their order differ between solvers, and this standard cannot define a common vocabulary for them. One default is set: an `"auto"` wire with nothing in its way and not merged with other wires is solved to its default route (13.1), which counts bends first and length second. Solver options are part of the input that the hash covers (chapter 17); a file keeps them with SOLVER-CONFIG, so that a result can be reproduced (14.10).
+- **The objectives of a solver** choose only among the layouts that satisfy every fact that is kept; a fact that is kept is hard, whatever its priority. The objectives are not part of the language: the kinds of objectives and their order differ between solvers, and this standard cannot define a common vocabulary for them. One default is set: an `"auto"` wire with nothing in its way and not merged with other wires is solved to its default route (13.1), which counts bends first and length second. A file keeps the solver options with SOLVER-CONFIG, so that a result can be reproduced (14.10).
 
 ### 14.9 Orientation relation: ORIENT-RELATION
 
@@ -2755,7 +2819,6 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **Order**: settings override key by key, the later over the earlier: the defaults of the solver, the header records of the packages used by the level, in the order of their positions (as for DEVICE, 6.12), the header records of the outer files, then those of the included files, the records of the level, then the settings given to the tool, such as on its command line or in a page of a viewer. A tool takes those in the same text as the brackets, so that they can be copied either way.
 - **A value that is not taken**, such as a string where a number is taken, is an error for that key only (16.4): the key counts as not written in that place, so the value from before stays in effect, and the other keys of the same statement apply as usual. A value is judged in each level that it applies to: a `junction` in a header record that names no definition in one level is not taken in that level alone, and the other levels still use it. The core judges the values of the keys that this standard names, and leaves out those it does not take; the solver judges the values of its own keys. So the settings a solver receives are a list in the order above, in which a key may come more than once, and for each key the solver takes the last value that it accepts.
 - **Budgets of time or work** (8.5) are given only by the tool, such as on its command line or in a page of a viewer, never by the file: a budget depends on the machine that solves. The keys of a solver that set a budget, such as `limit`, `seconds` and `work` of the built-in solver, are its tool-only keys: written in SOLVER-CONFIG, in any record, such a key is ignored, with a warning, as an unknown key is, and the budget given by the tool, or the solver's default, stays in effect.
-- The settings in effect for a level, those of packages included, are part of the input that the hash of the solver covers (chapter 17).
 
 ### 14.11 Tables: TABLE
 
@@ -2909,8 +2972,8 @@ This chapter covers the language version of a file, packages and package files, 
 
 **Where a package takes effect.**
 
-- The `$` definitions of a package take effect in the level where its USE-PACKAGE is written and in the levels below. Its rules count as written in that level: they apply there, and in the levels below only when they reach them, through `recursive=true` in a selection written in them or, if they have none, through the sets they use (10.1, 10.4). This version has no USE-PACKAGE that applies to its own level only. Written in a subcircuit, a package applies to that subcircuit only; written at a file level, to the subcircuits of the file and to the files it includes (6.1); written in the header record, to the same levels as at the file level, but placed at the root (16.3).
-- The packages at the root, whether written in a header record or added by a setting of the tool (16.3), count as used in the top level of the file: in the main file, its top level. So the rules of a house-style package used in a header record reach the subcircuits only with `recursive=true`, as the standard package writes them.
+- The `$` definitions of a package take effect in the level where its USE-PACKAGE is written and in the levels below. Its rules count as written in that level: they apply there, and in the levels below only when they reach them, through `recursive=true` in a selection written in them or, if they have none, through the sets they use (10.1, 10.4). This version has no USE-PACKAGE that applies to its own level only. Written in a subcircuit, a package applies to that subcircuit only; written at the file level of the main file, to its top level and the levels below; written at the file level of an included file, it is a USE-PACKAGE of the level that includes it (6.1); written in the header record, as 16.3 says, placed at the root.
+- The packages at the root, whether written in a header record or added by a setting of the tool (16.3), count as used in the top level of the file: in the main file, its top level; in an included file, the level just above its subcircuits. So the rules of a house-style package used in a header record reach the subcircuits only with `recursive=true`, as the standard package writes them.
 - **Place in the order.** The content of a package is placed at the position of its USE-PACKAGE, and within the package in the order of its text, just as the facts expanded from a definition take the position of the AS or ATTACH statement. Conflict resolution (8.5) and the appearance queues (8.3) use this position. A package used before the statements of a level acts as a set of defaults; used after them, its rules can override earlier statements. A USE-PACKAGE in the header record is placed at the root (16.3).
 
 **Names in a package.** Only the place follows the USE-PACKAGE; the names of a package stay its own.
@@ -2922,7 +2985,7 @@ This chapter covers the language version of a file, packages and package files, 
 **What a package contains.**
 
 - A package holds definitions, `$` sets and rules. The header record of a package file holds VERSION and PACKAGE, and may also hold USE-PACKAGE, DEVICE (6.12) and SOLVER-CONFIG (14.10), which apply to the levels that use the package, and ALIAS and USE-ALIASES, which apply to that file only (16.5). USE-PACKAGE references other packages (below), and may also stand in a header record for one language (2.8). An alias package is a package file with only a header record, loaded with USE-ALIASES (16.5).
-- A package has no circuit of its own, like the file level of an included file (6.1):
+- A package has no circuit of its own:
   - statements that name particular host objects (`#M1`, `&vss`, `#:inp`) fail; a lone `#` is still the level in which a rule is evaluated, also in the body of a general definition (9.4);
   - a statement that is not a rule and draws a single scene object, such as `(0, 0) @RECTANGLE …`, has no level to be drawn in and is an error;
   - `scope=` and `type="generated"` in a record head are errors (2.8);
@@ -2969,11 +3032,11 @@ This chapter covers the language version of a file, packages and package files, 
 - A name is looked up in this order: this level → the packages used in this level (the later first) → the level above → the packages used in the level above → … → the packages at the root (the one placed later first).
 - This version has no package-qualified names, other names for packages or level tags (such as `$acme.DIFFERENTIAL_PAIR` or `as=`). Note: a later version that adds them needs another form than a `.` after the name, which is common at the end of a sentence (`align #M1 and #M2.`).
 
-**Which USE-PACKAGE takes effect.** On the chain of levels from the root down to a level, a package is in effect only once. The USE-PACKAGE written in the level nearest to this level takes effect, with its version and inline content; within one level the later one counts as nearer, and one in the header record counts as written at the very start of the file level. A package brought in through other packages counts as written at the USE-PACKAGE that brings it in, with its version chosen as in "Packages that reference packages" above. The package is placed at the position of that USE-PACKAGE, or at the root when that USE-PACKAGE is in the header record.
+**Which USE-PACKAGE takes effect.** On the chain of levels from the root down to a level, a package is in effect only once. The USE-PACKAGE written in the level nearest to this level takes effect, with its version and inline content; within one level the later one counts as nearer, and one in the header record counts as written at the very start of the file level of the main file, or, for an included file, in the level that includes it, at its include line, before the records it brings in (6.1). A package brought in through other packages counts as written at the USE-PACKAGE that brings it in, with its version chosen as in "Packages that reference packages" above. The package is placed at the position of that USE-PACKAGE, or at the root when that USE-PACKAGE is in the header record.
 
 Note: otherwise the generating rules of a package, such as the ground fill, would run once more in a level below and generate their objects twice.
 
-**Using a package again.** A subcircuit or a library file may use the standard package again, at its file level or in a subcircuit. The appearance rules of the standard package are then placed after the rules that flow down from the levels above (such as those of the main file) and override them again, and the `$` names of the package, counted as belonging to the level just above that USE-PACKAGE, hide the definitions of the same name from the levels above. The symbols used in this level are then not affected by the appearance rules of the levels above (6.1).
+**Using a package again.** A subcircuit may use the standard package again, in the subcircuit. The appearance rules of the standard package are then placed after the rules that flow down from the levels above (such as those of the main file) and override them again, and the `$` names of the package, counted as belonging to the level just above that USE-PACKAGE, hide the definitions of the same name from the levels above. The symbols used in this level are then not affected by the appearance rules of the levels above (6.1). A USE-PACKAGE at the file level of an included file is one of the level that includes it (6.1).
 
 - This affects only symbols and names. The geometric and generating rules that flow down from the levels above still apply; when a solution becomes stale because of them, a hint to solve again is given (chapter 17).
 - To pin only the version, and still let the style of the levels above override the package, write the USE-PACKAGE in the header record (16.3).
@@ -3020,18 +3083,19 @@ Note: otherwise the generating rules of a package, such as the ground fill, woul
   * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}
   ```
 
-  - Its range is that of a USE-PACKAGE at the file level: the file that writes it and the files it includes. One written in an included file applies to that file and the files it includes in turn, not to the file that includes it (6.1).
-  - It is placed at the root: before the rules of all levels, and also before block symbols (8.3, group 1). Its `$` names are at the root too, so a definition of the same name in a level, such as in the main file, still hides it. A USE-PACKAGE at the file level is placed at its own position instead: it uses the package again (16.2), so it overrides the rules that flow down, and its `$` names count as belonging to the level above. Written in the header record, a package says "this file depends on this version, and the style of the levels above may still override it"; written at the file level, it says "this file uses the package to set its own drawing".
-  - Which USE-PACKAGE takes effect is as in 16.2: the one written in the level nearest to this level, where one in the header record counts as written at the very start of the file level.
+  - Its range is the levels of the file that writes it: in the main file, its top level and the levels below; in an included file, its subcircuits and the files it includes, and the names of its own top-level records, never the rules of the level that includes it (6.1).
+  - It is placed at the root: before the rules of all levels, and also before block symbols (8.3, group 1). Its `$` names are at the root too, so a definition of the same name in a level, such as in the main file, still hides it. A USE-PACKAGE at the file level is placed at its own position instead: it uses the package again (16.2), so it overrides the rules that flow down, and its `$` names count as belonging to the level above. Written in the header record, a package says "this file depends on this version, and the style of the levels above may still override it"; written at the file level, it says "this level uses the package to set its drawing": for an included file, that is the level that includes it (6.1).
+  - Which USE-PACKAGE takes effect is as in 16.2: the one written in the level nearest to this level, where one in the header record counts as written at the very start of the file level of the main file, or, for an included file, in the level that includes it, at its include line, before the records it brings in (6.1).
   - The order of the packages at the root: the standard package `rnl-std-all` first, wherever a header record writes it and also when a setting of the tool adds it, then the others in the order of the first file that writes each (from the outermost file inwards) and of its header record. When the header record of an inner file writes the same package again, this only changes the version or the inline content used in the levels of that file; the place stays, so pinning a version does not change the order.
   - A package in a header record that defines a `$` name of the standard package, or of a package placed at the root before it, hides that definition and gives a hint (6.8).
+  - Packages at the root that a setting of the tool adds may be given as files. Each is read as an inline copy: an inline package with the text of its file, a copy of its own (16.2).
   - Pinning a version is the author's choice. A main file should pin it. An included file that does not pin it follows the file that includes it; it should pin a version only when it depends on one. Tools must not add versions to included files by themselves, except for the pin that raising a file of an older version writes (16.1).
-  - A version should not be pinned with a USE-PACKAGE at the file level of the main file: there the package is placed after the block symbols, and when the file is included elsewhere, the USE-PACKAGE uses the package again (16.2) and changes the meaning of the file.
+  - A version should not be pinned with a USE-PACKAGE at the file level of the main file: there the package is placed after the block symbols, and when the file is included elsewhere, that USE-PACKAGE joins the level that includes it (6.1) and changes the drawing there.
 - **Example.** The header record of `tb.sp` writes `@USE-PACKAGE(name="rnl-std-all", version="1.2")`, and that of `ota.sp`, which `tb.sp` includes, writes version `"1.0"`.
   - The top level of `tb.sp` and the subcircuits defined in `tb.sp` use `"1.2"`; the subcircuits in `ota.sp` use `"1.0"`. The style rules of `tb.sp` still flow into `ota.sp` and override the defaults of `"1.0"`.
   - Default choices are made by rules in the standard package, such as the rule that gives the usages of `$GROUND` a ground symbol. Each version selects its own `$GROUND` in the levels that use it, so `ota.sp` is drawn as usual.
   - Definitions of the same name in the two versions are two definitions (16.2). So a rule of `tb.sp` that selects by definition, such as `# @SELECT-USAGE(recursive=true) $GROUND => @SET-SYMBOL $MY_GND`, finds only the usages of the `$GROUND` of `"1.2"`; `ota.sp` follows it only if it does not pin a version of its own. Rules that select by properties of the host, such as `# @SELECT-INSTANCE(type="nmos", recursive=true) => …`, are not affected.
-  - For its symbols to be free from the rules of `tb.sp`, `ota.sp` uses the package at its file level (16.2).
+  - For its symbols to be free from the rules of `tb.sp`, `ota.sp` uses the package again inside its subcircuits (16.2).
 - **Less of the standard package.** A setting of the tool adds only the package name `rnl-std-all`.
   - To leave some packages out, drop them with empty inline packages of the same name: `@USE-PACKAGE(name="rnl-std-fill") {}` turns off the automatic fill. A package of the same name is in effect only once, never twice.
   - To use only a few, write them one by one, with an empty `rnl-std-all` so that a setting of the tool does not add the collection as well:
@@ -3129,14 +3193,63 @@ Note: otherwise the generating rules of a package, such as the ground fill, woul
   - there are no undo or delete operations; deleting is editing the text;
   - there are no relative moves; an editor writes new absolute values.
 - **Who changes which records.** The solver replaces the records with `type="generated"`. Other tools must change only the records whose `author` is themselves, such as an editor tidying up the changes it wrote, or a new import replacing what the previous import wrote. Tools must not touch authored records without an `author` (2.8).
+- **Comment records** are the user's content, like authored records without an `author`.
+  - A user may change or delete them.
+  - A tool changes them only when the user does something that asks for it, such as moving a mark, editing the text or marking a thread resolved in a viewer.
+  - A tool that renames an object at the user's request may, in the same change, rewrite the `anchor` of the comments that name it.
+  - Tools never change or delete comments on their own, and the solver leaves them as they are.
 - Descriptions appended later override earlier ones, in order (8.4); for geometric facts, priority is compared first (8.5). `type` and `author` do not affect the order (8.3).
-- **Output goes with the subcircuit.** The output of the solver and the changes that a user makes in an editor are written into the level's own text: for a subcircuit, inside its `.subckt … .ends`, even when it is in an included file; for the top level, at the file level of the main file. The solver writes its output with `priority="high"` at the end of the level's own text; when it solves, the records with `type="generated"` are left out of the interpretation (2.8), and afterwards it replaces them (14.8). It must write back every decision it makes (14.8). `scope=` is only for statements that the author chooses to write outside (2.6). Whether a read-only file is saved is up to the tool.
+- **Output goes with the subcircuit.** The output of the solver and the changes that a user makes in an editor are written into the level's own text: for a subcircuit, inside its `.subckt … .ends`, even when it is in an included file; for the top level, at the file level of the opened file, after its own text. The solver writes its output with `priority="high"` at the end of the level's own text; when it solves, the records with `type="generated"` are left out of the interpretation (2.8), and afterwards it replaces them (14.8). It must write back every decision it makes (14.8). `scope=` is only for statements that the author chooses to write outside (2.6). Whether a read-only file is saved is up to the tool.
+- **Records of the solver from several files.**
+  - A level may hold records with `type="generated"` from several files of its include chain, such as those an included file got when it was solved on its own. Of those that take effect (their `circuit` matches, 17, or they have none), only those of the topmost file in the chain take effect. Those of the files below it are left out, with one hint.
+  - So the opened file's own output wins once it has one. A comment file that only includes its source adds no instance, so the source's own solution matches and stays.
+  - Records of two files included side by side, neither above the other, both take effect, in the order of 2.2; keyed facts override as in 8.4.
 - **Verilog-A files.** A module level has nothing to solve and gets no output of the solver. In a Verilog-A file a tool changes only the header record and the records of block symbols, inside their modules, written with `//` (2.9).
-- **A stale solution only gives a hint.** When an upper level or a package changes, the solution of a subcircuit in a library may become stale, for instance when the main file changes a symbol. The old solution still takes effect; a viewer that finds that the `hash` in the record head does not match the current input gives a hint to solve again (2.8).
-  - The hash is computed from the actual input of the level after inheritance: the rules that flow down and take effect, the chosen symbols, the versions of the packages and the options of the solver, without the records with `type="generated"` and without the metadata fields. It is computed per level, not per file, and not from the subcircuit's own text only, or changes in the main file would go unnoticed.
-  - The hash does not change the interpretation. Its algorithm belongs to the tools; the value should carry a tag for the algorithm, such as `"sig1:…"`, and a tool that does not know the algorithm does not compare it.
-  - Note: if a hash that does not match meant that the old solution is not used, the algorithm would become part of the language, every tool would have to compute it the same way, and a viewer that does not solve could not draw the level.
-  - Numbers are the exception: when the statements that make objects without a name change, the check of the numbers no longer matches, and the statements that use numbers take no effect until the level is solved again (5.9). The check covers only the text of the level and of the definitions it uses, so every tool computes it the same way, and the rest of the old solution is still drawn.
+- **The circuit check.** A record with `type="generated"` may carry `circuit`: the check of the circuit of its level as the solver read it. When the check of the level as it is read now differs, the record takes no effect, and it gives one hint, "the circuit of the level has changed since it was solved: solve it again". A record without `circuit` is not checked.
+  - A solver may still read such a record as its previous result (14.8).
+  - A tool may offer to draw the record all the same, as an option of the tool. The language reading is that the record takes no effect.
+- **What the check covers.** The circuit of the level after the include splice (6.1): its ports and its instances, with those of the files it includes and of the selected sections of `.lib` (2.6).
+  - The instances of every branch of a conditional statement of the host, such as Spectre's `if`, count: the standard does not evaluate conditions or parameters.
+  - A region that the reading cannot read, such as an encrypted `protect` region (2.2), has no instances: encrypting a region changes the check.
+  - Left out: the names of nets, the names of terminals, parameters, the RNL of the level (its virtual parts too, 12), and comments, white space and the order of the instance lines.
+- **The lines.** The check is computed over these lines:
+  - for each port of the level, in order: `port`, a space, and the number of its net;
+  - then, for each instance, in the order of their names (as written below, compared by their UTF-8 bytes): `inst`, a space, the name of the instance, a space, the name in its model position (10.1 `model`) or `-` when it has none, and, for each terminal in order, a space and the number of its net;
+  - nets are numbered from 1 in the order in which they first appear in these lines;
+  - a name is written as the host gives it (6.3, 6.11: `D\<3\>` is `D<3>`), with `A`–`Z` written `a`–`z` where the file it is written in compares names without case (3.6).
+- **The value** is the 64-bit FNV-1a hash of the lines in UTF-8, each ended by a line feed, written as 16 hexadecimal digits in lower case.
+  - FNV-1a starts from the offset basis `cbf29ce484222325`. For each byte, it takes the exclusive or of the hash and the byte, then multiplies by the prime `100000001b3` modulo 2^64.
+  - The value has no tag. The standard defines one algorithm, and a version of the language that changes it changes this text (16.1); a tag would invite tools to write others.
+- **Example.** The subcircuit `amp` of 5.9:
+
+  ```spice
+  .subckt amp in out vdd vss
+  M1 out in vss vss nch
+  R1 vdd out 10k
+  ```
+
+  It gives these lines:
+
+  ```
+  port 1
+  port 2
+  port 3
+  port 4
+  inst m1 nch 2 1 4 4
+  inst r1 - 3 2
+  ```
+
+  and the check `1ba44e960acc55a4`.
+  - Renaming the net `out` leaves it unchanged.
+  - Moving `R1` to `vdd` and `in`, or adding an instance, changes it.
+- **Names not found in a record of the solver.** In a record with `type="generated"`, a host reference or a name that is not found makes its statement take no effect. It is not an error.
+  - The record gives one warning at its head: the first that is not found, and the number of statements that take no effect, such as "3 statements name what the level no longer has, first `&out`; solve the level again". Tools may list those statements with it.
+  - The other statements of the record take effect.
+  - This is how a renamed net, a renamed port of a subcircuit, or a deleted named virtual part shows when the circuit check still matches.
+- **Numbers** are checked as 5.9 says. When the statements that make objects without a name change, the check of the numbers no longer matches, and the statements that use numbers take no effect until the level is solved again; the rest of the record is still drawn.
+- **`hash`.** A solver may also write `hash`: a digest of its input, by an algorithm and over contents of its own. It does not change the interpretation. A tool that finds it no longer matches may suggest solving again.
+- When an included file adds, removes or rewires an instance of the top level, the `circuit` of the top level's record of the solver no longer matches, and the record takes no effect (17).
+- When it only changes records, a tool's `hash` may hint to solve again (17).
 - **Generated objects.** When the solver has placed and wired objects that rules generate, it writes them as explicit statements into its own record, together with the wires. The explicit object takes precedence, and the fill rules no longer generate the same object (10.5). Objects in their bodies that have no local name are referred to by number (5.9).
 - **Changing what the solver made.** A name that the solver gives to an object it writes out is bound only in its own record, which is left out when the level is solved (2.8). So a statement of another record that uses this name finds nothing when solving, and the solver cannot take it into account. To describe such an object on its own, an editor writes it by hand in its own record, as 10.5 says, and adds the change, such as `%g_r4 = $GROUND_STUB @ATTACH #R4:2; %g_r4::g @PLACE(30, -4, priority="high")`: the wire of the stub makes the pin wired, the fill skips it, and the next solve no longer writes that object; until then, the object in the record of the solver is drawn as well. When the object changed is the generated usage itself, such as a port tag, a selection from the host object reaches it both when solving and when drawing, such as `&out @SELECT-ANCESTOR-USAGE $IO_PORT => @PLACE(40, 20, priority="high")`; the local objects of a usage cannot be selected through the usage, only by name or as objects of the level (9.4).
 - The fields of a record head apply to every statement in the record (2.8).
@@ -3155,7 +3268,7 @@ Note: otherwise the generating rules of a package, such as the ground fill, woul
   *   #M1 #RD @DISTANCE("bottom-to-top", min=2);
   *   &vdd @ADD-TO $SUPPLY_NET_SET
   * }
-  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:5be1c09a") {
+  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", circuit="d89b9a9b9987a396") {
   *   #M1 @PLACE(10, 0); #RD @PLACE(10, 8); #VIN @PLACE(0, -2); #VDD @PLACE(20, 4)
   * }
   * @RNL(author="rnl-editor 0.1") { #VIN @PLACE(x=-4, priority="high")}
@@ -3624,7 +3737,7 @@ Version 0.4 writes every fact on positions with its direction, so that a fact me
 | The Spectre primitive `tline` has the default terminal names `p1`, `n1`, `p2` and `n2`, as T has in SPICE; the table of model families adds masters and the MESFET family | 6.12 |
 | An instance that no statement or rule gives a symbol has the default block symbol: a square box centred on its origin, with a pin for each port, or for each node of an instance whose definition is not read; no instance is left undrawn, and a viewer no longer draws a stand-in of its own | 9.2.6, 9.2.8 |
 | The record head field `language` makes a record act only on the objects in sections of that netlist language; a file may have a header record for each language besides the shared one. The standard series 0.4 uses it to give the SPICE sections of a Spectre file the rules of SPICE; the series 0.4 does not drop the package of the other dialect implicitly, as the series 0.3 did | 2.8, 2.2, 6.12, 16.3, Annex C |
-| The language a file starts in is an input to the tool, by default from its suffix, and the user can change it for each file | 2.2 |
+| The language a file starts in is an input to the tool, and the user can choose it for each file | 2.2 |
 | Rules apply to their own level by default: `recursive` is `false` by default, and a rule with a selection written in it reaches the levels below only with `recursive=true` on one of these selections, and a rule without one reaches as far as the sets it uses; every selection and set of the rule then selects in each level. In 0.3 each selection had its own `recursive`. A rule in a package counts as written in the level of its USE-PACKAGE, and a package at the root in the top level of its file, so the rules of the standard package write `recursive=true`; a generation rule warns about objects of its level only when it reaches the levels below. A rule that reaches the levels below and whose other slots name host objects of its level has no effect in the levels below, without a warning | 10.1, 10.3, 10.4, 10.5, 6.1, 8.3, 16.2, 4.5, Annex B, Principles 2.5 |
 | SOLVER-CONFIG keeps the settings of the solver in the file, or in the header record of a package for the levels that use it: named parameters whose keys the solver defines, of which the standard names only `spacing_x`, `spacing_y` and `junction`, the definition of the dots that every solver draws with; later settings override earlier ones key by key; the core passes the settings to the solver as written, in order; a value that is not taken fails only its key, and the value from before stays; budgets of time or work are given only by the tool | 14.10, 14.8, Annex C |
 | CURRENT is not a geometric fact, only a hint to the solver; ORDER compares points, and keeping the boxes of symbols apart is a criterion of the solver; ORDER is short for a DISTANCE with `min=1` between neighbours; a renderer without a result draws the first code of an ORIENT list | 15.2, 14.3, 11.2 |
