@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
+<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
 ## Anhang A Schlüsselwortsignaturen (normativ)
 
 Dieser Anhang wird aus der Wortliste `rnl-words-0.4.json` erzeugt (5.3); weichen beide voneinander ab, liegt ein Erratum vor. Er führt auf, was jedes Schlüsselwort annimmt und liefert; was es bedeutet, steht in dem in der letzten Spalte genannten Abschnitt.
@@ -15,7 +15,7 @@ Dieser Anhang wird aus der Wortliste `rnl-words-0.4.json` erzeugt (5.3); weichen
 
 | Feld | Werte | Standard | Beeinflusst Interpretation |
 |---|---|---|---|
-| `type` | `"authored"`, `"generated"`, `"header"` | `"authored"` | ja |
+| `type` | `"authored"`, `"generated"`, `"header"`, `"comment"` | `"authored"` | ja |
 | `scope` | Zeichenkette | — | ja |
 | `priority` | `"disabled"`, `"low"`, `"normal"`, `"high"` | `"normal"` | ja |
 | `author` | Zeichenkette | — | nein |
@@ -24,6 +24,13 @@ Dieser Anhang wird aus der Wortliste `rnl-words-0.4.json` erzeugt (5.3); weichen
 | `circuit` | Zeichenkette | — | ja |
 | `modified` | Zeichenkette | — | nein |
 | `language` | `"spice"`, `"spectre"` | — | ja |
+| `text` | Zeichenkette | — | nein |
+| `anchor` | Zeichenkette | — | nein |
+| `id` | Zeichenkette | — | nein |
+| `by` | Zeichenkette | — | nein |
+| `time` | Zeichenkette | — | nein |
+| `status` | `"open"`, `"resolved"` | `"open"` | nein |
+| `reply` | Zeichenkette | — | nein |
 
 ### A.2 Kopfeinträge und Pakete
 

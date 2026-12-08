@@ -3298,7 +3298,7 @@ This annex is generated from the word list `rnl-words-0.4.json` (5.3); where the
 
 | Field | Values | Default | Affects interpretation |
 |---|---|---|---|
-| `type` | `"authored"`, `"generated"`, `"header"` | `"authored"` | yes |
+| `type` | `"authored"`, `"generated"`, `"header"`, `"comment"` | `"authored"` | yes |
 | `scope` | string | — | yes |
 | `priority` | `"disabled"`, `"low"`, `"normal"`, `"high"` | `"normal"` | yes |
 | `author` | string | — | no |
@@ -3307,6 +3307,13 @@ This annex is generated from the word list `rnl-words-0.4.json` (5.3); where the
 | `circuit` | string | — | yes |
 | `modified` | string | — | no |
 | `language` | `"spice"`, `"spectre"` | — | yes |
+| `text` | string | — | no |
+| `anchor` | string | — | no |
+| `id` | string | — | no |
+| `by` | string | — | no |
+| `time` | string | — | no |
+| `status` | `"open"`, `"resolved"` | `"open"` | no |
+| `reply` | string | — | no |
 
 ### A.2 Header records and packages
 

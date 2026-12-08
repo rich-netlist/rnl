@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
+<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
 ## Anexo A Firmas de las palabras clave (normativo)
 
 Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3); donde ambos difieran, se trata de una errata. Enumera qué admite y qué devuelve cada palabra clave; su significado se encuentra en la sección indicada en la última columna.
@@ -15,7 +15,7 @@ Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3)
 
 | Campo | Valores | Por defecto | Afecta a la interpretación |
 |---|---|---|---|
-| `type` | `"authored"`, `"generated"`, `"header"` | `"authored"` | sí |
+| `type` | `"authored"`, `"generated"`, `"header"`, `"comment"` | `"authored"` | sí |
 | `scope` | cadena | — | sí |
 | `priority` | `"disabled"`, `"low"`, `"normal"`, `"high"` | `"normal"` | sí |
 | `author` | cadena | — | no |
@@ -24,6 +24,13 @@ Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3)
 | `circuit` | cadena | — | sí |
 | `modified` | cadena | — | no |
 | `language` | `"spice"`, `"spectre"` | — | sí |
+| `text` | cadena | — | no |
+| `anchor` | cadena | — | no |
+| `id` | cadena | — | no |
+| `by` | cadena | — | no |
+| `time` | cadena | — | no |
+| `status` | `"open"`, `"resolved"` | `"open"` | no |
+| `reply` | cadena | — | no |
 
 ### A.2 Registros de encabezado y paquetes
 

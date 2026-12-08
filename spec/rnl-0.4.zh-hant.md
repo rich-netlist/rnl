@@ -3300,7 +3300,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 - 若要暫時停用某條敘述，請將它包在 `/* … */` 中。
 - **往返轉換。** RNL 不保證任何匯出為 RNL 再匯入的過程都能使繪圖保持完全不變（原則 1）；匯出器可以選擇在座標層級寫出精確 RNL（原則 3）。本版本不定義何謂精確 RNL，亦不定義往返轉換的準則。
 
-<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
+<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
 ## 附錄 A 關鍵字簽名（規範性）
 
 本附錄由詞彙表 `rnl-words-0.4.json` 產生（5.3）；兩者若有差異，則為勘誤。表中列出每個關鍵字接收與給出的內容；其含義見最後一欄所標示的章節。
@@ -3317,7 +3317,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 
 | 欄位 | 取值 | 預設值 | 是否影響解譯 |
 |---|---|---|---|
-| `type` | `"authored"`、`"generated"`、`"header"` | `"authored"` | 是 |
+| `type` | `"authored"`、`"generated"`、`"header"`、`"comment"` | `"authored"` | 是 |
 | `scope` | 字串 | — | 是 |
 | `priority` | `"disabled"`、`"low"`、`"normal"`、`"high"` | `"normal"` | 是 |
 | `author` | 字串 | — | 否 |
@@ -3326,6 +3326,13 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 | `circuit` | 字串 | — | 是 |
 | `modified` | 字串 | — | 否 |
 | `language` | `"spice"`、`"spectre"` | — | 是 |
+| `text` | 字串 | — | 否 |
+| `anchor` | 字串 | — | 否 |
+| `id` | 字串 | — | 否 |
+| `by` | 字串 | — | 否 |
+| `time` | 字串 | — | 否 |
+| `status` | `"open"`、`"resolved"` | `"open"` | 否 |
+| `reply` | 字串 | — | 否 |
 
 ### A.2 檔頭記錄與套件
 

@@ -163,6 +163,11 @@ const HEADER_KW: [&str; 5] = ["VERSION", "PACKAGE", "ALIAS", "DEVICE", "USE-ALIA
 pub const SECOND_VERSION: &str =
     "a file declares its version once (16.1): this VERSION is ignored, and the first one stands";
 
+/// The fields of a record header that only a comment record has (2.8, 2.10).
+const COMMENT_FIELDS: [&str; 7] = ["text", "anchor", "id", "by", "time", "status", "reply"];
+/// The fields of a record header that a comment record does not have (2.8, 2.10).
+const NOT_IN_COMMENT: [&str; 5] = ["priority", "numbering", "circuit", "language", "hash"];
+
 /// The fields of a record header that affect interpretation (2.8).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
@@ -880,7 +885,11 @@ impl Interp<'_> {
             // as `read_unit` reads it: a record of another language still brings its packages into
             // effect, and they still set a package's home
             let header = Rc::new(self.read_header_fields(&ast, rec, u));
-            if header.languages == Languages::NONE || header.type_ == "header" || header.scope.is_some() {
+            if header.languages == Languages::NONE
+                || header.type_ == "header"
+                || header.type_ == "comment"
+                || header.scope.is_some()
+            {
                 continue;
             }
             self.rec_header.insert(rec, header);
@@ -1088,6 +1097,11 @@ impl Interp<'_> {
                 self.diag_in(Severity::Error, code, message, Some(loc), &pkg);
                 let n = self.recs[rec].text.chars().count();
                 self.note_failed(Some(rec), 0, n, false);
+                continue;
+            }
+            if header.type_ == "comment" {
+                // a comment record is not interpreted as RNL of the level: it makes no objects,
+                // binds no names and states no facts, so it is no input of the solver (2.10)
                 continue;
             }
             // `$` aliases replace whole name tokens, in references and bindings alike (16.5)
@@ -1374,6 +1388,9 @@ impl Interp<'_> {
             );
         }
         let (mut numbering_at, mut scope_at, mut language_value, mut circuit_at) = (None, None, None, None);
+        // the fields only a comment record has, and those it does not have (2.8, 2.10): which are
+        // errors is known once `type` is read
+        let (mut comment_fields, mut not_in_comment) = (Vec::new(), Vec::new());
         for n in &params.named {
             let loc = self.recs[rec].loc(n.off);
             let fields = || words().header_fields.iter();
@@ -1416,6 +1433,9 @@ impl Interp<'_> {
                 );
                 continue;
             };
+            if NOT_IN_COMMENT.contains(&n.name.as_str()) {
+                not_in_comment.push((n.name.clone(), loc.clone()));
+            }
             if n.name == "language" {
                 language_value = Some((v.clone(), loc));
                 continue;
@@ -1466,7 +1486,33 @@ impl Interp<'_> {
                     h.circuit = Some((v.clone(), n.off));
                     circuit_at = Some(loc);
                 }
+                name if COMMENT_FIELDS.contains(&name) => comment_fields.push((n.name.clone(), loc)),
                 _ => {}
+            }
+        }
+        if h.type_ == "comment" {
+            for (name, loc) in not_in_comment {
+                self.diag_in(
+                    Severity::Error,
+                    codes::RECORD_HEADER_FIELD_IN_COMMENT,
+                    format!(
+                        "record header field {name} is not written in a comment record; treated as not written (2.8)"
+                    ),
+                    Some(loc),
+                    &pkg,
+                );
+            }
+            h.priority = None;
+            (h.numbering, numbering_at, h.circuit, circuit_at, language_value) = (None, None, None, None, None);
+        } else {
+            for (name, loc) in comment_fields {
+                self.diag_in(
+                    Severity::Error,
+                    codes::RECORD_HEADER_COMMENT_FIELD,
+                    format!("record header field {name} is written only with type=\"comment\", in a comment record; treated as not written (2.8)"),
+                    Some(loc),
+                    &pkg,
+                );
             }
         }
         if let Some((value, loc)) = language_value {

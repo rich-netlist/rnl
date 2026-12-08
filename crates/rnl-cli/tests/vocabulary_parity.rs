@@ -180,7 +180,7 @@ fn compare(p: &Value, version: &str) {
         assert_eq!(field["affects_interpretation"], actual.affects);
         let since = match name {
             "numbering" => "0.3",
-            "language" | "circuit" => "0.4",
+            "language" | "circuit" | "text" | "anchor" | "id" | "by" | "time" | "status" | "reply" => "0.4",
             _ => &w.language_version,
         };
         assert_eq!(field["since"], since);
@@ -478,9 +478,13 @@ fn every_published_default_matches_omission_in_the_running_toolkit() {
     }
     for field in p["record"]["fields"].as_array().unwrap() {
         if let Some(default) = field.get("default") {
-            let head = format!("({}={default})", field["name"].as_str().unwrap());
+            let name = field["name"].as_str().unwrap();
+            // a field that only comment records have is written in one (2.8, 2.10)
+            let comment = if name == "status" { "type=\"comment\"" } else { "" };
+            let head = format!("({comment}{}{name}={default})", if comment.is_empty() { "" } else { ", " });
+            let plain = if comment.is_empty() { String::new() } else { format!("({comment})") };
             let body = "#R1 @PLACE(2,3); %p = (4,5); %p #R1 @ALIGN(\"x\")";
-            assert_eq!(view(&interpret(body, "")), view(&interpret(body, &head)), "record default {field}");
+            assert_eq!(view(&interpret(body, &plain)), view(&interpret(body, &head)), "record default {field}");
         }
     }
 }

@@ -390,6 +390,26 @@
    ]
   },
   {
+   "number": "RNL1021",
+   "name": "record-header-comment-field",
+   "severity": "error",
+   "message": "record header field {name} is written only with type=\"comment\", in a comment record; treated as not written (2.8)",
+   "sections": [
+    "2.8",
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL1022",
+   "name": "record-header-field-in-comment",
+   "severity": "error",
+   "message": "record header field {name} is not written in a comment record; treated as not written (2.8)",
+   "sections": [
+    "2.8",
+    "2.10"
+   ]
+  },
+  {
    "number": "RNL1100",
    "name": "syntax-angle-point",
    "severity": "error",

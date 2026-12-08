@@ -69,10 +69,11 @@ impl std::error::Error for Failure {}
 ///
 /// The records of the level in its file are taken out, its authored records and its record of the
 /// solver, and the new ones go at the end of its own text, in the comment carrier of the file; the
-/// header record, the other levels' records and every other line stay as they are, line endings
-/// included. It refuses, giving nothing, where the level is not found or is not one, where the level
-/// has no place for a record, as in a region written to be encrypted, and where the records do not
-/// read: the netlist is read again with the new text, and no error may lie in the new lines.
+/// header record, the comment records (2.10), the other levels' records and every other line stay
+/// as they are, line endings included. It refuses, giving nothing, where the level is not found or
+/// is not one, where the level has no place for a record, as in a region written to be encrypted,
+/// and where the records do not read: the netlist is read again with the new text, and no error may
+/// lie in the new lines.
 pub fn replace_records(
     reading: &Reading,
     files: &dyn Provider,
