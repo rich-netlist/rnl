@@ -3,8 +3,8 @@
 //!
 //! The document is read as a solver reads it, `Options::solver()`, without the records with
 //! `type="generated"` (2.8). Each level is solved by `rnl-solver`; its record is written with
-//! `solution::write_record`, the hash `sig2` of its problem and of the solver's canonical options in
-//! the head, finished with `rnl_view::finish_record_with_formats`, which adds the check of its
+//! `solution::write_record_for`, the hash `sig2` of its problem and of the solver's canonical options
+//! and the check of the level's circuit (`circuit`, 17) in the head, finished with `rnl_view::finish_record_with_formats`, which adds the check of its
 //! numbers (5.9), and put in place of the level's records of the solver with
 //! `writeback::replace_generated_with_header`, at the end of the level's own text (17). A record of
 //! the solver written for the level with scope= in another file, which a solver does not write
@@ -70,7 +70,7 @@ use rnl_runtime::host::file_name;
 use rnl_runtime::interp::obj::Priority;
 use rnl_runtime::interp::unit::DEFAULT_VERSION;
 use rnl_runtime::problem::{sig2, FactKind, LevelProblem, PointRef, Reference};
-use rnl_runtime::solution::{write_record, Written};
+use rnl_runtime::solution::{write_record_for, Written};
 use rnl_runtime::source::{dirname, normalize, relative_to, Layered, MemoryProvider, Provider};
 use rnl_runtime::writeback::{
     generated_files, move_header_for, record_line, remove_generated_with_header, replace_generated_with_header,
@@ -192,7 +192,7 @@ pub struct SolvedLevel {
     pub solved: Solved,
     /// False when an external solver supplied no fact or work report.
     pub report_available: bool,
-    /// The record as [`write_record`] gives it, with what it cannot hold (`unsolved`) and what it
+    /// The record as [`write_record_for`] gives it, with what it cannot hold (`unsolved`) and what it
     /// holds although a solver should not do it (`notes`); and, among the notes, why it is not
     /// written into the file when the level lies in a region written to be encrypted (2.2).
     pub written: Written,
@@ -874,7 +874,10 @@ fn pass(
             Some(canonical) => sig2(p, canonical),
             None => sig2(p, &solver.for_problem(p).0.canonical()),
         };
-        let mut written = write_record(p, &solved.solution, &author, &hash);
+        // the check of the level's circuit as it was solved, so that the record takes no effect
+        // once the circuit changes (17)
+        let circuit = rnl_runtime::circuit::check(&r.doc, p.level);
+        let mut written = write_record_for(p, &solved.solution, &author, &hash, Some(&circuit));
         // told only of a level its limit stopped, which the reserve changed
         let stopped = solved.report.budget.is_some_and(|b| matches!(b.reason, StopReason::Time | StopReason::Safety));
         if let Some(r) = reserve.as_ref().filter(|_| stopped) {
@@ -1721,6 +1724,49 @@ fn count(n: usize, noun: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each record a solve writes has `circuit`, the check of the circuit of its level, after
+    /// `hash` in its head (17): read back it takes effect, and once an instance moves to another
+    /// net it takes no effect, with one hint.
+    #[test]
+    fn a_solve_writes_the_check_of_the_circuit_of_each_level() {
+        const NET: &str = "* t
+.subckt cell a b
+R1 a b 1k
+R2 b 0 1k
+.ends
+X1 n1 n2 cell
+C1 n1 0 1p
+.end
+";
+        let files = MemoryProvider::new().with("/w/t.sp", NET);
+        let options = SolveOptions {
+            solver: rnl_solver::SolverOptions {
+                safety_seconds: None,
+                ..rnl_solver::SolverOptions::without_time_limit()
+            },
+            ..SolveOptions::default()
+        };
+        let run = solve(Path::new("/w/t.sp"), &files, &options).unwrap();
+        let text = run.files[0].text.clone();
+        let read = |text: &str| {
+            let files = MemoryProvider::new().with("/w/t.sp", text);
+            crate::interpret_file(Path::new("/w/t.sp"), None, &files, &rnl_runtime::Options::default()).unwrap()
+        };
+        let r = read(&text);
+        let heads: Vec<&str> = text.lines().filter(|l| l.contains("type=\"generated\"")).collect();
+        assert_eq!(heads.len(), 2, "{text}");
+        for level in [0, r.doc.levels.iter().position(|l| l.name == "cell").unwrap()] {
+            let field = format!("\", circuit=\"{}\"", rnl_runtime::circuit::check(&r.doc, level));
+            assert_eq!(heads.iter().filter(|h| h.contains(&field)).count(), 1, "level {level}: {text}");
+        }
+        assert!(heads.iter().all(|h| h.find("hash=") < h.find("circuit=")), "{text}");
+        let changed = |r: &rnl_runtime::Interpretation| {
+            r.diagnostics().iter().filter(|d| d.code == rnl_runtime::diag::codes::GENERATED_CIRCUIT_CHANGED).count()
+        };
+        assert_eq!(changed(&r), 0);
+        assert_eq!(changed(&read(&text.replace("C1 n1 0 1p", "C1 n2 0 1p"))), 1);
+    }
 
     #[test]
     fn names_under_the_directory_of_the_file_solved() {

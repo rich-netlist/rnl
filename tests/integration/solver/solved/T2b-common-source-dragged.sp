@@ -22,7 +22,7 @@ VIN in 0 DC 0.6 AC 1
 *   {#VDD #VIN} @ORIENT("R0")
 * }
 * @RNL(author="rnl-editor 0.1") { #VIN @PLACE(x=-4, priority="high")}
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7e5f62816c3ac64c.a152664b4605e11b", numbering="0cf284a3779e8b26") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7e5f62816c3ac64c.a152664b4605e11b", circuit="d89b9a9b9987a396", numbering="0cf284a3779e8b26") {
 *   %ground_stub_M1_s = $GROUND_STUB @ATTACH(gap=3) #M1::s;
 *   %ground_stub_VDD_n = $GROUND_STUB @ATTACH(gap=3) #VDD::n;
 *   %ground_stub_VIN_n = $GROUND_STUB @ATTACH(gap=3) #VIN::n;
