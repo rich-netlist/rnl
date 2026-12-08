@@ -1,0 +1,306 @@
+//! Comment records written at the user's request (2.10): a comment file, adding a comment and a
+//! reply, resolving and reopening, new words, deleting, and what is refused.
+
+use std::collections::BTreeMap;
+
+use rnl_edit::comments::{comment_file, edit_comments, new_id, utc_minute, CommentOp, Stamp};
+use rnl_edit::replace::{Failure, Reading};
+use rnl_runtime::diag::codes;
+use rnl_runtime::source::MemoryProvider;
+use rnl_runtime::Options;
+
+const AMP: &str = "* amp\n\
+* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n\
+.subckt cell a b\n\
+R1 a b 1k\n\
+.ends\n\
+M1 d g 0 0 nmos\n\
+X1 d g cell\n\
+* @RNL { #M1 @PLACE(0, 0) }\n\
+.end\n";
+
+/// The time of the changes, but where a test gives another.
+const TIME: &str = "2026-12-09T10:31Z";
+
+/// The comment file of amp.sp and amp.sp beside it.
+fn files(comments: &str) -> MemoryProvider {
+    MemoryProvider::new().with("/w/amp.sp", AMP).with("/w/amp.sp.comment.rnl", comments)
+}
+
+/// Make the change to `entry` of `files`, and give the new text, or the refusal.
+fn edit(files: &MemoryProvider, entry: &str, op: &CommentOp, seed: u64) -> Result<(String, String), Failure> {
+    edit_at(files, entry, op, seed, TIME)
+}
+
+/// [`edit`] at the time `time`.
+fn edit_at(
+    files: &MemoryProvider,
+    entry: &str,
+    op: &CommentOp,
+    seed: u64,
+    time: &str,
+) -> Result<(String, String), Failure> {
+    let formats = BTreeMap::new();
+    let options = Options::default();
+    let reading = Reading { entry, dialect: None, formats: &formats, options: &options };
+    edit_comments(&reading, files, op, &Stamp { time: time.into(), seed }).map(|w| (w.text, w.id))
+}
+
+fn code(result: Result<(String, String), Failure>) -> String {
+    match result {
+        Err(Failure::Refused(r)) => r.code.to_string(),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+fn add(anchor: Option<&str>, text: &str, marks: &[&str]) -> CommentOp {
+    CommentOp::AddComment {
+        level: None,
+        scope: None,
+        anchor: anchor.map(str::to_string),
+        text: text.into(),
+        by: Some("reviewer".into()),
+        marks: marks.iter().map(|m| m.to_string()).collect(),
+    }
+}
+
+#[test]
+fn a_comment_file_includes_its_source_and_has_a_header() {
+    assert_eq!(
+        comment_file("amp.sp", "spice").unwrap(),
+        "* comments for amp.sp\n.include \"amp.sp\"\n* @RNL(type=\"header\") { @VERSION(\"0.4\")}\n"
+    );
+    assert_eq!(
+        comment_file("amp.scs", "spectre").unwrap(),
+        "* comments for amp.scs\nsimulator lang=spectre\ninclude \"amp.scs\"\n// @RNL(type=\"header\") { @VERSION(\"0.4\")}\n"
+    );
+    assert!(comment_file("a\"b.sp", "spice").is_err());
+    assert!(comment_file("amp.sp", "text").is_err());
+}
+
+#[test]
+fn a_comment_and_its_thread_are_written_into_the_comment_file() {
+    let entry = "/w/amp.sp.comment.rnl";
+    let start = comment_file("amp.sp", "spice").unwrap();
+    let (text, id) = edit(
+        &files(&start),
+        entry,
+        &add(Some("#M1"), "Why W=4u?\nAsk the owner", &["@RECTANGLE {(-2, -3) (10, 6)}"]),
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{start}* @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", by=\"reviewer\", time=\"2026-12-09T10:31Z\", \
+             text=\"Why W=4u?\\\\Ask the owner\") {{\n\
+             *   @RECTANGLE {{(-2, -3) (10, 6)}}\n\
+             * }}\n"
+        )
+    );
+    let reply = CommentOp::Reply { to: id.clone(), text: "Changed W to 2u".into(), by: Some("agent".into()) };
+    let (text, reply_id) = edit(&files(&text), entry, &reply, 2).unwrap();
+    assert_ne!(reply_id, id);
+    assert!(text.ends_with(&format!(
+        "* @RNL(type=\"comment\", reply=\"{id}\", id=\"{reply_id}\", by=\"agent\", time=\"2026-12-09T10:31Z\", \
+         text=\"Changed W to 2u\") {{}}\n"
+    )));
+
+    // resolved and open again: the record keeps its place, its marks and its time, and `modified`
+    // is the time of the change
+    let resolve = CommentOp::SetStatus { id: id.clone(), status: "resolved".into() };
+    let (resolved, _) = edit_at(&files(&text), entry, &resolve, 3, "2026-12-09T11:05Z").unwrap();
+    assert!(resolved.contains(&format!(
+        "* @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", by=\"reviewer\", time=\"2026-12-09T10:31Z\", \
+         status=\"resolved\",\n\
+         *   modified=\"2026-12-09T11:05Z\", text=\"Why W=4u?\\\\Ask the owner\") {{\n\
+         *   @RECTANGLE {{(-2, -3) (10, 6)}}\n\
+         * }}\n"
+    )));
+    let reopen = CommentOp::SetStatus { id: id.clone(), status: "open".into() };
+    let (reopened, _) = edit_at(&files(&resolved), entry, &reopen, 4, "2026-12-09T11:40Z").unwrap();
+    assert!(reopened.contains(&format!(
+        "* @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", by=\"reviewer\", time=\"2026-12-09T10:31Z\", \
+         modified=\"2026-12-09T11:40Z\",\n\
+         *   text=\"Why W=4u?\\\\Ask the owner\") {{\n\
+         *   @RECTANGLE {{(-2, -3) (10, 6)}}\n\
+         * }}\n"
+    )));
+
+    // new words: `time` stays, and `modified` is added, or replaced where it is
+    let words = CommentOp::EditText { id: reply_id.clone(), text: "W is 2u now".into() };
+    let (edited, _) = edit_at(&files(&text), entry, &words, 5, "2026-12-09T12:00Z").unwrap();
+    let head = format!(
+        "* @RNL(type=\"comment\", reply=\"{id}\", id=\"{reply_id}\", by=\"agent\", time=\"2026-12-09T10:31Z\", \
+         modified=\"2026-12-09T12:00Z\",\n\
+         *   text=\"W is 2u now\") {{}}\n"
+    );
+    assert!(edited.ends_with(&head));
+    let words = CommentOp::EditText { id: reply_id.clone(), text: "W is 2u".into() };
+    let (again, _) = edit_at(&files(&edited), entry, &words, 6, "2026-12-09T12:30Z").unwrap();
+    assert!(again.ends_with(&head.replace("12:00Z", "12:30Z").replace("W is 2u now", "W is 2u")));
+
+    // deleting the first leaves its reply
+    let delete = CommentOp::DeleteComment { id: id.clone() };
+    let (deleted, _) = edit(&files(&text), entry, &delete, 6).unwrap();
+    assert!(!deleted.contains(&format!("id=\"{id}\"")));
+    assert!(deleted.starts_with(&start));
+    assert!(deleted.contains(&format!("id=\"{reply_id}\"")));
+    let delete_reply = CommentOp::DeleteComment { id: reply_id };
+    assert_eq!(edit(&files(&deleted), entry, &delete_reply, 7).unwrap().0, start);
+}
+
+#[test]
+fn a_comment_in_the_comment_file_is_drawn_from_its_anchor_in_the_source() {
+    let entry = "/w/amp.sp.comment.rnl";
+    let (text, id) = edit(
+        &files(&comment_file("amp.sp", "spice").unwrap()),
+        entry,
+        &add(Some("#M1"), "here", &["@LINE {(0, 0) (2, 3)}"]),
+        1,
+    )
+    .unwrap();
+    let read = rnl_view::interpret(entry, None, &files(&text), &Options::default()).unwrap();
+    let errors: Vec<_> =
+        read.diagnostics().into_iter().filter(|d| d.severity == rnl_runtime::diag::Severity::Error).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let comments: Vec<_> = read.model.levels.iter().flat_map(|lv| &lv.comments).collect();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].id.as_deref(), Some(id.as_str()));
+    assert_eq!(comments[0].target.as_deref(), Some("#M1"));
+    assert!(comments[0].origin.is_some());
+}
+
+#[test]
+fn a_file_without_a_header_gets_one_first() {
+    let plain = "* top\nR1 a b 1k\n.end\n";
+    let files = MemoryProvider::new().with("/w/top.sp", plain);
+    let (text, id) = edit(&files, "/w/top.sp", &add(Some("#R1"), "too big", &[]), 1).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "* top\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\")}}\nR1 a b 1k\n\
+             * @RNL(type=\"comment\", anchor=\"#R1\", id=\"{id}\", by=\"reviewer\", time=\"2026-12-09T10:31Z\", \
+             text=\"too big\") {{}}\n.end\n"
+        )
+    );
+}
+
+#[test]
+fn a_comment_goes_at_the_end_of_its_level_or_names_a_subcircuit_with_scope() {
+    // in the netlist itself, a comment in the subcircuit goes before its .ends
+    let files = files("");
+    let at = |level: Option<&str>, scope: Option<&str>| CommentOp::AddComment {
+        level: level.map(str::to_string),
+        scope: scope.map(str::to_string),
+        anchor: Some("#R1".into()),
+        text: "check".into(),
+        by: None,
+        marks: Vec::new(),
+    };
+    let op = at(Some("CELL"), None);
+    let (text, id) = edit(&files, "/w/amp.sp", &op, 1).unwrap();
+    assert!(text.contains(&format!(
+        "R1 a b 1k\n* @RNL(type=\"comment\", anchor=\"#R1\", id=\"{id}\", time=\"2026-12-09T10:31Z\", text=\"check\") {{}}\n.ends\n"
+    )));
+
+    // the comment file has no subcircuit of its own: the level is refused, and scope= names it
+    let entry = "/w/amp.sp.comment.rnl";
+    let files = self::files(&comment_file("amp.sp", "spice").unwrap());
+    assert_eq!(code(edit(&files, entry, &op, 1)), codes::WRITEBACK_COMMENT_LEVEL_ELSEWHERE.to_string());
+    let missing = at(Some("nope"), None);
+    assert_eq!(code(edit(&files, entry, &missing, 1)), codes::WRITEBACK_REPLACE_LEVEL_NOT_FOUND.to_string());
+    let scoped = at(None, Some("cell"));
+    let (text, id) = edit(&files, entry, &scoped, 1).unwrap();
+    assert!(text.ends_with(&format!(
+        "* @RNL(type=\"comment\", scope=\"cell\", anchor=\"#R1\", id=\"{id}\", time=\"2026-12-09T10:31Z\", \
+         text=\"check\") {{}}\n"
+    )));
+    let read = rnl_view::interpret(entry, None, &self::files(&text), &Options::default()).unwrap();
+    let cell = read.model.levels.iter().find(|lv| lv.name.eq_ignore_ascii_case("cell")).unwrap();
+    assert_eq!(cell.comments.len(), 1);
+
+    // a reply keeps the scope of the comment it answers
+    let reply = CommentOp::Reply { to: id.clone(), text: "done".into(), by: None };
+    let (text, _) = edit(&self::files(&text), entry, &reply, 2).unwrap();
+    assert!(text
+        .lines()
+        .last()
+        .unwrap()
+        .starts_with(&format!("* @RNL(type=\"comment\", scope=\"cell\", reply=\"{id}\"")));
+}
+
+#[test]
+fn what_is_refused_writes_nothing() {
+    let entry = "/w/amp.sp.comment.rnl";
+    let start = comment_file("amp.sp", "spice").unwrap();
+    let files = files(&start);
+    let missing = CommentOp::SetStatus { id: "zzzzzz".into(), status: "resolved".into() };
+    assert_eq!(code(edit(&files, entry, &missing, 1)), codes::WRITEBACK_COMMENT_NOT_FOUND.to_string());
+    let bad = CommentOp::SetStatus { id: "zzzzzz".into(), status: "done".into() };
+    assert_eq!(code(edit(&files, entry, &bad, 1)), codes::EDIT_FIELD_INVALID.to_string());
+    assert_eq!(code(edit(&files, entry, &add(None, " \n ", &[]), 1)), codes::EDIT_FIELD_MISSING.to_string());
+
+    // words that do not fit on a line: a string cannot go on to the next
+    let long = "word ".repeat(30);
+    assert_eq!(code(edit(&files, entry, &add(None, &long, &[]), 1)), codes::WRITEBACK_COMMENT_TOO_LONG.to_string());
+
+    // a mark that is not a graphic at literal coordinates
+    let placed = add(Some("#M1"), "move it", &["#M1 @PLACE(1, 1)"]);
+    assert_eq!(code(edit(&files, entry, &placed, 1)), codes::WRITEBACK_COMMENT_UNREAD.to_string());
+
+    // a comment of the source is changed in the source, not through the comment file
+    let (source, id) = edit(&files, "/w/amp.sp", &add(Some("#M1"), "in the source", &[]), 1).unwrap();
+    let both = MemoryProvider::new().with("/w/amp.sp", &source).with(entry, &start);
+    let resolve = CommentOp::SetStatus { id: id.clone(), status: "resolved".into() };
+    assert_eq!(code(edit(&both, entry, &resolve, 1)), codes::WRITEBACK_COMMENT_ELSEWHERE.to_string());
+    let reply = CommentOp::Reply { to: id, text: "seen".into(), by: None };
+    assert_eq!(code(edit(&both, entry, &reply, 1)), codes::WRITEBACK_COMMENT_ELSEWHERE.to_string());
+}
+
+#[test]
+fn a_spectre_comment_file_carries_its_comments_in_spectre_comments() {
+    let source = "// amp\nsimulator lang=spectre\nM1 (d g 0 0) nmos\n";
+    let entry = "/w/amp.scs.comment.rnl";
+    let files =
+        MemoryProvider::new().with("/w/amp.scs", source).with(entry, &comment_file("amp.scs", "spectre").unwrap());
+    let (text, id) = edit(&files, entry, &add(Some("#M1"), "why", &[]), 1).unwrap();
+    assert!(text.ends_with(&format!(
+        "// @RNL(type=\"header\") {{ @VERSION(\"0.4\")}}\n// @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", \
+         by=\"reviewer\", time=\"2026-12-09T10:31Z\", text=\"why\") {{}}\n"
+    )));
+}
+
+#[test]
+fn ids_are_new_and_times_are_utc_minutes() {
+    let first = new_id(7, &[]);
+    assert_eq!(first.len(), 6);
+    assert!(first.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()));
+    assert_eq!(new_id(7, &[]), first);
+    assert_ne!(new_id(7, std::slice::from_ref(&first)), first);
+    assert_eq!(utc_minute(0), "1970-01-01T00:00Z");
+    assert_eq!(utc_minute(1_796_811_720), "2026-12-09T10:22Z");
+    assert_eq!(utc_minute(951_782_400 + 59), "2000-02-29T00:00Z");
+}
+
+#[test]
+fn ops_are_read_from_json() {
+    let op: CommentOp = serde_json::from_str(
+        r##"{"op": "add-comment", "anchor": "#M1", "text": "why", "marks": ["@LINE {(0, 0) (1, 1)}"]}"##,
+    )
+    .unwrap();
+    assert_eq!(
+        op,
+        CommentOp::AddComment {
+            level: None,
+            scope: None,
+            anchor: Some("#M1".into()),
+            text: "why".into(),
+            by: None,
+            marks: vec!["@LINE {(0, 0) (1, 1)}".into()],
+        }
+    );
+    let op: CommentOp = serde_json::from_str(r#"{"op": "set-status", "id": "k3f9x2", "status": "resolved"}"#).unwrap();
+    assert_eq!(op, CommentOp::SetStatus { id: "k3f9x2".into(), status: "resolved".into() });
+    assert!(serde_json::from_str::<CommentOp>(r#"{"op": "delete-comment", "id": "a", "extra": 1}"#).is_err());
+}

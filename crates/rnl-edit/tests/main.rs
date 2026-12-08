@@ -2,6 +2,7 @@
 //! module of it, so that the toolkit is linked once rather than once for each file. Run one file's
 //! tests with its name as a filter, such as `cargo test -p rnl-edit --test edit junction04::`.
 
+mod comments;
 mod diagnostics;
 mod host_diagnostics04;
 mod junction04;

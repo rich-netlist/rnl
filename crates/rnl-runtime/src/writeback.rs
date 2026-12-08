@@ -279,6 +279,20 @@ fn removals(doc: &HostDocument, file: &str, pred: impl Fn(LevelId, &Record) -> b
         .collect()
 }
 
+/// Put `new`, RNL source without comment markers, in the place of the record `rec` of `file`, at
+/// the line it began on and carried as the reading takes it there ([`carrier_at`]), or take the
+/// record out when `new` is None; everything else stays as it is. This is how a tool changes one
+/// comment record at the user's request (2.10, 17).
+pub fn rewrite_record(doc: &HostDocument, file: &str, text: &str, rec: &Record, new: Option<&str>) -> String {
+    let (a, b) = span(rec);
+    let marker = carrier(doc, file, text);
+    let mut edits = vec![Edit::Remove(a, b)];
+    if let Some(new) = new {
+        edits.push(Edit::Lines(a.0, carried(new, carrier_in_mode(doc, file, a.0, marker))));
+    }
+    apply(text, marker, edits)
+}
+
 /// Remove the solver's records (`type="generated"`) from a file: the drawing as its authors wrote it
 /// (architecture 3.3).
 pub fn strip_generated(doc: &HostDocument, file: &str, text: &str) -> String {
