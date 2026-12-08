@@ -130,7 +130,7 @@ impl Interp<'_> {
         };
         let mut seen = HashSet::new();
         for item in items {
-            let key = self.solver_config_key(item, ctx.unit);
+            let key = self.solver_config_key(item, ctx.text);
             if !seen.insert(key.clone()) {
                 return self.fail(
                     ctx,
@@ -246,7 +246,7 @@ impl Interp<'_> {
         let mut values = Vec::new();
         let mut seen = HashSet::new();
         for item in items {
-            let key = self.solver_config_key(item, ctx.unit);
+            let key = self.solver_config_key(item, ctx.text);
             if !seen.insert(key.clone()) {
                 return self.fail(
                     ctx,

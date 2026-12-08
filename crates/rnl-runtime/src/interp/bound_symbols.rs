@@ -124,10 +124,9 @@ impl Interp<'_> {
 
     /// Whether a `$` name of a package is bound to a DEFINE-SYMBOL.
     fn defines_symbol(&self, b: &Binding) -> bool {
-        b.member
-            .segments
-            .iter()
-            .any(|s| s.call.as_ref().is_some_and(|call| self.kw(&call.kw, b.owner) == "DEFINE-SYMBOL"))
+        b.member.segments.iter().any(|s| {
+            s.call.as_ref().is_some_and(|call| self.kw(&call.kw, self.text_unit(b.owner, b.rec)) == "DEFINE-SYMBOL")
+        })
     }
 
     /// The place of the first instance of the binding `k`.

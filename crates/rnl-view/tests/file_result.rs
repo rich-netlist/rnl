@@ -254,3 +254,15 @@ fn each_file_of_the_corpora_draws_its_levels_as_the_whole_document_does() {
         }
     }
 }
+
+#[test]
+fn a_file_depends_on_the_records_of_the_files_spliced_into_its_levels() {
+    // mid.inc's file-level record is a record of the top level (6.1): the top file's reading
+    // depends on its records; leaf.inc's records are in its subcircuit, which is a level of its own
+    let files = workspace(OTHER);
+    let top = rnl_view::build_file("/w/top.sp", "top.sp", &files, &BuildOptions::default()).unwrap();
+    let context: Vec<&str> = top.inputs.files.iter().filter(|i| i.role == "context").map(|i| i.path.as_str()).collect();
+    assert_eq!(context, ["mid.inc"]);
+    let mid = top.inputs.files.iter().find(|i| i.path == "mid.inc").unwrap();
+    assert!(mid.narrow.is_some(), "the records of mid.inc, not its whole text");
+}

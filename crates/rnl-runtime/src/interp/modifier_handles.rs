@@ -101,7 +101,7 @@ impl Interp<'_> {
             let mut names = Vec::new();
             for arg in args {
                 let Some(name) = &arg.role else { return false };
-                let name = if arg.role_quoted { name.clone() } else { self.word(name, ctx.unit) };
+                let name = if arg.role_quoted { name.clone() } else { self.word(name, ctx.text) };
                 if !slots.iter().any(|slot| slot.name == name) || names.contains(&name) {
                     return false;
                 }

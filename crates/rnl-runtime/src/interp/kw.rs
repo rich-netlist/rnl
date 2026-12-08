@@ -792,7 +792,7 @@ impl Interp<'_> {
                     // A usage's own names and scoped aliases precede global sub-object aliases.
                     return;
                 } else {
-                    self.word(&part.name, ctx.unit)
+                    self.word(&part.name, ctx.text)
                 };
                 match name.as_str() {
                     "net" => (&["terminal", "pin"], "net", codes::REF_NO_SUBOBJECT, "a net sub-object"),
@@ -846,7 +846,7 @@ impl Interp<'_> {
         for segment in &member.segments {
             let owns_body = segment.call.as_ref().is_some_and(|call| {
                 matches!(
-                    self.kw(&call.kw, ctx.unit).as_str(),
+                    self.kw(&call.kw, ctx.text).as_str(),
                     "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE"
                 )
             });
@@ -1039,7 +1039,7 @@ impl Interp<'_> {
                 if reused && self.body_errors.contains_key(&super::eval::ptr(call)) {
                     continue;
                 }
-                let k = self.kw(&call.kw, ctx.unit);
+                let k = self.kw(&call.kw, ctx.text);
                 if let Err(Stop::Fail(Some(diagnostic))) = self.check_segment_keyword(&k, call, ctx) {
                     self.body_errors.insert(super::eval::ptr(call), diagnostic);
                     continue;
@@ -1165,7 +1165,7 @@ impl Interp<'_> {
                     set = false;
                 }
                 if let Some(call) = &segment.call {
-                    let keyword = self.kw(&call.kw, ctx.unit);
+                    let keyword = self.kw(&call.kw, ctx.text);
                     if keyword == "WIRE" || !self.modifier_keeps_input(&keyword) {
                         let dynamic = call.params.as_ref().is_some_and(|p| {
                             p.positional.iter().any(has_parameter) || p.named.iter().any(|n| has_parameter(&n.value))
@@ -1261,7 +1261,7 @@ impl Interp<'_> {
         });
         for (index, segment) in member.segments.iter().enumerate() {
             if let Some(call) = &segment.call {
-                let keyword = self.kw(&call.kw, ctx.unit);
+                let keyword = self.kw(&call.kw, ctx.text);
                 if !self.body_errors.contains_key(&super::eval::ptr(call)) {
                     if let Some(signature) = words().keyword(&keyword) {
                         // Application parameters come from the named definition; open signatures
@@ -1308,7 +1308,7 @@ impl Interp<'_> {
                                         let name = if named.quoted {
                                             named.name.clone()
                                         } else {
-                                            self.word(&named.name, ctx.unit)
+                                            self.word(&named.name, ctx.text)
                                         };
                                         if !spec.iter().any(|p| p.name == name) {
                                             spec.push(ParamSpec::new(name, ParamType::Any));
@@ -1493,7 +1493,7 @@ impl Interp<'_> {
                 } else if kinds.iter().any(|kind| kind == "usage") {
                     return None;
                 } else {
-                    self.word(&part.name, ctx.unit)
+                    self.word(&part.name, ctx.text)
                 };
                 match name.as_str() {
                     "net" => (&["terminal", "pin"], "net"),
@@ -1674,7 +1674,7 @@ impl Interp<'_> {
             let mut filled = HashSet::new();
             for arg in &segment.args {
                 let written = arg.role.as_ref().unwrap();
-                let role = if arg.role_quoted { written.clone() } else { self.word(written, ctx.unit) };
+                let role = if arg.role_quoted { written.clone() } else { self.word(written, ctx.text) };
                 if !positions.iter().any(|p| p.name == role) {
                     let more =
                         if !arg.role_quoted && !written.is_ascii() { "; is an alias package not loaded?" } else { "" };
@@ -1735,7 +1735,7 @@ impl Interp<'_> {
         }
         for (index, argument) in segment.args.iter().enumerate() {
             let slot = if let Some(written) = &argument.role {
-                let name = if argument.role_quoted { written.clone() } else { self.word(written, ctx.unit) };
+                let name = if argument.role_quoted { written.clone() } else { self.word(written, ctx.text) };
                 positions.iter().find(|slot| slot.name == name)
             } else if positions.len() == 1 {
                 positions.first()
@@ -1766,7 +1766,7 @@ impl Interp<'_> {
                 }
                 for parameter in &params.named {
                     let name =
-                        if parameter.quoted { parameter.name.clone() } else { self.word(&parameter.name, ctx.unit) };
+                        if parameter.quoted { parameter.name.clone() } else { self.word(&parameter.name, ctx.text) };
                     record_size(&name, &parameter.value);
                 }
             }
@@ -1808,7 +1808,7 @@ impl Interp<'_> {
         for segment in &member.segments {
             if let Some(call) = &segment.call {
                 out.push(call);
-                let keyword = self.kw(&call.kw, ctx.unit);
+                let keyword = self.kw(&call.kw, ctx.text);
                 if matches!(keyword.as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE") {
                     continue;
                 }
@@ -1883,7 +1883,7 @@ impl Interp<'_> {
         static_check: bool,
     ) -> R<Vec<(String, Lit)>> {
         let own: Vec<String> = d.params.iter().map(|(n, _)| n.clone()).collect();
-        let prio: Vec<String> = match self.file_unit(ctx.unit) {
+        let prio: Vec<String> = match self.file_unit(ctx.text) {
             Some(f) => self.units[f].aliases.iter().filter(|(_, o)| *o == "priority").map(|(a, _)| a.clone()).collect(),
             None => Vec::new(),
         };
@@ -2434,6 +2434,9 @@ impl Interp<'_> {
         let origin = self.usage(usage).ctx_origin.clone();
         let mut sub = ctx.clone();
         sub.unit = d.def_unit;
+        // the body is read with the aliases of the file it is written in (16.5), an included
+        // file's for a definition spliced from it (6.1)
+        sub.text = self.text_unit(d.def_unit, d.rec);
         sub.rec = d.rec;
         sub.header = d.header.clone();
         sub.stmt = Some(StmtSpan { rec: d.rec, start: m.start, end: m.end });
@@ -2452,7 +2455,7 @@ impl Interp<'_> {
             Ok(v) => v,
             Err(Stop::Fail(dg)) => self.new_obj(ObjData::Failed(dg)),
             Err(Stop::LocalRef) if sub.body_scene != ctx.scene => {
-                if self.generation_rule(m, sub.unit) {
+                if self.generation_rule(m, sub.text) {
                     self.warn(
                         &sub,
                         codes::RULE_USES_OWN_LEVEL_OBJECTS,
@@ -2580,6 +2583,7 @@ impl Interp<'_> {
         let sctx = Ctx {
             scene: None,
             unit: ctx.unit,
+            text: ctx.text,
             rec: ctx.rec,
             header: ctx.header.clone(),
             pos: ctx.pos.clone(),
@@ -3231,6 +3235,7 @@ impl Interp<'_> {
                 let def = self.def(definition).clone();
                 let mut ctx = (**site).clone();
                 ctx.unit = def.def_unit;
+                ctx.text = self.text_unit(def.def_unit, def.rec);
                 ctx.rec = def.rec;
                 ctx.header = def.header.clone();
                 ctx.def_unit = Some(def.def_unit);
@@ -3242,7 +3247,8 @@ impl Interp<'_> {
                     Some(Rc::new(RefCell::new(parameter_frame)))
                 });
                 if let Some(body) = def.body.as_ref() {
-                    let members = direct_members(body, |word| Some(self.kw(word, def.def_unit)));
+                    let text = self.text_unit(def.def_unit, def.rec);
+                    let members = direct_members(body, |word| Some(self.kw(word, text)));
                     for entry in members {
                         let seg = &entry.member.segments[entry.segment];
                         if seg.call.as_ref().is_some_and(|call| self.body_errors.contains_key(&super::eval::ptr(call)))
@@ -3347,10 +3353,7 @@ impl Interp<'_> {
                             position.1 += items.dy.unwrap_or(0.0);
                             if let Some(place) = entry.member.segments.get(entry.segment + 1) {
                                 if place.piped
-                                    && place
-                                        .call
-                                        .as_ref()
-                                        .is_some_and(|call| self.kw(&call.kw, def.def_unit) == "PLACE")
+                                    && place.call.as_ref().is_some_and(|call| self.kw(&call.kw, text) == "PLACE")
                                 {
                                     if let Ok(values) = self.params(
                                         "PLACE",
@@ -3481,7 +3484,7 @@ impl Interp<'_> {
         }
         // the file the key is written in: its aliases decide what `::` finds first (13.3, 16.5)
         let key_unit = match &key {
-            Some(Lit::Str(s)) => s.unit.unwrap_or(ctx.unit),
+            Some(Lit::Str(s)) => s.unit.unwrap_or(ctx.text),
             _ => ctx.unit,
         };
         let key: Option<String> = key.and_then(|k| k.str().map(String::from));
@@ -3656,13 +3659,13 @@ impl Interp<'_> {
         let params = call.params.as_ref()?;
         let record = &self.recs[ctx.rec?].text;
         if let Some(field) = params.named.iter().find(|field| {
-            let name = if field.quoted { field.name.clone() } else { self.word(&field.name, ctx.unit) };
+            let name = if field.quoted { field.name.clone() } else { self.word(&field.name, ctx.text) };
             name == parameter
         }) {
             let offset = crate::syntax::named_value_offset(record, field)?;
             return Some(offset + usize::from(matches!(field.value, Value::Str(_))));
         }
-        let keyword = self.kw(&call.kw, ctx.unit);
+        let keyword = self.kw(&call.kw, ctx.text);
         let version = self.version_of(Some(self.source_unit(ctx)));
         let index = words().keyword(&keyword)?.positional_in(&version).iter().position(|name| name == parameter)?;
         let value = params.positional.get(index)?;
@@ -4571,7 +4574,7 @@ impl Interp<'_> {
             }
         }
         for n in &p.named {
-            let std = if n.quoted { n.name.clone() } else { self.word(&n.name, ctx.unit) };
+            let std = if n.quoted { n.name.clone() } else { self.word(&n.name, ctx.text) };
             match (std.as_str(), &n.value) {
                 ("direction", Value::Str(s)) if s == "x" || s == "y" => bad = Some((format!("{s:?}"), n.off)),
                 ("axis", _) if kw == "DISTRIBUTE" => bad = Some(("axis=".to_string(), n.off)),
@@ -4598,7 +4601,7 @@ impl Interp<'_> {
         let mut bad = None;
         let mut written: Vec<&Value> = p.positional.iter().take(1).collect();
         for n in &p.named {
-            let std = if n.quoted { n.name.clone() } else { self.word(&n.name, ctx.unit) };
+            let std = if n.quoted { n.name.clone() } else { self.word(&n.name, ctx.text) };
             if std == "axis" {
                 bad = Some(n.off);
             }

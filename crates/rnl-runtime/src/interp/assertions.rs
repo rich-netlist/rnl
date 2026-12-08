@@ -112,7 +112,7 @@ impl Interp<'_> {
         // wrong type
         if let Some(ps) = seg.call.as_ref().and_then(|c| c.params.as_ref()) {
             for n in &ps.named {
-                let std = if n.quoted { n.name.clone() } else { self.word(&n.name, ctx.unit) };
+                let std = if n.quoted { n.name.clone() } else { self.word(&n.name, ctx.text) };
                 if let ("same" | "different" | "has", Value::Str(s)) = (std.as_str(), &n.value) {
                     return self.fail(
                         ctx,
@@ -198,7 +198,7 @@ impl Interp<'_> {
         let mut p = self.params_at_definition(kw, seg, ctx, &spec, false)?;
         if let Some(params) = seg.call.as_ref().and_then(|call| call.params.as_ref()) {
             for named in &params.named {
-                let key = if named.quoted { named.name.clone() } else { self.word(&named.name, ctx.unit) };
+                let key = if named.quoted { named.name.clone() } else { self.word(&named.name, ctx.text) };
                 if !matches!(key.as_str(), "same" | "different" | "has") {
                     continue;
                 }

@@ -615,7 +615,13 @@ impl<'p> Interp<'p> {
             return Some(self.outer_lookup(prefix, name, &member, unit, ctx.scene));
         }
         let u = self.name_unit(ctx);
-        self.lookup_unit(prefix, name, u, false, ctx.scene).map(Found::Binding)
+        // of a name that a later file binds again, the binding in effect where it is used (6.6)
+        let k = match &ctx.member_key {
+            MemberKey::M { rec, k, .. } if Some(*rec) == ctx.rec => *k,
+            _ => usize::MAX,
+        };
+        self.lookup_unit(prefix, name, u, false, ctx.scene)
+            .map(|b| Found::Binding(self.binding_in_effect(b, ctx.rec, k)))
     }
 
     /// The unit whose names a reference is resolved with: a body's names are those of where the
@@ -837,7 +843,10 @@ impl<'p> Interp<'p> {
         if header.languages != crate::host::language::Languages::ALL {
             let defines = m.segments.iter().any(|seg| {
                 seg.call.as_ref().is_some_and(|call| {
-                    matches!(self.kw(&call.kw, u).as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE")
+                    matches!(
+                        self.kw(&call.kw, self.text_unit(u, rec)).as_str(),
+                        "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE"
+                    )
                 })
             });
             if !defines {
@@ -883,6 +892,7 @@ impl<'p> Interp<'p> {
         let ctx = Ctx {
             scene,
             unit: u,
+            text: self.text_unit(u, rec),
             rec,
             header,
             pos,
@@ -970,7 +980,7 @@ impl<'p> Interp<'p> {
                     let out = seg
                         .call
                         .as_ref()
-                        .and_then(|c| words().keyword(&self.kw(&c.kw, ctx.unit)))
+                        .and_then(|c| words().keyword(&self.kw(&c.kw, ctx.text)))
                         .map(|s| s.output.clone())
                         .unwrap_or_default();
                     let piped_ok = piped.is_some_and(|(p, _)| !self.is_failed(p));
@@ -987,7 +997,7 @@ impl<'p> Interp<'p> {
                         && (seg.call.as_ref().or_else(|| {
                             m.segments.get(k + 1).filter(|next| next.piped).and_then(|next| next.call.as_ref())
                         }))
-                        .is_some_and(|call| self.kw(&call.kw, ctx.unit).starts_with("SELECT-")) =>
+                        .is_some_and(|call| self.kw(&call.kw, ctx.text).starts_with("SELECT-")) =>
                 {
                     // A role of this usage can be a selection scope too. It is empty in
                     // another level, rather than a foreign role of a generation (10.3).
@@ -1065,7 +1075,7 @@ impl<'p> Interp<'p> {
                 explicit: false,
             });
         }
-        let kw0 = seg.call.as_ref().map(|c| self.kw(&c.kw, ctx.unit));
+        let kw0 = seg.call.as_ref().map(|c| self.kw(&c.kw, ctx.text));
         let keeps_input = kw0.as_ref().is_some_and(|kw| self.modifier_keeps_input(kw));
         let mut input_error = None;
         for a in &seg.args {
@@ -1112,7 +1122,7 @@ impl<'p> Interp<'p> {
             }
             return Ok((NOTHING, false));
         };
-        let kw = self.kw(&call.kw, ctx.unit);
+        let kw = self.kw(&call.kw, ctx.text);
         if !matches!(kw.as_str(), "AS" | "ATTACH" | "WIRE") {
             for arg in &args {
                 if matches!(self.o(arg.obj), ObjData::EmptyNode { direct: true }) {
@@ -1215,7 +1225,7 @@ impl<'p> Interp<'p> {
                 return Err(Stop::Fail(Some(diagnostic)));
             }
             let written = call.kw.clone();
-            let fu = self.file_unit(ctx.unit);
+            let fu = self.file_unit(ctx.text);
             let mut known: Vec<String> = words().keywords_in(&version).map(|k| k.name.clone()).collect();
             if let Some(f) = fu {
                 known.extend(self.units[f].aliases.keys().filter_map(|a| a.strip_prefix('@').map(String::from)));
@@ -1999,7 +2009,7 @@ impl<'p> Interp<'p> {
                 return o.clone();
             }
         }
-        let std = self.word(name, ctx.unit);
+        let std = self.word(name, ctx.text);
         if words().is_subobject(&std) {
             std
         } else {
@@ -2228,7 +2238,7 @@ impl<'p> Interp<'p> {
             for a in &objs {
                 let r = a.role.clone().unwrap();
                 // a quoted role is the name itself; an unquoted one may be an alias of the slot name (16.5)
-                let role = if a.role_quoted { r.clone() } else { self.word(&r, ctx.unit) };
+                let role = if a.role_quoted { r.clone() } else { self.word(&r, ctx.text) };
                 if !rest.iter().any(|p| p.name == role) {
                     let more = if !a.role_quoted && !r.is_ascii() { "; is an alias package not loaded?" } else { "" };
                     return self.fail(
@@ -2571,7 +2581,7 @@ impl<'p> Interp<'p> {
                     if n.quoted {
                         n.name.clone()
                     } else {
-                        self.word(&n.name, ctx.unit)
+                        self.word(&n.name, ctx.text)
                     }
                 }
             };
@@ -2660,7 +2670,7 @@ impl<'p> Interp<'p> {
         if let ParamType::Enum(vals) = &sp.ty {
             let v = match &val {
                 // a value passed into a definition is read with the aliases of the file that wrote it (16.5)
-                Lit::Str(s) => Lit::Str(WStr::new(&self.word(s.as_str(), s.unit.unwrap_or(ctx.unit)), s.unit)),
+                Lit::Str(s) => Lit::Str(WStr::new(&self.word(s.as_str(), s.unit.unwrap_or(ctx.text)), s.unit)),
                 other => other.clone(),
             };
             let ok = vals.iter().any(|x| match (x, &v) {
@@ -2771,7 +2781,7 @@ impl<'p> Interp<'p> {
                 self.fail(ctx, codes::REF_HOLE_NOT_A_PARAM, format!("?{name} is not in the parameter list (6.10)"), off)
             }
             Value::Word(w) => {
-                let std = self.word(w, ctx.unit);
+                let std = self.word(w, ctx.text);
                 match std.as_str() {
                     "true" => Ok(Some(Lit::Bool(true))),
                     "false" => Ok(Some(Lit::Bool(false))),

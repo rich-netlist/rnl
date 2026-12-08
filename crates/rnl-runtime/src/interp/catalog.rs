@@ -223,7 +223,7 @@ impl Interp<'_> {
             if !self.rules.contains(&m.key(pu)) {
                 continue;
             }
-            let Some((definition, symbol)) = self.usage_symbol_form(pu, &m.m) else { continue };
+            let Some((definition, symbol)) = self.usage_symbol_form(self.text_unit(pu, m.rec), &m.m) else { continue };
             let definition = self.defined(pu, &definition, |o| matches!(o, ObjData::Definition(_)));
             let symbol = self.defined(pu, &symbol, |o| matches!(o, ObjData::Symbol(_)));
             if let (Some(definition), Some(symbol)) = (definition, symbol) {
