@@ -59,6 +59,8 @@ async function start() {
   setRnlOnly(load("rnl-only", false));
   // the text is read, not edited, until the user says (editor.js); the native menu starts checked
   setCheck("toggle-edit", false);
+  // and Use Outdated Layouts is off at start, as the language reads (outdated-layouts.js)
+  setCheck("toggle-outdated-layouts", false);
   setIndexHeight(load("index-height", 260));
   // the grid: dots at the integer points, and no axes, since the origin means nothing in particular
   setGrid({

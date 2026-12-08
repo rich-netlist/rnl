@@ -25,10 +25,12 @@ export async function openLibraryFolder() {
   try {
     const picked = await shell.pickLibrary();
     if (!picked) return;
-    // the manifest is one of the JSON files of the folder itself, not of a folder in it
-    const candidates = picked.manifests
-      .filter((f) => folderOf(f.path) === picked.root && f.size <= MANIFEST_BYTES)
-      .sort((a, b) => a.path.localeCompare(b.path));
+    // the manifest is one of the JSON files of the folder itself, not of a folder in it; one too large to be a
+    // manifest is not read, and the user is told of it
+    const own = picked.manifests.filter((f) => folderOf(f.path) === picked.root).sort((a, b) => a.path.localeCompare(b.path));
+    const candidates = own.filter((f) => f.size <= MANIFEST_BYTES);
+    const tooLarge = own.filter((f) => f.size > MANIFEST_BYTES).map((f) => f.name).join(", ");
+    const notRead = tooLarge ? m`${tooLarge}: larger than 256 MB, the most a library's manifest may be, so not read.` : "";
     if (candidates.length > MOST_CANDIDATES) {
       throw new Error(m`The folder has ${candidates.length} JSON files, more than the ${MOST_CANDIDATES} looked at for a library's manifest.`);
     }
@@ -39,10 +41,15 @@ export async function openLibraryFolder() {
       catch { continue; }
       if (json && typeof json === "object" && json.format === 2 && json.units) found.push({ file, json });
     }
-    if (!found.length) throw new Error(m("The folder has no library manifest: a JSON file of format 2 with units, in the folder itself."));
-    const one = found.length === 1 ? found[0] : await choose({
+    if (!found.length) {
+      const none = m("The folder has no library manifest: a JSON file of format 2 with units, in the folder itself.");
+      throw new Error(notRead ? `${none} ${notRead}` : none);
+    }
+    // (with a file not read, the user chooses even the one manifest found, and is told why the other is not offered)
+    const one = found.length === 1 && !notRead ? found[0] : await choose({
       title: m("Open Library Folder"),
-      text: m`The folder has ${found.length} library manifests. Choose the one to open.`,
+      text: [found.length === 1 ? m("The folder has 1 library manifest. Choose it to open it.")
+        : m`The folder has ${found.length} library manifests. Choose the one to open.`, notRead].filter(Boolean).join(" "),
       items: found.map((x) => ({ label: x.file.name, value: x })),
     });
     if (!one) return;

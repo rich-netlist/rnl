@@ -30,6 +30,14 @@ export function setConstraintsWanted(wanted) {
   constraintsWanted = wanted;
 }
 
+// whether the layout of a record of the solver made for a circuit that has changed since is shown all the same: the
+// core's `ignore_circuit`, which every shell reads with (Solve > Use Outdated Layouts, outdated-layouts.js)
+export let outdatedLayouts = false;
+
+export function setOutdatedLayouts(on) {
+  outdatedLayouts = on;
+}
+
 export function setSelected(o, asUsage = false) {
   selected = o;
   selectedAsUsage = o !== null && asUsage;

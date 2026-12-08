@@ -96,6 +96,36 @@ test("File > Open Library Folder takes the manifest from the folder's own JSON f
   expect(await shown(page)).toEqual({ path: "/w/lib/benches/tb/tb.sp", unit: "tb" });
 });
 
+test("File > Open Library Folder says which JSON file is too large to be a manifest, and does not read it", async ({ page, viewer }) => {
+  await openDesktop(page, viewer);
+  const choose = (manifests) => page.evaluate(({ text, manifests }) => {
+    window.library.read = [];
+    window.library.folder = {
+      root: "/w/lib",
+      manifests: manifests.map(([path, size]) => ({ path, name: path.slice("/w/lib/".length), size,
+        read: async () => { window.library.read.push(path); return text; } })),
+    };
+    window.viewer.command("open-library");
+  }, { text: JSON.stringify(MANIFEST), manifests });
+  const large = 256 * 1024 * 1024 + 1;
+  // alone: there is no manifest, and the file too large is named
+  await choose([["/w/lib/huge.json", large]]);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("The folder has no library manifest");
+  await expect(dialog).toContainText("huge.json: larger than 256 MB");
+  expect(await page.evaluate(() => window.library.read)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // beside a manifest: the user is asked, told why the other is not offered, and opens the one found
+  await choose([["/w/lib/library.json", 100], ["/w/lib/huge.json", large]]);
+  await expect(dialog).toContainText("The folder has 1 library manifest.");
+  await expect(dialog).toContainText("huge.json: larger than 256 MB");
+  expect(await page.evaluate(() => window.library.read)).toEqual(["/w/lib/library.json"]);
+  await expect(dialog.getByRole("option", { name: "library.json" })).toHaveAttribute("aria-selected", "true");
+  await viewer.build(() => dialog.getByRole("button", { name: "Open" }).click());
+  expect(await shown(page)).toEqual({ path: "/w/lib/benches/tb/tb.sp", unit: "tb" });
+});
+
 test("the desktop shell gives a unit's bindings, leaves and folders to its readings, solves and images, and none to another netlist", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy", { platform: "desktop" });
   const sent = await page.evaluate(async (manifest) => {

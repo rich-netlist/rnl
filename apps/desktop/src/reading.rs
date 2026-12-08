@@ -24,8 +24,9 @@ use crate::units::Unit;
 use crate::{formats, library, load_progress, settings};
 
 /// The source a reading is of, as the page names it: the netlist at `path`, or the text held as the file `name`; the
-/// edits over its files; the file pool, Auto Include and the formats set for files; and when it is a unit of a library
-/// read in place, what the unit's builds take besides its files (units.rs).
+/// edits over its files; the file pool, Auto Include and the formats set for files; when it is a unit of a library read
+/// in place, what the unit's builds take besides its files (units.rs); and whether a record of the solver made for a
+/// circuit that has changed takes effect all the same (Solve > Use Outdated Layouts, 17).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
@@ -37,6 +38,7 @@ pub struct Source {
     auto_include: Option<bool>,
     formats: Option<formats::Formats>,
     unit: Option<Unit>,
+    ignore_circuit: Option<bool>,
 }
 
 /// The texts of the files that the answer of the reading to show left out (`read_file` with `keep` and `later`), by path
@@ -87,15 +89,25 @@ fn texts_of(
 }
 
 /// The settings of a reading of `source` besides the texts of its files, which the reading cache is used for: the entry,
-/// the file pool, Auto Include, the formats and the unit.
+/// the file pool, Auto Include, the formats, the unit and Use Outdated Layouts.
 fn cache_key(source: &Source) -> String {
-    serde_json::json!([source.path, source.name, source.pool, source.auto_include, source.formats, source.unit])
-        .to_string()
+    serde_json::json!([
+        source.path,
+        source.name,
+        source.pool,
+        source.auto_include,
+        source.formats,
+        source.unit,
+        source.ignore_circuit.unwrap_or(false)
+    ])
+    .to_string()
 }
 
-/// What every reading of a source is made with: the formats set for its files, and a unit's bindings and leaves.
-fn base_options(formats: formats::Formats, unit: Option<&Unit>) -> BuildOptions {
+/// What every reading of a source is made with: the formats set for its files, a unit's bindings and leaves, and
+/// whether a record of the solver made for a circuit that has changed takes effect all the same.
+fn base_options(formats: formats::Formats, unit: Option<&Unit>, ignore_circuit: bool) -> BuildOptions {
     let mut base = BuildOptions { formats, ..BuildOptions::default() };
+    base.runtime.ignore_circuit = ignore_circuit;
     if let Some(unit) = unit {
         base.runtime.bindings = unit.bindings();
         base.runtime.leaves = unit.leaves.clone();
@@ -127,7 +139,7 @@ async fn with_files<T: Send + 'static>(
     let library = library.snapshot()?;
     tauri::async_runtime::spawn_blocking(move || {
         let read = move |drawn: &mut Drawn| {
-            let Source { path, name, text, edits, pool, auto_include, formats, unit } = source;
+            let Source { path, name, text, edits, pool, auto_include, formats, unit, ignore_circuit } = source;
             let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
             let pool = pool.unwrap_or_default();
             let disk = Unit::provider(unit.as_ref(), &paths);
@@ -136,7 +148,7 @@ async fn with_files<T: Send + 'static>(
             let index = library.with_edits(&held, &layered);
             let files =
                 rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
-            let base = base_options(formats.unwrap_or_default(), unit.as_ref());
+            let base = base_options(formats.unwrap_or_default(), unit.as_ref(), ignore_circuit.unwrap_or(false));
             match &progress {
                 Some((window, id)) => {
                     let provider = load_progress::LoadingProvider::new(&files, window, Some(id));
@@ -390,7 +402,7 @@ mod tests {
         )
         .unwrap();
         let read = |unit: Option<&Unit>| {
-            let options = options(&base_options(Default::default(), unit), None, false);
+            let options = options(&base_options(Default::default(), unit, false), None, false);
             rnl_view::build_file("/w/tb/tb.sp", "tb.sp", &disk, &options).unwrap().document
         };
         let bound = |d: &rnl_view::Document| -> Vec<_> {
@@ -402,6 +414,27 @@ mod tests {
         assert!(doc.diagnostics.iter().all(|d| d.severity != "error"), "{:?}", doc.diagnostics);
         // the same netlist opened alone binds nothing
         assert!(bound(&read(None)).is_empty());
+    }
+
+    #[test]
+    fn a_layout_solved_for_a_circuit_that_has_changed_is_shown_only_with_use_outdated_layouts() {
+        // R1's place, written by the solver for another circuit
+        const SOLVED: &str = "* t\nR1 a b 1k\nR2 b 0 1k\n\
+            * @RNL(type=\"generated\", priority=\"high\", circuit=\"0000000000000000\") {\n*   #R1 @PLACE(4, 0)\n* }\n.end\n";
+        let disk = MemoryProvider::new().with("/w/t.sp", SOLVED);
+        let read = |ignore_circuit: bool| {
+            let options = options(&base_options(Default::default(), None, ignore_circuit), None, false);
+            rnl_view::build_file("/w/t.sp", "t.sp", &disk, &options).unwrap().document
+        };
+        let r1_unplaced =
+            |d: &rnl_view::Document| d.levels[0].unplaced.iter().any(|u| u.name.eq_ignore_ascii_case("r1"));
+        let outdated = |d: &rnl_view::Document| d.diagnostics.iter().any(|d| d.name == "generated-circuit-changed");
+        // as the language reads it: the record takes no effect, with the hint
+        let doc = read(false);
+        assert!(r1_unplaced(&doc) && outdated(&doc), "{:?}", doc.diagnostics);
+        // with Use Outdated Layouts: R1 is where the record puts it, with no hint
+        let doc = read(true);
+        assert!(!r1_unplaced(&doc) && !outdated(&doc), "{:?}", doc.diagnostics);
     }
 
     #[test]

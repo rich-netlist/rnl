@@ -376,6 +376,27 @@ test("File > Open and Open Library Folder open a library chosen on the machine; 
   expect(await served(page, join(work, "bad", "bad.json"))).toBe(403);
 });
 
+test("Use Outdated Layouts shows a layout solved for an earlier circuit, which the netlist alone does not, and is not kept", async ({ page }) => {
+  const file = join(work, "proj", "sim", "outdated.sp");
+  writeFileSync(file, "* outdated\nR1 a b 1k\nR2 b 0 1k\n* @RNL(type=\"generated\", priority=\"high\", circuit=\"0000000000000000\") {\n*   #R1 @PLACE(4, 0)\n* }\n.end\n");
+  server.kill();
+  ({ child: server, base, address } = await start(file));
+  await open(page);
+  await shows(page, "outdated.sp");
+  const state = () => page.evaluate(() => ({
+    unplaced: window.viewer.doc.levels[0].unplaced.map((u) => u.name.toLowerCase()),
+    outdated: window.viewer.doc.diagnostics.filter((d) => d.name === "generated-circuit-changed").length,
+  }));
+  expect(await state()).toEqual({ unplaced: ["r1", "r2"], outdated: 1 });
+  await page.evaluate(() => window.viewer.command("toggle-outdated-layouts"));
+  await page.waitForFunction(() => window.viewer.doc?.levels[0].unplaced.length === 1);
+  await shows(page, "outdated.sp");
+  expect(await state()).toEqual({ unplaced: ["r2"], outdated: 0 });
+  // held for the window alone: the settings file has nothing of it
+  const settings = existsSync(join(work, "settings.json")) ? readFileSync(join(work, "settings.json"), "utf8") : "{}";
+  expect(Object.keys(JSON.parse(settings)).filter((k) => /outdated|circuit/i.test(k))).toEqual([]);
+});
+
 test("the settings are kept in a file of the user's own, and survive the program", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("toggle-currents"));

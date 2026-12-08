@@ -5,6 +5,7 @@ import { languageFor, m, locale, setLanguage, setText, translate, uiLanguages } 
 // whether it comes from the platform's menu, the HTML menu bar or a key.
 
 import { addPath, includeFiles, reloadLibrary, toggleAutoInclude } from "./pool.js";
+import { toggleOutdatedLayouts } from "./outdated-layouts.js";
 import { setBackground } from "./background.js";
 import { inform } from "./dialog.js";
 import { cancelGesture, fit, pan, zoomCenter } from "./drawing.js";
@@ -192,6 +193,7 @@ export function command(id, options = {}) {
     case "toggle-layout": return toggleLayout();
     case "toggle-skeleton-symbols": return toggleSkeletonSymbols();
     case "toggle-skeleton-wires": return toggleSkeletonWires();
+    case "toggle-outdated-layouts": return toggleOutdatedLayouts();
     case "check-updates": checkForUpdates(); break;
     case "public-packages": bundledPackagesHelp(); break;
     case "about": about(); break;

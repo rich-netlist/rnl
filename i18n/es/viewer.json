@@ -845,5 +845,8 @@
   "Downloading the solver…": "Descargando el solucionador…",
   "Preparing the solver…": "Preparando el solucionador…",
   "{0} of {1} MB": "{0} de {1} MB",
-  "{0} MB": "{0} MB"
+  "{0} MB": "{0} MB",
+  "Use &Outdated Layouts": "Usar disposiciones &obsoletas",
+  "Use Outdated Layouts": "Usar disposiciones obsoletas",
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "Para mostrar de todos modos la disposición resuelta para el circuito anterior: Resolver › Usar disposiciones obsoletas. "
 }

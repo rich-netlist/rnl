@@ -845,5 +845,8 @@
   "Downloading the solver…": "Solver wird heruntergeladen…",
   "Preparing the solver…": "Solver wird vorbereitet…",
   "{0} of {1} MB": "{0} von {1} MB",
-  "{0} MB": "{0} MB"
+  "{0} MB": "{0} MB",
+  "Use &Outdated Layouts": "Ve&raltete Layouts verwenden",
+  "Use Outdated Layouts": "Veraltete Layouts verwenden",
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "Um das für die frühere Schaltung gelöste Layout dennoch anzuzeigen: Lösen › Veraltete Layouts verwenden. "
 }

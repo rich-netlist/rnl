@@ -919,9 +919,9 @@ body[data-background="dark"] .module-card, body[data-background="dark"] .entry-c
 .diag.open .details { display: block; }
 .diag .details .msg { display: block; overflow-wrap: anywhere; }
 .diag .details .more { display: block; color: var(--muted); overflow-wrap: anywhere; }
-/* the hint to look for a package is a line of its own, under the problem it is about */
-.diag.package-hint .sev { grid-column: 2; }
-.diag.package-hint .msg { grid-column: 3 / -1; }
+/* the hint to look for a package, and the one to use outdated layouts, are a line of their own, under the problem they are about */
+.diag.package-hint .sev, .diag.outdated-hint .sev { grid-column: 2; }
+.diag.package-hint .msg, .diag.outdated-hint .msg { grid-column: 3 / -1; }
 @supports (grid-template-columns: subgrid) {
   .diags { display: grid; grid-template-columns: 16px max-content max-content max-content minmax(0, 1fr) max-content; column-gap: 6px; }
   .diag { grid-column: 1 / -1; grid-template-columns: subgrid; }

@@ -90,6 +90,7 @@ test.describe("on the desktop", () => {
     expect(solve.map(([id]) => id)).toEqual([
       "solve", "solve-all", "solve-respace", "solve-respace-all", "solve-close", "solve-save", "solve-save-utf8",
       "toggle-layout", "toggle-skeleton-symbols", "toggle-skeleton-wires",
+      "toggle-outdated-layouts",
       "solve-settings",
     ]);
     expect(solve.at(-1)).toEqual(["solve-settings", "S&ettings..."]);
