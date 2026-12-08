@@ -25,16 +25,12 @@ on:
       - "Cargo.lock"
       - "tests/viewer/package*.json"
       - ".github/workflows/local-windows-macos.yml"
+  # a pull request of the local program itself only: these packages are not released, and a macOS runner can be long to come,
+  # so the core's and the page's pull requests do not wait on it; a break they make shows on main, the same day
   pull_request:
     paths:
       - "apps/local/**"
-      - "apps/viewer-ui/**"
-      - "apps/web/**"
-      - "i18n/**"
-      - "crates/**"
-      - "Cargo.toml"
       - "Cargo.lock"
-      - "tests/viewer/package*.json"
       - ".github/workflows/local-windows-macos.yml"
   workflow_dispatch:
 
