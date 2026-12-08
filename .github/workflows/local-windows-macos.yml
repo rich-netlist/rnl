@@ -95,11 +95,28 @@ jobs:
           cargo test --locked
           cargo build --release --locked
           target/release/${{ matrix.exe }} --version
+      # The program answers each request on a connection of its own (Connection: close), and a page reads some 250 files, so
+      # the page tests open thousands of loopback connections in a few minutes. Windows gives connections 16384 ports
+      # (49152-65535) by default, and one of the tests' requests then failed now and again with net::ERR_NO_BUFFER_SPACE
+      # (WSAENOBUFS), leaving its page unready: the range is made wider for them, as a workstation's often is.
+      - name: Give the page tests' connections more ports (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          netsh int ipv4 show dynamicport tcp
+          netsh int ipv4 set dynamicport tcp start=10000 num=55535
+          netsh int ipv4 show dynamicport tcp
       - name: Test the page against the program, in Chromium and WebKit
         working-directory: apps/local
         env:
           RNL_LOCAL_BIN: ${{ github.workspace }}/apps/local/target/release/${{ matrix.exe }}
         run: npx --prefix ../../tests/viewer playwright test --config playwright.config.mjs --project chromium --project webkit
+      # (the loopback connections the tests left, by state: TIME_WAIT is what holds a port after a connection)
+      - name: The connections left after the page tests
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          netstat -an -p tcp | Select-String '127\.0\.0\.1' | ForEach-Object { ($_ -split '\s+')[-1] } | Group-Object | Sort-Object Count -Descending | Format-Table Name, Count
       - name: Keep browser evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
