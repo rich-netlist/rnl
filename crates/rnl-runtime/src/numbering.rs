@@ -13,8 +13,10 @@
 //!   reference follow: a host instance or net by its name (`#M1`, `&out`), a terminal by its owner
 //!   and its number (`#M1:1`), an RNL object by its name or its number (`%x`, `%#3`).
 //!
-//! The check is the first 16 hexadecimal digits, in lower case, of the SHA-256 of these lines in
-//! UTF-8, each ended by a line feed ([`check`]). SHA-256 is implemented here, without a dependency.
+//! The check is the 64-bit FNV-1a hash of these lines in UTF-8, each ended by a line feed, written
+//! as 16 hexadecimal digits in lower case ([`check`]), the function of the circuit check (17).
+//! SHA-256, which the check used before, is still implemented here, without a dependency, for the
+//! tools that key files by their text.
 //!
 //! An interpretation gives the numbers of each drawn level in
 //! [`crate::Interpretation::numbering`], whatever its version: a writer that appends the record of
@@ -71,15 +73,26 @@ pub fn level_check(i: &Interpretation, level: usize) -> Option<&str> {
     Some(n.records.last().map_or(&n.check, |r| &r.check))
 }
 
-/// The check of some lines (5.9): the first 16 hexadecimal digits, in lower case, of the SHA-256
-/// of the lines in UTF-8, each ended by a line feed.
+/// The check of some lines (5.9): the 64-bit FNV-1a hash of the lines in UTF-8, each ended by a
+/// line feed, as 16 hexadecimal digits in lower case.
 pub fn check(lines: &[String]) -> String {
     let mut text = String::new();
     for l in lines {
         text.push_str(l);
         text.push('\n');
     }
-    hex(&sha256(text.as_bytes()))[..16].to_string()
+    format!("{:016x}", fnv1a(text.as_bytes()))
+}
+
+/// The 64-bit FNV-1a hash of some bytes: from the offset basis `cbf29ce484222325`, for each byte
+/// the exclusive or with it, then the product with the prime `100000001b3`, modulo 2^64.
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// Bytes as hexadecimal digits in lower case.
@@ -158,10 +171,13 @@ mod tests {
 
     #[test]
     fn the_check_is_of_the_lines_each_ended_by_a_line_feed() {
-        // no lines: the check of the empty text
-        assert_eq!(check(&[]), "e3b0c44298fc1c14");
+        // no lines: the check of the empty text, the offset basis of FNV-1a
+        assert_eq!(check(&[]), "cbf29ce484222325");
         let lines = vec!["ab".to_string(), "c".to_string()];
-        assert_eq!(check(&lines), hex(&sha256(b"ab\nc\n"))[..16]);
+        assert_eq!(check(&lines), format!("{:016x}", fnv1a(b"ab\nc\n")));
+        // the worked values of 5.9
+        assert_eq!(check(&["%s @TEXT ( \"x\" )\t%p".to_string()]), "63807b18b9090c51");
+        assert_eq!(check(&["%s @TEXT ( \"x\" )\t%u::p".to_string()]), "073232bfa2642ff0");
         assert_ne!(check(&lines), check(&["abc".to_string()]));
     }
 }

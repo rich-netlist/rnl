@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{Back up}\\Press \textbf{Ctrl+E} or \textbf{Backspace}\\to return to parent level", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{Inspect this level}\\Press \textbf{4}: view block symbol\\Press \textbf{Ctrl+R} / \textbf{Shift+R}: usages & currents", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:4b44e5829e5ee848.66582e2077d066cd", numbering="6300c62b16052c28") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:4b44e5829e5ee848.66582e2077d066cd", numbering="47f4f725a90106b5") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -96,7 +96,7 @@ CL out vss 1p
 *   #M5::position @TEXT("\textbf{Solve & Constraints}\\Press \textbf{7} > Constraints: click one to box it\\Press \textbf{F9}: Solve as a preview", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{Side panels (keys 1-7):} 1 Library | 2 Netlist | 3 Hierarchy | 4 Symbol | 5 Usage | 6 Not drawn | 7 Solve\\More keys: \textbf{Help > Keyboard Shortcuts}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7e6b7fe373073f07.0a35098015a9e3b8", numbering="8f28228291b7918f") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7e6b7fe373073f07.0a35098015a9e3b8", numbering="da35e1179abb7218") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

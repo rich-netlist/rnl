@@ -38,7 +38,7 @@ M5 tail vbias vss  vss nch W=4u L=1u
 *   };
 *   this subcircuit # @SET-SYMBOL to $OTA_SYM
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:edea2dac05e41f41.14af0bb5f0665e12", numbering="d4bd4a77786955a8") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:edea2dac05e41f41.14af0bb5f0665e12", numbering="56da90597e123e0c") {
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %supply_stub_M3_s = $SUPPLY_STUB @ATTACH(gap=3) #M3::s;
 *   %supply_stub_M4_s = $SUPPLY_STUB @ATTACH(gap=3) #M4::s;
@@ -110,7 +110,7 @@ CL  out 0 1p
 *   {#VIP:n #VIP:p} @ORDER("bottom-to-top"); {#VIN:n #VIN:p} @ORDER("bottom-to-top"); {#CL:n #CL:p} @ORDER("bottom-to-top");
 *   at (-0.5, 24) there is a @TEXT("5T OTA testbench") => it @SET-STYLE to $note
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:1019f082cbfead76.49101b3cb2c99489", numbering="827cc78bc7705a03") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:1019f082cbfead76.49101b3cb2c99489", numbering="20438779e5eb4ac3") {
 *   %ground_stub_XU1_vss = $GROUND_STUB @ATTACH(gap=3) #XU1:vss;
 *   %ground_stub_VDD_n = $GROUND_STUB @ATTACH(gap=3) #VDD::n;
 *   %ground_stub_VB_n = $GROUND_STUB @ATTACH(gap=3) #VB::n;

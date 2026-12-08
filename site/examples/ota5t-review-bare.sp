@@ -26,7 +26,7 @@ M5 tail vbias vss  vss nch W=4u L=1u
 *   %amp_group = {%amp %p_inp %p_inn %p_out %p_bias} @GROUP;
 *   {%amp %p_out} @ORDER("left-to-right")
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:edea2dac05e41f41.efd247ad24a049ce", numbering="d4bd4a77786955a8") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:edea2dac05e41f41.efd247ad24a049ce", numbering="56da90597e123e0c") {
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %supply_stub_M3_s = $SUPPLY_STUB @ATTACH(gap=3) #M3::s;
 *   %supply_stub_M4_s = $SUPPLY_STUB @ATTACH(gap=3) #M4::s;

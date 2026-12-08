@@ -50,7 +50,7 @@ Vb bias 0 1.0
 *   #Vin @PLACE(-8, -4) => @ORIENT("R0");
 *   #Vb @PLACE(-13, 5) => @ORIENT("R0");
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:ecb2220828ad190b.ffc36700559c31e7", numbering="5b90ba4d3ac19d33") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:ecb2220828ad190b.ffc36700559c31e7", numbering="4126bd667a370b39") {
 *   %ground_stub_Vdd_n = $GROUND_STUB @ATTACH(gap=1) #Vdd::n;
 *   %ground_stub_Vin_n = $GROUND_STUB @ATTACH(gap=1) #Vin::n;
 *   %ground_stub_Vb_n = $GROUND_STUB @ATTACH(gap=1) #Vb::n;

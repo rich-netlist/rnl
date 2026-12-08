@@ -22,6 +22,7 @@ use crate::geom::{fmt_num, Orient, Pt};
 use crate::interp::obj::{Lit, Priority};
 use crate::markup::{Line, Run};
 use crate::model::PinView;
+use crate::numbering::fnv1a;
 
 /// One effective SOLVER-CONFIG key (14.10). The core passes its literal value unchanged;
 /// a solver validates the keys and values it supports. Source metadata is not hashed.
@@ -1024,16 +1025,6 @@ pub fn written_lit(v: &Lit) -> String {
 }
 
 // ---------------------------------------------------------------------------- the hash (17)
-
-/// The 64-bit FNV-1a hash of some bytes.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
 
 /// The tag of the algorithm that a solver writes (17).
 pub const SIG2: &str = "sig2";

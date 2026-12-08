@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{상위 레벨로 이동}\\\textbf{Ctrl+E} 또는 \textbf{Backspace} 키로\\상위 회로로 돌아가기", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{현재 레벨 살펴보기}\\\textbf{4} 키: 심볼 보기\\\textbf{Ctrl+R} / \textbf{Shift+R}: 용례 및 전류 방향", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:702712085cf383bc.d5363d5d921eb435", numbering="4d5b9147b350c0f6") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:702712085cf383bc.d5363d5d921eb435", numbering="a83cf95fe814259c") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -96,7 +96,7 @@ CL out vss 1p
 *   #M5::position @TEXT("\textbf{풀기 및 제약}\\\textbf{7} > 제약: 항목 클릭 시 도면에 강조\\\textbf{F9}: 미리보기로 풀기", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{사이드 패널 (1-7):} 1 라이브러리 | 2 넷리스트 | 3 계층 | 4 심볼 | 5 용례 | 6 미표시 | 7 풀기\\전체 단축키: \textbf{도움말 > 키보드 단축키}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9d3e7a674862e82e.bdb0eea950999ad4", numbering="8b16bb30c99bfa4c") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9d3e7a674862e82e.bdb0eea950999ad4", numbering="8e7cbf50701dcf7b") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

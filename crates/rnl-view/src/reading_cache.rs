@@ -475,7 +475,7 @@ mod tests {
         R4 a 0 1k\n\
         C2 a 0 1p\n\
         * @RNL { #R1 @PLACE(0, 0); {#R4 #C2} @AS $PARALLEL_HORIZONTAL; {#R1:2 #R2:1 #R3:1} @ROUTE-OBJECT }\n\
-        * @RNL(type=\"generated\", priority=\"high\", author=\"rnl-solver 0.1\", hash=\"sig2:56b05b841fd87eed.93f2018247edcd14\", numbering=\"b42673d973bb674b\") {\n\
+        * @RNL(type=\"generated\", priority=\"high\", author=\"rnl-solver 0.1\", hash=\"sig2:56b05b841fd87eed.93f2018247edcd14\", numbering=\"e250be45e55ecf9a\") {\n\
         *   %ground_stub_R2_n = $GROUND_STUB @ATTACH(gap=3) #R2::n;\n\
         *   %ground_stub_R3_n = $GROUND_STUB @ATTACH(gap=3) #R3::n;\n\
         *   %ground_stub_C1_n = $GROUND_STUB @ATTACH(gap=3) #C1::n;\n\
@@ -559,7 +559,7 @@ mod tests {
         * @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); @USE-PACKAGE(name=\"p\", version=\"1.0\", path=\"p.rnl\") }\n\
         R1 a 0 1k\n\
         * @RNL { #R1 @PLACE(0, 0); $D @ATTACH #R1::p }\n\
-        * @RNL(type=\"generated\", priority=\"high\", author=\"rnl-solver 0.1\", hash=\"sig2:606d74f585ced2a4.fbaeddf165fc2077\", numbering=\"98bd0b9d3f870978\") {\n\
+        * @RNL(type=\"generated\", priority=\"high\", author=\"rnl-solver 0.1\", hash=\"sig2:606d74f585ced2a4.fbaeddf165fc2077\", numbering=\"c6647f835d753915\") {\n\
         *   %ground_stub_R1_n = $GROUND_STUB @ATTACH(gap=3) #R1::n;\n\
         *   %net_label_stub_R1_p = $NET_LABEL_STUB @ATTACH #R1::p;\n\
         *   #R1 @PLACE(-6, 0) => @ORIENT(\"R0\");\n\

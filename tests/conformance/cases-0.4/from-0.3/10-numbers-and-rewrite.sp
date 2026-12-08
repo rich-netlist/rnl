@@ -14,7 +14,7 @@ R2 b 0 1k
 
 
 
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:b8ce203d3de47e22.ffc36700559c31e7", numbering="18b547eba9e450d7") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:b8ce203d3de47e22.ffc36700559c31e7", numbering="cd669d4f565ccf70") {
 *   %ground_stub_R2_n = $GROUND_STUB @ATTACH(gap=1) #R2::n;
 *   #R1 @PLACE(0, 8) => @ORIENT("R0");
 *   #R2 @PLACE(0, 0) => @ORIENT("R0");
