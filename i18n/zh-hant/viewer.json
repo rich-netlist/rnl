@@ -845,5 +845,8 @@
   "Downloading the solver…": "正在下載求解器…",
   "Preparing the solver…": "正在準備求解器…",
   "{0} of {1} MB": "{0} / {1} MB",
-  "{0} MB": "{0} MB"
+  "{0} MB": "{0} MB",
+  "Use &Outdated Layouts": "使用過期佈局(&O)",
+  "Use Outdated Layouts": "使用過期佈局",
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "仍要顯示為先前電路求解的佈局：求解 › 使用過期佈局。"
 }

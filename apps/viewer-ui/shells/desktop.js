@@ -13,6 +13,7 @@ import { fileFormats } from "../formats.js";
 import { libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
 import { unitOf } from "../units.js";
+import { outdatedLayouts } from "../state.js";
 
 let pool = [];
 let poolReady = Promise.resolve();
@@ -62,6 +63,8 @@ function include(dropped) {
 const sessionSource = source => source ? { path: source.path, name: source.name,
   text: source.path && !source.readonly ? undefined : source.text, readonly: source.readonly,
   temporary: source.temporary, ...(source.view ? { view: source.view, entrySource: sessionSource(source.entrySource) } : {}) } : null;
+// Solve > Use Outdated Layouts (outdated-layouts.js): given only when it is on, as the language reads without it
+const circuitArgs = () => (outdatedLayouts ? { ignoreCircuit: true } : {});
 /** What the app reads a source from: the file at its path, or the text it holds as the file of its name. */
 const reading = (source) => source.text === undefined ? { path: source.path } : { name: source.name, text: source.text };
 let openingDrop = false;
@@ -195,7 +198,7 @@ export default {
     await flushSettings();
     await poolReady;
     const args = { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
-      unit: unitArgs(source) };
+      unit: unitArgs(source), ...circuitArgs() };
     const core = await (readingCore ??= invoke("reading_core"));
     const requestId = progress ? crypto.randomUUID() : null;
     let unlisten = null;
@@ -208,7 +211,7 @@ export default {
     return {
       core,
       entry: source.text === undefined ? source.path.replaceAll("\\", "/") : `/${source.name}`,
-      options: { autoInclude: args.autoInclude, formats: args.formats, ...(args.unit ? { unit: args.unit } : {}) },
+      options: { autoInclude: args.autoInclude, formats: args.formats, ...(args.unit ? { unit: args.unit } : {}), ...circuitArgs() },
       async hashes(paths) {
         const wanted = [...new Set(paths.filter((p) => !hashes.has(p)))];
         if (wanted.length) {
@@ -336,7 +339,7 @@ export default {
     await flushSettings();
     await poolReady;
     const args = { level, title, overlays, preview: preview === true, file: source.view ?? null, edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
-      unit: unitArgs(source) };
+      unit: unitArgs(source), ...circuitArgs() };
     return invoke("export_svg", source.text === undefined ? { ...args, path: source.path } : { ...args, name: source.name, text: source.text });
   },
   saveImage: async (name, blob, kind) =>

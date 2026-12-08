@@ -845,5 +845,8 @@
   "Downloading the solver…": "Téléchargement du solveur…",
   "Preparing the solver…": "Préparation du solveur…",
   "{0} of {1} MB": "{0} sur {1} Mo",
-  "{0} MB": "{0} Mo"
+  "{0} MB": "{0} Mo",
+  "Use &Outdated Layouts": "Utiliser les placements &obsolètes",
+  "Use Outdated Layouts": "Utiliser les placements obsolètes",
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "Pour afficher quand même le placement résolu pour le circuit précédent : Résoudre › Utiliser les placements obsolètes. "
 }

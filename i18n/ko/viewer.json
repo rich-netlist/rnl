@@ -845,5 +845,8 @@
   "Downloading the solver…": "솔버 다운로드 중…",
   "Preparing the solver…": "솔버 준비 중…",
   "{0} of {1} MB": "{0} / {1} MB",
-  "{0} MB": "{0} MB"
+  "{0} MB": "{0} MB",
+  "Use &Outdated Layouts": "오래된 레이아웃 사용(&O)",
+  "Use Outdated Layouts": "오래된 레이아웃 사용",
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "이전 회로에 대해 풀이한 레이아웃을 그대로 표시하려면: 풀기 › 오래된 레이아웃 사용. "
 }

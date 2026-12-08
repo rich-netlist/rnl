@@ -25,6 +25,7 @@ import { load } from "../util.js";
 import { sourcePath } from "../source-path.js";
 import { entrySource } from "../visit-source.js";
 import { unitOf, withUnit } from "../units.js";
+import { outdatedLayouts } from "../state.js";
 import { chooseFormat, fileFormats } from "../formats.js";
 import { DEFAULT_CATALOG, readCatalog, readPublicPackage, latestPackages } from "../public-packages.js";
 
@@ -193,7 +194,7 @@ const primed = new WeakSet();
 // the stamps of each Library snapshot (file-results.js libraryStamps), made once
 const stamped = new WeakMap();
 /** The options of a request that change a reading, as the key of one kept has them (file-reading.js). */
-const READING_OPTIONS = ["svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "library_prefix", "formats", "dialect", "bindings", "leaves"];
+const READING_OPTIONS = ["svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "library_prefix", "formats", "dialect", "bindings", "leaves", "ignore_circuit"];
 // The files the core asked for that readers of an entry found, by the entry's path. A reader reads them before its first
 // request, so that a reading is not made twice: once without them, which the core answers by naming them, and once with
 // them (the package files a header names by `path`, which no outline lists). Only the paths are kept: each reader reads
@@ -288,6 +289,9 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
       const full = joined(dir, path);
       return [full.replace(/^\/<pool>(?=\/)/, ""), text];
     })) };
+  // Solve > Use Outdated Layouts: the records of the solver made for a circuit that has changed take effect all the same
+  // (outdated-layouts.js); not given otherwise, as the language reads them
+  if (outdatedLayouts) request.ignore_circuit = true;
   // the parameters of a subcircuit to build with, for showing (params-dialog.js)
   if (bind) request.bind = bind;
   // the constraints of each level, for the Solve view (constraints.js)
@@ -1255,7 +1259,7 @@ export default {
       })());
       // the settings the host document is read with besides the texts (`cachedFor`)
       const cacheKey = JSON.stringify([entry.path, request.formats, request.dialect ?? null, request.auto_include, request.library_prefix, request.pool, request.package_dirs, request.search_paths,
-        request.bindings ?? null, request.leaves ?? null]);
+        request.bindings ?? null, request.leaves ?? null, request.ignore_circuit === true]);
       const asking = (name) => async (r) => {
         stopped();
         const w = await useCore();

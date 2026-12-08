@@ -20,6 +20,7 @@ import { $, span } from "./util.js";
 import { shell } from "./shell.js";
 import { includePublicPackage } from "./pool.js";
 import { matchingPackage, missingPackage } from "./public-packages.js";
+import { toggleOutdatedLayouts } from "./outdated-layouts.js";
 
 /** The severities, the most serious first: the order of the list, and of the counts in the heading. */
 const SEVERITIES = [
@@ -37,9 +38,35 @@ const body = $("problems-body"), ul = $("diags");
 // Keep every row in the model and append another batch as the list is read.
 let rows = [], shown = 0, more = null, frame = 0;
 
-/** The node or nodes of a row of the list: a diagnostic's, with the hint to look for a package it may have, or a geometry hint's. */
+/**
+ * The node or nodes of a row of the list: a diagnostic's, with the hint to look for a package it may have or, after the
+ * first record of the solver made for a circuit that has changed, the one to show its layout all the same; or a geometry
+ * hint's.
+ */
 function nodesOf(row) {
-  return row.geo ? [hintRow(row.item)] : [diagnosticRow(row.item), packageHint(row.item, renderVersion)];
+  if (row.geo) return [hintRow(row.item)];
+  return [diagnosticRow(row.item), packageHint(row.item, renderVersion), row.item === firstOutdated ? outdatedHint() : null];
+}
+
+/** The first problem of the list that says a record of the solver was made for a circuit that has changed (17), or null. */
+let firstOutdated = null;
+
+/** Under it: Solve › Use Outdated Layouts, which shows the layouts of such records all the same, and a button that does. */
+function outdatedHint() {
+  const li = document.createElement("li");
+  li.className = "diag hint outdated-hint";
+  const message = span("msg", m("To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. "));
+  const use = document.createElement("button");
+  use.type = "button";
+  setText(use, m("Use Outdated Layouts"));
+  use.addEventListener("click", async () => {
+    use.disabled = true;
+    try { await toggleOutdatedLayouts(true); }
+    finally { use.disabled = false; }
+  });
+  append(message, use);
+  append(li, span("sev", "hint"), message);
+  return li;
 }
 
 function appendBatch() {
@@ -205,6 +232,7 @@ function refresh() {
   more = null;
   shown = 0;
   rows = listed();
+  firstOutdated = rows.find((r) => !r.geo && r.item.name === "generated-circuit-changed")?.item ?? null;
   ul.replaceChildren();
   body.scrollTop = 0;
   if (isUnchecked(doc)) {

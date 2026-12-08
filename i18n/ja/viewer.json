@@ -845,5 +845,8 @@
   "Downloading the solver…": "ソルバーをダウンロードしています…",
   "Preparing the solver…": "ソルバーを準備しています…",
   "{0} of {1} MB": "{0} / {1} MB",
-  "{0} MB": "{0} MB"
+  "{0} MB": "{0} MB",
+  "Use &Outdated Layouts": "古いレイアウトを使用(&O)",
+  "Use Outdated Layouts": "古いレイアウトを使用",
+  "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "以前の回路向けに求解したレイアウトをそのまま表示するには：［求解］›［古いレイアウトを使用］。"
 }

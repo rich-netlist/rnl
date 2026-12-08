@@ -36,6 +36,7 @@ pub async fn export_svg(
     overlays: rnl_view::OverlayOptions,
     preview: Option<bool>,
     unit: Option<crate::units::Unit>,
+    ignore_circuit: Option<bool>,
 ) -> Result<String, String> {
     let paths = settings.paths()?;
     let solved = if preview == Some(true) {
@@ -48,6 +49,8 @@ pub async fn export_svg(
     // flylines are asked for, so that the export can leave them out as the page shows (export-image.js)
     let mut options =
         rnl_view::BuildOptions { formats: formats.unwrap_or_default(), flylines: true, ..Default::default() };
+    // Solve > Use Outdated Layouts, as the document shown was read (reading.rs)
+    options.runtime.ignore_circuit = ignore_circuit.unwrap_or(false);
     if let Some(unit) = &unit {
         options.runtime.bindings = unit.bindings();
         options.runtime.leaves = unit.leaves.clone();
