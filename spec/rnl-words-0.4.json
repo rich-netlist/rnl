@@ -13,7 +13,8 @@
     "values": [
      "authored",
      "generated",
-     "header"
+     "header",
+     "comment"
     ],
     "default": "authored",
     "affects_interpretation": true,
@@ -76,6 +77,53 @@
      "spectre"
     ],
     "affects_interpretation": true,
+    "since": "0.4"
+   },
+   {
+    "name": "text",
+    "type": "string",
+    "affects_interpretation": false,
+    "since": "0.4"
+   },
+   {
+    "name": "anchor",
+    "type": "string",
+    "affects_interpretation": false,
+    "since": "0.4"
+   },
+   {
+    "name": "id",
+    "type": "string",
+    "affects_interpretation": false,
+    "since": "0.4"
+   },
+   {
+    "name": "by",
+    "type": "string",
+    "affects_interpretation": false,
+    "since": "0.4"
+   },
+   {
+    "name": "time",
+    "type": "string",
+    "affects_interpretation": false,
+    "since": "0.4"
+   },
+   {
+    "name": "status",
+    "type": "enum",
+    "values": [
+     "open",
+     "resolved"
+    ],
+    "default": "open",
+    "affects_interpretation": false,
+    "since": "0.4"
+   },
+   {
+    "name": "reply",
+    "type": "string",
+    "affects_interpretation": false,
     "since": "0.4"
    }
   ]

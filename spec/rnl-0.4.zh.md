@@ -3317,7 +3317,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 
 | 字段 | 取值 | 默认值 | 影响解释 |
 |---|---|---|---|
-| `type` | `"authored"`、`"generated"`、`"header"` | `"authored"` | 是 |
+| `type` | `"authored"`、`"generated"`、`"header"`、`"comment"` | `"authored"` | 是 |
 | `scope` | 字符串 | — | 是 |
 | `priority` | `"disabled"`、`"low"`、`"normal"`、`"high"` | `"normal"` | 是 |
 | `author` | 字符串 | — | 否 |
@@ -3326,6 +3326,13 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 | `circuit` | 字符串 | — | 是 |
 | `modified` | 字符串 | — | 否 |
 | `language` | `"spice"`、`"spectre"` | — | 是 |
+| `text` | 字符串 | — | 否 |
+| `anchor` | 字符串 | — | 否 |
+| `id` | 字符串 | — | 否 |
+| `by` | 字符串 | — | 否 |
+| `time` | 字符串 | — | 否 |
+| `status` | `"open"`、`"resolved"` | `"open"` | 否 |
+| `reply` | 字符串 | — | 否 |
 
 ### A.2 头段记录与包
 

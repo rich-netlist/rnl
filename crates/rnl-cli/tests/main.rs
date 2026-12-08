@@ -24,6 +24,7 @@ mod bus_taps04;
 mod circuit_check;
 mod cli;
 mod coincident_route04;
+mod comment_records;
 mod conflict_sets;
 mod conflicts;
 mod conformance;

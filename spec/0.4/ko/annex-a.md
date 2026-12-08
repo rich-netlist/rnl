@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
+<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
 ## 부록 A 키워드 시그니처(규범적)
 
 이 부록은 단어 목록 `rnl-words-0.4.json`에서 생성되었으며(5.3), 둘이 다를 때는 이 부록의 정오 사항(erratum)이다. 각 키워드가 무엇을 받고 무엇을 내놓는지를 나열하며, 그 의미는 마지막 열에 적힌 절에 있다.
@@ -15,7 +15,7 @@
 
 | 필드 | 값 | 기본값 | 해석에 영향 |
 |---|---|---|---|
-| `type` | `"authored"`, `"generated"`, `"header"` | `"authored"` | 예 |
+| `type` | `"authored"`, `"generated"`, `"header"`, `"comment"` | `"authored"` | 예 |
 | `scope` | 문자열 | — | 예 |
 | `priority` | `"disabled"`, `"low"`, `"normal"`, `"high"` | `"normal"` | 예 |
 | `author` | 문자열 | — | 아니오 |
@@ -24,6 +24,13 @@
 | `circuit` | 문자열 | — | 예 |
 | `modified` | 문자열 | — | 아니오 |
 | `language` | `"spice"`, `"spectre"` | — | 예 |
+| `text` | 문자열 | — | 아니오 |
+| `anchor` | 문자열 | — | 아니오 |
+| `id` | 문자열 | — | 아니오 |
+| `by` | 문자열 | — | 아니오 |
+| `time` | 문자열 | — | 아니오 |
+| `status` | `"open"`, `"resolved"` | `"open"` | 아니오 |
+| `reply` | 문자열 | — | 아니오 |
 
 ### A.2 헤더 레코드와 패키지
 

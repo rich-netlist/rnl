@@ -131,12 +131,13 @@ const MOST_PROBLEMS: usize = 3;
 
 /// Replace the records of `level` in `text`, the text of its file, by `records`, which are RNL
 /// source without comment markers: one or more `@RNL(…) {…}` one after another, the level's whole
-/// new drawing. Taken out are the records written in the level's own text but for a header record,
-/// the authored ones and the solver's, and the records of the solver written for it with scope= in
-/// a level above in the same file ([`generated_for`](super::generated_for)); a record of the solver
-/// for it in another file is not in `text` and stays there. Everything else stays: the header
-/// record, the records of the other levels, host statements, comments, line endings. The new
-/// records go where [`record_line`] puts a record, carried as the reading takes it there
+/// new drawing. Taken out are the records written in the level's own text but for a header record
+/// and the comment records (2.10), the authored ones and the solver's, and the records of the
+/// solver written for it with scope= in a level above in the same file
+/// ([`generated_for`](super::generated_for)); a record of the solver for it in another file is not
+/// in `text` and stays there. Everything else stays: the header record, the comment records, the
+/// records of the other levels, host statements, comments, line endings. The new records go where
+/// [`record_line`] puts a record, carried as the reading takes it there
 /// ([`carrier_at`](super::carrier_at)); `records` with nothing in it only take the old ones out.
 /// `doc` is the reading of `text`, as the places of its records say.
 ///
@@ -190,7 +191,9 @@ pub fn replace_records(
 
     // the old records go wherever they are; the new ones go in at `at`, all at the places of `doc`
     let picked = |k: LevelId, r: &Record| {
-        (k == level && record_type(r) != "header") || (record_type(r) == "generated" && applies_to(doc, k, r, level))
+        // a comment record stays wherever it is: every tool keeps them (2.10)
+        (k == level && !matches!(record_type(r).as_str(), "header" | "comment"))
+            || (record_type(r) == "generated" && applies_to(doc, k, r, level))
     };
     let old: Vec<_> = records_of(doc, file).into_iter().filter(|(k, r)| picked(*k, r)).map(|(_, r)| span(r)).collect();
     let first = first_new_line(text, marker, &old, at);

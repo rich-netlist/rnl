@@ -2,7 +2,7 @@
   "language_version": "0.2",
   "note": "The standard word list as the runtime reads it (5.3): the words, signatures and parameters of the language 0.4, each word added after 0.2 with the version that added it (since; language_version, 0.2, is that of a word without it), and the words that earlier versions had and 0.4 does not (removed), with the sections that replace them. The published list, in another layout, is spec/rnl-words-0.4.json.",
   "header_fields": {
-    "type": {"values": ["authored", "generated", "header"], "affects": true},
+    "type": {"values": ["authored", "generated", "header", "comment"], "affects": true},
     "scope": {"type": "string", "affects": true},
     "priority": {"values": ["disabled", "low", "normal", "high"], "affects": true},
     "author": {"type": "string", "affects": false},
@@ -10,7 +10,14 @@
     "numbering": {"type": "string", "affects": true},
     "circuit": {"type": "string", "affects": true},
     "modified": {"type": "string", "affects": false},
-    "language": {"values": ["spice", "spectre"], "affects": true}
+    "language": {"values": ["spice", "spectre"], "affects": true},
+    "text": {"type": "string", "affects": false},
+    "anchor": {"type": "string", "affects": false},
+    "id": {"type": "string", "affects": false},
+    "by": {"type": "string", "affects": false},
+    "time": {"type": "string", "affects": false},
+    "status": {"values": ["open", "resolved"], "affects": false},
+    "reply": {"type": "string", "affects": false}
   },
   "removed": [{"word": "ROUTE", "what": "keyword", "until": "0.3", "see": "13.7"}, {"word": "x", "what": "value of direction of ORDER and DISTANCE", "until": "0.3", "see": "14.3"}, {"word": "y", "what": "value of direction of ORDER and DISTANCE", "until": "0.3", "see": "14.3"}, {"word": "axis", "what": "parameter of DISTRIBUTE", "until": "0.3", "see": "14.4"}, {"word": "wired", "what": "condition of SELECT-TERMINAL, now of SELECT-PIN", "until": "0.3", "see": "10.2"}],
   "kinds": ["instance", "terminal", "pin", "net", "point", "wire", "usage", "bundle", "text", "annotation", "label"],

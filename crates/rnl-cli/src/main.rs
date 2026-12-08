@@ -154,7 +154,7 @@ replace-records options (FILE may have RNL records already; -o DIR or --in-place
   --records FILE      the new records, RNL source without comment markers: one or more @RNL(...) {...},
                       the level's whole new drawing; needed
   every record of the level in the file that holds it goes, authored or type=\"generated\"; the header
-  record, the records of other levels and every other line stay as they are. The new records are
+  record, the comment records, the records of other levels and every other line stay as they are. The new records are
   written at the end of the level's own text, behind the comment marker of the file. It refuses,
   writing nothing, with a message that begins with the kind of the refusal, and exits with 1, where no
   level has the title or several do, where the level has no place for a record (in a region written

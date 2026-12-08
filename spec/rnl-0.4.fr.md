@@ -3300,7 +3300,7 @@ Note : sinon les règles génératrices d’un paquet, telles que la compléti
 - Pour désactiver une instruction momentanément, encadrez-la dans `/* … */`.
 - **Allers-retours.** RNL ne garantit pas qu’un dessin reste identique après n’importe quelle exportation vers RNL suivie d’une réimportation (Principes 1) ; un exportateur peut choisir d’écrire du RNL exact au niveau des coordonnées (Principes 3). La présente version ne définit ni ce qu’est le RNL exact, ni de critères pour les allers-retours.
 
-<!-- translated from en/annex-a.md sha256:7ab726bdd0a1 -->
+<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
 ## Annexe A Signatures des mots-clés (normative)
 
 La présente annexe est générée à partir de la liste de mots `rnl-words-0.4.json` (5.3) ; en cas de divergence entre les deux, il s’agit d’un erratum. Elle énumère ce que chaque mot-clé reçoit et produit ; ce qu’il signifie figure dans la section nommée dans la dernière colonne.
@@ -3317,7 +3317,7 @@ La présente annexe est générée à partir de la liste de mots `rnl-words-0.4.
 
 | Champ | Valeurs | Valeur par défaut | Affecte l’interprétation |
 |---|---|---|---|
-| `type` | `"authored"`, `"generated"`, `"header"` | `"authored"` | oui |
+| `type` | `"authored"`, `"generated"`, `"header"`, `"comment"` | `"authored"` | oui |
 | `scope` | chaîne | — | oui |
 | `priority` | `"disabled"`, `"low"`, `"normal"`, `"high"` | `"normal"` | oui |
 | `author` | chaîne | — | non |
@@ -3326,6 +3326,13 @@ La présente annexe est générée à partir de la liste de mots `rnl-words-0.4.
 | `circuit` | chaîne | — | oui |
 | `modified` | chaîne | — | non |
 | `language` | `"spice"`, `"spectre"` | — | oui |
+| `text` | chaîne | — | non |
+| `anchor` | chaîne | — | non |
+| `id` | chaîne | — | non |
+| `by` | chaîne | — | non |
+| `time` | chaîne | — | non |
+| `status` | `"open"`, `"resolved"` | `"open"` | non |
+| `reply` | chaîne | — | non |
 
 ### A.2 Enregistrements d’en-tête et paquets
 

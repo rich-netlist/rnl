@@ -149,6 +149,51 @@ fn the_records_of_the_other_levels_stay_with_their_solver_records() {
 }
 
 #[test]
+fn the_comment_records_of_the_level_stay_where_they_are() {
+    // every tool keeps comment records as they are when it writes a file (2.10)
+    let dir = scratch("comments");
+    let comment = "* @RNL(type=\"comment\", anchor=\"#R1\", id=\"k3f9ab\", text=\"Why 1k?\") {
+*   @RECTANGLE {(-2, -3) (10, 6)}
+* }
+";
+    let main = format!(
+        "* top netlist
+* @RNL(type=\"header\") {{ @VERSION(\"0.4\")}}
+R1 a b 1k
+{comment}* @RNL {{ #R1 @PLACE(0, 0) }}
+.end
+"
+    );
+    let entry = netlist(&dir, &[("main.sp", &main)]);
+    let given = dir.join("new.rnl");
+    std::fs::write(
+        &given,
+        "@RNL { #R1 @PLACE(2, 2) }
+",
+    )
+    .unwrap();
+    let out = rnl(&[
+        "replace-records",
+        &entry.to_string_lossy(),
+        "--level",
+        "main.sp",
+        "--records",
+        &given.to_string_lossy(),
+        "--in-place",
+    ]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let want = format!(
+        "* top netlist
+* @RNL(type=\"header\") {{ @VERSION(\"0.4\")}}
+R1 a b 1k
+{comment}* @RNL {{ #R1 @PLACE(2, 2) }}
+.end
+"
+    );
+    assert_eq!(text(&std::fs::read(&entry).unwrap()), want);
+}
+
+#[test]
 fn a_file_of_the_draft_0_4_is_replaced_in_as_well() {
     let dir = scratch("draft-0-4");
     let entry = netlist(&dir, &[("main04.sp", MAIN04), ("v04.inc", V04)]);
