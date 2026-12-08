@@ -17,9 +17,6 @@ use super::{Interp, RecId, UnitId};
 /// The keywords of the marks a comment's body may hold (2.10).
 const MARKS: [&str; 7] = ["TEXT", "LINE", "RECTANGLE", "CIRCLE", "ELLIPSE", "ARC", "BEZIER"];
 
-/// How far the main object of a usage without a symbol is followed down (2.10, 13.6).
-const MAIN_OBJECT_DEPTH: usize = 64;
-
 /// A comment record read in a level, for its list in the model.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingComment {
@@ -360,7 +357,7 @@ impl Interp<'_> {
     }
 
     /// Where the anchor of a comment is in the level as drawn (2.10): one host reference, name or
-    /// net of the level.
+    /// net of the level, or a sub-object of one of them (6.5).
     fn locate(&self, view: &LevelView, anchor: &str) -> Located {
         let ast = crate::syntax::parse_record(&format!("@RNL {{ {anchor} }}"));
         let r = match ast.body.as_ref().map(|b| b.members.as_slice()) {
@@ -378,63 +375,106 @@ impl Interp<'_> {
         };
         let Some(name) = r.name.as_deref() else { return Located::NotFound };
         let d = view.level;
-        match (r.prefix, r.path.as_slice()) {
-            ('&', []) => {
-                let level = &self.doc.levels[d];
-                let key = self.doc.net_key_in(d, name, &level.file);
-                let net = |n: &String| self.doc.net_key_in(d, n, &level.file) == key;
-                if level.ports.iter().any(net) || level.instances.iter().any(|i| i.nodes.iter().any(net)) {
+        if r.prefix == '&' {
+            let level = &self.doc.levels[d];
+            let key = self.doc.net_key_in(d, name, &level.file);
+            let net = |n: &String| self.doc.net_key_in(d, n, &level.file) == key;
+            let found = level.ports.iter().any(net) || level.instances.iter().any(|i| i.nodes.iter().any(net));
+            return match (found, r.path.as_slice()) {
+                (true, []) => {
                     Located::Found { target: format!("&{}", crate::model::quoted(name)), origin: Some((0.0, 0.0)) }
-                } else {
-                    Located::NotFound
                 }
-            }
-            ('#', path) => {
+                _ => Located::NotFound,
+            };
+        }
+        // an instance by the case rule of its file; a `%` name, as written (3.6): a usage, a bundle,
+        // a point or another object the level names
+        let object = match r.prefix {
+            '#' => {
                 let key = self.doc.key_in(d, name);
-                let instance = view.objects.iter().find(|o| match o.kind {
-                    "instance" => o.id.strip_prefix('#').is_some_and(|n| self.doc.key_in(d, n) == key),
-                    _ => o.id == anchor,
-                });
-                let Some(o) = instance else { return Located::NotFound };
-                match path {
-                    [] => Located::Found { target: o.id.clone(), origin: o.at },
-                    [item] if item.sep == Sep::Term && item.sub.is_none() && o.kind == "instance" => {
-                        let level = &self.doc.levels[d];
-                        let Some(k) = level.instances.iter().position(|i| self.doc.key_in(d, &i.name) == key) else {
-                            return Located::NotFound;
-                        };
-                        let names = view.terminal_names.get(k).map(Vec::as_slice).unwrap_or(&[]);
-                        let number = match item.name.parse::<usize>() {
-                            Ok(n) if n >= 1 && n <= names.len() => n,
-                            Ok(_) => return Located::NotFound,
-                            Err(_) => {
-                                let same = |n: &String| {
-                                    if level.case_sensitive {
-                                        *n == item.name
-                                    } else {
-                                        n.eq_ignore_ascii_case(&item.name)
-                                    }
-                                };
-                                match names.iter().position(|n| n.as_ref().is_some_and(same)) {
-                                    Some(p) => p + 1,
-                                    None => return Located::NotFound,
-                                }
-                            }
-                        };
-                        let terminal = format!("{}:{number}", o.id);
-                        let pin = o.pins.iter().find(|p| p.terminals.contains(&terminal));
-                        // a terminal without a pin has no position (2.10)
-                        Located::Found { target: terminal, origin: pin.and_then(|p| p.at) }
-                    }
-                    _ => Located::NotFound,
-                }
+                view.objects.iter().find(|o| {
+                    o.kind == "instance" && o.id.strip_prefix('#').is_some_and(|n| self.doc.key_in(d, n) == key)
+                })
             }
-            ('%', []) => match self.main_position(view, &format!("%{name}"), MAIN_OBJECT_DEPTH) {
+            '%' => view.objects.iter().find(|o| o.id == format!("%{name}")),
+            _ => return Located::NotFound,
+        };
+        match (r.prefix, object, r.path.as_slice()) {
+            ('#', Some(o), []) => Located::Found { target: o.id.clone(), origin: o.at },
+            ('%', _, []) => match self.main_position(view, &format!("%{name}"), self.chain_bound(view)) {
                 Some(origin) => Located::Found { target: anchor.to_string(), origin },
                 None => Located::NotFound,
             },
+            (_, Some(o), [item]) if item.sub.is_none() && item.sep == Sep::Term => {
+                self.anchor_terminal(view, o, &item.name)
+            }
+            (_, Some(o), [item]) if item.sub.is_none() => self.anchor_subobject(view, o, &item.name, anchor),
             _ => Located::NotFound,
         }
+    }
+
+    /// A terminal of an instance or a bundle, `#M1:2` or `#M1:d`, at its pin (6.4, 11.8); a
+    /// terminal without a pin has no position (2.10). A bundle has the terminals of its first
+    /// member.
+    fn anchor_terminal(&self, view: &LevelView, o: &crate::model::ObjectInfo, name: &str) -> Located {
+        let d = view.level;
+        let level = &self.doc.levels[d];
+        // the host instance by its id, as the model writes it (`model::quoted`)
+        let Some(member) = o.host.first() else { return Located::NotFound };
+        let Some(k) = level.instances.iter().position(|i| format!("#{}", crate::model::quoted(&i.name)) == *member)
+        else {
+            return Located::NotFound;
+        };
+        let names = view.terminal_names.get(k).map(Vec::as_slice).unwrap_or(&[]);
+        let number = match name.parse::<usize>() {
+            Ok(n) if n >= 1 && n <= names.len() => n,
+            Ok(_) => return Located::NotFound,
+            Err(_) => {
+                let same = |n: &String| if level.case_sensitive { n == name } else { n.eq_ignore_ascii_case(name) };
+                match names.iter().position(|n| n.as_ref().is_some_and(same)) {
+                    Some(p) => p + 1,
+                    None => return Located::NotFound,
+                }
+            }
+        };
+        let terminal = format!("{}:{number}", o.id);
+        let pin = o.pins.iter().find(|p| p.terminals.contains(&terminal));
+        Located::Found { target: terminal, origin: pin.and_then(|p| p.at) }
+    }
+
+    /// A sub-object of an object of the level, `object::name` (6.5), looked up in the order of 6.5:
+    /// `position`, the object itself; a role of a usage, what fills it; a pin of the object's symbol,
+    /// at the pin; a key of a text, which gives the origin, as other named objects do. Until the
+    /// object has a symbol, a name that may be one of its pins has no position.
+    fn anchor_subobject(&self, view: &LevelView, o: &crate::model::ObjectInfo, name: &str, anchor: &str) -> Located {
+        if name == "position" {
+            return Located::Found { target: o.id.clone(), origin: o.at };
+        }
+        if let Some((_, filled)) = o.attach.iter().find(|(role, _)| role == name) {
+            let origin = self.attach_position(view, filled, self.chain_bound(view));
+            return Located::Found { target: anchor.to_string(), origin };
+        }
+        if let Some(pin) =
+            o.pins.iter().find(|p| p.identity.as_ref().is_some_and(|i| i.names.iter().any(|n| n == name)))
+        {
+            return Located::Found { target: anchor.to_string(), origin: pin.at };
+        }
+        let key = format!("{}::{name}", o.id);
+        if view.texts.iter().any(|t| t.object_id == key) {
+            return Located::Found { target: key, origin: Some((0.0, 0.0)) };
+        }
+        if o.symbol.is_none() {
+            return Located::Found { target: anchor.to_string(), origin: None };
+        }
+        Located::NotFound
+    }
+
+    /// The longest chain of usages, each filling the first role of the next, that a level can have:
+    /// a role is filled by an object made before the usage, so the chain follows the order in which
+    /// the objects are made and never comes back to one of them; it cannot be longer than the
+    /// objects and points of the level (2.10, 13.6).
+    fn chain_bound(&self, view: &LevelView) -> usize {
+        view.objects.len() + view.points.len() + 1
     }
 
     /// Where the marks of a comment on the object `id` start, as 2.10 lists it: None when the level
@@ -449,21 +489,33 @@ impl Interp<'_> {
             return Some(p.at);
         }
         if let Some(o) = view.objects.iter().find(|o| o.id == id) {
-            if o.kind != "usage" || o.symbol.is_some() || o.own_point || depth == 0 {
+            if o.kind != "usage" || o.symbol.is_some() || o.own_point {
                 return Some(o.at);
             }
-            let mut first = o.attach.first().map(|(_, a)| a);
-            while let Some(Attach::Set(members)) = first {
-                first = members.first();
-            }
-            return Some(match first {
-                Some(Attach::Object(main)) => self.main_position(view, main, depth - 1).flatten(),
-                Some(Attach::At(p)) => Some(*p),
-                _ => None,
+            return Some(match o.attach.first() {
+                Some((_, filled)) => self.attach_position(view, filled, depth),
+                None => None,
             });
+        }
+        // a terminal, `#M1:1`, at its pin
+        if let Some(pin) = view.objects.iter().flat_map(|o| &o.pins).find(|p| p.terminals.iter().any(|t| t == id)) {
+            return Some(pin.at);
         }
         let named = view.shapes.iter().any(|s| s.object_id == id) || view.texts.iter().any(|t| t.object_id == id);
         named.then_some(Some((0.0, 0.0)))
+    }
+
+    /// Where what fills a role is: an object or a point, the first member of a set.
+    fn attach_position(&self, view: &LevelView, filled: &Attach, depth: usize) -> Option<Pt> {
+        match filled {
+            Attach::Object(id) if depth > 0 => self.main_position(view, id, depth - 1).flatten(),
+            Attach::At(p) => Some(*p),
+            Attach::Set(members) => members.first().and_then(|m| self.attach_position(view, m, depth)),
+            Attach::Object(_) => {
+                debug_assert!(false, "a chain of main objects that comes back on itself");
+                None
+            }
+        }
     }
 }
 

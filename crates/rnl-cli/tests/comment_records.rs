@@ -258,3 +258,72 @@ fn a_comment_whose_scope_is_not_found_is_kept_with_a_hint() {
     assert_eq!(top.comments.len(), 1);
     assert_eq!((top.comments[0].text.as_str(), top.comments[0].target.as_deref()), ("where?", None));
 }
+
+#[test]
+fn a_pin_named_as_an_anchor_is_found_at_its_place_in_the_symbol() {
+    // `#R1::top` is the pin named top in the symbol of R1, `%u::tip` the pin named tip in the symbol
+    // of the usage u (6.5, 9.2.4); a pin of an object without a position has none (2.10)
+    let text = "* top\nR1 a b 1k\nR2 b 0 1k\n\
+        * @RNL {\n\
+        *   $BOX = @DEFINE-SYMBOL { %top = (0, 3) @PIN(terminal=1); %bottom = (0, -3) @PIN(terminal=2); @RECTANGLE {(-1, -3) (1, 3)} };\n\
+        *   $FLAG = @DEFINE-SYMBOL { %tip = (2, 0) @PIN(terminal=\"t\"); @LINE {(0, 0) (2, 0)} };\n\
+        *   $MARK = @DEFINE(roles=[\"t\"]) {};\n\
+        *   {#R1 #R2} @SET-SYMBOL $BOX;\n\
+        *   #R1 @PLACE(10, 20);\n\
+        *   %u = #R1:2 @AS $MARK => @SET-SYMBOL $FLAG => @PLACE(30, 0)\n\
+        * }\n\
+        * @RNL(type=\"comment\", anchor=\"#R1::top\", text=\"instance pin\") { (1, 1) @TEXT(\"i\") }\n\
+        * @RNL(type=\"comment\", anchor=\"#r1::top\", text=\"instance pin, case\") {}\n\
+        * @RNL(type=\"comment\", anchor=\"%u::tip\", text=\"usage pin\") { (1, 1) @TEXT(\"u\") }\n\
+        * @RNL(type=\"comment\", anchor=\"%u::t\", text=\"usage role\") {}\n\
+        * @RNL(type=\"comment\", anchor=\"#R2::top\", text=\"pin, no position\") { (1, 1) @TEXT(\"n\") }\n\
+        * @RNL(type=\"comment\", anchor=\"#R1::nope\", text=\"no such pin\") {}\n\
+        .end\n";
+    let r = read(text, false);
+    let errors: Vec<_> =
+        r.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).map(|d| r.sink.render(d)).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let level = &r.model.levels[0];
+    let by_text = |t: &str| level.comments.iter().find(|c| c.text == t).unwrap();
+    let pin_at = |id: &str, k: usize| level.objects.iter().find(|o| o.id == id).unwrap().pins[k].at;
+    assert_eq!(by_text("instance pin").origin, Some((10.0, 23.0)));
+    assert_eq!(by_text("instance pin").origin, pin_at("#R1", 0));
+    assert_eq!(by_text("instance pin, case").origin, Some((10.0, 23.0)));
+    assert_eq!(by_text("usage pin").target.as_deref(), Some("%u::tip"));
+    assert_eq!(by_text("usage pin").origin, pin_at("%u", 0));
+    assert!(by_text("usage pin").origin.is_some());
+    // a role of a usage is what fills it: the terminal R1:2, at its pin
+    assert_eq!(by_text("usage role").origin, Some((10.0, 17.0)));
+    assert_eq!(
+        (by_text("pin, no position").target.as_deref(), by_text("pin, no position").origin),
+        (Some("#R2::top"), None)
+    );
+    assert_eq!(by_text("no such pin").target, None);
+    let hints: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Hint).map(|d| (d.1, d.2)).collect();
+    assert_eq!(
+        hints,
+        [(codes::COMMENT_ANCHOR_UNPLACED.to_string(), 16), (codes::COMMENT_ANCHOR_NOT_FOUND.to_string(), 17)]
+    );
+}
+
+#[test]
+fn a_bundle_is_found_by_its_name_and_its_terminals_at_its_pins() {
+    // a bundle is an object the level names: `%x`, compared as written (3.6); its terminals are those
+    // of its first member (11.8)
+    let text = "* top\n.subckt unit in out\nR1 in out 1k\n.ends unit\n\
+        XI0<1> D<1> out unit\nXI0<0> D<0> out unit\n\
+        * @RNL { #XI0<1:0> @BUNDLE => @PLACE(30, 10) => %x }\n\
+        * @RNL(type=\"comment\", anchor=\"%x\", text=\"bundle\") {}\n\
+        * @RNL(type=\"comment\", anchor=\"%x:out\", text=\"bundle terminal\") {}\n\
+        * @RNL(type=\"comment\", anchor=\"%X\", text=\"bundle, other case\") {}\n\
+        .end\n";
+    let r = read(text, false);
+    let level = r.model.levels.iter().find(|l| l.kind == "file").unwrap();
+    let by_text = |t: &str| level.comments.iter().find(|c| c.text == t).unwrap();
+    let bundle = level.objects.iter().find(|o| o.kind == "bundle").unwrap();
+    assert_eq!((by_text("bundle").target.as_deref(), by_text("bundle").origin), (Some("%x"), Some((30.0, 10.0))));
+    let pin = bundle.pins.iter().find(|p| p.terminals.iter().any(|t| t.ends_with(":2"))).unwrap();
+    assert_eq!(by_text("bundle terminal").origin, pin.at);
+    assert!(by_text("bundle terminal").origin.is_some());
+    assert_eq!(by_text("bundle, other case").target, None);
+}
