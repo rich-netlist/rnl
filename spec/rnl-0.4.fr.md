@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:0cc8c8aaa953 -->
+<!-- translated from en/front.md sha256:5a7bc9e2125c -->
 # Norme du langage RNL, version 0.4
 
 RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. Il décrit comment le circuit est dessiné sous forme de schéma et ce que signifient ses parties, tandis que la netlist seule définit le circuit. Ce document est la norme de la version 0.4 du langage.
@@ -8,6 +8,18 @@ RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. 
 - Les principes de RNL figurent dans `rich-netlist.md` (en anglais, texte faisant foi ; traductions : `rich-netlist.<lang>.md`) ; la présente norme s’y réfère sous le nom de « Principes ».
 - Les versions 0.x ne font aucune promesse de compatibilité entre elles (16.1).
 - Ce texte révise la version 0.3 selon le projet de version 0.4 du 2026-11-19 ; l’Annexe D en énumère les modifications.
+
+**Changements dans cette révision de 0.4**, dont chacun peut changer la lecture d’un fichier écrit auparavant :
+
+1. Les enregistrements de niveau supérieur d’un fichier inclus sont des enregistrements du niveau qui l’inclut (6.1). Ses règles y agissent, ses noms en `$` et en `%` sont ceux de ce niveau, et la place de la ligne d’inclusion les ordonne (2.6).
+2. Un nom qu’un fichier postérieur lie à nouveau prend le dessus, avec une indication (6.6).
+3. Parmi les enregistrements du solveur de plusieurs fichiers d’une chaîne d’inclusion, ceux du fichier le plus haut prennent effet (17).
+4. Enregistrements de commentaire, `type="comment"` (2.10).
+5. `circuit` sur les enregistrements du solveur : un enregistrement dont le circuit a changé ne prend pas effet (17).
+6. Dans un enregistrement du solveur, un nom introuvable est un avertissement, non une erreur (7.6, 17).
+7. La vérification `numbering` de 5.9 est calculée avec FNV-1a au lieu de SHA-256. Dans un fichier écrit auparavant, les instructions numérotées sont inactives jusqu’à ce que ses niveaux soient résolus à nouveau.
+8. `hash` n’est plus qu’une indication d’outil ; la norme ne décrit plus ce qu’il couvre (17).
+9. La norme ne nomme plus de suffixes de fichier ; le langage dans lequel un fichier commence, et le fait qu’il soit ou non un fichier de paquet, sont des entrées fournies à l’outil (2.2, 2.7).
 
 ## Sommaire
 
@@ -28,6 +40,7 @@ RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. 
   - [2.7 Fichiers de paquet](#27-fichiers-de-paquet)
   - [2.8 En-tête d’enregistrement](#28-en-tête-denregistrement)
   - [2.9 Fichiers Verilog-A](#29-fichiers-verilog-a)
+  - [2.10 Enregistrements de commentaire](#210-enregistrements-de-commentaire)
 - [3 Structure lexicale](#3-structure-lexicale)
   - [3.1 Caractères](#31-caractères)
   - [3.2 Jetons](#32-jetons)
@@ -165,7 +178,7 @@ RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. 
 - [Annexe C Réservé pour les versions ultérieures (informative)](#annexe-c-réservé-pour-les-versions-ultérieures-informative)
 - [Annexe D Modifications par rapport à la version 0.3 (informative)](#annexe-d-modifications-par-rapport-à-la-version-03-informative)
 
-<!-- translated from en/ch01.md sha256:cd4395e95641 -->
+<!-- translated from en/ch01.md sha256:d31e320416e3 -->
 ## 1 Vue d’ensemble
 
 ### 1.1 Domaine d’application
@@ -283,7 +296,7 @@ Le sens du langage lui-même est énoncé au présent : « l’instruction �
 | clé | key | Le nom d’un texte sur l’objet auquel il est attaché : un TEXT avec `key="wl"` sur M1 est `#M1::wl` (13.3) |
 | mot-clé | keyword | `@` suivi d’un mot en majuscules, tel que `@PLACE`, ou d’un alias déclaré (16.5) ; au plus un par segment (4.1, 5.3) |
 | étiquette | label | Un TEXT attaché à un objet ; il peut se référer aux attributs de l’objet, tels que son nom ou sa valeur (13.3) |
-| niveau | level | Une étendue de texte : le niveau de fichier du fichier principal (le niveau supérieur du circuit), le niveau de fichier d’un fichier inclus, ou une définition de sous-circuit ; chaque paquet est aussi un niveau. Les niveaux forment un arbre par inclusion textuelle (2.6, 6.1) |
+| niveau | level | Une étendue de texte : le niveau de fichier du fichier principal (le niveau supérieur du circuit), ou une définition de sous-circuit ; chaque paquet est aussi un niveau. Les niveaux forment un arbre par inclusion textuelle (2.6, 6.1) |
 | objet local | local object | Un objet nommé dans le corps d’une définition générale ; chaque utilisation possède le sien, désigné de l’extérieur par `%c1::mid` (9.4) |
 | objet principal | main object | L’objet qui remplit le premier rôle d’une utilisation ; les textes s’y réfèrent par l’intermédiaire du rôle (13.6). Une utilisation est dessinée à son point propre, et non à son objet principal (12.1) |
 | membre, segment, instruction | member, segment, statement | Un membre est une partie d’un ensemble séparée par `;`. Un segment est une partie d’un membre séparée par `=>` (un nom seul après `=>` n’est pas un segment, 4.2). Une instruction est un segment comportant un mot-clé, ou un objet dans un segment qui n’en comporte pas (4.2, 5.3) |
@@ -365,7 +378,7 @@ La présente norme ne définit pas comment un solveur choisit parmi les position
 
 **Tests de conformité.** Ils vérifient les erreurs, avec leurs emplacements et la portée de chaque échec, ainsi que la scène résultante. Les avertissements peuvent être vérifiés comme attentes facultatives ; les indications ne sont pas vérifiées (7.6).
 
-<!-- translated from en/ch02.md sha256:d05e3ab5094a -->
+<!-- translated from en/ch02.md sha256:613ac942e732 -->
 ## 2 Incorporation dans l’hôte
 
 ### 2.1 Analyse en deux étapes
@@ -390,8 +403,8 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
   | Hôte | Caractère de commentaire |
   |---|---|
   | La famille SPICE : SPICE3, ngspice, HSPICE, Xyce, LTspice, PSpice, WRspice, Eldo, et les netlists CDL | `*` |
-  | Sections en mode langage Spectre : fichiers `.scs`, ou texte après `simulator lang=spectre` | `//` ou `*` |
-  | Sections en mode langage SPICE de Spectre, y compris les fichiers inclus qui n’ont pas de suffixe `.scs` et ne commencent pas par `simulator lang=spectre` | `*` |
+  | Sections en mode langage Spectre : fichiers qui commencent dans ce mode (ci-dessous), ou texte après `simulator lang=spectre` | `//` ou `*` |
+  | Sections en mode langage SPICE de Spectre : fichiers qui commencent dans ce mode, ou texte après `simulator lang=spice` | `*` |
 
   - `*` est un commentaire dans les deux modes de langage de Spectre. `//` n’est documenté que pour le mode langage Spectre, et ne l’est ni par Eldo ni par CDL.
   - Les lignes d’un même enregistrement peuvent mélanger `//` et `*`. Un outil qui écrit un enregistrement doit suivre les enregistrements déjà présents dans le fichier ; lorsqu’il n’y en a aucun, il écrit `*` en mode SPICE et `//` en mode Spectre.
@@ -410,7 +423,7 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
 - **Endroits lus avec un avertissement :**
   - Les lignes de commentaire entre une instruction et ses lignes de continuation (lignes `+`). Leur sens pour RNL est unique, elles sont donc lues ; mais les hôtes les traitent différemment (PSpice signale une erreur, SPICE 3f4 joint la ligne `+` suivante au commentaire). Elles produisent un avertissement, et les outils ne doivent pas y écrire.
   - Les régions chiffrées écrites en texte clair (`.prot … .unprot`, `protect … unprotect`). Elles sont lues, avec un avertissement : une fois la région chiffrée, les enregistrements auront disparu.
-- **Le langage dans lequel un fichier commence** est une entrée fournie à l’outil. Par défaut le suffixe en décide, `.scs` pour le mode Spectre et tout autre fichier pour le mode SPICE, comme Spectre lui-même le fait ; l’utilisateur peut le modifier pour chaque fichier, y compris les fichiers inclus. Après le début, chaque ligne suit les règles ci-dessus (`simulator lang=`). Savoir quelles lignes sont en mode SPICE et lesquelles en mode Spectre détermine ce sur quoi agissent les enregistrements portant `language` (2.8) ; un outil lit donc chaque fichier dans le langage choisi par son utilisateur ; la manière dont un outil permet à l’utilisateur de choisir ne fait pas partie de la présente norme.
+- **Le langage dans lequel un fichier commence** est une entrée fournie à l’outil, pour chaque fichier, fichiers inclus compris. Après le début, chaque ligne suit les règles ci-dessus (`simulator lang=`). Savoir quelles lignes sont en mode SPICE et lesquelles en mode Spectre détermine ce sur quoi agissent les enregistrements portant `language` (2.8) ; un outil lit donc chaque fichier dans le langage choisi par son utilisateur ; la manière dont un outil permet à l’utilisateur de choisir ne fait pas partie de la présente norme.
 - **Recommandations d’écriture :**
   - RNL ne limite pas la longueur des lignes (2.4). Les générateurs devraient couper les lignes aux espaces blancs, avec au plus 132 caractères par ligne : la limite des anciennes versions de PSpice, la plus stricte parmi les hôtes courants (HSPICE autorise 1024, Eldo 2000). Un adaptateur qui connaît la limite de son hôte suit l’hôte. Lorsqu’un jeton unique ne tient pas sur une ligne, l’outil doit signaler une erreur et ne doit pas l’écrire (les chaînes ne peuvent pas continuer sur la ligne suivante, 3.7).
   - Pour l’encodage, voir 3.1.
@@ -450,11 +463,11 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
 
 - Les niveaux sont découpés par le texte ; leur hiérarchie figure en 6.1 :
   - Le niveau de fichier du fichier principal : ce qui est écrit dans le fichier principal en dehors de tout `.subckt … .ends`. C’est le niveau supérieur du circuit.
-  - Le niveau de fichier de chaque fichier inclus. Les sections de `.lib` sont traitées de la même façon.
+  - Un fichier inclus n’a pas de niveau propre en dehors de ses sous-circuits : les enregistrements de son niveau de fichier appartiennent au niveau qui l’inclut (6.1). Les sections de `.lib` sont traitées de la même façon.
   - Chaque `.subckt … .ends`.
   - Le niveau de fichier de chaque fichier Verilog-A que la netlist importe, et chaque module qu’il contient (2.9).
 - Un enregistrement appartient au niveau dans lequel il est écrit (Principes 2.5).
-- **Ordre entre fichiers.** Un fichier inclus est un niveau à part entière, au-dessous du niveau qui l’inclut (6.1). L’endroit où la ligne d’inclusion est écrite n’affecte donc pas l’ordre, contrairement à USE-PACKAGE (16.2), et les fichiers inclus côte à côte ne s’affectent pas l’un l’autre. Au sein d’un même niveau, l’ordre est celui du texte.
+- **Ordre entre fichiers.** Les enregistrements qu’un fichier inclus apporte dans un niveau viennent à la position de sa ligne d’inclusion dans le texte de ce niveau (6.1) ; entre eux, dans l’ordre de leur fichier. Les fichiers inclus côte à côte sont dans l’ordre de leurs lignes d’inclusion. Les enregistrements des sous-circuits d’un fichier sont dans ces sous-circuits.
 - **scope.** Un enregistrement peut désigner un niveau cible par `@RNL(scope="name")`. Le nom est le nom d’un sous-circuit et désigne la définition de ce sous-circuit. Dans le fichier suivant, le dernier enregistrement est écrit dans le fichier principal et s’applique au sous-circuit `ota` :
 
   ```spice
@@ -478,7 +491,7 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
 
 ### 2.7 Fichiers de paquet
 
-Un paquet peut être écrit sous la forme d’un fichier de paquet distinct, que USE-PACKAGE recherche (16.2). Un fichier de paquet est un fichier RNL pur ; son extension recommandée est `.rnl`, et il est écrit en UTF-8. Ce n’est pas une netlist et il n’est pas chargé par `.include`.
+Un paquet peut être écrit sous la forme d’un fichier de paquet distinct, que USE-PACKAGE recherche (16.2). Un fichier de paquet est un fichier RNL pur écrit en UTF-8, avec PACKAGE dans son enregistrement d’en-tête (2.7, 16.2). Ce n’est pas une netlist et il n’est pas chargé par `.include`. Qu’un fichier soit lu comme fichier de paquet ou comme netlist est une entrée fournie à l’outil, comme l’est le langage dans lequel un fichier commence (2.2).
 
 - Un fichier de paquet est **lu** comme les porteurs d’une netlist (2.2, 2.4), à ceci près que chaque ligne est un porteur, et que le caractère de commentaire et l’espace qui le suit sont tous deux vides :
   - un `@` en début de ligne compte comme ayant une espace avant lui (2.3), de sorte que `@RNL` et les mots-clés peuvent commencer en colonne 1 ;
@@ -509,7 +522,7 @@ Les champs entre les parenthèses de `@RNL(…)` s’appliquent à chaque instru
 ```rnl
 * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}    /* the first record of the file: read as version 0.4 (16.1) */
 * @RNL { %dp1 = #M1(left) #M2(right) #M5(tail) @AS $DIFFERENTIAL_PAIR_N}    /* no type: "authored" */
-* @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:9f3a62c1") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.3") {
 *   #M1 @PLACE(12, 20); #M2 @PLACE(28, 20)
 * }
 * @RNL(author="rnl-editor 0.1") { #M2 @PLACE(x=30, priority="high")}
@@ -517,19 +530,28 @@ Les champs entre les parenthèses de `@RNL(…)` s’appliquent à chaque instru
 
 | Champ | Signification | Affecte l’interprétation |
 |---|---|---|
-| `type` | La sorte d’enregistrement : `"authored"` (par défaut), `"generated"`, `"header"` | oui |
+| `type` | La sorte d’enregistrement : `"authored"` (par défaut), `"generated"`, `"header"`, `"comment"` | oui |
 | `scope` | Le sous-circuit cible (2.6) | oui |
 | `priority` | La priorité par défaut des instructions dans l’enregistrement ; pour AS et ATTACH, uniquement `"disabled"` (14.8) | oui |
 | `author` | L’auteur, l’outil et sa version, la version d’un paquet, etc. ; toute chaîne | non |
-| `hash` | Une empreinte de l’entrée du solveur (chapitre 17) | non |
+| `hash` | Un condensé de l’entrée du solveur, tel que l’outil le calcule ; une simple indication (chapitre 17) | non |
 | `numbering` | La vérification des numéros qu’utilise l’enregistrement (5.9) ; uniquement avec `type="generated"` | oui |
+| `circuit` | La vérification du circuit du niveau pour lequel l’enregistrement du solveur a été fait (chapitre 17) ; uniquement dans un enregistrement portant `type="generated"` | oui |
 | `modified` | L’heure de la dernière modification, une chaîne ISO 8601 | non |
 | `language` | Le langage de netlist sur les sections duquel agit l’enregistrement : `"spice"` ou `"spectre"` (ci-dessous) | oui |
+| `text` | Le commentaire, en texte brut : `\\` est un saut de ligne ; aucun balisage et aucun `${…}` (13.6) n’y sont lus | non |
+| `anchor` | Ce sur quoi porte le commentaire : une référence hôte, un nom ou un net du niveau, tel que `"#M1"`, `"%dp1"`, `"&vout"` ; omis, le niveau | non |
+| `id` | L’identifiant du commentaire, unique parmi les enregistrements de commentaire du fichier | non |
+| `by` | Qui l’a écrit ; peut être vide | non |
+| `time` | Quand, une heure ISO 8601 en UTC, telle que `"2026-12-07T10:02Z"` | non |
+| `status` | `"open"` (par défaut) ou `"resolved"` : l’état de ce seul commentaire | non |
+| `reply` | L’`id` du commentaire auquel il répond | non |
 
 - **type** : les valeurs sont fixes, et chacune a un comportement défini.
   - `"authored"`, par défaut : écrit à la main, par un éditeur ou par une importation.
   - `"generated"` : le résultat du solveur. Lorsque le solveur résout, le niveau est interprété sans les enregistrements portant `type="generated"` : ils n’ajoutent ni objets, ni noms, ni faits, et ne contraignent pas le résultat. La façon dont le solveur les utilise par ailleurs dépend de lui. Ensuite il les remplace en bloc, quel qu’en soit l’auteur et qu’il comprenne ou non leurs instructions : la règle de 16.4 selon laquelle un outil garde tels quels les instructions qu’il ne comprend pas lorsqu’il réécrit ses propres enregistrements ne s’applique pas à ce remplacement. Ce qui doit être retenu est écrit dans un enregistrement d’un autre type. Les fils qu’un éditeur redessine pendant qu’un composant est déplacé sont également des résultats du solveur (14.8, chapitre 17). `type` n’implique aucune priorité : le solveur écrit `priority="high"` explicitement.
   - `"header"` : les réglages du fichier (16.1). L’enregistrement d’en-tête peut être omis. Lorsqu’il est écrit, il se trouve au niveau du fichier, non à l’intérieur de `.subckt` ou d’un module Verilog-A (2.9), et ne porte pas de `scope` ; les enregistrements d’en-tête sont les premiers enregistrements du fichier, au plus un sans `language` et un pour chaque langage (voir `language` ci-dessous). Il contient VERSION (16.1), les alias d’ALIAS et les paquets d’alias d’USE-ALIASES (16.5), les noms de bornes et types de DEVICE (6.12), les paquets à la racine d’USE-PACKAGE (16.3) et les réglages de SOLVER-CONFIG (14.10) ; un fichier de paquet y écrit également PACKAGE (2.7, 16.2). L’enregistrement d’en-tête lui-même est lu en orthographe standard, sans alias (16.5). Un enregistrement d’en-tête écrit après d’autres enregistrements, ou un deuxième sans `language` ou pour le même langage, est une erreur et est ignoré dans son ensemble ; les enregistrements déjà lus ne sont pas réexaminés. Une section de `.lib` qui est lue compte comme un fichier (2.6) : son enregistrement d’en-tête est le premier enregistrement de la section. Un outil écrit l’enregistrement d’en-tête avec un marqueur de commentaire du mode de langage dans lequel il l’écrit (2.2). Lorsque la première instruction d’un fichier vient après une ligne `simulator lang=`, l’enregistrement d’en-tête peut aller juste après cette ligne, dans le mode du reste du fichier, ou avant elle, par exemple à la ligne 2, dans le mode dans lequel commence le fichier ; dans les deux cas il est le premier enregistrement du fichier.
+  - `"comment"` : un enregistrement de commentaire (2.10).
 - **language** fait que l’enregistrement n’agit que sur les objets des sections de ce langage.
   - **Sections** : l’adaptateur divise chaque fichier en sections par mode de langage, d’après `simulator lang=` (2.2). Les valeurs sont `"spice"` pour la famille SPICE, HSPICE et les autres dialectes de SPICE compris, et `"spectre"` ; des versions ultérieures pourront ajouter un langage incompatible avec ceux-ci. Les valeurs sont sensibles à la casse.
   - **Portée nominale** : les niveaux qu’atteint un enregistrement sont les mêmes que sans `language` : un enregistrement écrit dans un niveau atteint ce niveau et les niveaux inférieurs, et un enregistrement dans un paquet atteint les niveaux qui utilisent le paquet (16.2). Parmi ce qu’il atteint, un enregistrement portant `language` n’agit que sur les objets situés dans les sections de son langage ; un enregistrement sans `language` agit sur toutes les sections, donc dans un fichier Spectre il agit aussi sur une section SPICE.
@@ -539,11 +561,18 @@ Les champs entre les parenthèses de `@RNL(…)` s’appliquent à chaque instru
   - **Enregistrements d’en-tête** : un fichier peut comporter un enregistrement d’en-tête sans `language` et, pour chaque langage, un enregistrement d’en-tête avec lui. Ils sont écrits en premier, l’un après l’autre, celui sans `language` en premier. VERSION, PACKAGE, ALIAS et USE-ALIASES ne s’écrivent que dans l’enregistrement d’en-tête sans `language` ; un enregistrement d’en-tête avec `language` ne contient que USE-PACKAGE et DEVICE, qui n’agissent alors que sur les sections de son langage (6.12, 16.2). Tous les enregistrements d’en-tête prennent effet ensemble. Le même paquet écrit dans deux enregistrements d’en-tête avec des versions différentes ou un contenu en ligne différent est une erreur, car un même niveau peut comporter des sections des deux langages et n’utilise un paquet d’un nom donné qu’une seule fois (16.2) : le USE-PACKAGE de l’enregistrement d’en-tête avec `language` échoue, et celui de l’enregistrement d’en-tête sans `language` prend effet pour chaque section ; entre deux enregistrements d’en-tête avec `language`, le plus tardif échoue.
   - Un enregistrement portant `type="generated"` ne peut pas avoir `language` : le solveur résout tout un niveau et remplace ses enregistrements en bloc. Écrit là, `language` est une erreur et est traité comme non écrit.
   - Une valeur que la présente version ne répertorie pas fait que l’enregistrement n’agit sur rien, avec un avertissement qui nomme la valeur la plus proche ; c’est une exception à la règle ci-dessous selon laquelle un champ connu mal écrit est traité comme non écrit, ce qui ferait agir l’enregistrement sur toutes les sections. Les outils qui écrivent `language` écrivent `@VERSION("0.4")` dans l’enregistrement d’en-tête sans `language` (16.1). Les enregistrements nouvellement écrits par des outils n’ont pas de `language` ; les enregistrements qui en ont un sont gardés tels quels (16.4).
-- **Métadonnées** : `author`, `hash` et `modified` n’affectent pas l’interprétation ; le dessin est identique lorsqu’ils sont supprimés. Les outils les utilisent pour décider comment traiter un enregistrement (chapitre 17). Ni `type` ni `author` n’affectent l’ordre de résolution (8.3).
+- **Métadonnées** : `author`, `hash` et `modified` n’affectent pas l’interprétation ; le dessin est identique lorsqu’ils sont supprimés. Les outils les utilisent pour décider comment traiter un enregistrement (chapitre 17). Ni `type` ni `author` n’affectent l’ordre de résolution (8.3). `circuit` et `numbering` ne sont pas des métadonnées : ils décident si des instructions de l’enregistrement prennent effet (5.9, 17).
 - **Erreurs** :
   - Un champ inconnu ne donne qu’un avertissement et est ignoré ; il n’affecte ni l’enregistrement ni les autres champs. Cela laisse place à des extensions ultérieures. Lorsque l’avertissement est émis, il doit nommer le nom de champ le plus proche. Note : en conséquence, un champ mal orthographié qui affecterait l’interprétation (tel que `priorty="low"`) ne reçoit qu’un avertissement, et l’enregistrement prend effet avec la priorité `"normal"` ; les champs de cette sorte ajoutés ultérieurement s’appuient sur la version (16.1) pour signaler aux anciens outils qu’ils sont dépassés.
   - Un champ connu mal écrit (une mauvaise valeur, `numbering` dans un enregistrement dont `type` n’est pas `"generated"` ou qui comporte `scope`, ou le champ écrit deux fois) est une erreur, et le champ est traité comme non écrit : `priority` revient à `"normal"`, `type` à `"authored"`, et les métadonnées sont écartées. L’exception est un `scope` dont la cible est introuvable : les instructions de l’enregistrement n’ont aucun niveau dans lequel être résolues et échouent toutes (2.6). Un champ donné par position est une erreur et est ignoré.
-- Les enregistrements n’ont pas d’identifiants. Les outils retrouvent leurs propres enregistrements par `type`, `author` et les clés des instructions (5.8) ; un objet est référencé depuis un autre enregistrement par son nom, ou, depuis l’enregistrement du solveur, par son numéro (5.9). Les autres remarques s’écrivent en commentaires.
+  - Ce sont des erreurs, et le champ est traité comme non écrit :
+    - `text`, `anchor`, `id`, `by`, `time`, `status` ou `reply` dans un enregistrement dont le `type` n’est pas `"comment"` ;
+    - `priority`, `numbering`, `circuit`, `language` ou `hash` dans un enregistrement de commentaire.
+  - Un `status` qui n’est ni `"open"` ni `"resolved"` est une erreur et est traité comme `"open"`.
+  - Un `circuit` dans un enregistrement dont le `type` n’est pas `"generated"`, ou qui ne compte pas 16 chiffres hexadécimaux, est une erreur, et le champ est traité comme non écrit.
+- Les enregistrements n’ont pas d’identifiants, sauf les enregistrements de commentaire (2.10), qui portent un `id` afin que les réponses puissent y renvoyer.
+- Les outils retrouvent leurs propres enregistrements par `type`, `author` et les clés des instructions (5.8).
+- Un objet est référencé depuis un autre enregistrement par son nom, ou, depuis l’enregistrement du solveur, par son numéro (5.9).
 - Un résultat du solveur n’est pas une proposition qui devrait être adoptée : il prend effet directement, et un résultat périmé ne donne qu’une indication (chapitre 17).
 
 ### 2.9 Fichiers Verilog-A
@@ -588,6 +617,36 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
   - Un module ne donne aucun type à ses instances (6.12) ; DEVICE dans la netlist peut leur en donner un, comme pour d’autres instances.
 - **Versions et paquets.** L’enregistrement d’en-tête d’un fichier Verilog-A est celui d’un fichier inclus : sans lui, ou sans VERSION, le fichier prend la version du fichier qui l’importe (16.1), et son USE-PACKAGE ne s’applique qu’au fichier et à ses modules (16.2).
 - **Écriture.** Un outil écrit `//` dans un fichier Verilog-A, et uniquement l’enregistrement d’en-tête ainsi que les enregistrements des symboles de bloc ; il n’y écrit aucun résultat du solveur (chapitre 17).
+
+### 2.10 Enregistrements de commentaire
+
+```spice
+* @RNL(type="comment", anchor="#M1", id="k3f9", by="reviewer", time="2026-12-07T10:02Z", text="Why W=4u here?") {
+*   @RECTANGLE {(-2, -3) (10, 6)};
+* }
+* @RNL(type="comment", reply="k3f9", by="agent", time="2026-12-07T10:20Z", status="resolved", text="Changed W to 2u") {}
+```
+
+- **Ce que c’est.** Un enregistrement de commentaire contient une remarque sur un objet d’un niveau, ou sur le niveau, écrite par une personne ou par un outil. Ses mots sont dans `text`, et son corps contient des marques dessinées près de ce sur quoi elle porte. Une remarque qui ne porte pas sur le dessin s’écrit dans un commentaire ordinaire de l’hôte.
+- **Corps.**
+  - Il ne contient que des graphismes : TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC et BEZIER, avec leurs paramètres de style (13.3, 13.4), à des coordonnées littérales.
+  - Il ne renvoie à aucun objet : aucune référence hôte, aucun nom en `$` ou en `%`, aucun `_` pour une coordonnée et aucun `${…}` dans un TEXT.
+  - Toute autre instruction est une erreur, et cette instruction n’est pas dessinée ; les autres marques de l’enregistrement le sont.
+  - Le corps peut être vide : le commentaire est alors son seul texte.
+- **Où les marques sont dessinées.** Les coordonnées du corps sont des décalages depuis l’endroit où l’ancre est dessinée ; elles suivent sa translation, non sa rotation ni sa symétrie :
+  - une instance, un faisceau, une broche, ou une borne qui a une broche : depuis son origine ;
+  - une utilisation dessinée avec un symbole (un port, une masse, une étiquette) : depuis son point propre, l’origine de son symbole, où qu’un solveur l’ait placée ;
+  - une utilisation sans symbole, telle que `%dp1` : depuis son objet principal, l’objet qui remplit son premier rôle (1.4 objet principal, 13.6), et ainsi de suite vers le bas lorsque c’est aussi une utilisation ; un net à cet endroit donne des coordonnées absolues ;
+  - un net, ou aucun `anchor` (le niveau) : coordonnées absolues.
+- **Une ancre sans position** dans la lecture (pas encore placée, ou une borne sans broche) : les marques ne sont pas dessinées, et une indication le dit. Elles ne sont jamais dessinées à des coordonnées absolues à la place, de sorte qu’un nouveau symbole ou une nouvelle résolution ne déplace pas un commentaire ailleurs.
+- **Une ancre introuvable** (supprimée ou renommée) : le commentaire est conservé, ses marques ne sont pas dessinées, et une indication le dit. Les outils le montrent comme un commentaire sans cible, avec son `anchor` tel qu’écrit. Un `scope` introuvable est également une indication, non une erreur (2.6).
+- **Neutre.** Un enregistrement de commentaire n’est pas interprété comme du RNL du niveau :
+  - il ne crée aucun objet, ne lie aucun nom, n’énonce aucun fait et ne prend aucun numéro (5.9) ;
+  - il n’est pas une entrée du solveur, ni de son `circuit` ou de son `hash` (chapitre 17) ;
+  - supprimer tous les enregistrements de commentaire laisse le dessin tel qu’il était.
+- **Son propre calque.** Ses marques sont dessinées sur un calque à part, au-dessus du dessin. Aucune règle ne les sélectionne, et aucune règle de style ne les modifie (10, 11). Un export du dessin les omet.
+- **Conservé.** Tout outil conserve les enregistrements de commentaire tels quels lorsqu’il écrit un fichier, où qu’ils soient : dans un niveau qu’il résout, dans un fichier qu’il fait passer à une autre version (16.1), dans un niveau qu’il réécrit. Un enregistrement de commentaire n’est jamais `type="generated"` ; le solveur n’en lit ni n’en écrit aucun.
+- **Fils de discussion.** Un commentaire répond à un autre par `reply`, en nommant son `id`. `status` est celui du commentaire dans lequel il est écrit ; la manière dont une visionneuse montre l’état d’un fil lui appartient. Les commentaires sont ordonnés par `time`, puis par le texte.
 
 <!-- translated from en/ch03.md sha256:20945cfd26f5 -->
 ## 3 Structure lexicale
@@ -877,7 +936,7 @@ Une phrase standard est une instruction sous la forme standard avec du texte lib
 
 La phrase standard de chaque mot-clé figure dans l’Annexe B.
 
-<!-- translated from en/ch05.md sha256:53b51cde1141 -->
+<!-- translated from en/ch05.md sha256:a1181f00cf8b -->
 ## 5 Objets et instructions
 
 ### 5.1 Objets
@@ -1149,7 +1208,7 @@ R1 vdd out 10k
 *   &out @WIRE {#M1:1 (_, _) #R1:2};         /* %#1: the wire; %#2: the free point */
 *   {#M1 #R1} @TEXT("${name}")               /* %#3: the label of M1; %#4: that of R1 */
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig1:…", numbering="…") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", circuit="1ba44e960acc55a4", numbering="…") {
 *   #M1 @PLACE(10, 0); #R1 @PLACE(10, 8);
 *   %#2 @PLACE(12, 4);
 *   %#1 @WIRE(mode="straight") {#M1:1 (12, 2) %#2 (12, 6) #R1:2};
@@ -1169,15 +1228,15 @@ R1 vdd out 10k
 - **Vérification.** `numbering` contient une vérification de la façon dont les objets numérotés sont créés. Pour chaque numéro, dans l’ordre, il y a une ligne :
   - les jetons du membre de l’enregistrement, ou du corps de définition, qui crée l’objet, avec tous ses segments (4.1), sans texte libre ni commentaires, séparés par une espace. Ici un jeton est une unité lexicale : un mot-clé ; une référence, avec ses bornes, sous-objets et indice, écrite sans espace blanc ; une chaîne ou un nombre tel qu’écrit ; un nom ; `_` ; ou l’un de `{ } ( ) [ ] , = ; =>`, ou une partie de places de membres (`:`, `end`, `-`, 5.2.3). Ainsi `&out @WIRE {#M1:1 (_, _) #R1:2}` donne `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }` ;
   - pour un objet dans le corps d’une utilisation, la ligne de l’utilisation vient en premier, formée de la même façon que l’utilisation ait un numéro ou non, suivie d’une tabulation et des jetons du membre du corps, tel que la définition l’écrit ;
-  - lorsque le jeton crée un objet pour chaque membre d’un ensemble, suivent une tabulation et la poignée du membre, écrite comme une référence : une instance ou un net hôte par son nom ; une borne par son instance et son numéro de borne, tel que `#M1:1` ; une broche par son objet et le nom de la broche, tel que `#X1::vdd_t`, ou, sans nom, par sa borne ; la position d’un objet, ou un texte sur une clé, par l’objet suivi de `::position`, ou de `::` et de la clé ; un objet RNL par un nom en `%` que le niveau lui lie, celui lié en premier dans l’ordre de 2.6 lorsqu’il y en a plusieurs, quel que soit le nom avec lequel l’ensemble a été écrit ; un objet sans un tel nom par son numéro, ou, en tant qu’objet local d’une utilisation, par la référence de l’utilisation, formée selon ces mêmes règles, `::` et son nom local : le nom lié en premier dans le corps de la définition lorsqu’il y en a plusieurs, y compris au sein d’un même membre (dans `%p = (0, 0) => %q`, c’est `p`), quel que soit le nom avec lequel l’ensemble a été écrit, et via l’utilisation appliquée en premier lorsque plusieurs utilisations l’ont comme objet local. Un nom s’écrit tel quel lorsqu’il n’est composé que de lettres ASCII, chiffres et `_`, et sinon entre guillemets doubles, avec chaque `"` doublé (3.6). Par exemple, après `%p = (0, 0); %q = %p; %s = {%q}`, l’annotation que crée `%s @TEXT("x")` a la ligne `%s @TEXT ( "x" )`, une tabulation et `%p`, et la vérification `675df5171032726d`. Avec `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, la ligne de `%s @TEXT("x")` se termine par une tabulation et `%u::p`, et la vérification est `a8c9571193175903`.
+  - lorsque le jeton crée un objet pour chaque membre d’un ensemble, suivent une tabulation et la poignée du membre, écrite comme une référence : une instance ou un net hôte par son nom ; une borne par son instance et son numéro de borne, tel que `#M1:1` ; une broche par son objet et le nom de la broche, tel que `#X1::vdd_t`, ou, sans nom, par sa borne ; la position d’un objet, ou un texte sur une clé, par l’objet suivi de `::position`, ou de `::` et de la clé ; un objet RNL par un nom en `%` que le niveau lui lie, celui lié en premier dans l’ordre de 2.6 lorsqu’il y en a plusieurs, quel que soit le nom avec lequel l’ensemble a été écrit ; un objet sans un tel nom par son numéro, ou, en tant qu’objet local d’une utilisation, par la référence de l’utilisation, formée selon ces mêmes règles, `::` et son nom local : le nom lié en premier dans le corps de la définition lorsqu’il y en a plusieurs, y compris au sein d’un même membre (dans `%p = (0, 0) => %q`, c’est `p`), quel que soit le nom avec lequel l’ensemble a été écrit, et via l’utilisation appliquée en premier lorsque plusieurs utilisations l’ont comme objet local. Un nom s’écrit tel quel lorsqu’il n’est composé que de lettres ASCII, chiffres et `_`, et sinon entre guillemets doubles, avec chaque `"` doublé (3.6). Par exemple, après `%p = (0, 0); %q = %p; %s = {%q}`, l’annotation que crée `%s @TEXT("x")` a la ligne `%s @TEXT ( "x" )`, une tabulation et `%p`, et la vérification `63807b18b9090c51`. Avec `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, la ligne de `%s @TEXT("x")` se termine par une tabulation et `%u::p`, et la vérification est `073232bfa2642ff0`.
 
-  La vérification est constituée des 16 premiers chiffres hexadécimaux, en minuscules, du SHA-256 de ces lignes en UTF-8, chacune terminée par un saut de ligne.
+  La vérification est l’empreinte FNV-1a sur 64 bits de ces lignes en UTF-8, chacune terminée par un saut de ligne, écrite en 16 chiffres hexadécimaux en minuscules (la fonction du chapitre 17).
 - Lorsque la vérification d’un enregistrement ne correspond pas au niveau, les instructions de l’enregistrement qui utilisent un numéro sont sans effet, et, lorsqu’il y en a, l’enregistrement donne une indication : la solution est périmée pour les objets sans nom. Un enregistrement qui n’utilise aucun numéro n’a pas besoin de `numbering`. Les autres instructions de l’enregistrement prennent effet normalement (chapitre 17). Un numéro au-delà du dernier objet numéroté est une erreur.
 - Dans l’exemple, la vérification comporte une ligne pour chacun des six numéros : le membre WIRE deux fois (pour le fil, puis pour le point), le membre TEXT deux fois, suivi de `#M1` et de `#R1`, et le WIRE de réécriture deux fois de plus, puisque les deux points écrits comme coordonnées dans celui-ci sont des objets de l’enregistrement lui-même, portant les numéros 5 et 6. Une visionneuse qui ne résout pas dessine le point libre, le tracé du fil et les deux étiquettes tels que le solveur les a choisis.
 - Écrire `{#R1 #M1}` à la place échange les étiquettes 3 et 4 : la vérification ne correspond plus, et les instructions comportant des numéros sont sans effet jusqu’à ce que le niveau soit résolu à nouveau, tandis que M1 et R1 gardent leurs positions. Écrire l’ALIGN différemment, ou déplacer M1, laisse les numéros tels quels.
 - Note : la vérification ne couvre que la façon dont les objets numérotés sont créés. Déplacer un composant, ou modifier une instruction qui ne crée aucun objet sans nom, laisse les numéros tels quels ; insérer, retirer, modifier ou réordonner un membre qui crée de tels objets les rend périmés jusqu’à ce que le niveau soit résolu à nouveau. Un enregistrement du solveur ne contient normalement aucune instruction qui modifie des ensembles ou des définitions ; le point 1 est compté sans ces enregistrements de toute façon.
 
-<!-- translated from en/ch06.md sha256:01f4618ca3e4 -->
+<!-- translated from en/ch06.md sha256:2110c6b37a15 -->
 ## 6 Noms et portée
 
 ### 6.1 Hiérarchie des niveaux
@@ -1185,22 +1244,24 @@ R1 vdd out 10k
 - **Les niveaux suivent le texte.** Le RNL d’un niveau s’applique à ce niveau et aux niveaux qu’il contient dans son texte ; quel sous-circuit instancie quel autre n’entre pas en ligne de compte.
   - Un fichier contient les sous-circuits qu’il définit et les fichiers qu’il inclut.
   - Un `.include` écrit dans un sous-circuit, ainsi qu’une définition `.subckt` imbriquée dans un sous-circuit (une définition locale dans SPICE3 et ngspice), se trouvent au-dessous de ce sous-circuit.
-- Depuis le sommet, la chaîne des niveaux jusqu’à un sous-circuit est : les paquets à la racine (les paquets d’USE-PACKAGE dans les enregistrements d’en-tête, le paquet standard en premier parmi eux, 16.3) → le niveau de fichier du fichier principal → … (les fichiers inclus, l’un dans l’autre) → le fichier qui définit le sous-circuit → le sous-circuit lui-même. Par exemple :
+- Depuis le sommet, la chaîne des niveaux jusqu’à un sous-circuit est : les paquets à la racine (les paquets d’USE-PACKAGE dans les enregistrements d’en-tête, le paquet standard en premier parmi eux, 16.3) → le niveau supérieur, le niveau de fichier du fichier principal avec les enregistrements de niveau supérieur des fichiers qu’il inclut (2.6) → … (les sous-circuits qui le contiennent dans leur texte, l’un dans l’autre, quel que soit le fichier où chacun est écrit) → le sous-circuit lui-même. Par exemple :
 
   ```text
   packages at the root (such as the standard package)
-  └─ file level of tb.sp (the top level)
-     ├─ load                    a subcircuit defined in tb.sp
-     ├─ file level of ota.sp    a file included by tb.sp
-     │  ├─ ota                  ota instantiates cell
-     │  └─ cell
-     └─ file level of bias.sp
-        └─ bias                 also instantiates cell, but neither the RNL of bias.sp nor that of bias reaches cell
+  └─ the top level: the file level of tb.sp, with the top-level records of ota.sp and bias.sp
+     ├─ load    a subcircuit defined in tb.sp
+     ├─ ota     defined in ota.sp, a file included by tb.sp; ota instantiates cell
+     ├─ cell    defined in ota.sp
+     └─ bias    defined in bias.sp; also instantiates cell, but the RNL of bias does not reach cell
   ```
 
 - **Le RNL d’un sous-circuit ne porte que sur le sous-circuit.** Lors de la résolution des conflits, ses instructions viennent après le contenu des niveaux de fichier, et ont donc priorité sur lui (8.5) ; mais elles ne sont pas transmises aux sous-circuits qu’il instancie, sauf à ceux qui sont définis à l’intérieur de lui. Lorsque amp instancie cell, les définitions et règles d’amp n’atteignent pas cell.
-- **Un fichier inclus n’affecte pas le niveau qui l’inclut.** Les définitions, règles et USE-PACKAGE de son niveau de fichier ne s’appliquent qu’à ses sous-circuits et aux fichiers qu’il inclut à son tour. Dans la netlist, les composants qu’il écrit hors des sous-circuits appartiennent au niveau qui l’inclut, mais son RNL ne peut pas les modifier. Un fichier n’est donc jamais modifié par les fichiers qu’il inclut.
-- **Le niveau de fichier d’un fichier inclus n’a pas de circuit propre.** Seul le niveau de fichier du fichier principal est un circuit. Les références hôtes (`#M1`, `&vss`) au niveau de fichier d’un fichier inclus échouent (6.3) ; seuls les définitions, règles, USE-PACKAGE et `scope` ont effet à cet endroit. Un fichier ouvert isolément est le fichier principal.
+- **Le RNL de niveau supérieur d’un fichier inclus appartient au niveau qui l’inclut.**
+  - Les enregistrements de son niveau de fichier, autres que ses enregistrements d’en-tête, sont des enregistrements du niveau qui l’inclut, à la position de la ligne d’inclusion, comme les éléments qu’il écrit hors des sous-circuits sont des éléments de ce niveau (2.6).
+  - Ils sont lus dans la version et avec les alias de leur propre fichier (16.1, 16.5) ; leurs noms sont ceux du niveau qui inclut (6.7).
+  - Ses enregistrements d’en-tête gardent leur sens pour ce seul fichier : VERSION, ALIAS et USE-ALIASES, DEVICE, SOLVER-CONFIG, et les paquets de son USE-PACKAGE d’en-tête, qui ne sont à la racine que de son fichier (16.3).
+- **Ses sous-circuits sont des niveaux à part entière, au-dessous de ce niveau**, comme auparavant : les définitions, règles et USE-PACKAGE écrits dans un sous-circuit d’un fichier inclus s’appliquent à ce sous-circuit et au-dessous.
+- **Un fichier ouvert isolément est le fichier principal** : ses enregistrements de niveau supérieur sont alors ceux du niveau supérieur.
 - **Un fichier inclus hérite du niveau qui l’inclut.** Le style maison du fichier principal (ses règles et les paquets de son USE-PACKAGE) descend dans les sous-circuits des fichiers de bibliothèque. Ainsi un même fichier de bibliothèque peut être dessiné différemment sous différents fichiers principaux, ou lorsqu’il est ouvert isolément, tandis que le résultat de son solveur n’est stocké qu’une seule fois (chapitre 17). Pour garder les symboles utilisés par une bibliothèque à l’abri des règles d’apparence des niveaux supérieurs, utilisez à nouveau le paquet standard avec USE-PACKAGE dans le fichier de bibliothèque ou le sous-circuit (16.2). Pour fixer uniquement la version du paquet standard tout en laissant le style maison du dessus le supplanter, écrivez l’USE-PACKAGE dans l’enregistrement d’en-tête du fichier de bibliothèque (16.3). Les règles du fichier principal ne s’appliquent qu’à son niveau supérieur, à moins que leur sélection n’écrive `recursive=true` (10.1) ; les règles d’un style maison devant atteindre les fichiers de bibliothèque l’écrivent.
 - **Fichiers Verilog-A.** Un fichier Verilog-A que la netlist importe avec `ahdl_include` ou `.hdl` se place là où il est importé, comme le fait un fichier inclus, et chacun de ses modules est un niveau au-dessous de son niveau de fichier, lequel n’a ni circuit ni schéma et ne fait que donner au module son symbole de bloc (2.9).
 - **Un seul schéma pour chaque sous-circuit.** Une visionneuse ne développe pas les sous-circuits : une instance d’un sous-circuit est toujours dessinée avec son symbole, et l’intérieur du sous-circuit est dessiné et résolu séparément. Chaque sous-circuit possède une seule chaîne de niveaux supérieurs, si bien que dans un document chaque sous-circuit a exactement un schéma.
@@ -1222,7 +1283,7 @@ R1 vdd out 10k
 ### 6.3 Références hôtes
 
 - `#M1` et `&vss` ne sont résolus que dans l’hôte de ce niveau, jamais dans un autre niveau (Principes 2.5). Des instances portant le même nom dans différents sous-circuits sont sans lien.
-- Une référence hôte introuvable échoue (Principes 2.4). Le niveau de fichier d’un fichier inclus n’a pas de circuit propre, donc toute référence hôte y échoue (6.1).
+- Une référence hôte introuvable échoue (Principes 2.4).
 - Un nom peut être suivi directement d’un indice, qui représente un ou plusieurs noms hôtes, tels que `&D<3>` et `#XI0<3:0>` (6.11).
 - L’adaptateur hôte décide quels nets possède un niveau, selon la sémantique de l’hôte :
   - Nets locaux : les nœuds qu’utilisent les lignes de la netlist du niveau, ports compris.
@@ -1270,6 +1331,9 @@ R1 vdd out 10k
 - `$name` lie une définition ou un ensemble, y compris le résultat d’une sélection. Un ensemble en `$` évalué dans un niveau ne contient que les membres de ce niveau (10.3). Les autres objets de la scène appartiennent à un niveau et ne peuvent pas porter un nom en `$`.
 - `%name` peut lier tout objet de ce niveau : un objet créé par l’instruction, un objet existant (`%tail = #M5`), un ensemble (`%pair_set = {#M1 #M2}`), ou une définition utilisée uniquement dans ce niveau.
 - **Un nom n’est lié qu’une seule fois dans un niveau.** Le lier à nouveau au même objet est autorisé, comme `%x = #M1` écrit deux fois ; le lier à un autre objet est une erreur, et le nom garde sa première liaison valide. Ce que lie une liaison suit 5.5. Un segment qui garde la poignée de son entrée, tel que PLACE ou ORIENT, lie cette poignée, y compris lorsque le segment échoue, et une telle liaison est valide exactement lorsque cette poignée l’est : lorsque l’entrée elle-même est un objet en échec, comme après un BUNDLE qui échoue, la liaison n’est pas valide non plus (5.5). Un segment qui crée un nouvel objet le lie, et la liaison est valide lorsque ce segment n’échoue pas pendant la lecture et la création du niveau (étapes 1 à 3 de 8.2) ; lorsqu’il échoue plus tard, lors d’une vérification effectuée après l’attribution des symboles (8.2), il garde le nom, une liaison ultérieure ne le reprend pas, et le nom désigne dès lors l’objet en échec. Ce n’est que lorsqu’aucune de ses liaisons n’est valide que le nom est lié à un objet en échec (7.2). Une liaison qui n’est pas valide ne retient pas le nom, donc une liaison ultérieure à un autre objet ne constitue pas l’erreur de lier deux fois : après le faisceau en échec de 5.5, `%s = #XI1` lie `%s` à XI1. Ceci vaut également pour les instructions qui créent des objets, des définitions, des ensembles et les résultats de sélections.
+- Au sein des enregistrements d’un même fichier, un nom n’est lié qu’une seule fois, comme ci-dessus.
+- **Un nom qu’un fichier lie à nouveau après qu’un fichier qu’il inclut l’a lié** est lié à neuf à partir de cet endroit : la liaison postérieure prend effet à partir de là, et une indication nomme les deux. C’est ainsi qu’un fichier supérieur remplace ce que définit un fichier inclus.
+- Deux fichiers inclus côte à côte qui lient le même nom : la liaison de l’inclusion postérieure prend effet, avec une indication.
 - La surcharge s’applique aux faits, non aux noms : pour modifier un objet créé par RNL, écrivez une instruction qui le modifie, telle que `%g0 @PLACE(40, 38)` (5.8).
 
 ### 6.7 Portée des noms
@@ -1280,7 +1344,7 @@ R1 vdd out 10k
 
 ### 6.8 Héritage et masquage
 
-- Les définitions en `$` sont héritées vers le bas de la hiérarchie des niveaux (6.1), jamais vers le haut : dans les sous-circuits du fichier et dans les fichiers inclus. Un niveau ne voit pas les définitions en `$` des fichiers qu’il inclut ; pour fournir des définitions aux niveaux supérieurs, créez un paquet et utilisez-le avec USE-PACKAGE (16.2). Le symbole de bloc d’un sous-circuit est la seule exception qui remonte (9.2.6).
+- Les définitions en `$` sont héritées vers le bas de la hiérarchie des niveaux (6.1), jamais vers le haut : dans les sous-circuits du fichier et des fichiers qu’il inclut. Les définitions en `$` de niveau supérieur d’un fichier inclus sont des définitions du niveau qui l’inclut (6.1). Un niveau ne voit pas les définitions en `$` des sous-circuits des fichiers qu’il inclut ; pour fournir des définitions aux niveaux supérieurs, créez un paquet et utilisez-le avec USE-PACKAGE (16.2). Le symbole de bloc d’un sous-circuit est la seule exception qui remonte (9.2.6).
 - Un `$X` défini dans un niveau inférieur avec le même nom qu’une définition héritée masque la définition héritée dans ce niveau et les niveaux inférieurs, et produit une indication ; le niveau supérieur voit toujours le sien.
 - Les définitions en `$` d’un paquet utilisé avec USE-PACKAGE dans un niveau comptent comme un niveau au-dessus de ce niveau (16.2). Lorsqu’elles masquent des définitions des niveaux supérieurs ou des paquets à la racine, une indication est émise, comme pour tout masquage. Une indication est également émise lorsqu’un paquet utilisé dans un enregistrement d’en-tête définit un nom du paquet standard, ou d’un paquet placé à la racine avant lui (16.3).
 - Les noms en `%` ne valent que dans leur propre niveau et ne sont pas hérités : ni dans les sous-circuits du fichier, ni à travers une inclusion. Les définitions en `%` d’un paquet sont des auxiliaires privés du paquet.
@@ -1399,7 +1463,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Casse** : les noms de bornes donnés par DEVICE sont comparés selon les règles de l’hôte (6.4).
 - Les numéros fonctionnent toujours, tout comme les noms de ports des sous-circuits qui ne sont pas composés uniquement de chiffres, ainsi que `#:port`.
 
-<!-- translated from en/ch07.md sha256:7d1065e7e655 -->
+<!-- translated from en/ch07.md sha256:fe439fef50d5 -->
 ## 7 Échecs et diagnostics
 
 ### 7.1 Deux phases de vérification
@@ -1445,7 +1509,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Vérifier et interpréter ne font qu’un processus.** Un interpréteur lit l’entrée et fournit la scène résultante accompagnée d’un ensemble unique de diagnostics ; utilisé uniquement pour la vérification, il est aussi appelé lint. La présente norme ne définit que cet unique ensemble de diagnostics. Les vérifications locales qu’un éditeur effectue pour un retour immédiat, telles que la coloration syntaxique, ne sont pas des diagnostics en ce sens : la présente section ne s’y applique pas, et elles ne peuvent pas remplacer les diagnostics.
 - **Éléments.** Un échec s’applique à un élément : un champ d’un en-tête d’enregistrement, une instruction, un enregistrement, un fichier ou l’interprétation entière. Lequel est précisé là où chaque échec est défini (voir l’étendue d’un échec ci-dessous).
 - **Quatre sortes de signalement** :
-  - **Erreur** : un élément échoue, que la cause réside dans l’élément lui-même, dans un autre élément, ou en amont dans quelque chose dont il dépend. Les erreurs comprennent les erreurs de base de Principes 2.4 (erreurs de syntaxe, mots inconnus, signature discordante, référence introuvable, mauvaise sorte, auto-contradiction, version non prise en charge), les autres échecs définis dans la présente norme (tels qu’ORIENT appliqué à une utilisation sans symbole, ou une borne sans broche dans son symbole ; 12.1, 9.2.4), et les échecs qui en découlent (7.2).
+  - **Erreur** : un élément échoue, que la cause réside dans l’élément lui-même, dans un autre élément, ou en amont dans quelque chose dont il dépend. Les erreurs comprennent les erreurs de base de Principes 2.4 (erreurs de syntaxe, mots inconnus, signature discordante, référence introuvable, sauf dans un enregistrement portant `type="generated"`, où c’est un avertissement de l’enregistrement et où son instruction reste sans effet (17), mauvaise sorte, auto-contradiction, version non prise en charge), les autres échecs définis dans la présente norme (tels qu’ORIENT appliqué à une utilisation sans symbole, ou une borne sans broche dans son symbole ; 12.1, 9.2.4), et les échecs qui en découlent (7.2).
   - **Avertissement** : l’élément est valide et prend effet normalement, sauf lorsque la présente norme en dispose autrement (comme pour un fait écarté parce que sa vérification n’a pas abouti, 8.5), mais pourrait ne pas correspondre à ce que voulait l’auteur, tel qu’un ensemble vide écrit tel quel pour un emplacement qui prend des objets uniques, comme `{} @PLACE(1, 2)` (5.2.1) ; une définition sans nom écrite directement comme membre d’un enregistrement, non imbriquée dans une instruction (9.1) ; un rôle d’une règle de génération atteignant les niveaux inférieurs (10.1), rempli par un objet de son propre niveau que ces niveaux ne possèdent pas (10.5) ; un champ inconnu dans un en-tête d’enregistrement (2.8) ; une version de paquet remplacée par une autre (16.2) ; un fil connecté à une borne qui n’est pas sur le net que nomme le fil (13.1) ; un fait géométrique écarté parce que sa vérification n’a pas abouti dans la limite du solveur (8.5).
   - **Indication** : une surcharge, un masquage ou une résolution courant qui peut aussi être une erreur, tel qu’un niveau inférieur, ou un paquet utilisé dans celui-ci, masquant une définition d’un niveau supérieur ou des paquets à la racine (6.8) ; un paquet d’un USE-PACKAGE ultérieur masquant celui d’un USE-PACKAGE antérieur (16.2) ; un fait géométrique écarté lors de la résolution des conflits (8.5) ; la dernière version d’un paquet utilisée parce qu’aucune n’est écrite (16.2) ; un fichier principal sans version déclarée, lu avec la version par défaut de l’outil (16.1) ; des noms du paquet standard introuvables là où le paquet standard n’est pas utilisé (16.3) ; un enregistrement du solveur dont les numéros sont périmés (5.9).
   - **Violation** : une instruction qu’énonce le fichier au sujet du circuit n’est pas vérifiée : une assertion dont la vérification n’est pas vérifiée (15.3, 15.4), ou les instructions CURRENT d’un net qui envoient tout son courant dans un seul sens (15.2). Rien n’échoue, et la vérification comme son signalement ne changent rien au dessin : une assertion se dessine comme si elle n’était pas écrite, et les instructions CURRENT que lit la vérification restent en vigueur. Le signalement est destiné à l’auteur et aux outils qui vérifient un fichier. Une visionneuse peut l’afficher sous un nom qui lui est propre.
@@ -2602,7 +2666,7 @@ $NMOS_M = @DEFINE-SYMBOL {
 - **Les visionneuses qui ne résolvent pas** dessinent un chevelu ou rien, selon ce que décide la visionneuse (Principes 2.7).
 - Un paquet de style maison choisit quels nets sont dessinés sous forme de fils à l’aide d’ensembles et de règles, comme dans l’exemple ; il n’y a aucun mot-clé pour la manière dont un net est affiché.
 
-<!-- translated from en/ch14.md sha256:174fcdac5545 -->
+<!-- translated from en/ch14.md sha256:267a436bb7ae -->
 ## 14 Intention de placement
 
 ### 14.1 Règles communes
@@ -2728,12 +2792,12 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **La priorité d’une utilisation descend** : la priorité d’une utilisation (son propre paramètre, ou une instruction PRIORITY sur elle) s’applique à tous les faits qu’elle développe, y compris ceux des utilisations imbriquées, et surcharge leurs propres priorités ; en cas d’imbrication, l’utilisation la plus externe qui possède une priorité décide. Pour n’ajuster qu’une partie intérieure, écrivez directement sur cet objet local depuis l’extérieur, via `::` (9.4) : cela est plus spécifique que la priorité de l’utilisation et la surcharge : la plus spécifique l’emporte. Une telle instruction écrite dans le corps d’une définition englobante reste soumise à la priorité de l’utilisation englobante. Chaque instruction d’un enregistrement peut être modifiée directement, si bien que l’en-tête d’enregistrement ne donne qu’une valeur par défaut.
   - En entier : la priorité d’une utilisation gouverne toute instruction PRIORITY écrite dans le corps de sa définition, qui n’a alors aucun effet. Un PRIORITY écrit depuis l’extérieur via `::` directement sur une utilisation locale gouverne de la même manière : cette utilisation compte comme la plus externe pourvue d’une priorité, et l’instruction décide pour tout ce que développe cette utilisation. Parmi les instructions que rien ne gouverne, celle écrite sur l’objet le plus interne l’emporte ; sur le même objet, celle écrite à l’extérieur du corps qui crée l’objet l’emporte sur celle écrite dans ce corps ; puis la plus tardive l’emporte.
   - Par exemple, avec `%o1` désactivé, `%o1::in @PRIORITY("high")` au sommet et `%in::row @PRIORITY("low")` dans le corps de la définition de `%o1`, les faits de `row` sont `"high"` : l’instruction dans le corps est gouvernée par la priorité de `%o1`, que l’instruction au sommet surcharge pour `in`. Si `%o1` n’avait aucune priorité, ils seraient `"low"`, écrits sur l’objet le plus interne. Pour avoir `"low"` dans les deux cas, écrivez `%o1::in::row @PRIORITY("low")` depuis l’extérieur.
-- **La sortie du solveur** : le solveur écrit ses résultats sous forme de PLACE, ORIENT et ainsi de suite, avec `"high"`, dans le dernier enregistrement du texte propre du niveau, tel que `@RNL(type="generated", priority="high") {…}`. Pour un sous-circuit, cela se trouve à l’intérieur de son `.subckt … .ends`, même lorsque celui-ci est dans un fichier inclus ; pour le niveau supérieur, c’est dans le niveau de fichier du fichier principal (chapitre 17). Lorsque le solveur résout, le niveau est interprété sans les enregistrements portant `type="generated"` (2.8), afin que les anciens résultats ne contraignent pas la résolution suivante ; après la résolution, il les supprime et écrit les nouveaux résultats à la fin.
+- **La sortie du solveur** : le solveur écrit ses résultats sous forme de PLACE, ORIENT et ainsi de suite, avec `"high"`, dans le dernier enregistrement du texte propre du niveau, tel que `@RNL(type="generated", priority="high") {…}`. Pour un sous-circuit, cela se trouve à l’intérieur de son `.subckt … .ends`, même lorsque celui-ci est dans un fichier inclus ; pour le niveau supérieur, c’est au niveau de fichier du fichier ouvert, après son propre texte (chapitre 17). Lorsque le solveur résout, le niveau est interprété sans les enregistrements portant `type="generated"` (2.8), afin que les anciens résultats ne contraignent pas la résolution suivante ; après la résolution, il les supprime et écrit les nouveaux résultats à la fin.
   - Entre deux résolutions, une nouvelle instruction de priorité normale qui entre en conflit avec les résultats du solveur est écartée et ne prend effet qu’après la résolution suivante. Une visionneuse peut suggérer de résoudre à nouveau, d’après l’empreinte dans l’en-tête d’enregistrement ; de tels écarts n’ont pas à être signalés un par un.
   - Un glissement à la souris dans un éditeur est écrit comme un PLACE avec `"high"`, également dans le texte propre du niveau, après l’enregistrement du solveur. Cela fixe la position : toute résolution ultérieure la prend comme contrainte stricte. Pour la libérer, supprimez cette instruction.
 - **Ce qu’écrit le solveur.** L’enregistrement du solveur doit contenir chaque position, orientation et tracé que le solveur a décidé et que le texte laisse libre : par nom ou par clé pour les objets qui en ont, par numéro pour les autres (5.9), avec WIRE pour le tracé d’un fil (13.1), et sous forme d’instructions explicites pour les objets que génèrent les règles (10.5). Une décision qui n’y est pas écrite n’est pas un résultat : l’objet reste libre, comme si le niveau n’avait pas été résolu. Ainsi une visionneuse qui ne résout pas dessine le niveau exactement comme le solveur l’a dessiné. Le solveur ne décide pas de ce qu’il ne peut pas référencer, comme la position d’un texte sans clé qu’une règle de génération crée directement ; la visionneuse place un tel texte (13.3). Le point propre d’une utilisation créée par une règle n’est pas écrit non plus lorsque cette utilisation ne peut pas être écrite explicitement, par exemple lorsque sa définition est privée à un paquet (16.2), n’a ni symbole ni texte, et qu’aucun autre objet ni fil n’est placé par son point : un tel point n’aide que le solveur, rien de dessiné ne s’y tient, et le laisser libre ne change aucun dessin ; cela ne compte pas comme une décision laissée non écrite.
 - **Les résultats d’un solveur sont du RNL.** Lorsqu’un solveur transmet ses résultats à d’autres outils sous une autre forme, comme les messages entre un solveur et une visionneuse, cette forme ne doit contenir que ce qu’un enregistrement du solveur peut contenir, afin que tout résultat puisse être enregistré sous forme d’un tel enregistrement.
-- **Les objectifs d’un solveur** ne choisissent que parmi les placements qui satisfont à tout fait retenu ; un fait retenu est strict, quelle que soit sa priorité. Les objectifs ne font pas partie du langage : les sortes d’objectifs et leur ordre diffèrent selon les solveurs, et la présente norme ne peut pas définir un vocabulaire commun pour eux. Une valeur par défaut est fixée : un fil `"auto"` sans rien sur son chemin et non fusionné avec d’autres fils est résolu selon son tracé par défaut (13.1), qui compte d’abord les coudes et ensuite la longueur. Les options du solveur font partie de l’entrée que couvre l’empreinte (chapitre 17) ; un fichier les garde avec SOLVER-CONFIG, afin qu’un résultat puisse être reproduit (14.10).
+- **Les objectifs d’un solveur** ne choisissent que parmi les placements qui satisfont à tout fait retenu ; un fait retenu est strict, quelle que soit sa priorité. Les objectifs ne font pas partie du langage : les sortes d’objectifs et leur ordre diffèrent selon les solveurs, et la présente norme ne peut pas définir un vocabulaire commun pour eux. Une valeur par défaut est fixée : un fil `"auto"` sans rien sur son chemin et non fusionné avec d’autres fils est résolu selon son tracé par défaut (13.1), qui compte d’abord les coudes et ensuite la longueur. Un fichier garde les options du solveur avec SOLVER-CONFIG, afin qu’un résultat puisse être reproduit (14.10).
 
 ### 14.9 Relation d’orientation : ORIENT-RELATION
 
@@ -2770,7 +2834,6 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **Ordre** : les réglages se surchargent clé par clé, le plus tardif l’emportant sur le plus précoce : les valeurs par défaut du solveur, les enregistrements d’en-tête des paquets utilisés par le niveau, dans l’ordre de leurs positions (comme pour DEVICE, 6.12), les enregistrements d’en-tête des fichiers externes, puis ceux des fichiers inclus, les enregistrements du niveau, puis les réglages donnés à l’outil, par exemple sur sa ligne de commande ou dans une page d’une visionneuse. Un outil les prend dans le même texte que les parenthèses, afin qu’ils puissent être copiés dans les deux sens.
 - **Une valeur non acceptée**, telle qu’une chaîne là où un nombre est attendu, est une erreur pour cette seule clé (16.4) : la clé compte comme non écrite à cet endroit, de sorte que la valeur d’avant reste en vigueur, et les autres clés de la même instruction s’appliquent comme d’habitude. Une valeur est jugée dans chaque niveau auquel elle s’applique : un `junction` dans un enregistrement d’en-tête qui ne nomme aucune définition dans un niveau n’est pas accepté dans ce seul niveau, et les autres niveaux l’utilisent toujours. Le cœur juge les valeurs des clés que nomme la présente norme, et écarte celles qu’il ne prend pas ; le solveur juge les valeurs de ses propres clés. Les réglages qu’un solveur reçoit sont donc une liste dans l’ordre ci-dessus, où une clé peut figurer plus d’une fois, et pour chaque clé le solveur prend la dernière valeur qu’il accepte.
 - **Les budgets de temps ou d’effort** (8.5) ne sont donnés que par l’outil, par exemple sur sa ligne de commande ou dans une page d’un visualiseur, jamais par le fichier : un budget dépend de la machine qui résout. Les clés d’un solveur qui fixent un budget, comme `limit`, `seconds` et `work` du solveur intégré, sont ses clés réservées à l’outil : écrite dans SOLVER-CONFIG, dans n’importe quel enregistrement, une telle clé est ignorée, avec un avertissement, comme une clé inconnue, et le budget donné par l’outil, ou la valeur par défaut du solveur, reste en vigueur.
-- Les réglages en vigueur pour un niveau, ceux des paquets compris, font partie de l’entrée que couvre l’empreinte du solveur (chapitre 17).
 
 ### 14.11 Tables : TABLE
 
@@ -2883,7 +2946,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
   - `"star"` : un seul net est partagé par tous les membres, et aucun couple de membres ne partage d’autre net.
   - `"loop"` : au moins trois membres. En faisant le tour dans l’ordre, le dernier et le premier compris, chaque couple de deux membres voisins partage exactement un net, ces nets sont tous différents, et deux membres non voisins n’en partagent aucun. Avec deux membres, `"loop"` produit une violation ; écrivez `"parallel"`.
 
-<!-- translated from en/ch16.md sha256:fa0479c7afe6 -->
+<!-- translated from en/ch16.md sha256:21f3ad35fbb3 -->
 ## 16 Fichiers, versions, paquets et alias
 
 Ce chapitre couvre la version du langage d’un fichier, les paquets et les fichiers de paquets, le paquet standard, le contenu inconnu et les alias.
@@ -2939,7 +3002,7 @@ Ce chapitre couvre la version du langage d’un fichier, les paquets et les fich
 **Ce que contient un paquet.**
 
 - Un paquet contient des définitions, des ensembles en `$` et des règles. L’enregistrement d’en-tête d’un fichier de paquet contient VERSION et PACKAGE, et peut aussi contenir USE-PACKAGE, DEVICE (6.12) et SOLVER-CONFIG (14.10), qui s’appliquent aux niveaux utilisant le paquet, ainsi que ALIAS et USE-ALIASES, qui ne s’appliquent qu’à ce fichier (16.5). USE-PACKAGE référence d’autres paquets (ci-dessous), et peut aussi figurer dans un enregistrement d’en-tête pour un seul langage (2.8). Un paquet d’alias est un fichier de paquet ne comportant qu’un enregistrement d’en-tête, chargé avec USE-ALIASES (16.5).
-- Un paquet n’a aucun circuit propre, comme le niveau de fichier d’un fichier inclus (6.1) :
+- Un paquet n’a aucun circuit propre :
   - les instructions qui nomment des objets hôtes particuliers (`#M1`, `&vss`, `#:inp`) échouent ; un `#` seul reste le niveau dans lequel une règle est évaluée, y compris dans le corps d’une définition générale (9.4) ;
   - une instruction qui n’est pas une règle et dessine un seul objet de la scène, telle que `(0, 0) @RECTANGLE …`, n’a aucun niveau dans lequel être dessinée et est une erreur ;
   - `scope=` et `type="generated"` dans un en-tête d’enregistrement sont des erreurs (2.8) ;
@@ -3042,6 +3105,7 @@ Note : sinon les règles génératrices d’un paquet, telles que la compléti
   - Quel USE-PACKAGE prend effet est comme en 16.2 : celui écrit dans le niveau le plus proche de ce niveau, où un écrit dans l’enregistrement d’en-tête compte comme écrit tout au début du niveau de fichier.
   - L’ordre des paquets à la racine : le paquet standard `rnl-std-all` en premier, partout où un enregistrement d’en-tête l’écrit et aussi lorsqu’un réglage de l’outil l’ajoute, puis les autres dans l’ordre du premier fichier qui écrit chacun (du fichier le plus externe vers l’intérieur) et de son enregistrement d’en-tête. Lorsque l’enregistrement d’en-tête d’un fichier interne écrit le même paquet à nouveau, cela ne change que la version ou le contenu en ligne utilisé dans les niveaux de ce fichier ; la place demeure, donc fixer une version ne change pas l’ordre.
   - Un paquet dans un enregistrement d’en-tête qui définit un nom en `$` du paquet standard, ou d’un paquet placé à la racine avant lui, masque cette définition et produit une indication (6.8).
+  - Les paquets à la racine qu’ajoute un réglage de l’outil peuvent être donnés sous forme de fichiers. Chacun est lu comme une copie en ligne : un paquet en ligne avec le texte de son fichier, une copie qui lui est propre (16.2).
   - Fixer une version relève du choix de l’auteur. Un fichier principal devrait la fixer. Un fichier inclus qui ne la fixe pas suit le fichier qui l’inclut ; il ne devrait fixer une version que lorsqu’il dépend d’une version donnée. Les outils ne doivent pas ajouter de versions d’eux-mêmes aux fichiers inclus, à l’exception de la fixation qu’écrit la mise à niveau d’un fichier d’une version plus ancienne (16.1).
   - Une version ne devrait pas être fixée par un USE-PACKAGE au niveau de fichier du fichier principal : là, le paquet est placé après les symboles de bloc, et lorsque le fichier est inclus ailleurs, l’USE-PACKAGE utilise le paquet à nouveau (16.2) et modifie le sens du fichier.
 - **Exemple.** L’enregistrement d’en-tête de `tb.sp` écrit `@USE-PACKAGE(name="rnl-std-all", version="1.2")`, et celui de `ota.sp`, que `tb.sp` inclut, écrit la version `"1.0"`.
@@ -3140,21 +3204,70 @@ Note : sinon les règles génératrices d’un paquet, telles que la compléti
   - Le texte libre, les commentaires et les chaînes ne sont pas traduits, à l’exception des valeurs d’énumération et des noms d’attributs dans `${…}`.
   - Les LLM, les solveurs et les éditeurs écrivent l’orthographe standard. Lorsqu’ils modifient un fichier écrit avec des alias, les instructions qu’ils ajoutent sont également dans l’orthographe standard ; le mélange est valide.
 
-<!-- translated from en/ch17.md sha256:801f28995842 -->
+<!-- translated from en/ch17.md sha256:16bf8e8982ee -->
 ## 17 Modèle de modification
 
 - RNL ne décrit que l’état actuel, et non l’édition qui y a mené :
   - il n’y a aucune opération d’annulation ni de suppression ; supprimer consiste à éditer le texte ;
   - il n’y a aucun déplacement relatif ; un éditeur écrit de nouvelles valeurs absolues.
 - **Qui modifie quels enregistrements.** Le solveur remplace les enregistrements portant `type="generated"`. Les autres outils ne doivent modifier que les enregistrements dont `author` est eux-mêmes, par exemple un éditeur qui met en ordre les modifications qu’il a écrites, ou une nouvelle importation qui remplace ce que l’importation précédente a écrit. Les outils ne doivent pas toucher aux enregistrements d’auteur dépourvus d’`author` (2.8).
+- **Les enregistrements de commentaire** sont le contenu de l’utilisateur, comme les enregistrements rédigés sans `author`.
+  - Un utilisateur peut les modifier ou les supprimer.
+  - Un outil ne les modifie que lorsque l’utilisateur fait quelque chose qui le demande, comme déplacer une marque, modifier le texte ou marquer un fil comme résolu dans une visionneuse.
+  - Un outil qui renomme un objet à la demande de l’utilisateur peut, dans la même modification, réécrire l’`anchor` des commentaires qui le nomment.
+  - Les outils ne modifient ni ne suppriment jamais de commentaires d’eux-mêmes, et le solveur les laisse tels quels.
 - Les descriptions ajoutées plus tard surchargent les précédentes, dans l’ordre (8.4) ; pour les faits géométriques, la priorité est comparée en premier (8.5). `type` et `author` n’affectent pas l’ordre (8.3).
-- **La sortie va avec le sous-circuit.** La sortie du solveur et les modifications qu’un utilisateur effectue dans un éditeur sont écrites dans le texte propre du niveau : pour un sous-circuit, à l’intérieur de son `.subckt … .ends`, même lorsqu’il se trouve dans un fichier inclus ; pour le niveau supérieur, au niveau de fichier du fichier principal. Le solveur écrit sa sortie avec `priority="high"` à la fin du texte propre du niveau ; lorsqu’il résout, les enregistrements portant `type="generated"` sont exclus de l’interprétation (2.8), et par la suite il les remplace (14.8). Il doit réécrire chaque décision qu’il prend (14.8). `scope=` ne sert qu’aux instructions que l’auteur choisit d’écrire à l’extérieur (2.6). Le fait qu’un fichier en lecture seule soit enregistré dépend de l’outil.
+- **La sortie va avec le sous-circuit.** La sortie du solveur et les modifications qu’un utilisateur effectue dans un éditeur sont écrites dans le texte propre du niveau : pour un sous-circuit, à l’intérieur de son `.subckt … .ends`, même lorsqu’il se trouve dans un fichier inclus ; pour le niveau supérieur, au niveau de fichier du fichier ouvert, après son propre texte. Le solveur écrit sa sortie avec `priority="high"` à la fin du texte propre du niveau ; lorsqu’il résout, les enregistrements portant `type="generated"` sont exclus de l’interprétation (2.8), et par la suite il les remplace (14.8). Il doit réécrire chaque décision qu’il prend (14.8). `scope=` ne sert qu’aux instructions que l’auteur choisit d’écrire à l’extérieur (2.6). Le fait qu’un fichier en lecture seule soit enregistré dépend de l’outil.
+- **Enregistrements du solveur provenant de plusieurs fichiers.**
+  - Un niveau peut contenir des enregistrements portant `type="generated"` provenant de plusieurs fichiers de sa chaîne d’inclusion, tels que ceux qu’un fichier inclus a obtenus lorsqu’il a été résolu isolément. Parmi ceux qui prennent effet (leur `circuit` concorde, 17, ou ils n’en ont pas), seuls ceux du fichier le plus haut de la chaîne prennent effet. Ceux des fichiers au-dessous sont écartés, avec une indication.
+  - Ainsi, la sortie propre du fichier ouvert l’emporte dès qu’il en a une. Un fichier de commentaires qui ne fait qu’inclure sa source n’ajoute aucune instance, de sorte que la solution propre de la source concorde et reste.
+  - Les enregistrements de deux fichiers inclus côte à côte, aucun au-dessus de l’autre, prennent effet tous deux, dans l’ordre de 2.2 ; les faits à clé se remplacent comme en 8.4.
 - **Fichiers Verilog-A.** Un niveau de module n’a rien à résoudre et ne reçoit aucune sortie du solveur. Dans un fichier Verilog-A, un outil ne modifie que l’enregistrement d’en-tête et les enregistrements de symboles de bloc, à l’intérieur de leurs modules, écrits avec `//` (2.9).
-- **Une solution périmée ne donne qu’une indication.** Lorsqu’un niveau supérieur ou un paquet change, la solution d’un sous-circuit dans une bibliothèque peut devenir périmée, par exemple lorsque le fichier principal change un symbole. L’ancienne solution prend toujours effet ; une visionneuse qui constate que le `hash` dans l’en-tête d’enregistrement ne correspond pas à l’entrée actuelle émet une indication invitant à résoudre à nouveau (2.8).
-  - L’empreinte est calculée à partir de l’entrée effective du niveau après héritage : les règles qui descendent et prennent effet, les symboles choisis, les versions des paquets et les options du solveur, sans les enregistrements portant `type="generated"` et sans les champs de métadonnées. Elle est calculée par niveau, non par fichier, et non à partir du seul texte propre du sous-circuit, sans quoi des modifications dans le fichier principal passeraient inaperçues.
-  - L’empreinte ne modifie pas l’interprétation. Son algorithme appartient aux outils ; la valeur devrait porter une étiquette pour l’algorithme, telle que `"sig1:…"`, et un outil qui ne connaît pas l’algorithme ne la compare pas.
-  - Note : si une empreinte qui ne concorde pas signifiait que l’ancienne solution n’est pas utilisée, l’algorithme deviendrait une partie du langage, chaque outil devrait le calculer de la même façon, et une visionneuse qui ne résout pas ne pourrait pas dessiner le niveau.
-  - Les numéros font exception : lorsque les instructions qui créent des objets sans nom changent, la vérification des numéros ne concorde plus, et les instructions qui utilisent des numéros restent sans effet jusqu’à ce que le niveau soit résolu à nouveau (5.9). La vérification ne couvre que le texte du niveau et des définitions qu’il utilise, si bien que chaque outil la calcule de la même façon, et le reste de l’ancienne solution est toujours dessiné.
+- **La vérification du circuit.** Un enregistrement portant `type="generated"` peut porter `circuit` : la vérification du circuit de son niveau tel que le solveur l’a lu. Lorsque la vérification du niveau tel qu’il est lu maintenant diffère, l’enregistrement ne prend pas effet, et il donne une indication, « le circuit du niveau a changé depuis sa résolution : résolvez-le à nouveau ». Un enregistrement sans `circuit` n’est pas vérifié.
+  - Un solveur peut tout de même lire un tel enregistrement comme son résultat précédent (14.8).
+  - Un outil peut proposer de dessiner l’enregistrement malgré tout, comme option de l’outil. Selon la lecture du langage, l’enregistrement ne prend pas effet.
+- **Ce que couvre la vérification.** Le circuit du niveau après l’insertion des inclusions (6.1) : ses ports et ses instances, avec ceux des fichiers qu’il inclut et des sections sélectionnées de `.lib` (2.6).
+  - Les instances de chaque branche d’une instruction conditionnelle de l’hôte, telle que `if` de Spectre, comptent : la norme n’évalue ni conditions ni paramètres.
+  - Une région que la lecture ne peut pas lire, telle qu’une région `protect` chiffrée (2.2), n’a pas d’instances : chiffrer une région change la vérification.
+  - Exclus : les noms des nets, les noms des bornes, les paramètres, le RNL du niveau (ses composants virtuels aussi, 12), ainsi que les commentaires, les espaces et l’ordre des lignes d’instance.
+- **Les lignes.** La vérification est calculée sur ces lignes :
+  - pour chaque port du niveau, dans l’ordre : `port`, une espace et le numéro de son net ;
+  - puis, pour chaque instance, dans l’ordre de leurs noms (écrits comme ci-dessous, comparés par leurs octets UTF-8) : `inst`, une espace, le nom de l’instance, une espace, le nom à sa position de modèle (10.1 `model`) ou `-` lorsqu’elle n’en a pas, et, pour chaque borne dans l’ordre, une espace et le numéro de son net ;
+  - les nets sont numérotés à partir de 1 dans l’ordre où ils apparaissent pour la première fois dans ces lignes ;
+  - un nom est écrit tel que l’hôte le donne (6.3, 6.11 : `D\<3\>` est `D<3>`), avec `A`–`Z` écrits `a`–`z` lorsque le fichier où il est écrit compare les noms sans tenir compte de la casse (3.6).
+- **La valeur** est l’empreinte FNV-1a sur 64 bits des lignes en UTF-8, chacune terminée par un saut de ligne, écrite en 16 chiffres hexadécimaux en minuscules.
+  - FNV-1a part de la base de décalage `cbf29ce484222325`. Pour chaque octet, il prend le ou exclusif de l’empreinte et de l’octet, puis multiplie par le nombre premier `100000001b3` modulo 2^64.
+  - La valeur n’a pas d’étiquette. La norme définit un seul algorithme, et une version du langage qui le change change ce texte (16.1) ; une étiquette inviterait les outils à en écrire d’autres.
+- **Exemple.** Le sous-circuit `amp` de 5.9 :
+
+  ```spice
+  .subckt amp in out vdd vss
+  M1 out in vss vss nch
+  R1 vdd out 10k
+  ```
+
+  Il donne ces lignes :
+
+  ```
+  port 1
+  port 2
+  port 3
+  port 4
+  inst m1 nch 2 1 4 4
+  inst r1 - 3 2
+  ```
+
+  et la vérification `1ba44e960acc55a4`.
+  - Renommer le net `out` la laisse inchangée.
+  - Déplacer `R1` sur `vdd` et `in`, ou ajouter une instance, la change.
+- **Noms introuvables dans un enregistrement du solveur.** Dans un enregistrement portant `type="generated"`, une référence hôte ou un nom introuvable fait que son instruction reste sans effet. Ce n’est pas une erreur.
+  - L’enregistrement donne un avertissement à son en-tête : le premier introuvable, et le nombre d’instructions sans effet, tel que « 3 instructions nomment ce que le niveau n’a plus, d’abord `&out` ; résolvez le niveau à nouveau ». Les outils peuvent énumérer ces instructions avec lui.
+  - Les autres instructions de l’enregistrement prennent effet.
+  - C’est ainsi qu’apparaissent un net renommé, un port renommé d’un sous-circuit ou un composant virtuel nommé supprimé lorsque la vérification du circuit concorde encore.
+- **Les numéros** sont vérifiés comme le dit 5.9. Lorsque les instructions qui créent des objets sans nom changent, la vérification des numéros ne concorde plus, et les instructions qui utilisent des numéros restent sans effet jusqu’à ce que le niveau soit résolu à nouveau ; le reste de l’enregistrement est toujours dessiné.
+- **`hash`.** Un solveur peut aussi écrire `hash` : un condensé de son entrée, selon un algorithme et sur un contenu qui lui sont propres. Il ne modifie pas l’interprétation. Un outil qui constate qu’il ne concorde plus peut suggérer de résoudre à nouveau.
+- Lorsqu’un fichier inclus ajoute, supprime ou reconnecte une instance du niveau supérieur, le `circuit` de l’enregistrement du solveur du niveau supérieur ne concorde plus, et l’enregistrement ne prend pas effet (17).
+- Lorsqu’il ne change que des enregistrements, le `hash` d’un outil peut suggérer de résoudre à nouveau (17).
 - **Objets générés.** Lorsque le solveur a placé et câblé des objets que génèrent des règles, il les écrit sous forme d’instructions explicites dans son propre enregistrement, accompagnées des fils. L’objet explicite prend le pas, et les règles de complétion ne génèrent plus le même objet (10.5). Les objets dans leurs corps qui n’ont pas de nom local sont désignés par numéro (5.9).
 - **Modifier ce que le solveur a créé.** Un nom que le solveur donne à un objet qu’il écrit explicitement n’est lié que dans son propre enregistrement, qui est écarté lorsque le niveau est résolu (2.8). Ainsi une instruction d’un autre enregistrement qui utilise ce nom ne trouve rien lors de la résolution, et le solveur ne peut pas la prendre en compte. Pour décrire un tel objet isolément, un éditeur l’écrit à la main dans son propre enregistrement, comme l’indique 10.5, et ajoute la modification, telle que `%g_r4 = $GROUND_STUB @ATTACH #R4:2; %g_r4::g @PLACE(30, -4, priority="high")` : le fil du raccord (stub) rend la broche câblée, la complétion la saute, et la résolution suivante n’écrit plus cet objet ; jusque-là, l’objet dans l’enregistrement du solveur est dessiné également. Lorsque l’objet modifié est l’utilisation générée elle-même, telle qu’une étiquette de port, une sélection depuis l’objet hôte l’atteint aussi bien lors de la résolution que lors du dessin, telle que `&out @SELECT-ANCESTOR-USAGE $IO_PORT => @PLACE(40, 20, priority="high")` ; les objets locaux d’une utilisation ne peuvent pas être sélectionnés via l’utilisation, mais uniquement par nom ou comme objets du niveau (9.4).
 - Les champs d’un en-tête d’enregistrement s’appliquent à chaque instruction de l’enregistrement (2.8).
@@ -3173,7 +3286,7 @@ Note : sinon les règles génératrices d’un paquet, telles que la compléti
   *   #M1 #RD @DISTANCE("bottom-to-top", min=2);
   *   &vdd @ADD-TO $SUPPLY_NET_SET
   * }
-  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:5be1c09a") {
+  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", circuit="d89b9a9b9987a396") {
   *   #M1 @PLACE(10, 0); #RD @PLACE(10, 8); #VIN @PLACE(0, -2); #VDD @PLACE(20, 4)
   * }
   * @RNL(author="rnl-editor 0.1") { #VIN @PLACE(x=-4, priority="high")}
@@ -3619,7 +3732,7 @@ Cette annexe énumère ce que cette version de la norme laisse de côté et indi
 | Un mécanisme d’extension : mots-clés avec un préfixe fournisseur, tels que `@ACME.ROUTE`, déclarés dans l’enregistrement d’en-tête comme extensions requises ou facultatives | 2.8, 16.4 |
 | Le RNL exact, c’est-à-dire les conditions dans lesquelles un fichier peut être dessiné sans solveur, et les critères pour les allers-retours ; ceux-ci peuvent plutôt être convenus entre outils | 17 |
 
-<!-- translated from en/annex-d.md sha256:97c2ed5331a6 -->
+<!-- translated from en/annex-d.md sha256:66c212a9a525 -->
 ## Annexe D Modifications par rapport à la version 0.3 (informative)
 
 La version 0.4 écrit chaque fait portant sur les positions avec sa direction, de sorte qu’un fait désigne une unique disposition et non un choix entre plusieurs. Les versions 0.x ne font aucune promesse de compatibilité entre elles (16.1) ; cette annexe énumère ce qui a changé et comment un fichier passe à la version 0.4. La présente norme décrit uniquement la version 0.4 ; un fichier de la version 0.3 passe à la 0.4 au moyen d’un outil de mise à niveau qui lit la version 0.3, lequel effectue les modifications indiquées à la fin de cette annexe (16.1).
@@ -3646,7 +3759,7 @@ La version 0.4 écrit chaque fait portant sur les positions avec sa direction, d
 | La primitive Spectre `tline` a les noms de bornes par défaut `p1`, `n1`, `p2` et `n2`, comme T en SPICE ; le tableau des familles de modèles ajoute les maîtres (masters) et la famille MESFET | 6.12 |
 | Une instance à laquelle aucune instruction ni règle ne donne de symbole a le symbole de bloc par défaut : un cadre carré centré sur son origine, avec une broche par port, ou par nœud pour une instance dont la définition n’est pas lue ; aucune instance n’est laissée non dessinée, et une visionneuse ne dessine plus de figure de remplacement qui lui soit propre | 9.2.6, 9.2.8 |
 | Le champ `language` de l’en-tête d’enregistrement fait qu’un enregistrement n’agit que sur les objets situés dans des sections de ce langage de netlist ; un fichier peut avoir un enregistrement d’en-tête pour chaque langage en plus de celui partagé. La série standard 0.4 l’utilise pour donner aux sections SPICE d’un fichier Spectre les règles de SPICE ; la série 0.4 n’écarte pas implicitement le paquet de l’autre dialecte, comme le faisait la série 0.3 | 2.8, 2.2, 6.12, 16.3, Annexe C |
-| Le langage dans lequel commence un fichier est une entrée fournie à l’outil, par défaut d’après son suffixe, et l’utilisateur peut le modifier pour chaque fichier | 2.2 |
+| Le langage dans lequel commence un fichier est une entrée fournie à l’outil, et l’utilisateur peut le choisir pour chaque fichier | 2.2 |
 | Par défaut, les règles s’appliquent à leur propre niveau : `recursive` vaut `false` par défaut, et une règle comportant une sélection écrite en elle n’atteint les niveaux inférieurs qu’avec `recursive=true` sur l’une de ces sélections, tandis qu’une règle sans sélection va aussi loin que les ensembles qu’elle utilise ; chaque sélection et chaque ensemble de la règle sélectionnent alors dans chaque niveau. En 0.3, chaque sélection avait son propre `recursive`. Une règle dans un paquet compte comme écrite dans le niveau de son USE-PACKAGE, et un paquet à la racine dans le niveau supérieur de son fichier, de sorte que les règles du paquet standard écrivent `recursive=true` ; une règle de génération n’avertit sur les objets de son niveau que lorsqu’elle atteint les niveaux inférieurs. Une règle qui atteint les niveaux inférieurs et dont d’autres emplacements nomment des objets hôtes de son niveau est sans effet dans les niveaux inférieurs, sans avertissement | 10.1, 10.3, 10.4, 10.5, 6.1, 8.3, 16.2, 4.5, Annexe B, Principes 2.5 |
 | SOLVER-CONFIG garde les réglages du solveur dans le fichier, ou dans l’enregistrement d’en-tête d’un paquet pour les niveaux qui l’utilisent : paramètres nommés dont les clés sont définies par le solveur, parmi lesquels la norme ne nomme que `spacing_x`, `spacing_y` et `junction`, la définition des points de jonction avec lesquels chaque solveur dessine ; les réglages ultérieurs remplacent les précédents clé par clé ; le cœur transmet les réglages au solveur tels qu’ils sont écrits, dans l’ordre ; une valeur non acceptée ne fait échouer que sa clé, et la valeur d’avant reste ; les budgets de temps ou d’effort ne sont donnés que par l’outil | 14.10, 14.8, Annexe C |
 | CURRENT n’est pas un fait géométrique, seulement une indication pour le solveur ; ORDER compare des points, et maintenir les boîtes des symboles séparées est un critère du solveur ; ORDER est un raccourci pour un DISTANCE avec `min=1` entre voisins ; un moteur de rendu sans résultat dessine le premier code d’une liste ORIENT | 15.2, 14.3, 11.2 |

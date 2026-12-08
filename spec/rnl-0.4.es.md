@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:0cc8c8aaa953 -->
+<!-- translated from en/front.md sha256:5a7bc9e2125c -->
 
 # Estándar del lenguaje RNL, versión 0.4
 
@@ -9,6 +9,18 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 - Los principios de RNL se encuentran en `rich-netlist.md` (en inglés, texto autorizado; traducciones: `rich-netlist.<lang>.md`); este estándar se refiere a ellos como "Principios".
 - Las versiones 0.x no prometen compatibilidad entre sí (16.1).
 - Este texto revisa la versión 0.3 conforme al borrador de la versión 0.4 del 2026-11-19; el Anexo D enumera los cambios.
+
+**Cambios en esta revisión de 0.4**, cada uno de los cuales puede cambiar la lectura de un archivo escrito antes:
+
+1. Los registros de nivel superior de un archivo incluido son registros del nivel que lo incluye (6.1). Sus reglas actúan allí, sus nombres `$` y `%` son los de ese nivel, y el lugar de la línea de inclusión los ordena (2.6).
+2. Un nombre que un archivo posterior vuelve a vincular prevalece, con una indicación (6.6).
+3. De los registros del solucionador de varios archivos de una cadena de inclusión, surten efecto los del archivo más alto (17).
+4. Registros de comentario, `type="comment"` (2.10).
+5. `circuit` en los registros del solucionador: un registro cuyo circuito ha cambiado no surte efecto (17).
+6. En un registro del solucionador, un nombre no encontrado es una advertencia, no un error (7.6, 17).
+7. La comprobación `numbering` de 5.9 se calcula con FNV-1a en lugar de SHA-256. En un archivo escrito antes, las sentencias numeradas quedan desactivadas hasta que sus niveles vuelvan a resolverse.
+8. `hash` es solo una indicación de una herramienta; el estándar ya no describe qué abarca (17).
+9. El estándar ya no nombra sufijos de archivo; el lenguaje en que comienza un archivo, y si es un archivo de paquete, son entradas para la herramienta (2.2, 2.7).
 
 ## Contenido
 
@@ -29,6 +41,7 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
   - [2.7 Archivos de paquete](#27-archivos-de-paquete)
   - [2.8 Encabezado del registro](#28-encabezado-del-registro)
   - [2.9 Archivos Verilog-A](#29-archivos-verilog-a)
+  - [2.10 Registros de comentario](#210-registros-de-comentario)
 - [3 Estructura léxica](#3-estructura-léxica)
   - [3.1 Caracteres](#31-caracteres)
   - [3.2 Tokens](#32-tokens)
@@ -166,7 +179,7 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 - [Anexo C Reservado para versiones posteriores (informativo)](#anexo-c-reservado-para-versiones-posteriores-informativo)
 - [Anexo D Cambios respecto a la versión 0.3 (informativo)](#anexo-d-cambios-respecto-a-la-versión-03-informativo)
 
-<!-- translated from en/ch01.md sha256:cd4395e95641 -->
+<!-- translated from en/ch01.md sha256:d31e320416e3 -->
 
 ## 1 Descripción general
 
@@ -285,7 +298,7 @@ El significado del lenguaje en sí se expresa en presente: "la sentencia falla",
 | clave | key | El nombre de un texto en el objeto al que se adjunta: un TEXT con `key="wl"` en M1 es `#M1::wl` (13.3) |
 | palabra clave | keyword | `@` seguido de una palabra en mayúsculas, como `@PLACE`, o un alias declarado (16.5); como máximo una por segmento (4.1, 5.3) |
 | etiqueta | label | Un TEXT adjuntado a un objeto; puede hacer referencia a los atributos del objeto, como su nombre o su valor (13.3) |
-| nivel | level | Un ámbito del texto: el nivel de archivo del archivo principal (el nivel superior del circuito), el nivel de archivo de un archivo incluido o una definición de subcircuito; cada paquete es también un nivel. Los niveles forman un árbol por contención textual (2.6, 6.1) |
+| nivel | level | Un ámbito del texto: el nivel de archivo del archivo principal (el nivel superior del circuito) o una definición de subcircuito; cada paquete es también un nivel. Los niveles forman un árbol por contención textual (2.6, 6.1) |
 | objeto local | local object | Un objeto nombrado en el cuerpo de una definición general; cada uso tiene el suyo propio, al que se hace referencia desde fuera como `%c1::mid` (9.4) |
 | objeto principal | main object | El objeto que rellena el primer rol de un uso; los textos hacen referencia a él a través del rol (13.6). Un uso se dibuja en su propio punto, no en su objeto principal (12.1) |
 | miembro, segmento, sentencia | member, segment, statement | Un miembro es una parte de un conjunto separada por `;`. Un segmento es una parte de un miembro separada por `=>` (un nombre solo después de `=>` no es un segmento, 4.2). Una sentencia es un segmento con una palabra clave, o un objeto en un segmento sin ella (4.2, 5.3) |
@@ -367,7 +380,7 @@ Este estándar no define cómo elige un solucionador entre posiciones que cumple
 
 **Las pruebas de conformidad** comprueban los errores, con sus ubicaciones y el alcance de cada fallo, y la escena resultante. Las advertencias pueden comprobarse como expectativas opcionales; las indicaciones no se comprueban (7.6).
 
-<!-- translated from en/ch02.md sha256:d05e3ab5094a -->
+<!-- translated from en/ch02.md sha256:613ac942e732 -->
 
 ## 2 Incrustación en el anfitrión
 
@@ -393,8 +406,8 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
   | Anfitrión | Carácter de comentario |
   |---|---|
   | La familia SPICE: SPICE3, ngspice, HSPICE, Xyce, LTspice, PSpice, WRspice, Eldo y netlists CDL | `*` |
-  | Secciones en el modo de lenguaje Spectre: archivos `.scs`, o texto posterior a `simulator lang=spectre` | `//` o `*` |
-  | Secciones en el modo de lenguaje SPICE de Spectre, incluidos archivos incluidos sin sufijo `.scs` que no comienzan con `simulator lang=spectre` | `*` |
+  | Secciones en el modo de lenguaje Spectre: archivos que comienzan en él (abajo), o texto posterior a `simulator lang=spectre` | `//` o `*` |
+  | Secciones en el modo de lenguaje SPICE de Spectre: archivos que comienzan en él, o texto posterior a `simulator lang=spice` | `*` |
 
   - `*` es un comentario en ambos modos de lenguaje de Spectre. `//` está documentado únicamente para el modo de lenguaje Spectre, y no en Eldo ni en CDL.
   - Las líneas de un mismo registro pueden mezclar `//` y `*`. Una herramienta que escribe un registro debe seguir el estilo de los registros ya presentes en el archivo; cuando no haya ninguno, escribe `*` en el modo SPICE y `//` en el modo Spectre.
@@ -413,7 +426,7 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
 - **Lugares que se leen con una advertencia:**
   - Líneas de comentario entre una sentencia y sus líneas de continuación (líneas `+`). Su significado para RNL es unívoco, por lo que se leen; pero los anfitriones las tratan de forma distinta (PSpice informa de un error, SPICE 3f4 une la línea `+` siguiente al comentario). Producen una advertencia, y las herramientas no deben escribir allí.
   - Regiones cifradas escritas en texto plano (`.prot … .unprot`, `protect … unprotect`). Se leen, con una advertencia: una vez cifrada la región, los registros desaparecen.
-- **El lenguaje en que comienza un archivo** es una entrada para la herramienta. Por defecto lo decide la extensión: `.scs` el modo Spectre y cualquier otro archivo el modo SPICE, tal como hace el propio Spectre; el usuario puede cambiarlo para cada archivo, incluidos los archivos incluidos. Tras el comienzo, cada línea sigue las reglas anteriores (`simulator lang=`). Qué líneas están en modo SPICE y cuáles en modo Spectre decide sobre qué actúan los registros con `language` (2.8), por lo que una herramienta lee cada archivo en el lenguaje que eligió su usuario; cómo permite la herramienta elegir al usuario no forma parte de este estándar.
+- **El lenguaje en que comienza un archivo** es una entrada para la herramienta, para cada archivo, también los archivos incluidos. Tras el comienzo, cada línea sigue las reglas anteriores (`simulator lang=`). Qué líneas están en modo SPICE y cuáles en modo Spectre decide sobre qué actúan los registros con `language` (2.8), por lo que una herramienta lee cada archivo en el lenguaje que eligió su usuario; cómo permite la herramienta elegir al usuario no forma parte de este estándar.
 - **Recomendaciones para la escritura:**
   - RNL no limita la longitud de las líneas (2.4). Los generadores deberían dividir las líneas en espacios en blanco, con como máximo 132 caracteres por línea: el límite de versiones antiguas de PSpice, el más estricto entre los anfitriones comunes (HSPICE admite 1024, Eldo 2000). Un adaptador que conozca el límite de su anfitrión sigue al anfitrión. Cuando un único token no quepa en una línea, la herramienta debe informar de un error y no debe escribirlo (las cadenas no pueden continuar en la línea siguiente, 3.7).
   - Para la codificación, véase 3.1.
@@ -453,11 +466,11 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
 
 - Los niveles se dividen por el texto; su jerarquía está en 6.1:
   - El nivel de archivo del archivo principal: lo escrito en el archivo principal fuera de todo `.subckt … .ends`. Es el nivel superior del circuito.
-  - El nivel de archivo de cada archivo incluido. Las secciones de `.lib` se tratan del mismo modo.
+  - Un archivo incluido no tiene nivel propio fuera de sus subcircuitos: los registros de su nivel de archivo pertenecen al nivel que lo incluye (6.1). Las secciones de `.lib` se tratan del mismo modo.
   - Cada `.subckt … .ends`.
   - El nivel de archivo de cada archivo Verilog-A que incorpora el netlist, y cada módulo dentro de él (2.9).
 - Un registro pertenece al nivel en el que está escrito (Principios 2.5).
-- **Orden entre archivos.** Un archivo incluido es un nivel propio, por debajo del nivel que lo incluye (6.1). Por tanto, dónde esté escrita la línea de inclusión no afecta al orden, a diferencia de USE-PACKAGE (16.2), y los archivos incluidos en paralelo no se afectan entre sí. Dentro de un nivel, el orden es el orden del texto.
+- **Orden entre archivos.** Los registros que un archivo incluido aporta a un nivel van en la posición de su línea de inclusión en el texto de ese nivel (6.1); entre ellos, en el orden de su archivo. Los archivos incluidos en paralelo van en el orden de sus líneas de inclusión. Los registros de los subcircuitos de un archivo están en esos subcircuitos.
 - **scope.** Un registro puede nombrar un nivel destino con `@RNL(scope="name")`. El nombre es el nombre de un subcircuito y designa la definición de ese subcircuito. En el archivo siguiente, el último registro está escrito en el archivo principal y se aplica al subcircuito `ota`:
 
   ```spice
@@ -481,7 +494,7 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
 
 ### 2.7 Archivos de paquete
 
-Un paquete puede escribirse como un archivo de paquete propio, que USE-PACKAGE localiza (16.2). Un archivo de paquete es un archivo RNL puro; su extensión sugerida es `.rnl`, y se escribe en UTF-8. No es un netlist y no se carga con `.include`.
+Un paquete puede escribirse como un archivo de paquete propio, que USE-PACKAGE localiza (16.2). Un archivo de paquete es un archivo RNL puro escrito en UTF-8, con PACKAGE en su registro de encabezado (2.7, 16.2). No es un netlist y no se carga con `.include`. Si un archivo se lee como archivo de paquete o como netlist es una entrada para la herramienta, como lo es el lenguaje en que comienza un archivo (2.2).
 
 - Un archivo de paquete se **lee** como los portadores de un netlist (2.2, 2.4), salvo que toda línea es un portador, y tanto el carácter de comentario como el espacio posterior están vacíos:
   - un `@` al comienzo de una línea cuenta como si tuviera un espacio delante (2.3), por lo que `@RNL` y las palabras clave pueden comenzar en la columna 1;
@@ -512,7 +525,7 @@ Los campos entre los paréntesis de `@RNL(…)` se aplican a cada sentencia del 
 ```rnl
 * @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}    /* the first record of the file: read as version 0.4 (16.1) */
 * @RNL { %dp1 = #M1(left) #M2(right) #M5(tail) @AS $DIFFERENTIAL_PAIR_N}    /* no type: "authored" */
-* @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:9f3a62c1") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.3") {
 *   #M1 @PLACE(12, 20); #M2 @PLACE(28, 20)
 * }
 * @RNL(author="rnl-editor 0.1") { #M2 @PLACE(x=30, priority="high")}
@@ -520,19 +533,28 @@ Los campos entre los paréntesis de `@RNL(…)` se aplican a cada sentencia del 
 
 | Campo | Significado | Afecta a la interpretación |
 |---|---|---|
-| `type` | La clase de registro: `"authored"` (por defecto), `"generated"`, `"header"` | sí |
+| `type` | La clase de registro: `"authored"` (por defecto), `"generated"`, `"header"`, `"comment"` | sí |
 | `scope` | El subcircuito destino (2.6) | sí |
 | `priority` | La prioridad por defecto de las sentencias del registro; para AS y ATTACH solo `"disabled"` (14.8) | sí |
 | `author` | El autor, la herramienta y su versión, la versión de un paquete, etc.; cualquier cadena | no |
-| `hash` | Un hash de la entrada del solucionador (capítulo 17) | no |
+| `hash` | Un resumen de la entrada del solucionador, tal como lo calcula la herramienta; solo una indicación (capítulo 17) | no |
 | `numbering` | La comprobación de los números que utiliza el registro (5.9); solo con `type="generated"` | sí |
+| `circuit` | La comprobación del circuito del nivel para el que se hizo el registro del solucionador (capítulo 17); solo en un registro con `type="generated"` | sí |
 | `modified` | La hora del último cambio, una cadena ISO 8601 | no |
 | `language` | El lenguaje de netlist cuyas secciones afecta el registro: `"spice"` o `"spectre"` (abajo) | sí |
+| `text` | El comentario, en texto plano: `\\` es un salto de línea; en él no se lee ningún marcado ni ningún `${…}` (13.6) | no |
+| `anchor` | Sobre qué trata el comentario: una referencia al anfitrión, un nombre o una red del nivel, como `"#M1"`, `"%dp1"`, `"&vout"`; si se omite, el nivel | no |
+| `id` | El identificador del comentario, único entre los registros de comentario del archivo | no |
+| `by` | Quién lo escribió; puede estar vacío | no |
+| `time` | Cuándo, una hora ISO 8601 en UTC, como `"2026-12-07T10:02Z"` | no |
+| `status` | `"open"` (por defecto) o `"resolved"`: el estado de este comentario solo | no |
+| `reply` | El `id` del comentario al que responde | no |
 
 - **type**: los valores son fijos, y cada uno tiene un comportamiento definido.
   - `"authored"`, el valor por defecto: escrito a mano, por un editor o mediante una importación.
   - `"generated"`: el resultado del solucionador. Cuando el solucionador resuelve, el nivel se interpreta sin los registros con `type="generated"`: no añaden objetos, nombres ni hechos, y no restringen el resultado. Cómo los use por lo demás el solucionador queda a su criterio. Después los reemplaza en bloque, sea cual sea su autor y comprenda o no sus sentencias: la regla de 16.4 según la cual una herramienta conserva las sentencias que no entiende al reescribir sus propios registros no se aplica a este reemplazo. Lo que debe conservarse se escribe en un registro de otro tipo. Los cables que un editor vuelve a dibujar mientras se arrastra un dispositivo son también resultados del solucionador (14.8, capítulo 17). `type` no implica prioridad alguna: el solucionador escribe `priority="high"` explícitamente.
   - `"header"`: los ajustes del archivo (16.1). El registro de encabezado puede omitirse. Cuando se escribe, está al nivel de archivo, no dentro de `.subckt` o de un módulo de Verilog-A (2.9), y no tiene `scope`; los registros de encabezado son los primeros registros del archivo, como máximo uno sin `language` y uno por cada lenguaje (véase `language` abajo). Contiene VERSION (16.1), los alias de ALIAS y los paquetes de alias de USE-ALIASES (16.5), los nombres de terminales y tipos de DEVICE (6.12), los paquetes en la raíz de USE-PACKAGE (16.3) y los ajustes de SOLVER-CONFIG (14.10); un archivo de paquete también escribe allí PACKAGE (2.7, 16.2). El propio registro de encabezado se lee en la grafía estándar, sin alias (16.5). Un registro de encabezado escrito después de otros registros, o un segundo sin `language` o para el mismo lenguaje, es un error y se ignora en bloque; los registros ya leídos no se revisan de nuevo. Una sección de `.lib` que se lee cuenta como un archivo (2.6): su registro de encabezado es el primer registro de la sección. Una herramienta escribe el registro de encabezado con un marcador de comentario del modo de lenguaje donde lo escribe (2.2). Cuando la primera sentencia de un archivo aparece después de una línea `simulator lang=`, el registro de encabezado puede ir justo después de esa línea, en el modo del resto del archivo, o antes de ella, como en la línea 2, en el modo en que comienza el archivo; en cualquiera de los dos sitios es el primer registro del archivo.
+  - `"comment"`: un registro de comentario (2.10).
 - **language** hace que un registro actúe únicamente sobre los objetos en secciones de ese lenguaje.
   - **Secciones**: el adaptador divide cada archivo en secciones por modo de lenguaje, mediante `simulator lang=` (2.2). Los valores son `"spice"` para la familia SPICE, incluidos HSPICE y los demás dialectos de SPICE, y `"spectre"`; versiones posteriores pueden añadir un lenguaje incompatible con estos. Los valores distinguen entre mayúsculas y minúsculas.
   - **Alcance nominal**: los niveles que alcanza un registro son los mismos que sin `language`: un registro escrito en un nivel alcanza ese nivel y los niveles inferiores, y un registro en un paquete alcanza los niveles que utilizan el paquete (16.2). De lo que alcanza, un registro con `language` actúa solo sobre los objetos en secciones de su lenguaje; un registro sin `language` actúa sobre todas las secciones, de modo que en un archivo Spectre actúa también sobre una sección SPICE.
@@ -542,11 +564,18 @@ Los campos entre los paréntesis de `@RNL(…)` se aplican a cada sentencia del 
   - **Registros de encabezado**: un archivo puede tener un registro de encabezado sin `language` y, para cada lenguaje, un registro de encabezado con él. Se escriben primero, uno tras otro, primero el que no tiene `language`. VERSION, PACKAGE, ALIAS y USE-ALIASES se escriben únicamente en el registro de encabezado sin `language`; un registro de encabezado con `language` contiene solo USE-PACKAGE y DEVICE, que entonces actúan únicamente sobre las secciones de su lenguaje (6.12, 16.2). Todos los registros de encabezado surten efecto juntos. El mismo paquete escrito en dos registros de encabezado con versiones distintas o contenido en línea distinto es un error, pues un nivel puede tener secciones de ambos lenguajes y utiliza un paquete de un nombre una sola vez (16.2): el USE-PACKAGE del registro de encabezado con `language` falla, y el del registro de encabezado sin `language` surte efecto para cada sección; entre dos registros de encabezado con `language`, falla el posterior.
   - Un registro con `type="generated"` no puede tener `language`: el solucionador resuelve todo un nivel y reemplaza sus registros en bloque. Escrito allí, `language` es un error y se trata como no escrito.
   - Un valor que esta versión no enumera hace que el registro no actúe sobre nada, con una advertencia que nombra el valor más cercano; esto es una excepción a la regla siguiente según la cual un campo conocido mal escrito se trata como no escrito, lo que haría que el registro actuara sobre toda sección. Las herramientas que escriben `language` escriben `@VERSION("0.4")` en el registro de encabezado sin `language` (16.1). Los registros que las herramientas escriben nuevos no tienen `language`; los registros que lo tienen se conservan tal cual (16.4).
-- **Metadatos**: `author`, `hash` y `modified` no afectan a la interpretación; el dibujo es el mismo si se eliminan. Las herramientas los usan para decidir cómo tratar un registro (capítulo 17). Ni `type` ni `author` afectan al orden de resolución (8.3).
+- **Metadatos**: `author`, `hash` y `modified` no afectan a la interpretación; el dibujo es el mismo si se eliminan. Las herramientas los usan para decidir cómo tratar un registro (capítulo 17). Ni `type` ni `author` afectan al orden de resolución (8.3). `circuit` y `numbering` no son metadatos: deciden si las sentencias del registro surten efecto (5.9, 17).
 - **Errores**:
   - Un campo desconocido solo produce una advertencia y se ignora; no afecta al registro ni a los demás campos. Esto deja margen para extensiones posteriores. Cuando se da la advertencia, debe nombrar el nombre de campo más cercano. Nota: en consecuencia, un campo mal escrito que afectaría a la interpretación (como `priorty="low"`) solo recibe una advertencia, y el registro surte efecto con prioridad `"normal"`; los campos de esa clase añadidos más adelante confían en la versión (16.1) para indicar a las herramientas antiguas que están desactualizadas.
   - Un campo conocido mal escrito (un valor erróneo, `numbering` en un registro cuyo `type` no es `"generated"` o que tiene `scope`, o el campo escrito dos veces) es un error, y el campo se trata como no escrito: `priority` revierte a `"normal"`, `type` a `"authored"`, y los metadatos se descartan. La excepción es un `scope` cuyo destino no se encuentra: las sentencias del registro carecen de nivel en el que resolverse y todas fallan (2.6). Un campo dado por posición es un error y se ignora.
-- Los registros no tienen identificadores. Las herramientas encuentran sus propios registros por `type`, `author` y las claves de las sentencias (5.8); se hace referencia a un objeto desde otro registro por su nombre o, desde el registro del solucionador, por su número (5.9). Otras observaciones se escriben en comentarios.
+  - Estos son errores, y el campo se trata como no escrito:
+    - `text`, `anchor`, `id`, `by`, `time`, `status` o `reply` en un registro cuyo `type` no es `"comment"`;
+    - `priority`, `numbering`, `circuit`, `language` o `hash` en un registro de comentario.
+  - Un `status` que no es ni `"open"` ni `"resolved"` es un error y se trata como `"open"`.
+  - Un `circuit` en un registro cuyo `type` no es `"generated"`, o uno que no tiene 16 dígitos hexadecimales, es un error, y el campo se trata como no escrito.
+- Los registros no tienen identificadores, salvo los registros de comentario (2.10), que llevan un `id` para que las respuestas puedan referirse a ellos.
+- Las herramientas encuentran sus propios registros por `type`, `author` y las claves de las sentencias (5.8).
+- Se hace referencia a un objeto desde otro registro por su nombre o, desde el registro del solucionador, por su número (5.9).
 - Un resultado del solucionador no es una propuesta que deba adoptarse: surte efecto directamente, y un resultado obsoleto solo produce una indicación (capítulo 17).
 
 ### 2.9 Archivos Verilog-A
@@ -591,6 +620,36 @@ Un netlist Spectre que escriba `ahdl_include "vco.va"` y `I1 (ctl out vdd 0) vco
   - Un módulo no da ningún tipo a sus instancias (6.12); DEVICE en el netlist puede darles uno, como para otras instancias.
 - **Versiones y paquetes.** El registro de encabezado de un archivo Verilog-A es el de un archivo incluido: sin él, o sin VERSION, el archivo toma la versión del archivo que lo incorpora (16.1), y su USE-PACKAGE se aplica únicamente al archivo y a sus módulos (16.2).
 - **Escritura.** Una herramienta escribe `//` en un archivo Verilog-A, y únicamente el registro de encabezado y los registros de símbolos de bloque; no escribe allí ninguna salida del solucionador (capítulo 17).
+
+### 2.10 Registros de comentario
+
+```spice
+* @RNL(type="comment", anchor="#M1", id="k3f9", by="reviewer", time="2026-12-07T10:02Z", text="Why W=4u here?") {
+*   @RECTANGLE {(-2, -3) (10, 6)};
+* }
+* @RNL(type="comment", reply="k3f9", by="agent", time="2026-12-07T10:20Z", status="resolved", text="Changed W to 2u") {}
+```
+
+- **Qué es.** Un registro de comentario contiene una observación sobre un objeto de un nivel, o sobre el nivel, escrita por una persona o una herramienta. Sus palabras están en `text`, y su cuerpo contiene marcas dibujadas cerca de aquello de lo que trata. Una observación que no trata del dibujo se escribe en un comentario ordinario del anfitrión.
+- **Cuerpo.**
+  - Solo contiene gráficos: TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC y BEZIER, con sus parámetros de estilo (13.3, 13.4), en coordenadas literales.
+  - No hace referencia a ningún objeto: ninguna referencia al anfitrión, ningún nombre `$` o `%`, ningún `_` como coordenada y ningún `${…}` en un TEXT.
+  - Cualquier otra sentencia es un error, y esa sentencia no se dibuja; las demás marcas del registro sí.
+  - El cuerpo puede estar vacío: el comentario es entonces solo su texto.
+- **Dónde se dibujan las marcas.** Las coordenadas del cuerpo son desplazamientos desde donde se dibuja el anclaje; siguen su traslación, no su rotación ni su reflexión:
+  - una instancia, una agrupación, un pin o un terminal que tiene pin: desde su origen;
+  - un uso dibujado con un símbolo (un puerto, una tierra, una etiqueta): desde su punto propio, el origen de su símbolo, dondequiera que lo haya colocado un solucionador;
+  - un uso sin símbolo, como `%dp1`: desde su objeto principal, el objeto que ocupa su primer rol (1.4 objeto principal, 13.6), y así sucesivamente hacia abajo cuando este también es un uso; una red ahí da coordenadas absolutas;
+  - una red, o ningún `anchor` (el nivel): coordenadas absolutas.
+- **Un anclaje sin posición** en la lectura (aún no colocado, o un terminal sin pin): las marcas no se dibujan, y una indicación lo dice. Nunca se dibujan en coordenadas absolutas en su lugar, de modo que un símbolo nuevo o una nueva resolución no mueven un comentario a otra parte.
+- **Un anclaje que no se encuentra** (eliminado o renombrado): el comentario se conserva, sus marcas no se dibujan, y una indicación lo dice. Las herramientas lo muestran como un comentario sin destino, con su `anchor` tal como está escrito. Un `scope` que no se encuentra también es una indicación, no un error (2.6).
+- **Neutro.** Un registro de comentario no se interpreta como RNL del nivel:
+  - no crea objetos, no vincula nombres, no establece hechos y no toma números (5.9);
+  - no es entrada del solucionador, ni de su `circuit` o su `hash` (capítulo 17);
+  - eliminar todos los registros de comentario deja el dibujo como estaba.
+- **Su propia capa.** Sus marcas se dibujan en una capa propia, por encima del dibujo. Ninguna regla las selecciona y ninguna regla de estilo las cambia (10, 11). Una exportación del dibujo las omite.
+- **Se conservan.** Toda herramienta conserva los registros de comentario tal como están cuando escribe un archivo, dondequiera que estén: en un nivel que resuelve, en un archivo que pasa a otra versión (16.1), en un nivel que reescribe. Un registro de comentario nunca es `type="generated"`; el solucionador no lee ni escribe ninguno.
+- **Hilos.** Un comentario responde a otro mediante `reply`, nombrando su `id`. `status` es el del comentario en el que está escrito; cómo muestra un visor el estado de un hilo queda a su criterio. Los comentarios se ordenan por `time` y luego por el texto.
 
 <!-- translated from en/ch03.md sha256:20945cfd26f5 -->
 
@@ -882,7 +941,7 @@ Una sentencia estándar es una sentencia en la forma estándar con texto libre a
 
 La sentencia estándar de cada palabra clave se enumera en el Anexo B.
 
-<!-- translated from en/ch05.md sha256:53b51cde1141 -->
+<!-- translated from en/ch05.md sha256:a1181f00cf8b -->
 
 ## 5 Objetos y sentencias
 
@@ -1155,7 +1214,7 @@ R1 vdd out 10k
 *   &out @WIRE {#M1:1 (_, _) #R1:2};         /* %#1: the wire; %#2: the free point */
 *   {#M1 #R1} @TEXT("${name}")               /* %#3: the label of M1; %#4: that of R1 */
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig1:…", numbering="…") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", circuit="1ba44e960acc55a4", numbering="…") {
 *   #M1 @PLACE(10, 0); #R1 @PLACE(10, 8);
 *   %#2 @PLACE(12, 4);
 *   %#1 @WIRE(mode="straight") {#M1:1 (12, 2) %#2 (12, 6) #R1:2};
@@ -1175,15 +1234,15 @@ R1 vdd out 10k
 - **Comprobación.** `numbering` contiene una comprobación de cómo se crean los objetos numerados. Por cada número, en orden, hay una línea:
   - los tokens del miembro del registro, o del cuerpo de la definición, que crea el objeto, con todos sus segmentos (4.1), sin texto libre ni comentarios, separados por un espacio. Aquí un token es una unidad léxica: una palabra clave; una referencia, con sus terminales, subobjetos y subíndice, escrita sin espacios en blanco; una cadena o un número tal como están escritos; un nombre; `_`; o uno de `{ } ( ) [ ] , = ; =>`, o una parte de lugares de miembros (`:`, `end`, `-`, 5.2.3). Así, `&out @WIRE {#M1:1 (_, _) #R1:2}` da `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
   - para un objeto en el cuerpo de un uso, la línea del uso va primero, formada del mismo modo tenga o no número el uso, luego un tabulador y los tokens del miembro del cuerpo, tal como lo escribe la definición;
-  - cuando el token crea un objeto por cada miembro de un conjunto, siguen un tabulador y el manejador del miembro, escrito como una referencia: una instancia o red del anfitrión por su nombre; un terminal por su instancia y número de terminal, como `#M1:1`; un pin por su objeto y el nombre del pin, como `#X1::vdd_t`, o, sin nombre, por su terminal; la posición de un objeto, o un texto con clave, por el objeto seguido de `::position`, o por `::` y la clave; un objeto RNL por un nombre `%` que el nivel vincule a él, el vinculado primero en el orden de 2.6 cuando haya varios, cualquiera que sea el nombre con el que se escribió el conjunto; un objeto sin tal nombre por su número, o, como objeto local de un uso, por la referencia del uso, formada por estas mismas reglas, `::` y su nombre local: el nombre vinculado primero en el cuerpo de la definición cuando haya varios, también dentro de un miembro (en `%p = (0, 0) => %q` es `p`), cualquiera que sea el nombre con el que se escribió el conjunto, y a través del uso aplicado primero cuando varios usos lo tengan como objeto local. Un nombre se escribe tal cual cuando consta únicamente de letras ASCII, dígitos y `_`, y en caso contrario entre comillas dobles, con cada `"` duplicada (3.6). Por ejemplo, tras `%p = (0, 0); %q = %p; %s = {%q}`, la anotación que crea `%s @TEXT("x")` tiene la línea `%s @TEXT ( "x" )`, un tabulador y `%p`, y la comprobación `675df5171032726d`. Con `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, la línea de `%s @TEXT("x")` termina con un tabulador y `%u::p`, y la comprobación es `a8c9571193175903`.
+  - cuando el token crea un objeto por cada miembro de un conjunto, siguen un tabulador y el manejador del miembro, escrito como una referencia: una instancia o red del anfitrión por su nombre; un terminal por su instancia y número de terminal, como `#M1:1`; un pin por su objeto y el nombre del pin, como `#X1::vdd_t`, o, sin nombre, por su terminal; la posición de un objeto, o un texto con clave, por el objeto seguido de `::position`, o por `::` y la clave; un objeto RNL por un nombre `%` que el nivel vincule a él, el vinculado primero en el orden de 2.6 cuando haya varios, cualquiera que sea el nombre con el que se escribió el conjunto; un objeto sin tal nombre por su número, o, como objeto local de un uso, por la referencia del uso, formada por estas mismas reglas, `::` y su nombre local: el nombre vinculado primero en el cuerpo de la definición cuando haya varios, también dentro de un miembro (en `%p = (0, 0) => %q` es `p`), cualquiera que sea el nombre con el que se escribió el conjunto, y a través del uso aplicado primero cuando varios usos lo tengan como objeto local. Un nombre se escribe tal cual cuando consta únicamente de letras ASCII, dígitos y `_`, y en caso contrario entre comillas dobles, con cada `"` duplicada (3.6). Por ejemplo, tras `%p = (0, 0); %q = %p; %s = {%q}`, la anotación que crea `%s @TEXT("x")` tiene la línea `%s @TEXT ( "x" )`, un tabulador y `%p`, y la comprobación `63807b18b9090c51`. Con `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, la línea de `%s @TEXT("x")` termina con un tabulador y `%u::p`, y la comprobación es `073232bfa2642ff0`.
 
-  La comprobación son los primeros 16 dígitos hexadecimales, en minúsculas, del SHA-256 de esas líneas en UTF-8, cada una terminada en un salto de línea.
+  La comprobación es el hash FNV-1a de 64 bits de esas líneas en UTF-8, cada una terminada en un salto de línea, escrito como 16 dígitos hexadecimales en minúsculas (la función del capítulo 17).
 - Cuando la comprobación de un registro no coincide con el nivel, las sentencias del registro que usan un número no surten efecto y, cuando hay alguna, el registro produce una indicación: la solución está desactualizada para los objetos sin nombre. Un registro que no usa ningún número no necesita tener `numbering`. Las demás sentencias del registro surten efecto como de costumbre (capítulo 17). Un número mayor que el último objeto numerado es un error.
 - En el ejemplo, la comprobación tiene una línea por cada uno de seis números: el miembro WIRE dos veces (para el cable, luego para el punto), el miembro TEXT dos veces, seguido de `#M1` y de `#R1`, y el WIRE que reescribe dos veces más, puesto que los dos puntos escritos como coordenadas en él son objetos del propio registro, con los números 5 y 6. Un visor que no resuelve dibuja el punto libre, el trazado del cable y las dos etiquetas tal como los eligió el solucionador.
 - Escribir en su lugar `{#R1 #M1}` intercambia las etiquetas 3 y 4: la comprobación deja de coincidir, y las sentencias con números no surten efecto hasta que el nivel se resuelva de nuevo, mientras que M1 y R1 conservan sus posiciones. Escribir el ALIGN de otro modo, o mover M1, deja los números como están.
 - Nota: la comprobación cubre únicamente cómo se crean los objetos numerados. Mover un dispositivo, o cambiar una sentencia que no crea ningún objeto sin nombre, deja los números tal como están; insertar, eliminar, cambiar o reordenar un miembro que crea tales objetos los deja desactualizados hasta que el nivel se resuelva de nuevo. Un registro del solucionador normalmente no contiene sentencias que cambien conjuntos o definiciones; el punto 1 se cuenta sin tales registros en todo caso.
 
-<!-- translated from en/ch06.md sha256:01f4618ca3e4 -->
+<!-- translated from en/ch06.md sha256:2110c6b37a15 -->
 
 ## 6 Nombres y ámbito
 
@@ -1192,22 +1251,24 @@ R1 vdd out 10k
 - **Los niveles siguen el texto.** El RNL de un nivel se aplica a ese nivel y a los niveles que contiene en su texto; qué subcircuito instancia a cuál no interviene.
   - Un archivo contiene los subcircuitos que define y los archivos que incluye.
   - Un `.include` escrito en un subcircuito, y una definición `.subckt` anidada en un subcircuito (una definición local en SPICE3 y ngspice), están por debajo de ese subcircuito.
-- Desde arriba, la cadena de niveles hasta un subcircuito es: los paquetes en la raíz (los paquetes de USE-PACKAGE en registros de encabezado, figurando el paquete estándar primero entre ellos, 16.3) → el nivel de archivo del archivo principal (el nivel superior) → … (los archivos incluidos, unos dentro de otros) → el archivo que define el subcircuito → el propio subcircuito. Por ejemplo:
+- Desde arriba, la cadena de niveles hasta un subcircuito es: los paquetes en la raíz (los paquetes de USE-PACKAGE en registros de encabezado, figurando el paquete estándar primero entre ellos, 16.3) → el nivel superior, el nivel de archivo del archivo principal con los registros de nivel superior de los archivos que incluye (2.6) → … (los subcircuitos que lo contienen en su texto, unos dentro de otros, en cualquier archivo en que esté escrito cada uno) → el propio subcircuito. Por ejemplo:
 
   ```text
   packages at the root (such as the standard package)
-  └─ file level of tb.sp (the top level)
-     ├─ load                    a subcircuit defined in tb.sp
-     ├─ file level of ota.sp    a file included by tb.sp
-     │  ├─ ota                  ota instantiates cell
-     │  └─ cell
-     └─ file level of bias.sp
-        └─ bias                 also instantiates cell, but neither the RNL of bias.sp nor that of bias reaches cell
+  └─ the top level: the file level of tb.sp, with the top-level records of ota.sp and bias.sp
+     ├─ load    a subcircuit defined in tb.sp
+     ├─ ota     defined in ota.sp, a file included by tb.sp; ota instantiates cell
+     ├─ cell    defined in ota.sp
+     └─ bias    defined in bias.sp; also instantiates cell, but the RNL of bias does not reach cell
   ```
 
 - **El RNL de un subcircuito cubre solo al subcircuito.** Al resolver conflictos, sus sentencias van después del contenido de los niveles de archivo, y por tanto prevalecen sobre él (8.5); pero no se transmiten a los subcircuitos que instancia, salvo a los definidos dentro de él. Cuando amp instancia a cell, las definiciones y reglas de amp no alcanzan a cell.
-- **Un archivo incluido no afecta al nivel que lo incluye.** Las definiciones, reglas y USE-PACKAGE de su nivel de archivo se aplican únicamente a sus subcircuitos y a los archivos que incluye a su vez. En el netlist, los dispositivos que escribe fuera de subcircuitos pertenecen al nivel que lo incluye, pero su RNL no puede modificarlos. Así, un archivo nunca se ve alterado por los archivos que incluye.
-- **El nivel de archivo de un archivo incluido no tiene circuito propio.** Solo el nivel de archivo del archivo principal es un circuito. Las referencias al anfitrión (`#M1`, `&vss`) en el nivel de archivo de un archivo incluido fallan (6.3); únicamente las definiciones, reglas, USE-PACKAGE y `scope` surten efecto allí. Un archivo abierto por separado es el archivo principal.
+- **El RNL de nivel superior de un archivo incluido pertenece al nivel que lo incluye.**
+  - Los registros de su nivel de archivo, salvo sus registros de encabezado, son registros del nivel que lo incluye, en la posición de la línea de inclusión, igual que los elementos que escribe fuera de subcircuitos son elementos de ese nivel (2.6).
+  - Se leen en la versión y con los alias de su propio archivo (16.1, 16.5); sus nombres son los del nivel que incluye (6.7).
+  - Sus registros de encabezado conservan su significado solo para ese archivo: VERSION, ALIAS y USE-ALIASES, DEVICE, SOLVER-CONFIG, y los paquetes de su USE-PACKAGE de encabezado, que están en la raíz solo de su archivo (16.3).
+- **Sus subcircuitos son niveles propios, por debajo de ese nivel**, como antes: las definiciones, reglas y USE-PACKAGE escritos en un subcircuito de un archivo incluido se aplican a ese subcircuito y por debajo.
+- **Un archivo abierto por separado es el archivo principal**: sus registros de nivel superior son entonces los del nivel superior.
 - **Un archivo incluido hereda del nivel que lo incluye.** El estilo de la casa del archivo principal (sus reglas y los paquetes de su USE-PACKAGE) desciende hacia los subcircuitos de los archivos de biblioteca. Así, un mismo archivo de biblioteca puede dibujarse de forma distinta bajo distintos archivos principales, o al abrirse por separado, mientras que su resultado del solucionador se almacena una sola vez (capítulo 17). Para mantener los símbolos que utiliza una biblioteca libres de las reglas de apariencia de niveles superiores, úsese de nuevo el paquete estándar con USE-PACKAGE en el archivo de biblioteca o en el subcircuito (16.2). Para fijar únicamente la versión del paquete estándar y dejar aun así que el estilo de la casa superior lo sustituya, escríbase el USE-PACKAGE en el registro de encabezado del archivo de biblioteca (16.3). Las reglas del archivo principal se aplican solo a su nivel superior salvo que su selección escriba `recursive=true` (10.1); las reglas de un estilo de la casa que deban alcanzar a los archivos de biblioteca lo escriben.
 - **Archivos Verilog-A.** Un archivo Verilog-A que el netlist incorpora con `ahdl_include` o `.hdl` se sitúa donde se incorpora, igual que un archivo incluido, y cada uno de sus módulos es un nivel por debajo de su nivel de archivo, el cual no tiene circuito ni esquema y únicamente da al módulo su símbolo de bloque (2.9).
 - **Un esquema por cada subcircuito.** Un visor no expande subcircuitos: una instancia de un subcircuito se dibuja siempre con su símbolo, y el interior del subcircuito se dibuja y se resuelve por separado. Cada subcircuito tiene una única cadena de niveles superiores, por lo que en un documento cada subcircuito tiene exactamente un esquema.
@@ -1229,7 +1290,7 @@ R1 vdd out 10k
 ### 6.3 Referencias al anfitrión
 
 - `#M1` y `&vss` se resuelven únicamente en el anfitrión de este nivel, nunca en otro nivel (Principios 2.5). Las instancias con el mismo nombre en subcircuitos distintos no guardan relación.
-- Una referencia al anfitrión que no se encuentra falla (Principios 2.4). El nivel de archivo de un archivo incluido no tiene circuito propio, por lo que toda referencia al anfitrión falla allí (6.1).
+- Una referencia al anfitrión que no se encuentra falla (Principios 2.4).
 - Un nombre puede ir seguido directamente de un subíndice, que representa uno o varios nombres del anfitrión, como `&D<3>` y `#XI0<3:0>` (6.11).
 - El adaptador del anfitrión decide qué redes tiene un nivel, siguiendo la semántica del anfitrión:
   - Redes locales: los nodos que utilizan las líneas del netlist del nivel, incluidos los puertos.
@@ -1277,6 +1338,9 @@ R1 vdd out 10k
 - `$name` vincula una definición o un conjunto, incluido el resultado de una selección. Un conjunto `$` evaluado en un nivel contiene únicamente los miembros de ese nivel (10.3). Otros objetos de la escena pertenecen a un nivel y no pueden tener nombre `$`.
 - `%name` puede vincular cualquier objeto de este nivel: un objeto creado por la sentencia, un objeto existente (`%tail = #M5`), un conjunto (`%pair_set = {#M1 #M2}`), o una definición usada solo en este nivel.
 - **Un nombre se vincula una sola vez en un nivel.** Vincularlo de nuevo al mismo objeto está permitido, como `%x = #M1` escrito dos veces; vincularlo a otro objeto es un error, y el nombre conserva su primera vinculación válida. Lo que vincula una vinculación sigue a 5.5. Un segmento que conserva el manejador de su entrada, como PLACE u ORIENT, vincula ese manejador, incluso cuando el segmento falla, y tal vinculación es válida exactamente cuando lo es ese manejador: cuando la entrada misma es un objeto fallido, como tras un BUNDLE que falla, la vinculación tampoco es válida (5.5). Un segmento que crea un objeto nuevo lo vincula, y la vinculación es válida cuando ese segmento no falla al leerse y crearse el nivel (pasos 1 a 3 de 8.2); cuando falla después, en una comprobación hecha tras asignarse los símbolos (8.2), conserva el nombre, una vinculación posterior no lo toma, y el nombre hace referencia al objeto fallido desde ese momento. Solo cuando ninguna de sus vinculaciones es válida queda el nombre vinculado a un objeto fallido (7.2). Una vinculación no válida no retiene el nombre, por lo que una vinculación posterior a otro objeto no es el error de vincular dos veces: tras el bundle fallido de 5.5, `%s = #XI1` vincula `%s` a XI1. Esto vale por igual para sentencias que crean objetos, definiciones, conjuntos y resultados de selecciones.
+- Dentro de los registros de un archivo, un nombre se vincula una sola vez, como arriba.
+- **Un nombre que un archivo vuelve a vincular después de que un archivo que incluye lo vinculara** se vincula de nuevo desde ese punto: la vinculación posterior surte efecto desde ahí, y una indicación nombra ambas. Así es como un archivo superior sustituye lo que define un archivo incluido.
+- Dos archivos incluidos en paralelo que vinculan el mismo nombre: surte efecto la vinculación de la inclusión posterior, con una indicación.
 - La sustitución se aplica a los hechos, no a los nombres: para modificar un objeto creado por RNL, escríbase una sentencia que lo modifique, como `%g0 @PLACE(40, 38)` (5.8).
 
 ### 6.7 Ámbito de los nombres
@@ -1287,7 +1351,7 @@ R1 vdd out 10k
 
 ### 6.8 Herencia y ocultación
 
-- Las definiciones `$` se heredan hacia abajo en la jerarquía de niveles (6.1), nunca hacia arriba: hacia los subcircuitos del archivo y hacia los archivos incluidos. Un nivel no ve las definiciones `$` de los archivos que incluye; para proporcionar definiciones a niveles superiores, créese un paquete y úsese con USE-PACKAGE (16.2). El símbolo de bloque de un subcircuito es la única excepción que sube (9.2.6).
+- Las definiciones `$` se heredan hacia abajo en la jerarquía de niveles (6.1), nunca hacia arriba: hacia los subcircuitos del archivo y de los archivos que incluye. Las definiciones `$` de nivel superior de un archivo incluido son definiciones del nivel que lo incluye (6.1). Un nivel no ve las definiciones `$` de los subcircuitos de los archivos que incluye; para proporcionar definiciones a niveles superiores, créese un paquete y úsese con USE-PACKAGE (16.2). El símbolo de bloque de un subcircuito es la única excepción que sube (9.2.6).
 - Una `$X` definida en un nivel inferior con el mismo nombre que una heredada oculta la definición heredada en ese nivel y los niveles inferiores, y produce una indicación; el nivel superior sigue viendo la suya.
 - Las definiciones `$` de un paquete usado con USE-PACKAGE en un nivel cuentan como un nivel por encima de ese nivel (16.2). Cuando ocultan definiciones de los niveles superiores o de los paquetes en la raíz, se produce una indicación, como para cualquier ocultación. También se produce una indicación cuando un paquete usado en un registro de encabezado define un nombre del paquete estándar, o de un paquete situado en la raíz antes que él (16.3).
 - Los nombres `%` valen solo en su propio nivel y no se heredan: ni hacia los subcircuitos del archivo, ni a través de inclusiones. Las definiciones `%` de un paquete son auxiliares privados del paquete.
@@ -1406,7 +1470,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Mayúsculas y minúsculas**: los nombres de terminal dados por DEVICE se comparan según las reglas del anfitrión (6.4).
 - Los números funcionan siempre, y también los nombres de puerto de subcircuitos que no están compuestos solo de dígitos, así como `#:port`.
 
-<!-- translated from en/ch07.md sha256:7d1065e7e655 -->
+<!-- translated from en/ch07.md sha256:fe439fef50d5 -->
 
 ## 7 Fallos y diagnósticos
 
@@ -1453,7 +1517,7 @@ XM2 out in vdd vdd sky130_fd_pr__pfet_01v8 w=2 l=0.15
 - **Comprobar e interpretar son un solo proceso.** Un intérprete lee la entrada y devuelve la escena resultante junto con un único conjunto de diagnósticos; cuando se usa solo para comprobación, también se denomina lint. Este estándar define únicamente ese conjunto de diagnósticos. Las comprobaciones locales que realiza un editor para ofrecer respuesta inmediata, como el resaltado de sintaxis, no son diagnósticos en este sentido: esta sección no se les aplica y no pueden reemplazar a los diagnósticos.
 - **Elementos.** Un fallo se aplica a un elemento: un campo de un encabezado del registro, una sentencia, un registro, un archivo o toda la interpretación. Cuál de ellos es se indica donde se define cada fallo (véase el alcance de un fallo abajo).
 - **Cuatro clases de informe**:
-  - **Error**: un elemento falla, ya resida la causa en el propio elemento, en otro elemento o aguas arriba en algo de lo que depende. Los errores incluyen los errores básicos de Principios 2.4 (errores de sintaxis, palabras desconocidas, una firma que no coincide, una referencia no encontrada, una clase incorrecta, autocontradicción, una versión no admitida), los demás fallos definidos en este estándar (como ORIENT aplicado a un uso sin símbolo, o un terminal sin pin en su símbolo; 12.1, 9.2.4) y los fallos derivados de ellos (7.2).
+  - **Error**: un elemento falla, ya resida la causa en el propio elemento, en otro elemento o aguas arriba en algo de lo que depende. Los errores incluyen los errores básicos de Principios 2.4 (errores de sintaxis, palabras desconocidas, una firma que no coincide, una referencia no encontrada, salvo en un registro con `type="generated"`, donde es una advertencia del registro y su sentencia no surte efecto (17), una clase incorrecta, autocontradicción, una versión no admitida), los demás fallos definidos en este estándar (como ORIENT aplicado a un uso sin símbolo, o un terminal sin pin en su símbolo; 12.1, 9.2.4) y los fallos derivados de ellos (7.2).
   - **Advertencia**: el elemento es válido y surte efecto como de costumbre, salvo donde este estándar indique lo contrario (como en el caso de un hecho descartado porque su comprobación no terminó dentro del límite del solucionador, 8.5), pero puede no ser lo que el autor pretendía, como un conjunto vacío escrito explícitamente para una ranura que toma objetos individuales, como en `{} @PLACE(1, 2)` (5.2.1); una definición sin nombre escrita directamente como miembro de un registro, sin anidar en una sentencia (9.1); un rol de una regla de generación que alcanza los niveles inferiores (10.1), rellenado con un objeto de su propio nivel que esos niveles no tienen (10.5); un campo desconocido en un encabezado del registro (2.8); una versión de paquete reemplazada por otra (16.2); un cable conectado a un terminal que no está en la red que nombra el cable (13.1); un hecho geométrico descartado porque su comprobación no terminó dentro del límite del solucionador (8.5).
   - **Indicación**: una sustitución, ocultación o resolución habitual que también puede ser una equivocación, como un nivel inferior, o un paquete usado en él, que oculta una definición de un nivel superior o de los paquetes en la raíz (6.8); un paquete de un USE-PACKAGE posterior que oculta otro de un USE-PACKAGE anterior (16.2); un hecho geométrico descartado en la resolución de conflictos (8.5); la última versión de un paquete usada porque no se escribió ninguna (16.2); un archivo principal sin versión declarada, leído con la versión por defecto de la herramienta (16.1); nombres del paquete estándar no encontrados donde el paquete estándar no está en uso (16.3); un registro del solucionador cuyos números están desactualizados (5.9).
   - **Violación**: una afirmación que hace el archivo sobre el circuito no se cumple: una aserción cuya comprobación no se cumple (15.3, 15.4), o las sentencias CURRENT de una red que envían toda su corriente en un mismo sentido (15.2). Nada falla, y la comprobación y su informe no modifican nada en el dibujo: una aserción se dibuja como si no estuviera escrita, y las sentencias CURRENT que lee la comprobación siguen surtiendo efecto. El informe es para el autor y para las herramientas que comprueban un archivo. Un visor puede mostrarlo con un nombre propio.
@@ -2616,7 +2680,7 @@ $NMOS_M = @DEFINE-SYMBOL {
 - **Los visores que no resuelven** dibujan líneas de conexión o nada, según decida el visor (Principios 2.7).
 - Un paquete de estilo de la casa elige qué redes se dibujan como cables mediante conjuntos y reglas, como en el ejemplo; no hay ninguna palabra clave para cómo se muestra una red.
 
-<!-- translated from en/ch14.md sha256:174fcdac5545 -->
+<!-- translated from en/ch14.md sha256:267a436bb7ae -->
 
 ## 14 Intención de disposición
 
@@ -2743,12 +2807,12 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **La prioridad de un uso desciende**: la prioridad de un uso (su propio parámetro o una sentencia PRIORITY sobre él) se aplica a todos los hechos a los que se expande, incluidos los de usos anidados, y sustituye a sus propias prioridades; cuando hay anidamiento, decide el uso más externo que tenga prioridad. Para ajustar únicamente una parte interior, escríbase directamente sobre ese objeto local desde fuera, mediante `::` (9.4): esto es más específico que la prioridad del uso y la sustituye: gana la más específica. Tal sentencia escrita en el cuerpo de una definición que lo encierra sigue sujeta a la prioridad del uso que lo encierra. Toda sentencia de un registro puede cambiarse directamente, de modo que el encabezado del registro da únicamente un valor por defecto.
   - En detalle: la prioridad de un uso gobierna toda sentencia PRIORITY escrita en el cuerpo de su definición, que entonces no tiene efecto. Una PRIORITY escrita desde fuera mediante `::` directamente sobre un uso local gobierna del mismo modo: ese uso cuenta como el más externo con prioridad, y la sentencia decide para todo aquello a lo que el uso se expande. Entre las sentencias a las que nada gobierna, gana la escrita sobre el objeto más interno; sobre el mismo objeto, una escrita desde fuera del cuerpo que crea el objeto gana sobre una escrita en ese cuerpo; luego gana la posterior.
   - Por ejemplo, con `%o1` desactivado, `%o1::in @PRIORITY("high")` arriba y `%in::row @PRIORITY("low")` en el cuerpo de la definición de `%o1`, los hechos de `row` son `"high"`: la sentencia en el cuerpo queda gobernada por la prioridad de `%o1`, a la que sustituye la sentencia de arriba para `in`. Si `%o1` no tuviera prioridad, serían `"low"`, escritos sobre el objeto más interno. Para tener `"low"` en ambos casos, escríbase `%o1::in::row @PRIORITY("low")` desde fuera.
-- **La salida del solucionador**: el solucionador escribe sus resultados como PLACE, ORIENT y demás, con `"high"`, en el último registro del propio texto del nivel, como `@RNL(type="generated", priority="high") {…}`. Para un subcircuito, esto está dentro de su `.subckt … .ends`, incluso cuando está en un archivo incluido; para el nivel superior, está en el nivel de archivo del archivo principal (capítulo 17). Cuando el solucionador resuelve, el nivel se interpreta sin los registros con `type="generated"` (2.8), de modo que los resultados antiguos no restringen la siguiente resolución; tras resolver, los elimina y escribe los nuevos resultados al final.
+- **La salida del solucionador**: el solucionador escribe sus resultados como PLACE, ORIENT y demás, con `"high"`, en el último registro del propio texto del nivel, como `@RNL(type="generated", priority="high") {…}`. Para un subcircuito, esto está dentro de su `.subckt … .ends`, incluso cuando está en un archivo incluido; para el nivel superior, está en el nivel de archivo del archivo abierto, tras su propio texto (capítulo 17). Cuando el solucionador resuelve, el nivel se interpreta sin los registros con `type="generated"` (2.8), de modo que los resultados antiguos no restringen la siguiente resolución; tras resolver, los elimina y escribe los nuevos resultados al final.
   - Entre resoluciones, una nueva sentencia de prioridad normal que entra en conflicto con los resultados del solucionador se descarta y surte efecto únicamente tras la siguiente resolución. Un visor puede sugerir resolver de nuevo, mediante el hash del encabezado del registro; tales descartes no necesitan señalarse uno por uno.
   - Un arrastre en un editor se escribe como un PLACE con `"high"`, también en el propio texto del nivel, después del registro del solucionador. Esto fija la posición: toda resolución posterior lo toma como una restricción estricta. Para liberarla, elimínese esa sentencia.
 - **Qué escribe el solucionador.** El registro del solucionador debe contener toda posición, orientación y trazado que decidió el solucionador y que el texto deja libre: por nombre o clave para los objetos que tienen uno, por número para los demás (5.9), con WIRE para el trazado de un cable (13.1) y como sentencias explícitas para los objetos que generan las reglas (10.5). Una decisión que no está escrita allí no es un resultado: el objeto permanece libre, como si el nivel no se hubiera resuelto. Así, un visor que no resuelve dibuja el nivel exactamente como lo dibujó el solucionador. El solucionador no decide aquello a lo que no puede hacer referencia, como la posición de un texto sin clave que crea directamente una regla de generación; el visor coloca tal texto (13.3). Tampoco se escribe el punto propio de un uso creado por una regla cuando ese uso no puede escribirse explícitamente, como cuando su definición es privada de un paquete (16.2), no tiene símbolo ni texto, y ningún otro objeto o cable se coloca mediante su punto: tal punto solo ayuda al solucionador, nada dibujado descansa sobre él, y dejarlo libre no cambia ningún dibujo; no cuenta como una decisión dejada sin escribir.
 - **Los resultados de un solucionador son RNL.** Cuando un solucionador pasa sus resultados a otras herramientas en otra forma, como los mensajes entre un solucionador y un visor, esa forma debe contener únicamente lo que puede contener un registro del solucionador, de modo que todo resultado pueda guardarse como un registro tal.
-- **Los objetivos de un solucionador** eligen únicamente entre las disposiciones que satisfacen todo hecho conservado; un hecho conservado es estricto, sea cual sea su prioridad. Los objetivos no forman parte del lenguaje: las clases de objetivos y su orden difieren entre solucionadores, y este estándar no puede definir un vocabulario común para ellos. Se fija un valor por defecto: un cable `"auto"` sin nada que se interponga y no fusionado con otros cables se resuelve a su trazado por defecto (13.1), que cuenta primero los codos y segundo la longitud. Las opciones del solucionador forman parte de la entrada que cubre el hash (capítulo 17); un archivo las conserva con SOLVER-CONFIG, de modo que un resultado pueda reproducirse (14.10).
+- **Los objetivos de un solucionador** eligen únicamente entre las disposiciones que satisfacen todo hecho conservado; un hecho conservado es estricto, sea cual sea su prioridad. Los objetivos no forman parte del lenguaje: las clases de objetivos y su orden difieren entre solucionadores, y este estándar no puede definir un vocabulario común para ellos. Se fija un valor por defecto: un cable `"auto"` sin nada que se interponga y no fusionado con otros cables se resuelve a su trazado por defecto (13.1), que cuenta primero los codos y segundo la longitud. Un archivo conserva las opciones del solucionador con SOLVER-CONFIG, de modo que un resultado pueda reproducirse (14.10).
 
 ### 14.9 Relación de orientación: ORIENT-RELATION
 
@@ -2785,7 +2849,6 @@ $DP_LAYOUT = @DEFINE(roles=["in_p", "in_n"]) {
 - **Orden**: los ajustes se sustituyen clave por clave, el posterior sobre el anterior: los valores por defecto del solucionador, los registros de encabezado de los paquetes usados por el nivel, en el orden de sus posiciones (como para DEVICE, 6.12), los registros de encabezado de los archivos externos, luego los de los archivos incluidos, los registros del nivel, luego los ajustes dados a la herramienta, como en su línea de comandos o en una página de un visor. Una herramienta toma estos en el mismo texto que los paréntesis, de modo que puedan copiarse en cualquier sentido.
 - **Un valor que no se admite**, como una cadena donde se admite un número, es un error solo para esa clave (16.4): la clave cuenta como no escrita en ese lugar, de modo que sigue en vigor el valor anterior, y las demás claves de la misma sentencia se aplican como de costumbre. Un valor se juzga en cada nivel al que se aplica: un `junction` en un registro de encabezado que no nombra ninguna definición en un nivel queda sin admitir solo en ese nivel, y los demás niveles lo siguen usando. El núcleo juzga los valores de las claves que nombra este estándar y omite los que no admite; el solucionador juzga los valores de sus propias claves. Así, los ajustes que recibe un solucionador son una lista en el orden de arriba, en la que una clave puede aparecer más de una vez, y para cada clave el solucionador toma el último valor que acepta.
 - **Los presupuestos de tiempo o de esfuerzo** (8.5) los da solo la herramienta, como en su línea de comandos o en una página de un visor, nunca el archivo: un presupuesto depende de la máquina que resuelve. Las claves de un solucionador que fijan un presupuesto, como `limit`, `seconds` y `work` del solucionador integrado, son sus claves exclusivas de la herramienta: escrita en SOLVER-CONFIG, en cualquier registro, una clave así se ignora, con una advertencia, como una clave desconocida, y sigue en vigor el presupuesto dado por la herramienta, o el valor por defecto del solucionador.
-- Los ajustes en vigor para un nivel, incluidos los de paquetes, forman parte de la entrada que cubre el hash del solucionador (capítulo 17).
 
 ### 14.11 Tablas: TABLE
 
@@ -2899,7 +2962,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
   - `"star"`: una red es compartida por todos los miembros, y ningún par de miembros comparte ninguna otra red.
   - `"loop"`: al menos tres miembros. Dando la vuelta en orden, incluidos el último y el primero, cada dos contiguos comparten exactamente una red, todas estas redes difieren entre sí, y dos miembros no contiguos no comparten ninguna. Con dos miembros, `"loop"` produce una violación; escríbase `"parallel"`.
 
-<!-- translated from en/ch16.md sha256:fa0479c7afe6 -->
+<!-- translated from en/ch16.md sha256:21f3ad35fbb3 -->
 
 ## 16 Archivos, versiones, paquetes y alias
 
@@ -2956,7 +3019,7 @@ Este capítulo trata la versión del lenguaje de un archivo, los paquetes y arch
 **Qué contiene un paquete.**
 
 - Un paquete contiene definiciones, conjuntos `$` y reglas. El registro de encabezado de un archivo de paquete contiene VERSION y PACKAGE, y puede contener también USE-PACKAGE, DEVICE (6.12) y SOLVER-CONFIG (14.10), que se aplican a los niveles que usan el paquete, y ALIAS y USE-ALIASES, que se aplican únicamente a ese archivo (16.5). USE-PACKAGE referencia otros paquetes (abajo), y también puede figurar en un registro de encabezado para un lenguaje (2.8). Un paquete de alias es un archivo de paquete con únicamente un registro de encabezado, cargado con USE-ALIASES (16.5).
-- Un paquete no tiene circuito propio, como el nivel de archivo de un archivo incluido (6.1):
+- Un paquete no tiene circuito propio:
   - las sentencias que nombran objetos particulares del anfitrión (`#M1`, `&vss`, `#:inp`) fallan; un `#` aislado sigue siendo el nivel en el que se evalúa una regla, también en el cuerpo de una definición general (9.4);
   - una sentencia que no es una regla y dibuja un solo objeto de la escena, como `(0, 0) @RECTANGLE …`, no tiene nivel en el que dibujarse y es un error;
   - `scope=` y `type="generated"` en un encabezado del registro son errores (2.8);
@@ -3059,6 +3122,7 @@ Nota: de otro modo, las reglas generadoras de un paquete, como el relleno de tie
   - Qué USE-PACKAGE surte efecto es como en 16.2: el escrito en el nivel más cercano a este nivel, donde uno en el registro de encabezado cuenta como escrito al principio mismo del nivel de archivo.
   - El orden de los paquetes en la raíz: el paquete estándar `rnl-std-all` primero, dondequiera que lo escriba un registro de encabezado y también cuando un ajuste de la herramienta lo añade, luego los demás en el orden del primer archivo que escribe cada uno (desde el archivo más externo hacia dentro) y de su registro de encabezado. Cuando el registro de encabezado de un archivo interno vuelve a escribir el mismo paquete, esto cambia únicamente la versión o el contenido en línea usado en los niveles de ese archivo; el lugar se mantiene, de modo que fijar una versión no cambia el orden.
   - Un paquete en un registro de encabezado que define un nombre `$` del paquete estándar, o de un paquete situado en la raíz antes que él, oculta esa definición y produce una indicación (6.8).
+  - Los paquetes en la raíz que añade un ajuste de la herramienta pueden darse como archivos. Cada uno se lee como una copia en línea: un paquete en línea con el texto de su archivo, una copia propia (16.2).
   - Fijar una versión es elección del autor. Un archivo principal debería fijarla. Un archivo incluido que no la fija sigue al archivo que lo incluye; debería fijar una versión únicamente cuando depende de una. Las herramientas no deben añadir versiones a archivos incluidos por sí mismas, salvo la fijación que escribe subir un archivo de una versión anterior (16.1).
   - No debería fijarse una versión con un USE-PACKAGE en el nivel de archivo del archivo principal: allí el paquete se sitúa después de los símbolos de bloque, y cuando el archivo se incluye en otro sitio, el USE-PACKAGE vuelve a usar el paquete (16.2) y cambia el significado del archivo.
 - **Ejemplo.** El registro de encabezado de `tb.sp` escribe `@USE-PACKAGE(name="rnl-std-all", version="1.2")`, y el de `ota.sp`, que `tb.sp` incluye, escribe la versión `"1.0"`.
@@ -3157,7 +3221,7 @@ Nota: de otro modo, las reglas generadoras de un paquete, como el relleno de tie
   - El texto libre, los comentarios y las cadenas no se traducen, salvo los valores de enumeración y los nombres de atributo en `${…}`.
   - Los LLM, los solucionadores y los editores escriben la grafía estándar. Cuando modifican un archivo escrito con alias, las sentencias que añaden están también en la grafía estándar; mezclarlas es válido.
 
-<!-- translated from en/ch17.md sha256:801f28995842 -->
+<!-- translated from en/ch17.md sha256:16bf8e8982ee -->
 
 ## 17 Modelo de modificación
 
@@ -3165,14 +3229,63 @@ Nota: de otro modo, las reglas generadoras de un paquete, como el relleno de tie
   - no hay operaciones de deshacer ni de eliminar; eliminar es editar el texto;
   - no hay desplazamientos relativos; un editor escribe nuevos valores absolutos.
 - **Quién modifica qué registros.** El solucionador reemplaza los registros con `type="generated"`. Las demás herramientas deben modificar únicamente los registros cuyo `author` sea ellas mismas, como un editor que ordena los cambios que escribió, o una nueva importación que reemplaza lo que escribió la importación anterior. Las herramientas no deben tocar los registros redactados por el autor sin un `author` (2.8).
+- **Los registros de comentario** son contenido del usuario, como los registros de autor sin `author`.
+  - Un usuario puede cambiarlos o eliminarlos.
+  - Una herramienta los cambia solo cuando el usuario hace algo que lo pide, como mover una marca, editar el texto o marcar un hilo como resuelto en un visor.
+  - Una herramienta que renombra un objeto a petición del usuario puede, en el mismo cambio, reescribir el `anchor` de los comentarios que lo nombran.
+  - Las herramientas nunca cambian ni eliminan comentarios por su cuenta, y el solucionador los deja como están.
 - Las descripciones añadidas después sustituyen a las anteriores, en orden (8.4); para los hechos geométricos, se compara primero la prioridad (8.5). `type` y `author` no afectan al orden (8.3).
-- **La salida va con el subcircuito.** La salida del solucionador y los cambios que realiza un usuario en un editor se escriben en el propio texto del nivel: para un subcircuito, dentro de su `.subckt … .ends`, incluso cuando está en un archivo incluido; para el nivel superior, en el nivel de archivo del archivo principal. El solucionador escribe su salida con `priority="high"` al final del propio texto del nivel; cuando resuelve, los registros con `type="generated"` se omiten de la interpretación (2.8), y después los reemplaza (14.8). Debe escribir de vuelta cada decisión que toma (14.8). `scope=` es únicamente para las sentencias que el autor decide escribir fuera (2.6). Si se guarda un archivo de solo lectura queda a criterio de la herramienta.
+- **La salida va con el subcircuito.** La salida del solucionador y los cambios que realiza un usuario en un editor se escriben en el propio texto del nivel: para un subcircuito, dentro de su `.subckt … .ends`, incluso cuando está en un archivo incluido; para el nivel superior, en el nivel de archivo del archivo abierto, tras su propio texto. El solucionador escribe su salida con `priority="high"` al final del propio texto del nivel; cuando resuelve, los registros con `type="generated"` se omiten de la interpretación (2.8), y después los reemplaza (14.8). Debe escribir de vuelta cada decisión que toma (14.8). `scope=` es únicamente para las sentencias que el autor decide escribir fuera (2.6). Si se guarda un archivo de solo lectura queda a criterio de la herramienta.
+- **Registros del solucionador de varios archivos.**
+  - Un nivel puede contener registros con `type="generated"` de varios archivos de su cadena de inclusión, como los que obtuvo un archivo incluido cuando se resolvió por separado. De los que surten efecto (su `circuit` coincide, 17, o no lo tienen), solo surten efecto los del archivo más alto de la cadena. Los de los archivos por debajo de él se omiten, con una indicación.
+  - Así, la salida propia del archivo abierto prevalece en cuanto la tiene. Un archivo de comentarios que solo incluye su fuente no añade ninguna instancia, de modo que la solución propia de la fuente coincide y se mantiene.
+  - Los registros de dos archivos incluidos en paralelo, ninguno por encima del otro, surten efecto ambos, en el orden de 2.2; los hechos con clave se sustituyen como en 8.4.
 - **Archivos Verilog-A.** Un nivel de módulo no tiene nada que resolver y no recibe salida del solucionador. En un archivo Verilog-A una herramienta modifica únicamente el registro de encabezado y los registros de símbolos de bloque, dentro de sus módulos, escritos con `//` (2.9).
-- **Una solución desactualizada únicamente produce una indicación.** Cuando cambia un nivel superior o un paquete, la solución de un subcircuito en una biblioteca puede quedar desactualizada, por ejemplo cuando el archivo principal cambia un símbolo. La solución antigua sigue surtiendo efecto; un visor que detecta que el `hash` del encabezado del registro no coincide con la entrada actual emite una indicación para volver a resolver (2.8).
-  - El hash se calcula a partir de la entrada real del nivel tras la herencia: las reglas que descienden y surten efecto, los símbolos elegidos, las versiones de los paquetes y las opciones del solucionador, sin los registros con `type="generated"` y sin los campos de metadatos. Se calcula por nivel, no por archivo, y no solo a partir del propio texto del subcircuito, pues de otro modo los cambios en el archivo principal pasarían inadvertidos.
-  - El hash no cambia la interpretación. Su algoritmo pertenece a las herramientas; el valor debería llevar una etiqueta para el algoritmo, como `"sig1:…"`, y una herramienta que no conoce el algoritmo no lo compara.
-  - Nota: si un hash que no coincide implicara no usar la solución antigua, el algoritmo pasaría a formar parte del lenguaje, toda herramienta tendría que calcularlo del mismo modo y un visor que no resuelve no podría dibujar el nivel.
-  - Los números son la excepción: cuando cambian las sentencias que crean objetos sin nombre, la comprobación de los números deja de coincidir, y las sentencias que usan números no surten efecto hasta que el nivel vuelve a resolverse (5.9). La comprobación abarca únicamente el texto del nivel y de las definiciones que usa, de modo que toda herramienta la calcula igual, y el resto de la solución antigua sigue dibujándose.
+- **La comprobación del circuito.** Un registro con `type="generated"` puede llevar `circuit`: la comprobación del circuito de su nivel tal como lo leyó el solucionador. Cuando la comprobación del nivel tal como se lee ahora difiere, el registro no surte efecto, y da una indicación: "el circuito del nivel ha cambiado desde que se resolvió: vuelva a resolverlo". Un registro sin `circuit` no se comprueba.
+  - Un solucionador puede aun así leer tal registro como su resultado anterior (14.8).
+  - Una herramienta puede ofrecer dibujar el registro de todos modos, como opción de la herramienta. La lectura del lenguaje es que el registro no surte efecto.
+- **Qué abarca la comprobación.** El circuito del nivel tras el empalme de inclusiones (6.1): sus puertos y sus instancias, con los de los archivos que incluye y de las secciones seleccionadas de `.lib` (2.6).
+  - Cuentan las instancias de cada rama de una sentencia condicional del anfitrión, como `if` de Spectre: el estándar no evalúa condiciones ni parámetros.
+  - Una región que la lectura no puede leer, como una región `protect` cifrada (2.2), no tiene instancias: cifrar una región cambia la comprobación.
+  - Se excluyen: los nombres de las redes, los nombres de los terminales, los parámetros, el RNL del nivel (también sus componentes virtuales, 12), y los comentarios, el espacio en blanco y el orden de las líneas de instancia.
+- **Las líneas.** La comprobación se calcula sobre estas líneas:
+  - para cada puerto del nivel, en orden: `port`, un espacio y el número de su red;
+  - luego, para cada instancia, en el orden de sus nombres (escritos como abajo, comparados por sus bytes UTF-8): `inst`, un espacio, el nombre de la instancia, un espacio, el nombre en su posición de modelo (10.1 `model`) o `-` cuando no tiene, y, para cada terminal en orden, un espacio y el número de su red;
+  - las redes se numeran desde 1 en el orden en que aparecen por primera vez en estas líneas;
+  - un nombre se escribe como lo da el anfitrión (6.3, 6.11: `D\<3\>` es `D<3>`), con `A`–`Z` escritas `a`–`z` cuando el archivo en que está escrito compara los nombres sin distinguir mayúsculas (3.6).
+- **El valor** es el hash FNV-1a de 64 bits de las líneas en UTF-8, cada una terminada en un salto de línea, escrito como 16 dígitos hexadecimales en minúsculas.
+  - FNV-1a parte de la base de desplazamiento `cbf29ce484222325`. Para cada byte, toma el o exclusivo del hash y el byte, y luego multiplica por el primo `100000001b3` módulo 2^64.
+  - El valor no lleva etiqueta. El estándar define un algoritmo, y una versión del lenguaje que lo cambie cambia este texto (16.1); una etiqueta invitaría a las herramientas a escribir otros.
+- **Ejemplo.** El subcircuito `amp` de 5.9:
+
+  ```spice
+  .subckt amp in out vdd vss
+  M1 out in vss vss nch
+  R1 vdd out 10k
+  ```
+
+  Da estas líneas:
+
+  ```
+  port 1
+  port 2
+  port 3
+  port 4
+  inst m1 nch 2 1 4 4
+  inst r1 - 3 2
+  ```
+
+  y la comprobación `1ba44e960acc55a4`.
+  - Renombrar la red `out` la deja sin cambios.
+  - Mover `R1` a `vdd` e `in`, o añadir una instancia, la cambia.
+- **Nombres no encontrados en un registro del solucionador.** En un registro con `type="generated"`, una referencia al anfitrión o un nombre que no se encuentra hace que su sentencia no surta efecto. No es un error.
+  - El registro da una advertencia en su encabezado: el primero que no se encuentra y el número de sentencias que no surten efecto, como "3 sentencias nombran lo que el nivel ya no tiene, primero `&out`; vuelva a resolver el nivel". Las herramientas pueden enumerar esas sentencias con ella.
+  - Las demás sentencias del registro surten efecto.
+  - Así se manifiestan una red renombrada, un puerto renombrado de un subcircuito o un componente virtual con nombre eliminado cuando la comprobación del circuito aún coincide.
+- **Los números** se comprueban como dice 5.9. Cuando cambian las sentencias que crean objetos sin nombre, la comprobación de los números deja de coincidir, y las sentencias que usan números no surten efecto hasta que el nivel vuelve a resolverse; el resto del registro sigue dibujándose.
+- **`hash`.** Un solucionador también puede escribir `hash`: un resumen de su entrada, con un algoritmo y sobre un contenido propios. No cambia la interpretación. Una herramienta que detecta que ya no coincide puede sugerir volver a resolver.
+- Cuando un archivo incluido añade, elimina o reconecta una instancia del nivel superior, el `circuit` del registro del solucionador del nivel superior deja de coincidir, y el registro no surte efecto (17).
+- Cuando solo cambia registros, el `hash` de una herramienta puede indicar que conviene volver a resolver (17).
 - **Objetos generados.** Cuando el solucionador ha colocado y cableado objetos que generan las reglas, los escribe como sentencias explícitas en su propio registro, junto con los cables. El objeto explícito prevalece, y las reglas de relleno dejan de generar el mismo objeto (10.5). A los objetos en sus cuerpos que no tienen nombre local se les hace referencia por número (5.9).
 - **Cambio de lo que creó el solucionador.** Un nombre que asigna el solucionador a un objeto que escribe se vincula únicamente en su propio registro, que se omite cuando se resuelve el nivel (2.8). Por tanto, una sentencia de otro registro que usa este nombre no encuentra nada al resolver, y el solucionador no puede tenerlo en cuenta. Para describir tal objeto por separado, un editor lo escribe a mano en su propio registro, como indica 10.5, y añade el cambio, como `%g_r4 = $GROUND_STUB @ATTACH #R4:2; %g_r4::g @PLACE(30, -4, priority="high")`: el cable del tramo corto convierte al pin en cableado, el relleno lo omite y la siguiente resolución deja de escribir ese objeto; hasta entonces, el objeto en el registro del solucionador se dibuja también. Cuando el objeto cambiado es el propio uso generado, como una etiqueta de puerto, una selección desde el objeto del anfitrión lo alcanza tanto al resolver como al dibujar, como `&out @SELECT-ANCESTOR-USAGE $IO_PORT => @PLACE(40, 20, priority="high")`; los objetos locales de un uso no pueden seleccionarse a través del uso, únicamente por nombre o como objetos del nivel (9.4).
 - Los campos de un encabezado del registro se aplican a todas las sentencias del registro (2.8).
@@ -3191,7 +3304,7 @@ Nota: de otro modo, las reglas generadoras de un paquete, como el relleno de tie
   *   #M1 #RD @DISTANCE("bottom-to-top", min=2);
   *   &vdd @ADD-TO $SUPPLY_NET_SET
   * }
-  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", hash="sig1:5be1c09a") {
+  * @RNL(type="generated", priority="high", author="rnl-solver 0.3", circuit="d89b9a9b9987a396") {
   *   #M1 @PLACE(10, 0); #RD @PLACE(10, 8); #VIN @PLACE(0, -2); #VDD @PLACE(20, 4)
   * }
   * @RNL(author="rnl-editor 0.1") { #VIN @PLACE(x=-4, priority="high")}
@@ -3637,7 +3750,7 @@ Este anexo enumera lo que esta versión del estándar deja fuera y señala que p
 | Un mecanismo de extensión: palabras clave con prefijo de proveedor, como `@ACME.ROUTE`, declaradas en el registro de cabecera como extensiones obligatorias u opcionales | 2.8, 16.4 |
 | RNL exacto, es decir, las condiciones bajo las cuales un archivo puede dibujarse sin un solucionador, y los criterios para los recorridos de ida y vuelta; estos pueden acordarse en su lugar entre herramientas | 17 |
 
-<!-- translated from en/annex-d.md sha256:97c2ed5331a6 -->
+<!-- translated from en/annex-d.md sha256:66c212a9a525 -->
 ## Anexo D Cambios respecto a la versión 0.3 (informativo)
 
 La versión 0.4 escribe cada hecho sobre posiciones con su dirección, de modo que un hecho significa una única disposición y no una elección entre varias. Las versiones 0.x no prometen compatibilidad entre sí (16.1); este anexo enumera qué cambió y cómo pasa un archivo a la versión 0.4. Este estándar describe solo la versión 0.4; un archivo de 0.3 pasa a 0.4 con una herramienta de actualización que lee la versión 0.3, la cual realiza los cambios indicados al final de este anexo (16.1).
@@ -3664,7 +3777,7 @@ La versión 0.4 escribe cada hecho sobre posiciones con su dirección, de modo q
 | La primitiva `tline` de Spectre tiene los nombres de terminal predeterminados `p1`, `n1`, `p2` y `n2`, como tiene T en SPICE; la tabla de familias de modelos añade maestros y la familia MESFET | 6.12 |
 | Una instancia a la que ninguna sentencia ni regla da un símbolo tiene el símbolo de bloque por defecto: un recuadro cuadrado centrado en su origen, con un pin por cada puerto, o por cada nodo de una instancia cuya definición no se lee; ninguna instancia queda sin dibujar, y un visor ya no dibuja una figura sustituta propia | 9.2.6, 9.2.8 |
 | El campo `language` del encabezado del registro hace que un registro actúe solo sobre los objetos en secciones de ese lenguaje de netlist; un archivo puede tener un registro de encabezado para cada lenguaje además del compartido. La serie estándar 0.4 lo usa para dar a las secciones SPICE de un archivo Spectre las reglas de SPICE; la serie 0.4 no descarta implícitamente el paquete del otro dialecto, como hacía la serie 0.3 | 2.8, 2.2, 6.12, 16.3, Anexo C |
-| El lenguaje en que comienza un archivo es una entrada para la herramienta, por defecto a partir de su sufijo, y el usuario puede cambiarlo para cada archivo | 2.2 |
+| El lenguaje en que comienza un archivo es una entrada para la herramienta, y el usuario puede elegirlo para cada archivo | 2.2 |
 | Las reglas se aplican por defecto a su propio nivel: `recursive` es `false` por defecto, y una regla con una selección escrita en ella alcanza los niveles inferiores solo con `recursive=true` en una de esas selecciones, y una regla sin ninguna selección alcanza hasta donde lleguen los conjuntos que utiliza; cada selección y conjunto de la regla selecciona entonces en cada nivel. En 0.3 cada selección tenía su propio `recursive`. Una regla en un paquete cuenta como escrita en el nivel de su USE-PACKAGE, y un paquete en la raíz en el nivel superior de su archivo, de modo que las reglas del paquete estándar escriben `recursive=true`; una regla de generación advierte sobre objetos de su nivel solo cuando alcanza los niveles inferiores. Una regla que alcanza los niveles inferiores y cuyas otras ranuras nombran objetos del anfitrión de su nivel no surte efecto en los niveles inferiores, sin advertencia | 10.1, 10.3, 10.4, 10.5, 6.1, 8.3, 16.2, 4.5, Anexo B, Principios 2.5 |
 | SOLVER-CONFIG guarda los ajustes del solucionador en el archivo, o en el registro de encabezado de un paquete para los niveles que lo usan: parámetros nombrados cuyas claves define el solucionador, de los cuales el estándar solo nombra `spacing_x`, `spacing_y` y `junction`, la definición de los puntos de unión con que dibuja todo solucionador; los ajustes posteriores sustituyen a los anteriores clave por clave; el núcleo pasa los ajustes al solucionador tal como están escritos, en orden; un valor que no se admite hace fallar solo su clave, y se conserva el valor anterior; los presupuestos de tiempo o de esfuerzo los da solo la herramienta | 14.10, 14.8, Anexo C |
 | CURRENT no es un hecho geométrico, sino solo una indicación para el solucionador; ORDER compara puntos, y mantener apartados los marcos de los símbolos es un criterio del solucionador; ORDER es abreviatura de un DISTANCE con `min=1` entre vecinos; un renderizador sin resultado dibuja el primer código de una lista ORIENT | 15.2, 14.3, 11.2 |

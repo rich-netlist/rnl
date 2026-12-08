@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:0cc8c8aaa953 -->
+<!-- translated from en/front.md sha256:5a7bc9e2125c -->
 
 # Estándar del lenguaje RNL, versión 0.4
 
@@ -9,3 +9,15 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 - Los principios de RNL se encuentran en `rich-netlist.md` (en inglés, texto autorizado; traducciones: `rich-netlist.<lang>.md`); este estándar se refiere a ellos como "Principios".
 - Las versiones 0.x no prometen compatibilidad entre sí (16.1).
 - Este texto revisa la versión 0.3 conforme al borrador de la versión 0.4 del 2026-11-19; el Anexo D enumera los cambios.
+
+**Cambios en esta revisión de 0.4**, cada uno de los cuales puede cambiar la lectura de un archivo escrito antes:
+
+1. Los registros de nivel superior de un archivo incluido son registros del nivel que lo incluye (6.1). Sus reglas actúan allí, sus nombres `$` y `%` son los de ese nivel, y el lugar de la línea de inclusión los ordena (2.6).
+2. Un nombre que un archivo posterior vuelve a vincular prevalece, con una indicación (6.6).
+3. De los registros del solucionador de varios archivos de una cadena de inclusión, surten efecto los del archivo más alto (17).
+4. Registros de comentario, `type="comment"` (2.10).
+5. `circuit` en los registros del solucionador: un registro cuyo circuito ha cambiado no surte efecto (17).
+6. En un registro del solucionador, un nombre no encontrado es una advertencia, no un error (7.6, 17).
+7. La comprobación `numbering` de 5.9 se calcula con FNV-1a en lugar de SHA-256. En un archivo escrito antes, las sentencias numeradas quedan desactivadas hasta que sus niveles vuelvan a resolverse.
+8. `hash` es solo una indicación de una herramienta; el estándar ya no describe qué abarca (17).
+9. El estándar ya no nombra sufijos de archivo; el lenguaje en que comienza un archivo, y si es un archivo de paquete, son entradas para la herramienta (2.2, 2.7).
