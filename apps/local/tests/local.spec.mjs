@@ -94,6 +94,31 @@ test("an address that works once opens the page, and nothing is served to anyone
   expect([stripped.status(), stripped.headers().location]).toEqual([302, "/?shell=local"]);
 });
 
+test("an agent's browser panel: the first line is the address alone, and the page reads again with its own address in the same tab", async ({ page, request }) => {
+  // with --no-browser, the first line printed is the one-time address and nothing else, for a program to take as it is
+  expect(output.split(/\r?\n/)[0]).toBe(address);
+  await open(page);
+  // (and, a little after, the way to read the page again, and the process to end to stop the program)
+  expect(output).toContain(`${base}/?shell=local`);
+  expect(output).toContain(`process ${server.pid},`);
+  const own = page.url();
+  expect(own).toBe(`${base}/?shell=local`);
+  // a panel that is told to go to the page again: its own address, in the same tab, keeps the key of the session
+  await page.evaluate(() => { window.before = true; });
+  await page.goto(own);
+  await page.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"), null, { timeout: 90000 });
+  expect(await page.evaluate(() => window.before)).toBeUndefined();
+  expect((await document(page)).path.replaceAll("\\", "/")).toMatch(/proj\/sim\/top\.sp$/);
+  // and F5 too
+  await page.reload();
+  await page.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"), null, { timeout: 90000 });
+  expect((await document(page)).path.replaceAll("\\", "/")).toMatch(/proj\/sim\/top\.sp$/);
+  // the one-time address, a second time, says so and names the page's own address
+  const again = await request.get(address, { maxRedirects: 0 });
+  expect(again.status()).toBe(403);
+  expect(await again.text()).toContain("/?shell=local");
+});
+
 test("the page opens the netlist named on the command line, and the files it includes beside it and above it, not those beyond", async ({ page }) => {
   await open(page);
   const doc = await document(page);

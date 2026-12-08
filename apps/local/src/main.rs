@@ -6,7 +6,7 @@
 //!   rnl-viewer-local [OPTIONS] [FILE]...
 //!
 //!   --port N          the port to listen on (default: one the system gives); the same on both sides of `ssh -L`
-//!   --no-browser      show no browser: print the address, which works once, to open in one
+//!   --no-browser      show no browser: print the address, which works once, to open in one, on the first line
 //!   --browser PATH    the browser to use, a name on the PATH or a path ($RNL_BROWSER does too)
 //!   --allow FOLDER    let the page read and write below FOLDER too (the folder of each file opened, and the one above it,
 //!                     are allowed already; for a library's manifest, the folders it names); may be repeated
@@ -105,7 +105,8 @@ RNL Viewer, local: the web viewer served on this computer, shown by a browser
 usage: rnl-viewer-local [OPTIONS] [FILE]...
 
   --port N          the port to listen on (default: one the system gives); use the same on both sides of ssh -L
-  --no-browser      show no browser: print the address, which works once, to open in one
+  --no-browser      show no browser: print the address, which works once, to open in one, on the first
+                    line; nothing then stops the program but Ctrl-C (or the end of its process)
   --browser PATH    the browser to use: a name on the PATH or a path ($RNL_BROWSER does too)
   --allow FOLDER    let the page read and write below FOLDER too; may be repeated. The folder of each file
                     opened, and the one above it, are allowed already; for a library's manifest, the
@@ -227,8 +228,13 @@ fn run(options: Options) -> Result<(), String> {
         app.watcher.watch(file);
     }
 
-    println!("RNL Viewer, local {VERSION}: serving on http://127.0.0.1:{port}/ (this computer only)");
     let address = format!("http://127.0.0.1:{port}/__start?t={token}");
+    // (with no browser of its own, the first line is the address alone, for a program that started this one, such as an
+    // agent that shows the page in its browser panel, to take as it is)
+    if !options.browser {
+        println!("{address}");
+    }
+    println!("RNL Viewer, local {VERSION}: serving on http://127.0.0.1:{port}/ (this computer only)");
     let mut browser_child = None;
     let mut browser_started: Option<(launch::Browser, PathBuf)> = None;
     let mut address_file = None;
@@ -277,7 +283,11 @@ fn run(options: Options) -> Result<(), String> {
             }
         }
     } else {
-        print_address(&address, port);
+        print_address("the address on the first line", port);
+        println!(
+            "Nothing watches the page: the program, process {}, runs until it is stopped (Ctrl-C, or by ending that process), while the page is hidden or closed too.",
+            std::process::id()
+        );
     }
     app.set_address_file(address_file);
 
@@ -356,8 +366,15 @@ fn run(options: Options) -> Result<(), String> {
     Ok(())
 }
 
+/// How to open the page: `address` is the one-time address, or where it was printed.
 fn print_address(address: &str, port: u16) {
-    println!("Open this address in a browser on this computer (it works once):\n  {address}");
+    if address.starts_with("http") {
+        println!("Open this address in a browser on this computer (it works once):\n  {address}");
+    } else {
+        println!("Open {address} in a browser on this computer: it works once.");
+    }
+    // (the key of the session is in the tab's own storage: a reload, or the page's own address, keeps it; a new tab has none)
+    println!("To read the page again, reload it in the same tab (F5), or open its own address there: http://127.0.0.1:{port}/?shell=local");
     println!("To use a browser on another computer, start the program with --port {port} (or any port) on both sides of\n  ssh -L {port}:127.0.0.1:{port} THIS-HOST\nand open the address in that computer's browser.");
 }
 
