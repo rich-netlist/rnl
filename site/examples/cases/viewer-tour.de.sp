@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{Ebene nach oben}\\\textbf{Ctrl+E} oder \textbf{Backspace}\\führt zurück zur Hauptebene", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{Diese Ebene prüfen}\\\textbf{4}: Symbol ansehen\\\textbf{Ctrl+R} / \textbf{Shift+R}: Anwendungen & Strom", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:632cf2be6f8233f0.d8252cfd45705ba5", numbering="aba254ac9dacfd1d") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:632cf2be6f8233f0.d8252cfd45705ba5", numbering="a5c31de5d469c4d9") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -96,7 +96,7 @@ CL out vss 1p
 *   #M5::position @TEXT("\textbf{Lösen & Bedingungen}\\\textbf{7} > Bedingungen: Klick rahmt ein\\\textbf{F9}: als Vorschau lösen", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{Seitenleisten (1-7):} 1 Bibliothek | 2 Netzliste | 3 Hierarchie | 4 Symbol\\5 Anwendung | 6 Nicht gezeichnet | 7 Lösen  -  \textbf{Hilfe > Tastenkürzel}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:6ff12a1e7a311c4b.08d5628420ff380d", numbering="597e233e8edefc15") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:6ff12a1e7a311c4b.08d5628420ff380d", numbering="561c9f1685c45201") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

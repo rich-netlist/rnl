@@ -40,7 +40,7 @@ R1 vdd out 10k
 * }
 * 
 
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:6c57d7a69ffd2016.110230454409f3e6", numbering="b0637405273e991e") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:6c57d7a69ffd2016.110230454409f3e6", numbering="5c13138d960c8d6c") {
 *   %ground_stub_M1_s = $GROUND_STUB @ATTACH(gap=3) #M1::s;
 *   %supply_stub_R1_p = $SUPPLY_STUB @ATTACH(gap=3) #R1:p;
 *   %rt1 = (5, -6);
@@ -87,7 +87,7 @@ Vin a 0 0.9
 * }
 * 
 
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9a8b3345b2a07fc1.78427116c9c55b0b", numbering="7ca6fcb1e5481b70") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:9a8b3345b2a07fc1.78427116c9c55b0b", numbering="e405a3bccafb57a2") {
 *   %ground_stub_X1_vss = $GROUND_STUB @ATTACH(gap=3) #X1:vss;
 *   %ground_stub_X2_vss = $GROUND_STUB @ATTACH(gap=3) #X2:vss;
 *   %ground_stub_X3_bot = $GROUND_STUB @ATTACH(gap=3) #X3:bot;

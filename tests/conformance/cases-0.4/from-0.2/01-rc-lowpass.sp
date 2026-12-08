@@ -28,7 +28,7 @@ C1 out 0 1n
 *   #R1 @PLACE(6, 6) => @ORIENT("R90");
 *   #C1 @PLACE(12, 3) => @ORIENT("R0");
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:a7d9aa54a4c7887f.ffc36700559c31e7", numbering="86d3d5bfaf097545") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:a7d9aa54a4c7887f.ffc36700559c31e7", numbering="626d20d2dee67c5a") {
 *   %ground_stub_V1_n = $GROUND_STUB @ATTACH(gap=1) #V1::n;
 *   %ground_stub_C1_n = $GROUND_STUB @ATTACH(gap=1) #C1::n;
 *   #V1 @PLACE(0, 0) => @ORIENT("R0");

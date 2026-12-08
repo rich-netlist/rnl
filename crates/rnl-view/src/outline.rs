@@ -379,7 +379,7 @@ fn end_line(doc: &HostDocument, level: usize) -> u32 {
     }
 }
 
-/// The first 16 hexadecimal digits of the SHA-256 of a text, as the numbering's check is made (5.9).
+/// The first 16 hexadecimal digits of the SHA-256 of a text.
 /// The hash of the records of `file` in `doc`, as [`OutlineFile::records_hash`] gives it.
 pub(crate) fn records_hash(doc: &HostDocument, file: &str) -> String {
     let mut recs: Vec<((u32, i64), &str)> = Vec::new();

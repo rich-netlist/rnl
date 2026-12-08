@@ -88,7 +88,7 @@ R1 lpn n1 10k
 *   /* only the source is oriented */
 *   %source_orient = #VIN @ORIENT("R0");
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f06454d411e4df5e.45854646433a3155", numbering="f7fe14a757870c2e") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f06454d411e4df5e.45854646433a3155", numbering="289d49d217e5a4c8") {
 *   %ground_stub_VIN_n = $GROUND_STUB @ATTACH(gap=3) #VIN::n;
 *   %ground_stub_XOA1_inp = $GROUND_STUB @ATTACH(gap=3) #XOA1::inp;
 *   %ground_stub_XOA2_inp = $GROUND_STUB @ATTACH(gap=3) #XOA2::inp;

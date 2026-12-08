@@ -137,7 +137,7 @@
     { t: '*   #M2 @PLACE(x=18, priority="high");', r: 'M2', d: 'move' },
     { t: '*   #M4 @PLACE(2O, 26, priority="high")', r: 'M4', cls: 'is-err', d: 'bad' },
     { t: '* }' },
-    { t: '* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:3c602f17d0958d06.0da4cfa1e61b6e96", numbering="de3412fe99dc17e0") {', d: 'solve' },
+    { t: '* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:3c602f17d0958d06.0da4cfa1e61b6e96", numbering="404f91784064e364") {', d: 'solve' },
     { t: '*   #M1 @PLACE(2, 16) => @ORIENT("R0");', r: 'M1', d: 'move' },
     { t: '*   #M2 @PLACE(18, 16) => @ORIENT("MY");', r: 'M2', d: 'move' },
     { t: '*   #M3 @PLACE(2, 26) => @ORIENT("MY");', r: 'M3', d: 'move' },

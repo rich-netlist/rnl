@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{返回上一层}\\按 \textbf{Ctrl+E} 或 \textbf{Backspace}\\回到上级原理图", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{查看本层}\\按 \textbf{4}：查看符号\\按 \textbf{Ctrl+R} / \textbf{Shift+R}：用例与电流方向", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:90ab158d4bc684cb.1c63ae7e763c927d", numbering="2c59bf3f681fdca9") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:90ab158d4bc684cb.1c63ae7e763c927d", numbering="cbdf9cd72063f79c") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -96,7 +96,7 @@ CL out vss 1p
 *   #M5::position @TEXT("\textbf{求解与约束}\\按 \textbf{7} > 约束：点击任一项框选对象\\按 \textbf{F9}：预览求解布局", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{侧边栏（1-7 键）：}1 资源库 | 2 网表 | 3 层级 | 4 符号 | 5 用例 | 6 未绘制 | 7 求解\\全部快捷键：\textbf{帮助 > 键盘快捷键}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:887d585f78ace9b6.1b274615ad8f2e23", numbering="b56fd0cdfabfae8b") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:887d585f78ace9b6.1b274615ad8f2e23", numbering="a85e5665946499dd") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

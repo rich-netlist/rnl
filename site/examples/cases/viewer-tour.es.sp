@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{Nivel superior}\\\textbf{Ctrl+E} o \textbf{Backspace}\\para subir al nivel superior", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{Explorar este nivel}\\\textbf{4}: ver el símbolo\\\textbf{Ctrl+R} / \textbf{Shift+R}: usos y corriente", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:672ea2468523df92.d5363d5d921eb435", numbering="3584e54a76528fec") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:672ea2468523df92.d5363d5d921eb435", numbering="bdef9a15271a68f1") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -96,7 +96,7 @@ CL out vss 1p
 *   #M5::position @TEXT("\textbf{Resolver y Restricciones}\\\textbf{7} > Restricciones: clic para enmarcar\\\textbf{F9}: Resolver como vista previa", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{Paneles laterales (1-7):} 1 Biblioteca | 2 Netlist | 3 Jerarquía | 4 Símbolo\\5 Uso | 6 No dibujados | 7 Resolver  -  \textbf{Ayuda > Atajos de teclado}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:3fe37f1e7a7df22d.1773b6ac81790cfb", numbering="ae1ad68466321a8e") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:3fe37f1e7a7df22d.1773b6ac81790cfb", numbering="f000622012f8d371") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

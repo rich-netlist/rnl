@@ -35,7 +35,7 @@ R2 a b 2k
 
 
 
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:ac559c55d4bc1c84.ffc36700559c31e7", numbering="82a812682a7f21e2") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:ac559c55d4bc1c84.ffc36700559c31e7", numbering="c09ced5e029c7c65") {
 *   %io_port_a = $IO_PORT @ATTACH &a;
 *   %io_port_b = $IO_PORT @ATTACH &b;
 *   #R1 @PLACE(0, 0) => @ORIENT("R0");

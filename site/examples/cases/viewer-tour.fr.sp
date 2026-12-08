@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{Niveau parent}\\\textbf{Ctrl+E} ou \textbf{Backspace}\\pour remonter au niveau parent", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{Inspecter ce niveau}\\\textbf{4} : voir le symbole\\\textbf{Ctrl+R} / \textbf{Shift+R} : utilisations et courant", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f09b930ca2d266f1.c7839ebee4021c19", numbering="338a8403b3c74a81") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:f09b930ca2d266f1.c7839ebee4021c19", numbering="5962c964a5dab9de") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -96,7 +96,7 @@ CL out vss 1p
 *   #M5::position @TEXT("\textbf{Résoudre et Contraintes}\\\textbf{7} > Contraintes : cliquer pour encadrer\\\textbf{F9} : Résoudre en aperçu", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{Panneaux latéraux (1-7) :} 1 Bibliothèque | 2 Netlist | 3 Hiérarchie | 4 Symbole\\5 Utilisation | 6 Non dessinés | 7 Résoudre  -  \textbf{Aide > Raccourcis clavier}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:79b1b55c67ece54c.700a68b636eb7b00", numbering="5ecf57646ec88ea6") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:79b1b55c67ece54c.700a68b636eb7b00", numbering="bdcbbb3fd90b4194") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

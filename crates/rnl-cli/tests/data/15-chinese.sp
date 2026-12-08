@@ -41,7 +41,7 @@ CL out vss 1p
 *   %title 和 %box @对齐("x");
 *   %title 到 %box 的 @距离("从上到下", 最小值=25)
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:4f3a6c9c20562f46.6f545a8f6337a726", numbering="0ebfb596d73fe6e7") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:4f3a6c9c20562f46.6f545a8f6337a726", numbering="d29e16f28b32a31c") {
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_R3_n = $GROUND_STUB @ATTACH(gap=3) #R3::n;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

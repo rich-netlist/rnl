@@ -86,7 +86,7 @@ X1 0 inn out opamp
 *   #Rf @PLACE(10, 5) => @ORIENT("R90");
 *   #X1 @PLACE(10, 0) => @ORIENT("MX");
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:d48ff0ad97acb92e.ffc36700559c31e7", numbering="c40ba99df6c0ad77") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:d48ff0ad97acb92e.ffc36700559c31e7", numbering="eb51463f6af29d7a") {
 *   %ground_stub_Vin_n = $GROUND_STUB @ATTACH(gap=1) #Vin::n;
 *   %ground_stub_X1_inp = $GROUND_STUB @ATTACH(gap=1) #X1::inp;
 *   #Vin @PLACE(-4, -2) => @ORIENT("R0");

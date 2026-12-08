@@ -658,11 +658,11 @@ fn the_example_of_5_9_names_a_member_by_the_name_bound_first() {
     // name the level binds to the member first (2.6), whatever name the set was written with
     let r = read(&netlist(&record("", "%p = (0, 0); %q = %p; %s = {%q}; %s @TEXT(\"x\")")), &Options::default());
     assert!(diagnostics(&r, Severity::Error).is_empty(), "{:?}", diagnostics(&r, Severity::Error));
-    assert_eq!(check(&["%s @TEXT ( \"x\" )\t%p".to_string()]), "675df5171032726d");
-    assert_eq!(level_check(&r, 0), Some("675df5171032726d"));
+    assert_eq!(check(&["%s @TEXT ( \"x\" )\t%p".to_string()]), "63807b18b9090c51");
+    assert_eq!(level_check(&r, 0), Some("63807b18b9090c51"));
     // the two bindings the other way round: %q is bound first, and the line ends with it
     let r = read(&netlist(&record("", "%q = %p; %p = (0, 0); %s = {%q}; %s @TEXT(\"x\")")), &Options::default());
     assert!(diagnostics(&r, Severity::Error).is_empty(), "{:?}", diagnostics(&r, Severity::Error));
-    assert_eq!(check(&["%s @TEXT ( \"x\" )\t%q".to_string()]), "951bfe5c096e483e");
-    assert_eq!(level_check(&r, 0), Some("951bfe5c096e483e"));
+    assert_eq!(check(&["%s @TEXT ( \"x\" )\t%q".to_string()]), "637d0118b906072c");
+    assert_eq!(level_check(&r, 0), Some("637d0118b906072c"));
 }

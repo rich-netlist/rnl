@@ -36,7 +36,7 @@ Rtop a b 1k
 *   %#1 = (1, 1);
 *   (3, 3) => %#2
 * }
-* @RNL(type="generated", priority="high", numbering="27ccda88f25e17b3") {
+* @RNL(type="generated", priority="high", numbering="9d8a826371b52dd6") {
 *   %#99 @PLACE(5, 5)
 * }
 .end
