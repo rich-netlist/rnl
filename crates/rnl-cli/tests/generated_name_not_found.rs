@@ -94,10 +94,35 @@ fn in_an_authored_record_a_name_not_found_is_still_an_error() {
 }
 
 #[test]
-fn a_definition_not_found_in_a_record_of_the_solver_is_still_an_error() {
-    // a $ name is a definition of a package, not something the level has
-    let r = read(&solved("*   #R1 @PLACE(4, 0);\n*   %d = $NO_SUCH_DEFINITION @ATTACH #R1"));
+fn a_definition_not_found_in_a_record_of_the_solver_is_a_name_not_found() {
+    // a $ name is a name like any other (6.6): a package changed or dropped can leave a record of
+    // the solver naming a definition that is gone
+    let r = read(&solved("*   #R1 @PLACE(4, 0);\n*   %d = $NO_SUCH_DEFINITION @ATTACH #R1;\n*   #R2 @PLACE(0, 4)"));
+    let shown = shown(&r);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(
+        (shown[0].0, shown[0].1.as_str(), shown[0].2),
+        (Severity::Warning, codes::GENERATED_NAME_NOT_FOUND.to_string().as_str(), 4)
+    );
+    assert!(
+        shown[0].3.starts_with(
+            "1 statement of this record of the solver names what the level no longer has, $NO_SUCH_DEFINITION:"
+        ),
+        "{shown:?}"
+    );
+    assert_eq!(at(&r, "R1"), Some((4.0, 0.0)));
+    assert_eq!(at(&r, "R2"), Some((0.0, 4.0)));
+}
+
+#[test]
+fn a_name_not_found_in_a_definition_body_is_still_an_error() {
+    // the body of an authored definition that a record of the solver applies is not the record's
+    // text: what it names is checked where it is written
+    let text = "* t\nR1 a b 1k\nR2 b 0 1k\n* @RNL { $D = @DEFINE(roles=[\"r\"]) { %x = $GONE @ATTACH r } }\n\
+                * @RNL(type=\"generated\", priority=\"high\") {\n*   #R1 @AS $D;\n*   #R2 @PLACE(0, 4)\n* }\n.end\n";
+    let r = read(text);
     let shown = shown(&r);
     assert!(shown.iter().any(|d| d.0 == Severity::Error && d.1 == codes::REF_NOT_FOUND.to_string()), "{shown:?}");
     assert!(!shown.iter().any(|d| d.1 == codes::GENERATED_NAME_NOT_FOUND.to_string()), "{shown:?}");
+    assert_eq!(at(&r, "R2"), Some((0.0, 4.0)));
 }

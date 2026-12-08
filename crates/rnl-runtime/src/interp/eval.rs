@@ -1517,10 +1517,11 @@ impl<'p> Interp<'p> {
             self.hint_standard_name(&name, ctx, e.start);
         }
         if let Some(gone) = (e.prefix == '$').then(|| self.missing_from_reference(&name, u)).flatten() {
-            return self.fail(
+            return self.fail_not_found(
                 ctx,
                 codes::REF_MISSING_FROM_PACKAGE, format!("${name} cannot be found: it is in package {gone}, and the {gone} in effect here does not have it (dropped, replaced, or its reference failed); this statement fails (16.2)"),
                 e.start,
+                &e.text(),
             );
         }
         let close = {
@@ -1532,9 +1533,6 @@ impl<'p> Interp<'p> {
         };
         let hint = close.map(|c| format!(", did you mean {}{c}?", e.prefix)).unwrap_or_default();
         let msg = format!("{}{name} cannot be found{hint} (6.6)", e.prefix);
-        if e.prefix == '$' {
-            return self.fail(ctx, codes::REF_NOT_FOUND, msg, e.start);
-        }
         self.fail_not_found(ctx, codes::REF_NOT_FOUND, msg, e.start, &e.text())
     }
 
