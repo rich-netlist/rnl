@@ -483,8 +483,17 @@ fn every_published_default_matches_omission_in_the_running_toolkit() {
             let comment = if name == "status" { "type=\"comment\"" } else { "" };
             let head = format!("({comment}{}{name}={default})", if comment.is_empty() { "" } else { ", " });
             let plain = if comment.is_empty() { String::new() } else { format!("({comment})") };
-            let body = "#R1 @PLACE(2,3); %p = (4,5); %p #R1 @ALIGN(\"x\")";
-            assert_eq!(view(&interpret(body, &plain)), view(&interpret(body, &head)), "record default {field}");
+            if comment.is_empty() {
+                let body = "#R1 @PLACE(2,3); %p = (4,5); %p #R1 @ALIGN(\"x\")";
+                assert_eq!(view(&interpret(body, &plain)), view(&interpret(body, &head)), "record default {field}");
+            } else {
+                // a comment's body holds only marks; the comment list is what the field changes
+                let body = "@LINE {(0, 0) (2, 3)}";
+                let (a, b) = (interpret(body, &plain), interpret(body, &head));
+                assert_eq!(view(&a), view(&b), "record default {field}");
+                let comments = |r: &Interpretation| format!("{:?}", r.model.levels[0].comments);
+                assert_eq!(comments(&a), comments(&b), "record default {field}");
+            }
         }
     }
 }

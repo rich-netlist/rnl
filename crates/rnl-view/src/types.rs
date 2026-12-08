@@ -3,6 +3,7 @@
 //! by ts-rs, which the types derive in the tests only. The test fails when a file is not what the
 //! types give; run it with `RNL_BLESS=1` to write the files after a change that is meant.
 
+use crate::{Comment, CommentMark, GroupView, LevelHint, MemberOf, NetLabel, RoleOf, RuleAt, UsageOf};
 use crate::{
     Constraint, ConstraintDirectedPin, ConstraintGroup, ConstraintKind, ConstraintObject, ConstraintPoint,
     ConstraintReference, ConstraintRoute, ConstraintSource, ConstraintTableCell, ConstraintUsage, LevelConstraints,
@@ -13,7 +14,6 @@ use crate::{
     FileCall, FileChild, FileHints, FileInput, FileInputs, FileOutline, FileRest, FileResult, FileSymbols, SubcktSymbol,
 };
 use crate::{FormatInfo, InspectedLabel, InspectedPin, InspectedSymbol, SourceInclude, Usage, UsageRole};
-use crate::{GroupView, LevelHint, MemberOf, NetLabel, RoleOf, RuleAt, UsageOf};
 use crate::{Outline, OutlineCall, OutlineFile, OutlineLevel};
 use std::path::Path;
 
@@ -145,6 +145,8 @@ fn all() -> Vec<(String, String)> {
         one::<Hit>(&cfg),
         one::<NetLabel>(&cfg),
         one::<LevelHint>(&cfg),
+        one::<Comment>(&cfg),
+        one::<CommentMark>(&cfg),
         one::<Child>(&cfg),
         one::<AutoIncludeCandidate>(&cfg),
         one::<BoundTo>(&cfg),

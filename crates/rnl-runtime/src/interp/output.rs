@@ -1599,6 +1599,7 @@ impl Interp<'_> {
             block_symbol: self.block_symbol_of(lv),
             packages,
             junction,
+            comments: Vec::new(),
         }
     }
 

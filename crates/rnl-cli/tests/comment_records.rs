@@ -31,7 +31,7 @@ const PLAIN: &str = "* top\nR1 a b 1k\nR2 b 0 1k\n* @RNL { #R1 @PLACE(0, 0); #R2
 const COMMENTED: &str = "* top\nR1 a b 1k\nR2 b 0 1k\n* @RNL { #R1 @PLACE(0, 0); #R2 @PLACE(0, 8) }\n\
     * @RNL(type=\"comment\", anchor=\"#R1\", id=\"k3f9ab\", by=\"reviewer\", time=\"2026-12-07T10:02Z\", text=\"Why 1k here?\") {\n\
     *   @RECTANGLE {(-2, -3) (10, 6)};\n\
-    *   @TEXT(\"here\") @AT (12, 0)\n\
+    *   (12, 0) @TEXT(\"here\")\n\
     * }\n\
     * @RNL(type=\"comment\", reply=\"k3f9ab\", by=\"agent\", time=\"2026-12-07T10:20Z\", status=\"resolved\", text=\"Kept: \\\\ it sets the gain\") {}\n\
     .end\n";
@@ -41,7 +41,10 @@ fn a_comment_record_reads_without_diagnostics_and_draws_nothing() {
     let (plain, commented) = (read(PLAIN, false), read(COMMENTED, false));
     assert!(shown(&commented).is_empty(), "{:?}", shown(&commented));
     // no object, graphic, name or fact comes of it: the level is drawn as without it (2.10)
-    assert_eq!(format!("{:?}", commented.model.levels), format!("{:?}", plain.model.levels));
+    let mut levels = commented.model.levels.clone();
+    assert_eq!(levels[0].comments.len(), 2);
+    levels[0].comments.clear();
+    assert_eq!(format!("{levels:?}"), format!("{:?}", plain.model.levels));
     assert!(commented.failed.is_empty(), "{:?}", commented.failed);
 }
 
@@ -123,4 +126,135 @@ fn solving_and_stripping_the_records_of_the_solver_keep_the_comment_records() {
     let text = std::fs::read_to_string(&stripped).unwrap().replace("\r\n", "\n");
     assert!(!text.contains("type=\"generated\""), "{text}");
     assert!(text.contains(thread), "{text}");
+}
+
+#[test]
+fn the_comments_of_a_level_are_listed_with_their_fields_and_marks() {
+    let r = read(COMMENTED, false);
+    let comments = &r.model.levels[0].comments;
+    assert_eq!(comments.len(), 2);
+    let (first, answer) = (&comments[0], &comments[1]);
+    assert_eq!(first.id.as_deref(), Some("k3f9ab"));
+    assert_eq!(first.by.as_deref(), Some("reviewer"));
+    assert_eq!(first.text, "Why 1k here?");
+    assert!(!first.resolved);
+    assert_eq!((first.anchor.as_deref(), first.target.as_deref()), (Some("#R1"), Some("#R1")));
+    assert_eq!(first.origin, Some((0.0, 0.0)));
+    assert_eq!((first.file.as_str(), first.line), ("top.sp", 5));
+    let marks: Vec<_> = first.marks.iter().map(|m| (m.kind, m.points.clone(), m.text.clone())).collect();
+    assert_eq!(
+        marks,
+        [("RECTANGLE", vec![(-2.0, -3.0), (10.0, 6.0)], None), ("TEXT", vec![(12.0, 0.0)], Some("here".to_string()))]
+    );
+    // the answer: a line break where the text writes \\, and its own status (2.10)
+    assert_eq!(answer.reply.as_deref(), Some("k3f9ab"));
+    assert_eq!(answer.text, "Kept: \n it sets the gain");
+    assert!(answer.resolved);
+    assert_eq!((answer.anchor.as_deref(), answer.origin), (None, Some((0.0, 0.0))));
+}
+
+#[test]
+fn comments_are_ordered_by_time_then_by_text() {
+    let text = "* top\nR1 a b 1k\n\
+        * @RNL(type=\"comment\", time=\"2026-12-08T09:00Z\", text=\"later\") {}\n\
+        * @RNL(type=\"comment\", time=\"2026-12-07T09:00Z\", text=\"b\") {}\n\
+        * @RNL(type=\"comment\", time=\"2026-12-07T09:00Z\", text=\"a\") {}\n\
+        .end\n";
+    let r = read(text, false);
+    let texts: Vec<_> = r.model.levels[0].comments.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts, ["a", "b", "later"]);
+}
+
+#[test]
+fn a_statement_other_than_a_mark_in_a_comment_is_an_error_and_is_not_drawn() {
+    let text = "* top\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n\
+        * @RNL(type=\"comment\", anchor=\"#R1\", text=\"marks\") {\n\
+        *   #R1 @PLACE(20, 20);\n\
+        *   %b = @LINE {(0, 0) (1, 1)};\n\
+        *   @LINE {(0, 0) (_, 1)};\n\
+        *   (0, 0) @TEXT(\"${name}\");\n\
+        *   (0, 0) @CIRCLE(radius=2, fill=\"pink\");\n\
+        *   @LINE {(0, 0) (2, 2)}\n\
+        * }\n\
+        .end\n";
+    let r = read(text, false);
+    let body = codes::COMMENT_BODY_STATEMENT.to_string();
+    let errors: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Error).map(|d| (d.1, d.2)).collect();
+    assert_eq!(
+        errors,
+        [(body.clone(), 5), (body.clone(), 6), (body.clone(), 7), (body, 8), (codes::PARAM_BAD_ENUM.to_string(), 9)]
+    );
+    // nothing of the body is interpreted: R1 stays where the authored record puts it
+    let r1 = r.model.levels[0].objects.iter().find(|o| o.id == "#R1").unwrap();
+    assert_eq!(r1.at, Some((0.0, 0.0)));
+    // the marks that are graphics are kept, a parameter written wrong left out
+    let marks = &r.model.levels[0].comments[0].marks;
+    let kinds: Vec<_> = marks.iter().map(|m| m.kind).collect();
+    assert_eq!(kinds, ["CIRCLE", "LINE"]);
+    let params: Vec<_> = marks[0].params.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(params, ["radius"]);
+}
+
+#[test]
+fn an_anchor_is_found_in_the_level_as_drawn_or_a_hint_says_why_not() {
+    let text = "* top\nR1 a b 1k\nR2 b 0 1k\n* @RNL { #R1 @PLACE(10, 20); %p = (4, 5) }\n\
+        * @RNL(type=\"comment\", anchor=\"#R1:2\", text=\"terminal\") { (1, 1) @TEXT(\"t\") }\n\
+        * @RNL(type=\"comment\", anchor=\"&b\", text=\"net\") { (1, 1) @TEXT(\"n\") }\n\
+        * @RNL(type=\"comment\", anchor=\"%p\", text=\"point\") { (1, 1) @TEXT(\"p\") }\n\
+        * @RNL(type=\"comment\", anchor=\"#r1\", text=\"instance, case\") {}\n\
+        * @RNL(type=\"comment\", anchor=\"#R9\", text=\"gone\") { (1, 1) @TEXT(\"g\") }\n\
+        * @RNL(type=\"comment\", anchor=\"#R2\", text=\"not placed\") { (1, 1) @TEXT(\"u\") }\n\
+        * @RNL(type=\"comment\", anchor=\"#R2\", text=\"not placed, no marks\") {}\n\
+        .end\n";
+    let r = read(text, false);
+    let level = &r.model.levels[0];
+    let by_text = |t: &str| level.comments.iter().find(|c| c.text == t).unwrap();
+    let pin = level.objects.iter().find(|o| o.id == "#R1").unwrap().pins.iter().find(|p| p.terminals == ["#R1:2"]);
+    assert_eq!(by_text("terminal").target.as_deref(), Some("#R1:2"));
+    assert_eq!(by_text("terminal").origin, pin.unwrap().at);
+    assert_eq!((by_text("net").target.as_deref(), by_text("net").origin), (Some("&b"), Some((0.0, 0.0))));
+    assert_eq!(by_text("point").origin, Some((4.0, 5.0)));
+    assert_eq!(by_text("instance, case").target.as_deref(), Some("#R1"));
+    assert_eq!((by_text("gone").target.as_deref(), by_text("gone").origin), (None, None));
+    assert_eq!((by_text("not placed").target.as_deref(), by_text("not placed").origin), (Some("#R2"), None));
+    // one hint for the anchor not found, one for the anchor without a position that has marks
+    let hints: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Hint).map(|d| (d.1, d.2)).collect();
+    assert_eq!(
+        hints,
+        [(codes::COMMENT_ANCHOR_NOT_FOUND.to_string(), 9), (codes::COMMENT_ANCHOR_UNPLACED.to_string(), 10)]
+    );
+}
+
+const AMP: &str = "* top\nX1 a b amp\n.subckt amp in out\nR1 in out 1k\nC1 out 0 1p\n\
+    * @RNL { #R1 @PLACE(0, 0); #C1 @PLACE(4, 0) }\n.ends amp\n";
+
+#[test]
+fn a_comment_with_scope_is_listed_in_the_subcircuit_and_interpreted_there_neither() {
+    let comment =
+        "* @RNL(type=\"comment\", scope=\"amp\", anchor=\"#C1\", text=\"why 1p?\") { @RECTANGLE {(-1, -1) (1, 1)} }\n";
+    // a comment of the host in place of the record, so that the lines are the same
+    let plain = read(&AMP.replace(".subckt", "* @RNL { #X1 @PLACE(0, 0) }\n* a remark\n.subckt"), false);
+    let commented = read(&AMP.replace(".subckt", &format!("* @RNL {{ #X1 @PLACE(0, 0) }}\n{comment}.subckt")), false);
+    assert!(shown(&commented).is_empty(), "{:?}", shown(&commented));
+    let amp = |r: &Interpretation| r.model.levels.iter().position(|l| l.name == "amp").unwrap();
+    let (k, j) = (amp(&commented), amp(&plain));
+    let comments = &commented.model.levels[k].comments;
+    assert_eq!(comments.len(), 1);
+    assert_eq!((comments[0].target.as_deref(), comments[0].origin), (Some("#C1"), Some((4.0, 0.0))));
+    assert!(commented.model.levels.iter().filter(|l| l.name != "amp").all(|l| l.comments.is_empty()));
+    // the subcircuit draws as without it: no graphic, object or fact comes of the record there
+    let mut levels = commented.model.levels.clone();
+    levels[k].comments.clear();
+    assert_eq!(format!("{:?}", levels[k]), format!("{:?}", plain.model.levels[j]));
+}
+
+#[test]
+fn a_comment_whose_scope_is_not_found_is_kept_with_a_hint() {
+    let comment = "* @RNL(type=\"comment\", scope=\"nope\", anchor=\"#C1\", text=\"where?\") {}\n";
+    let r = read(&AMP.replace(".subckt", &format!("{comment}.subckt")), false);
+    // a hint, not the error of 2.6
+    assert_eq!(shown(&r), [(Severity::Hint, codes::COMMENT_SCOPE_NOT_FOUND.to_string(), 3)]);
+    let top = r.model.levels.iter().find(|l| l.name != "amp").unwrap();
+    assert_eq!(top.comments.len(), 1);
+    assert_eq!((top.comments[0].text.as_str(), top.comments[0].target.as_deref()), ("where?", None));
 }

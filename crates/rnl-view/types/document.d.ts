@@ -197,6 +197,11 @@ export type Level = {
    * gives).
    */
   unplaced: Array<Unplaced>,
+  /**
+   * The comment records of the level (2.10), ordered by `time`, then by the text; left out when
+   * it has none. They are not part of the drawing: neither `svg` nor `primitives` draws them.
+   */
+  comments?: Array<Comment>,
 };
 
 export type Usage = {
@@ -405,6 +410,79 @@ export type LevelHint = {
    */
   file_index: number | null,
   line: number,
+};
+
+/**
+ * A comment record of a level ([`Level::comments`], 2.10).
+ */
+export type Comment = {
+  id: string | null,
+  /**
+   * The `id` of the comment it answers.
+   */
+  reply: string | null,
+  by: string | null,
+  /**
+   * An ISO 8601 time in UTC, as written.
+   */
+  time: string | null,
+  /**
+   * `status="resolved"`; otherwise the comment is open.
+   */
+  resolved: boolean,
+  /**
+   * Its words, with a line break where `text` writes `\\`.
+   */
+  text: string,
+  /**
+   * What it is about, as `anchor` writes it; null for the level.
+   */
+  anchor: string | null,
+  /**
+   * What the anchor names in the level, as the runtime's model names it: an object such as
+   * `#M1` or `%dp1`, a terminal such as `#M1:2`, a point or a net such as `&vout`; null when
+   * there is no anchor or it is not found.
+   */
+  target: string | null,
+  /**
+   * In scene units, y up: where the offsets of the marks start, where the anchor is drawn, or
+   * `[0, 0]` for a net and for the level; null when the marks are not drawn, the anchor not
+   * found or without a position.
+   */
+  origin: [number, number] | null,
+  /**
+   * The marks of its body, in the order written.
+   */
+  marks: Array<CommentMark>,
+  /**
+   * The file of the record as shown, and its index in `Document::files` when it is one.
+   */
+  file: string,
+  file_index: number | null,
+  line: number,
+};
+
+/**
+ * A mark in the body of a comment: a graphic at literal coordinates (2.10).
+ */
+export type CommentMark = {
+  /**
+   * "TEXT", "LINE", "RECTANGLE", "CIRCLE", "ELLIPSE", "ARC" or "BEZIER".
+   */
+  kind: string,
+  /**
+   * Its points as written, in scene units: offsets from the comment's `origin`.
+   */
+  points: Array<[number, number]>,
+  /**
+   * TEXT's text, as written.
+   */
+  text: string | null,
+  /**
+   * Its parameters as written, by name, in scene units where they are lengths: `width`,
+   * `fill`, `halign`, the style properties and the like.
+   */
+  params: Record<string, string | number | boolean | Array<unknown>>,
 };
 
 /**
