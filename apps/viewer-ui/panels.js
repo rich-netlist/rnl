@@ -19,6 +19,11 @@ const hierarchyPane = $("pane-hierarchy");
 
 const SIDEBAR_MIN = 220;
 const DRAWING_MIN = 280;
+/**
+ * The side panel's width when the user has given none: 420 pixels, but not more than 45 % of a narrow window, such as
+ * an agent's browser panel (a window 700 pixels wide keeps 380 for the drawing). A width the user gave stays theirs.
+ */
+export const defaultSidebarWidth = () => Math.min(420, Math.round(window.innerWidth * 0.45));
 // a phone, narrow, or a touch screen's low, as style.css says (a low window of a mouse keeps its
 // side panel): the drawing and the side panel are two pages of the screen, and the bar at the bottom
 // switches them; the side panel shown is the panel's page
@@ -267,7 +272,7 @@ splitter($("usage-split"), "y", 1, () => $("usage-list").getBoundingClientRect()
 
 window.addEventListener("resize", () => {
   if (upright.matches && !app.classList.contains("sidebar-hidden")) setPanelHeight(sidebar.getBoundingClientRect().height);
-  else if (!upright.matches && !onPhone()) setSidebarWidth(sidebar.getBoundingClientRect().width || load("sidebar-width", 420));
+  else if (!upright.matches && !onPhone()) setSidebarWidth(sidebar.getBoundingClientRect().width || load("sidebar-width", defaultSidebarWidth()));
   fitProblems();
   if (!hierarchyPane.hidden) setIndexHeight($("index-section").getBoundingClientRect().height);
 });
