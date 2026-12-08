@@ -200,6 +200,7 @@ mod spectre_terminal_defaults;
 mod std04;
 mod strict_inputs04;
 mod strict_wire_splits04;
+mod subckt_instance_ports;
 mod symbol_drawing_order;
 mod symbol_label_snapshot;
 mod symbol_pin_case;
