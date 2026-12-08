@@ -99,4 +99,5 @@ The Firefox is **Mozilla's official ESR, unmodified**: it is unpacked as it is, 
 
 ### Open items
 
+- **One connection for each request.** The program answers each request on a connection of its own (`Connection: close`), and a page reads some 250 files, a library's page more: on Windows, whose default range of ports for connections is 16384 (49152–65535), opening such pages often in a few minutes can use them up, and a request then fails (`net::ERR_NO_BUFFER_SPACE`). CI widens the range for its tests (`local-windows-macos.yml`); the program is to keep a connection open for the next request (keep-alive) before the Windows packages are released.
 - **Finding a browser on Windows and macOS** without `--browser`: Chrome and Edge are not on the PATH there, and a browser of macOS is an application (`/Applications/…app`). To be done before the Windows and macOS packages are ever released (a release that waits for the user's yes).
