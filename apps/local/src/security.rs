@@ -121,6 +121,7 @@ mod tests {
             query: String::new(),
             headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
             body: Vec::new(),
+            keep_alive: true,
         }
     }
 

@@ -95,17 +95,13 @@ jobs:
           cargo test --locked
           cargo build --release --locked
           target/release/${{ matrix.exe }} --version
-      # The program answers each request on a connection of its own (Connection: close), and a page reads some 250 files, so
-      # the page tests open thousands of loopback connections in a few minutes. Windows gives connections 16384 ports
-      # (49152-65535) by default, and one of the tests' requests then failed now and again with net::ERR_NO_BUFFER_SPACE
-      # (WSAENOBUFS), leaving its page unready: the range is made wider for them, as a workstation's often is.
-      - name: Give the page tests' connections more ports (Windows)
+      # (Windows gives connections 16384 ports, 49152-65535, by default, as the runner has them: the program keeps a connection
+      # for the next request, so the page tests' thousands of requests need no more. With a connection for each, one of them
+      # failed now and again with net::ERR_NO_BUFFER_SPACE, WSAENOBUFS)
+      - name: The ports for connections (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          netsh int ipv4 show dynamicport tcp
-          netsh int ipv4 set dynamicport tcp start=10000 num=55535
-          netsh int ipv4 show dynamicport tcp
+        run: netsh int ipv4 show dynamicport tcp
       - name: Test the page against the program, in Chromium and WebKit
         working-directory: apps/local
         env:

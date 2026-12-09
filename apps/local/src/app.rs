@@ -158,11 +158,22 @@ fn is_protected(path: &str) -> bool {
     path.starts_with("/api/") || path.starts_with("/f/") || path.starts_with("/rnl-solver")
 }
 
+/// A request answered: the response, whether only its head is to be sent (`HEAD`), and whether the connection may then take
+/// another request: the request was read whole, so that nothing of it is left on the connection, its client keeps the
+/// connection, and the response has a length.
+pub struct Answered {
+    pub response: Response,
+    pub head_only: bool,
+    pub keep_alive: bool,
+}
+
 /// Read one request from the connection and answer it: the head first (and `head_read`, which is told whether it is of the
 /// session, and says whether there is a place for it), then, if the request is let in and the bodies being
-/// read at this moment do not already add up to too much, the body. Says whether only the head of the answer is to be sent.
-pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -> bool) -> (Response, bool) {
-    let rejected = |Rejected(status, why): Rejected| (Response::error(status, why), false);
+/// read at this moment do not already add up to too much, the body. A request that is not read whole is answered, and its
+/// connection is not kept: what is left of it would be taken for the next request.
+pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -> bool) -> Answered {
+    let closing = |response: Response, head_only: bool| Answered { response, head_only, keep_alive: false };
+    let rejected = |Rejected(status, why): Rejected| closing(Response::error(status, why), false);
     let head = match crate::http::read_head(stream) {
         Ok(head) => head,
         Err(r) => return rejected(r),
@@ -172,19 +183,19 @@ pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -
     // (the way in, `/__start`, has the session's places too: it is the user's own address, a request of a few bytes, and what
     // fills the others must not be able to close it)
     if !head_read(app.auth.signed_in(&head.request) || head.request.path == "/__start") {
-        return (Response::error(503, "the program is busy with other requests: try again"), head_only);
+        return closing(Response::error(503, "the program is busy with other requests: try again"), head_only);
     }
     let limit = match admit(app, &head.request) {
         Ok(limit) => limit,
-        Err(response) => return (response, head_only),
+        Err(response) => return closing(response, head_only),
     };
     if head.length > limit {
-        return (Response::error(413, "the body is too large"), head_only);
+        return closing(Response::error(413, "the body is too large"), head_only);
     }
     let reserved = head.length;
     if reserved > 0 && app.bodies.fetch_add(reserved, Ordering::SeqCst) + reserved > MAX_BODIES {
         app.bodies.fetch_sub(reserved, Ordering::SeqCst);
-        return (Response::error(503, "the program is busy with other requests: try again"), head_only);
+        return closing(Response::error(503, "the program is busy with other requests: try again"), head_only);
     }
     // (what is reserved is held while the body is in memory: until the answer is made)
     let read = crate::http::read_body(stream, head);
@@ -192,7 +203,9 @@ pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -
         Ok(request) => {
             // (a solve runs for as long as it takes: nothing is read from the connection but to see that the page is still there)
             let _ = stream.set_read_timeout(None);
-            (handle(app, &request, stream), head_only)
+            let response = handle(app, &request, stream);
+            let keep_alive = crate::http::keeps(request.keep_alive, &response);
+            Answered { response, head_only, keep_alive }
         }
         Err(r) => rejected(r),
     };
@@ -653,14 +666,14 @@ fn file(app: &App, path: &str) -> Result<Response, Failure> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::path::Path;
 
     /// An app on a temporary folder, with a netlist in it, and a session.
-    fn app(site: Site) -> (App, String, PathBuf) {
+    pub(crate) fn app(site: Site) -> (App, String, PathBuf) {
         // (a folder in a folder: the folder above the file's is then the app's own, not the temporary folder of the machine)
         let dir = std::env::temp_dir()
             .join(format!("rnl-local-app-{}-{}", std::process::id(), &crate::security::random_hex()[..8]))
@@ -703,8 +716,8 @@ mod tests {
         message.extend_from_slice(body);
         client.write_all(&message).unwrap();
         let (mut server, _) = listener.accept().unwrap();
-        let (response, head_only) = respond(app, &mut server, |_| true);
-        crate::http::write_response(&mut server, &response, head_only).unwrap();
+        let answered = respond(app, &mut server, |_| true);
+        crate::http::write_response(&mut server, &answered.response, answered.head_only, false).unwrap();
         drop(server);
         let mut text = Vec::new();
         client.read_to_end(&mut text).unwrap();
@@ -736,7 +749,7 @@ mod tests {
         (head, body)
     }
 
-    fn sign_in(app: &App, token: &str) -> String {
+    pub(crate) fn sign_in(app: &App, token: &str) -> String {
         let (status, headers, _) = ask(app, &get(&format!("/__start?t={token}"), None), b"");
         assert_eq!(status, 302);
         // no cookie, which a browser sends to every port of the address: the key is in the fragment of the page's address
