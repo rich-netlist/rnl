@@ -35,7 +35,17 @@ usage: rnl-viewer --serve [OPTIONS] [FILE]...
                     folders it names
   --site DIR        serve the web viewer from DIR instead of the copy in the program
   --settings FILE   keep the settings in FILE (default: the desktop viewer's own)
+  --agent-control   let an agent run the page's commands through the program: the address and the token
+                    to ask with are printed on a line `control: URL token=TOKEN`, and nowhere else
   --version, --help
+
+usage: rnl-viewer --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
+       rnl-viewer --control URL --list | --state
+
+  asks the program at URL, started with --serve --agent-control, to run a command of its page (--list
+  lists them, --state tells the page's state), with the token in $RNL_VIEWER_CONTROL or --token TOKEN,
+  and prints the page's answer as JSON. --arg gives an argument as text (true and false as such),
+  --json as JSON. The page runs one request at a time; one that shows a dialog answers with what it asks.
 
 The settings are the desktop viewer's: PATH, the language, the View menu's choices.
 ";
@@ -43,6 +53,19 @@ The settings are the desktop viewer's: PATH, the language, the View menu's choic
 /// Whether the command line asks for serve mode: `--serve` first.
 pub fn asked(mut args: impl Iterator<Item = OsString>) -> bool {
     args.next().is_some_and(|first| first == FLAG)
+}
+
+/// Whether the command line asks a program in serve mode to run a command of its page: `--control` first.
+pub fn control_asked(mut args: impl Iterator<Item = OsString>) -> bool {
+    args.next().is_some_and(|first| first == rnl_viewer_serve::cli::CONTROL)
+}
+
+/// Ask a program in serve mode, started with `--agent-control`, to run a command of its page, as the command line after
+/// `--control` says, print its answer, and end the process (rnl-viewer-serve `cli::control_client`).
+pub fn control() -> ! {
+    #[cfg(windows)]
+    console::attach();
+    std::process::exit(rnl_viewer_serve::cli::control_client("rnl-viewer --control", std::env::args().skip(2)))
 }
 
 /// Serve the web viewer as the command line after `--serve` says, and end the process when it is done or wrong. `context` is
@@ -153,5 +176,9 @@ mod tests {
         assert!(!asked(args(&["a.sp", "--serve"])));
         assert!(!asked(args(&[])));
         assert!(!asked(args(&["--serve-x"])));
+        // and the client of a program in serve mode: the same
+        assert!(control_asked(args(&["--control", "http://127.0.0.1:1/control", "fit"])));
+        assert!(!control_asked(args(&["a.sp", "--control"])));
+        assert!(!control_asked(args(&["--serve", "--control"])));
     }
 }

@@ -6,7 +6,7 @@ import { append, m, setText, startI18n } from "./i18n.js";
 
 import { startPool } from "./pool.js";
 import "./usage-menu.js";
-import "./agent-api.js";
+import { startControl } from "./agent-api.js";
 // (looks for the comment files of each document shown, and gives them their netlist's format before the first build)
 import "./comment-files.js";
 import { startPreload } from "./preload.js";
@@ -130,7 +130,11 @@ async function start() {
 // a shell may reject with a plain message, as Tauri's invoke does
 start().catch((e) => {
   setText($("empty"), e instanceof Error ? e.message : String(e));
-}).finally(() => finishStartup(runStartupShortcuts));
+}).finally(() => {
+  finishStartup(runStartupShortcuts);
+  // an agent that controls the page through the program, once the page has started (agent-api.js)
+  startControl();
+});
 
 // A handle for tests and the console, which cannot see into the modules.
 window.viewer = {

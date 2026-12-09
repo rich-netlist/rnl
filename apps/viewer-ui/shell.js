@@ -58,6 +58,10 @@
  *   `agentPath` gave, in place of the chooser; `overwrite`, whether a file that is there is replaced.
  * @property {() => { used: boolean, exists: string | null }} [agentChosen] The command is done: whether it took the
  *   path, and the file it did not replace, for want of `overwrite`.
+ * @property {(page: string) => Promise<{ id: number, request: object } | null>} [controlNext] The next request of an agent
+ *   that controls the page through the program (`--agent-control`), which the program waits up to 25 s for; null for none.
+ *   Only a shell whose program was started so has it (agent-api.js `startControl`).
+ * @property {(id: number, answer: object) => Promise<void>} [controlDone] The answer to the request `id`.
  * @property {(dir: string, subfolders?: boolean) => Promise<string[] | { files: string[], dirs?: string[], truncated?: boolean }>} [pathPackages] Package and netlist paths in a PATH directory (desktop, and the local program's page), with those of its sub-folders when asked, and the folders lookup searches for it, in order (`dirs`, rnl_files::walk).
  * @property {(path: string) => { source: Source, read?: () => Promise<File> }} [pathItem] A file of a PATH directory as the Library searches and opens it, for a shell that reads it itself; without it, the shell builds from the path.
  * @property {(source: Source) => object} [poolItem] A web source's entry as a searchable file.
