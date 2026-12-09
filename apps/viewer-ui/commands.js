@@ -89,7 +89,7 @@ function addLanguages(items) {
   for (const item of items) {
     if (item === "-" || !item.items) continue;
     if (item.languages) {
-      item.items = [...item.items, ...uiLanguages().slice(1).map((l) => ({ id: `language-${l.lang}`, label: l.name, check: true, radio: true }))];
+      item.items = [...item.items, ...uiLanguages().slice(1).map((l) => ({ id: `language-${l.lang}`, label: l.name, check: true, radio: true, agent: "run" }))];
     }
     addLanguages(item.items);
   }
@@ -101,69 +101,73 @@ function languageChecks() {
 }
 window.addEventListener("language-changed", languageChecks);
 
+/** The commands that the web shell's canvas-only mode (`shell.embed`) runs: none of the others. */
+export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend-new-window", "ascend"];
+
 /**
  * Run a command by its id. Exit is the platform's own: the page has nothing to do for it. About is the page's, with
- * the versions the shell gives (about).
+ * the versions the shell gives (about). What the command gives, given, once it is done: the agent API
+ * (agent-api.js) waits for it.
  */
 export function command(id, options = {}) {
   if (!isEnabled(id)) return;
-  if (shell?.embed && !["fit", "zoom-in", "zoom-out", "descend", "descend-new-window", "ascend"].includes(id)) return;
+  if (shell?.embed && !EMBED_COMMANDS.includes(id)) return;
   const language = uiLanguages().find((l) => `language-${l.lang}` === id);
   if (language) return setLanguage(language.code).catch(error =>
     inform({ title: m("Language"), paragraphs: [m`Could not change language: ${error.message || error}`] }));
   switch (id) {
     case "new-window": return duplicateWindow();
-    case "open": pickAndOpen("file"); break;
-    case "include-file": includeFiles("file"); break;
-    case "include-folder": includeFiles("folder"); break;
-    case "add-path-subfolders": addPath(true); break;
-    case "include-library": includeFiles("library"); break;
-    case "open-url": pickAndOpen("url"); break;
-    case "load-clipboard": loadClipboard(); break;
-    case "reload": reload(); break;
+    case "open": return pickAndOpen("file");
+    case "include-file": return includeFiles("file");
+    case "include-folder": return includeFiles("folder");
+    case "add-path-subfolders": return addPath(true);
+    case "include-library": return includeFiles("library");
+    case "open-url": return pickAndOpen("url");
+    case "load-clipboard": return loadClipboard();
+    case "reload": return reload();
     case "toggle-reload-changed": return toggleReloadChanged();
     case "reload-library": return reloadLibrary();
     case "toggle-auto-include": return toggleAutoInclude();
     case "memory-cache": return memoryCache();
-    case "save": save(); break;
+    case "save": return save();
     case "save-project": return saveProject();
     case "open-project": return openProject();
     case "download-manifest": return downloadManifest();
     case "load-manifest": return openManifest();
     case "open-library": return openLibraryFolder();
-    case "save-as": saveAs(); break;
+    case "save-as": return saveAs();
     case "export-svg": return exportImage("svg");
     case "export-png": return exportImage("png");
-    case "save-utf8": save(false, "utf8"); break;
-    case "save-as-utf8": saveAs("utf8"); break;
+    case "save-utf8": return save(false, "utf8");
+    case "save-as-utf8": return saveAs("utf8");
     case "file-associations": return fileAssociations();
-    case "toggle-edit": toggleEdit(); break;
-    case "apply-edits": applyChanges(); break;
-    case "discard-edits": discardChanges(); break;
+    case "toggle-edit": return toggleEdit();
+    case "apply-edits": return applyChanges();
+    case "discard-edits": return discardChanges();
     case "find-text": return findInSource();
     case "check-all-files": showPane("netlist"); setProblems(true); return checkAll();
-    case "fit": fit(); break;
-    case "zoom-in": zoomCenter(1.25); break;
-    case "zoom-out": zoomCenter(0.8); break;
-    case "background-light": setBackground("light"); break;
-    case "background-dark": setBackground("dark"); break;
+    case "fit": return fit();
+    case "zoom-in": return zoomCenter(1.25);
+    case "zoom-out": return zoomCenter(0.8);
+    case "background-light": return setBackground("light");
+    case "background-dark": return setBackground("dark");
     case "netlist-colors": return netlistColors();
     case "toggle-grid":
     case "grid-none":
     case "grid-dots":
     case "grid-lines":
     case "grid-axes":
-    case "grid-settings": gridCommand(id); break;
-    case "toggle-hover-names": setHoverNames(!hoverNamesOn()); break;
-    case "toggle-hover-roles": setHoverRoles(!hoverRolesOn()); break;
+    case "grid-settings": return gridCommand(id);
+    case "toggle-hover-names": return setHoverNames(!hoverNamesOn());
+    case "toggle-hover-roles": return setHoverRoles(!hoverRolesOn());
     case "toggle-usages": return toggleUsages();
     case "toggle-currents": return toggleCurrents();
     case "toggle-origins": return toggleOrigins();
     case "toggle-flylines": return toggleFlylines();
     case "toggle-net-labels": return toggleNetLabels();
     case "toggle-comment-marks": return toggleCommentMarks();
-    case "toggle-netlist": setSidebar($("app").classList.contains("sidebar-hidden")); break;
-    case "toggle-problems": setProblems($("pane-netlist").classList.contains("problems-folded")); break;
+    case "toggle-netlist": return setSidebar($("app").classList.contains("sidebar-hidden"));
+    case "toggle-problems": return setProblems($("pane-netlist").classList.contains("problems-folded"));
     case "panel-hide": return setSidebar(false);
     case "panel-files":
     case "panel-netlist":
@@ -187,22 +191,22 @@ export function command(id, options = {}) {
       m("In Edit Text: Enter in a comment begins the next line with its * or //, Shift+Enter does not. Tab indents and Shift+Tab outdents; Esc, then Tab, leaves the text."),
       m("Ctrl+F: Find in Netlist, including offscreen text. Enter / Shift+Enter: next / previous match."),
     ] }); break;
-    case "solve": solve(); break;
-    case "solve-all": solve({ all: true }); break;
-    case "solve-respace": solve({ respace: true }); break;
-    case "solve-respace-all": solve({ all: true, respace: true }); break;
-    case "solve-close": closePreview(); break;
-    case "solve-save": saveSolved(); break;
-    case "solve-save-utf8": saveSolved("utf8"); break;
-    case "solve-settings": settings(); break;
+    case "solve": return solve();
+    case "solve-all": return solve({ all: true });
+    case "solve-respace": return solve({ respace: true });
+    case "solve-respace-all": return solve({ all: true, respace: true });
+    case "solve-close": return closePreview();
+    case "solve-save": return saveSolved();
+    case "solve-save-utf8": return saveSolved("utf8");
+    case "solve-settings": return settings();
     case "toggle-layout": return toggleLayout();
     case "toggle-skeleton-symbols": return toggleSkeletonSymbols();
     case "toggle-skeleton-wires": return toggleSkeletonWires();
     case "toggle-outdated-layouts": return toggleOutdatedLayouts();
-    case "check-updates": checkForUpdates(); break;
-    case "public-packages": bundledPackagesHelp(); break;
-    case "about": about(); break;
-    case "desktop-viewer": toolsPage(); break;
+    case "check-updates": return checkForUpdates();
+    case "public-packages": return bundledPackagesHelp();
+    case "about": return about();
+    case "desktop-viewer": return toolsPage();
     default: break;
   }
 }
@@ -329,6 +333,21 @@ function* commandsIn(items) {
     if (item.items) yield* commandsIn(item.items);
     else yield item;
   }
+}
+
+/**
+ * The commands this shell offers, each `{ item, menu }`: its entry of the table and the label of the menu it is in, translated,
+ * or null for one of the table's `shortcuts` and `agent` lists, which no menu shows: what the agent API lists
+ * (agent-api.js).
+ */
+export function offeredCommands() {
+  if (!table) return [];
+  const found = [];
+  for (const menu of table.menus) {
+    for (const item of commandsIn(menu.items)) if (offered(item)) found.push({ item, menu: named(menu) });
+  }
+  for (const item of [...(table.shortcuts || []), ...(table.agent || [])]) if (offered(item)) found.push({ item, menu: null });
+  return found;
 }
 
 /** How a menu shows an item's keys: its `shown` text, or else its first key. */

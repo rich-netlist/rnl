@@ -1,0 +1,293 @@
+// The agent API, `window.rnlViewer` (version 1): the viewer's commands for an agent that runs scripts in the page, or that
+// a shell passes them to. It lists the commands of the command table (commands.json) that this shell offers, runs one
+// by its id as its menu item does, with arguments where its entry's `agent` field takes some, and tells what the page
+// shows. Each entry of the table says what an agent may do with it (`agent`): "run" it as a person would, give it the
+// arguments it names in place of a dialog (`{ "args": { ... } }`), or leave it to a person ("person"), such as Exit or
+// a dialog of settings. A command that would drop a person's changes asks the person, as it does for the menu.
+// `window.viewer` (main.js) stays a handle for tests, with no promise kept.
+
+import { m, locale, setLanguage, translate, uiLanguages } from "./i18n.js";
+import { EMBED_COMMANDS, command, isChecked, isEnabled, offeredCommands } from "./commands.js";
+import { isDark, setBackground } from "./background.js";
+import { modal } from "./dialog.js";
+import { reloadsChanged, setReloadChanged } from "./disk-changes.js";
+import { note } from "./editor.js";
+import { dirtyPaths, fileText, unappliedPaths } from "./edits.js";
+import { gridSettings, setGrid, validGridSetting } from "./grid.js";
+import { levelTree } from "./level-tree.js";
+import { isLoading } from "./open.js";
+import { toggleAutoInclude } from "./pool.js";
+import { problemCounts } from "./problems.js";
+import { select } from "./selection.js";
+import { shell } from "./shell.js";
+import { previewShown, solving } from "./solve.js";
+import { current, doc, path, selected } from "./state.js";
+import { enterHost, enterRoot } from "./subcircuits.js";
+import { load } from "./util.js";
+
+/** The most places `find` gives. */
+const MAX_FOUND = 200;
+
+/** The settings `set-setting` changes, each with what it takes and how it is set and read. */
+const SETTINGS = {
+  background: {
+    valid: (v) => v === "light" || v === "dark",
+    set: (v) => setBackground(v),
+    get: () => (isDark() ? "dark" : "light"),
+  },
+  // the grid's settings, as View › Grid › Grid Settings sets them: any of shown, style, spacing, major and axes
+  grid: {
+    valid: (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0 &&
+      Object.entries(v).every(([key, value]) => validGridSetting(key, value)),
+    set: (v) => setGrid(v),
+    get: () => gridSettings(),
+  },
+  language: {
+    valid: (v) => typeof v === "string" && uiLanguages().some((l) => l.code === v),
+    set: (v) => setLanguage(v),
+    get: () => locale(),
+  },
+  "auto-include": {
+    valid: (v) => typeof v === "boolean",
+    set: (v) => toggleAutoInclude(v),
+    get: () => load("auto-include", true),
+  },
+  "reload-changed": {
+    offered: () => !!shell?.watchFiles,
+    valid: (v) => typeof v === "boolean",
+    set: (v) => setReloadChanged(v),
+    get: () => reloadsChanged(),
+  },
+};
+
+/** The commands that only an agent runs (the table's `agent` list), by id: what each does with its arguments. */
+const AGENT_ONLY = {
+  /** Show a circuit by its name, as the subcircuit index does. */
+  "go-level": async ({ name }) => {
+    if (!doc) return failure("not-found", "No netlist is open.");
+    const level = doc.levels.findIndex((l) => l.title === name);
+    if (level >= 0) {
+      await enterRoot(level);
+      return done();
+    }
+    // a circuit of another file of a document read one file at a time
+    const nodes = levelTree()?.nodes ?? [];
+    const host = Object.keys(nodes).find((h) => nodes[h]?.title === name);
+    if (host === undefined) return failure("not-found", `No circuit is named ${name}.`);
+    await enterHost(Number(host));
+    return done();
+  },
+  /** Select an object by its name, of the circuit shown first, as a click on its name in the text does. */
+  select: async ({ name, kind }) => {
+    if (!doc) return failure("not-found", "No netlist is open.");
+    const host = doc.levels[current]?.host;
+    const matching = doc.objects.map((o, i) => [o, i]).filter(([o]) => o.name === name && (kind === undefined || o.kind === kind));
+    const found = matching.find(([o]) => o.level === host) ?? matching[0];
+    if (!found) return failure("not-found", `No object is named ${name}${kind === undefined ? "" : ` (${kind})`}.`);
+    await select(found[1], "source");
+    return done();
+  },
+  /** The places of a text in the files of the netlist: each `{ file, line, column }`, counted from 1. */
+  find: async ({ text }) => {
+    if (!doc) return failure("not-found", "No netlist is open.");
+    if (text === "") return failure("invalid-args", "The text to find is empty.");
+    const found = [];
+    for (const file of doc.files) {
+      const lines = fileText(file.path).split(/\r?\n/);
+      for (let i = 0; i < lines.length && found.length < MAX_FOUND; i++) {
+        for (let at = lines[i].indexOf(text); at >= 0 && found.length < MAX_FOUND; at = lines[i].indexOf(text, at + 1)) {
+          found.push({ file: file.path, line: i + 1, column: at + 1 });
+        }
+      }
+    }
+    return done({ found, more: found.length === MAX_FOUND });
+  },
+  /** Change one of the settings of `SETTINGS`. */
+  "set-setting": async ({ key, value }) => {
+    const setting = Object.hasOwn(SETTINGS, key) ? SETTINGS[key] : null;
+    if (!setting || (setting.offered && !setting.offered())) {
+      return failure("invalid-args", `No setting ${key} here; these are: ${settingKeys().join(", ")}.`);
+    }
+    if (!setting.valid(value)) return failure("invalid-args", `The setting ${key} does not take ${JSON.stringify(value)}.`);
+    await setting.set(value);
+    return done({ [key]: setting.get() });
+  },
+};
+
+const done = (result = null) => ({ ok: true, result });
+const failure = (reason, message) => ({ ok: false, reason, message });
+const settingKeys = () => Object.keys(SETTINGS).filter((key) => !SETTINGS[key].offered || SETTINGS[key].offered());
+
+/** A label without its access key and the dots of a dialog, translated: "Save Solved Copy As". */
+const plain = (label) => translate(label).replace(/\(&.\)/, "").replace("&", "").replace(/(\.\.\.|…)$/, "").trim();
+
+/** The entry of an offered command, by its id, with the menu it is in; null for none. */
+function entryOf(id) {
+  return offeredCommands().find(({ item }) => item.id === id) ?? null;
+}
+
+/** What a command takes: `{ name: type }`, a type with "?" when it may be left out; null for none. */
+const argsOf = (item) => (item.agent !== null && typeof item.agent === "object" ? item.agent.args : null);
+
+/** Whether `value` is of `type`: "string", "boolean", "path" (a string not empty) or "any". */
+function ofType(value, type) {
+  if (type === "any") return value !== undefined;
+  if (type === "path") return typeof value === "string" && value !== "";
+  return typeof value === type;
+}
+
+/** What is wrong with `args` for a command that takes `spec`: a message, or null. */
+function argsProblem(spec, args) {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return "The arguments are not an object.";
+  const wanted = spec ?? {};
+  for (const name of Object.keys(args)) if (!Object.hasOwn(wanted, name)) return `It takes no argument ${name}.`;
+  for (const [name, type] of Object.entries(wanted)) {
+    const optional = type.endsWith("?");
+    if (args[name] === undefined) {
+      if (!optional) return `It needs the argument ${name}.`;
+    } else if (!ofType(args[name], optional ? type.slice(0, -1) : type)) {
+      return `The argument ${name} is not a ${optional ? type.slice(0, -1) : type}.`;
+    }
+  }
+  return null;
+}
+
+/** The commands this shell offers, as `commands()` gives them. */
+function commands() {
+  return offeredCommands()
+    .filter(({ item }) => !shell?.embed || EMBED_COMMANDS.includes(item.id))
+    .map(({ item, menu }) => ({
+      id: item.id,
+      label: plain(item.label),
+      menu: menu === null ? null : plain(menu),
+      keys: item.keys ?? [],
+      check: !!item.check,
+      checked: item.check ? isChecked(item.id) : null,
+      enabled: item.agent === "person" || !!AGENT_ONLY[item.id] ? true : isEnabled(item.id),
+      agent: item.agent === "person" ? "person" : argsOf(item) ? "args" : "run",
+      args: argsOf(item),
+    }));
+}
+
+let running = Promise.resolve(); // the command an agent runs, which the next one waits for
+
+/**
+ * Run the command `id` with `args`, after the one run before it is done: `{ ok: true, result }` once it is done, or
+ * `{ ok: false, reason, message }`, where `reason` is "not-found" (no such command here), "refused" (a person runs it),
+ * "invalid-args", "disabled" (not now, as its menu item is greyed), "busy" (a dialog is open, a netlist is being read,
+ * or a solve runs) or "failed" (it threw).
+ */
+function run(id, args = {}) {
+  const result = running.then(() => runNow(id, args ?? {}));
+  running = result.catch(() => {});
+  return result;
+}
+
+async function runNow(id, args) {
+  const entry = typeof id === "string" ? entryOf(id) : null;
+  if (!entry || (shell?.embed && !EMBED_COMMANDS.includes(id))) return failure("not-found", `This viewer has no command ${id}.`);
+  const { item } = entry;
+  if (item.agent === "person") return failure("refused", `${plain(item.label)} is for a person to choose.`);
+  const spec = argsOf(item);
+  const problem = argsProblem(spec, args);
+  if (problem) return failure("invalid-args", problem);
+  // a command that takes a path: the shells take none from an agent yet
+  if (spec && Object.values(spec).some((type) => type.replace("?", "") === "path")) {
+    return failure("refused", `${plain(item.label)} takes no path from an agent in this viewer.`);
+  }
+  if (modal() || isLoading() || (solving() && id.startsWith("solve"))) {
+    return failure("busy", modal() ? "A dialog is open for the person." : isLoading() ? "A netlist is being read." : "A solve is running.");
+  }
+  const own = AGENT_ONLY[id];
+  if (!own && !isEnabled(id)) return failure("disabled", `${plain(item.label)} cannot be run now.`);
+  // a person sees what an agent ran, as a line of the status bar
+  note(m`An agent ran ${plain(item.label)}.`, 3000);
+  // a command that shows a dialog waits for the person to answer it, as long as they take: what is given then
+  let stop = () => {};
+  const asked = new Promise((resolve) => {
+    const shown = () => resolve({ ok: true, result: null, waiting: true, dialog: dialogShown() });
+    window.addEventListener("dialog-shown", shown, { once: true });
+    stop = () => window.removeEventListener("dialog-shown", shown);
+  });
+  const ran = (async () => {
+    if (own) return await own(args);
+    const result = await command(id);
+    return done(result === undefined ? null : json(result));
+  })().catch((error) => failure("failed", error instanceof Error ? error.message : String(error)));
+  try {
+    return await Promise.race([ran, asked]);
+  } finally {
+    stop();
+  }
+}
+
+/** The dialog shown, `{ title, text }`, its text cut to 2000 characters; null for none. */
+function dialogShown() {
+  const shown = [...document.querySelectorAll("dialog.dialog[open]")].at(-1);
+  if (!shown) return null;
+  const title = shown.querySelector(".dialog-title")?.textContent ?? "";
+  const text = (shown.querySelector(".dialog-body")?.innerText ?? "").trim();
+  return { title, text: text.slice(0, 2000) };
+}
+
+/** A value as JSON gives it back, or null for one that JSON does not take, such as a Document. */
+function json(value) {
+  try {
+    const text = JSON.stringify(value);
+    return text === undefined || text.length > 100_000 ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** What the page shows, as `state()` gives it. */
+function state() {
+  const level = doc?.levels[current] ?? null;
+  const object = doc && selected !== null ? doc.objects[selected] : null;
+  return {
+    version: 1,
+    file: doc?.files[0] ? { name: doc.files[0].name, path: doc.files[0].path } : null,
+    files: doc ? doc.files.map((f) => f.path) : [],
+    circuits: doc ? doc.levels.map((l) => l.title) : [],
+    circuit: level?.title ?? null,
+    path: doc ? path.map((s) => ({ circuit: s.title || doc.levels[s.level]?.title || null, via: s.via })) : [],
+    selected: object ? { name: object.name, kind: object.kind, circuit: object.level_title } : null,
+    problems: doc ? problemCounts() : {},
+    edits: { unsaved: dirtyPaths(), unapplied: unappliedPaths() },
+    solve: { running: solving(), preview: previewShown() },
+    busy: modal() || isLoading(),
+    dialog: modal() ? dialogShown() : null,
+    settings: Object.fromEntries(settingKeys().map((key) => [key, SETTINGS[key].get()])),
+  };
+}
+
+const listeners = new Set();
+let telling = false; // whether the listeners are to be told, once, of the changes of this turn
+
+/** Tell the listeners of `changed` of the state, once for the changes of one turn of the page. */
+function changed() {
+  if (telling || listeners.size === 0) return;
+  telling = true;
+  queueMicrotask(() => {
+    telling = false;
+    const now = state();
+    for (const fn of listeners) {
+      try { fn(now); } catch { /* a listener's error is its own */ }
+    }
+  });
+}
+for (const event of ["document-shown", "viewer-level", "viewer-selection", "viewer-file", "open-finished", "file-checks", "language-changed"]) {
+  window.addEventListener(event, changed);
+}
+
+/**
+ * `on("changed", fn)`: call `fn` with the state when the circuit shown, the netlist, the selection, a solve or the
+ * problems change. What it gives stops it.
+ */
+function on(event, fn) {
+  if (event !== "changed" || typeof fn !== "function") throw new Error('rnlViewer.on takes "changed" and a function.');
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+window.rnlViewer = Object.freeze({ version: 1, commands, run, state, on });

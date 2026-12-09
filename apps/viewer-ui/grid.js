@@ -46,6 +46,9 @@ const VALID = {
 /** The grid's settings: shown, style, axes, and the rest. */
 export const gridSettings = () => ({ ...settings });
 
+/** Whether the grid has a setting `key` that takes `value`. */
+export const validGridSetting = (key, value) => Object.hasOwn(VALID, key) && VALID[key](value);
+
 /** Change the grid's settings; with `persist` false, for this page only, as a manifest's display settings are. */
 export function setGrid(changes, { persist = true } = {}) {
   for (const [key, value] of Object.entries(changes)) {
