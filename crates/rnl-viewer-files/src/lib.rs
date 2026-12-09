@@ -9,6 +9,7 @@
 
 pub use rnl_files::atomic;
 pub mod bundled;
+pub mod comment_files;
 pub mod library;
 pub mod project;
 pub mod save;

@@ -18,6 +18,8 @@
 //!   GET  /api/public-packages    the public packages bundled beside the program, as the desktop's Help › Public Packages
 //!                                and the Library list them; their files are read below `/f/` too, and never written
 //!   GET  /api/changes?since=N    the files read that changed on disk since version N
+//!   GET  /api/comment-names?dir= the names of the comment files in a folder allowed, and whether names compare without case
+//!   POST /api/comment-file       {candidate, source, format}: whether the candidate includes beside it that very netlist
 //!   GET  /f/ABSOLUTE/PATH        a file, below the folders allowed
 //!   GET  /rnl-solver             what the solver service is;  GET /rnl-solver/table  the table of its settings;
 //!   POST /rnl-solver/check  a check of settings;  POST /rnl-solver/solve  a solve (service.rs)
@@ -37,6 +39,7 @@ use crate::files::{self, Roots, SavedAs, SavedFile};
 use crate::http::{encode_path, Rejected, Request, Response};
 use crate::security::{self, Auth};
 use crate::settings::Settings;
+use rnl_viewer_files::comment_files;
 use rnl_viewer_files::watch::Watcher;
 
 /// The most a request that saves or solves may carry: the files of a netlist and its Library.
@@ -638,6 +641,32 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
         path if path.starts_with("/f/") && method == "PUT" => {
             Err(Failure(405, "files are written by /api/save".into()))
         }
+        "/api/comment-names" if get => {
+            // the names of the comment files beside a netlist, in an allowed folder only (apps/viewer-ui/comment-files.js):
+            // those that end in .comment.rnl, each a file the page may read
+            let asked = files::machine_path(&request.param("dir").ok_or_else(|| bad("which folder?"))?);
+            let dir = app.roots.check(&asked, true).map_err(forbidden)?;
+            let names: Vec<String> = comment_files::names(&dir)
+                .into_iter()
+                .filter(|name| app.roots.check(&dir.join(name), true).is_ok())
+                .collect();
+            Ok(Response::json(200, &json!({ "names": names, "caseless": comment_files::CASELESS })))
+        }
+        "/api/comment-file" if method == "POST" => {
+            // whether a candidate comment file includes beside it the netlist at `source`, that very file, as the core
+            // reads the candidate alone in `format`; both must be files the page may read
+            #[derive(Deserialize)]
+            struct Confirm {
+                candidate: String,
+                source: String,
+                format: Option<String>,
+            }
+            let asked: Confirm = json_body(request)?;
+            let candidate = app.roots.check(&files::machine_path(&asked.candidate), true).map_err(forbidden)?;
+            let source = app.roots.check(&files::machine_path(&asked.source), true).map_err(forbidden)?;
+            let confirmed = comment_files::confirms(&candidate, &source, asked.format.as_deref());
+            Ok(Response::json(200, &json!({ "confirmed": confirmed })))
+        }
         _ => Err(Failure(404, "no such address".into())),
     }
 }
@@ -796,6 +825,53 @@ pub(crate) mod tests {
             body.len()
         );
         assert_eq!(ask(&app, &raw, body.as_bytes()).0, 403);
+    }
+
+    #[test]
+    fn comment_files_are_listed_and_confirmed_only_in_the_folders_allowed() {
+        let (app, token, dir) = app(Site::Embedded);
+        let cookie = sign_in(&app, &token);
+        let mine = dir.join("top.sp.comment.rnl");
+        std::fs::write(&mine, "* comments\n.include top.sp\n").unwrap();
+        std::fs::write(dir.join("top.sp.x.comment.rnl"), "* comments\n.include other.sp\n").unwrap();
+        std::fs::write(dir.join(".top.sp.comment.rnl"), "* hidden\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        let names = |dir: &Path| {
+            let (status, _, body) = ask(
+                &app,
+                &get(&format!("/api/comment-names?dir={}", encode_path(&files::page_path(dir))), Some(&cookie)),
+                b"",
+            );
+            (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default())
+        };
+        let (status, listed) = names(&dir);
+        assert_eq!(status, 200);
+        assert_eq!(listed["names"], json!(["top.sp.comment.rnl", "top.sp.x.comment.rnl"]));
+        assert_eq!(listed["caseless"], json!(comment_files::CASELESS));
+        let confirm = |candidate: &Path, source: &Path| {
+            let (head, body) = post(
+                "/api/comment-file",
+                &cookie,
+                &json!({ "candidate": files::page_path(candidate), "source": files::page_path(source), "format": "spice" }),
+            );
+            let (status, _, body) = ask(&app, &head, &body);
+            (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default()["confirmed"].clone())
+        };
+        assert_eq!(confirm(&mine, &dir.join("top.sp")), (200, json!(true)));
+        assert_eq!(confirm(&dir.join("top.sp.x.comment.rnl"), &dir.join("top.sp")), (200, json!(false)));
+        // a folder the program was not told to allow is neither listed nor read, though a comment file is there
+        let outside = std::env::temp_dir().join(format!(
+            "rnl-local-comments-{}-{}",
+            std::process::id(),
+            &crate::security::random_hex()[..8]
+        ));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("a.sp"), "R1 a b 1k\n").unwrap();
+        std::fs::write(outside.join("a.sp.comment.rnl"), "* comments\n.include a.sp\n").unwrap();
+        assert_eq!(names(&outside).0, 403);
+        assert_eq!(confirm(&outside.join("a.sp.comment.rnl"), &outside.join("a.sp")).0, 403);
+        assert_eq!(confirm(&mine, &outside.join("a.sp")).0, 403);
+        std::fs::remove_dir_all(&outside).unwrap();
     }
 
     #[test]

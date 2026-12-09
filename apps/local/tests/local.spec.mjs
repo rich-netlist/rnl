@@ -194,6 +194,20 @@ test("a comment is written into the file at once by the core in the page, read a
   expect(readFileSync(top, "utf8")).toBe(before);
 });
 
+test("the comment files of the netlist shown are those of its folder that include it, as the program reads them on disk", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  writeFileSync(join(sim, "top.sp.comment.rnl"), "* comments\n.include top.sp\n");
+  writeFileSync(join(sim, "top.sp.agent.comment.rnl"), "* comments\n.include other.sp\n");
+  writeFileSync(join(sim, "other.sp.comment.rnl"), "* comments\n.include other.sp\n");
+  await open(page);
+  const found = () => page.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+  await expect.poll(async () => (await found()).files.map((f) => [f.name, f.label])).toEqual([["top.sp.comment.rnl", null]]);
+  const result = await found();
+  expect(result.role).toBe("netlist");
+  expect(result.netlist.name).toBe("top.sp");
+  expect(result.files[0].path).toBe(`${result.netlist.path.slice(0, result.netlist.path.lastIndexOf("/"))}/top.sp.comment.rnl`);
+});
+
 test("Solve runs in the program and shows its preview", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("solve"));

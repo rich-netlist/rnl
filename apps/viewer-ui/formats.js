@@ -62,13 +62,24 @@ export function chosenFormat(path, url = null) {
   return undefined;
 }
 
+// the formats the page gives some files by default, under the user's choices, by path: a comment file's is its netlist's
+// (comment-files.js)
+let defaults = () => ({});
+
+/** Give the files of `give()`, `{ path: format }`, those formats by default, where the user chose none. */
+export function setDefaultFormats(give) {
+  defaults = give;
+}
+
 /**
- * The choices to give a build, `{ path: format }`. Names that the core's list does not have, such as
- * one kept by a newer viewer, are left out, so that a stale choice reads by default instead of
- * failing the build; before any list is known every choice goes, as the core checks them itself.
+ * The choices to give a build, `{ path: format }`, over the page's defaults (`setDefaultFormats`). Names that the core's
+ * list does not have, such as one kept by a newer viewer, are left out, so that a stale choice reads by default instead
+ * of failing the build; before any list is known every choice goes, as the core checks them itself.
  */
 export function fileFormats() {
-  const all = { ...stored() };
+  const all = {};
+  for (const [path, name] of Object.entries(defaults())) all[key(path)] = name;
+  Object.assign(all, stored());
   for (const [k, name] of session) all[k] = name;
   const known = new Set(list.map((f) => f.name));
   return Object.fromEntries(Object.entries(all).filter(([, name]) => typeof name === "string" && (!known.size || known.has(name))));

@@ -535,6 +535,19 @@ export default {
     fake.calls.push(["commentFile", src, dialect]);
     return `* comments for ${src}\n`;
   },
+  /**
+   * The comment files beside a netlist (comment-files.js): `commentNames`, the names a test says the folder has and
+   * whether its system ignores case, recorded as ["commentNames", path]; `confirmCommentFile`, whether a candidate
+   * includes the netlist, true for the paths of `confirmed`, recorded as ["confirmCommentFile", candidate, netlist, format].
+   */
+  async commentNames(_src, path) {
+    fake.calls.push(["commentNames", path]);
+    return { names: fake.commentNamesGiven ?? [], caseless: fake.caseless === true };
+  },
+  async confirmCommentFile(_src, candidate, netlist, format) {
+    fake.calls.push(["confirmCommentFile", candidate, netlist, format]);
+    return (fake.confirmed ?? []).includes(candidate);
+  },
   /** Decision 0011: Save writes the files and says so; on the desktop Save As asks where; the platform is told of changes not saved. */
   async save(src, files, overwrite, encoding) {
     (fake.encodings ||= []).push(["save", encoding]);
