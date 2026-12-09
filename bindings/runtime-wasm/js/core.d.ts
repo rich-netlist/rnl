@@ -542,7 +542,7 @@ export type CommentOp =
   | { op: "reply"; to: string; text: string; by?: string }
   | { op: "set-status"; id: string; status: "open" | "resolved" }
   | { op: "edit-text"; id: string; text: string }
-  /** The comment taken out; its replies stay. */
+  /** The comment taken out, with its whole thread: every reply to it, and to those, in the file. */
   | { op: "delete-comment"; id: string };
 
 /**
@@ -579,6 +579,8 @@ export interface Commented {
   text: string;
   /** The `id` of the comment written or changed. */
   id: string;
+  /** The replies taken out with a comment deleted, its whole thread; 0 for every other change. */
+  replies: number;
 }
 
 /**

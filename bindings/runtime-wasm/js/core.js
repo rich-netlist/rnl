@@ -103,7 +103,7 @@
 
 /**
  * A change to the comment records (2.10) of a file, at the user's request: a new comment at the end of
- * a level, a reply, `status` set, new words, or the comment taken out (its replies stay).
+ * a level, a reply, `status` set, new words, or the comment taken out with its whole thread of replies.
  *
  * @typedef {{ op: "add-comment", level?: string, scope?: string, anchor?: string, text: string, by?: string, marks?: string[] }
  *   | { op: "reply", to: string, text: string, by?: string }
@@ -140,6 +140,7 @@
  * @property {string} path
  * @property {string} text
  * @property {string} id
+ * @property {number} replies The replies taken out with a comment deleted, its whole thread; 0 for every other change.
  */
 
 /**

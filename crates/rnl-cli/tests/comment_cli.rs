@@ -122,7 +122,7 @@ fn a_thread_is_written_into_a_comment_file_and_listed() {
     assert_eq!(first["marks"][0]["kind"], "RECTANGLE");
     assert_eq!(first["resolved"], true);
 
-    // reopened, its words edited; then deleted, and its reply stays, a thread of its own
+    // reopened, its words edited; then deleted, with its reply
     let (code, out, _) = rnl(&d, &[&["comment", "reopen", id][..], &into].concat());
     assert_eq!((code, out), (0, format!("reopened {id} in review.sp\n")));
     let (code, out, _) = rnl(&d, &[&["comment", "edit", id, "--text", "Why not 2k?"][..], &into].concat());
@@ -130,10 +130,13 @@ fn a_thread_is_written_into_a_comment_file_and_listed() {
     let text = std::fs::read_to_string(d.join("review.sp")).unwrap();
     assert!(text.contains("text=\"Why not 2k?\"") && !text.contains("status="), "{text}");
     let (code, out, _) = rnl(&d, &[&["comment", "delete", id][..], &into].concat());
-    assert_eq!((code, out), (0, format!("deleted {id} from review.sp\n")));
-    let (_, out, _) = rnl(&d, &["comments", "review.sp"]);
-    assert!(out.contains(&format!(" · open · reply to {id}, not found · agent · ")), "{out}");
-    assert!(!out.contains("Why not 2k?"), "{out}");
+    assert_eq!((code, out), (0, format!("deleted {id} and the reply to it from review.sp\n")));
+    // the note on the level is all that is left
+    let (code, out, _) = rnl(&d, &["comments", "review.sp"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("review.sp · 1 comment, 1 open\n") && out.contains("A note on the level"), "{out}");
+    let text = std::fs::read_to_string(d.join("review.sp")).unwrap();
+    assert_eq!(text.matches("type=\"comment\"").count(), 1, "{text}");
 }
 
 #[test]

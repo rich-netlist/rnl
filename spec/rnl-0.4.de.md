@@ -380,7 +380,7 @@ Dieser Standard definiert weder, wie ein Solver unter Positionen wählt, die die
 
 **Konformitätstests** prüfen die Fehler samt ihren Ortsangaben und dem Umfang jedes Fehlschlags sowie die entstehende Szene. Warnungen dürfen als optionale Erwartungen geprüft werden; Hinweise werden nicht geprüft (7.6).
 
-<!-- translated from en/ch02.md sha256:6a9029bf9c1a -->
+<!-- translated from en/ch02.md sha256:8d0cd5bba545 -->
 
 ## 2 Einbettung in den Host
 
@@ -640,6 +640,7 @@ Eine Spectre-Netzliste, die `ahdl_include "vco.va"` und `I1 (ctl out vdd 0) vco 
   - eine Instanz, ein Bündel, ein Pin oder ein Anschluss mit Pin: von seinem Ursprung aus;
   - eine mit einem Symbol gezeichnete Anwendung (ein Port, eine Masse, ein Label): von ihrem eigenen Punkt aus, dem Ursprung ihres Symbols, wo immer ein Solver sie platziert hat;
   - eine Anwendung ohne Symbol, etwa `%dp1`: von ihrem Hauptobjekt aus, dem Objekt, das ihre erste Rolle füllt (1.4 Hauptobjekt, 13.6), und so weiter abwärts, wenn dieses ebenfalls eine Anwendung ist; ein Netz dort ergibt absolute Koordinaten;
+  - ein Punkt, den die Ebene benennt, etwa `%j1`: von seiner Position aus; eine Grafik, die die Ebene benennt, etwa `%box1`: von ihrem ersten Punkt aus; ein Text, den die Ebene benennt, oder der Schlüsseltext eines Objekts, etwa `#M1::name`: von dem Punkt aus, an dem er gezeichnet wird;
   - ein Netz oder kein `anchor` (die Ebene): absolute Koordinaten.
 - **Ein Anker ohne Position** im Lesen (noch nicht platziert, oder ein Anschluss ohne Pin): die Markierungen werden nicht gezeichnet, und ein Hinweis sagt es. Sie werden nie ersatzweise an absoluten Koordinaten gezeichnet, sodass ein neues Symbol oder ein neues Lösen einen Kommentar nicht anderswohin verschiebt.
 - **Ein nicht gefundener Anker** (gelöscht oder umbenannt): der Kommentar bleibt erhalten, seine Markierungen werden nicht gezeichnet, und ein Hinweis sagt es. Werkzeuge zeigen ihn als Kommentar ohne Ziel, mit seinem `anchor` wie geschrieben. Ein nicht gefundener `scope` ist ebenfalls ein Hinweis, kein Fehler (2.6).

@@ -207,7 +207,11 @@ pub(crate) fn comment(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
             "resolve" => format!("resolved {id} in {file}"),
             "reopen" => format!("reopened {id} in {file}"),
             "edit" => format!("edited {id} in {file}"),
-            _ => format!("deleted {id} from {file}"),
+            _ => match written.replies {
+                0 => format!("deleted {id} from {file}"),
+                1 => format!("deleted {id} and the reply to it from {file}"),
+                n => format!("deleted {id} and the {n} replies of its thread from {file}"),
+            },
         }
     );
     Ok(ExitCode::SUCCESS)

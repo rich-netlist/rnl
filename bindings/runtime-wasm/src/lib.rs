@@ -340,14 +340,16 @@ pub struct StampQuery {
     pub seed: u64,
 }
 
-/// What a comment change answers: the file with its new text, and the `id` of the comment written
-/// or changed. The caller writes the file; no other file changes.
+/// What a comment change answers: the file with its new text, the `id` of the comment written or
+/// changed, and the replies deleted with it. The caller writes the file; no other file changes.
 #[derive(Serialize, Debug)]
 pub struct Commented {
     /// The path of the file, as the workspace names it, normalized.
     pub path: String,
     pub text: String,
     pub id: String,
+    /// The replies taken out with a comment deleted, its whole thread; 0 for every other change.
+    pub replies: usize,
 }
 
 /// What a new comment file is for: the netlist it includes, by the path the include writes, and
@@ -917,7 +919,12 @@ fn edit_comments(request: CommentRequest) -> Response {
         seed: request.stamp.seed,
     };
     match rnl_edit::comments::edit_comments(&reading, &files, &request.edit_comments, &stamp) {
-        Ok(done) => Response::Commented(Box::new(Commented { path: done.path, text: done.text, id: done.id })),
+        Ok(done) => Response::Commented(Box::new(Commented {
+            path: done.path,
+            text: done.text,
+            id: done.id,
+            replies: done.replies,
+        })),
         Err(e) => failed(e),
     }
 }
@@ -1804,6 +1811,7 @@ R1 a 0 1k
         let resolved = answer(request(&text, resolve, 3));
         assert_eq!(resolved["commented"]["id"], json!(id));
         let text = resolved["commented"]["text"].as_str().unwrap();
+        assert_eq!(resolved["commented"]["replies"], 0);
 
         // a build of what was written reads the thread back
         let built = answer(json!({ "entry": "/w/review.sp", "files": { "/w/amp.sp": amp, "/w/review.sp": text } }));
@@ -1833,6 +1841,10 @@ R1 a 0 1k
         assert!(unstamped["error"].as_str().unwrap().starts_with("the request is not valid: missing field `stamp`"));
         let unknown = answer(request(text, json!({ "op": "move-comment", "id": id }), 5));
         assert_eq!(unknown["code"], "RNL8603");
+        // a comment deleted takes its thread with it
+        let deleted = answer(request(text, json!({ "op": "delete-comment", "id": id }), 7));
+        assert_eq!((&deleted["commented"]["id"], &deleted["commented"]["replies"]), (&json!(id), &json!(1)));
+        assert_eq!(deleted["commented"]["text"], json!(review));
         let mut none = request(text, json!({ "op": "delete-comment", "id": id }), 6);
         none["entry"] = json!("/w/none.sp");
         assert_eq!(answer(none), json!({ "error": "cannot read /w/none.sp" }));

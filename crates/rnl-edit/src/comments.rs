@@ -21,7 +21,9 @@ use rnl_runtime::diag::{codes, Code, Severity, Sink};
 use rnl_runtime::host::{file_name, HostDocument, LevelId, LevelKind, Record};
 use rnl_runtime::source::{normalize, Layered, MemoryProvider, Provider};
 use rnl_runtime::syntax::{parse_record_head, Params, Value};
-use rnl_runtime::writeback::{add_header, carried, carrier, carrier_in_mode, record_line, record_type, Refused};
+use rnl_runtime::writeback::{
+    add_header, carried, carrier, carrier_in_mode, record_line, record_type, remove_records, Refused,
+};
 use rnl_runtime::Options;
 
 use crate::form::{quote, wrap};
@@ -68,7 +70,8 @@ pub enum CommentOp {
     SetStatus { id: String, status: String },
     /// New words for a comment; `modified=` is set to the caller's time.
     EditText { id: String, text: String },
-    /// Take a comment out. Its replies stay, as comments without the one they answer.
+    /// Take a comment out of its file, with its thread: every comment record of the file that
+    /// answers it, or answers one of those, and so on.
     DeleteComment { id: String },
 }
 
@@ -90,6 +93,8 @@ pub struct CommentWritten {
     pub text: String,
     /// The `id` of the comment written or changed.
     pub id: String,
+    /// The replies taken out with a comment deleted; 0 for every other change.
+    pub replies: usize,
 }
 
 /// Make the change `op` to the comments of the file `reading.entry`, read with `files`.
@@ -117,6 +122,7 @@ pub fn edit_comments(
     };
     let shown = file_name(&file).to_string();
 
+    let mut replies = 0;
     let (id, text, lines) = match op {
         CommentOp::AddComment { level, scope, anchor, text: words, by, marks } => {
             let level = level_of(&doc, &file, level.as_deref())?;
@@ -176,7 +182,9 @@ pub fn edit_comments(
         }
         CommentOp::DeleteComment { id } => {
             let (_, rec) = comment(&doc, &file, id)?;
-            let text = rnl_runtime::writeback::rewrite_record(&doc, &file, &text, rec, None);
+            let thread = thread_of(&doc, &file, rec);
+            replies = thread.len() - 1;
+            let text = remove_records(&doc, &file, &text, |_, r| r.file == file && thread.contains(&r.lines));
             (id.clone(), text, None)
         }
     };
@@ -215,7 +223,7 @@ pub fn edit_comments(
             ),
         ));
     }
-    Ok(CommentWritten { path, text, id })
+    Ok(CommentWritten { path, text, id, replies })
 }
 
 /// The text of a comment file for the netlist `source`, a file name beside it, in `dialect`,
@@ -360,6 +368,27 @@ fn id_of(rec: &Record) -> Option<String> {
 /// The `id`s of the comments of the reading, in all its files.
 fn ids(doc: &HostDocument) -> Vec<String> {
     all_comments(doc).into_iter().filter_map(|(_, r)| id_of(r)).collect()
+}
+
+/// The lines of the comment record `rec` and of the thread under it: every comment record of `file`
+/// that answers it, or answers one of those, and so on, each once, so that a cycle of replies ends.
+fn thread_of(doc: &HostDocument, file: &str, rec: &Record) -> Vec<(u32, u32)> {
+    let comments: Vec<&Record> = all_comments(doc).into_iter().map(|(_, r)| r).filter(|r| r.file == file).collect();
+    let mut taken = vec![rec.lines];
+    let mut answered: Vec<String> = id_of(rec).into_iter().collect();
+    while let Some(id) = answered.pop() {
+        for r in &comments {
+            if !taken.contains(&r.lines) && reply_of(r).as_deref() == Some(id.as_str()) {
+                taken.push(r.lines);
+                answered.extend(id_of(r));
+            }
+        }
+    }
+    taken
+}
+
+fn reply_of(rec: &Record) -> Option<String> {
+    parse_record_head(&rec.text)?.get("reply").and_then(string).map(str::to_string)
 }
 
 /// The comment `id` of `file`, with its level.
