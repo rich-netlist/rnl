@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:c81e11f105dc -->
+<!-- translated from en/front.md sha256:d8346f7bb30b -->
 
 # RNL-Sprachstandard, Version 0.4
 
@@ -21,7 +21,7 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 7. Die `numbering`-Prüfung aus 5.9 wird mit FNV-1a statt mit SHA-256 berechnet. Bei einer zuvor geschriebenen Datei sind die nummerierten Anweisungen aus, bis ihre Ebenen erneut gelöst werden.
 8. `hash` ist nur noch ein Hinweis eines Werkzeugs; der Standard beschreibt nicht mehr, was er abdeckt (17).
 9. Der Standard nennt keine Dateiendungen mehr; die Sprache, in der eine Datei beginnt, und ob sie eine Paketdatei ist, sind Eingaben an das Werkzeug (2.2, 2.7).
-10. Eine lange Zeichenkette wird in Stücken geschrieben: Innerhalb von Klammern sind Zeichenketten, die nur durch Leerraum und Kommentare getrennt sind, eine Zeichenkette (3.7). Auch ein Eintragskopf darf eine solche enthalten: die einzige Änderung der äußeren Form (16.1).
+10. Ein langer Zeichenkettenwert wird in Stücken geschrieben: Innerhalb von Klammern sind Zeichenketten, die als Wert geschrieben und nur durch Leerraum und Kommentare getrennt sind, eine Zeichenkette (3.7). Auch ein Eintragskopf darf eine solche enthalten: die einzige Änderung der äußeren Form (16.1).
 
 ## Inhalt
 
@@ -381,7 +381,7 @@ Dieser Standard definiert weder, wie ein Solver unter Positionen wählt, die die
 
 **Konformitätstests** prüfen die Fehler samt ihren Ortsangaben und dem Umfang jedes Fehlschlags sowie die entstehende Szene. Warnungen dürfen als optionale Erwartungen geprüft werden; Hinweise werden nicht geprüft (7.6).
 
-<!-- translated from en/ch02.md sha256:a30113448bf7 -->
+<!-- translated from en/ch02.md sha256:bfc369e80418 -->
 
 ## 2 Einbettung in den Host
 
@@ -429,7 +429,7 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
   - Unverschlüsselt geschriebene geschützte Bereiche (`.prot … .unprot`, `protect … unprotect`). Sie werden mit einer Warnung gelesen: sobald der Bereich verschlüsselt wird, gehen die Einträge verloren.
 - **Die Sprache, in der eine Datei beginnt,** ist eine Eingabe an das Werkzeug, für jede Datei, auch für eingebundene Dateien. Nach dem Anfang folgt jede Zeile den obigen Regeln (`simulator lang=`). Welche Zeilen im SPICE-Modus und welche im Spectre-Modus stehen, entscheidet darüber, worauf Einträge mit `language` wirken (2.8), sodass ein Werkzeug jede Datei in der vom Benutzer gewählten Sprache liest; wie ein Werkzeug dem Benutzer diese Wahl ermöglicht, ist nicht Teil dieses Standards.
 - **Empfehlungen zum Schreiben:**
-  - RNL begrenzt die Zeilenlänge nicht (2.4). Generatoren sollten Zeilen an Leerraum umbrechen, mit höchstens 132 Zeichen pro Zeile: dem Limit älterer PSpice-Versionen, dem strengsten unter den gängigen Hosts (HSPICE erlaubt 1024, Eldo 2000). Ein Adapter, der das Limit seines Hosts kennt, folgt dem Host. Eine Zeichenkette, die nicht passt, wird in Stücken geschrieben, jedes in seiner Zeile geschlossen (3.7). Passt ein einzelnes Token, das keine Zeichenkette ist, nicht in eine Zeile, muss das Werkzeug einen Fehler melden und darf es nicht schreiben.
+  - RNL begrenzt die Zeilenlänge nicht (2.4). Generatoren sollten Zeilen an Leerraum umbrechen, mit höchstens 132 Zeichen pro Zeile: dem Limit älterer PSpice-Versionen, dem strengsten unter den gängigen Hosts (HSPICE erlaubt 1024, Eldo 2000). Ein Adapter, der das Limit seines Hosts kennt, folgt dem Host. Ein Zeichenkettenwert, der nicht passt, wird in Stücken geschrieben, jedes in seiner Zeile geschlossen (3.7). Passt ein einzelnes Token, das kein Zeichenkettenwert ist, etwa ein Name in Anführungszeichen, nicht in eine Zeile, muss das Werkzeug einen Fehler melden und darf es nicht schreiben.
   - Zur Zeichenkodierung siehe 3.1.
 
 ### 2.3 Der Einstieg
@@ -445,14 +445,14 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
 ### 2.4 Ausdehnung eines Eintrags
 
 - Ein Eintrag wird `@RNL(…) {…}` geschrieben. Der Eintragskopf in runden Klammern darf weggelassen werden; die geschweiften Klammern nicht, und auch eine einzelne Anweisung benötigt sie. Die Klammer des Eintragskopfs berührt `@RNL`, wie die Parameterklammern eines Schlüsselworts das Schlüsselwort berühren (3.5): `@RNL (type="header") {…}` ist ein Fehler, und der Eintrag schlägt als Ganzes fehl.
-- Ein Eintrag reicht von `@RNL` bis zu der `}`, die zu seiner ersten `{` passt. Bei der Suche nach der passenden `}` werden Zeichenketten und `/* */`-Kommentare übersprungen. Runde Klammern im Eintragskopf werden ebenfalls übersprungen; nach der ersten `{` zählt jede geschweifte Klammer, auch eine innerhalb von Parameterklammern, sodass eine offen gebliebene runde Klammer nur ihr Mitglied fehlschlagen lässt (7.4). Eine Zeichenkette kann keine Zeile überschreiten, und eine lange wird in Stücken geschrieben (3.7): wird eine Zeichenkette in ihrer Zeile nicht geschlossen, endet sie dort, und der Eintrag ist unvollständig (7.4).
+- Ein Eintrag reicht von `@RNL` bis zu der `}`, die zu seiner ersten `{` passt. Bei der Suche nach der passenden `}` werden Zeichenketten und `/* */`-Kommentare übersprungen. Runde Klammern im Eintragskopf werden ebenfalls übersprungen; nach der ersten `{` zählt jede geschweifte Klammer, auch eine innerhalb von Parameterklammern, sodass eine offen gebliebene runde Klammer nur ihr Mitglied fehlschlagen lässt (7.4). Eine Zeichenkette kann keine Zeile überschreiten, und ein langer Zeichenkettenwert wird in Stücken geschrieben (3.7): wird eine Zeichenkette in ihrer Zeile nicht geschlossen, endet sie dort, und der Eintrag ist unvollständig (7.4).
 - **Einträge über mehrere Zeilen.** Ein Eintrag darf über mehrere aufeinanderfolgende Kommentarzeilen (Trägerzeilen, 2.2) geschrieben werden. Das Kommentarpräfix jeder Zeile wird entfernt und die Inhalte werden zusammengefügt; ein Zeilenumbruch ist Leerraum (3.5).
   - Eine leere Kommentarzeile mit nur `*` (oder `*` und Leerraum) ist Leerraum, und der Eintrag wird fortgesetzt.
   - Trifft man vor der schließenden `}` auf eine Zeile, die keine Trägerzeile ist — eine Host-Anweisung, eine Zeile wie `.subckt`, `.ends` oder `.include`, eine vollständig leere Zeile oder eine Kommentarzeile, die nicht als Trägerzeile geschrieben ist (2.2) — oder endet die Datei, so ist der Eintrag unvollständig und schlägt als Ganzes fehl. Ein Eintrag überschreitet daher niemals die Grenze einer Teilschaltung oder einer Einbindung. Um innerhalb eines Eintrags eine Zeile leer zu lassen, schreibt man eine Zeile mit nur `*`.
   - Erscheint vor dem Ende des Eintrags ein Einstieg `@RNL` außerhalb von Zeichenketten und Kommentaren, ist der frühere Eintrag unvollständig und schlägt als Ganzes fehl, und das Lesen beginnt erneut beim neuen Einstieg. Eine fehlende `}` verliert somit nur einen Eintrag.
   - Ein unvollständiger Eintrag ist ein Fehler, und die Diagnosemeldung gibt an, dass der Eintrag unvollständig ist und wo er abgeschnitten wurde. Eine einzige Leerzeile zu viel lässt einen ganzen Eintrag fehlschlagen; dies geschieht leicht und darf nicht stillschweigend übergangen werden (7.6).
   - Jede Kommentarzeile innerhalb eines Eintrags ist RNL. Eine Zeile gewöhnlicher Bemerkungen dazwischen, etwa `* the next line is for M2`, wird als Freitext gelesen, und es ist ein Fehler, wenn sie Zeichen enthält, die kein Freitext sein können. Bemerkungen innerhalb eines Eintrags werden in `/* */` geschrieben (3.4).
-  - RNL begrenzt die Zeilenlänge nicht; die Grenzen des Hosts sind Sache des Adapters. Eine lange Anweisung darf an Leerraum auf mehrere Zeilen umbrochen werden; Tokens dürfen nicht aufgespalten werden, und eine lange Zeichenkette wird in Stücken geschrieben (3.5, 3.7). Empfehlungen für Generatoren stehen in 2.2.
+  - RNL begrenzt die Zeilenlänge nicht; die Grenzen des Hosts sind Sache des Adapters. Eine lange Anweisung darf an Leerraum auf mehrere Zeilen umbrochen werden; Tokens dürfen nicht aufgespalten werden, und ein langer Zeichenkettenwert wird in Stücken geschrieben (3.5, 3.7). Empfehlungen für Generatoren stehen in 2.2.
 - Ein Token in derselben Zeile nach dem Ende eines Eintrags ist ein Fehler: diese Tokens schlagen fehl, und der Eintrag selbst wird wie üblich wirksam. Ein neuer `@RNL` bildet die Ausnahme, sodass eine Zeile mehrere Einträge enthalten darf.
 - Die Kommentarträger, der Einstieg `@RNL` und der Eintragskopf hängen nicht von der Sprachversion ab, und spätere Versionen ändern sie nicht (16.1). Die geschweiften Klammern des Rumpfes werden in dieser Version wie oben beschrieben gepaart. Die Felder des Eintragskopfs stehen in 2.8.
 
@@ -653,7 +653,7 @@ Eine Spectre-Netzliste, die `ahdl_include "vco.va"` und `I1 (ctl out vdd 0) vco 
 - **Erhalten.** Jedes Werkzeug erhält Kommentareinträge unverändert, wenn es eine Datei schreibt, wo immer sie stehen: in einer Ebene, die es löst, in einer Datei, die es auf eine andere Version bringt (16.1), in einer Ebene, die es umschreibt. Ein Kommentareintrag ist nie `type="generated"`; der Solver liest und schreibt keinen.
 - **Threads.** Ein Kommentar antwortet auf einen anderen mit `reply`, das dessen `id` nennt. `status` ist der des Kommentars, in dem es geschrieben steht; wie ein Viewer den Zustand eines Threads zeigt, liegt bei ihm. Kommentare sind nach `time` geordnet, dann nach dem Text.
 
-<!-- translated from en/ch03.md sha256:22fa41ce512c -->
+<!-- translated from en/ch03.md sha256:89c61b481f1d -->
 
 ## 3 Lexikalische Struktur
 
@@ -710,7 +710,7 @@ Innerhalb von Klammern (den `()` von Parametern, Rollen und Punkten sowie den `[
 
 ### 3.5 Leerraum und Nachbarschaft
 
-- Leerraum sind das Leerzeichen, der TAB und der Zeilenumbruch. Tokens dürfen nicht über Zeilen hinweg umbrochen werden, und Zeichenketten dürfen keine Zeilen überschreiten: Eine lange Zeichenkette wird in Stücken geschrieben, die eine Zeichenkette ergeben (3.7).
+- Leerraum sind das Leerzeichen, der TAB und der Zeilenumbruch. Tokens dürfen nicht über Zeilen hinweg umbrochen werden, und Zeichenketten dürfen keine Zeilen überschreiten: Ein langer Zeichenkettenwert wird in Stücken geschrieben, die eine Zeichenkette ergeben (3.7).
 - Leerraum und Kommentare sind unzulässig: zwischen einem Präfix und seinem Namen sowie zwischen `%#` und seiner Nummer; auf beiden Seiten von `:` und `::`; zwischen einem Namen und seinem Subskript (6.11); zwischen einem Verweis und dem `{` seiner Mitgliedspositionen (5.2.3); zwischen einem Schlüsselwort und seinen Parameterklammern sowie zwischen `@RNL` und der Klammer seines Eintragskopfs (2.4); zwischen einem Objekt und seinen Rollenklammern.
 - Ein `(` nach Leerraum oder einem Kommentar beginnt einen Punkt (3.8). Daher ist `#M1 @PLACE (10, 20)` PLACE gefolgt von einem Punkt, und PLACE hat keine Parameter: ein Fehler. `#M1 (in_p)` ist M1 gefolgt von einem falsch geschriebenen Punkt: ebenfalls ein Fehler. Die Diagnosemeldung schlägt vor, den Leerraum zu entfernen.
 - Ein `<` oder `[` unmittelbar nach einem Namen, mit oder ohne Anführungszeichen, beginnt immer ein Subskript (6.11). Punkte werden `(x, y)` geschrieben und stehen daher nicht im Konflikt mit Subskripten; um einen Punkt nach einem Namen zu schreiben, trennt man sie mit Leerraum, wie in `&D (1, 2)`. Innerhalb eines Subskripts dürfen Leerraum und Kommentare stehen, wie in `&D<1, 2:3>` (6.11).
@@ -719,7 +719,7 @@ Innerhalb von Klammern (den `()` von Parametern, Rollen und Punkten sowie den `[
 ### 3.6 Namen
 
 - **Unquotierte Namen** bestehen aus einem oder mehreren ASCII-Buchstaben, Ziffern und Unterstrichen, bestimmt durch längste Übereinstimmung.
-- **Host-Namen** (nach `#` und `&`) und Anschlussnamen folgen den Regeln des Host-Dialekts (Prinzipien 2.1): welche Namen gültig sind, ob Groß-/Kleinschreibung zählt und ob ein Name mit einer Ziffer beginnen darf, wie `&0`. SPICE unterscheidet Groß- und Kleinschreibung nicht; Spectre tut dies, außer dort, wo `simulator lang=spectre insensitive=yes` gilt (2.2), wie Spectre es liest. Zwei Arten von Schaltungen vergleichen ihre Instanz-, Netz- und Anschlussnamen ohne Groß-/Kleinschreibung: ein Subcircuit, dessen `subckt`-Anweisung dort gelesen wird, und die Schaltung, in deren Anweisungen diese `simulator`-Anweisung steht. Eine dort geschriebene Instanz findet ihren Subcircuit oder ihr Modell ohne Groß-/Kleinschreibung. Ein Name, der Groß-/Kleinschreibung nicht beachtet, tut dies nur für die ASCII-Buchstaben. Ein Name mit anderen Zeichen wird in Anführungszeichen geschrieben, etwa `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"`; der Text in Anführungszeichen wird wie in Zeichenketten geschrieben (3.7). Auf einen Namen darf unmittelbar ein Subskript folgen: `#M1<0>` ist `#"M1<0>"`, und `&D<7:0>` ist eine Liste von Netzen (6.11). Ein `<` oder `[` innerhalb von Anführungszeichen ist Teil des Namens und wird nicht geparst.
+- **Host-Namen** (nach `#` und `&`) und Anschlussnamen folgen den Regeln des Host-Dialekts (Prinzipien 2.1): welche Namen gültig sind, ob Groß-/Kleinschreibung zählt und ob ein Name mit einer Ziffer beginnen darf, wie `&0`. SPICE unterscheidet Groß- und Kleinschreibung nicht; Spectre tut dies, außer dort, wo `simulator lang=spectre insensitive=yes` gilt (2.2), wie Spectre es liest. Zwei Arten von Schaltungen vergleichen ihre Instanz-, Netz- und Anschlussnamen ohne Groß-/Kleinschreibung: ein Subcircuit, dessen `subckt`-Anweisung dort gelesen wird, und die Schaltung, in deren Anweisungen diese `simulator`-Anweisung steht. Eine dort geschriebene Instanz findet ihren Subcircuit oder ihr Modell ohne Groß-/Kleinschreibung. Ein Name, der Groß-/Kleinschreibung nicht beachtet, tut dies nur für die ASCII-Buchstaben. Ein Name mit anderen Zeichen wird in Anführungszeichen geschrieben, etwa `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"`; der Text in Anführungszeichen wird wie in Zeichenketten geschrieben (3.7), in einem Stück. Auf einen Namen darf unmittelbar ein Subskript folgen: `#M1<0>` ist `#"M1<0>"`, und `&D<7:0>` ist eine Liste von Netzen (6.11). Ein `<` oder `[` innerhalb von Anführungszeichen ist Teil des Namens und wird nicht geparst.
 - **RNL-Namen** (die Namen nach `%`, `$` und `?`, Rollennamen sowie die Parameternamen allgemeiner Definitionen):
   - Sie unterscheiden Groß- und Kleinschreibung: `$DIFFERENTIAL_PAIR` und `$differential_pair` sind zwei Namen.
   - Nach `%`, `$` und `?` darf ein Name mit einer Ziffer beginnen, wie `%1st`. An den Stellen ohne Präfix (`(role)` und `parameter=`) besteht ein unquotierter Name aus ASCII-Buchstaben, Ziffern, Unterstrichen und beliebigen Nicht-ASCII-Zeichen und beginnt nicht mit einer ASCII-Ziffer, damit er nicht wie eine Zahl aussieht: `#M1(正输入)`, `@AS(间距=3) $X`. Beide Stellen liegen innerhalb von Klammern, wo es keinen Freitext gibt (3.3), sodass kein anderes Wort in den Namen hineingezogen wird.
@@ -734,8 +734,8 @@ Innerhalb von Klammern (den `()` von Parametern, Rollen und Punkten sowie den `[
 ### 3.7 Literale
 
 - **Zahlen** sind dezimal. Sie dürfen ein Vorzeichen und führende Nullen haben, die Null vor dem Dezimalpunkt oder die Ziffern danach weglassen und einen Exponenten haben: `0`, `+1`, `01`, `.5`, `1.`, `-2.5E-4`. `01` ist 1, nicht oktal. Es gibt keine Einheiten oder technischen Suffixe (`2u` und `10k` sind Fehler), keine Hexadezimalzahlen, kein `NaN` und kein `Infinity`. Die Anzahl der Ziffern ist nicht begrenzt. Kann eine Implementierung einen Wert nicht halten, schlägt die Anweisung in dieser Implementierung fehl, mit einem Fehler, der eine Grenze der Implementierung meldet; der Wert wird nicht stillschweigend geändert. Koordinaten werden mit einer Toleranz verglichen (11.7).
-- **Zeichenketten** stehen in doppelten Anführungszeichen und können keine Zeilen überschreiten. Die Zeichen zwischen den Anführungszeichen werden unverändert übernommen; nur `"` selbst wird `""` geschrieben, wie in `"say ""hi"""`. Es gibt keine Backslash-Maskierungen: `\` ist ein gewöhnliches Zeichen, und es gibt kein `\n` oder `\uXXXX`; Nicht-ASCII-Zeichen werden direkt geschrieben. Ein Zeilenumbruch kann nicht in einer Zeichenkette geschrieben werden; ein Zeilenumbruch in einem Text wird mit der Auszeichnung `\\` geschrieben (13.6). TEXT besitzt eigene Backslash-Befehle (13.6); sie legen fest, wie TEXT seinen Text liest, und sind keine Maskierungen der Zeichenkette. Zeichenketten im Eintragskopf werden genauso geschrieben, auch in Stücken; dies gehört zur äußeren Form (16.1).
-- **Zeichenketten in Stücken.** Innerhalb von Klammern sind Zeichenketten, die nur durch Leerraum, Zeilenumbrüche eingeschlossen, und Kommentare getrennt sind, eine Zeichenkette: Die Stücke werden der Reihe nach verbunden, ohne etwas dazwischen. Jedes Stück ist weiterhin eine eigene Zeichenkette und wird in seiner Zeile geschlossen. Alles andere zwischen zwei Zeichenketten beendet die erste: `("a", "b")` sind zwei Werte, und `("a" 1)` ist ein Fehler. So wird eine lange Zeichenkette über mehrere Zeilen geschrieben, im Eintragskopf wie im Rumpf:
+- **Zeichenketten** stehen in doppelten Anführungszeichen und können keine Zeilen überschreiten. Die Zeichen zwischen den Anführungszeichen werden unverändert übernommen; nur `"` selbst wird `""` geschrieben, wie in `"say ""hi"""`. Es gibt keine Backslash-Maskierungen: `\` ist ein gewöhnliches Zeichen, und es gibt kein `\n` oder `\uXXXX`; Nicht-ASCII-Zeichen werden direkt geschrieben. Ein Zeilenumbruch kann nicht in einer Zeichenkette geschrieben werden; ein Zeilenumbruch in einem Text wird mit der Auszeichnung `\\` geschrieben (13.6). TEXT besitzt eigene Backslash-Befehle (13.6); sie legen fest, wie TEXT seinen Text liest, und sind keine Maskierungen der Zeichenkette. Zeichenketten im Eintragskopf werden genauso geschrieben, und ein Zeichenkettenwert dort auch in Stücken; dies gehört zur äußeren Form (16.1).
+- **Zeichenketten in Stücken.** Innerhalb von Klammern darf eine Zeichenkette, die als Wert geschrieben ist (ein Parameterwert oder ein Element eines Arrays, im Eintragskopf wie im Rumpf), in Stücken geschrieben werden: Zeichenketten, die nur durch Leerraum, Zeilenumbrüche eingeschlossen, und Kommentare getrennt sind, sind eine Zeichenkette, der Reihe nach verbunden, ohne etwas dazwischen. Jedes Stück wird weiterhin in seiner Zeile geschlossen. Ein Name in Anführungszeichen (3.6), etwa ein Parametername oder eine Rolle in Anführungszeichen, ist ein Stück: `("a" "b"=1)` und `#M1("input " "pair")` sind Fehler. Alles andere zwischen zwei Zeichenketten beendet die erste: `("a", "b")` sind zwei Werte, und `("a" 1)` ist ein Fehler. So wird eine lange Zeichenkette über mehrere Zeilen geschrieben, im Eintragskopf wie im Rumpf:
 
   ```rnl
   * @RNL(type="comment", anchor="#M1", text="Why is this pair this wide? A narrower "
@@ -753,7 +753,7 @@ Innerhalb von Klammern (den `()` von Parametern, Rollen und Punkten sowie den `[
 - Es gibt keine Arithmetik auf Punkten; relative Positionen werden als Bedingungen geschrieben (Kapitel 14). Im Rumpf einer allgemeinen Definition sind literale Koordinaten Versätze gegenüber dem eigenen Punkt der Anwendung (9.4).
 - Vor dem `(` eines Punktes steht Leerraum oder ein Kommentar, oder es folgt unmittelbar auf `{`, `;`, `=>` oder `=`. Klammern, die ein Schlüsselwort oder Objekt berühren, enthalten dessen Parameter oder Rolle (3.5). Ein `<` unmittelbar nach einem Namen ist in jedem Fall ein Subskript (6.11).
 
-<!-- translated from en/ch04.md sha256:86b9e3072d96 -->
+<!-- translated from en/ch04.md sha256:0ec202385db1 -->
 
 ## 4 Syntax
 
@@ -797,7 +797,8 @@ parameters     = "(" [ value { "," value } [ "," named-value { "," named-value }
                      | named-value { "," named-value } ] ")" ;
 named-value    = parameter-name "=" value ;
 parameter-name = bracket-name | string ;
-value          = number | string | "true" | "false"
+value          = number | string { string }         (* a string in pieces, 3.7 *)
+               | "true" | "false"
                | "[" [ value { "," value } ] "]"
                | parameter-placeholder ;
 parameter-placeholder = "?" rnl-name ;

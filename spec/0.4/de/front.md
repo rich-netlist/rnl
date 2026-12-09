@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:c81e11f105dc -->
+<!-- translated from en/front.md sha256:d8346f7bb30b -->
 
 # RNL-Sprachstandard, Version 0.4
 
@@ -21,4 +21,4 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 7. Die `numbering`-Prüfung aus 5.9 wird mit FNV-1a statt mit SHA-256 berechnet. Bei einer zuvor geschriebenen Datei sind die nummerierten Anweisungen aus, bis ihre Ebenen erneut gelöst werden.
 8. `hash` ist nur noch ein Hinweis eines Werkzeugs; der Standard beschreibt nicht mehr, was er abdeckt (17).
 9. Der Standard nennt keine Dateiendungen mehr; die Sprache, in der eine Datei beginnt, und ob sie eine Paketdatei ist, sind Eingaben an das Werkzeug (2.2, 2.7).
-10. Eine lange Zeichenkette wird in Stücken geschrieben: Innerhalb von Klammern sind Zeichenketten, die nur durch Leerraum und Kommentare getrennt sind, eine Zeichenkette (3.7). Auch ein Eintragskopf darf eine solche enthalten: die einzige Änderung der äußeren Form (16.1).
+10. Ein langer Zeichenkettenwert wird in Stücken geschrieben: Innerhalb von Klammern sind Zeichenketten, die als Wert geschrieben und nur durch Leerraum und Kommentare getrennt sind, eine Zeichenkette (3.7). Auch ein Eintragskopf darf eine solche enthalten: die einzige Änderung der äußeren Form (16.1).

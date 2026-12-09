@@ -19,4 +19,4 @@ RNL (Rich Netlist) is written in the comments of a circuit netlist. It describes
 7. The `numbering` check of 5.9 is computed with FNV-1a instead of SHA-256. A file written before has its numbered statements off until its levels are solved again.
 8. `hash` is a tool's hint only; the standard no longer describes what it covers (17).
 9. The standard no longer names file suffixes; the language a file starts in, and whether it is a package file, are inputs to the tool (2.2, 2.7).
-10. A long string is written in pieces: inside brackets, strings separated only by white space and comments are one string (3.7). A record head may hold one too: the one change to the outer form (16.1).
+10. A long string value is written in pieces: inside brackets, strings written as a value and separated only by white space and comments are one string (3.7). A record head may hold one too: the one change to the outer form (16.1).

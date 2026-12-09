@@ -2360,6 +2360,10 @@ mod tests {
         {
             assert!(body(text).members[0].error.is_some(), "{text}");
         }
+        // a quoted name is one piece: a role in pieces is an error too (3.7)
+        let role = |label: &str| body(&format!("@RNL {{#M1({label}) #M2 @ALIGN(axis=\"y\")}}"));
+        assert!(role("\"input\"").members[0].error.is_none());
+        assert!(role("\"in\" \"put\"").members[0].error.is_some());
         // each piece is closed on its line
         let b = body("@RNL {#M1 @TEXT(\"a\" \"b\n\")}");
         assert!(b.members[0].error.as_ref().unwrap().message.contains("not closed"));

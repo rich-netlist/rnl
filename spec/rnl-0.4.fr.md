@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:c81e11f105dc -->
+<!-- translated from en/front.md sha256:d8346f7bb30b -->
 # Norme du langage RNL, version 0.4
 
 RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. Il décrit comment le circuit est dessiné sous forme de schéma et ce que signifient ses parties, tandis que la netlist seule définit le circuit. Ce document est la norme de la version 0.4 du langage.
@@ -20,7 +20,7 @@ RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. 
 7. La vérification `numbering` de 5.9 est calculée avec FNV-1a au lieu de SHA-256. Dans un fichier écrit auparavant, les instructions numérotées sont inactives jusqu’à ce que ses niveaux soient résolus à nouveau.
 8. `hash` n’est plus qu’une indication d’outil ; la norme ne décrit plus ce qu’il couvre (17).
 9. La norme ne nomme plus de suffixes de fichier ; le langage dans lequel un fichier commence, et le fait qu’il soit ou non un fichier de paquet, sont des entrées fournies à l’outil (2.2, 2.7).
-10. Une chaîne longue s’écrit en morceaux : à l’intérieur des parenthèses et crochets, des chaînes séparées seulement par des espaces blancs et des commentaires forment une seule chaîne (3.7). Un en-tête d’enregistrement peut aussi en contenir : c’est le seul changement de la forme externe (16.1).
+10. Une longue valeur de chaîne s’écrit en morceaux : à l’intérieur des parenthèses et crochets, des chaînes écrites comme valeur et séparées seulement par des espaces blancs et des commentaires forment une seule chaîne (3.7). Un en-tête d’enregistrement peut aussi en contenir : c’est le seul changement de la forme externe (16.1).
 
 ## Sommaire
 
@@ -379,7 +379,7 @@ La présente norme ne définit pas comment un solveur choisit parmi les position
 
 **Tests de conformité.** Ils vérifient les erreurs, avec leurs emplacements et la portée de chaque échec, ainsi que la scène résultante. Les avertissements peuvent être vérifiés comme attentes facultatives ; les indications ne sont pas vérifiées (7.6).
 
-<!-- translated from en/ch02.md sha256:a30113448bf7 -->
+<!-- translated from en/ch02.md sha256:bfc369e80418 -->
 ## 2 Incorporation dans l’hôte
 
 ### 2.1 Analyse en deux étapes
@@ -426,7 +426,7 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
   - Les régions chiffrées écrites en texte clair (`.prot … .unprot`, `protect … unprotect`). Elles sont lues, avec un avertissement : une fois la région chiffrée, les enregistrements auront disparu.
 - **Le langage dans lequel un fichier commence** est une entrée fournie à l’outil, pour chaque fichier, fichiers inclus compris. Après le début, chaque ligne suit les règles ci-dessus (`simulator lang=`). Savoir quelles lignes sont en mode SPICE et lesquelles en mode Spectre détermine ce sur quoi agissent les enregistrements portant `language` (2.8) ; un outil lit donc chaque fichier dans le langage choisi par son utilisateur ; la manière dont un outil permet à l’utilisateur de choisir ne fait pas partie de la présente norme.
 - **Recommandations d’écriture :**
-  - RNL ne limite pas la longueur des lignes (2.4). Les générateurs devraient couper les lignes aux espaces blancs, avec au plus 132 caractères par ligne : la limite des anciennes versions de PSpice, la plus stricte parmi les hôtes courants (HSPICE autorise 1024, Eldo 2000). Un adaptateur qui connaît la limite de son hôte suit l’hôte. Une chaîne qui ne tient pas s’écrit en morceaux, chacun fermé sur sa ligne (3.7). Lorsqu’un jeton unique qui n’est pas une chaîne ne tient pas sur une ligne, l’outil doit signaler une erreur et ne doit pas l’écrire.
+  - RNL ne limite pas la longueur des lignes (2.4). Les générateurs devraient couper les lignes aux espaces blancs, avec au plus 132 caractères par ligne : la limite des anciennes versions de PSpice, la plus stricte parmi les hôtes courants (HSPICE autorise 1024, Eldo 2000). Un adaptateur qui connaît la limite de son hôte suit l’hôte. Une valeur de chaîne qui ne tient pas s’écrit en morceaux, chacun fermé sur sa ligne (3.7). Lorsqu’un jeton unique qui n’est pas une valeur de chaîne, tel qu’un nom entre guillemets, ne tient pas sur une ligne, l’outil doit signaler une erreur et ne doit pas l’écrire.
   - Pour l’encodage, voir 3.1.
 
 ### 2.3 L’entrée
@@ -442,14 +442,14 @@ Les enregistrements s’écrivent dans des commentaires sur ligne entière de l�
 ### 2.4 Étendue d’un enregistrement
 
 - Un enregistrement s’écrit `@RNL(…) {…}`. L’en-tête d’enregistrement entre parenthèses peut être omis ; les accolades ne le peuvent pas, et une instruction unique en a également besoin. La parenthèse de l’en-tête d’enregistrement touche `@RNL`, comme les parenthèses de paramètres d’un mot-clé touchent le mot-clé (3.5) : `@RNL (type="header") {…}` est une erreur, et l’enregistrement entier échoue.
-- Un enregistrement s’étend de `@RNL` jusqu’au `}` qui ferme son premier `{`. Les chaînes et les commentaires `/* */` sont ignorés lors de la recherche du `}` correspondant. Les parenthèses dans l’en-tête d’enregistrement sont également ignorées ; après le premier `{`, chaque accolade compte, y compris une accolade à l’intérieur des parenthèses de paramètres, afin qu’une parenthèse laissée ouverte ne fasse échouer que son membre (7.4). Une chaîne ne peut pas traverser une ligne, et une chaîne longue s’écrit en morceaux (3.7) : lorsqu’une chaîne n’est pas fermée sur sa ligne, elle s’y termine et l’enregistrement est incomplet (7.4).
+- Un enregistrement s’étend de `@RNL` jusqu’au `}` qui ferme son premier `{`. Les chaînes et les commentaires `/* */` sont ignorés lors de la recherche du `}` correspondant. Les parenthèses dans l’en-tête d’enregistrement sont également ignorées ; après le premier `{`, chaque accolade compte, y compris une accolade à l’intérieur des parenthèses de paramètres, afin qu’une parenthèse laissée ouverte ne fasse échouer que son membre (7.4). Une chaîne ne peut pas traverser une ligne, et une longue valeur de chaîne s’écrit en morceaux (3.7) : lorsqu’une chaîne n’est pas fermée sur sa ligne, elle s’y termine et l’enregistrement est incomplet (7.4).
 - **Enregistrements sur plusieurs lignes.** Un enregistrement peut être écrit sur plusieurs lignes de commentaire consécutives (porteurs, 2.2). Le préfixe de commentaire de chaque ligne est retiré et les contenus sont joints ; un saut de ligne est un espace blanc (3.5).
   - Une ligne de commentaire vide, avec seulement `*` (ou `*` et des espaces blancs), est un espace blanc, et l’enregistrement continue.
   - Lorsqu’une ligne qui n’est pas un porteur est rencontrée avant le `}` fermant — une instruction hôte, une ligne telle que `.subckt`, `.ends` ou `.include`, une ligne entièrement vide, ou une ligne de commentaire qui n’est pas écrite comme un porteur (2.2) — ou que le fichier se termine, l’enregistrement est incomplet et échoue dans son ensemble. Ainsi, un enregistrement ne franchit jamais la frontière d’un sous-circuit ou d’une inclusion. Pour laisser une ligne vide à l’intérieur d’un enregistrement, écrire une ligne contenant uniquement `*`.
   - Lorsqu’une entrée `@RNL` apparaît hors des chaînes et commentaires avant la fin de l’enregistrement, l’enregistrement précédent est incomplet et échoue dans son ensemble, et la lecture reprend à la nouvelle entrée. Un `}` manquant ne fait ainsi perdre qu’un seul enregistrement.
   - Un enregistrement incomplet est une erreur, et le diagnostic indique que l’enregistrement est incomplet ainsi que l’endroit où il a été interrompu. Une ligne vide de trop fait échouer tout un enregistrement ; cela arrive facilement et ne doit pas passer sous silence (7.6).
   - Chaque ligne de commentaire à l’intérieur d’un enregistrement est du RNL. Une ligne de remarques ordinaires intercalée, telle que `* the next line is for M2`, est lue comme du texte libre, et c’est une erreur si elle contient des caractères qui ne peuvent pas être du texte libre. Les remarques à l’intérieur d’un enregistrement s’écrivent dans `/* */` (3.4).
-  - RNL ne limite pas la longueur des lignes ; les limites de l’hôte relèvent de l’adaptateur. Une instruction longue peut être coupée sur plusieurs lignes aux espaces blancs ; les jetons ne peuvent pas être coupés, et une chaîne longue s’écrit en morceaux (3.5, 3.7). Les recommandations pour les générateurs figurent en 2.2.
+  - RNL ne limite pas la longueur des lignes ; les limites de l’hôte relèvent de l’adaptateur. Une instruction longue peut être coupée sur plusieurs lignes aux espaces blancs ; les jetons ne peuvent pas être coupés, et une longue valeur de chaîne s’écrit en morceaux (3.5, 3.7). Les recommandations pour les générateurs figurent en 2.2.
 - Un jeton sur la même ligne après la fin d’un enregistrement est une erreur : ces jetons échouent, et l’enregistrement lui-même prend effet normalement. Un nouvel `@RNL` fait exception, si bien qu’une même ligne peut contenir plusieurs enregistrements.
 - Les porteurs de commentaire, l’entrée `@RNL` et l’en-tête d’enregistrement ne dépendent pas de la version du langage, et les versions ultérieures ne les modifient pas (16.1). Les accolades du corps sont appariées comme ci-dessus dans la présente version. Les champs de l’en-tête d’enregistrement figurent en 2.8.
 
@@ -650,7 +650,7 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
 - **Conservé.** Tout outil conserve les enregistrements de commentaire tels quels lorsqu’il écrit un fichier, où qu’ils soient : dans un niveau qu’il résout, dans un fichier qu’il fait passer à une autre version (16.1), dans un niveau qu’il réécrit. Un enregistrement de commentaire n’est jamais `type="generated"` ; le solveur n’en lit ni n’en écrit aucun.
 - **Fils de discussion.** Un commentaire répond à un autre par `reply`, en nommant son `id`. `status` est celui du commentaire dans lequel il est écrit ; la manière dont une visionneuse montre l’état d’un fil lui appartient. Les commentaires sont ordonnés par `time`, puis par le texte.
 
-<!-- translated from en/ch03.md sha256:22fa41ce512c -->
+<!-- translated from en/ch03.md sha256:89c61b481f1d -->
 ## 3 Structure lexicale
 
 ### 3.1 Caractères
@@ -706,7 +706,7 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
 
 ### 3.5 Espaces blancs et adjacence
 
-- L’espace blanc est l’espace, la tabulation et le saut de ligne. Les jetons ne peuvent pas être coupés d’une ligne à l’autre, et les chaînes ne peuvent pas s’étendre sur plusieurs lignes : une chaîne longue s’écrit en morceaux, qui forment une seule chaîne (3.7).
+- L’espace blanc est l’espace, la tabulation et le saut de ligne. Les jetons ne peuvent pas être coupés d’une ligne à l’autre, et les chaînes ne peuvent pas s’étendre sur plusieurs lignes : une longue valeur de chaîne s’écrit en morceaux, qui forment une seule chaîne (3.7).
 - Les espaces blancs et les commentaires ne sont pas autorisés : entre un préfixe et son nom, ni entre `%#` et son numéro ; de part et d’autre de `:` et `::` ; entre un nom et son indice (6.11) ; entre une référence et le `{` de ses places de membres (5.2.3) ; entre un mot-clé et ses parenthèses de paramètres, et entre `@RNL` et la parenthèse de son en-tête d’enregistrement (2.4) ; entre un objet et ses parenthèses de rôle.
 - Un `(` après un espace blanc ou un commentaire commence un point (3.8). Ainsi `#M1 @PLACE (10, 20)` est PLACE suivi d’un point, et PLACE n’a pas de paramètres : une erreur. `#M1 (in_p)` est M1 suivi d’un point qui n’est pas écrit correctement : également une erreur. Le diagnostic suggère de supprimer l’espace blanc.
 - Un `<` ou `[` juste après un nom, entre guillemets ou non, commence toujours un indice (6.11). Les points s’écrivent `(x, y)`, ce qui n’entre pas en conflit avec les indices ; pour écrire un point après un nom, séparez-les par un espace blanc, comme dans `&D (1, 2)`. Les espaces blancs et les commentaires peuvent s’écrire à l’intérieur d’un indice, comme dans `&D<1, 2:3>` (6.11).
@@ -715,7 +715,7 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
 ### 3.6 Noms
 
 - **Les noms sans guillemets** sont composés d’une ou plusieurs lettres ASCII, chiffres et traits de soulignement, pris par correspondance la plus longue.
-- **Les noms hôtes** (après `#` et `&`) et les noms de bornes suivent les règles du dialecte hôte (Principes 2.1) : quels noms sont valides, si la casse importe et si un nom peut commencer par un chiffre, comme dans `&0`. SPICE est insensible à la casse ; Spectre y est sensible, sauf là où `simulator lang=spectre insensitive=yes` est en vigueur (2.2), comme Spectre le lit. Deux sortes de circuits comparent leurs noms d’instances, de nets et de bornes sans tenir compte de la casse : un sous-circuit dont l’instruction `subckt` est lue à cet endroit, et le circuit dans les instructions duquel cette instruction `simulator` est écrite. Une instance écrite à cet endroit trouve son sous-circuit ou son modèle sans tenir compte de la casse. Un nom insensible à la casse ne l’est que pour les lettres ASCII. Un nom comportant d’autres caractères s’écrit entre guillemets, comme `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"` ; le texte entre guillemets s’écrit comme dans les chaînes (3.7). Un nom peut être suivi directement d’un indice : `#M1<0>` est `#"M1<0>"`, et `&D<7:0>` est une liste de nets (6.11). Un `<` ou `[` à l’intérieur de guillemets fait partie du nom et n’est pas analysé.
+- **Les noms hôtes** (après `#` et `&`) et les noms de bornes suivent les règles du dialecte hôte (Principes 2.1) : quels noms sont valides, si la casse importe et si un nom peut commencer par un chiffre, comme dans `&0`. SPICE est insensible à la casse ; Spectre y est sensible, sauf là où `simulator lang=spectre insensitive=yes` est en vigueur (2.2), comme Spectre le lit. Deux sortes de circuits comparent leurs noms d’instances, de nets et de bornes sans tenir compte de la casse : un sous-circuit dont l’instruction `subckt` est lue à cet endroit, et le circuit dans les instructions duquel cette instruction `simulator` est écrite. Une instance écrite à cet endroit trouve son sous-circuit ou son modèle sans tenir compte de la casse. Un nom insensible à la casse ne l’est que pour les lettres ASCII. Un nom comportant d’autres caractères s’écrit entre guillemets, comme `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"` ; le texte entre guillemets s’écrit comme dans les chaînes (3.7), en un seul morceau. Un nom peut être suivi directement d’un indice : `#M1<0>` est `#"M1<0>"`, et `&D<7:0>` est une liste de nets (6.11). Un `<` ou `[` à l’intérieur de guillemets fait partie du nom et n’est pas analysé.
 - **Noms RNL** (les noms après `%`, `$` et `?`, les noms de rôles, et les noms de paramètres des définitions générales) :
   - Ils sont sensibles à la casse : `$DIFFERENTIAL_PAIR` et `$differential_pair` sont deux noms différents.
   - Après `%`, `$` et `?`, un nom peut commencer par un chiffre, comme dans `%1st`. Aux endroits sans préfixe (`(role)` et `parameter=`), un nom sans guillemets se compose de lettres ASCII, chiffres, traits de soulignement et de tout caractère non ASCII, et ne commence pas par un chiffre ASCII, afin de ne pas ressembler à un nombre : `#M1(正输入)`, `@AS(间距=3) $X`. Ces deux endroits se trouvent à l’intérieur de parenthèses, où il n’y a pas de texte libre (3.3), de sorte qu’aucun autre mot n’est inclus dans le nom.
@@ -730,8 +730,8 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
 ### 3.7 Littéraux
 
 - **Les nombres** sont décimaux. Ils peuvent avoir un signe et des zéros non significatifs, omettre le zéro avant la virgule décimale ou les chiffres après elle, et avoir un exposant : `0`, `+1`, `01`, `.5`, `1.`, `-2.5E-4`. `01` vaut 1, non octal. Il n’y a ni unités ni suffixes d’ingénierie (`2u` et `10k` sont des erreurs), ni nombres hexadécimaux, ni `NaN` ni `Infinity`. Le nombre de chiffres n’est pas limité. Lorsqu’une implémentation ne peut pas contenir une valeur, l’instruction échoue dans cette implémentation, avec une erreur indiquant qu’il s’agit d’une limite de l’implémentation ; la valeur n’est pas modifiée en silence. Les coordonnées sont comparées avec une tolérance (11.7).
-- **Les chaînes** sont écrites entre guillemets doubles et ne peuvent pas s’étendre sur plusieurs lignes. Les caractères entre guillemets sont pris tels quels ; seul `"` lui-même s’écrit `""`, comme dans `"say ""hi"""`. Il n’y a pas d’échappement par barre oblique inversée : `\` est un caractère ordinaire, et il n’y a ni `\n` ni `\uXXXX` ; les caractères non ASCII s’écrivent directement. Un saut de ligne ne peut pas s’écrire dans une chaîne ; un saut de ligne dans un texte s’écrit avec le balisage `\\` (13.6). TEXT possède ses propres commandes à barre oblique inversée (13.6) ; elles constituent la manière dont TEXT lit son texte, et non des échappements de la chaîne. Les chaînes dans l’en-tête d’enregistrement s’écrivent de la même manière, en morceaux aussi ; cela appartient à la forme externe (16.1).
-- **Chaînes en morceaux.** À l’intérieur des parenthèses et crochets, des chaînes séparées seulement par des espaces blancs, sauts de ligne compris, et des commentaires forment une seule chaîne : les morceaux sont joints dans l’ordre, sans rien entre eux. Chaque morceau reste une chaîne à part entière, fermée sur sa ligne. Tout autre élément entre deux chaînes termine la première : `("a", "b")` sont deux valeurs, et `("a" 1)` est une erreur. Ainsi une chaîne longue s’écrit sur plusieurs lignes, dans l’en-tête d’enregistrement comme dans le corps :
+- **Les chaînes** sont écrites entre guillemets doubles et ne peuvent pas s’étendre sur plusieurs lignes. Les caractères entre guillemets sont pris tels quels ; seul `"` lui-même s’écrit `""`, comme dans `"say ""hi"""`. Il n’y a pas d’échappement par barre oblique inversée : `\` est un caractère ordinaire, et il n’y a ni `\n` ni `\uXXXX` ; les caractères non ASCII s’écrivent directement. Un saut de ligne ne peut pas s’écrire dans une chaîne ; un saut de ligne dans un texte s’écrit avec le balisage `\\` (13.6). TEXT possède ses propres commandes à barre oblique inversée (13.6) ; elles constituent la manière dont TEXT lit son texte, et non des échappements de la chaîne. Les chaînes dans l’en-tête d’enregistrement s’écrivent de la même manière, et une valeur de chaîne peut aussi y être en morceaux ; cela appartient à la forme externe (16.1).
+- **Chaînes en morceaux.** À l’intérieur des parenthèses et crochets, une chaîne écrite comme valeur (une valeur de paramètre ou un élément de tableau, dans l’en-tête d’enregistrement comme dans le corps) peut s’écrire en morceaux : des chaînes séparées seulement par des espaces blancs, sauts de ligne compris, et des commentaires forment une seule chaîne, et les morceaux sont joints dans l’ordre, sans rien entre eux. Chaque morceau reste fermé sur sa ligne. Un nom entre guillemets (3.6), tel qu’un nom de paramètre ou un rôle entre guillemets, est un seul morceau : `("a" "b"=1)` et `#M1("input " "pair")` sont des erreurs. Tout autre élément entre deux chaînes termine la première : `("a", "b")` sont deux valeurs, et `("a" 1)` est une erreur. Ainsi une chaîne longue s’écrit sur plusieurs lignes, dans l’en-tête d’enregistrement comme dans le corps :
 
   ```rnl
   * @RNL(type="comment", anchor="#M1", text="Why is this pair this wide? A narrower "
@@ -749,7 +749,7 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
 - Il n’y a pas d’arithmétique sur les points ; les positions relatives s’écrivent sous forme de contraintes (chapitre 14). Dans le corps d’une définition générale, les coordonnées littérales sont des décalages par rapport au point propre de l’utilisation (9.4).
 - Le `(` d’un point est précédé d’un espace blanc ou d’un commentaire, ou vient juste après `{`, `;`, `=>` ou `=`. Les parenthèses qui touchent un mot-clé ou un objet contiennent ses paramètres ou son rôle (3.5). Un `<` juste après un nom est un indice dans tous les cas (6.11).
 
-<!-- translated from en/ch04.md sha256:86b9e3072d96 -->
+<!-- translated from en/ch04.md sha256:0ec202385db1 -->
 ## 4 Syntaxe
 
 ### 4.1 Grammaire
@@ -792,7 +792,8 @@ parameters     = "(" [ value { "," value } [ "," named-value { "," named-value }
                      | named-value { "," named-value } ] ")" ;
 named-value    = parameter-name "=" value ;
 parameter-name = bracket-name | string ;
-value          = number | string | "true" | "false"
+value          = number | string { string }         (* a string in pieces, 3.7 *)
+               | "true" | "false"
                | "[" [ value { "," value } ] "]"
                | parameter-placeholder ;
 parameter-placeholder = "?" rnl-name ;

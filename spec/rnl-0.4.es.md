@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:c81e11f105dc -->
+<!-- translated from en/front.md sha256:d8346f7bb30b -->
 
 # Estándar del lenguaje RNL, versión 0.4
 
@@ -21,7 +21,7 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 7. La comprobación `numbering` de 5.9 se calcula con FNV-1a en lugar de SHA-256. En un archivo escrito antes, las sentencias numeradas quedan desactivadas hasta que sus niveles vuelvan a resolverse.
 8. `hash` es solo una indicación de una herramienta; el estándar ya no describe qué abarca (17).
 9. El estándar ya no nombra sufijos de archivo; el lenguaje en que comienza un archivo, y si es un archivo de paquete, son entradas para la herramienta (2.2, 2.7).
-10. Una cadena larga se escribe en trozos: dentro de paréntesis y corchetes, las cadenas separadas solo por espacios en blanco y comentarios son una sola cadena (3.7). Un encabezado de registro también puede contenerla: el único cambio de la forma externa (16.1).
+10. Un valor de cadena largo se escribe en trozos: dentro de paréntesis y corchetes, las cadenas escritas como valor y separadas solo por espacios en blanco y comentarios son una sola cadena (3.7). Un encabezado de registro también puede contenerla: el único cambio de la forma externa (16.1).
 
 ## Contenido
 
@@ -381,7 +381,7 @@ Este estándar no define cómo elige un solucionador entre posiciones que cumple
 
 **Las pruebas de conformidad** comprueban los errores, con sus ubicaciones y el alcance de cada fallo, y la escena resultante. Las advertencias pueden comprobarse como expectativas opcionales; las indicaciones no se comprueban (7.6).
 
-<!-- translated from en/ch02.md sha256:a30113448bf7 -->
+<!-- translated from en/ch02.md sha256:bfc369e80418 -->
 
 ## 2 Incrustación en el anfitrión
 
@@ -429,7 +429,7 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
   - Regiones cifradas escritas en texto plano (`.prot … .unprot`, `protect … unprotect`). Se leen, con una advertencia: una vez cifrada la región, los registros desaparecen.
 - **El lenguaje en que comienza un archivo** es una entrada para la herramienta, para cada archivo, también los archivos incluidos. Tras el comienzo, cada línea sigue las reglas anteriores (`simulator lang=`). Qué líneas están en modo SPICE y cuáles en modo Spectre decide sobre qué actúan los registros con `language` (2.8), por lo que una herramienta lee cada archivo en el lenguaje que eligió su usuario; cómo permite la herramienta elegir al usuario no forma parte de este estándar.
 - **Recomendaciones para la escritura:**
-  - RNL no limita la longitud de las líneas (2.4). Los generadores deberían dividir las líneas en espacios en blanco, con como máximo 132 caracteres por línea: el límite de versiones antiguas de PSpice, el más estricto entre los anfitriones comunes (HSPICE admite 1024, Eldo 2000). Un adaptador que conozca el límite de su anfitrión sigue al anfitrión. Una cadena que no quepa se escribe en trozos, cada uno cerrado en su línea (3.7). Cuando un único token que no sea una cadena no quepa en una línea, la herramienta debe informar de un error y no debe escribirlo.
+  - RNL no limita la longitud de las líneas (2.4). Los generadores deberían dividir las líneas en espacios en blanco, con como máximo 132 caracteres por línea: el límite de versiones antiguas de PSpice, el más estricto entre los anfitriones comunes (HSPICE admite 1024, Eldo 2000). Un adaptador que conozca el límite de su anfitrión sigue al anfitrión. Un valor de cadena que no quepa se escribe en trozos, cada uno cerrado en su línea (3.7). Cuando un único token que no sea un valor de cadena, como un nombre entre comillas, no quepa en una línea, la herramienta debe informar de un error y no debe escribirlo.
   - Para la codificación, véase 3.1.
 
 ### 2.3 La entrada
@@ -445,14 +445,14 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
 ### 2.4 Alcance de un registro
 
 - Un registro se escribe `@RNL(…) {…}`. El encabezado del registro entre paréntesis puede omitirse; las llaves no, y una sola sentencia también las necesita. El paréntesis del encabezado del registro toca a `@RNL`, igual que los paréntesis de parámetros de una palabra clave tocan a la palabra clave (3.5): `@RNL (type="header") {…}` es un error, y el registro falla en bloque.
-- Un registro va desde `@RNL` hasta la `}` que cierra su primera `{`. Las cadenas y los comentarios `/* */` se omiten al buscar la `}` coincidente. Los paréntesis del encabezado del registro también se omiten; tras la primera `{`, cuenta toda llave, también una dentro de los paréntesis de parámetros, de modo que un paréntesis dejado abierto hace fallar solo a su miembro (7.4). Una cadena no puede cruzar de línea, y una larga se escribe en trozos (3.7): cuando una cadena no se cierra en su línea, termina ahí y el registro queda incompleto (7.4).
+- Un registro va desde `@RNL` hasta la `}` que cierra su primera `{`. Las cadenas y los comentarios `/* */` se omiten al buscar la `}` coincidente. Los paréntesis del encabezado del registro también se omiten; tras la primera `{`, cuenta toda llave, también una dentro de los paréntesis de parámetros, de modo que un paréntesis dejado abierto hace fallar solo a su miembro (7.4). Una cadena no puede cruzar de línea, y un valor de cadena largo se escribe en trozos (3.7): cuando una cadena no se cierra en su línea, termina ahí y el registro queda incompleto (7.4).
 - **Registros en varias líneas.** Un registro puede escribirse en varias líneas de comentario consecutivas (portadores, 2.2). Se elimina el prefijo de comentario de cada línea y se unen los contenidos; un salto de línea es espacio en blanco (3.5).
   - Una línea de comentario vacía, solo con `*` (o `*` y espacios en blanco), es espacio en blanco, y el registro continúa.
   - Cuando se encuentra una línea que no es portadora antes de la `}` de cierre —una sentencia del anfitrión, una línea como `.subckt`, `.ends` o `.include`, una línea totalmente en blanco o una línea de comentario que no está escrita como portador (2.2)— o termina el archivo, el registro queda incompleto y falla en bloque. Así, un registro nunca cruza el límite de un subcircuito o de una inclusión. Para dejar una línea vacía dentro de un registro, escríbase una línea solo con `*`.
   - Cuando aparece una entrada `@RNL` fuera de cadenas y comentarios antes de que termine el registro, el registro anterior queda incompleto y falla en bloque, y la lectura vuelve a comenzar en la nueva entrada. Una `}` omitida pierde así un solo registro.
   - Un registro incompleto es un error, y el diagnóstico indica que el registro está incompleto y dónde se interrumpió. Una línea en blanco de más hace fallar todo un registro; esto ocurre con facilidad y no debe pasar en silencio (7.6).
   - Toda línea de comentario dentro de un registro es RNL. Una línea de observaciones ordinarias intercalada, como `* the next line is for M2`, se lee como texto libre, y es un error si contiene caracteres que no pueden ser texto libre. Las observaciones dentro de un registro se escriben entre `/* */` (3.4).
-  - RNL no limita la longitud de las líneas; los límites del anfitrión incumben al adaptador. Una sentencia larga puede dividirse en varias líneas por espacios en blanco; los tokens no pueden partirse, y una cadena larga se escribe en trozos (3.5, 3.7). Las recomendaciones para generadores figuran en 2.2.
+  - RNL no limita la longitud de las líneas; los límites del anfitrión incumben al adaptador. Una sentencia larga puede dividirse en varias líneas por espacios en blanco; los tokens no pueden partirse, y un valor de cadena largo se escribe en trozos (3.5, 3.7). Las recomendaciones para generadores figuran en 2.2.
 - Un token en la misma línea después de terminado un registro es un error: esos tokens fallan, y el registro en sí surte efecto como de costumbre. Un nuevo `@RNL` es la excepción, por lo que una línea puede contener varios registros.
 - Los portadores de comentario, la entrada `@RNL` y el encabezado del registro no dependen de la versión del lenguaje, y versiones posteriores no los cambian (16.1). Las llaves del cuerpo se emparejan como se indica arriba en esta versión. Los campos del encabezado del registro están en 2.8.
 
@@ -653,7 +653,7 @@ Un netlist Spectre que escriba `ahdl_include "vco.va"` y `I1 (ctl out vdd 0) vco
 - **Se conservan.** Toda herramienta conserva los registros de comentario tal como están cuando escribe un archivo, dondequiera que estén: en un nivel que resuelve, en un archivo que pasa a otra versión (16.1), en un nivel que reescribe. Un registro de comentario nunca es `type="generated"`; el solucionador no lee ni escribe ninguno.
 - **Hilos.** Un comentario responde a otro mediante `reply`, nombrando su `id`. `status` es el del comentario en el que está escrito; cómo muestra un visor el estado de un hilo queda a su criterio. Los comentarios se ordenan por `time` y luego por el texto.
 
-<!-- translated from en/ch03.md sha256:22fa41ce512c -->
+<!-- translated from en/ch03.md sha256:89c61b481f1d -->
 
 ## 3 Estructura léxica
 
@@ -710,7 +710,7 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 
 ### 3.5 Espacios en blanco y adyacencia
 
-- El espacio en blanco es el espacio, el TAB y el salto de línea. Los tokens no pueden partirse entre líneas y las cadenas no pueden abarcar varias líneas: una cadena larga se escribe en trozos, que forman una sola cadena (3.7).
+- El espacio en blanco es el espacio, el TAB y el salto de línea. Los tokens no pueden partirse entre líneas y las cadenas no pueden abarcar varias líneas: un valor de cadena largo se escribe en trozos, que forman una sola cadena (3.7).
 - No se permiten espacios en blanco ni comentarios: entre un prefijo y su nombre, ni entre `%#` y su número; a ninguno de los lados de `:` y `::`; entre un nombre y su subíndice (6.11); entre una referencia y la `{` de sus lugares de miembros (5.2.3); entre una palabra clave y sus paréntesis de parámetros, ni entre `@RNL` y el paréntesis de su encabezado del registro (2.4); entre un objeto y sus paréntesis de rol.
 - Un `(` tras espacio en blanco o un comentario inicia un punto (3.8). Así, `#M1 @PLACE (10, 20)` es PLACE seguido de un punto, y PLACE no tiene parámetros: es un error. `#M1 (in_p)` es M1 seguido de un punto que no está escrito correctamente: también es un error. El diagnóstico sugiere eliminar el espacio en blanco.
 - Un `<` o `[` inmediatamente después de un nombre, entrecomillado o no, inicia siempre un subíndice (6.11). Los puntos se escriben `(x, y)`, lo que no entra en conflicto con los subíndices; para escribir un punto después de un nombre, sepárense con espacio en blanco, como en `&D (1, 2)`. Dentro de un subíndice pueden escribirse espacios en blanco y comentarios, como en `&D<1, 2:3>` (6.11).
@@ -719,7 +719,7 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 ### 3.6 Nombres
 
 - **Los nombres sin comillas** son una o más letras ASCII, dígitos y guiones bajos, tomados por coincidencia más larga.
-- **Los nombres del anfitrión** (después de `#` y `&`) y los nombres de terminal siguen las reglas del dialecto anfitrión (Principios 2.1): qué nombres son válidos, si importan las mayúsculas y minúsculas y si un nombre puede empezar por un dígito, como en `&0`. SPICE no distingue entre mayúsculas y minúsculas; Spectre sí, salvo donde rige `simulator lang=spectre insensitive=yes` (2.2), tal como lo lee Spectre. Dos tipos de circuito comparan sus nombres de instancia, de red y de terminal sin distinguir mayúsculas y minúsculas: un subcircuito cuya sentencia `subckt` se lee allí, y el circuito en cuyas sentencias está escrita esa sentencia `simulator`. Una instancia escrita allí encuentra su subcircuito o su modelo sin distinguir mayúsculas y minúsculas. Un nombre que no las distingue solo lo hace en las letras ASCII. Un nombre con otros caracteres se escribe entre comillas, como `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"`; el texto entre comillas se escribe como en las cadenas (3.7). Un nombre puede ir seguido directamente de un subíndice: `#M1<0>` es `#"M1<0>"`, y `&D<7:0>` es una lista de redes (6.11). Un `<` o `[` dentro de comillas forma parte del nombre y no se analiza.
+- **Los nombres del anfitrión** (después de `#` y `&`) y los nombres de terminal siguen las reglas del dialecto anfitrión (Principios 2.1): qué nombres son válidos, si importan las mayúsculas y minúsculas y si un nombre puede empezar por un dígito, como en `&0`. SPICE no distingue entre mayúsculas y minúsculas; Spectre sí, salvo donde rige `simulator lang=spectre insensitive=yes` (2.2), tal como lo lee Spectre. Dos tipos de circuito comparan sus nombres de instancia, de red y de terminal sin distinguir mayúsculas y minúsculas: un subcircuito cuya sentencia `subckt` se lee allí, y el circuito en cuyas sentencias está escrita esa sentencia `simulator`. Una instancia escrita allí encuentra su subcircuito o su modelo sin distinguir mayúsculas y minúsculas. Un nombre que no las distingue solo lo hace en las letras ASCII. Un nombre con otros caracteres se escribe entre comillas, como `#"M1<0>"`, `&"vdd!"`, `#XU1:"in+"`; el texto entre comillas se escribe como en las cadenas (3.7), en un solo trozo. Un nombre puede ir seguido directamente de un subíndice: `#M1<0>` es `#"M1<0>"`, y `&D<7:0>` es una lista de redes (6.11). Un `<` o `[` dentro de comillas forma parte del nombre y no se analiza.
 - **Nombres RNL** (los nombres después de `%`, `$` y `?`, los nombres de rol y los nombres de parámetro de definiciones generales):
   - Distinguen entre mayúsculas y minúsculas: `$DIFFERENTIAL_PAIR` y `$differential_pair` son dos nombres distintos.
   - Después de `%`, `$` y `?` un nombre puede empezar por un dígito, como en `%1st`. En los lugares sin prefijo (`(role)` y `parameter=`), un nombre sin comillas consta de letras ASCII, dígitos, guiones bajos y cualesquiera caracteres no ASCII, y no empieza por un dígito ASCII, para que no parezca un número: `#M1(正输入)`, `@AS(间距=3) $X`. Ambos lugares están dentro de paréntesis, donde no hay texto libre (3.3), de modo que no se incorpora ninguna otra palabra al nombre.
@@ -734,8 +734,8 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 ### 3.7 Literales
 
 - **Los números** son decimales. Pueden llevar signo y ceros iniciales, omitir el cero antes del punto decimal o los dígitos posteriores, y llevar exponente: `0`, `+1`, `01`, `.5`, `1.`, `-2.5E-4`. `01` es 1, no octal. No hay unidades ni sufijos de ingeniería (`2u` y `10k` son errores), ni números hexadecimales, ni `NaN`, ni `Infinity`. El número de dígitos no está limitado. Cuando una implementación no pueda albergar un valor, la sentencia falla en esa implementación, con un error que indica que es un límite de la implementación; el valor no se altera en silencio. Las coordenadas se comparan con una tolerancia (11.7).
-- **Las cadenas** se escriben entre comillas dobles y no pueden abarcar varias líneas. Los caracteres entre comillas se toman tal como están; únicamente `"` se escribe `""`, como en `"say ""hi"""`. No hay escapes con barra invertida: `\` es un carácter ordinario, y no existen `\n` ni `\uXXXX`; los caracteres no ASCII se escriben directamente. No puede escribirse un salto de línea en una cadena; un salto de línea en un texto se escribe con el marcado `\\` (13.6). TEXT tiene órdenes propias con barra invertida (13.6); son la forma en que TEXT interpreta su texto, no escapes de la cadena. Las cadenas en el encabezado del registro se escriben del mismo modo, también en trozos; esto pertenece a la forma externa (16.1).
-- **Cadenas en trozos.** Dentro de paréntesis y corchetes, las cadenas separadas solo por espacios en blanco, saltos de línea incluidos, y comentarios son una sola cadena: los trozos se unen en orden, sin nada entre ellos. Cada trozo sigue siendo una cadena propia, cerrada en su línea. Cualquier otra cosa entre dos cadenas termina la primera: `("a", "b")` son dos valores, y `("a" 1)` es un error. Así, una cadena larga se escribe en varias líneas, en el encabezado del registro igual que en el cuerpo:
+- **Las cadenas** se escriben entre comillas dobles y no pueden abarcar varias líneas. Los caracteres entre comillas se toman tal como están; únicamente `"` se escribe `""`, como en `"say ""hi"""`. No hay escapes con barra invertida: `\` es un carácter ordinario, y no existen `\n` ni `\uXXXX`; los caracteres no ASCII se escriben directamente. No puede escribirse un salto de línea en una cadena; un salto de línea en un texto se escribe con el marcado `\\` (13.6). TEXT tiene órdenes propias con barra invertida (13.6); son la forma en que TEXT interpreta su texto, no escapes de la cadena. Las cadenas en el encabezado del registro se escriben del mismo modo, y un valor de cadena allí también puede ir en trozos; esto pertenece a la forma externa (16.1).
+- **Cadenas en trozos.** Dentro de paréntesis y corchetes, una cadena escrita como valor (un valor de parámetro o un elemento de una matriz, en el encabezado del registro igual que en el cuerpo) puede escribirse en trozos: las cadenas separadas solo por espacios en blanco, saltos de línea incluidos, y comentarios son una sola cadena, y los trozos se unen en orden, sin nada entre ellos. Cada trozo sigue cerrado en su línea. Un nombre entre comillas (3.6), como un nombre de parámetro o un rol entre comillas, es un solo trozo: `("a" "b"=1)` y `#M1("input " "pair")` son errores. Cualquier otra cosa entre dos cadenas termina la primera: `("a", "b")` son dos valores, y `("a" 1)` es un error. Así, una cadena larga se escribe en varias líneas, en el encabezado del registro igual que en el cuerpo:
 
   ```rnl
   * @RNL(type="comment", anchor="#M1", text="Why is this pair this wide? A narrower "
@@ -753,7 +753,7 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 - No hay aritmética sobre puntos; las posiciones relativas se escriben como restricciones (capítulo 14). En el cuerpo de una definición general, las coordenadas literales son desplazamientos respecto al punto propio del uso (9.4).
 - El `(` de un punto lleva espacio en blanco o un comentario delante, o viene justo después de `{`, `;`, `=>` o `=`. Los paréntesis que tocan una palabra clave o un objeto contienen sus parámetros o su rol (3.5). Un `<` inmediatamente después de un nombre es un subíndice en todo caso (6.11).
 
-<!-- translated from en/ch04.md sha256:86b9e3072d96 -->
+<!-- translated from en/ch04.md sha256:0ec202385db1 -->
 
 ## 4 Sintaxis
 
@@ -797,7 +797,8 @@ parameters     = "(" [ value { "," value } [ "," named-value { "," named-value }
                      | named-value { "," named-value } ] ")" ;
 named-value    = parameter-name "=" value ;
 parameter-name = bracket-name | string ;
-value          = number | string | "true" | "false"
+value          = number | string { string }         (* a string in pieces, 3.7 *)
+               | "true" | "false"
                | "[" [ value { "," value } ] "]"
                | parameter-placeholder ;
 parameter-placeholder = "?" rnl-name ;
