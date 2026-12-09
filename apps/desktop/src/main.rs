@@ -23,6 +23,7 @@ mod pool;
 mod project;
 mod public_packages;
 mod reading;
+mod serve;
 mod session;
 mod settings;
 mod solve;
@@ -273,10 +274,19 @@ fn core_build_info() -> serde_json::Value {
     serde_json::json!({ "version": rnl_solve::CORE_VERSION, "commit": rnl_solve::BUILD_COMMIT })
 }
 
+/// The app's context, from tauri.conf.json: made in this one place, which the window and serve mode both take.
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 fn main() {
+    // serve mode: the web viewer for a browser, with no window (serve.rs)
+    if serve::asked(std::env::args_os().skip(1)) {
+        return serve::main(context());
+    }
     let startup = startup::Startup::new();
     let session = session::read(std::env::args_os().skip(1)).expect("the viewer session could not be read");
-    let mut context = tauri::generate_context!();
+    let mut context = context();
     // Keep the small-logo strokes in the title bar and taskbar, including at higher system DPI.
     #[cfg(windows)]
     context.set_default_window_icon(Some(tauri::include_image!("icons/32x32.png")));

@@ -129,6 +129,18 @@ On Linux, Tauri also reads [`tauri.linux.conf.json`](tauri.linux.conf.json), whi
 
 Both show the licence in [`LICENSE.txt`](LICENSE.txt) and install it next to the app: the MIT License, and the copyright notice and the SIL Open Font License 1.1 of the fonts the app embeds ([Fonts](../viewer-ui/README.md#fonts)). It is written in ASCII, a line per paragraph for the installers' windows to wrap, since the MSI's licence dialog reads it as Windows-1252. When the WebView2 runtime is missing, both download Microsoft's bootstrapper, which installs it: Windows 10 and 11 normally have the runtime, and embedding the bootstrapper instead would add 1.8 MB to every installer to save a download, while the bootstrapper downloads the runtime anyway. The installers and the executable are not signed, so Windows SmartScreen may warn before they run. Built with the GNU toolchain, both installers carry `WebView2Loader.dll` next to the app.
 
+## Serve mode
+
+`rnl-viewer --serve [OPTIONS] [FILE]...` serves the web viewer on the loopback address, as the local viewer ([`apps/local`](../local/README.md)) does, with the same server ([`crates/rnl-viewer-serve`](../../crates/rnl-viewer-serve)) and the same security: a one-time address, a key of the session, and only the folders allowed. It makes no window and no WebView: `main()` takes `--serve`, first on the command line, before Tauri starts (`src/serve.rs`).
+
+- **`--no-browser`**: the first line printed is the address, which works once. An agent shows it in its browser panel. Nothing stops the program then but Ctrl-C, or the end of its process.
+- **Without it**: the system's default browser opens the page, and the program stops once the page has said nothing for three minutes.
+- **The other options**: `--port`, `--reload-on-change`, `--allow`, `--site`, `--settings`; `--serve --help` lists them.
+- **What it shares with the window**: it keeps the window's settings (`settings.json` in the app's configuration folder, kept per key, so that both can be open), and finds the public packages where the window finds them.
+- **On Windows**: the app is a program of the GUI subsystem. Output to a pipe or a file that started it, an agent's, is written as it is. Started from a console's shell, it writes to that console: the shell does not wait for it, so the prompt and its lines may mix, and its process number is printed.
+
+The page is the web viewer's, built with `node apps/web/build.mjs --no-solver` into `apps/web/dist` before the app is built, which embeds it (`RNL_SITE_DIR` names another folder). An app built without it says so when `--serve` is asked for, or serves `--site DIR`. The page's fonts are not embedded twice: the site leaves out those of `apps/viewer-ui/fonts`, and serve mode gives the copy the window embeds (the feature `page-fonts-from-program` of rnl-viewer-serve). The page adds about 10 MB to the executable, 6.3 MB of it the core as WebAssembly.
+
 ## Installing
 
 The installers also install and uninstall silently, for scripts and for deployment. The NSIS installer takes the directory last, after `/D=`, unquoted even with spaces:
@@ -288,6 +300,7 @@ The app runs on the WebView2 Runtime, which Windows 10 and 11 come with and the 
 | --- | --- |
 | `src/main.rs` | The Tauri application, and the commands to open a file, ask for a file and read the file named on the command line. Opening a file builds its Document with [`rnl-view`](../../crates/rnl-view/README.md) from the files on disk: one SVG per level with what on it can be clicked, the source files with the places of their records, the instances and nets of every level with the places that name them, and the diagnostics. The Document leaves out the drawings of the objects that have no position, which the Not drawn list asks for (`unplaced_drawings`) as it adds rows. |
 | `src/core_thread.rs` | The thread that builds the documents, and keeps the drawings of the objects that the last build listed without a position: they hold what the model does, which is not `Send`, so a build and a request for drawings both run there, one after the other. |
+| `src/serve.rs` | Serve mode, `rnl-viewer --serve`: the web viewer for a browser, with no window ([Serve mode](#serve-mode)). |
 | `src/menu.rs` | The menu bar, drawn as the page plans it and translates it (`set_menu`, apps/viewer-ui/native-menu.js), with the commands that set its check marks and enabled state (which the page sends one after another, the last state of each item only, as invokes may arrive in another order: apps/viewer-ui/in-order.js), and the texts of the file dialogs the page gives with it; the languages of the interface and their catalogs, which the page asks for (`ui_languages`, `ui_catalog`). |
 | `build.rs` | Besides Tauri's build, the languages of the interface: the one table of them, [`i18n/viewer-languages.json`](../../i18n/viewer-languages.json), as the web viewer has it, built into the app with their catalogs, `i18n/<lang>/viewer.json` (decision 0015). |
 | `src/files.rs` | The edits built over the files on disk, and writing the files the user saved: each in its encoding. |

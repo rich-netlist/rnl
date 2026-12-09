@@ -384,17 +384,16 @@ fn remove_stale(parent: &Path, host: &str) {
 }
 
 /// Write the file the browser is told to open: a page that goes on to `url`, readable by this user alone. It is in a new
-/// folder of its own (see `fresh_dir`) in `$XDG_RUNTIME_DIR` when there is one, else in the cache folder; the folder it is
-/// in is not changed, only the new one is, so that nobody else's folder is made less than it was. The file is made by the
-/// call that fails if it is there, and does not follow a link.
-pub fn address_file(url: &str) -> Result<PathBuf, String> {
+/// folder of its own (see `fresh_dir`) in `$XDG_RUNTIME_DIR` when there is one, else in the program's cache folder,
+/// `cache`; the folder it is in is not changed, only the new one is, so that nobody else's folder is made less than it
+/// was. The file is made by the call that fails if it is there, and does not follow a link.
+pub fn address_file(url: &str, cache: &Path) -> Result<PathBuf, String> {
     let parent = match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
     {
         Some(runtime) => runtime,
         None => {
-            let cache = cache_dir();
-            private_dir(&cache)?;
-            cache
+            private_dir(cache)?;
+            cache.to_path_buf()
         }
     };
     let dir = fresh_dir(&parent, "rnl-viewer")?;
@@ -418,6 +417,31 @@ pub fn address_file(url: &str) -> Result<PathBuf, String> {
         return Err(format!("{}: {e}", path.display()));
     }
     Ok(path)
+}
+
+/// Open the file at `path` as the system opens a file the user opens, with the application it opens such a file with: a
+/// page, in the default browser (Explorer's on Windows, `open` on macOS, `xdg-open` elsewhere). The browser is not this
+/// program's to watch.
+pub fn open_with_system(path: &Path) -> Result<(), String> {
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = Command::new(opener);
+    command.arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|e| format!("the system's browser could not be opened ({opener}: {e})"))?;
+    // (Explorer gives no word of whether it opened the file, and ends with 1 when it did: it is not waited for; `open` and
+    // `xdg-open` end once the browser has the file, and say when they could not)
+    if !cfg!(windows) {
+        let status = child.wait().map_err(|e| format!("{opener}: {e}"))?;
+        if !status.success() {
+            return Err(format!("the system's browser could not be opened ({opener} ended with {status})"));
+        }
+    }
+    Ok(())
 }
 
 /// The `file://` address of a path.
@@ -516,7 +540,7 @@ mod tests {
         }
         // (the environment is the process's: this is the only test that sets it)
         std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-        let file = address_file("http://127.0.0.1:1/__start?t=abc").unwrap();
+        let file = address_file("http://127.0.0.1:1/__start?t=abc", &cache_dir()).unwrap();
         std::env::remove_var("XDG_RUNTIME_DIR");
         assert_eq!(mode(&file), 0o600);
         let folder = file.parent().unwrap();
@@ -526,7 +550,7 @@ mod tests {
         assert!(std::fs::read_to_string(&file).unwrap().contains("__start?t=abc"));
         // another run is another folder, and a file that is there is never written over
         std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-        let other = address_file("http://127.0.0.1:1/__start?t=def").unwrap();
+        let other = address_file("http://127.0.0.1:1/__start?t=def", &cache_dir()).unwrap();
         std::env::remove_var("XDG_RUNTIME_DIR");
         assert_ne!(other.parent(), file.parent());
     }

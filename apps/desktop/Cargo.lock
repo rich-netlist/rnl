@@ -2958,6 +2958,7 @@ dependencies = [
 name = "rnl-viewer"
 version = "0.6.4"
 dependencies = [
+ "dirs",
  "rnl-edit",
  "rnl-files",
  "rnl-runtime",
@@ -2965,6 +2966,7 @@ dependencies = [
  "rnl-solver",
  "rnl-view",
  "rnl-viewer-files",
+ "rnl-viewer-serve",
  "serde",
  "serde_json",
  "tauri",
@@ -2981,6 +2983,20 @@ dependencies = [
  "rnl-files",
  "rnl-runtime",
  "rnl-view",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rnl-viewer-serve"
+version = "0.6.5"
+dependencies = [
+ "rnl-files",
+ "rnl-runtime",
+ "rnl-solve",
+ "rnl-solver",
+ "rnl-view",
+ "rnl-viewer-files",
  "serde",
  "serde_json",
 ]
