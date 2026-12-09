@@ -312,6 +312,13 @@ function renderScope() {
   if (focused) (scope.querySelector(`[data-part="${focused}"]`) ?? scope.querySelector(".all-files"))?.focus();
 }
 
+/** The counts of the heading, by severity, such as `{ error: 1, warning: 2 }`: what the agent API tells (agent-api.js). */
+export function problemCounts() {
+  const counts = {};
+  for (const r of [...diagnosticList, ...hints]) counts[r.severity] = (counts[r.severity] ?? 0) + 1;
+  return counts;
+}
+
 function renderCounts() {
   const counts = $("counts");
   counts.replaceChildren();

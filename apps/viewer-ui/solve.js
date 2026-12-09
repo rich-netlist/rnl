@@ -41,6 +41,9 @@ let cancelAsked = false; // whether Cancel was pressed since the solve began
 let progressHooked = false;
 let solvingLine = ""; // what the status bar says of the solve under way as it begins
 
+/** Whether a solve is under way. */
+export const solving = () => running;
+
 /**
  * Whether the page shows a solve, not the file as written: its Document, or another file of the same document visited
  * from it, which the solve did not change.

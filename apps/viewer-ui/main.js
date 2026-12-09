@@ -6,6 +6,7 @@ import { append, m, setText, startI18n } from "./i18n.js";
 
 import { startPool } from "./pool.js";
 import "./usage-menu.js";
+import "./agent-api.js";
 import { startPreload } from "./preload.js";
 import { startUsages } from "./usages.js";
 import { startNetlistColors } from "./netlist-colors.js";
