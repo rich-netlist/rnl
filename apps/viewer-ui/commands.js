@@ -36,6 +36,7 @@ import { toggleOrigins } from "./origins.js";
 import { toggleFlylines } from "./flylines.js";
 import { toggleNetLabels } from "./net-labels.js";
 import { toggleCommentMarks } from "./comment-marks.js";
+import { commentOnSelection } from "./comment-actions.js";
 import { toggleLayout } from "./layout-frame.js";
 import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { netlistColors } from "./netlist-colors.js";
@@ -202,6 +203,7 @@ export function runCommand(id, options = {}) {
     case "descend-new-window": return descend(selected, { newWindow: true });
     case "ascend": return ascend(options);
     case "edit-params": return editParameters();
+    case "comment-selection": return commentOnSelection();
     case "shortcuts": inform({ title: m("Keyboard Shortcuts"), paragraphs: [
       m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}${m(" 8: Comments.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
       m("Ctrl+R: Show Usages. Shift+R: Show Current Directions. F5: Reload the netlist."),

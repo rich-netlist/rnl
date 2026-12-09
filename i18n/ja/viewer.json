@@ -904,5 +904,15 @@
   "Filter the comments": "コメントを絞り込み",
   "The name written with your comments and replies; leave it empty to stay anonymous": "コメントと返信に書き込まれる名前。空欄なら匿名になります",
   "Anonymous": "匿名",
-  "Commenting as": "コメントの署名"
+  "Commenting as": "コメントの署名",
+  "Co&mment on Selection...": "選択項目にコメント(&M)...",
+  "Comment on Selection": "選択項目にコメント",
+  "Change…": "変更…",
+  "Write the words of the comment first.": "先にコメントの本文を書いてください。",
+  "What name should go with your comments? It is written in the file with each one. You can change it later in the Comments panel.": "コメントに付ける名前を入力してください。コメントごとにファイルへ書き込まれます。後でコメントパネルで変更できます。",
+  "Skip": "スキップ",
+  "Add a comment…": "コメントを追加…",
+  "Into {0}": "書き込み先: {0}",
+  "This level has no comments. Select an object and press C to comment on it.": "このレベルにはコメントがありません。オブジェクトを選択して C を押すとコメントできます。",
+  "Comment on Selection (C)": "選択項目にコメント (C)"
 }

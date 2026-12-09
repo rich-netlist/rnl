@@ -904,5 +904,15 @@
   "Filter the comments": "Filtrar los comentarios",
   "The name written with your comments and replies; leave it empty to stay anonymous": "El nombre que se escribe con sus comentarios y respuestas; déjelo vacío para seguir anónimo",
   "Anonymous": "Anónimo",
-  "Commenting as": "Comentando como"
+  "Commenting as": "Comentando como",
+  "Co&mment on Selection...": "Co&mentar la selección...",
+  "Comment on Selection": "Comentar la selección",
+  "Change…": "Cambiar…",
+  "Write the words of the comment first.": "Escriba primero el texto del comentario.",
+  "What name should go with your comments? It is written in the file with each one. You can change it later in the Comments panel.": "¿Qué nombre debe acompañar a sus comentarios? Se escribe en el archivo con cada uno. Puede cambiarlo después en el panel de comentarios.",
+  "Skip": "Omitir",
+  "Add a comment…": "Añadir un comentario…",
+  "Into {0}": "En {0}",
+  "This level has no comments. Select an object and press C to comment on it.": "Este nivel no tiene comentarios. Seleccione un objeto y pulse C para comentarlo.",
+  "Comment on Selection (C)": "Comentar la selección (C)"
 }

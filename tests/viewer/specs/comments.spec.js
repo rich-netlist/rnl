@@ -22,17 +22,18 @@ for (const platform of ["web", "desktop"]) {
       await expect(marks(page)).toHaveCount(3);
       expect(await marks(page).evaluateAll((gs) => gs.map((g) => g.dataset.comment))).toEqual(["c4", "c5", "c6"]);
       // the net's rectangle is at absolute coordinates: (7, -1) to (17, 1), 14 pixels a unit, y down
-      const rect = page.locator('#canvas g.comment[data-comment="c6"] rect');
+      const rect = page.locator('#canvas g.comment[data-comment="c6"] rect:not(.hit)');
       expect(await rect.evaluate((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))))).toEqual([98, -14, 140, 28]);
       // the point on #R2, at (8, 0): its circle at (0, 2) from it, and its text
-      const circle = page.locator('#canvas g.comment[data-comment="c4"] circle');
+      const circle = page.locator('#canvas g.comment[data-comment="c4"] circle:not(.hit)');
       expect(await circle.evaluate((c) => ["cx", "cy", "r"].map((a) => Number(c.getAttribute(a))))).toEqual([112, -28, 7]);
       await expect(page.locator('#canvas g.comment[data-comment="c4"] text')).toHaveText("tap");
       // the level's comment: an arrow with its head, an ellipse, an arc and a curve
-      const kinds = await page.locator('#canvas g.comment[data-comment="c5"] > *').evaluateAll((els) => els.map((e) => e.localName + (e.classList.contains("head") ? ".head" : "")));
+      const kinds = await page.locator('#canvas g.comment[data-comment="c5"] > :not(.hit)').evaluateAll((els) => els.map((e) => e.localName + (e.classList.contains("head") ? ".head" : "")));
       expect(kinds).toEqual(["path", "path.head", "ellipse", "path", "path"]);
-      // the layer takes no pointer events and is not part of the core's drawing
-      expect(await page.locator("#canvas g.comment-marks").getAttribute("pointer-events")).toBe("none");
+      // the layer takes the pointer only on its marks' lines and its badges (comment-float.js opens them)
+      expect(await page.locator("#canvas g.comment-marks").evaluate((g) => getComputedStyle(g).pointerEvents)).toBe("none");
+      expect(await page.locator('#canvas g.comment[data-comment="c6"] .hit').evaluate((r) => getComputedStyle(r).pointerEvents)).toBe("stroke");
     });
 
     test("Filter lists and draws the open, the resolved or all threads, a resolved one faint, and the choice is kept", async ({ page, viewer }) => {

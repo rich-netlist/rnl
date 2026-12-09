@@ -274,8 +274,15 @@ body[data-background="dark"] .comment-marks { --comment-color: #9775fa; --commen
 .comment-marks g.resolved { opacity: 0.35; }
 .comment-marks g.focus path, .comment-marks g.focus rect, .comment-marks g.focus circle, .comment-marks g.focus ellipse { stroke-width: 3px; }
 .comment-marks g.focus { opacity: 1; }
+.comment-marks { pointer-events: none; }
+.comment-marks .comment .hit { fill: none; stroke: transparent; stroke-width: 10px; pointer-events: stroke; cursor: pointer; }
 .comment-marks g.active path, .comment-marks g.active rect, .comment-marks g.active circle, .comment-marks g.active ellipse { stroke-width: 3px; }
-.comment-marks g.active { opacity: 1; }
+.comment-marks g.active, .comment-marks .comment-badge.active { opacity: 1; }
+.comment-marks .comment-badge { pointer-events: all; cursor: pointer; }
+.comment-marks .comment-badge path { fill: var(--comment-color); stroke: #fff; stroke-width: 1.2px; vector-effect: none; }
+.comment-marks .comment-badge text { fill: #fff; font-size: 10px; font-weight: 700; font-family: system-ui, sans-serif; }
+.comment-marks .comment-badge.resolved { opacity: 0.45; }
+.comment-marks .comment-badge:hover path, .comment-marks .comment-badge.focus path, .comment-marks .comment-badge.active path { stroke: var(--comment-color); stroke-width: 2px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
 .usage-overlays, .constraint-box { --usage-label-bg: white; --usage-btn: #f2f2f5; --usage-btn-hover: #ffffff; --usage-btn-down: #d9d9e0; --usage-btn-line: #8a8a94; --usage-btn-line-hover: #4a4a54; }
 body[data-background="dark"] .usage-overlays, body[data-background="dark"] .constraint-box { --usage-label-bg: black; --usage-btn: #3a3a42; --usage-btn-hover: #4c4c56; --usage-btn-down: #26262c; --usage-btn-line: #9a9aa6; --usage-btn-line-hover: #d8d8e0; }
 .netlist-pane {
@@ -303,7 +310,7 @@ body[data-background="dark"] .usage-overlays, body[data-background="dark"] .cons
   grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
-/* the Comments view (comments-panel.js): a card to a thread (comment-card.js) */
+/* the Comments view (comments-panel.js) and the floating card (comment-float.js): a card to a thread (comment-card.js) */
 .comments-pane {
   display: grid;
   grid-template-rows: auto auto auto minmax(0, 1fr);
@@ -321,6 +328,11 @@ body[data-background="dark"] .usage-overlays, body[data-background="dark"] .cons
 .comments-me input { flex: 1; min-width: 0; max-width: 16em; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; }
 .comments-me input:hover { border-color: var(--line); }
 .comments-me input:focus { outline: none; border-color: var(--accent); }
+.comment-me { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.comment-name-prompt { margin: 8px 0 2px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--card-accent) 9%, transparent); font-size: 12px; line-height: 1.4; }
+.comment-name-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.comment-name-row input { flex: 1; min-width: 0; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
+.comment-name-row input:focus { outline: none; border-color: var(--card-accent); }
 .comments-search { padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .comments-search input { box-sizing: border-box; width: 100%; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 13px; background: var(--bg); color: var(--fg); }
 .comments-list { overflow: auto; min-height: 0; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
@@ -366,11 +378,17 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 .comment-box textarea { display: block; box-sizing: border-box; width: 100%; min-height: 2.4em; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-size: 13px; line-height: 1.4; resize: vertical; }
 .comment-box textarea:focus { outline: none; border-color: var(--card-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 25%, transparent); }
 .comment-box-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.comment-target { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comment-post, .comment-cancel { padding: 3px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
 .comment-post { border-color: var(--card-accent); background: var(--card-accent); color: #fff; font-weight: 600; }
 .comment-post:disabled { border-color: var(--line); background: var(--hover); color: var(--muted); font-weight: 500; cursor: default; }
 .comment-reply-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .comment-error { margin-top: 6px; color: var(--error); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer-head .comment-name-input { min-width: 0; padding: 1px 4px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); font: inherit; font-weight: 600; }
+.composer-head .comment-name-input:hover { border-color: var(--line); }
+.composer-head .comment-name-input:focus { outline: none; border-color: var(--card-accent); }
+.comment-card.composer .comment-about { margin: 4px 0 0 30px; }
+.comment-card.composer .comment-box { margin-left: 0; }
 
 /* the small menu of a card's "…", Sort and Filter */
 .comment-menu { position: fixed; z-index: 60; min-width: 150px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); font-size: 13px; }
@@ -380,6 +398,13 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 .comment-menu button.danger { color: var(--error); }
 .comment-menu-line { height: 1px; margin: 4px 2px; background: var(--line); }
 
+/* the floating card over the drawing: no dimming, the drawing stays in use */
+.comment-float { position: absolute; z-index: 30; width: 300px; max-width: calc(100% - 16px); max-height: calc(100% - 16px); overflow: auto; cursor: default; }
+.comment-float > .comment-card { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--card-accent); border-color: var(--card-accent); }
+.comment-float .comment-card-top, .comment-float .composer-head { cursor: move; }
+.comment-float.sheet { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-width: none; max-height: 55%; }
+.comment-float.sheet > .comment-card { border-radius: 12px 12px 0 0; border-bottom: 0; }
+.comment-float.sheet .comment-card-top, .comment-float.sheet .composer-head { cursor: default; }
 
 .vsplit, .hsplit {
   background: var(--bg);

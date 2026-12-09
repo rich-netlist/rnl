@@ -52,7 +52,9 @@
         { "id": "descend", "label": "Open &Subcircuit", "keys": ["E", "Enter"], "page": true, "agent": "run" },
         { "id": "descend-new-window", "label": "Open Subcircuit in New &Window", "keys": ["Shift+E", "Shift+Enter"], "page": true, "agent": "person" },
         { "id": "ascend", "label": "&Up to Parent Level", "keys": ["Ctrl+E", "Backspace"], "page": true, "agent": "run" },
-        { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" }
+        { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" },
+        "-",
+        { "id": "comment-selection", "label": "Co&mment on Selection...", "keys": ["C"], "page": true, "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?" } } }
       ]
     },
     {

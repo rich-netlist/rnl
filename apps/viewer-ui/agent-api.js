@@ -24,6 +24,7 @@ import { previewShown, solving } from "./solve.js";
 import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "./solve-settings.js";
 import { current, doc, path, selected } from "./state.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
+import { commentOnSelection } from "./comment-actions.js";
 import { load } from "./util.js";
 
 /** The most places `find` gives. */
@@ -136,6 +137,15 @@ const AGENT_ONLY = {
       }
     }
     return done({ found, more: found.length === MAX_FOUND });
+  },
+  /**
+   * Comment on Selection, with the words given and no card: a new comment about `anchor`, a reference such as "#R1", or
+   * the level for null, or the object selected when it is left out; `by` the agent's own name, none when left out (never
+   * the person's). Gives what was written: `{ id, path, replies }`.
+   */
+  "comment-selection": async ({ text, anchor, by }) => {
+    if (!doc) return failure("not-found", "No netlist is open.");
+    return done(json(await commentOnSelection({ text, anchor, by })));
   },
   /** Change one of the settings of `SETTINGS`. */
   "set-setting": async ({ key, value }) => {

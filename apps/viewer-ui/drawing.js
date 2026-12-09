@@ -438,16 +438,10 @@ function endPress(e, cancelled) {
   if (click) clickAt(e);
 }
 
-/** A click, or a tap, at the event's point: select what is there, or ask which, or clear the selection. */
-function clickAt(e) {
-  const { hits, blocked } = hitsAt(doc && doc.levels[current], view, canvasPoint(e), { flylines: flylinesShown() });
-  const objects = hits.length ? objectsOf(hits) : !blocked ? usagesAt(canvasPoint(e)) : [];
-  if (e.shiftKey && objects.some((o) => canOpen(o))) return; // Shift-double-click leaves this viewer unchanged
-  if (objects.length > 1) {
-    hideTip();
-    openPicker(objects, e.clientX, e.clientY, (o) => select(o, "drawing"));
-  } else if (objects.length === 1) select(objects[0], "drawing");
-  else if (!blocked) clearSelection();
+/** A box of the drawing, in its pixels, in the canvas's pixels as it is shown now; null before a drawing is shown. */
+export function onScreen({ x0, y0, x1, y1 }) {
+  if (!view) return null;
+  return { x0: (x0 - view.x) * view.k, y0: (y0 - view.y) * view.k, x1: (x1 - view.x) * view.k, y1: (y1 - view.y) * view.k };
 }
 
 /** The box of an object of the level shown, in the drawing's pixels, from its hits; null when it is not drawn. */
@@ -457,6 +451,24 @@ export function objectBox(k) {
   if (!points.length) return null;
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
   return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/** A click, or a tap, at the event's point: select what is there, or ask which, or clear the selection. */
+function clickAt(e) {
+  // a comment's badge or mark (comment-marks.js): its thread opens
+  const thread = document.elementFromPoint(e.clientX, e.clientY)?.closest(".comment-marks [data-thread]")?.dataset.thread;
+  if (thread) {
+    window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread } }));
+    return;
+  }
+  const { hits, blocked } = hitsAt(doc && doc.levels[current], view, canvasPoint(e), { flylines: flylinesShown() });
+  const objects = hits.length ? objectsOf(hits) : !blocked ? usagesAt(canvasPoint(e)) : [];
+  if (e.shiftKey && objects.some((o) => canOpen(o))) return; // Shift-double-click leaves this viewer unchanged
+  if (objects.length > 1) {
+    hideTip();
+    openPicker(objects, e.clientX, e.clientY, (o) => select(o, "drawing"));
+  } else if (objects.length === 1) select(objects[0], "drawing");
+  else if (!blocked) clearSelection();
 }
 
 /** A double click, or a double tap: open the subcircuit instance there, or else fit the drawing. */
