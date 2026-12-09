@@ -5,8 +5,8 @@
 // replace-records request, { id, commented } for a comment change, { id, comment_file } for a new
 // comment file, { id, catalog } for a catalog request, { id, drawings } for the drawings
 // of objects the last build kept, { id, formats } for a formats request, { id, bundled } for the
-// bundled packages a frontend lists, { id, folders } for the files of folders a browser gave, or { id, error },
-// in the order they came. The request is an object or, as client.js sends it, its JSON text. A message with `paths`
+// bundled packages a frontend lists, { id, folders } for the files of folders a browser gave, { id, path_listing }
+// for what a PATH folder lists, or { id, error }, in the order they came. The request is an object or, as client.js sends it, its JSON text. A message with `paths`
 // gives only the texts of its files that the Worker does not hold: it keeps the texts of the last such message, and
 // the request's files are those of `paths`, in that order, each with the text given or kept. Every request gets
 // the packages this build brings (packages.js): their files under the request's own, their
@@ -26,8 +26,10 @@ const port = node ? (await import("node:worker_threads")).parentPort : globalThi
 function withPackages(request) {
   if (packageDirs.length === 0) return request;
   const r = typeof request === "string" ? JSON.parse(request) : request;
-  // the drawings of the last build need no files; a folders or comment-file request reads no file
-  if (r.drawings !== undefined || r.folders !== undefined || r.comment_file !== undefined) return request;
+  // the drawings of the last build need no files; a folders, PATH-listing or comment-file request reads no file
+  if (r.drawings !== undefined || r.folders !== undefined || r.path_listing !== undefined || r.comment_file !== undefined) {
+    return request;
+  }
   return { ...r, files: { ...packageFiles, ...r.files }, package_dirs: [...(r.package_dirs ?? []), ...packageDirs] };
 }
 

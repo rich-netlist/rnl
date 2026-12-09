@@ -451,11 +451,30 @@ pub struct FolderPaths {
     pub paths: Vec<String>,
 }
 
+/// A PATH-listing request: `{"path_listing": {"dir": "...", "paths": [...], "subfolders": true}}`, the paths of what is
+/// below a PATH folder as a host gives them ([`rnl_view::path_folder::path_listing`]).
+#[derive(Deserialize)]
+pub struct PathListingRequest {
+    pub path_listing: PathFolder,
+}
+
+/// The PATH folder of a [`PathListingRequest`].
+#[derive(Deserialize)]
+pub struct PathFolder {
+    /// The folder, as the answer names it and its files.
+    pub dir: String,
+    /// What is below it: `/`-separated, relative to it, a folder's ending in `/`.
+    pub paths: Vec<String>,
+    /// Whether it is added with its sub-folders.
+    #[serde(default)]
+    pub subfolders: bool,
+}
+
 /// The answer to a request: `{"document": ...}`, `{"outline": ...}`, `{"file": ...}`, `{"hints": ...}`,
 /// `{"rest": ...}`, `{"symbols": ...}`, `{"snapshot": ...}`, `{"written": ...}`,
 /// `{"replaced": ...}`, `{"commented": ...}`, `{"comment_file": ...}`, `{"catalog": ...}`,
-/// `{"drawings": ...}`, `{"formats": ...}`, `{"bundled": ...}`, `{"folders": ...}` or
-/// `{"error": "..."}`.
+/// `{"drawings": ...}`, `{"formats": ...}`, `{"bundled": ...}`, `{"folders": ...}`,
+/// `{"path_listing": ...}` or `{"error": "..."}`.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Response {
@@ -495,6 +514,10 @@ pub enum Response {
     /// The files of the folders a [`FoldersRequest`] gives, as every viewer lists a folder included
     /// ([`rnl_view::folder::folders_listing`]).
     Folders(rnl_view::folder::Listing),
+    /// What the PATH folder a [`PathListingRequest`] gives lists, as every viewer lists one
+    /// ([`rnl_view::path_folder::path_listing`]).
+    #[serde(rename = "path_listing")]
+    PathListing(rnl_view::path_folder::PathListing),
     /// Why there is none: the request is not a [`Request`], a [`WriteRequest`], a
     /// [`ReplaceRequest`], a [`CatalogRequest`] or a [`DrawingsRequest`], the entry cannot be read,
     /// the records cannot be replaced (the message begins with the kind of
@@ -620,6 +643,15 @@ pub fn respond(request: &[u8]) -> Response {
         return match serde_json::from_value::<FoldersRequest>(value) {
             Ok(f) => {
                 Response::Folders(rnl_view::folder::folders_listing(&f.folders.paths, rnl_view::folder::INCLUDE_FOLDER))
+            }
+            Err(e) => invalid(e),
+        };
+    }
+    if value.get("path_listing").is_some() && value.get("entry").is_none() {
+        return match serde_json::from_value::<PathListingRequest>(value) {
+            Ok(p) => {
+                let p = p.path_listing;
+                Response::PathListing(rnl_view::path_folder::path_listing(&p.dir, &p.paths, p.subfolders))
             }
             Err(e) => invalid(e),
         };

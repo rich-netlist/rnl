@@ -16,6 +16,7 @@ import type {
   FormatsRequest,
   LibraryRequest,
   Outline,
+  PathListing,
   ReplaceRecordsRequest,
   Replaced,
   Request,
@@ -56,6 +57,7 @@ export type {
   OutlineLevel,
   OverlayOptions,
   OverlayStyle,
+  PathListing,
   Point,
   ReplaceRecordsRequest,
   Replaced,
@@ -136,6 +138,11 @@ export interface CoreWorker {
    * that the Library lists, as every viewer lists a folder included; the folders that had more files than are listed.
    */
   folders(paths: string[]): Promise<FolderListing>;
+  /**
+   * What a PATH folder lists, from the paths of what is below it as a host gives them (`/`-separated, relative to
+   * `dir`, a folder's ending in `/`), as every viewer lists one.
+   */
+  pathListing(dir: string, paths: string[], subfolders?: boolean): Promise<PathListing>;
   /** Stop the Worker; calls still waiting, and later ones, reject. */
   terminate(): void;
 }

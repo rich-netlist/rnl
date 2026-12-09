@@ -750,6 +750,32 @@ test("a folders request lists the files of folders a browser gives as every view
   }
 });
 
+test("a PATH-listing request lists a PATH folder from the paths a host gives as every viewer lists one", async () => {
+  // a version folder is read with its parent, not searched; nothing hidden; a path a viewer never lists is left out
+  const paths = ["top.rnl", "notes.txt", "0.3/", "0.3/cell.RNL", "0.3/deep/", "0.3/deep/x.sp", "sub/", "sub/x.sp"];
+  const odd = [".git/", ".git/x.sp", "/abs.sp", "../up.sp", "a//b.sp"];
+  const flat = { dirs: ["/C:/lib"], files: ["/C:/lib/0.3/cell.RNL", "/C:/lib/top.rnl"], truncated: false };
+  assert.deepEqual(core.pathListing("/C:/lib", [...paths, ...odd]), flat);
+  const deep = {
+    dirs: ["/C:/lib", "/C:/lib/sub"],
+    files: ["/C:/lib/0.3/cell.RNL", "/C:/lib/sub/x.sp", "/C:/lib/top.rnl"],
+    truncated: false,
+  };
+  assert.deepEqual(core.pathListing("/C:/lib", paths, true), deep);
+  // more sub-folders than a PATH folder brings in: the first ones met, and said
+  const many = Array.from({ length: 505 }, (_, i) => `d${String(i).padStart(4, "0")}/`);
+  const big = core.pathListing("/lib", many, true);
+  assert.equal(big.dirs.length, 501);
+  assert.equal(big.truncated, true);
+  assert.throws(() => core.pathListing("/lib", "x.sp"), /the request is not valid/);
+  const worker = startCore();
+  try {
+    assert.deepEqual(await worker.pathListing("/C:/lib", paths, true), deep);
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("decodeText reads bytes as rnl reads a file", () => {
   const encoded = (text) => new TextEncoder().encode(text);
   // UTF-8, without a byte order mark at the start

@@ -243,6 +243,18 @@ A request with a `folders` field and no `entry`, `{"folders": {"paths": ["/lib/t
 
 `core.js` and `client.js` give it as `folders(paths)`. The worker sends it no package files.
 
+### PATH folders
+
+A request with a `path_listing` field and no `entry`, `{"path_listing": {"dir": "/C:/lib", "paths": ["top.rnl", "0.3/", "0.3/cell.rnl", "sub/", "sub/x.sp", ".git/"], "subfolders": true}}`, gives `{"path_listing": {"dirs": ["/C:/lib", "/C:/lib/sub"], "files": ["/C:/lib/0.3/cell.rnl", "/C:/lib/sub/x.sp", "/C:/lib/top.rnl"], "truncated": false}}`: what a PATH folder lists, as every viewer lists one ([`rnl_view::path_folder`](../../crates/rnl-view/src/path_folder.rs)), from the paths of what is below it as a host that walks the disk itself gives them.
+
+- `paths` are `/`-separated and relative to `dir`, a folder's ending in `/`. A path with a leading `/`, an empty part, `.` or `..`, or a hidden part (one that starts with a dot) is left out.
+- `dirs` are the folders lookup searches, in order, each a package directory and a search path: `dir`, then, with `subfolders`, those below it, depth first by name, up to 500. A hidden folder is not one of them, nor a version folder (one named by a version number), which lookup reads with its parent.
+- `files` are the packages and netlists of each folder of `dirs`, and those directly in its version folders, that a viewer lists by their suffixes, named `dir/path` and sorted part by part as paths sort.
+- `truncated` says whether there were more sub-folders than are listed.
+- That a folder is entered through no link, and that a file's link does not lead out of `dir`, is for the host to see to. The desktop app and the local program walk a PATH folder on disk with the same rules (`rnl_files::walk::path_listing`), and give the same folders and files.
+
+`core.js` and `client.js` give it as `pathListing(dir, paths, subfolders)`. The worker sends it no package files.
+
 ## JavaScript modules
 
 ES modules in [`js/`](js/), with no dependencies. They keep to the browser baseline of decision 0008, Chromium 109 and Safari 16, and run in module Workers and in Node 18 or later.
