@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:5a7bc9e2125c -->
+<!-- translated from en/front.md sha256:c81e11f105dc -->
 
 # RNL-Sprachstandard, Version 0.4
 
@@ -21,6 +21,7 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 7. Die `numbering`-Prüfung aus 5.9 wird mit FNV-1a statt mit SHA-256 berechnet. Bei einer zuvor geschriebenen Datei sind die nummerierten Anweisungen aus, bis ihre Ebenen erneut gelöst werden.
 8. `hash` ist nur noch ein Hinweis eines Werkzeugs; der Standard beschreibt nicht mehr, was er abdeckt (17).
 9. Der Standard nennt keine Dateiendungen mehr; die Sprache, in der eine Datei beginnt, und ob sie eine Paketdatei ist, sind Eingaben an das Werkzeug (2.2, 2.7).
+10. Eine lange Zeichenkette wird in Stücken geschrieben: Innerhalb von Klammern sind Zeichenketten, die nur durch Leerraum und Kommentare getrennt sind, eine Zeichenkette (3.7). Auch ein Eintragskopf darf eine solche enthalten: die einzige Änderung der äußeren Form (16.1).
 
 ## Inhalt
 
@@ -380,7 +381,7 @@ Dieser Standard definiert weder, wie ein Solver unter Positionen wählt, die die
 
 **Konformitätstests** prüfen die Fehler samt ihren Ortsangaben und dem Umfang jedes Fehlschlags sowie die entstehende Szene. Warnungen dürfen als optionale Erwartungen geprüft werden; Hinweise werden nicht geprüft (7.6).
 
-<!-- translated from en/ch02.md sha256:8d0cd5bba545 -->
+<!-- translated from en/ch02.md sha256:a30113448bf7 -->
 
 ## 2 Einbettung in den Host
 
@@ -428,7 +429,7 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
   - Unverschlüsselt geschriebene geschützte Bereiche (`.prot … .unprot`, `protect … unprotect`). Sie werden mit einer Warnung gelesen: sobald der Bereich verschlüsselt wird, gehen die Einträge verloren.
 - **Die Sprache, in der eine Datei beginnt,** ist eine Eingabe an das Werkzeug, für jede Datei, auch für eingebundene Dateien. Nach dem Anfang folgt jede Zeile den obigen Regeln (`simulator lang=`). Welche Zeilen im SPICE-Modus und welche im Spectre-Modus stehen, entscheidet darüber, worauf Einträge mit `language` wirken (2.8), sodass ein Werkzeug jede Datei in der vom Benutzer gewählten Sprache liest; wie ein Werkzeug dem Benutzer diese Wahl ermöglicht, ist nicht Teil dieses Standards.
 - **Empfehlungen zum Schreiben:**
-  - RNL begrenzt die Zeilenlänge nicht (2.4). Generatoren sollten Zeilen an Leerraum umbrechen, mit höchstens 132 Zeichen pro Zeile: dem Limit älterer PSpice-Versionen, dem strengsten unter den gängigen Hosts (HSPICE erlaubt 1024, Eldo 2000). Ein Adapter, der das Limit seines Hosts kennt, folgt dem Host. Passt ein einzelnes Token nicht in eine Zeile, muss das Werkzeug einen Fehler melden und darf es nicht schreiben (Zeichenketten können nicht auf der nächsten Zeile fortgesetzt werden, 3.7).
+  - RNL begrenzt die Zeilenlänge nicht (2.4). Generatoren sollten Zeilen an Leerraum umbrechen, mit höchstens 132 Zeichen pro Zeile: dem Limit älterer PSpice-Versionen, dem strengsten unter den gängigen Hosts (HSPICE erlaubt 1024, Eldo 2000). Ein Adapter, der das Limit seines Hosts kennt, folgt dem Host. Eine Zeichenkette, die nicht passt, wird in Stücken geschrieben, jedes in seiner Zeile geschlossen (3.7). Passt ein einzelnes Token, das keine Zeichenkette ist, nicht in eine Zeile, muss das Werkzeug einen Fehler melden und darf es nicht schreiben.
   - Zur Zeichenkodierung siehe 3.1.
 
 ### 2.3 Der Einstieg
@@ -444,14 +445,14 @@ Einträge werden in Ganzzeilenkommentaren des Hosts geschrieben; solche Kommenta
 ### 2.4 Ausdehnung eines Eintrags
 
 - Ein Eintrag wird `@RNL(…) {…}` geschrieben. Der Eintragskopf in runden Klammern darf weggelassen werden; die geschweiften Klammern nicht, und auch eine einzelne Anweisung benötigt sie. Die Klammer des Eintragskopfs berührt `@RNL`, wie die Parameterklammern eines Schlüsselworts das Schlüsselwort berühren (3.5): `@RNL (type="header") {…}` ist ein Fehler, und der Eintrag schlägt als Ganzes fehl.
-- Ein Eintrag reicht von `@RNL` bis zu der `}`, die zu seiner ersten `{` passt. Bei der Suche nach der passenden `}` werden Zeichenketten und `/* */`-Kommentare übersprungen. Runde Klammern im Eintragskopf werden ebenfalls übersprungen; nach der ersten `{` zählt jede geschweifte Klammer, auch eine innerhalb von Parameterklammern, sodass eine offen gebliebene runde Klammer nur ihr Mitglied fehlschlagen lässt (7.4). Eine Zeichenkette kann keine Zeile überschreiten (3.7): wird sie in ihrer Zeile nicht geschlossen, endet sie dort, und der Eintrag ist unvollständig (7.4).
+- Ein Eintrag reicht von `@RNL` bis zu der `}`, die zu seiner ersten `{` passt. Bei der Suche nach der passenden `}` werden Zeichenketten und `/* */`-Kommentare übersprungen. Runde Klammern im Eintragskopf werden ebenfalls übersprungen; nach der ersten `{` zählt jede geschweifte Klammer, auch eine innerhalb von Parameterklammern, sodass eine offen gebliebene runde Klammer nur ihr Mitglied fehlschlagen lässt (7.4). Eine Zeichenkette kann keine Zeile überschreiten, und eine lange wird in Stücken geschrieben (3.7): wird eine Zeichenkette in ihrer Zeile nicht geschlossen, endet sie dort, und der Eintrag ist unvollständig (7.4).
 - **Einträge über mehrere Zeilen.** Ein Eintrag darf über mehrere aufeinanderfolgende Kommentarzeilen (Trägerzeilen, 2.2) geschrieben werden. Das Kommentarpräfix jeder Zeile wird entfernt und die Inhalte werden zusammengefügt; ein Zeilenumbruch ist Leerraum (3.5).
   - Eine leere Kommentarzeile mit nur `*` (oder `*` und Leerraum) ist Leerraum, und der Eintrag wird fortgesetzt.
   - Trifft man vor der schließenden `}` auf eine Zeile, die keine Trägerzeile ist — eine Host-Anweisung, eine Zeile wie `.subckt`, `.ends` oder `.include`, eine vollständig leere Zeile oder eine Kommentarzeile, die nicht als Trägerzeile geschrieben ist (2.2) — oder endet die Datei, so ist der Eintrag unvollständig und schlägt als Ganzes fehl. Ein Eintrag überschreitet daher niemals die Grenze einer Teilschaltung oder einer Einbindung. Um innerhalb eines Eintrags eine Zeile leer zu lassen, schreibt man eine Zeile mit nur `*`.
   - Erscheint vor dem Ende des Eintrags ein Einstieg `@RNL` außerhalb von Zeichenketten und Kommentaren, ist der frühere Eintrag unvollständig und schlägt als Ganzes fehl, und das Lesen beginnt erneut beim neuen Einstieg. Eine fehlende `}` verliert somit nur einen Eintrag.
   - Ein unvollständiger Eintrag ist ein Fehler, und die Diagnosemeldung gibt an, dass der Eintrag unvollständig ist und wo er abgeschnitten wurde. Eine einzige Leerzeile zu viel lässt einen ganzen Eintrag fehlschlagen; dies geschieht leicht und darf nicht stillschweigend übergangen werden (7.6).
   - Jede Kommentarzeile innerhalb eines Eintrags ist RNL. Eine Zeile gewöhnlicher Bemerkungen dazwischen, etwa `* the next line is for M2`, wird als Freitext gelesen, und es ist ein Fehler, wenn sie Zeichen enthält, die kein Freitext sein können. Bemerkungen innerhalb eines Eintrags werden in `/* */` geschrieben (3.4).
-  - RNL begrenzt die Zeilenlänge nicht; die Grenzen des Hosts sind Sache des Adapters. Eine lange Anweisung darf an Leerraum auf mehrere Zeilen umbrochen werden; Tokens und Zeichenketten dürfen nicht aufgespalten werden (3.5). Empfehlungen für Generatoren stehen in 2.2.
+  - RNL begrenzt die Zeilenlänge nicht; die Grenzen des Hosts sind Sache des Adapters. Eine lange Anweisung darf an Leerraum auf mehrere Zeilen umbrochen werden; Tokens dürfen nicht aufgespalten werden, und eine lange Zeichenkette wird in Stücken geschrieben (3.5, 3.7). Empfehlungen für Generatoren stehen in 2.2.
 - Ein Token in derselben Zeile nach dem Ende eines Eintrags ist ein Fehler: diese Tokens schlagen fehl, und der Eintrag selbst wird wie üblich wirksam. Ein neuer `@RNL` bildet die Ausnahme, sodass eine Zeile mehrere Einträge enthalten darf.
 - Die Kommentarträger, der Einstieg `@RNL` und der Eintragskopf hängen nicht von der Sprachversion ab, und spätere Versionen ändern sie nicht (16.1). Die geschweiften Klammern des Rumpfes werden in dieser Version wie oben beschrieben gepaart. Die Felder des Eintragskopfs stehen in 2.8.
 
@@ -652,7 +653,7 @@ Eine Spectre-Netzliste, die `ahdl_include "vco.va"` und `I1 (ctl out vdd 0) vco 
 - **Erhalten.** Jedes Werkzeug erhält Kommentareinträge unverändert, wenn es eine Datei schreibt, wo immer sie stehen: in einer Ebene, die es löst, in einer Datei, die es auf eine andere Version bringt (16.1), in einer Ebene, die es umschreibt. Ein Kommentareintrag ist nie `type="generated"`; der Solver liest und schreibt keinen.
 - **Threads.** Ein Kommentar antwortet auf einen anderen mit `reply`, das dessen `id` nennt. `status` ist der des Kommentars, in dem es geschrieben steht; wie ein Viewer den Zustand eines Threads zeigt, liegt bei ihm. Kommentare sind nach `time` geordnet, dann nach dem Text.
 
-<!-- translated from en/ch03.md sha256:20945cfd26f5 -->
+<!-- translated from en/ch03.md sha256:22fa41ce512c -->
 
 ## 3 Lexikalische Struktur
 
@@ -709,7 +710,7 @@ Innerhalb von Klammern (den `()` von Parametern, Rollen und Punkten sowie den `[
 
 ### 3.5 Leerraum und Nachbarschaft
 
-- Leerraum sind das Leerzeichen, der TAB und der Zeilenumbruch. Tokens dürfen nicht über Zeilen hinweg umbrochen werden, und Zeichenketten dürfen keine Zeilen überschreiten.
+- Leerraum sind das Leerzeichen, der TAB und der Zeilenumbruch. Tokens dürfen nicht über Zeilen hinweg umbrochen werden, und Zeichenketten dürfen keine Zeilen überschreiten: Eine lange Zeichenkette wird in Stücken geschrieben, die eine Zeichenkette ergeben (3.7).
 - Leerraum und Kommentare sind unzulässig: zwischen einem Präfix und seinem Namen sowie zwischen `%#` und seiner Nummer; auf beiden Seiten von `:` und `::`; zwischen einem Namen und seinem Subskript (6.11); zwischen einem Verweis und dem `{` seiner Mitgliedspositionen (5.2.3); zwischen einem Schlüsselwort und seinen Parameterklammern sowie zwischen `@RNL` und der Klammer seines Eintragskopfs (2.4); zwischen einem Objekt und seinen Rollenklammern.
 - Ein `(` nach Leerraum oder einem Kommentar beginnt einen Punkt (3.8). Daher ist `#M1 @PLACE (10, 20)` PLACE gefolgt von einem Punkt, und PLACE hat keine Parameter: ein Fehler. `#M1 (in_p)` ist M1 gefolgt von einem falsch geschriebenen Punkt: ebenfalls ein Fehler. Die Diagnosemeldung schlägt vor, den Leerraum zu entfernen.
 - Ein `<` oder `[` unmittelbar nach einem Namen, mit oder ohne Anführungszeichen, beginnt immer ein Subskript (6.11). Punkte werden `(x, y)` geschrieben und stehen daher nicht im Konflikt mit Subskripten; um einen Punkt nach einem Namen zu schreiben, trennt man sie mit Leerraum, wie in `&D (1, 2)`. Innerhalb eines Subskripts dürfen Leerraum und Kommentare stehen, wie in `&D<1, 2:3>` (6.11).
@@ -733,7 +734,13 @@ Innerhalb von Klammern (den `()` von Parametern, Rollen und Punkten sowie den `[
 ### 3.7 Literale
 
 - **Zahlen** sind dezimal. Sie dürfen ein Vorzeichen und führende Nullen haben, die Null vor dem Dezimalpunkt oder die Ziffern danach weglassen und einen Exponenten haben: `0`, `+1`, `01`, `.5`, `1.`, `-2.5E-4`. `01` ist 1, nicht oktal. Es gibt keine Einheiten oder technischen Suffixe (`2u` und `10k` sind Fehler), keine Hexadezimalzahlen, kein `NaN` und kein `Infinity`. Die Anzahl der Ziffern ist nicht begrenzt. Kann eine Implementierung einen Wert nicht halten, schlägt die Anweisung in dieser Implementierung fehl, mit einem Fehler, der eine Grenze der Implementierung meldet; der Wert wird nicht stillschweigend geändert. Koordinaten werden mit einer Toleranz verglichen (11.7).
-- **Zeichenketten** stehen in doppelten Anführungszeichen und können keine Zeilen überschreiten. Die Zeichen zwischen den Anführungszeichen werden unverändert übernommen; nur `"` selbst wird `""` geschrieben, wie in `"say ""hi"""`. Es gibt keine Backslash-Maskierungen: `\` ist ein gewöhnliches Zeichen, und es gibt kein `\n` oder `\uXXXX`; Nicht-ASCII-Zeichen werden direkt geschrieben. Ein Zeilenumbruch kann nicht in einer Zeichenkette geschrieben werden; ein Zeilenumbruch in einem Text wird mit der Auszeichnung `\\` geschrieben (13.6). TEXT besitzt eigene Backslash-Befehle (13.6); sie legen fest, wie TEXT seinen Text liest, und sind keine Maskierungen der Zeichenkette. Zeichenketten im Eintragskopf werden genauso geschrieben; dies gehört zur äußeren Form und ändert sich nicht (16.1).
+- **Zeichenketten** stehen in doppelten Anführungszeichen und können keine Zeilen überschreiten. Die Zeichen zwischen den Anführungszeichen werden unverändert übernommen; nur `"` selbst wird `""` geschrieben, wie in `"say ""hi"""`. Es gibt keine Backslash-Maskierungen: `\` ist ein gewöhnliches Zeichen, und es gibt kein `\n` oder `\uXXXX`; Nicht-ASCII-Zeichen werden direkt geschrieben. Ein Zeilenumbruch kann nicht in einer Zeichenkette geschrieben werden; ein Zeilenumbruch in einem Text wird mit der Auszeichnung `\\` geschrieben (13.6). TEXT besitzt eigene Backslash-Befehle (13.6); sie legen fest, wie TEXT seinen Text liest, und sind keine Maskierungen der Zeichenkette. Zeichenketten im Eintragskopf werden genauso geschrieben, auch in Stücken; dies gehört zur äußeren Form (16.1).
+- **Zeichenketten in Stücken.** Innerhalb von Klammern sind Zeichenketten, die nur durch Leerraum, Zeilenumbrüche eingeschlossen, und Kommentare getrennt sind, eine Zeichenkette: Die Stücke werden der Reihe nach verbunden, ohne etwas dazwischen. Jedes Stück ist weiterhin eine eigene Zeichenkette und wird in seiner Zeile geschlossen. Alles andere zwischen zwei Zeichenketten beendet die erste: `("a", "b")` sind zwei Werte, und `("a" 1)` ist ein Fehler. So wird eine lange Zeichenkette über mehrere Zeilen geschrieben, im Eintragskopf wie im Rumpf:
+
+  ```rnl
+  * @RNL(type="comment", anchor="#M1", text="Why is this pair this wide? A narrower "
+  *   "one keeps the same offset.") {}
+  ```
 - **Arrays** werden `[value, value, …]` geschrieben. Ihre Elemente sind Literale, und Arrays dürfen geschachtelt sein.
 - **Wahrheitswerte** sind `true` und `false`.
 - Es gibt keine weiteren Literale. Aufzählungen werden als Zeichenketten geschrieben, etwa `axis="x"`; es gibt kein `null`, keine Map und keinen konstruierten Wert.
@@ -942,7 +949,7 @@ Ein Standardsatz ist eine Anweisung in der Standardform mit zwischen ihre Tokens
 
 Der Standardsatz jedes Schlüsselworts ist in Anhang B aufgeführt.
 
-<!-- translated from en/ch05.md sha256:a1181f00cf8b -->
+<!-- translated from en/ch05.md sha256:785e4418dbe0 -->
 
 ## 5 Objekte und Anweisungen
 
@@ -1233,7 +1240,7 @@ R1 vdd out 10k
 - **Reihenfolge.** Die von Verfassern stammenden Einträge werden in der Reihenfolge von 2.6 genommen: der eigene Text der Ebene, dann die mit `scope` von außen in die Ebene geschriebenen Einträge. Innerhalb eines Mitglieds werden Objekte in der Reihenfolge des Tokens nummeriert, das sie erzeugt: dem `(` eines Punkts, dem Schlüsselwort der übrigen. Erzeugt ein Token ein Objekt für jedes Mitglied einer Menge (5.2.1), erhält jedes Objekt eine eigene Nummer in der Reihenfolge der Mitglieder der Menge. Die Objekte im Rumpf einer Anwendung werden unmittelbar nach der Anwendung nummeriert, in der Reihenfolge des Rumpfes, und so weiter hinab durch geschachtelte Anwendungen. Die Nummerierung beginnt bei 1.
 - **Wo.** Nummern dürfen nur in Einträgen mit `type="generated"` stehen, die das Feld `numbering` und kein `scope` haben (2.6, 2.8). Überall sonst ist eine Nummer ein Fehler: ein von einem Verfasser stammender Eintrag verweist per Namen auf Objekte. Innerhalb seines Eintrags darf eine Nummer vor dem Mitglied verwendet werden, das ihr Objekt erzeugt, wie ein Name (6.7).
 - **Prüfsumme.** `numbering` enthält eine Prüfsumme dafür, wie die nummerierten Objekte erzeugt werden. Für jede Nummer gibt es der Reihe nach eine Zeile:
-  - die Tokens des Mitglieds des Eintrags oder des Definitionsrumpfes, das das Objekt erzeugt, mit all seinen Segmenten (4.1), ohne Freitext und Kommentare, getrennt durch ein Leerzeichen. Ein Token ist hier eine lexikalische Einheit: ein Schlüsselwort; ein Verweis mit seinen Anschlüssen, Unterobjekten und seinem Subskript ohne Leerraum; eine Zeichenkette oder Zahl wie geschrieben; ein Name; `_`; oder eines von `{ } ( ) [ ] , = ; =>` bzw. ein Teil von Mitgliedspositionen (`:`, `end`, `-`, 5.2.3). So ergibt `&out @WIRE {#M1:1 (_, _) #R1:2}` die Zeile `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
+  - die Tokens des Mitglieds des Eintrags oder des Definitionsrumpfes, das das Objekt erzeugt, mit all seinen Segmenten (4.1), ohne Freitext und Kommentare, getrennt durch ein Leerzeichen. Ein Token ist hier eine lexikalische Einheit: ein Schlüsselwort; ein Verweis mit seinen Anschlüssen, Unterobjekten und seinem Subskript ohne Leerraum; eine Zeichenkette oder Zahl wie geschrieben, eine Zeichenkette in Stücken (3.7) in einem Paar Anführungszeichen; ein Name; `_`; oder eines von `{ } ( ) [ ] , = ; =>` bzw. ein Teil von Mitgliedspositionen (`:`, `end`, `-`, 5.2.3). So ergibt `&out @WIRE {#M1:1 (_, _) #R1:2}` die Zeile `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
   - für ein Objekt im Rumpf einer Anwendung steht die Zeile der Anwendung zuerst, auf dieselbe Weise gebildet, unabhängig davon, ob die Anwendung eine Nummer hat, dann ein Tabulator und die Tokens des Mitglieds des Rumpfes, wie die Definition es schreibt;
   - erzeugt das Token ein Objekt für jedes Mitglied einer Menge, folgen ein Tabulator und das Handle des Mitglieds, geschrieben als Verweis: eine Host-Instanz oder ein Netz durch seinen Namen; ein Anschluss durch seine Instanz und Anschlussnummer wie `#M1:1`; ein Pin durch sein Objekt und den Namen des Pins wie `#X1::vdd_t`, oder ohne Namen durch seinen Anschluss; die Position eines Objekts oder ein Text auf einem Schlüssel durch das Objekt gefolgt von `::position` oder `::` und dem Schlüssel; ein RNL-Objekt durch einen `%`-Namen, den die Ebene daran bindet, den in der Reihenfolge von 2.6 zuerst gebundenen bei mehreren, unabhängig davon, mit welchem Namen die Menge geschrieben wurde; ein Objekt ohne solchen Namen durch seine Nummer oder, als lokales Objekt einer Anwendung, durch den nach denselben Regeln gebildeten Verweis der Anwendung, `::` und seinen lokalen Namen: den im Rumpf der Definition zuerst gebundenen Namen bei mehreren, auch innerhalb eines Mitglieds (in `%p = (0, 0) => %q` ist es `p`), unabhängig vom Namen, mit dem die Menge geschrieben wurde, und über die zuerst angewendete Anwendung, wenn mehrere Anwendungen es als lokales Objekt haben. Ein Name wird unverändert geschrieben, wenn er nur aus ASCII-Buchstaben, Ziffern und `_` besteht, sonst in doppelten Anführungszeichen mit verdoppeltem `"` (3.6). Beispielsweise hat nach `%p = (0, 0); %q = %p; %s = {%q}` die durch `%s @TEXT("x")` erzeugte Anmerkung die Zeile `%s @TEXT ( "x" )`, einen Tabulator und `%p`, und die Prüfsumme ist `63807b18b9090c51`. Mit `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}` endet die Zeile von `%s @TEXT("x")` mit einem Tabulator und `%u::p`, und die Prüfsumme ist `073232bfa2642ff0`.
 
@@ -2963,7 +2970,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
   - `"star"`: ein Netz wird von allen Mitgliedern geteilt, und keine zwei Mitglieder teilen ein anderes Netz.
   - `"loop"`: mindestens drei Mitglieder. Im Kreis der Reihe nach, das letzte und das erste eingeschlossen, teilen je zwei benachbarte genau ein Netz, diese Netze sind alle verschieden, und zwei nicht benachbarte Mitglieder teilen keines. Bei zwei Mitgliedern liefert `"loop"` einen Verstoß; man schreibt `"parallel"`.
 
-<!-- translated from en/ch16.md sha256:86fc055bef0c -->
+<!-- translated from en/ch16.md sha256:b13da4ff652f -->
 
 ## 16 Dateien, Versionen, Pakete und Aliase
 
@@ -2982,7 +2989,7 @@ Dieses Kapitel behandelt die Sprachversion einer Datei, Pakete und Paketdateien,
   2. alle Einträge werden anhand ihrer äußeren Form herausgeschnitten, und ihre Eintragsköpfe werden gelesen; dieser Schritt hängt nicht von der Version ab;
   3. wenn der erste Eintrag der Kopfeintrag ist, wird sein VERSION gelesen;
   4. die übrigen Einträge werden in dieser Version geparst.
-- **Teile, die nicht von der Version abhängen.** Die Kommentar-Träger, der `@RNL`-Eintrag, die Form des Eintragskopfs und die Form von VERSION im Kopfeintrag ändern sich in keiner späteren Version; andernfalls könnte ein Parser die Version nicht finden. Unterstützung für einen neuen Host fügt nur Träger hinzu und ändert bestehende nicht (2.2). Der Rest des Kopfeintrags wird in der deklarierten Version gelesen.
+- **Teile, die nicht von der Version abhängen.** Die Kommentar-Träger, der `@RNL`-Eintrag, die Form des Eintragskopfs und die Form von VERSION im Kopfeintrag ändern sich in keiner späteren Version; andernfalls könnte ein Parser die Version nicht finden. Unterstützung für einen neuen Host fügt nur Träger hinzu und ändert bestehende nicht (2.2). Der Rest des Kopfeintrags wird in der deklarierten Version gelesen. Zeichenketten in Stücken (3.7) sind die einzige Änderung dieser äußeren Form, vorgenommen in einer Überarbeitung von 0.4, wie es die Versionen 0.x erlauben: Ein Leser von davor hält eine solche Zeichenkette für einen Fehler und verliert nur den Eintrag, der sie enthält, im Rumpf nur das Mitglied.
 - **Kein Kopfeintrag.** Der Kopfeintrag darf weggelassen werden, ebenso VERSION darin. Eine eingebundene Datei übernimmt dann die Version der Datei, die sie einbindet; eine Hauptdatei übernimmt die Standardversion des Werkzeugs, mit einem Hinweis. Werkzeuge müssen den Kopfeintrag und die Version schreiben, wenn sie eine Datei speichern, sodass von Hand geschriebene Dateien sie weglassen dürfen und von Werkzeugen geschriebene Dateien sie besitzen. Eine Paketdatei muss einen Kopfeintrag haben (16.2); ohne VERSION übernimmt sie die Standardversion des Werkzeugs, wie es eine Hauptdatei tut. Ein Inline-Paket hat die Version der Datei, in der es geschrieben steht (16.2).
 - **Nicht unterstützte Version.** Unterstützt ein Werkzeug die Version einer Datei nicht, wird nichts vom RNL dieser Datei interpretiert, ein Fehler wird gemeldet, und die Datei wird beim Speichern unverändert beibehalten; andere Dateien werden wie gewohnt interpretiert.
 - Implementierungen müssen die von ihnen unterstützten Versionen deklarieren (Prinzipien 2.3). Die Sprachversion, die Version eines Pakets (`version=` von USE-PACKAGE) und die Version des Hosts sind drei verschiedene Dinge. Wie Paketversionen geschrieben und abgeglichen werden, steht in 16.2. Eine Datei dieser Version verwendet nur Pakete dieser Version: eine Paketdatei oder ein Alias-Paket, das eine andere Sprachversion deklariert, oder keines deklariert und daher in einer früheren gelesen wird, ist ein Fehler an dem USE-PACKAGE oder USE-ALIASES, das sie direkt oder über andere Pakete erreicht (16.2, 16.5).

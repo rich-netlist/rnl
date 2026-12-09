@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:5a7bc9e2125c -->
+<!-- translated from en/front.md sha256:c81e11f105dc -->
 
 # Estándar del lenguaje RNL, versión 0.4
 
@@ -21,3 +21,4 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 7. La comprobación `numbering` de 5.9 se calcula con FNV-1a en lugar de SHA-256. En un archivo escrito antes, las sentencias numeradas quedan desactivadas hasta que sus niveles vuelvan a resolverse.
 8. `hash` es solo una indicación de una herramienta; el estándar ya no describe qué abarca (17).
 9. El estándar ya no nombra sufijos de archivo; el lenguaje en que comienza un archivo, y si es un archivo de paquete, son entradas para la herramienta (2.2, 2.7).
+10. Una cadena larga se escribe en trozos: dentro de paréntesis y corchetes, las cadenas separadas solo por espacios en blanco y comentarios son una sola cadena (3.7). Un encabezado de registro también puede contenerla: el único cambio de la forma externa (16.1).

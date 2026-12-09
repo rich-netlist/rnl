@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:5a7bc9e2125c -->
+<!-- translated from en/front.md sha256:c81e11f105dc -->
 
 # Estándar del lenguaje RNL, versión 0.4
 
@@ -21,6 +21,7 @@ RNL (Rich Netlist) se escribe en los comentarios de un netlist de circuito. Desc
 7. La comprobación `numbering` de 5.9 se calcula con FNV-1a en lugar de SHA-256. En un archivo escrito antes, las sentencias numeradas quedan desactivadas hasta que sus niveles vuelvan a resolverse.
 8. `hash` es solo una indicación de una herramienta; el estándar ya no describe qué abarca (17).
 9. El estándar ya no nombra sufijos de archivo; el lenguaje en que comienza un archivo, y si es un archivo de paquete, son entradas para la herramienta (2.2, 2.7).
+10. Una cadena larga se escribe en trozos: dentro de paréntesis y corchetes, las cadenas separadas solo por espacios en blanco y comentarios son una sola cadena (3.7). Un encabezado de registro también puede contenerla: el único cambio de la forma externa (16.1).
 
 ## Contenido
 
@@ -380,7 +381,7 @@ Este estándar no define cómo elige un solucionador entre posiciones que cumple
 
 **Las pruebas de conformidad** comprueban los errores, con sus ubicaciones y el alcance de cada fallo, y la escena resultante. Las advertencias pueden comprobarse como expectativas opcionales; las indicaciones no se comprueban (7.6).
 
-<!-- translated from en/ch02.md sha256:8d0cd5bba545 -->
+<!-- translated from en/ch02.md sha256:a30113448bf7 -->
 
 ## 2 Incrustación en el anfitrión
 
@@ -428,7 +429,7 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
   - Regiones cifradas escritas en texto plano (`.prot … .unprot`, `protect … unprotect`). Se leen, con una advertencia: una vez cifrada la región, los registros desaparecen.
 - **El lenguaje en que comienza un archivo** es una entrada para la herramienta, para cada archivo, también los archivos incluidos. Tras el comienzo, cada línea sigue las reglas anteriores (`simulator lang=`). Qué líneas están en modo SPICE y cuáles en modo Spectre decide sobre qué actúan los registros con `language` (2.8), por lo que una herramienta lee cada archivo en el lenguaje que eligió su usuario; cómo permite la herramienta elegir al usuario no forma parte de este estándar.
 - **Recomendaciones para la escritura:**
-  - RNL no limita la longitud de las líneas (2.4). Los generadores deberían dividir las líneas en espacios en blanco, con como máximo 132 caracteres por línea: el límite de versiones antiguas de PSpice, el más estricto entre los anfitriones comunes (HSPICE admite 1024, Eldo 2000). Un adaptador que conozca el límite de su anfitrión sigue al anfitrión. Cuando un único token no quepa en una línea, la herramienta debe informar de un error y no debe escribirlo (las cadenas no pueden continuar en la línea siguiente, 3.7).
+  - RNL no limita la longitud de las líneas (2.4). Los generadores deberían dividir las líneas en espacios en blanco, con como máximo 132 caracteres por línea: el límite de versiones antiguas de PSpice, el más estricto entre los anfitriones comunes (HSPICE admite 1024, Eldo 2000). Un adaptador que conozca el límite de su anfitrión sigue al anfitrión. Una cadena que no quepa se escribe en trozos, cada uno cerrado en su línea (3.7). Cuando un único token que no sea una cadena no quepa en una línea, la herramienta debe informar de un error y no debe escribirlo.
   - Para la codificación, véase 3.1.
 
 ### 2.3 La entrada
@@ -444,14 +445,14 @@ Los registros se escriben en comentarios de línea completa del anfitrión; tale
 ### 2.4 Alcance de un registro
 
 - Un registro se escribe `@RNL(…) {…}`. El encabezado del registro entre paréntesis puede omitirse; las llaves no, y una sola sentencia también las necesita. El paréntesis del encabezado del registro toca a `@RNL`, igual que los paréntesis de parámetros de una palabra clave tocan a la palabra clave (3.5): `@RNL (type="header") {…}` es un error, y el registro falla en bloque.
-- Un registro va desde `@RNL` hasta la `}` que cierra su primera `{`. Las cadenas y los comentarios `/* */` se omiten al buscar la `}` coincidente. Los paréntesis del encabezado del registro también se omiten; tras la primera `{`, cuenta toda llave, también una dentro de los paréntesis de parámetros, de modo que un paréntesis dejado abierto hace fallar solo a su miembro (7.4). Una cadena no puede cruzar de línea (3.7): cuando no se cierra en su línea, termina ahí y el registro queda incompleto (7.4).
+- Un registro va desde `@RNL` hasta la `}` que cierra su primera `{`. Las cadenas y los comentarios `/* */` se omiten al buscar la `}` coincidente. Los paréntesis del encabezado del registro también se omiten; tras la primera `{`, cuenta toda llave, también una dentro de los paréntesis de parámetros, de modo que un paréntesis dejado abierto hace fallar solo a su miembro (7.4). Una cadena no puede cruzar de línea, y una larga se escribe en trozos (3.7): cuando una cadena no se cierra en su línea, termina ahí y el registro queda incompleto (7.4).
 - **Registros en varias líneas.** Un registro puede escribirse en varias líneas de comentario consecutivas (portadores, 2.2). Se elimina el prefijo de comentario de cada línea y se unen los contenidos; un salto de línea es espacio en blanco (3.5).
   - Una línea de comentario vacía, solo con `*` (o `*` y espacios en blanco), es espacio en blanco, y el registro continúa.
   - Cuando se encuentra una línea que no es portadora antes de la `}` de cierre —una sentencia del anfitrión, una línea como `.subckt`, `.ends` o `.include`, una línea totalmente en blanco o una línea de comentario que no está escrita como portador (2.2)— o termina el archivo, el registro queda incompleto y falla en bloque. Así, un registro nunca cruza el límite de un subcircuito o de una inclusión. Para dejar una línea vacía dentro de un registro, escríbase una línea solo con `*`.
   - Cuando aparece una entrada `@RNL` fuera de cadenas y comentarios antes de que termine el registro, el registro anterior queda incompleto y falla en bloque, y la lectura vuelve a comenzar en la nueva entrada. Una `}` omitida pierde así un solo registro.
   - Un registro incompleto es un error, y el diagnóstico indica que el registro está incompleto y dónde se interrumpió. Una línea en blanco de más hace fallar todo un registro; esto ocurre con facilidad y no debe pasar en silencio (7.6).
   - Toda línea de comentario dentro de un registro es RNL. Una línea de observaciones ordinarias intercalada, como `* the next line is for M2`, se lee como texto libre, y es un error si contiene caracteres que no pueden ser texto libre. Las observaciones dentro de un registro se escriben entre `/* */` (3.4).
-  - RNL no limita la longitud de las líneas; los límites del anfitrión incumben al adaptador. Una sentencia larga puede dividirse en varias líneas por espacios en blanco; los tokens y las cadenas no pueden partirse (3.5). Las recomendaciones para generadores figuran en 2.2.
+  - RNL no limita la longitud de las líneas; los límites del anfitrión incumben al adaptador. Una sentencia larga puede dividirse en varias líneas por espacios en blanco; los tokens no pueden partirse, y una cadena larga se escribe en trozos (3.5, 3.7). Las recomendaciones para generadores figuran en 2.2.
 - Un token en la misma línea después de terminado un registro es un error: esos tokens fallan, y el registro en sí surte efecto como de costumbre. Un nuevo `@RNL` es la excepción, por lo que una línea puede contener varios registros.
 - Los portadores de comentario, la entrada `@RNL` y el encabezado del registro no dependen de la versión del lenguaje, y versiones posteriores no los cambian (16.1). Las llaves del cuerpo se emparejan como se indica arriba en esta versión. Los campos del encabezado del registro están en 2.8.
 
@@ -652,7 +653,7 @@ Un netlist Spectre que escriba `ahdl_include "vco.va"` y `I1 (ctl out vdd 0) vco
 - **Se conservan.** Toda herramienta conserva los registros de comentario tal como están cuando escribe un archivo, dondequiera que estén: en un nivel que resuelve, en un archivo que pasa a otra versión (16.1), en un nivel que reescribe. Un registro de comentario nunca es `type="generated"`; el solucionador no lee ni escribe ninguno.
 - **Hilos.** Un comentario responde a otro mediante `reply`, nombrando su `id`. `status` es el del comentario en el que está escrito; cómo muestra un visor el estado de un hilo queda a su criterio. Los comentarios se ordenan por `time` y luego por el texto.
 
-<!-- translated from en/ch03.md sha256:20945cfd26f5 -->
+<!-- translated from en/ch03.md sha256:22fa41ce512c -->
 
 ## 3 Estructura léxica
 
@@ -709,7 +710,7 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 
 ### 3.5 Espacios en blanco y adyacencia
 
-- El espacio en blanco es el espacio, el TAB y el salto de línea. Los tokens no pueden partirse entre líneas y las cadenas no pueden abarcar varias líneas.
+- El espacio en blanco es el espacio, el TAB y el salto de línea. Los tokens no pueden partirse entre líneas y las cadenas no pueden abarcar varias líneas: una cadena larga se escribe en trozos, que forman una sola cadena (3.7).
 - No se permiten espacios en blanco ni comentarios: entre un prefijo y su nombre, ni entre `%#` y su número; a ninguno de los lados de `:` y `::`; entre un nombre y su subíndice (6.11); entre una referencia y la `{` de sus lugares de miembros (5.2.3); entre una palabra clave y sus paréntesis de parámetros, ni entre `@RNL` y el paréntesis de su encabezado del registro (2.4); entre un objeto y sus paréntesis de rol.
 - Un `(` tras espacio en blanco o un comentario inicia un punto (3.8). Así, `#M1 @PLACE (10, 20)` es PLACE seguido de un punto, y PLACE no tiene parámetros: es un error. `#M1 (in_p)` es M1 seguido de un punto que no está escrito correctamente: también es un error. El diagnóstico sugiere eliminar el espacio en blanco.
 - Un `<` o `[` inmediatamente después de un nombre, entrecomillado o no, inicia siempre un subíndice (6.11). Los puntos se escriben `(x, y)`, lo que no entra en conflicto con los subíndices; para escribir un punto después de un nombre, sepárense con espacio en blanco, como en `&D (1, 2)`. Dentro de un subíndice pueden escribirse espacios en blanco y comentarios, como en `&D<1, 2:3>` (6.11).
@@ -733,7 +734,13 @@ Dentro de paréntesis y corchetes (los `()` de parámetros, roles y puntos, y lo
 ### 3.7 Literales
 
 - **Los números** son decimales. Pueden llevar signo y ceros iniciales, omitir el cero antes del punto decimal o los dígitos posteriores, y llevar exponente: `0`, `+1`, `01`, `.5`, `1.`, `-2.5E-4`. `01` es 1, no octal. No hay unidades ni sufijos de ingeniería (`2u` y `10k` son errores), ni números hexadecimales, ni `NaN`, ni `Infinity`. El número de dígitos no está limitado. Cuando una implementación no pueda albergar un valor, la sentencia falla en esa implementación, con un error que indica que es un límite de la implementación; el valor no se altera en silencio. Las coordenadas se comparan con una tolerancia (11.7).
-- **Las cadenas** se escriben entre comillas dobles y no pueden abarcar varias líneas. Los caracteres entre comillas se toman tal como están; únicamente `"` se escribe `""`, como en `"say ""hi"""`. No hay escapes con barra invertida: `\` es un carácter ordinario, y no existen `\n` ni `\uXXXX`; los caracteres no ASCII se escriben directamente. No puede escribirse un salto de línea en una cadena; un salto de línea en un texto se escribe con el marcado `\\` (13.6). TEXT tiene órdenes propias con barra invertida (13.6); son la forma en que TEXT interpreta su texto, no escapes de la cadena. Las cadenas en el encabezado del registro se escriben del mismo modo; esto pertenece a la forma externa y no cambia (16.1).
+- **Las cadenas** se escriben entre comillas dobles y no pueden abarcar varias líneas. Los caracteres entre comillas se toman tal como están; únicamente `"` se escribe `""`, como en `"say ""hi"""`. No hay escapes con barra invertida: `\` es un carácter ordinario, y no existen `\n` ni `\uXXXX`; los caracteres no ASCII se escriben directamente. No puede escribirse un salto de línea en una cadena; un salto de línea en un texto se escribe con el marcado `\\` (13.6). TEXT tiene órdenes propias con barra invertida (13.6); son la forma en que TEXT interpreta su texto, no escapes de la cadena. Las cadenas en el encabezado del registro se escriben del mismo modo, también en trozos; esto pertenece a la forma externa (16.1).
+- **Cadenas en trozos.** Dentro de paréntesis y corchetes, las cadenas separadas solo por espacios en blanco, saltos de línea incluidos, y comentarios son una sola cadena: los trozos se unen en orden, sin nada entre ellos. Cada trozo sigue siendo una cadena propia, cerrada en su línea. Cualquier otra cosa entre dos cadenas termina la primera: `("a", "b")` son dos valores, y `("a" 1)` es un error. Así, una cadena larga se escribe en varias líneas, en el encabezado del registro igual que en el cuerpo:
+
+  ```rnl
+  * @RNL(type="comment", anchor="#M1", text="Why is this pair this wide? A narrower "
+  *   "one keeps the same offset.") {}
+  ```
 - **Las matrices** se escriben `[value, value, …]`. Sus elementos son literales, y las matrices pueden anidarse.
 - **Los valores de verdad** son `true` y `false`.
 - No hay otros literales. Las enumeraciones se escriben como cadenas, como `axis="x"`; no hay `null`, ni mapas, ni valores construidos.
@@ -942,7 +949,7 @@ Una sentencia estándar es una sentencia en la forma estándar con texto libre a
 
 La sentencia estándar de cada palabra clave se enumera en el Anexo B.
 
-<!-- translated from en/ch05.md sha256:a1181f00cf8b -->
+<!-- translated from en/ch05.md sha256:785e4418dbe0 -->
 
 ## 5 Objetos y sentencias
 
@@ -1233,7 +1240,7 @@ R1 vdd out 10k
 - **Orden.** Los registros de autor se toman en el orden de 2.6: el texto propio del nivel, luego los registros escritos en el nivel desde fuera con `scope`. Dentro de un miembro, los objetos se numeran en el orden del token que los crea: el `(` de un punto, la palabra clave de los demás. Cuando un token crea un objeto por cada miembro de un conjunto (5.2.1), cada objeto tiene su propio número, en el orden de los miembros del conjunto. Los objetos en el cuerpo de un uso se numeran justo después del uso, en el orden del cuerpo, y así sucesivamente a través de usos anidados. Los números comienzan en 1.
 - **Dónde.** Los números pueden escribirse únicamente en registros con `type="generated"` que tengan el campo `numbering` y no tengan `scope` (2.6, 2.8). En cualquier otro lugar un número es un error: un registro de autor hace referencia a los objetos por nombre. Dentro de su registro, un número puede usarse antes del miembro que crea su objeto, igual que un nombre (6.7).
 - **Comprobación.** `numbering` contiene una comprobación de cómo se crean los objetos numerados. Por cada número, en orden, hay una línea:
-  - los tokens del miembro del registro, o del cuerpo de la definición, que crea el objeto, con todos sus segmentos (4.1), sin texto libre ni comentarios, separados por un espacio. Aquí un token es una unidad léxica: una palabra clave; una referencia, con sus terminales, subobjetos y subíndice, escrita sin espacios en blanco; una cadena o un número tal como están escritos; un nombre; `_`; o uno de `{ } ( ) [ ] , = ; =>`, o una parte de lugares de miembros (`:`, `end`, `-`, 5.2.3). Así, `&out @WIRE {#M1:1 (_, _) #R1:2}` da `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
+  - los tokens del miembro del registro, o del cuerpo de la definición, que crea el objeto, con todos sus segmentos (4.1), sin texto libre ni comentarios, separados por un espacio. Aquí un token es una unidad léxica: una palabra clave; una referencia, con sus terminales, subobjetos y subíndice, escrita sin espacios en blanco; una cadena o un número tal como están escritos, una cadena en trozos (3.7) entre un solo par de comillas; un nombre; `_`; o uno de `{ } ( ) [ ] , = ; =>`, o una parte de lugares de miembros (`:`, `end`, `-`, 5.2.3). Así, `&out @WIRE {#M1:1 (_, _) #R1:2}` da `&out @WIRE { #M1:1 ( _ , _ ) #R1:2 }`;
   - para un objeto en el cuerpo de un uso, la línea del uso va primero, formada del mismo modo tenga o no número el uso, luego un tabulador y los tokens del miembro del cuerpo, tal como lo escribe la definición;
   - cuando el token crea un objeto por cada miembro de un conjunto, siguen un tabulador y el manejador del miembro, escrito como una referencia: una instancia o red del anfitrión por su nombre; un terminal por su instancia y número de terminal, como `#M1:1`; un pin por su objeto y el nombre del pin, como `#X1::vdd_t`, o, sin nombre, por su terminal; la posición de un objeto, o un texto con clave, por el objeto seguido de `::position`, o por `::` y la clave; un objeto RNL por un nombre `%` que el nivel vincule a él, el vinculado primero en el orden de 2.6 cuando haya varios, cualquiera que sea el nombre con el que se escribió el conjunto; un objeto sin tal nombre por su número, o, como objeto local de un uso, por la referencia del uso, formada por estas mismas reglas, `::` y su nombre local: el nombre vinculado primero en el cuerpo de la definición cuando haya varios, también dentro de un miembro (en `%p = (0, 0) => %q` es `p`), cualquiera que sea el nombre con el que se escribió el conjunto, y a través del uso aplicado primero cuando varios usos lo tengan como objeto local. Un nombre se escribe tal cual cuando consta únicamente de letras ASCII, dígitos y `_`, y en caso contrario entre comillas dobles, con cada `"` duplicada (3.6). Por ejemplo, tras `%p = (0, 0); %q = %p; %s = {%q}`, la anotación que crea `%s @TEXT("x")` tiene la línea `%s @TEXT ( "x" )`, un tabulador y `%p`, y la comprobación `63807b18b9090c51`. Con `$D = @DEFINE(roles=["x"]) { %p = (0, 0) => %q }; %u = #M1 @AS $D; %s = {%u::q}`, la línea de `%s @TEXT("x")` termina con un tabulador y `%u::p`, y la comprobación es `073232bfa2642ff0`.
 
@@ -2963,7 +2970,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
   - `"star"`: una red es compartida por todos los miembros, y ningún par de miembros comparte ninguna otra red.
   - `"loop"`: al menos tres miembros. Dando la vuelta en orden, incluidos el último y el primero, cada dos contiguos comparten exactamente una red, todas estas redes difieren entre sí, y dos miembros no contiguos no comparten ninguna. Con dos miembros, `"loop"` produce una violación; escríbase `"parallel"`.
 
-<!-- translated from en/ch16.md sha256:86fc055bef0c -->
+<!-- translated from en/ch16.md sha256:b13da4ff652f -->
 
 ## 16 Archivos, versiones, paquetes y alias
 
@@ -2982,7 +2989,7 @@ Este capítulo trata la versión del lenguaje de un archivo, los paquetes y arch
   2. todos los registros se recortan según su forma externa y se leen sus encabezados del registro; este paso no depende de la versión;
   3. cuando el primer registro es el registro de encabezado, se lee su VERSION;
   4. los demás registros se analizan en esa versión.
-- **Partes que no dependen de la versión.** Los portadores de comentarios, la entrada `@RNL`, la forma del encabezado del registro y la forma de VERSION en el registro de encabezado no cambian en ninguna versión posterior; de otro modo un analizador no podría encontrar la versión. La compatibilidad con un nuevo anfitrión únicamente añade portadores y no cambia los existentes (2.2). El resto del registro de encabezado se lee en la versión declarada.
+- **Partes que no dependen de la versión.** Los portadores de comentarios, la entrada `@RNL`, la forma del encabezado del registro y la forma de VERSION en el registro de encabezado no cambian en ninguna versión posterior; de otro modo un analizador no podría encontrar la versión. La compatibilidad con un nuevo anfitrión únicamente añade portadores y no cambia los existentes (2.2). El resto del registro de encabezado se lee en la versión declarada. Las cadenas en trozos (3.7) son el único cambio de esta forma externa, hecho en una revisión de 0.4, como permiten las versiones 0.x: un lector anterior toma tal cadena por un error y pierde solo el registro que la contiene, o, en un cuerpo, solo el miembro.
 - **Sin registro de encabezado.** El registro de encabezado puede omitirse, y también VERSION en él. Un archivo incluido toma entonces la versión del archivo que lo incluye; un archivo principal toma la versión por defecto de la herramienta, con una indicación. Las herramientas deben escribir el registro de encabezado y la versión cuando guardan un archivo, de modo que los archivos escritos a mano pueden omitirlos y los archivos escritos por herramientas los llevan. Un archivo de paquete debe tener un registro de encabezado (16.2); sin VERSION toma la versión por defecto de la herramienta, igual que un archivo principal. Un paquete en línea tiene la versión del archivo en el que está escrito (16.2).
 - **Versión no admitida.** Cuando una herramienta no admite la versión de un archivo, no se interpreta nada del RNL de ese archivo, se informa de un error y el archivo se conserva tal cual al guardarlo; los demás archivos se interpretan como de costumbre.
 - Las implementaciones deben declarar las versiones que admiten (Principios 2.3). La versión del lenguaje, la versión de un paquete (`version=` de USE-PACKAGE) y la versión del anfitrión son tres cosas distintas. Cómo se escriben y emparejan las versiones de paquete está en 16.2. Un archivo de esta versión utiliza únicamente paquetes de esta versión: un archivo de paquete o un paquete de alias que declara otra versión del lenguaje, o que no declara ninguna y por ello se lee en una anterior, es un error en el USE-PACKAGE o USE-ALIASES que lo alcanza, directamente o mediante otros paquetes (16.2, 16.5).

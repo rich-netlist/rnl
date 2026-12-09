@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:5a7bc9e2125c -->
+<!-- translated from en/front.md sha256:c81e11f105dc -->
 # Norme du langage RNL, version 0.4
 
 RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. Il décrit comment le circuit est dessiné sous forme de schéma et ce que signifient ses parties, tandis que la netlist seule définit le circuit. Ce document est la norme de la version 0.4 du langage.
@@ -20,3 +20,4 @@ RNL (Rich Netlist) s’écrit dans les commentaires d’une netlist de circuit. 
 7. La vérification `numbering` de 5.9 est calculée avec FNV-1a au lieu de SHA-256. Dans un fichier écrit auparavant, les instructions numérotées sont inactives jusqu’à ce que ses niveaux soient résolus à nouveau.
 8. `hash` n’est plus qu’une indication d’outil ; la norme ne décrit plus ce qu’il couvre (17).
 9. La norme ne nomme plus de suffixes de fichier ; le langage dans lequel un fichier commence, et le fait qu’il soit ou non un fichier de paquet, sont des entrées fournies à l’outil (2.2, 2.7).
+10. Une chaîne longue s’écrit en morceaux : à l’intérieur des parenthèses et crochets, des chaînes séparées seulement par des espaces blancs et des commentaires forment une seule chaîne (3.7). Un en-tête d’enregistrement peut aussi en contenir : c’est le seul changement de la forme externe (16.1).
