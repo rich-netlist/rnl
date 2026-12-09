@@ -161,6 +161,30 @@ test("the comment files of a netlist are found among the files given, by what th
   await expect.poll(() => page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp");
 });
 
+test("an agent's comment with marks in the level's coordinates: the core makes them offsets from the anchor, and refuses what it cannot move", async ({ page }) => {
+  await start(page);
+  const amp = `* amp
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+* @RNL { #R1 @PLACE(4, 2) }
+.end
+`;
+  await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer: Buffer.from(amp) }));
+  const run = (args) => page.evaluate((a) => window.rnlViewer.run("comment-selection", a), args);
+  const written = await run({ text: "Too close", anchor: "#R1", by: "agent", marks: ["@RECTANGLE {(2, 0) (6, 4)}", "(4, 5) @TEXT(\"here\")"] });
+  expect(written).toMatchObject({ ok: true, result: { path: "amp.sp" } });
+  const comment = await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].comments.find((c) => c.text === "Too close"));
+  expect(comment).toMatchObject({ anchor: "#R1", by: "agent", origin: [4, 2] });
+  expect(comment.marks.map((mk) => [mk.kind, mk.points])).toEqual([["RECTANGLE", [[-2, -2], [2, 2]]], ["TEXT", [[0, 3]]]]);
+  // a statement that is no mark, a point that is not two numbers, an anchor not found: refused, nothing written
+  for (const [anchor, mark] of [["#R1", "@PLACE {(0, 0) (1, 1)}"], ["#R1", "@LINE {(4, $Y) (6, 4)}"], ["#R9", "@LINE {(0, 0) (1, 1)}"]]) {
+    const refused = await run({ text: "No", anchor, marks: [mark] });
+    expect(refused, mark).toMatchObject({ ok: false });
+    expect(refused.message, mark).toMatch(/RNL\d{4}/);
+  }
+  expect(await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].comments.filter((c) => c.text === "No"))).toEqual([]);
+});
+
 test("a netlist opened by its address looks for no comment file on the server", async ({ page }) => {
   const asked = [];
   page.on("request", (request) => { if (/comment\.rnl/i.test(request.url())) asked.push(request.url()); });

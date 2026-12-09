@@ -932,5 +932,6 @@
   "Arrow": "Flecha",
   "Point": "Punto",
   "{0} ({1})": "{0} ({1})",
-  "Draw a mark for a new comment": "Dibujar una marca para un comentario nuevo"
+  "Draw a mark for a new comment": "Dibujar una marca para un comentario nuevo",
+  "The marks are a list of at most {0} statements, such as @RECTANGLE {(0, 0) (4, 2)}.": "Las marcas son una lista de como máximo {0} sentencias, como @RECTANGLE {(0, 0) (4, 2)}."
 }

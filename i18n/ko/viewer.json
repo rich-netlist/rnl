@@ -932,5 +932,6 @@
   "Arrow": "화살표",
   "Point": "점",
   "{0} ({1})": "{0} ({1})",
-  "Draw a mark for a new comment": "새 댓글의 표시 그리기"
+  "Draw a mark for a new comment": "새 댓글의 표시 그리기",
+  "The marks are a list of at most {0} statements, such as @RECTANGLE {(0, 0) (4, 2)}.": "표시는 최대 {0}개 문장의 목록입니다. 예: @RECTANGLE {(0, 0) (4, 2)}"
 }

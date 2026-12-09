@@ -55,7 +55,7 @@
         { "id": "ascend", "label": "&Up to Parent Level", "keys": ["Ctrl+E", "Backspace"], "page": true, "agent": "run" },
         { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" },
         "-",
-        { "id": "comment-selection", "label": "Co&mment on Selection...", "keys": ["C"], "page": true, "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?" } } },
+        { "id": "comment-selection", "label": "Co&mment on Selection...", "keys": ["C"], "page": true, "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?", "marks": "any?" } } },
         { "id": "comment-rectangle", "label": "Comment with a Rec&tangle", "keys": ["R"], "check": true, "page": true, "with": "editComments", "agent": "person" },
         { "id": "comment-arrow", "label": "Comment with an A&rrow", "keys": ["A"], "check": true, "page": true, "with": "editComments", "agent": "person" },
         { "id": "comment-point", "label": "Comment with a P&oint", "keys": ["P"], "check": true, "page": true, "with": "editComments", "agent": "person" }

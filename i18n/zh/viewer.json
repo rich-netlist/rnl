@@ -933,5 +933,6 @@
   "Arrow": "箭头",
   "Point": "点",
   "{0} ({1})": "{0}（{1}）",
-  "Draw a mark for a new comment": "为新评论画标记"
+  "Draw a mark for a new comment": "为新评论画标记",
+  "The marks are a list of at most {0} statements, such as @RECTANGLE {(0, 0) (4, 2)}.": "标记是至多 {0} 条语句的列表，例如 @RECTANGLE {(0, 0) (4, 2)}。"
 }
