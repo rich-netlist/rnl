@@ -1,7 +1,8 @@
 //! An included file's top-level records are records of the level that includes it (6.1): at the
 //! place of the include line, in the order of their file (2.2), read with the aliases of their own
 //! file (16.5); a later file that binds a name again binds it anew from its place on, with a hint
-//! (6.6); a USE-PACKAGE among them is one of that level (6.1, 16.2).
+//! (6.6); a USE-PACKAGE among them is one of that level (6.1, 16.2); the packages of their file's
+//! header record reach their names (16.3).
 
 use std::path::Path;
 
@@ -111,6 +112,23 @@ fn a_spliced_record_is_read_with_the_aliases_of_its_own_file() {
     let r = read(&[("/w/top.sp", &top), ("/w/lib.inc", lib)]);
     let errors: Vec<_> = shown(&r).into_iter().filter(|d| d.0 == Severity::Error).collect();
     assert_eq!(errors, [(Severity::Error, codes::KEYWORD_UNKNOWN.to_string(), "top.sp".to_string(), 6)]);
+}
+
+#[test]
+fn a_spliced_record_finds_the_names_of_its_own_file_s_header_packages() {
+    // the package in the included file's header reaches the names of its own top-level records,
+    // spliced into the top level, but not the records the top file writes (16.3)
+    let lib = "* lib\n\
+               * @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"p\", version=\"1.0\", path=\"p.rnl\") }\n\
+               * @RNL { %d = $P_STYLE }\n";
+    let package = "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"p\", version=\"1.0\") }\n\
+                   @RNL { $P_STYLE = @DEFINE-STYLE { } }\n";
+    let top = "* top\nR1 a b 1k\n.include \"sub/lib.inc\"\n.end\n";
+    let r = read(&[("/w/top.sp", top), ("/w/sub/lib.inc", lib), ("/w/sub/p.rnl", package)]);
+    assert_eq!(shown(&r), []);
+    let top = "* top\nR1 a b 1k\n.include \"sub/lib.inc\"\n* @RNL { %e = $P_STYLE }\n.end\n";
+    let r = read(&[("/w/top.sp", top), ("/w/sub/lib.inc", lib), ("/w/sub/p.rnl", package)]);
+    assert_eq!(shown(&r), [(Severity::Error, codes::REF_NOT_FOUND.to_string(), "top.sp".to_string(), 4)]);
 }
 
 #[test]

@@ -620,7 +620,10 @@ impl<'p> Interp<'p> {
             MemberKey::M { rec, k, .. } if Some(*rec) == ctx.rec => *k,
             _ => usize::MAX,
         };
-        self.lookup_unit(prefix, name, u, false, ctx.scene)
+        // a record spliced from an included file reads its names with that file's header packages
+        // too (16.3), as the file's own top-level records
+        let roots = if ctx.text != u { self.units[ctx.text].level } else { None };
+        self.lookup_unit_from(prefix, name, u, false, ctx.scene, roots)
             .map(|b| Found::Binding(self.binding_in_effect(b, ctx.rec, k)))
     }
 
@@ -685,6 +688,21 @@ impl<'p> Interp<'p> {
         skip_own: bool,
         scene: Option<SceneId>,
     ) -> Option<Binding> {
+        self.lookup_unit_from(prefix, name, u, skip_own, scene, None)
+    }
+
+    /// [`Self::lookup_unit`], with the packages at the root those in effect at the level `roots`
+    /// when given: the file level of an included file whose records are spliced into `u`'s level,
+    /// whose header packages reach the names of its own top-level records (16.3, 6.1).
+    pub(crate) fn lookup_unit_from(
+        &mut self,
+        prefix: char,
+        name: &str,
+        u: UnitId,
+        skip_own: bool,
+        scene: Option<SceneId>,
+        roots: Option<LevelId>,
+    ) -> Option<Binding> {
         let key = (prefix, name.to_string());
         if self.units[u].kind == UnitKind::Package {
             if !skip_own {
@@ -739,7 +757,11 @@ impl<'p> Interp<'p> {
                 }
             }
         }
-        let mut roots: Vec<((usize, usize), UnitId)> = eff
+        let root_eff = match roots {
+            Some(file) => self.effective_packages(file),
+            None => eff.clone(),
+        };
+        let mut roots: Vec<((usize, usize), UnitId)> = root_eff
             .entries
             .iter()
             .filter_map(|e| match e.place {
