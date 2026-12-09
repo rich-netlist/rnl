@@ -20,3 +20,4 @@ RNL (Rich Netlist) is written in the comments of a circuit netlist. It describes
 8. `hash` is a tool's hint only; the standard no longer describes what it covers (17).
 9. The standard no longer names file suffixes; the language a file starts in, and whether it is a package file, are inputs to the tool (2.2, 2.7).
 10. A long string value is written in pieces: inside brackets, strings written as a value and separated only by white space and comments are one string (3.7). A record head may hold one too: the one change to the outer form (16.1).
+11. The header record of an included file fills in for the level that includes it: a package of a name that level has none of counts as written in its header record, its rules acting there too; of several included files that write one name, the first in the order of reading (16.3).
