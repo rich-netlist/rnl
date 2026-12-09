@@ -30,6 +30,7 @@ on:
   pull_request:
     paths:
       - "apps/local/**"
+      - "crates/rnl-viewer-serve/**"
       - "Cargo.lock"
       - ".github/workflows/local-windows-macos.yml"
   workflow_dispatch:
@@ -92,7 +93,7 @@ jobs:
         env:
           RNL_SITE_DIR: ${{ github.workspace }}/apps/web/dist
         run: |
-          cargo test --locked
+          cargo test --locked -p rnl-viewer-serve -p rnl-viewer-local
           cargo build --release --locked
           target/release/${{ matrix.exe }} --version
       # (Windows gives connections 16384 ports, 49152-65535, by default, as the runner has them: the program keeps a connection

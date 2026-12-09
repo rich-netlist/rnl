@@ -14,7 +14,7 @@ import { m, tr } from "../i18n.js";
 // the folders it was told to allow (the folder of each file opened, and the one above it). A library read in place
 // (units.js) is opened as on the desktop, from its manifest named on the command line, chosen with File › Open, or found in
 // the folder chosen with File › Open Library Folder; the program then allows exactly the folders the manifest names
-// (apps/local/src/library.rs), not the manifest's own.
+// (crates/rnl-viewer-serve/src/library.rs), not the manifest's own.
 
 import web, { useBundledPackages } from "./web.js";
 import { decodeText } from "../core/client.js";

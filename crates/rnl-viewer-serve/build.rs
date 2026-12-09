@@ -1,5 +1,5 @@
 //! Embeds the web viewer, so that the program is one file: every file under the directory `RNL_SITE_DIR` names, or
-//! `apps/web/dist` (what `node apps/web/build.mjs` writes), as an entry of the table `site.rs` in OUT_DIR, read by
+//! `apps/web/dist` of the repository (what `node apps/web/build.mjs` writes), as an entry of the table `site.rs` in OUT_DIR, read by
 //! `assets.rs`. Nothing is read at run time but what a user asks for: a program built with no site says so, and
 //! `--site DIR` serves a directory instead.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("cargo:rerun-if-env-changed=RNL_SITE_DIR");
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let site = env::var("RNL_SITE_DIR").map(PathBuf::from).unwrap_or_else(|_| manifest.join("../web/dist"));
+    let site = env::var("RNL_SITE_DIR").map(PathBuf::from).unwrap_or_else(|_| manifest.join("../../apps/web/dist"));
     println!("cargo:rerun-if-changed={}", site.display());
 
     let mut files = Vec::new();

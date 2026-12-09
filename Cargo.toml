@@ -14,6 +14,7 @@ members = [
     "crates/rnl-solve",
     "crates/rnl-cli",
     "crates/rnl-viewer-files",
+    "crates/rnl-viewer-serve",
     "bindings/runtime-wasm",
     "bindings/solver-wasm",
 ]

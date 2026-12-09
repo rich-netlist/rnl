@@ -539,6 +539,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rnl-viewer-serve"
+version = "0.6.5"
+dependencies = [
+ "rnl-files",
+ "rnl-runtime",
+ "rnl-solve",
+ "rnl-solver",
+ "rnl-view",
+ "rnl-viewer-files",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
