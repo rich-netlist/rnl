@@ -24,6 +24,7 @@ If you cannot unpack or write files, read the files below as they are; they are 
 - [references/language.md]({{site}}skill/rnl/references/language.md): the short guide to the language RNL 0.4
 - [references/packages.md]({{site}}skill/rnl/references/packages.md): the standard packages of series 0.4: definitions and their roles, symbols and pins, which symbol an instance gets, sets, the alias package `alias-zh` (generated from the package files)
 - [references/tools.md]({{site}}skill/rnl/references/tools.md): how to check and draw files: the `rnl` command, the npm package `@rich-netlist/runtime`, the web viewer, the desktop viewer
+- [references/comments.md]({{site}}skill/rnl/references/comments.md): comment records, the remarks of a review: their fields and marks, threads, and answering them with `rnl comment`
 - [references/good-drawings.md]({{site}}skill/rnl/references/good-drawings.md): how to write a file that a solver draws well: the points to write, the wiring rules, the common mistakes, and how to check the solved result
 - [examples/solver-cs-amp.sp]({{site}}skill/rnl/examples/solver-cs-amp.sp): a complete file written for a solver: a common-source stage with a resistive load and a load capacitor
 - [examples/two-stage-amp.sp]({{site}}skill/rnl/examples/two-stage-amp.sp): a complete file written for a solver: a two-stage op-amp, a five-transistor OTA and a common-source stage

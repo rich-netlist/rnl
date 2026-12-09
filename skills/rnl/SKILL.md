@@ -44,6 +44,7 @@ The header record says that the file is written in 0.4 and uses the whole standa
 ## Rules that save time
 
 - The netlist defines the circuit; RNL cannot change a device, a parameter or a connection. If a record contradicts the netlist, the netlist wins.
+- Records with `type="comment"` are remarks of a reviewer, not drawing: read [references/comments.md](references/comments.md) before you answer, resolve or write one, and change them with `rnl comment`.
 - Records with `type="generated"` are what a solver wrote back. Leave them as they are: the next solve replaces them as a whole. `rnl strip-generated FILE -o OUT` takes them out. To keep part of a result, copy those statements into a record of your own and change them there ([references/good-drawings.md](references/good-drawings.md#fine-tuning-a-solved-drawing)).
 - Put the header record `* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}` first in a file you write, below the title line of a SPICE netlist. Without the USE-PACKAGE, no standard symbol, rule or fill is in effect. An included file without a header record takes the version of the file that includes it.
 - **Files of 0.3.** The core from 0.6.0 reads only 0.4. To move a file of 0.3, run `rnl upgrade FILE -o DIR` of the last core release 0.5.x (see [references/tools.md](references/tools.md#moving-a-file-of-03-to-04)), read its report, and finish by hand what it leaves as a comment; then check the result with a current core. Do not rewrite a file of 0.3 by guessing.
@@ -58,6 +59,7 @@ The package has three parts: the core (this page, the tools and the packages), t
 | --- | --- |
 | **Core** | |
 | [references/tools.md](references/tools.md) | Standard Markdown retrieval; checking and rendering tools: the `rnl` command downloaded or built from source and the npm package `@rich-netlist/runtime`; moving files of 0.3 with `rnl upgrade`; the solver's settings, such as `lines_order` and `virtual_weight`; web links and page-to-viewer text transfer; and desktop viewer installation and launch |
+| [references/comments.md](references/comments.md) | Comment records: their fields and marks, threads, and answering a review with `rnl comment` |
 | [references/packages.md](references/packages.md) | The standard packages of series 0.4: packages, definitions with their roles, symbols with their pins, the default symbol rules, sets, and `alias-zh`. Generated from the package files, so it is in step with them |
 | [LICENSE.md](LICENSE.md) | The licences of what this package holds |
 | **Language guide** | |
