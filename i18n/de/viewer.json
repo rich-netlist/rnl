@@ -876,5 +876,17 @@
   "The document is being read. Try again once it is shown.": "Das Dokument wird gerade gelesen. Versuchen Sie es erneut, sobald es angezeigt wird.",
   "{0} is read only, so the comment was not written.": "{0} ist schreibgeschützt, daher wurde der Kommentar nicht geschrieben.",
   "Apply or discard the changes in the netlist first.": "Übernehmen oder verwerfen Sie zuerst die Änderungen in der Netzliste.",
-  "{0} changed on disk while the comment was written, so it was not written.": "{0} wurde während des Schreibens des Kommentars auf dem Datenträger geändert, daher wurde er nicht geschrieben."
+  "{0} changed on disk while the comment was written, so it was not written.": "{0} wurde während des Schreibens des Kommentars auf dem Datenträger geändert, daher wurde er nicht geschrieben.",
+  "Reply": "Antworten",
+  "Reopen": "Wieder öffnen",
+  "Resolve": "Erledigen",
+  "Edit": "Bearbeiten",
+  "Delete": "Löschen",
+  "Write a reply": "Antwort schreiben",
+  "Edit the comment": "Kommentar bearbeiten",
+  "Delete the comment": "Kommentar löschen",
+  "Its {0} replies are deleted with it, and the records are taken out of the file.": "Seine {0} Antworten werden mitgelöscht, und die Einträge werden aus der Datei entfernt.",
+  "Its record is taken out of the file.": "Sein Eintrag wird aus der Datei entfernt.",
+  "Your name": "Ihr Name",
+  "The name written with your comments and replies; it may stay empty": "Der Name, der mit Ihren Kommentaren und Antworten geschrieben wird; er darf leer bleiben"
 }

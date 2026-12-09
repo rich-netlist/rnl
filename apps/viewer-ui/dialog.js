@@ -320,6 +320,8 @@ function frame(title, text, action, cancel = true, others = []) {
     append(document.body, el);
     shown += 1;
     el.showModal();
+    // the agent API tells an agent that a command waits for the person (agent-api.js)
+    window.dispatchEvent(new Event("dialog-shown"));
     focus.focus();
     if (focus instanceof HTMLInputElement) focus.select();
     return new Promise((resolve) => {
