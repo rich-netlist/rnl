@@ -60,8 +60,11 @@ impl Interp<'_> {
         match package.place {
             Place::Level(at, _, _) => at == level,
             Place::Root(_, _) => {
+                // a package of a header record acts in the level of its file, or, filling in, in
+                // the level that includes the file (16.3)
                 let at = package.decl.as_ref().and_then(|decl| self.units[self.use_writer(decl)].level);
-                self.doc.file_level(at.unwrap_or(level)) == level
+                let file = self.doc.file_level(at.unwrap_or(level));
+                file == level || self.included_into(level).contains(&file)
             }
         }
     }

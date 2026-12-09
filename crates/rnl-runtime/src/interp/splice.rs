@@ -29,6 +29,10 @@ pub(crate) struct Splice {
     pub order: HashMap<UnitId, Vec<RecId>>,
     /// The place of each record of `order` in it.
     pub rank: HashMap<RecId, i64>,
+    /// For a level that files are included into, those file levels, in the order of reading (2.2):
+    /// by their include lines, a file before the files it includes. Their header records'
+    /// packages fill in for the level (16.3).
+    pub included: HashMap<LevelId, Vec<LevelId>>,
 }
 
 /// Whether a record's head declares `type="header"`, without reading it.
@@ -40,18 +44,20 @@ impl Interp<'_> {
     /// Plan the splices of the document (6.1): every included file level with a record other than
     /// its header records, read in a version this reading reads, splices those records into the
     /// level that includes it. A file of Verilog-A holds only header records outside its modules
-    /// (2.9), and is not spliced.
+    /// (2.9), and is not spliced. Every included file level, of Verilog-A too, is noted with that
+    /// level, for its header records' packages to fill in there (16.3).
     pub(crate) fn plan_splices(&mut self) {
         let mut by_target: HashMap<LevelId, Vec<LevelId>> = HashMap::new();
         for lv in 1..self.doc.levels.len() {
             let level = &self.doc.levels[lv];
-            if level.kind != LevelKind::File || level.parent.is_none() || self.doc.is_veriloga(&level.file) {
-                continue;
-            }
-            if !self.file_ok(lv) {
+            if level.kind != LevelKind::File || level.parent.is_none() || !self.file_ok(lv) {
                 continue;
             }
             let Some(target) = self.splice_target(lv) else { continue };
+            self.splice.included.entry(target).or_default().push(lv);
+            if self.doc.is_veriloga(&self.doc.levels[lv].file) {
+                continue;
+            }
             let u = self.level_unit[lv];
             let mut records = Vec::new();
             for rec in self.unit_recs[u].clone() {
@@ -94,6 +100,17 @@ impl Interp<'_> {
             }
             self.splice.order.insert(tu, order);
         }
+        let mut included = std::mem::take(&mut self.splice.included);
+        for (&target, files) in included.iter_mut() {
+            files.sort_by_cached_key(|&f| self.include_path(f, target));
+        }
+        self.splice.included = included;
+    }
+
+    /// The file levels included into the level `lv`, in the order of reading (2.2): those whose
+    /// header records' packages fill in for it (16.3).
+    pub(crate) fn included_into(&self, lv: LevelId) -> &[LevelId] {
+        self.splice.included.get(&lv).map_or(&[], Vec::as_slice)
     }
 
     /// The level that the records of the included file level `lv` are spliced into: the nearest
