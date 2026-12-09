@@ -1,4 +1,4 @@
-<!-- translated from en/front.md sha256:d8346f7bb30b -->
+<!-- translated from en/front.md sha256:fd1dbc27209a -->
 
 # RNL-Sprachstandard, Version 0.4
 
@@ -22,3 +22,4 @@ RNL (Rich Netlist) wird in den Kommentaren einer Schaltungsnetzliste geschrieben
 8. `hash` ist nur noch ein Hinweis eines Werkzeugs; der Standard beschreibt nicht mehr, was er abdeckt (17).
 9. Der Standard nennt keine Dateiendungen mehr; die Sprache, in der eine Datei beginnt, und ob sie eine Paketdatei ist, sind Eingaben an das Werkzeug (2.2, 2.7).
 10. Ein langer Zeichenkettenwert wird in Stücken geschrieben: Innerhalb von Klammern sind Zeichenketten, die als Wert geschrieben und nur durch Leerraum und Kommentare getrennt sind, eine Zeichenkette (3.7). Auch ein Eintragskopf darf eine solche enthalten: die einzige Änderung der äußeren Form (16.1).
+11. Der Kopfeintrag einer eingebundenen Datei ergänzt die Ebene, die sie einbindet: ein Paket eines Namens, von dem jene Ebene keines hat, zählt als in deren Kopfeintrag geschrieben, und seine Regeln wirken auch dort; schreiben mehrere eingebundene Dateien einen Namen, gilt die erste in der Lesereihenfolge (16.3).
