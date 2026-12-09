@@ -50,6 +50,8 @@ export const FILES = {
   "01-rc-lowpass": "tests/conformance/cases-0.4/from-0.2/01-rc-lowpass.sp",
   "03-five-transistor-ota": "tests/conformance/cases-0.4/from-0.2/03-five-transistor-ota.sp",
   "04-hierarchy": "tests/viewer/inputs/04-hierarchy.sp",
+  // a comment file of it, beside it (comment-files.js)
+  "04-hierarchy-comments": "tests/viewer/inputs/04-hierarchy.sp.comment.rnl",
   "10-constraints-and-priority": "tests/conformance/cases-0.4/from-0.2/10-constraints-and-priority.sp",
   "12-diagnostics": "tests/conformance/cases-0.4/from-0.2/12-diagnostics.sp",
   "17-line-styles": "tests/conformance/cases-0.4/from-0.2/17-line-styles.sp",

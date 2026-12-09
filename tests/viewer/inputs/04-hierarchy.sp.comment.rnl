@@ -1,0 +1,4 @@
+* comments for 04-hierarchy.sp
+.include "04-hierarchy.sp"
+* @RNL(type="header") { @VERSION("0.4")}
+* @RNL(type="comment", anchor="#X1", id="k3f9ab", by="reviewer", time="2026-12-09T10:02Z", text="Why here?") {}

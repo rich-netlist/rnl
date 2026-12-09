@@ -62,7 +62,8 @@ find apps/viewer-ui -name '*.js' -print0 | xargs -0 -n 1 node --check
 | `syntax.js` | Highlighting the host statements and the RNL records. |
 | `edits.js` | Per-file editor text, applied text, saved snapshot and underlying source baseline; dirty/unapplied marks and the overlays to build or solve. |
 | `navigation.js`, `window-session.js` | The common navigation entry point and new-window session handoff (see [Navigation and new windows](#navigation-and-new-windows)). |
-| `comment-files.js` | Writing comment records (2.10) at the user's request, the one way the page changes them, which the comments panel calls (`writeComment`), and the file a new comment goes into (`commentTarget`); see [Comments and comment files](#comments-and-comment-files). |
+| `comment-files.js` | Writing comment records (2.10) at the user's request, the one way the page changes them, which the comments panel calls (`writeComment`), the file a new comment goes into (`commentTarget`), and the comment files of the document shown (`commentFiles`); see [Comments and comment files](#comments-and-comment-files). |
+| `comment-names.js` | The names of comment files, `<source>.comment.rnl` and `<source>.<label>.comment.rnl`, and the candidates among a folder's names for a netlist, at most 32 (`candidates`); it imports nothing, so node tests it alone. |
 | `editor.js` | Editing the text: the netlist pane switched to edit, a text box and line numbers for each file, the state above the text, Apply Changes, Save and Save As, and asking before changes not saved are left (see [Editing the text](#editing-the-text)). |
 | `problems.js` | The problems list, its counts by severity (switches that show only the rows of a severity) and the coloured line numbers; the geometry hints of the level shown are rows of the list (see below); each row names its kind. For the reading of one file, the All Files switch and Check All Files. |
 | `file-checks.js` | The problems of each file of a document read one file at a time, as its own reading gave them, for All Files, and Edit › Check All Files, which reads the files not read yet (see [Reading the file shown alone](#reading-the-file-shown-alone)). |
@@ -349,6 +350,12 @@ The core writes the change into the text of that one file (`shell.editComments`:
 - **Nothing is written** while the editor holds changes not applied, while a document is being read, or into a file read only; a refusal of the core comes back as it is, with its `code` and `diagnosticName`.
 
 A new comment goes into the file shown (`commentTarget()`, `{ kind, path, label, exists, writable, sealed }`, with the window event `comment-target-changed` when it changes). A comment file, `<source>.comment.rnl` or `<source>.<label>.comment.rnl`, is a netlist that includes the netlist it is about and holds comment records: the viewers' own convention, not the language's (`isCommentFile`). The core makes its first text (`shell.commentFile(source, dialect)`).
+
+Each document shown is looked at for its comment files (`commentFiles()`, `{ role, netlist, files, more }`, with the window event `comment-files-changed`):
+
+- **A netlist** (`role: "netlist"`) has as comment files those of its folder whose names say they are about it: the shell lists the names that end in `.comment.rnl`, in any case (`shell.commentNames`), and of those named for the netlist, the source part compared as the file system compares names, at most 32 are candidates, the one without a label first and then by name, with `more` when there were more. A candidate is a comment file only when the core, reading it alone, finds that it includes beside it the netlist shown, that very file (`shell.confirmCommentFile`): on the desktop and in the local program the same file on disk, links followed; on the web the same file among those given. The web page lists only the files it was given and never asks a server for a name.
+- **A comment file** (`role: "comment-file"`) is about the netlist it includes beside it; its folder is not listed.
+- **Its format** is the netlist's, as if the user had chosen it for the comment file (`setDefaultFormats` in `formats.js`), unless the user chose another. The core never takes a comment file for a package, not even one in a package folder.
 
 ## The objects not drawn
 

@@ -200,6 +200,14 @@
  * @property {(source: string, dialect: "spice" | "spectre") => Promise<string>} [commentFile] The text of a new comment
  *   file for the netlist `source`, a path from the comment file, in `dialect`, as the core writes it: a title, the
  *   include of the source and the header record.
+ * @property {(source: Source, path: string) => Promise<{ names: string[], caseless: boolean }>} [commentNames] The names
+ *   of the files beside the netlist at `path` of `source` (as source-path.js names it) that end in `.comment.rnl`, in any
+ *   case, and whether the file system compares names without case (comment-files.js): the desktop's and the local
+ *   program's of the folder on disk, the local program's only in a folder it allows; the web's among the files it was
+ *   given, never asked of a server.
+ * @property {(source: Source, candidate: string, netlist: string, format: string | null) => Promise<boolean>} [confirmCommentFile]
+ *   Whether the file at `candidate`, which the core reads alone in `format`, includes beside it the netlist at `netlist`,
+ *   that very file: on a disk the same file, the links followed; in the web's workspace the same path.
  * @property {(title: string) => void} [setTitle] Name the window `title`, as the page writes it (window-title.js),
  *   where the page's own title does not name it: the desktop's. Without it the page's title is set.
  * @property {(dirty: boolean) => void} [setDirty] Tell the platform that files have changes that are not

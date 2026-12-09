@@ -27,6 +27,7 @@ import { entrySource } from "../visit-source.js";
 import { unitOf, withUnit } from "../units.js";
 import { outdatedLayouts } from "../state.js";
 import { chooseFormat, fileFormats } from "../formats.js";
+import { isCommentFile } from "../comment-names.js";
 import { DEFAULT_CATALOG, readCatalog, readPublicPackage, latestPackages } from "../public-packages.js";
 
 /** How long a server may send nothing, before or during its answer, until a fetch is given up (ms). */
@@ -1543,6 +1544,28 @@ export default {
   },
   /** The text of a new comment file for the netlist `source`, a path from it, in `dialect` (comment-files.js). */
   commentFile: async (source, dialect) => (await someCore()).commentFile(source, dialect),
+  /**
+   * The names of the comment files beside the netlist at `path` of `source` (comment-files.js): among the files the page
+   * was given, chosen, dropped, in a folder, a project's or a manifest's, and the Library's, never asked of a server. The
+   * workspace's names compare with their case.
+   */
+  async commentNames(source, path) {
+    const dir = path.slice(0, path.lastIndexOf("/") + 1);
+    const given = [...(source?.files?.keys?.() ?? []), ...Object.keys(source?.snapshot ?? {}), ...Object.keys(source?.external?.files ?? {}), ...poolTexts.keys()];
+    const names = new Set(given.filter((p) => p.startsWith(dir) && !p.slice(dir.length).includes("/")).map((p) => p.slice(dir.length)));
+    return { names: [...names].filter(isCommentFile).sort(), caseless: false };
+  },
+  /**
+   * Whether the file at `candidate`, read alone by the core in `format`, includes beside it the netlist at `netlist`:
+   * what it includes is what the core asks for and does not get (comment-files.js).
+   */
+  async confirmCommentFile(source, candidate, netlist, format) {
+    const text = (source?.files?.has?.(candidate) ? await source.read(candidate, false) : null)
+      ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate] ?? poolTexts.get(candidate) ?? null;
+    if (text === null) return false;
+    const outline = await (await someCore()).outline({ entry: candidate, files: { [candidate]: text }, ...(format ? { formats: { [candidate]: format } } : {}) });
+    return outline.missing.includes(netlist);
+  },
   /** Download the files: the web cannot write them where they were read from (decision 0011). */
   async save(source, files) {
     for (const f of files) download(f.name.split("/").pop(), f.text);

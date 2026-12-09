@@ -346,6 +346,8 @@ fn main() {
             reading::file_symbols,
             comments::edit_comments,
             comments::comment_file,
+            comments::comment_names,
+            comments::confirm_comment_file,
             set_title,
             unplaced_drawings,
             save_files,

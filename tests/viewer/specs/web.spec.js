@@ -132,6 +132,37 @@ test("the web core supplies semantic lines and the actual parent symbol", async 
   await expect(page.locator('.symbol-pin-marks')).toBeHidden();
 });
 
+test("the comment files of a netlist are found among the files given, by what the core finds they include", async ({ page }) => {
+  await start(page);
+  const comment = (name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(`* comments for amp.sp\n.include "amp.sp"\n`) });
+  // in the Library: two that include it, one of another netlist's name, one that includes another file, one in capitals
+  await page.locator("#include-input").setInputFiles([
+    comment("amp.sp.comment.rnl"), comment("amp.sp.agent.comment.rnl"), comment("other.sp.comment.rnl"), comment("AMP.SP.comment.rnl"),
+    { name: "amp.sp.wrong.comment.rnl", mimeType: "text/plain", buffer: Buffer.from(`* c\n.include "other.sp"\n`) },
+  ]);
+  await expect(page.getByRole("button", { name: "Exclude amp.sp.comment.rnl", exact: true })).toBeVisible();
+  const changed = page.evaluate(() => new Promise((resolve) => window.addEventListener("comment-files-changed", resolve, { once: true })));
+  await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer: Buffer.from("* amp\nR1 a 0 1k\n.end\n") }));
+  await changed;
+  expect(await page.evaluate(async () => (await import("./comment-files.js")).commentFiles())).toEqual({
+    role: "netlist", netlist: { path: "/amp.sp", name: "amp.sp" }, more: false,
+    files: [
+      { path: "/amp.sp.comment.rnl", name: "amp.sp.comment.rnl", label: null },
+      { path: "/amp.sp.agent.comment.rnl", name: "amp.sp.agent.comment.rnl", label: "agent" },
+    ],
+  });
+});
+
+test("a netlist opened by its address looks for no comment file on the server", async ({ page }) => {
+  const asked = [];
+  page.on("request", (request) => { if (/comment\.rnl/i.test(request.url())) asked.push(request.url()); });
+  await page.goto(`${process.env.RNL_WEB_URL}/?url=samples/cases/04-hierarchy.sp`);
+  await shown(page);
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentFiles().role)).toBe("netlist");
+  expect((await page.evaluate(async () => (await import("./comment-files.js")).commentFiles())).files).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
 test("Auto Include resolves indexed library subcircuits, warns on conflicts and reloads the library", async ({ page }) => {
   await start(page);
   const cell = ".subckt cell p n\nR1 p n 1k\n.ends\n";

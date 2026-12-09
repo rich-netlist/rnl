@@ -424,6 +424,16 @@ export default {
    * page asks once a second, which tells the program that it is still open, and how many files have changes saved
    * nowhere (the program does not stop while there are).
    */
+  // the comment files beside a netlist read from the machine (comment-files.js): the names of its folder, in a folder the
+  // program allows only, and the core's answer on disk; a netlist the page was given is looked at as the web page does
+  commentNames: (source, path) =>
+    machineFiles.has(path)
+      ? api(`api/comment-names?${new URLSearchParams({ dir: path.slice(0, path.lastIndexOf("/")) || "/" })}`)
+      : shared.commentNames(source, path),
+  confirmCommentFile: async (source, candidate, netlist, format) =>
+    machineFiles.has(netlist)
+      ? (await api("api/comment-file", { method: "POST", body: { candidate, source: netlist, format: format ?? null } })).confirmed === true
+      : shared.confirmCommentFile(source, candidate, netlist, format),
   fileChanges: (since) => api(`api/changes?since=${since}&unsaved=${new Set([...dirtyPaths(), ...unappliedPaths()]).size}`),
   /** A format chosen for a file of the machine is kept for the next start, as the desktop keeps it. */
   keepsFormat: (path) => machineFiles.has(path),

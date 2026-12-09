@@ -9,6 +9,7 @@ use crate::{files, library, settings};
 use rnl_edit::comments::{CommentOp, Stamp};
 use rnl_edit::replace::{Failure, Reading};
 use serde_json::{json, Value};
+use std::path::Path;
 use tauri::State;
 
 /// The time of a change, in whole seconds since 1970-01-01 UTC, and the seed a new `id` is drawn from: the page's, as
@@ -64,4 +65,25 @@ pub async fn edit_comments(
 #[tauri::command]
 pub fn comment_file(source: String, dialect: String) -> Result<String, Value> {
     rnl_edit::comments::comment_file(&source, &dialect).map_err(refusal)
+}
+
+/// The names of the comment files of the folder `dir`, those that end in `.comment.rnl` in any case, and whether the
+/// file system compares names without case (`rnl_viewer_files::comment_files`): the page tells the candidates of a
+/// netlist among them.
+#[tauri::command]
+pub async fn comment_names(dir: String) -> Value {
+    let names = tauri::async_runtime::spawn_blocking(move || rnl_viewer_files::comment_files::names(Path::new(&dir)))
+        .await
+        .unwrap_or_default();
+    json!({ "names": names, "caseless": rnl_viewer_files::comment_files::CASELESS })
+}
+
+/// Whether the file at `candidate`, read alone in `format`, includes beside it the netlist at `source`, that very file.
+#[tauri::command]
+pub async fn confirm_comment_file(candidate: String, source: String, format: Option<String>) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        rnl_viewer_files::comment_files::confirms(Path::new(&candidate), Path::new(&source), format.as_deref())
+    })
+    .await
+    .unwrap_or(false)
 }
