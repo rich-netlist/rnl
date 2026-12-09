@@ -876,5 +876,17 @@
   "The document is being read. Try again once it is shown.": "ドキュメントを読み込み中です。表示されてからもう一度試してください。",
   "{0} is read only, so the comment was not written.": "{0} は読み取り専用のため、コメントは書き込まれませんでした。",
   "Apply or discard the changes in the netlist first.": "先にネットリストの変更を適用するか破棄してください。",
-  "{0} changed on disk while the comment was written, so it was not written.": "コメントの書き込み中に {0} がディスク上で変更されたため、書き込まれませんでした。"
+  "{0} changed on disk while the comment was written, so it was not written.": "コメントの書き込み中に {0} がディスク上で変更されたため、書き込まれませんでした。",
+  "Reply": "返信",
+  "Reopen": "再度開く",
+  "Resolve": "解決",
+  "Edit": "編集",
+  "Delete": "削除",
+  "Write a reply": "返信を書く",
+  "Edit the comment": "コメントを編集",
+  "Delete the comment": "コメントを削除",
+  "Its {0} replies are deleted with it, and the records are taken out of the file.": "{0} 件の返信も一緒に削除され、レコードはファイルから取り除かれます。",
+  "Its record is taken out of the file.": "レコードはファイルから取り除かれます。",
+  "Your name": "名前",
+  "The name written with your comments and replies; it may stay empty": "コメントや返信と一緒に書き込まれる名前。空のままでもかまいません"
 }
