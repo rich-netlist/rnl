@@ -27,6 +27,10 @@ rnl strip-generated FILE -o OUT   write FILE without its type="generated" record
 rnl write REQUEST.json -o OUT     write an edit transaction's ops into its netlist
 rnl replace-records FILE --level TITLE --records RECORDS (-o DIR | --in-place)
                                   replace the RNL records of one level with the records in RECORDS
+rnl comments FILE [options]       print the comments of each level, in threads, with what each is
+                                  about and where that is drawn
+rnl comment ACTION … [options]    write one change to the comments of a file: new, add, reply,
+                                  resolve, reopen, edit or delete
 
 FILE is a SPICE netlist, a Spectre netlist or a package file (.rnl), which is checked on its own;
 catalog takes none. Without --dialect or --format, a netlist is SPICE or Spectre by its lines: the
@@ -274,6 +278,42 @@ replaced the records of amp in lib/amp.inc: 2 removed, 1 added
 Every record of the level in its file goes, the ones an author wrote and the solver's (`type="generated"`, and one written for the level with `scope=` above it in the same file); the records given are written at the end of the level's own text, behind the comment marker the file uses for RNL (`*`, or `//` in Spectre's dialect), in the file's line endings. The header record, the comment records (`type="comment"`, 2.10), the records of every other level, every host statement and comment, and every byte of every other file stay. Nothing is merged into the records that were there, and no revision is kept. RECORDS with nothing in it only takes the old records out. It works on files of the language 0.4; a file of another version is refused, as below.
 
 It refuses, writing nothing, printing `error: RNL8xxx short-name: the reason` on the standard error and exiting with 1, where the level cannot take the records or they do not read: no level has the title (RNL8403) or several do (RNL8404); the level has no place for a record, as its text lies in a region written to be encrypted (`.prot` ... `.unprot`, RNL8405), in a host region excluded from writing (RNL8406) or in a library section the netlist lacks (RNL8407); the records would come before the header record of their file (RNL8408); the file declares a language version that is not interpreted (RNL8409); or the records given do not read (RNL8410, RNL8411): the netlist is read again with the new text, and an error in the new lines refuses, with the line of the records given. A file or arguments that cannot be read exit with 2, as in the other commands.
+
+## comments
+
+`rnl comments FILE [--level TITLE] [--json]` lists the comment records (`type="comment"`, 2.10) of each level of the netlist FILE that has one, or of the level `--level` names: a line for the level, with its counts, then each thread, a comment and the replies to it indented under it. A comment's line gives its `id`, `open` or `resolved`, what it is about and where that is drawn (the level, `#R1 at (0, 0)`, or an anchor not found or without a position), who wrote it, when, its file and line, and how many marks its body has; its words follow, a line break of `text` (`\\`) a new line. A reply to an `id` the level does not have is a thread of its own, marked so; so is the first comment of a cycle of replies, which no other thread reaches, marked `reply to ID`. `--json` gives, for each level, its title and its comments as `rnl view` gives them (`Level::comments`): the anchor, what it names, the origin of the marks and the marks.
+
+```text
+$ rnl comments review.sp
+review.sp · 2 comments, 1 open
+  k3f9ab · resolved · #R1 at (0, 0) · reviewer · 2026-12-07T10:02Z · review.sp:4 · 1 mark
+    Why 1k here?
+    p2q8zz · open · agent · 2026-12-07T10:20Z · review.sp:8
+      It sets the gain
+```
+
+`rnl comment` writes one change to the comments of one file, at the user's request (17), as `rnl_edit::comments` writes it:
+
+```text
+rnl comment new SOURCE --out FILE
+rnl comment add --into FILE --text TEXT [--level TITLE] [--scope SUBCKT] [--anchor REF] [--by NAME] [--mark GRAPHIC]…
+rnl comment reply ID --into FILE --text TEXT [--by NAME]
+rnl comment resolve ID --into FILE
+rnl comment reopen ID --into FILE
+rnl comment edit ID --into FILE --text TEXT
+rnl comment delete ID --into FILE
+```
+
+`--into FILE` is needed: the file changed, written over in the encoding it was read in. It is the netlist itself, or a comment file that includes it, which `rnl comment new SOURCE --out FILE` writes: a title, the include of SOURCE by its path from the directory of FILE, and a header record, in the dialect of SOURCE or `--dialect`; FILE that is there already is not written over (RNL8042). The command knows no name for a comment file and has no default: where it is kept and what it is called is for the user or the tool that calls it. `add` writes a new comment at the end of the level `--level` names, the file level by default, with `--scope`, `--anchor`, `--by` and a mark of its body for each `--mark`, such as `--mark '@RECTANGLE {(-2, -3) (10, 6)}'`; `reply` answers the comment ID, at the end of its level; `resolve` and `reopen` set its status; `edit` gives it new words; `delete` takes it out, and the replies to it stay. A new comment has a new `id`, which the command prints, and the time, UTC to the minute; `resolve`, `reopen` and `edit` set `modified` to it.
+
+```text
+$ rnl comment add --into review.sp --anchor '#R1' --text 'Why 1k here?' --by reviewer
+added the comment k3f9ab to review.sp
+$ rnl comment resolve k3f9ab --into review.sp
+resolved k3f9ab in review.sp
+```
+
+It refuses, writing nothing, printing `error: RNL84xx short-name: the reason` on the standard error and exiting with 1, where no comment of FILE has the ID (RNL8412); the comment is in another file, such as the netlist a comment file includes (RNL8413); the level is in another file, where a comment file names a subcircuit of its netlist with `--scope` (RNL8414); a field does not fit on a line (RNL8415); the level has no place for a record (RNL8416); or the comment does not read, such as a mark that is not a graphic (RNL8417). An empty `--text` is RNL8604. Arguments that do not read exit with 2: an action that is not one of these or the wrong arguments for it (RNL8041), a needed option left out (RNL8036), an option of another action (RNL8011).
 
 ## Tests
 

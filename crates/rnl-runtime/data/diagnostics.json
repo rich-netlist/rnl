@@ -4159,6 +4159,24 @@
    "sections": []
   },
   {
+   "number": "RNL8041",
+   "name": "cli-comment-args",
+   "severity": "error",
+   "message": "[rnl comment takes one of {actions}, such as {example} | rnl comment takes one of {actions}, not {action} | rnl comment {action} takes {what}, such as {example}]",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
+   "number": "RNL8042",
+   "name": "cli-out-exists",
+   "severity": "error",
+   "message": "{file} is there already: rnl comment new writes a new file only",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
    "number": "RNL8100",
    "name": "solve-cancelled",
    "severity": "error",
