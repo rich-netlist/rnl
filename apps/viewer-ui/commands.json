@@ -91,6 +91,7 @@
         { "id": "toggle-origins", "label": "Show Registration &Points", "check": true, "page": true },
         { "id": "toggle-flylines", "label": "Show Fl&ylines", "keys": ["L"], "check": true, "page": true },
         { "id": "toggle-net-labels", "label": "Show Net Na&mes", "keys": ["N"], "check": true, "page": true },
+        { "id": "toggle-comment-marks", "label": "Show Comment Mar&ks", "check": true, "page": true },
         {
           "label": "&Language",
           "english": "Language",
@@ -111,6 +112,7 @@
             { "id": "panel-usages", "label": "&Usage", "keys": ["5"], "page": true, "check": true },
             { "id": "panel-unplaced", "label": "Not &Drawn", "keys": ["6"], "page": true, "check": true },
             { "id": "panel-solve", "label": "S&olve", "keys": ["7"], "page": true, "check": true },
+            { "id": "panel-comments", "label": "&Comments", "keys": ["8"], "page": true, "check": true },
             "-",
             { "id": "panel-hide", "label": "H&ide" }
           ]

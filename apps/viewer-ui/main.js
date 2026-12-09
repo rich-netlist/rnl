@@ -29,6 +29,8 @@ import { startSolvePanel } from "./solve.js";
 import { finishStartup, revealViewer, stylesReady } from "./startup.js";
 import { current, doc, path, selected } from "./state.js";
 import { renderUnplaced } from "./unplaced.js";
+import { startCommentMarks } from "./comment-marks.js";
+import { startComments } from "./comments.js";
 import { setSemanticsOnly, setRnlOnly } from "./text.js";
 import { $, load, save, startSettings } from "./util.js";
 
@@ -53,6 +55,9 @@ async function start() {
   setSidebar(phone.matches ? false : load("sidebar-shown", true));
   setProblems(lowPhone.matches ? false : load("problems-shown", true), !lowPhone.matches);
   startSolvePanel();
+  // the comments: their marks drawn unless the user hid them, resolved threads hidden unless shown (comment-marks.js, comments.js)
+  startCommentMarks();
+  startComments();
   setPane(load("side-pane", "netlist"));
   setShowFailed(load("show-failed", true));
   setSemanticsOnly(load("semantics-only", false));

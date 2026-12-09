@@ -10,7 +10,7 @@ const panelKeys = new Set();
 function rememberPanelKey(event) {
   if (!document.body.classList.contains("starting") || new URLSearchParams(location.search).get("embed") === "1") return;
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-7]$/.test(event.key)) return;
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-8]$/.test(event.key)) return;
   if (!(event.target instanceof Element) || event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog')) return;
   panelKeys.delete(event.key);
   panelKeys.add(event.key);
