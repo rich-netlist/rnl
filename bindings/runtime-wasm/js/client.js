@@ -44,6 +44,12 @@ export { coreVersion, fileResultFormat } from "./version.js";
  *   that holds the level: the path of that file and its new text. Rejects with the core's message, which
  *   begins with the kind of the refusal, when the level is not found, has no place for a record, or the
  *   records given do not read.
+ * @property {(request: import("./core.js").EditCommentsRequest) => Promise<import("./core.js").Commented>}
+ *   editComments Make one change to the comments of a file: its path, its new text and the `id` of the
+ *   comment written or changed. Rejects with the core's message, which begins with the kind of the
+ *   refusal, with code and diagnosticName added to the Error.
+ * @property {(source: string, dialect: "spice" | "spectre") => Promise<string>} commentFile The text of
+ *   a new comment file for the netlist `source`, a path from the comment file.
  * @property {(request: import("./core.js").CatalogRequest) => Promise<object>} catalog List the
  *   symbols, definitions and sets of the packages the core has, the bundled ones and those of the
  *   request's package directories (catalog.d.ts).
@@ -174,6 +180,8 @@ export function startCore(options = {}) {
     symbols: (request) => send(request, "symbols"),
     write: (request) => send(request, "written"),
     replaceRecords: (request) => send(request, "replaced"),
+    editComments: (request) => send(request, "commented"),
+    commentFile: (source, dialect) => send({ comment_file: { source, dialect } }, "comment_file"),
     catalog: (request) => send(request, "catalog"),
     drawings: (request) => send(request, "drawings"),
     library: (request) => send(request, "library"),

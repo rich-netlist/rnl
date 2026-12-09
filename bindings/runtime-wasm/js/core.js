@@ -1,7 +1,8 @@
 // The core as WebAssembly: the module the binding builds (rnl_runtime_wasm.wasm), behind one call
 // that takes a request and returns the Document, or its outline, for a write the netlist written
 // and its Document,
-// for a replace-records request the file of a level with the level's records replaced, for a catalog
+// for a replace-records request the file of a level with the level's records replaced, for a comment
+// change the file with its comments changed, for a comment-file request a new comment file, for a catalog
 // request the catalog of the packages the core has, or for a drawings request the drawings of
 // objects an earlier build kept. The call is synchronous, so
 // the web viewer runs it in a Worker (worker.js); the tests run it in Node.
@@ -101,6 +102,47 @@
  */
 
 /**
+ * A change to the comment records (2.10) of a file, at the user's request: a new comment at the end of
+ * a level, a reply, `status` set, new words, or the comment taken out (its replies stay).
+ *
+ * @typedef {{ op: "add-comment", level?: string, scope?: string, anchor?: string, text: string, by?: string, marks?: string[] }
+ *   | { op: "reply", to: string, text: string, by?: string }
+ *   | { op: "set-status", id: string, status: "open" | "resolved" }
+ *   | { op: "edit-text", id: string, text: string }
+ *   | { op: "delete-comment", id: string }} CommentOp
+ */
+
+/**
+ * What to change: the comments of the file at `entry`, read among `files` as a build reads it. The
+ * module has no system time and no randomness, so the caller gives both.
+ *
+ * @typedef {object} EditCommentsRequest
+ * @property {CommentOp} edit_comments The change.
+ * @property {{ seconds: number, seed: number }} stamp `seconds`: the time of the change, in whole
+ *   seconds since 1970-01-01 UTC, written to the minute as `time=` or `modified=`; `seed`: a whole
+ *   number a new `id` is drawn from.
+ * @property {string} entry The path of the file whose comments change, as the frontend names it.
+ * @property {Record<string, string>} [files] The texts of the workspace by path, the entry's among them.
+ * @property {string[]} [pool]
+ * @property {string[]} [package_dirs]
+ * @property {string[]} [search_paths]
+ * @property {"spice" | "spectre"} [dialect]
+ * @property {Record<string, string>} [formats]
+ * @property {boolean} [std]
+ * @property {string} [std_version]
+ */
+
+/**
+ * The file a comment change changed: its path as the workspace names it, normalized, its new text, in
+ * which only the comment records named changed, and the `id` of the comment written or changed.
+ *
+ * @typedef {object} Commented
+ * @property {string} path
+ * @property {string} text
+ * @property {string} id
+ */
+
+/**
  * What to list: the catalog of the packages the core has, those of `package_dirs` among `files`
  * and the bundled ones, the standard series (catalog.d.ts).
  *
@@ -171,6 +213,13 @@
  *   the refusal, such as `RNL8405 writeback-replace-region-encrypted: ...`: the level is not found, or
  *   not one, has no place for a record (in a region written to be encrypted), or the records given
  *   do not read (the netlist is read again with them, and no error may lie in their lines).
+ * @property {(request: EditCommentsRequest | string) => Commented} editComments Make one change to the
+ *   comments of a file and give its new text. Throws an Error when it refuses, with a message that
+ *   begins with the kind of the refusal, such as `RNL8412 writeback-comment-not-found: ...`, and with
+ *   code and diagnosticName added to that Error.
+ * @property {(source: string, dialect: "spice" | "spectre") => string} commentFile The text of a new
+ *   comment file: a title, the include of the netlist `source`, a path from the comment file, and the
+ *   header record. Throws as editComments does.
  * @property {(request: CatalogRequest | string) => object} catalog List the symbols, definitions and
  *   sets of the packages the core has, as a catalog request asks.
  * @property {(request: DrawingsRequest | string) => object[]} drawings The drawings of the objects a
@@ -186,8 +235,9 @@
  *   as a browser gives them (each path's first part the folder included, or a file given alone) that the Library lists,
  *   as every viewer lists a folder included; the folders that had more files than are listed, by name; and how many
  *   files a folder brings in at most.
- * @property {(request: Request | WriteRequest | ReplaceRecordsRequest | CatalogRequest | DrawingsRequest | string) => object} respond
+ * @property {(request: Request | WriteRequest | ReplaceRecordsRequest | EditCommentsRequest | CatalogRequest | DrawingsRequest | string) => object} respond
  *   The core's answer as it gives it: `{ document }`, `{ outline }`, `{ file }`, `{ symbols }`, `{ snapshot }`, `{ written }`, `{ replaced }`,
+ *   `{ commented }`, `{ comment_file }`,
  *   `{ catalog }`, `{ drawings }`, `{ library }`, `{ formats }`, `{ bundled }`, `{ folders }` or `{ error }`. Throws only when the core stops.
  */
 
@@ -202,6 +252,8 @@ const ASKS = {
   symbols: "a symbols request",
   written: "a write",
   replaced: "a replace-records request",
+  commented: "a comment change",
+  comment_file: "a comment-file request",
   catalog: "a catalog request",
   drawings: "a drawings request",
   library: "a library update",
@@ -321,6 +373,8 @@ export async function loadCore(wasm) {
     symbols: (request) => part(request, "symbols"),
     write: (request) => part(request, "written"),
     replaceRecords: (request) => part(request, "replaced"),
+    editComments: (request) => part(request, "commented"),
+    commentFile: (source, dialect) => part({ comment_file: { source, dialect } }, "comment_file"),
     catalog: (request) => part(request, "catalog"),
     drawings: (request) => part(request, "drawings"),
     library: (request) => part(request, "library"),

@@ -3,8 +3,10 @@
 import type {
   Catalog,
   CatalogRequest,
+  Commented,
   Document,
   DrawingsRequest,
+  EditCommentsRequest,
   FileHints,
   FileRest,
   FileResult,
@@ -27,8 +29,11 @@ export type {
   EditError,
   Catalog,
   CatalogRequest,
+  CommentOp,
+  Commented,
   Document,
   DrawingsRequest,
+  EditCommentsRequest,
   FileCall,
   FileChild,
   FileHints,
@@ -108,6 +113,14 @@ export interface CoreWorker {
    * given do not read.
    */
   replaceRecords(request: ReplaceRecordsRequest): Promise<Replaced>;
+  /**
+   * Make one change to the comments of a file: its path, its new text and the `id` of the comment.
+   * Rejects with an Error that begins with the kind of the refusal and carries `code` and
+   * `diagnosticName`, as `editComments` of core.js throws.
+   */
+  editComments(request: EditCommentsRequest): Promise<Commented>;
+  /** The text of a new comment file for the netlist `source`, a path from the comment file. */
+  commentFile(source: string, dialect: "spice" | "spectre"): Promise<string>;
   /** List the symbols, definitions and sets of the packages the core has. */
   catalog(request: CatalogRequest): Promise<Catalog>;
   /** The drawings of the objects without a position that the last build with `lazy_unplaced` listed, as the request names them. */

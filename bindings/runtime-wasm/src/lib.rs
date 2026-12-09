@@ -1,5 +1,6 @@
 //! The core for WebAssembly (decision 0008): [`rnl_view::build`], [`rnl_view::outline`],
 //! [`rnl_edit::write`] with a build of what it wrote, [`rnl_edit::replace::replace_records`],
+//! [`rnl_edit::comments::edit_comments`] and [`rnl_edit::comments::comment_file`],
 //! [`rnl_view::catalog`], and the drawings
 //! of the objects a build lists without a position, on request, behind a small C-style interface
 //! over linear memory,
@@ -301,6 +302,69 @@ pub struct Replaced {
     pub added: usize,
 }
 
+/// What to change: the comment records (2.10) of the file at `entry`, one change at the user's
+/// request ([`rnl_edit::comments::edit_comments`]). The other fields are those of a
+/// [`ReplaceRequest`].
+#[derive(Deserialize, Debug)]
+pub struct CommentRequest {
+    /// The change, such as `{"op": "add-comment", "anchor": "#M1", "text": "Why 1k?"}`.
+    pub edit_comments: rnl_edit::comments::CommentOp,
+    /// The caller's time and randomness, which a module has neither of.
+    pub stamp: StampQuery,
+    /// The path of the file whose comments change, as the frontend names it.
+    pub entry: String,
+    #[serde(default)]
+    pub pool: Vec<String>,
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub package_dirs: Vec<String>,
+    #[serde(default)]
+    pub search_paths: Vec<String>,
+    pub dialect: Option<String>,
+    #[serde(default)]
+    pub formats: BTreeMap<String, String>,
+    #[serde(default = "yes")]
+    pub std: bool,
+    #[serde(default)]
+    pub include_std: bool,
+    #[serde(default)]
+    pub std_version: Option<String>,
+}
+
+/// The time of a change, in whole seconds since 1970-01-01 UTC, which is written to the minute; and
+/// the seed a new `id` is drawn from ([`rnl_edit::comments::Stamp`]).
+#[derive(Deserialize, Debug)]
+pub struct StampQuery {
+    pub seconds: i64,
+    pub seed: u64,
+}
+
+/// What a comment change answers: the file with its new text, and the `id` of the comment written
+/// or changed. The caller writes the file; no other file changes.
+#[derive(Serialize, Debug)]
+pub struct Commented {
+    /// The path of the file, as the workspace names it, normalized.
+    pub path: String,
+    pub text: String,
+    pub id: String,
+}
+
+/// What a new comment file is for: the netlist it includes, by the path the include writes, and
+/// its dialect ([`rnl_edit::comments::comment_file`]).
+#[derive(Deserialize, Debug)]
+pub struct CommentFileRequest {
+    pub comment_file: CommentFileQuery,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct CommentFileQuery {
+    /// The path of the netlist from the comment file, such as `amp.sp`.
+    pub source: String,
+    /// "spice" or "spectre".
+    pub dialect: String,
+}
+
 /// What to list: the catalog of the packages the core has ([`rnl_view::catalog`]), those of
 /// `package_dirs` among `files` and the bundled ones under them, as a build finds packages by name.
 #[derive(Deserialize, Debug)]
@@ -387,8 +451,9 @@ pub struct FolderPaths {
 
 /// The answer to a request: `{"document": ...}`, `{"outline": ...}`, `{"file": ...}`, `{"hints": ...}`,
 /// `{"rest": ...}`, `{"symbols": ...}`, `{"snapshot": ...}`, `{"written": ...}`,
-/// `{"replaced": ...}`, `{"catalog": ...}`, `{"drawings": ...}`, `{"formats": ...}`, `{"bundled": ...}`,
-/// `{"folders": ...}` or `{"error": "..."}`.
+/// `{"replaced": ...}`, `{"commented": ...}`, `{"comment_file": ...}`, `{"catalog": ...}`,
+/// `{"drawings": ...}`, `{"formats": ...}`, `{"bundled": ...}`, `{"folders": ...}` or
+/// `{"error": "..."}`.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Response {
@@ -411,6 +476,11 @@ pub enum Response {
     Written(Box<Written>),
     /// The file a [`ReplaceRequest`] replaced the records of a level in.
     Replaced(Box<Replaced>),
+    /// The file a [`CommentRequest`] changed the comments of.
+    Commented(Box<Commented>),
+    /// The text of the comment file a [`CommentFileRequest`] asks for.
+    #[serde(rename = "comment_file")]
+    CommentFile(String),
     /// The catalog a [`CatalogRequest`] asks for.
     Catalog(Box<Catalog>),
     /// The drawings a [`DrawingsRequest`] asks for, one for each object it names, in order.
@@ -429,8 +499,9 @@ pub enum Response {
     /// the refusal, such as `RNL8405 writeback-replace-region-encrypted`), or no build kept the
     /// drawings asked for.
     Error(String),
-    /// The refusals of a write, whatever language version it names: the error string, with the
-    /// kind's number and name and the host diagnostics added as machine-readable fields.
+    /// The refusals of a write, whatever language version it names, and those of a comment change
+    /// or a comment file: the error string, with the kind's number and name and the host
+    /// diagnostics (none for a comment) added as machine-readable fields.
     #[serde(untagged)]
     EditError {
         error: String,
@@ -450,7 +521,8 @@ thread_local! {
 }
 
 /// Answer a request given as JSON: a write when it has a `write` field, a replace when it has a
-/// `replace_records` field, a catalog when it has a `catalog` field, drawings when it has a
+/// `replace_records` field, a comment change when it has an `edit_comments` field, a comment file
+/// when it has a `comment_file` field, a catalog when it has a `catalog` field, drawings when it has a
 /// `drawings` field, the formats when it has a `formats` field and no `entry`, else a build.
 pub fn respond(request: &[u8]) -> Response {
     let invalid = |e: serde_json::Error| Response::Error(format!("the request is not valid: {e}"));
@@ -510,6 +582,21 @@ pub fn respond(request: &[u8]) -> Response {
         return match serde_json::from_value(value) {
             Ok(r) => replace_records(r),
             Err(e) => invalid(e),
+        };
+    }
+    if value.get("edit_comments").is_some() {
+        return match serde_json::from_value(value) {
+            Ok(c) => edit_comments(c),
+            Err(e) => edit_invalid(e),
+        };
+    }
+    if value.get("comment_file").is_some() {
+        return match serde_json::from_value::<CommentFileRequest>(value) {
+            Ok(c) => match rnl_edit::comments::comment_file(&c.comment_file.source, &c.comment_file.dialect) {
+                Ok(text) => Response::CommentFile(text),
+                Err(e) => failed(e),
+            },
+            Err(e) => edit_invalid(e),
         };
     }
     if value.get("catalog").is_some() {
@@ -804,6 +891,58 @@ fn replace_records(request: ReplaceRequest) -> Response {
             added: done.added,
         })),
         Err(e) => Response::Error(e.to_string()),
+    }
+}
+
+/// Make one change to the comments of the request's entry, with the caller's time and seed.
+fn edit_comments(request: CommentRequest) -> Response {
+    let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
+    let files = MemoryProvider { files, package_dirs: request.package_dirs, search_paths: request.search_paths };
+    let paths: Vec<String> = request.pool.iter().map(|p| normalize(p)).collect();
+    let files = rnl_runtime::source::FilePool { files: &files, paths: &paths };
+    let options = Options {
+        std: request.std,
+        include_std: request.include_std,
+        std_version: request.std_version,
+        ..Options::default()
+    };
+    let reading = rnl_edit::replace::Reading {
+        entry: &request.entry,
+        dialect: request.dialect.as_deref(),
+        formats: &request.formats,
+        options: &options,
+    };
+    let stamp = rnl_edit::comments::Stamp {
+        time: rnl_edit::comments::utc_minute(request.stamp.seconds),
+        seed: request.stamp.seed,
+    };
+    match rnl_edit::comments::edit_comments(&reading, &files, &request.edit_comments, &stamp) {
+        Ok(done) => Response::Commented(Box::new(Commented { path: done.path, text: done.text, id: done.id })),
+        Err(e) => failed(e),
+    }
+}
+
+/// A comment change or comment file refused, with the kind of the refusal; or the file unread.
+fn failed(failure: rnl_edit::replace::Failure) -> Response {
+    match failure {
+        rnl_edit::replace::Failure::Refused(refused) => Response::EditError {
+            error: refused.to_string(),
+            code: refused.code.number(),
+            name: refused.code.name(),
+            diagnostics: Vec::new(),
+        },
+        rnl_edit::replace::Failure::Unreadable(why) => Response::Error(why),
+    }
+}
+
+/// A comment request that is not one, refused as a write's is.
+fn edit_invalid(e: serde_json::Error) -> Response {
+    let code = rnl_runtime::diag::codes::EDIT_FIELD_INVALID;
+    Response::EditError {
+        error: format!("the request is not valid: {e}"),
+        code: code.number(),
+        name: code.name(),
+        diagnostics: Vec::new(),
     }
 }
 
@@ -1622,6 +1761,81 @@ R1 a 0 1k
         assert_eq!(answer(gone), json!({ "error": "cannot read /w/none.sp" }));
         let v = answer(json!({ "replace_records": { "level": "amp" }, "entry": "/w/top.sp" }));
         assert!(v["error"].as_str().unwrap().starts_with("the request is not valid: missing field `records`"), "{v}");
+    }
+
+    #[test]
+    fn a_comment_change_answers_the_file_with_its_new_text_and_the_id() {
+        let amp = "* amp\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\nM1 d g 0 0 nmos\n* @RNL { #M1 @PLACE(0, 0) }\n.end\n";
+        let start = answer(json!({ "comment_file": { "source": "amp.sp", "dialect": "spice" } }));
+        let review = start["comment_file"].as_str().unwrap().to_string();
+        assert_eq!(
+            review,
+            "* comments for amp.sp\n.include \"amp.sp\"\n* @RNL(type=\"header\") { @VERSION(\"0.4\")}\n"
+        );
+        // 2026-12-09T10:31:25Z, written to the minute
+        let request = |review: &str, op: Value, seed: u64| {
+            json!({ "edit_comments": op, "stamp": { "seconds": 1_796_812_285_i64, "seed": seed },
+                    "entry": "/w/review.sp", "files": { "/w/amp.sp": amp, "/w/review.sp": review } })
+        };
+        let add = json!({ "op": "add-comment", "anchor": "#M1", "text": "Why 4u?", "by": "reviewer",
+                          "marks": ["@RECTANGLE {(-2, -3) (10, 6)}"] });
+        let v = answer(request(&review, add.clone(), 1));
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["commented"]);
+        let id = v["commented"]["id"].as_str().unwrap().to_string();
+        assert_eq!(id.len(), 6);
+        assert_eq!(v["commented"]["path"], "/w/review.sp");
+        let text = v["commented"]["text"].as_str().unwrap().to_string();
+        assert_eq!(
+            text,
+            format!(
+                "{review}* @RNL(type=\"comment\", anchor=\"#M1\", id=\"{id}\", by=\"reviewer\", \
+                 time=\"2026-12-09T10:31Z\", text=\"Why 4u?\") {{\n*   @RECTANGLE {{(-2, -3) (10, 6)}}\n* }}\n"
+            )
+        );
+        // the same request, the same answer: the time and the seed are the caller's
+        assert_eq!(answer(request(&review, add, 1)), v);
+
+        // a reply and a resolve, by the names of the ops of rnl-edit
+        let reply = answer(request(&text, json!({ "op": "reply", "to": id, "text": "It sets the gain" }), 2));
+        let text = reply["commented"]["text"].as_str().unwrap().to_string();
+        let reply_id = reply["commented"]["id"].as_str().unwrap().to_string();
+        let resolve = json!({ "op": "set-status", "id": id, "status": "resolved" });
+        let resolved = answer(request(&text, resolve, 3));
+        assert_eq!(resolved["commented"]["id"], json!(id));
+        let text = resolved["commented"]["text"].as_str().unwrap();
+
+        // a build of what was written reads the thread back
+        let built = answer(json!({ "entry": "/w/review.sp", "files": { "/w/amp.sp": amp, "/w/review.sp": text } }));
+        let comments: Vec<&Value> = built["document"]["levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|l| l["comments"].as_array().unwrap())
+            .collect();
+        // in the order of time, then of text: the reply of the same minute comes first
+        assert_eq!(comments.len(), 2, "{built}");
+        assert_eq!((&comments[0]["id"], &comments[0]["reply"]), (&json!(reply_id), &json!(id)));
+        assert_eq!((&comments[1]["id"], &comments[1]["resolved"]), (&json!(id), &json!(true)));
+
+        // a refusal has its kind as fields, as a write's has; the file is not answered
+        let gone = answer(request(text, json!({ "op": "delete-comment", "id": "zzzzzz" }), 4));
+        let not_found = rnl_runtime::diag::codes::WRITEBACK_COMMENT_NOT_FOUND;
+        assert_eq!((&gone["code"], &gone["name"]), (&json!(not_found.number()), &json!(not_found.name())));
+        assert!(gone["error"].as_str().unwrap().starts_with(&format!("{not_found}: no comment record")), "{gone}");
+        assert_eq!(gone["diagnostics"], json!([]));
+        let spectre = answer(json!({ "comment_file": { "source": "amp.scs", "dialect": "verilog" } }));
+        assert_eq!(spectre["code"], rnl_runtime::diag::codes::EDIT_DIALECT_UNKNOWN.number());
+        // a request that is not one, and an entry that is not there
+        let unstamped =
+            answer(json!({ "edit_comments": { "op": "delete-comment", "id": id }, "entry": "/w/review.sp" }));
+        assert_eq!(unstamped["code"], "RNL8603");
+        assert!(unstamped["error"].as_str().unwrap().starts_with("the request is not valid: missing field `stamp`"));
+        let unknown = answer(request(text, json!({ "op": "move-comment", "id": id }), 5));
+        assert_eq!(unknown["code"], "RNL8603");
+        let mut none = request(text, json!({ "op": "delete-comment", "id": id }), 6);
+        none["entry"] = json!("/w/none.sp");
+        assert_eq!(answer(none), json!({ "error": "cannot read /w/none.sp" }));
     }
 
     #[test]

@@ -500,6 +500,50 @@ test("replaceRecords gives the file of a level with its records replaced, throug
   }
 });
 
+const REVIEWED = '* amp\n* @RNL(type="header") { @VERSION("0.4") }\nM1 d g 0 0 nmos\n* @RNL { #M1 @PLACE(0, 0) }\n.end\n';
+// 2026-12-09T10:31:25Z, written to the minute
+const commenting = (review, op, seed) => ({
+  edit_comments: op,
+  stamp: { seconds: 1796812285, seed },
+  entry: "/w/review.sp",
+  files: { "/w/amp.sp": REVIEWED, "/w/review.sp": review },
+});
+
+test("editComments writes one change into a comment file, through the core and through the Worker", async () => {
+  const review = core.commentFile("amp.sp", "spice");
+  assert.equal(review, '* comments for amp.sp\n.include "amp.sp"\n* @RNL(type="header") { @VERSION("0.4")}\n');
+  const add = { op: "add-comment", anchor: "#M1", text: "Why 4u?", by: "reviewer" };
+  const done = core.editComments(commenting(review, add, 1));
+  assert.equal(done.path, "/w/review.sp");
+  assert.match(done.id, /^[0-9a-z]{6}$/);
+  assert.equal(
+    done.text,
+    `${review}* @RNL(type="comment", anchor="#M1", id="${done.id}", by="reviewer", time="2026-12-09T10:31Z", text="Why 4u?") {}\n`,
+  );
+  // read back, the comment is on its anchor in the netlist the comment file includes
+  const back = core.build({ entry: "/w/review.sp", files: { "/w/amp.sp": REVIEWED, "/w/review.sp": done.text } });
+  const comments = back.levels.flatMap((l) => l.comments);
+  assert.deepEqual(comments.map((c) => [c.id, c.anchor, c.text, c.resolved]), [[done.id, "#M1", "Why 4u?", false]]);
+  // a refusal throws an Error that begins with its kind and carries it; a build and a change each want their own answer
+  const missing = commenting(done.text, { op: "delete-comment", id: "zzzzzz" }, 2);
+  const notFound = (e) =>
+    e.code === "RNL8412" &&
+    e.diagnosticName === "writeback-comment-not-found" &&
+    e.message.startsWith("RNL8412 writeback-comment-not-found: no comment record has the id zzzzzz");
+  assert.throws(() => core.editComments(missing), notFound);
+  assert.throws(() => core.commentFile("amp.sp", "verilog"), (e) => e.code === "RNL8602");
+  assert.throws(() => core.editComments(untitled), /the request is not a comment change/);
+  assert.throws(() => core.build(commenting(review, add, 1)), /the request is not a build without parts/);
+  const worker = startCore();
+  try {
+    assert.deepEqual(await worker.editComments(commenting(review, add, 1)), done);
+    assert.equal(await worker.commentFile("amp.sp", "spice"), review);
+    await assert.rejects(worker.editComments(missing), notFound);
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("parts ask for a snapshot, through the core and through the Worker", async () => {
   const request = { ...untitled, parts: { drawing: false, host: true, model: true } };
   const s = core.snapshot(request);

@@ -2,7 +2,8 @@
 // { id, request } with { id, document } for a build, { id, snapshot } for a build with parts,
 // { id, outline } for an outline request, { id, file } for the reading of one file, { id, symbols }
 // for the symbols of a file, { id, written } for a write, { id, replaced } for a
-// replace-records request, { id, catalog } for a catalog request, { id, drawings } for the drawings
+// replace-records request, { id, commented } for a comment change, { id, comment_file } for a new
+// comment file, { id, catalog } for a catalog request, { id, drawings } for the drawings
 // of objects the last build kept, { id, formats } for a formats request, { id, bundled } for the
 // bundled packages a frontend lists, { id, folders } for the files of folders a browser gave, or { id, error },
 // in the order they came. The request is an object or, as client.js sends it, its JSON text. A message with `paths`
@@ -25,8 +26,8 @@ const port = node ? (await import("node:worker_threads")).parentPort : globalThi
 function withPackages(request) {
   if (packageDirs.length === 0) return request;
   const r = typeof request === "string" ? JSON.parse(request) : request;
-  // the drawings of the last build need no files; a folders request reads no file
-  if (r.drawings !== undefined || r.folders !== undefined) return request;
+  // the drawings of the last build need no files; a folders or comment-file request reads no file
+  if (r.drawings !== undefined || r.folders !== undefined || r.comment_file !== undefined) return request;
   return { ...r, files: { ...packageFiles, ...r.files }, package_dirs: [...(r.package_dirs ?? []), ...packageDirs] };
 }
 

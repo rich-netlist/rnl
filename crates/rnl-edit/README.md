@@ -87,6 +87,8 @@ It refuses, giving no text, with a kind from RNL8412 to RNL8417: no comment of t
 
 Where such a file is kept and what it is named is the tool's choice.
 
+`rnl comment` ([`rnl-cli`](../rnl-cli/README.md#comments)) and the `edit_comments` and `comment_file` requests of the [WebAssembly binding](../../bindings/runtime-wasm/README.md#comments) call them.
+
 With `language_version="0.4"`, structured text and pin labels accept `kind:"sqrt"` with `radicand` runs, and the optional run style `upright`. The writer checks that a formula reads back with the same content and style. Expanded literal attributes with spaces or unsupported styled fragments may have no equivalent in the formula subset; provide their original `markup` instead of reconstructed `lines`. Such requests are refused rather than changing their text. Existing runs and the default output version keep their behavior.
 
 
