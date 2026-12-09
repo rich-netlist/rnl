@@ -436,3 +436,37 @@ fn a_comment_file_that_includes_a_netlist_draws_it_as_the_netlist_alone() {
     let o = through.model.levels[0].objects.iter().find(|o| o.id == "#R1").unwrap();
     assert_eq!(o.symbol.as_ref().map(|s| s.name.as_str()), Some("$S"));
 }
+
+#[test]
+fn an_included_file_s_header_package_fills_in_for_the_subcircuit_its_include_line_is_in() {
+    // the include line is in the subcircuit cell, so cell is the level that includes the file: the
+    // package fills in there and below, and not in the top level or in another subcircuit (16.3, 6.1)
+    let rule = "$S = @DEFINE-SYMBOL { (0, 0) @PIN(terminal=1); (4, 0) @PIN(terminal=2) }; \
+                # @SELECT-INSTANCE(name=\"R*\") => @SET-SYMBOL $S";
+    let p = package("p", "1.0", rule);
+    let lib = format!("* lib\n{}", header("p", "1.0"));
+    let top = |top_record: &str, other_record: &str| {
+        format!(
+            "* top\nX1 a b cell\nX2 a b other\nR9 a b 1k\n{top_record}.subckt cell p n\nR1 p n 1k\n\
+             .include \"sub/lib.inc\"\n* @RNL {{ %e = $P_1 }}\n.ends cell\n.subckt other p n\nR2 p n 1k\n\
+             {other_record}.ends other\n.end\n"
+        )
+    };
+    let files = |top: &str| read(&[("/w/top.sp", top), ("/w/sub/lib.inc", &lib), ("/w/sub/p-1.0.rnl", &p)]);
+    let r = files(&top("", ""));
+    assert_eq!(shown(&r), []);
+    // its rule acts in cell, and not in the top level or in other
+    let symbol = |r: &Interpretation, level: &str, name: &str| {
+        let level = r.model.levels.iter().find(|l| l.title == level).unwrap();
+        let o = level.objects.iter().find(|o| o.kind == "instance" && o.id == format!("#{name}")).unwrap();
+        o.symbol.as_ref().map_or("-".to_string(), |s| s.name.clone())
+    };
+    assert_eq!(symbol(&r, "cell", "R1"), "$S");
+    assert_ne!(symbol(&r, "top.sp", "R9"), "$S");
+    assert_ne!(symbol(&r, "other", "R2"), "$S");
+    // nor are its names found there
+    let r = files(&top("* @RNL { %t = $P_1 }\n", ""));
+    assert_eq!(shown(&r), [(Severity::Error, codes::REF_NOT_FOUND.to_string(), "top.sp".to_string(), 5)]);
+    let r = files(&top("", "* @RNL { %o = $P_1 }\n"));
+    assert_eq!(shown(&r), [(Severity::Error, codes::REF_NOT_FOUND.to_string(), "top.sp".to_string(), 12)]);
+}
