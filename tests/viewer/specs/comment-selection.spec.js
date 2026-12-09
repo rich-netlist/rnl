@@ -29,7 +29,9 @@ for (const platform of ["desktop", "web"]) {
       await expect(float(page)).toHaveAttribute("aria-modal", "false");
       await expect(page.locator("dialog[open]")).toHaveCount(0);
       await expect(float(page).locator(".comment-anchor")).toHaveText("#R2");
-      await expect(float(page).locator(".comment-target")).toHaveText("Into comments-04.sp");
+      await expect(float(page).locator(".comment-target")).toContainText("Into comments-04.sp");
+      // and another file can be chosen (comment-files.js chooseCommentTarget)
+      await expect(float(page).locator(".comment-target").getByRole("button", { name: "Change…" })).toBeVisible();
       await expect(float(page).locator(".comment-me .comment-by")).toHaveText("Anonymous");
       // the card is beside R2, not over it
       const card = await float(page).boundingBox();

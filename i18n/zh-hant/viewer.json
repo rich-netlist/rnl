@@ -921,5 +921,9 @@
   "{0} has comments on this file.": "{0} 中有關於此檔案的評論。",
   "Open Comment File": "開啟評論檔案",
   "Comment files about this file:": "關於此檔案的評論檔案：",
-  "More files beside it may hold comments: only the first {0} were looked at.": "同一資料夾中可能還有其他評論檔案：只檢查了前 {0} 個。"
+  "More files beside it may hold comments: only the first {0} were looked at.": "同一資料夾中可能還有其他評論檔案：只檢查了前 {0} 個。",
+  "Where New Comments Go": "新評論寫入何處",
+  "Comment file {0}": "評論檔案 {0}",
+  "New comment file {0}": "新建評論檔案 {0}",
+  "This netlist, {0}": "此網表（{0}）"
 }

@@ -1549,6 +1549,18 @@ export default {
   /** The text of a new comment file for the netlist `source`, a path from it, in `dialect` (comment-files.js). */
   commentFile: async (source, dialect) => (await someCore()).commentFile(source, dialect),
   /**
+   * Make the file at `path` with `text`, a new comment file beside the netlist of `source` (comment-files.js): one more
+   * of the files the page was given, in its workspace, which File › Download File downloads once a comment is in it.
+   * Never over a file there.
+   */
+  async createFile(source, path, text) {
+    const files = source?.files;
+    if (!(files instanceof Map)) throw new Error(`No file can be made beside ${source?.name ?? "this file"}.`);
+    if (files.has(path) || poolTexts.has(path)) throw new Error(`${path.split('/').pop()} is there already.`);
+    const file = new File([text], path.split('/').pop(), { type: 'text/plain' });
+    files.set(path, () => file);
+  },
+  /**
    * The names of the comment files beside the netlist at `path` of `source` (comment-files.js): among the files the page
    * was given, chosen, dropped, in a folder, a project's or a manifest's, and the Library's, never asked of a server. The
    * workspace's names compare with their case.

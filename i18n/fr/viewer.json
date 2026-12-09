@@ -921,5 +921,9 @@
   "{0} has comments on this file.": "{0} contient des commentaires sur ce fichier.",
   "Open Comment File": "Ouvrir le fichier de commentaires",
   "Comment files about this file:": "Fichiers de commentaires sur ce fichier :",
-  "More files beside it may hold comments: only the first {0} were looked at.": "D’autres fichiers à côté peuvent contenir des commentaires : seuls les {0} premiers ont été examinés."
+  "More files beside it may hold comments: only the first {0} were looked at.": "D’autres fichiers à côté peuvent contenir des commentaires : seuls les {0} premiers ont été examinés.",
+  "Where New Comments Go": "Destination des nouveaux commentaires",
+  "Comment file {0}": "Fichier de commentaires {0}",
+  "New comment file {0}": "Nouveau fichier de commentaires {0}",
+  "This netlist, {0}": "Cette netlist, {0}"
 }

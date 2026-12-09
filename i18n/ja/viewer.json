@@ -921,5 +921,9 @@
   "{0} has comments on this file.": "{0} にこのファイルへのコメントがあります。",
   "Open Comment File": "コメントファイルを開く",
   "Comment files about this file:": "このファイルのコメントファイル:",
-  "More files beside it may hold comments: only the first {0} were looked at.": "同じフォルダーの他のファイルにもコメントがあるかもしれません。調べたのは最初の {0} 個だけです。"
+  "More files beside it may hold comments: only the first {0} were looked at.": "同じフォルダーの他のファイルにもコメントがあるかもしれません。調べたのは最初の {0} 個だけです。",
+  "Where New Comments Go": "新しいコメントの保存先",
+  "Comment file {0}": "コメントファイル {0}",
+  "New comment file {0}": "新しいコメントファイル {0}",
+  "This netlist, {0}": "このネットリスト ({0})"
 }

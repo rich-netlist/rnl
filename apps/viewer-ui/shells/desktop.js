@@ -340,6 +340,8 @@ export default {
     return invoke("edit_comments", { source: args, file, op, stamp }).catch((e) => { throw editError(e); });
   },
   commentFile: (source, dialect) => invoke("comment_file", { source, dialect }).catch((e) => { throw editError(e); }),
+  // a new comment file beside the netlist shown (comment-files.js), never over a file there
+  createFile: (_source, path, text) => invoke("create_comment_file", { path, text }).catch((e) => { throw new Error(String(e)); }),
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
