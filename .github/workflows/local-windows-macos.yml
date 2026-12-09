@@ -122,6 +122,24 @@ jobs:
           path: apps/local/test-results/
           retention-days: 14
           if-no-files-found: ignore
+      # (a browser that crashes, "Target crashed" in a test, leaves a report of the process that ended and why: the WebContent
+      # or the Networking process of WebKit, a memory kill or a fault; those of the last hour, the run's own, are kept)
+      - name: The crash reports of the last hour (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/crash-reports"
+          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            if [ -d "$dir" ]; then find "$dir" -type f -mmin -60 -exec cp {} "$RUNNER_TEMP/crash-reports/" \; 2>/dev/null || true; fi
+          done
+          ls -l "$RUNNER_TEMP/crash-reports"
+      - name: Keep the crash reports (macOS)
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-${{ matrix.platform }}-crash-reports
+          path: ${{ runner.temp }}/crash-reports/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Fetch the public packages, as the desktop's release bundles them
         run: |
           python scripts/bundle_packages.py fetch --out "$RUNNER_TEMP/public-packages"
