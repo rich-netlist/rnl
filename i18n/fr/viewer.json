@@ -914,5 +914,12 @@
   "Add a comment…": "Ajouter un commentaire…",
   "Into {0}": "Dans {0}",
   "This level has no comments. Select an object and press C to comment on it.": "Ce niveau n’a pas de commentaires. Sélectionnez un objet et appuyez sur C pour le commenter.",
-  "Comment on Selection (C)": "Commenter la sélection (C)"
+  "Comment on Selection (C)": "Commenter la sélection (C)",
+  "Open Comment Files Directly": "Ouvrir directement les fichiers de commentaires",
+  "Comment files": "Fichiers de commentaires",
+  "Comments on {0}.": "Commentaires sur {0}.",
+  "{0} has comments on this file.": "{0} contient des commentaires sur ce fichier.",
+  "Open Comment File": "Ouvrir le fichier de commentaires",
+  "Comment files about this file:": "Fichiers de commentaires sur ce fichier :",
+  "More files beside it may hold comments: only the first {0} were looked at.": "D’autres fichiers à côté peuvent contenir des commentaires : seuls les {0} premiers ont été examinés."
 }

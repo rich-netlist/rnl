@@ -914,5 +914,12 @@
   "Add a comment…": "댓글 추가…",
   "Into {0}": "저장 위치: {0}",
   "This level has no comments. Select an object and press C to comment on it.": "이 레벨에는 댓글이 없습니다. 객체를 선택하고 C를 눌러 댓글을 다세요.",
-  "Comment on Selection (C)": "선택 항목에 댓글 (C)"
+  "Comment on Selection (C)": "선택 항목에 댓글 (C)",
+  "Open Comment Files Directly": "코멘트 파일 바로 열기",
+  "Comment files": "코멘트 파일",
+  "Comments on {0}.": "{0}에 대한 코멘트입니다.",
+  "{0} has comments on this file.": "{0}에 이 파일에 대한 코멘트가 있습니다.",
+  "Open Comment File": "코멘트 파일 열기",
+  "Comment files about this file:": "이 파일에 대한 코멘트 파일:",
+  "More files beside it may hold comments: only the first {0} were looked at.": "같은 폴더의 다른 파일에도 코멘트가 있을 수 있습니다. 처음 {0}개만 확인했습니다."
 }
