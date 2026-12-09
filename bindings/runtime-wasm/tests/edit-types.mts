@@ -93,7 +93,7 @@ export function restOf(core: Core): FileRest | FileHints | null {
 
 // a comment change and a comment file, through the core and through the Worker
 export const comment: EditCommentsRequest = {
-  edit_comments: { op: "add-comment", anchor: "#M1", text: "Why 4u?", marks: ["@RECTANGLE {(-2, -3) (10, 6)}"] },
+  edit_comments: { op: "add-comment", anchor: "#M1", text: "Why 4u?", marks: ["@RECTANGLE {(-2, -3) (10, 6)}"], marks_at: "scene" },
   stamp: { seconds: 1796812285, seed: 1 },
   entry: "/w/review.sp",
 };

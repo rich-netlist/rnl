@@ -914,5 +914,12 @@
   "Add a comment…": "コメントを追加…",
   "Into {0}": "書き込み先: {0}",
   "This level has no comments. Select an object and press C to comment on it.": "このレベルにはコメントがありません。オブジェクトを選択して C を押すとコメントできます。",
-  "Comment on Selection (C)": "選択項目にコメント (C)"
+  "Comment on Selection (C)": "選択項目にコメント (C)",
+  "Open Comment Files Directly": "コメントファイルを直接開く",
+  "Comment files": "コメントファイル",
+  "Comments on {0}.": "{0} へのコメント。",
+  "{0} has comments on this file.": "{0} にこのファイルへのコメントがあります。",
+  "Open Comment File": "コメントファイルを開く",
+  "Comment files about this file:": "このファイルのコメントファイル:",
+  "More files beside it may hold comments: only the first {0} were looked at.": "同じフォルダーの他のファイルにもコメントがあるかもしれません。調べたのは最初の {0} 個だけです。"
 }

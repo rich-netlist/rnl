@@ -206,6 +206,13 @@ test("the comment files of the netlist shown are those of its folder that includ
   expect(result.role).toBe("netlist");
   expect(result.netlist.name).toBe("top.sp");
   expect(result.files[0].path).toBe(`${result.netlist.path.slice(0, result.netlist.path.lastIndexOf("/"))}/top.sp.comment.rnl`);
+  // the bar above the drawing opens it from disk, and leads back to the netlist
+  const bar = page.locator("#comment-bar");
+  await bar.getByRole("button", { name: "Open Comment File" }).click();
+  await expect.poll(() => page.evaluate(() => window.viewer.doc?.files[0].name)).toBe("top.sp.comment.rnl");
+  await expect(bar).toContainText("Comments on top.sp.");
+  await bar.getByRole("button", { name: "Open top.sp" }).click();
+  await expect.poll(() => page.evaluate(() => window.viewer.doc?.files[0].name)).toBe("top.sp");
 });
 
 test("Solve runs in the program and shows its preview", async ({ page }) => {

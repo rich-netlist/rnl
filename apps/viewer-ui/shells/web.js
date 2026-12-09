@@ -990,7 +990,11 @@ export default {
     return sourceAt(source, sourcePath(document, f).replace(/^<pool>\//, '/<pool>/'), f);
   },
   // a Library file the document does not read, such as one of several definitions of a subcircuit
-  sourceForPath: (source, full) => sourceAt(source, full, { name: full.split('/').pop() }),
+  // (or a file of the Library by its workspace path, such as a comment file beside the netlist shown, which the source
+  // shown was not given itself: comment-bar.js)
+  sourceForPath: (source, full) => sourceAt(source,
+    !full.startsWith('/<pool>/') && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
+    { name: full.split('/').pop() }),
   newWindow(session, doc) {
     return openWebWindow(async () => {
       // Share descriptors within the handoff, not entire Documents or duplicate folder snapshots.
