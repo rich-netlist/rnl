@@ -486,12 +486,48 @@ pub fn device(
 
 /// A statement as lines of at most `width` characters, broken only at spaces outside strings: best
 /// outside brackets, else after a comma inside them, such as between the parameters of a long
-/// TEXT; the lines after the first are indented by `indent` more. A stretch with no such space
+/// TEXT; the lines after the first are indented by `indent` more. A string value that a line
+/// cannot hold is written in pieces, one ending a line and the next starting the one after (2.2,
+/// 3.7). A stretch with no such space and no string value to cut, such as a long quoted name,
 /// stays longer.
 pub fn wrap(statement: &str, width: usize, indent: usize) -> Vec<String> {
-    let chars: Vec<char> = statement.chars().collect();
+    let mut chars: Vec<char> = statement.chars().collect();
+    // each round cuts one string value where a line ends, until no line has one to cut; each cut
+    // makes a line fit, so the rounds are fewer than the characters
+    let mut lines = break_lines(&chars, width, indent);
+    for _ in 0..statement.len() {
+        let cut = lines.iter().enumerate().find_map(|(k, &(start, end))| {
+            let room = if k == 0 { width } else { width.saturating_sub(indent) };
+            if end - start > room {
+                cut_at(&chars, start + room)
+            } else {
+                None
+            }
+        });
+        let Some(at) = cut else { break };
+        // the piece closes here, and the next opens after a space, where the line breaks
+        chars.splice(at..at, ['"', ' ', '"']);
+        lines = break_lines(&chars, width, indent);
+    }
+    let pad = " ".repeat(indent);
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(k, (start, end))| {
+            let line: String = chars[start..end].iter().collect();
+            if k == 0 {
+                line
+            } else {
+                format!("{pad}{line}")
+            }
+        })
+        .collect()
+}
+
+/// The lines of [`wrap`], as the start and the end of each in `chars`.
+fn break_lines(chars: &[char], width: usize, indent: usize) -> Vec<(usize, usize)> {
     // the places a line may break: spaces outside strings and outside ( ) and [ ], and second
-    // best, spaces after a comma inside them
+    // best, spaces after a comma inside them or between two pieces of a string
     let (mut outside, mut inside) = (Vec::new(), Vec::new());
     let (mut in_string, mut depth) = (false, 0i32);
     for (k, &c) in chars.iter().enumerate() {
@@ -501,6 +537,7 @@ pub fn wrap(statement: &str, width: usize, indent: usize) -> Vec<String> {
             ')' | ']' if !in_string => depth -= 1,
             ' ' if !in_string && depth == 0 => outside.push(k),
             ' ' if !in_string && k > 0 && chars[k - 1] == ',' => inside.push(k),
+            ' ' if !in_string && k > 0 && chars[k - 1] == '"' && chars.get(k + 1) == Some(&'"') => inside.push(k),
             _ => {}
         }
     }
@@ -518,10 +555,76 @@ pub fn wrap(statement: &str, width: usize, indent: usize) -> Vec<String> {
         else {
             break;
         };
-        lines.push(chars[start..at].iter().collect::<String>());
+        lines.push((start, at));
         start = at + 1;
     }
-    lines.push(chars[start..].iter().collect::<String>());
-    let pad = " ".repeat(indent);
-    lines.into_iter().enumerate().map(|(k, l)| if k == 0 { l } else { format!("{pad}{l}") }).collect()
+    lines.push((start, chars.len()));
+    lines
+}
+
+/// Where to close a piece of the string value that runs past `limit`, the first character a line
+/// does not hold: after its last space that the line holds, else at the limit, never between the
+/// two quotes of a `""` and never leaving a piece empty.
+fn cut_at(chars: &[char], limit: usize) -> Option<usize> {
+    let (open, close) = string_values(chars).into_iter().find(|&(open, close)| open < limit && close >= limit)?;
+    // the closing quote of the piece is at the cut, so the piece's text ends before limit - 1
+    let last = limit.checked_sub(1)?;
+    let spaced = (open + 1..last).rev().find(|&k| chars[k] == ' ').map(|k| k + 1);
+    let mut at = spaced.unwrap_or(last);
+    // a `""` stays whole: the quotes before the cut pair up
+    if chars[open + 1..at].iter().rev().take_while(|&&c| c == '"').count() % 2 == 1 {
+        at -= 1;
+    }
+    (at > open + 1 && at < close).then_some(at)
+}
+
+/// The strings of a statement written as a value, each as its opening and its closing quote: in
+/// the brackets of a keyword's parameters, or of an array there, after `(`, `,`, `[`, `=` or the
+/// piece before, and not before `=`, which a quoted parameter name is (3.7). A quoted name after
+/// `#`, `&`, `%`, `$`, `?` or `:` and a role are not values.
+fn string_values(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    // for each open bracket, whether a value is written in it
+    let mut brackets: Vec<bool> = Vec::new();
+    let mut piece_before = false;
+    let mut k = 0;
+    while k < chars.len() {
+        match chars[k] {
+            '(' => {
+                let mut i = k;
+                while i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_' || chars[i - 1] == '-') {
+                    i -= 1;
+                }
+                brackets.push(i < k && i > 0 && chars[i - 1] == '@');
+            }
+            '[' => brackets.push(brackets.last() == Some(&true)),
+            ')' | ']' => {
+                brackets.pop();
+            }
+            '"' => {
+                let open = k;
+                k += 1;
+                while k < chars.len() && !(chars[k] == '"' && chars.get(k + 1) != Some(&'"')) {
+                    k += if chars[k] == '"' { 2 } else { 1 };
+                }
+                let close = k.min(chars.len().saturating_sub(1));
+                let before = chars[..open].iter().rev().find(|c| **c != ' ');
+                let next = chars.get(close + 1..).and_then(|rest| rest.iter().find(|c| **c != ' '));
+                let value = brackets.last() == Some(&true)
+                    && next != Some(&'=')
+                    && match before {
+                        Some('(' | ',' | '[' | '=') => true,
+                        Some('"') => piece_before,
+                        _ => false,
+                    };
+                if value {
+                    out.push((open, close));
+                }
+                piece_before = value;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    out
 }

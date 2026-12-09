@@ -212,15 +212,17 @@ fn long_statements_break_at_spaces_outside_strings_and_brackets() {
     ]);
     let out = write(&request("spice", RC, ops)).unwrap();
     let record: Vec<&str> = out.lines().filter(|l| l.starts_with('*') && !l.contains("type=\"header\"")).collect();
-    // every line fits, but the one with the text's string, which cannot break
-    for l in record.iter().filter(|l| !l.contains("x x")) {
+    // every line fits, the text's long string too, in pieces (3.7)
+    for l in &record {
         assert!(l.chars().count() <= LINE, "{out}");
     }
     // the wire's lines: the first, then continuations indented by four more
     assert!(record[1].starts_with("*   &in @WIRE(mode=\"straight\") {(0, 0)"), "{out}");
     assert!(record[2].starts_with("*       ("), "{out}");
-    // the text's string is never broken
-    assert!(record.iter().any(|l| l.contains(&format!("\"{}\"", "x ".repeat(80)))), "{out}");
+    // the text's string, read again, is whole
+    let files = MemoryProvider::new().with(entry("spice"), &out);
+    let r = rnl_view::interpret(entry("spice"), Some("spice"), &files, &Options::default()).unwrap();
+    assert!(r.model.levels.iter().flat_map(|lv| &lv.texts).any(|t| t.markup == "x ".repeat(80)), "{out}");
     // joined again, the statements are as they were written
     let joined: String = record.iter().map(|l| l[1..].trim()).collect::<Vec<_>>().join(" ");
     assert!(joined.contains("(1.25, -0.5) (2.5, -1)"), "{joined}");
@@ -787,6 +789,30 @@ fn a_long_text_breaks_between_its_parameters() {
         "{out}"
     );
     assert!(out.lines().all(|l| l.chars().count() <= LINE), "{out}");
+}
+
+#[test]
+fn a_string_value_too_long_for_a_line_is_written_in_pieces() {
+    // after its last space that the line holds
+    assert_eq!(
+        form::wrap("@TEXT(\"one two three four five six seven\", size=1)", 30, 4),
+        ["@TEXT(\"one two three four \"", "    \"five six seven\", size=1)"]
+    );
+    // else where the line ends, but not between the quotes of a `""`
+    assert_eq!(
+        form::wrap("@T(\"aaaaaaaaaaaaaa\"\"bbbbbbbbbb\")", 20, 2),
+        ["@T(\"aaaaaaaaaaaaaa\"", "  \"\"\"bbbbbbbbbb\")"]
+    );
+    // a piece that is still too long is cut again; an array element is a value too
+    let long = "z".repeat(50);
+    let lines = form::wrap(&format!("@ORIENT([\"{long}\"])"), 22, 2);
+    assert!(lines.iter().all(|l| l.chars().count() <= 22), "{lines:?}");
+    let joined: String = lines.iter().map(|l| l.trim()).collect();
+    assert_eq!(joined.replace("\"\"", ""), format!("@ORIENT([\"{long}\"])"));
+    // a quoted name is not a value: a role, a parameter name and a name after `?` stay whole
+    for statement in [format!("#M1(\"{long}\")"), format!("@X(\"{long}\"=1)"), format!("@X(?\"{long}\")")] {
+        assert_eq!(form::wrap(&statement, 22, 2), std::slice::from_ref(&statement));
+    }
 }
 
 #[test]

@@ -187,8 +187,9 @@ knows no name for a comment file and writes only where it is told):
   FILE is written over, in the encoding it was read in, and only the comment's lines change. A new
   comment has a new id and the time, UTC to the minute; resolve, reopen and edit set modified. It
   refuses, writing nothing, printing the kind of the refusal and exiting with 1, where the id is
-  not in FILE, the comment or the level is in another file, a field does not fit on a line, the
-  level has no place for a record, or the comment does not read"
+  not in FILE, the comment or the level is in another file, a token that is not a string fits on
+  no line (a long text is written in pieces), the level has no place for a record, or the comment
+  does not read"
 );
 
 struct Args {

@@ -313,7 +313,7 @@ $ rnl comment resolve k3f9ab --into review.sp
 resolved k3f9ab in review.sp
 ```
 
-It refuses, writing nothing, printing `error: RNL84xx short-name: the reason` on the standard error and exiting with 1, where no comment of FILE has the ID (RNL8412); the comment is in another file, such as the netlist a comment file includes (RNL8413); the level is in another file, where a comment file names a subcircuit of its netlist with `--scope` (RNL8414); a field does not fit on a line (RNL8415); the level has no place for a record (RNL8416); or the comment does not read, such as a mark that is not a graphic (RNL8417). An empty `--text` is RNL8604. Arguments that do not read exit with 2: an action that is not one of these or the wrong arguments for it (RNL8041), a needed option left out (RNL8036), an option of another action (RNL8011).
+It refuses, writing nothing, printing `error: RNL84xx short-name: the reason` on the standard error and exiting with 1, where no comment of FILE has the ID (RNL8412); the comment is in another file, such as the netlist a comment file includes (RNL8413); the level is in another file, where a comment file names a subcircuit of its netlist with `--scope` (RNL8414); a token that is not a string value does not fit on a line (RNL8418), where a long text is written in pieces instead; the level has no place for a record (RNL8416); or the comment does not read, such as a mark that is not a graphic (RNL8417). An empty `--text` is RNL8604. Arguments that do not read exit with 2: an action that is not one of these or the wrong arguments for it (RNL8041), a needed option left out (RNL8036), an option of another action (RNL8011).
 
 ## Tests
 

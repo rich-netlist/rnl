@@ -666,9 +666,10 @@ export interface Core {
    * Make one change to the comments of a file and give its new text. Throws an Error that begins with
    * the kind of the refusal and carries `code` and `diagnosticName`: no comment of the file has the
    * id (RNL8412); the comment (RNL8413) or the level (RNL8414) is in another file, such as the netlist
-   * a comment file includes; a field does not fit on a line (RNL8415); the level has no place for a
-   * record (RNL8416); the comment does not read back (RNL8417); the level is not found (RNL8403); the
-   * text is empty (RNL8604); or the request is not one (RNL8603).
+   * a comment file includes; the level has no place for a record (RNL8416); the comment does not read
+   * back (RNL8417); a token that is not a string value fits on no line (RNL8418), where a long text is
+   * written in pieces instead; the level is not found (RNL8403); the text is empty (RNL8604); or the
+   * request is not one (RNL8603).
    */
   editComments(request: EditCommentsRequest | string): Commented;
   /**
