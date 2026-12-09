@@ -120,6 +120,27 @@ const remember = (dir) => {
   lastDir = dir;
   save("local-last-folder", dir).catch(() => {});
 };
+// The path an agent gave the command it runs (agent-api.js), which the program checked (`agentPath`), in place of the chooser:
+// `{ path, overwrite, used, exists }`, from `agentChoose` until `agentChosen`; null while a person runs the commands.
+let agentChoice = null;
+
+/** The chooser of the machine's files; while an agent runs a command, the path it gave, and no dialog. */
+function choose(options) {
+  if (!agentChoice) return chooseOnServer(api, options);
+  agentChoice.used = true;
+  return Promise.resolve({ path: agentChoice.path });
+}
+
+/**
+ * Whether to replace the file `exists`, which is there: the person says (`ask`); an agent said it with `overwrite`, and a
+ * file it did not say to replace is kept, and the command ends as the person's Cancel ends it, which the agent is told.
+ */
+function replaces(exists, ask) {
+  if (!agentChoice) return ask();
+  if (!agentChoice.overwrite) agentChoice.exists = exists;
+  return Promise.resolve(agentChoice.overwrite);
+}
+
 /** Keep a setting in the program's file. */
 const save = (key, value) => api("api/settings", { method: "PUT", body: { key, value } });
 
@@ -144,14 +165,14 @@ const {
  * written, or null when the user cancelled.
  */
 async function writeChosen({ name, start, title }, make) {
-  const chosen = await chooseOnServer(api, { kind: "save", start, name, title, action: tr("Save"), remember });
+  const chosen = await choose({ kind: "save", start, name, title, action: tr("Save"), remember });
   if (!chosen) return null;
   // (the bytes are made once the place is known, as the desktop makes them after its dialog)
   const bytes = await make();
   const at = (overwrite) => `api/write?${new URLSearchParams({ to: chosen.path, ...(overwrite ? { overwrite: "1" } : {}) })}`;
   let written = await api(at(false), { bytes });
   if (written.exists) {
-    const replace = await offer({ title, paragraphs: [m`${written.exists} exists already. Replace it?`], action: tr("Replace") });
+    const replace = await replaces(written.exists, () => offer({ title, paragraphs: [m`${written.exists} exists already. Replace it?`], action: tr("Replace") }));
     if (!replace) return null;
     written = await api(at(true), { bytes });
   }
@@ -223,8 +244,9 @@ export default {
   /** The chooser of the machine's files. */
   async pick(kind) {
     if (kind !== "file") return null;
-    const chosen = await chooseOnServer(api, { kind: "file", start: lastDir, browser: null, remember });
+    const chosen = await choose({ kind: "file", start: lastDir, browser: null, remember });
     if (!chosen) return null;
+    if (agentChoice) return serverSource(chosen.path);
     // a library's manifest allows the folders it names: not its own and the one above, which a netlist opened allows
     const library = await openLibraryAt(chosen.path).catch((error) => ({ error }));
     if (library) {
@@ -240,13 +262,15 @@ export default {
    * itself, each read without anything allowed, and the one chosen opened as a manifest opened is.
    */
   async libraryManifest(path) {
+    // (an agent's file opens as itself: see `pick`)
+    if (agentChoice) return null;
     const chosen = chosenLibraries.get(path);
     chosenLibraries.delete(path);
     if (chosen?.error) throw chosen.error;
     return chosen ?? openLibraryAt(path);
   },
   async pickLibrary() {
-    const chosen = await chooseOnServer(api, { kind: "folder", start: lastDir, title: m("Open Library Folder"), browser: null, action: tr("Open"), remember });
+    const chosen = await choose({ kind: "folder", start: lastDir, title: m("Open Library Folder"), browser: null, action: tr("Open"), remember });
     if (!chosen) return null;
     const folder = await api("api/library-folder", { method: "POST", body: { dir: chosen.path } });
     const read = async (path) => (await api("api/manifest", { method: "POST", body: { path } })).text ?? "";
@@ -263,7 +287,7 @@ export default {
   /** Include File, and Include Folder: from the machine of the program. */
   async include(kind) {
     if (kind !== "file" && kind !== "folder") return [];
-    const chosen = await chooseOnServer(api, {
+    const chosen = await choose({
       kind: kind === "folder" ? "folder" : "file",
       start: lastDir,
       title: kind === "folder" ? m("Choose Folder") : undefined,
@@ -273,7 +297,7 @@ export default {
     });
     if (!chosen) return [];
     if (kind === "file") {
-      await api("api/open", { method: "POST", body: { path: chosen.path } });
+      if (!agentChoice) await api("api/open", { method: "POST", body: { path: chosen.path } });
       return [web.poolItem(serverSource(chosen.path))];
     }
     // the program allows the folder and lists it as the desktop's Include Folder does (rnl_files::walk), by the core's suffixes
@@ -303,7 +327,7 @@ export default {
   },
   /** Save As: where the user says, on the machine of the program; the file written is the netlist from then on. */
   async saveAs(source, file, encoding) {
-    const chosen = await chooseOnServer(api, {
+    const chosen = await choose({
       kind: "save",
       start: lastDir,
       name: file.name.split("/").pop(),
@@ -316,16 +340,17 @@ export default {
     let written = await api("api/save-as", { method: "POST", body });
     if (written.exists) {
       // a file of that name is there: nothing was written, and the user says whether it is to be replaced
-      const replace = await offer({ title: m("Save As"), paragraphs: [m`${written.exists} exists already. Replace it?`], action: tr("Replace") });
+      const replace = await replaces(written.exists, () => offer({ title: m("Save As"), paragraphs: [m`${written.exists} exists already. Replace it?`], action: tr("Replace") }));
       if (!replace) return null;
       written = await api("api/save-as", { method: "POST", body: { ...body, overwrite: true } });
     }
-    await api("api/open", { method: "POST", body: { path: written.path } });
+    // (an agent writes below a folder allowed already, which the program looks at)
+    if (!agentChoice) await api("api/open", { method: "POST", body: { path: written.path } });
     return serverSource(written.path);
   },
   /** Add PATH: a folder of the machine of the program, chosen as Include Folder's is. */
   async pickPath() {
-    const chosen = await chooseOnServer(api, { kind: "folder", start: lastDir, title: m("Choose Folder"), browser: null, action: tr("Choose"), remember });
+    const chosen = await choose({ kind: "folder", start: lastDir, title: m("Choose Folder"), browser: null, action: tr("Choose"), remember });
     return chosen?.path ?? null;
   },
   /**
@@ -357,14 +382,14 @@ export default {
   },
   /** Open Project, as the desktop's: an archive of the machine of the program. */
   async pickProject() {
-    const chosen = await chooseOnServer(api, { kind: "file", start: folderOf(lastProject) || lastDir, title: m("Open Project"), browser: null, remember });
+    const chosen = await choose({ kind: "file", start: folderOf(lastProject) || lastDir, title: m("Open Project"), browser: null, remember });
     if (!chosen) return null;
     const { path } = await api("api/open", { method: "POST", body: { path: chosen.path } });
     return { name: path.split("/").pop(), path, bytes: await fileBytes(path) };
   },
   /** The folder to open a project in, which the user chooses; files of the project already there are replaced only when the user says. */
   async projectRoot(picked, manifest) {
-    const chosen = await chooseOnServer(api, { kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), browser: null, action: tr("Choose"), remember });
+    const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), browser: null, action: tr("Choose"), remember });
     if (!chosen) return null;
     const { dir } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
     const { existing } = await api("api/project-existing", { method: "POST", body: { paths: manifest.files.map((f) => f.path) } });
@@ -405,15 +430,15 @@ export default {
     const copy = dot > 0 ? `${name.slice(0, dot)}-solved${name.slice(dot)}` : `${name}-solved`;
     const start = folderOf(solved.entry) || lastDir;
     const chosen = solved.oneFile
-      ? await chooseOnServer(api, { kind: "save", start, name: copy, title: m("Save Solved Copy As"), action: tr("Save"), remember })
-      : await chooseOnServer(api, { kind: "folder", start, title: m("Save the Solved Files Into a Folder"), browser: null, action: tr("Choose"), remember });
+      ? await choose({ kind: "save", start, name: copy, title: m("Save Solved Copy As"), action: tr("Save"), remember })
+      : await choose({ kind: "folder", start, title: m("Save the Solved Files Into a Folder"), browser: null, action: tr("Choose"), remember });
     if (!chosen) return null;
     // (a folder chosen is allowed as one included is: the copy is written into it)
     if (!solved.oneFile) await api("api/allow", { method: "POST", body: { dir: chosen.path } });
     const body = { to: chosen.path, encoding: encoding ?? "preserve" };
     let saved = await api("api/save-solved", { method: "POST", body });
     if (saved.exists) {
-      const replace = await offer({ title: m("Save Solved Copy As"), paragraphs: [m`${saved.exists} exists already. Replace it?`], action: tr("Replace") });
+      const replace = await replaces(saved.exists, () => offer({ title: m("Save Solved Copy As"), paragraphs: [m`${saved.exists} exists already. Replace it?`], action: tr("Replace") }));
       if (!replace) return null;
       saved = await api("api/save-solved", { method: "POST", body: { ...body, overwrite: true } });
     }
@@ -431,6 +456,21 @@ export default {
   pathItem(path) {
     const source = { ...serverSource(path), library: true };
     return { source, read: web.poolItem(source).read };
+  },
+  /**
+   * A path an agent gave a command (agent-api.js), as the program resolves it, when it is below a folder allowed already
+   * (`kind` "file", "folder" or "write"); it rejects with why not. Nothing is allowed by it.
+   */
+  agentPath: async (path, kind) => (await api("api/agent-path", { method: "POST", body: { path, kind } })).path,
+  /** Give the command an agent runs next the path it checked, in place of the chooser; `overwrite`, whether to replace a file. */
+  agentChoose(path, overwrite) {
+    agentChoice = { path, overwrite: overwrite === true, used: false, exists: null };
+  },
+  /** The command is done: whether it took the path, and the file it did not replace (`exists`), or null. */
+  agentChosen() {
+    const choice = agentChoice ?? { used: false, exists: null };
+    agentChoice = null;
+    return { used: choice.used, exists: choice.exists };
   },
   // the settings are the program's: in a file of the user's own
   loadSettings: async () => api("api/settings"),

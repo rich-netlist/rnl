@@ -390,6 +390,29 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             app.watcher.watch(&real);
             Ok(Response::json(200, &json!({ "path": files::page_path(&real) })))
         }
+        "/api/agent-path" if method == "POST" => {
+            // a path an agent gave a command in place of the chooser (the page's agent API): it must be below a folder
+            // allowed already, and nothing is allowed by it, as a path the user chooses in the chooser is. `kind` is
+            // "file" (to read), "folder" or "write" (a file to write, or a folder to write into, whose folder exists)
+            #[derive(Deserialize)]
+            struct AgentPath {
+                path: String,
+                kind: String,
+            }
+            let asked: AgentPath = json_body(request)?;
+            let path = files::machine_path(&asked.path);
+            let real = app.roots.check(&path, asked.kind != "write").map_err(forbidden)?;
+            match asked.kind.as_str() {
+                "file" => {
+                    files::chosen_file(&real).map_err(forbidden)?;
+                    app.watcher.watch(&real);
+                }
+                "folder" if !real.is_dir() => return Err(forbidden(format!("{} is not a folder", real.display()))),
+                "folder" | "write" => {}
+                _ => return Err(bad("the kind of path is file, folder or write")),
+            }
+            Ok(Response::json(200, &json!({ "path": files::page_path(&real) })))
+        }
         "/api/library" | "/api/manifest" if method == "POST" => {
             // a file the page opens that may be a library's manifest (library.rs): `/api/manifest` gives its text alone,
             // for File > Open Library Folder to choose among; `/api/library` opens it, allowing what it names
@@ -911,6 +934,44 @@ pub(crate) mod tests {
         assert_eq!(ask(&app, &head("/api/open", 2 * 1024 * 1024), b"").0, 413);
         assert_eq!(ask(&app, &head("/api/save", MAX_BODY + 1), b"").0, 413);
         assert_eq!(app.bodies.load(Ordering::SeqCst), 0, "nothing stays reserved");
+    }
+
+    #[test]
+    fn an_agents_path_is_below_a_folder_allowed_and_allows_nothing() {
+        let (app, token, dir) = app(Site::Embedded);
+        let key = sign_in(&app, &token);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/a.inc"), "* a\n").unwrap();
+        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+        std::fs::write(dir.join(".hidden/b.inc"), "* b\n").unwrap();
+        // (the folder of top.sp and the one above it are allowed; the one above that is not)
+        let outside = dir.parent().unwrap().parent().unwrap().join(format!("rnl-agent-outside-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("c.inc"), "* c\n").unwrap();
+        let call = |path: &Path, kind: &str| {
+            let (head, body) = post("/api/agent-path", &key, &json!({ "path": files::page_path(path), "kind": kind }));
+            let (status, _, body) = ask(&app, &head, &body);
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        let (status, body) = call(&dir.join("sub/a.inc"), "file");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("a.inc"));
+        assert_eq!(call(&dir.join("sub"), "folder").0, 200);
+        assert_eq!(call(&dir.join("sub/new.sp"), "write").0, 200);
+        // a folder is not a file, a file is not a folder, a kind is one of three
+        assert_eq!(call(&dir.join("sub"), "file").0, 403);
+        assert_eq!(call(&dir.join("sub/a.inc"), "folder").0, 403);
+        assert_eq!(call(&dir.join("sub/a.inc"), "read").0, 400);
+        // what is hidden, or outside the folders allowed, or not there, is refused
+        assert_eq!(call(&dir.join(".hidden/b.inc"), "file").0, 403);
+        assert_eq!(call(&dir.join(".hidden/new.sp"), "write").0, 403);
+        assert_eq!(call(&outside.join("c.inc"), "file").0, 403);
+        assert_eq!(call(&outside.join("new.sp"), "write").0, 403);
+        assert_eq!(call(&outside, "folder").0, 403);
+        assert_eq!(call(&dir.join("sub/none.inc"), "file").0, 403);
+        // and asking allows nothing: the file outside is still not served
+        assert_eq!(ask(&app, &get(&furl(&outside.join("c.inc")), Some(&key)), b"").0, 403);
+        std::fs::remove_dir_all(&outside).unwrap();
     }
 
     #[test]

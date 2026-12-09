@@ -20,7 +20,7 @@ const KEY = "solve-config";
 const TIMEALL = "solve-timeall";
 
 /** The seconds kept for the whole file, or null for none: each level then has its own limit only. */
-function keptTimeall() {
+export function keptTimeall() {
   const seconds = load(TIMEALL, null);
   return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
@@ -105,6 +105,38 @@ export async function solverSettings() {
   // as they are)
   const table = Object.keys(values).length === 0 ? null : await solverTable();
   return { config: configText(table ? forSolver(table, values) : VIEWER_DEFAULTS), timeall: keptTimeall() };
+}
+
+/** The settings of the solver kept, as Solve › Settings keeps them: a value by the key of each setting changed. */
+export const solverSettingsKept = () => ({ ...changed() });
+
+/** Keep the seconds a solve gives all the circuits it solves together, or null for none. */
+export function setTimeall(seconds) {
+  save(TIMEALL, seconds);
+}
+
+/**
+ * Change the settings of the solver as Solve › Settings does, for the agent API (agent-api.js): `changes`, a value by the
+ * key of a setting of the solver's table, or null for its default, over those kept. The solver checks them first, where
+ * the shell can; what it refuses is thrown, with its words, and nothing is kept. What is kept then, given.
+ */
+export async function setSolverSettings(changes) {
+  const table = await solverTable();
+  const unknown = Object.keys(changes).filter((key) => !table.settings.some((s) => s.key === key));
+  if (unknown.length > 0) throw new Error(`The solver has no setting ${unknown.join(", ")}.`);
+  const values = { ...changed() };
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) delete values[key];
+    else values[key] = value;
+  }
+  const kept = differences(table, values);
+  if (shell.checkSettings) {
+    const checked = await shell.checkSettings(configText(forSolver(table, kept)));
+    const errors = (checked?.levels ?? []).flatMap((l) => l.errors ?? []);
+    if (errors.length > 0) throw new Error(errors.map((e) => (e.key ? `${e.key}: ${e.message}` : e.message)).join("; "));
+  }
+  save(KEY, kept);
+  return kept;
 }
 
 /** A number as RNL writes it: with no exponent. */

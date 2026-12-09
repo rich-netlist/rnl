@@ -21,12 +21,32 @@ import { problemCounts } from "./problems.js";
 import { select } from "./selection.js";
 import { shell } from "./shell.js";
 import { previewShown, solving } from "./solve.js";
+import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "./solve-settings.js";
 import { current, doc, path, selected } from "./state.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
 import { load } from "./util.js";
 
 /** The most places `find` gives. */
 const MAX_FOUND = 200;
+
+/**
+ * The commands that take a path from an agent, and the path each takes: a file to read, a folder, or a file to write (or a
+ * folder to write into, for a solve of several files). A shell that takes them (`agentPath`, the local program's) checks
+ * the path is below a folder allowed already, and gives it to the command in place of its chooser (`agentChoose`).
+ */
+const PATH_KINDS = {
+  open: "file",
+  "include-file": "file",
+  "include-folder": "folder",
+  "add-path-subfolders": "folder",
+  "save-as": "write",
+  "save-as-utf8": "write",
+  "export-svg": "write",
+  "export-png": "write",
+  "save-project": "write",
+  "solve-save": "write",
+  "solve-save-utf8": "write",
+};
 
 /** The settings `set-setting` changes, each with what it takes and how it is set and read. */
 const SETTINGS = {
@@ -57,6 +77,21 @@ const SETTINGS = {
     valid: (v) => typeof v === "boolean",
     set: (v) => setReloadChanged(v),
     get: () => reloadsChanged(),
+  },
+  // the solver's settings, as Solve › Settings keeps them: by the key of a setting of the solver's table, a value, or
+  // null for its default, over those kept; the solver checks them first, and what it refuses keeps nothing
+  solver: {
+    offered: () => !!shell?.solverTable,
+    valid: (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0,
+    set: (v) => setSolverSettings(v),
+    get: () => solverSettingsKept(),
+  },
+  // the seconds all the circuits of a solve share (rnl solve --timeall), or null for none
+  timeall: {
+    offered: () => !!shell?.solve,
+    valid: (v) => v === null || (typeof v === "number" && Number.isFinite(v) && v > 0),
+    set: (v) => setTimeall(v),
+    get: () => keptTimeall(),
   },
 };
 
@@ -109,7 +144,12 @@ const AGENT_ONLY = {
       return failure("invalid-args", `No setting ${key} here; these are: ${settingKeys().join(", ")}.`);
     }
     if (!setting.valid(value)) return failure("invalid-args", `The setting ${key} does not take ${JSON.stringify(value)}.`);
-    await setting.set(value);
+    try {
+      await setting.set(value);
+    } catch (error) {
+      // (what the solver refuses, in its words)
+      return failure("invalid-args", error instanceof Error ? error.message : String(error));
+    }
     return done({ [key]: setting.get() });
   },
 };
@@ -172,10 +212,12 @@ function commands() {
 let running = Promise.resolve(); // the command an agent runs, which the next one waits for
 
 /**
- * Run the command `id` with `args`, after the one run before it is done: `{ ok: true, result }` once it is done, or
- * `{ ok: false, reason, message }`, where `reason` is "not-found" (no such command here), "refused" (a person runs it),
- * "invalid-args", "disabled" (not now, as its menu item is greyed), "busy" (a dialog is open, a netlist is being read,
- * or a solve runs) or "failed" (it threw).
+ * Run the command `id` with `args`, after the one run before it is done: `{ ok: true, result }` once it is done (with
+ * `path`, as the program resolved it, and `used`, whether the command took it, for one given a path), or
+ * `{ ok: false, reason, message }`, where `reason` is "not-found" (no such command here), "refused" (a person runs it,
+ * or a path is not below a folder allowed), "invalid-args", "disabled" (not now, as its menu item is greyed), "busy" (a
+ * dialog is open, a netlist is being read, or a solve runs), "exists" (a file is there, and `overwrite` was not true)
+ * or "failed" (it threw).
  */
 function run(id, args = {}) {
   const result = running.then(() => runNow(id, args ?? {}));
@@ -191,8 +233,9 @@ async function runNow(id, args) {
   const spec = argsOf(item);
   const problem = argsProblem(spec, args);
   if (problem) return failure("invalid-args", problem);
-  // a command that takes a path: the shells take none from an agent yet
-  if (spec && Object.values(spec).some((type) => type.replace("?", "") === "path")) {
+  // a command that takes a path: from an agent only where the shell checks it (the local program's)
+  const pathArg = spec ? Object.keys(spec).find((name) => spec[name].replace("?", "") === "path") : undefined;
+  if (pathArg !== undefined && (!PATH_KINDS[id] || !shell?.agentPath)) {
     return failure("refused", `${plain(item.label)} takes no path from an agent in this viewer.`);
   }
   if (modal() || isLoading() || (solving() && id.startsWith("solve"))) {
@@ -200,6 +243,14 @@ async function runNow(id, args) {
   }
   const own = AGENT_ONLY[id];
   if (!own && !isEnabled(id)) return failure("disabled", `${plain(item.label)} cannot be run now.`);
+  let checked = null; // the path the shell checked, as the program resolves it
+  if (pathArg !== undefined) {
+    try {
+      checked = await shell.agentPath(args[pathArg], PATH_KINDS[id]);
+    } catch (error) {
+      return failure("refused", error instanceof Error ? error.message : String(error));
+    }
+  }
   // a person sees what an agent ran, as a line of the status bar
   note(m`An agent ran ${plain(item.label)}.`, 3000);
   // a command that shows a dialog waits for the person to answer it, as long as they take: what is given then
@@ -211,8 +262,20 @@ async function runNow(id, args) {
   });
   const ran = (async () => {
     if (own) return await own(args);
-    const result = await runCommand(id);
-    return done(result === undefined ? null : json(result));
+    if (checked === null) {
+      const result = await runCommand(id);
+      return done(result === undefined ? null : json(result));
+    }
+    // the path in place of the chooser, for this command alone
+    shell.agentChoose(checked, args.overwrite === true);
+    let result, chosen;
+    try {
+      result = await runCommand(id);
+    } finally {
+      chosen = shell.agentChosen();
+    }
+    if (chosen.exists) return failure("exists", `${chosen.exists} exists already: run it with overwrite true to replace it.`);
+    return { ...done(result === undefined ? null : json(result)), path: checked, used: chosen.used };
   })().catch((error) => failure("failed", error instanceof Error ? error.message : String(error)));
   try {
     return await Promise.race([ran, asked]);
