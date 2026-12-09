@@ -2,8 +2,17 @@
 //! needs: a module script as `text/javascript`, WebAssembly as `application/wasm`, which it refuses otherwise.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 include!(concat!(env!("OUT_DIR"), "/site.rs"));
+
+/// The files the program gives besides the ones embedded (`cli::Program::also`), asked for after them.
+static ALSO: OnceLock<crate::cli::Also> = OnceLock::new();
+
+/// Take the files the program gives besides the ones embedded: once, before the page is served.
+pub fn also_from(also: crate::cli::Also) {
+    let _ = ALSO.set(also);
+}
 
 /// Where the files of the site are from.
 pub enum Site {
@@ -35,10 +44,13 @@ impl Site {
             return None;
         }
         match self {
-            Site::Embedded => SITE
-                .binary_search_by(|(name, _)| (*name).cmp(path))
-                .ok()
-                .map(|at| Asset { bytes: std::borrow::Cow::Borrowed(SITE[at].1), content_type: content_type(path) }),
+            Site::Embedded => {
+                let bytes = match SITE.binary_search_by(|(name, _)| (*name).cmp(path)) {
+                    Ok(at) => std::borrow::Cow::Borrowed(SITE[at].1),
+                    Err(_) => ALSO.get().and_then(|also| also(path))?,
+                };
+                Some(Asset { bytes, content_type: content_type(path) })
+            }
             Site::Directory(dir) => {
                 let file = dir.join(path);
                 // (below the directory: no `..` is left, and a link may not leave it)

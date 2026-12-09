@@ -1,6 +1,6 @@
 [package]
 name = "rnl-viewer-serve"
-description = "The RNL web viewer served on the loopback address to a browser: the local viewer's server"
+description = "The RNL web viewer served on the loopback address to a browser: the server of the local viewer and of the desktop viewer's serve mode"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 build = "build.rs"
+
+[features]
+# The page's fonts are the program's: the files of the site's fonts/ that apps/viewer-ui/fonts has too
+# are not embedded, and the program gives them (`cli::Program::also`), as the desktop viewer does
+# from the copy its window embeds, so that the program does not carry them twice.
+page-fonts-from-program = []
 
 [dependencies]
 rnl-files = { path = "../rnl-files" }

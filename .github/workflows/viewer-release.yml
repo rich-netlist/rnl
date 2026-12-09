@@ -99,7 +99,7 @@ jobs:
           "RNL Viewer $version"
 
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -112,6 +112,10 @@ jobs:
         run: |
           pip install fonttools==4.58.0 brotli==1.2.0
           python scripts/fonts.py web
+      # the web viewer, which serve mode (`rnl-viewer --serve`) embeds: the page and the core as
+      # WebAssembly, without the solver's module, as the local program has it
+      - name: Build the web viewer for serve mode
+        run: node apps/web/build.mjs --no-solver
       - name: Install the Tauri command line
         working-directory: apps/desktop
         run: npm ci
@@ -289,7 +293,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev fonts-dejavu-core patchelf libfuse2 webkit2gtk-driver xvfb xdotool dbus-x11 imagemagick
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -300,6 +304,10 @@ jobs:
         run: |
           pip install fonttools==4.58.0 brotli==1.2.0
           python scripts/fonts.py web
+      # the web viewer, which serve mode (`rnl-viewer --serve`) embeds: the page and the core as
+      # WebAssembly, without the solver's module, as the local program has it
+      - name: Build the web viewer for serve mode
+        run: node apps/web/build.mjs --no-solver
       - name: Install the Tauri command line
         working-directory: apps/desktop
         run: npm ci
@@ -437,7 +445,7 @@ jobs:
         id: version
         run: echo "version=$(python3 -c 'import json; print(json.load(open("apps/desktop/tauri.conf.json"))["version"])')" >> "$GITHUB_OUTPUT"
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} --target wasm32-unknown-unknown && rustup default stable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -446,6 +454,10 @@ jobs:
           python-version: "3.12"
       - name: Write the pinned web fonts
         run: pip install fonttools==4.58.0 brotli==1.2.0 && python scripts/fonts.py web
+      # the web viewer, which serve mode (`rnl-viewer --serve`) embeds: the page and the core as
+      # WebAssembly, without the solver's module, as the local program has it
+      - name: Build the web viewer for serve mode
+        run: node apps/web/build.mjs --no-solver
       - name: Fetch the public packages
         run: python3 scripts/bundle_packages.py fetch --out "$RUNNER_TEMP/public-packages"
       - name: Build the ad-hoc signed app and DMG

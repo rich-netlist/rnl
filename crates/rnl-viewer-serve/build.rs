@@ -2,6 +2,9 @@
 //! `apps/web/dist` of the repository (what `node apps/web/build.mjs` writes), as an entry of the table `site.rs` in OUT_DIR, read by
 //! `assets.rs`. Nothing is read at run time but what a user asks for: a program built with no site says so, and
 //! `--site DIR` serves a directory instead.
+//!
+//! With the feature `page-fonts-from-program`, the files of the site's `fonts/` that `apps/viewer-ui/fonts` has too, with
+//! the same length, are left out: the program gives them (the desktop viewer, from the copy its window embeds).
 
 use std::env;
 use std::fs;
@@ -18,6 +21,11 @@ fn main() {
     if site.is_dir() {
         collect(&site, &site, &mut files);
         files.sort();
+        if env::var_os("CARGO_FEATURE_PAGE_FONTS_FROM_PROGRAM").is_some() {
+            let page = manifest.join("../../apps/viewer-ui");
+            println!("cargo:rerun-if-changed={}", page.join("fonts").display());
+            files.retain(|(name, path)| !(name.starts_with("fonts/") && same_length(path, &page.join(name))));
+        }
     } else {
         println!(
             "cargo:warning=no web viewer to embed: {} is not a directory; build it with `node apps/web/build.mjs` or set RNL_SITE_DIR",
@@ -34,6 +42,11 @@ fn main() {
         writeln!(table, "    ({name:?}, include_bytes!({:?})),", path.display().to_string()).unwrap();
     }
     writeln!(table, "];").unwrap();
+}
+
+/// Whether both files are there, with the same length.
+fn same_length(a: &Path, b: &Path) -> bool {
+    matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.is_file() && b.is_file() && a.len() == b.len())
 }
 
 /// The files below `dir`: each as its path below `root`, `/`-separated, and its full path.

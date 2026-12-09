@@ -1,8 +1,10 @@
-//! The command line of the local viewer (apps/local), which calls [`main`]: the web viewer, served on the loopback address by
-//! one program, and shown by a browser. It solves with the core's own solver here, writes the files the user saves where they
-//! were read from, and tells the user when a file changed on disk. Over `ssh -L` the browser may be on another computer.
+//! The command line of a program that serves the web viewer on the loopback address, shown by a browser: the local viewer
+//! (apps/local), which calls [`main`], and the desktop viewer's serve mode (`rnl-viewer --serve`, apps/desktop), which calls
+//! [`serve_as`] with a [`Program`] of its own. It solves with the core's own solver here, writes the files the user saves where
+//! they were read from, and tells the user when a file changed on disk. Over `ssh -L` the browser may be on another computer.
 //!
 //!   rnl-viewer-local [OPTIONS] [FILE]...
+//!   rnl-viewer --serve [OPTIONS] [FILE]...    (no --browser: the system's default browser shows the page)
 //!
 //!   --port N          the port to listen on (default: one the system gives); the same on both sides of `ssh -L`
 //!   --no-browser      show no browser: print the address, which works once, to open in one, on the first line
@@ -26,11 +28,51 @@ use crate::app::{self, App};
 use crate::{assets, files, http, launch, security, settings};
 
 /// The version of the program that runs this: its own, which is the Viewer's, not this crate's, which is the core's. Set
-/// once by [`main`].
+/// once by [`serve_as`].
 static VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
 fn version() -> &'static str {
     VERSION.get().copied().unwrap_or("")
+}
+
+/// Files of the page that a program gives besides the ones embedded: the bytes of a path below the site's root, as
+/// [`Program::also`] says.
+pub type Also = Box<dyn Fn(&str) -> Option<std::borrow::Cow<'static, [u8]>> + Send + Sync>;
+
+/// A program that serves the web viewer: what it is called, where it keeps its settings and the file it opens a browser
+/// with, where its public packages may be, and how it shows the page.
+pub struct Program {
+    /// How a message names the program, `rnl-viewer-local` or `rnl-viewer --serve`.
+    pub name: &'static str,
+    /// What the program says it is on its line of the address, `RNL Viewer, local` or `RNL Viewer`.
+    pub title: &'static str,
+    /// The program's version, which is the Viewer's.
+    pub version: &'static str,
+    /// What `--help` prints.
+    pub help: String,
+    /// The settings file, unless `--settings` names another.
+    pub settings: PathBuf,
+    /// The folder of the program's own files that are not the user's: the file a browser is opened with goes in a new
+    /// folder in it, when there is no `$XDG_RUNTIME_DIR`.
+    pub cache: PathBuf,
+    /// The folders the public packages may be in, the first that has them taken (`rnl_viewer_files::bundled::find`).
+    pub bundled: Vec<PathBuf>,
+    /// How the page is shown, without `--no-browser`.
+    pub shows: Shows,
+    /// The files of the page the program gives besides the ones embedded, asked for after them: the desktop viewer's
+    /// fonts, which its window embeds, and which the site then leaves out (the feature `page-fonts-from-program`).
+    pub also: Option<Also>,
+}
+
+/// How a program shows the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shows {
+    /// A browser the program finds (`--browser`, `$RNL_BROWSER`, the PATH, one beside it), in a profile of its own, which it
+    /// watches: the program stops when the browser is closed (the local viewer).
+    FoundBrowser,
+    /// The system's default browser, opened as the system opens a file: the program stops when the page has said nothing for
+    /// `GONE_AFTER` seconds (the desktop viewer's serve mode).
+    SystemBrowser,
 }
 
 /// How many requests are served at once, once their heads are in: the page asks for its files in parallel.
@@ -92,6 +134,7 @@ struct Options {
     files: Vec<PathBuf>,
 }
 
+/// What the local viewer's `--help` prints.
 const HELP: &str = "\
 RNL Viewer, local: the web viewer served on this computer, shown by a browser
 
@@ -111,11 +154,12 @@ usage: rnl-viewer-local [OPTIONS] [FILE]...
   --version, --help
 ";
 
-fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
+fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let finds = program.shows == Shows::FoundBrowser;
     let mut o = Options {
         port: 0,
         browser: true,
-        named_browser: std::env::var("RNL_BROWSER").ok().filter(|b| !b.is_empty()),
+        named_browser: std::env::var("RNL_BROWSER").ok().filter(|b| finds && !b.is_empty()),
         reload_on_change: false,
         allow: Vec::new(),
         site: None,
@@ -131,15 +175,16 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "--no-browser" => o.browser = false,
             "--reload-on-change" => o.reload_on_change = true,
-            "--browser" => o.named_browser = Some(value("--browser")?),
+            "--browser" if finds => o.named_browser = Some(value("--browser")?),
             "--allow" => o.allow.push(PathBuf::from(value("--allow")?)),
             "--site" => o.site = Some(PathBuf::from(value("--site")?)),
             "--settings" => o.settings = Some(PathBuf::from(value("--settings")?)),
             "--help" | "-h" => return Err(String::new()),
             "--version" | "-V" => {
                 println!(
-                    "rnl-viewer-local {} (core {} {})",
-                    version(),
+                    "{} {} (core {} {})",
+                    program.name,
+                    program.version,
                     rnl_solve::CORE_VERSION,
                     rnl_solve::BUILD_COMMIT
                 );
@@ -152,37 +197,60 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     Ok(o)
 }
 
-/// Run the program as its command line says, and end the process when it is done or wrong. `version` is the program's own
-/// (its `CARGO_PKG_VERSION`, the Viewer's).
+/// Run the local viewer as its command line says, and end the process when it is done or wrong. `version` is the program's
+/// own (its `CARGO_PKG_VERSION`, the Viewer's).
 pub fn main(version: &'static str) {
-    let _ = VERSION.set(version);
-    let options = match parse(std::env::args().skip(1)) {
+    serve_as(local(version), std::env::args().skip(1));
+}
+
+/// The local viewer, of the version `version`.
+fn local(version: &'static str) -> Program {
+    Program {
+        name: "rnl-viewer-local",
+        title: "RNL Viewer, local",
+        version,
+        help: HELP.to_string(),
+        settings: settings::default_path(),
+        cache: launch::cache_dir(),
+        bundled: bundled_folders(),
+        shows: Shows::FoundBrowser,
+        also: None,
+    }
+}
+
+/// Serve the web viewer as `program`, with the arguments of its command line (`args`, the program's name not among them), and
+/// end the process when it is done or wrong: it never gives back once the page is served.
+pub fn serve_as(mut program: Program, args: impl Iterator<Item = String>) {
+    let _ = VERSION.set(program.version);
+    if let Some(also) = program.also.take() {
+        assets::also_from(also);
+    }
+    let options = match parse(&program, args) {
         Ok(o) => o,
         Err(message) => {
             if message.is_empty() {
-                print!("{HELP}");
+                print!("{}", program.help);
                 return;
             }
-            eprintln!("rnl-viewer-local: {message}");
+            eprintln!("{}: {message}", program.name);
             std::process::exit(2);
         }
     };
-    if let Err(message) = run(options) {
-        eprintln!("rnl-viewer-local: {message}");
+    if let Err(message) = run(options, &program) {
+        eprintln!("{}: {message}", program.name);
         std::process::exit(1);
     }
 }
 
-/// The public packages of the package that bundles them: the folder `public-packages` beside the program, or the one the
-/// Debian package of the public packages puts in /usr/share/rnl-viewer, as the desktop finds them; none in the program alone.
-fn bundled_packages() -> Option<std::path::PathBuf> {
-    use rnl_viewer_files::bundled::{find, DIR};
+/// Where the local viewer's public packages may be: the folder `public-packages` beside the program, or the one the Debian
+/// package of the public packages puts in /usr/share/rnl-viewer, as the desktop finds them; none in the program alone.
+fn bundled_folders() -> Vec<PathBuf> {
+    use rnl_viewer_files::bundled::DIR;
     let beside = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent).map(|d| d.join(DIR));
-    let system = std::path::PathBuf::from("/usr/share/rnl-viewer").join(DIR);
-    find(beside.into_iter().chain([system])).and_then(|root| files::canonical(&root))
+    beside.into_iter().chain([PathBuf::from("/usr/share/rnl-viewer").join(DIR)]).collect()
 }
 
-fn run(options: Options) -> Result<(), String> {
+fn run(options: Options, program: &Program) -> Result<(), String> {
     let site = match &options.site {
         Some(dir) => assets::Site::Directory(dir.clone()),
         None => assets::Site::Embedded,
@@ -190,7 +258,7 @@ fn run(options: Options) -> Result<(), String> {
     if site.is_empty() {
         return Err("this program has no web viewer in it: build it with `node apps/web/build.mjs` and rebuild, or give --site DIR".into());
     }
-    let settings = settings::Settings::open(options.settings.clone().unwrap_or_else(settings::default_path))?;
+    let settings = settings::Settings::open(options.settings.clone().unwrap_or_else(|| program.settings.clone()))?;
     let roots = files::Roots::default();
     for dir in &options.allow {
         roots.allow(dir)?;
@@ -227,7 +295,8 @@ fn run(options: Options) -> Result<(), String> {
         bodies: AtomicUsize::new(0),
         last_solve: Default::default(),
         project_root: Mutex::new(None),
-        bundled: bundled_packages(),
+        bundled: rnl_viewer_files::bundled::find(program.bundled.iter().cloned())
+            .and_then(|root| files::canonical(&root)),
         reload_on_change: options.reload_on_change,
     });
     for file in &app.initial {
@@ -240,11 +309,27 @@ fn run(options: Options) -> Result<(), String> {
     if !options.browser {
         println!("{address}");
     }
-    println!("RNL Viewer, local {}: serving on http://127.0.0.1:{port}/ (this computer only)", version());
+    println!("{} {}: serving on http://127.0.0.1:{port}/ (this computer only)", program.title, version());
     let mut browser_child = None;
     let mut browser_started: Option<(launch::Browser, PathBuf)> = None;
     let mut address_file = None;
-    if options.browser {
+    let mut watch_page = false;
+    if options.browser && program.shows == Shows::SystemBrowser {
+        let file = launch::address_file(&address, &program.cache)?;
+        match launch::open_with_system(&file) {
+            Ok(()) => {
+                println!("Opened in the system's default browser.");
+                address_file = Some(file);
+                watch_page = true;
+            }
+            Err(message) => {
+                let _ = std::fs::remove_file(&file);
+                eprintln!("{message}");
+                eprintln!("No browser was shown; the address to open one with is below.");
+                print_address(&address, port);
+            }
+        }
+    } else if options.browser {
         let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
         match launch::find(options.named_browser.as_deref(), beside.as_deref()) {
             Ok(browser) => {
@@ -253,7 +338,7 @@ fn run(options: Options) -> Result<(), String> {
                     std::process::exit(1);
                 }
                 let profile = launch::profile_dir()?;
-                let file = match launch::address_file(&address) {
+                let file = match launch::address_file(&address, &program.cache) {
                     Ok(file) => file,
                     Err(message) => {
                         let _ = std::fs::remove_dir_all(&profile);
@@ -363,6 +448,12 @@ fn run(options: Options) -> Result<(), String> {
         });
     }
 
+    // the system's browser, which the program cannot watch: the page's silence says it was closed
+    if watch_page {
+        let app = app.clone();
+        std::thread::spawn(move || page_watch(&app));
+    }
+
     let gate = Arc::new(Gate::default());
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -370,6 +461,40 @@ fn run(options: Options) -> Result<(), String> {
         std::thread::spawn(move || serve(&app, &gate, stream));
     }
     Ok(())
+}
+
+/// Stop the program once the page has said nothing for `GONE_AFTER` seconds, as one whose browser was closed: unless it had
+/// changes not saved, which are in it and nowhere else, or never came, which is said.
+fn page_watch(app: &App) {
+    let started = std::time::Instant::now();
+    let mut warned = false;
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        match app.quiet_for() {
+            Some(quiet) if quiet > GONE_AFTER => {
+                if app.has_unsaved() > 0 {
+                    if !warned {
+                        warned = true;
+                        println!(
+                            "The page has said nothing for {GONE_AFTER} seconds and had {} file(s) with changes not saved: the program keeps running, so that they can still be saved. Press Ctrl-C to stop it.",
+                            app.has_unsaved()
+                        );
+                    }
+                } else {
+                    println!("The page was closed: stopping.");
+                    app.clean_up();
+                    std::process::exit(0);
+                }
+            }
+            Some(_) => warned = false,
+            None if started.elapsed() > Duration::from_secs(GONE_AFTER) => {
+                eprintln!("The page was never opened: the browser did not show it. Stopping; start the program again, or with --no-browser.");
+                app.clean_up();
+                std::process::exit(1);
+            }
+            None => {}
+        }
+    }
 }
 
 /// How to open the page: `address` is the one-time address, or where it was printed.
@@ -448,7 +573,19 @@ mod tests {
     use super::*;
 
     fn args(list: &[&str]) -> Result<Options, String> {
-        parse(list.iter().map(|s| s.to_string()))
+        parse(&local("test"), list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn a_program_that_shows_the_systems_browser_takes_no_browser_of_its_own() {
+        let system = Program { shows: Shows::SystemBrowser, ..local("test") };
+        let parsed = parse(&system, ["--no-browser", "a.sp"].iter().map(|s| s.to_string())).unwrap();
+        assert!(!parsed.browser);
+        assert_eq!(parsed.files, vec![PathBuf::from("a.sp")]);
+        let refused = parse(&system, ["--browser", "firefox"].iter().map(|s| s.to_string())).unwrap_err();
+        assert!(refused.contains("--browser is not an option"), "{refused}");
+        // the local viewer takes it
+        assert_eq!(args(&["--browser", "firefox"]).unwrap().named_browser.as_deref(), Some("firefox"));
     }
 
     #[test]
