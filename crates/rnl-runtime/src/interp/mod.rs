@@ -458,6 +458,9 @@ pub struct Interp<'p> {
     /// when it cannot be found, and whether a chain that would use it has said so (16.3).
     pub(crate) missing_std: Option<(String, bool)>,
     pub(crate) std_alias_reported: HashSet<UnitId>,
+    /// The USE-PACKAGEs of included files' header records that do not fill in for a level, as one of
+    /// another version did before, said once each (16.3).
+    pub(crate) fill_in_reported: HashSet<(LevelId, UnitId, Option<RecId>, usize)>,
     /// The packages in effect on each chain of levels, and the number of units they were found
     /// among (16.2).
     pub(crate) effs: HashMap<EffKey, Rc<Eff>>,
@@ -692,6 +695,7 @@ impl<'p> Interp<'p> {
             std_units: HashMap::new(),
             missing_std: None,
             std_alias_reported: HashSet::new(),
+            fill_in_reported: HashSet::new(),
             effs: HashMap::new(),
             effs_units: 0,
             expansions: HashMap::new(),

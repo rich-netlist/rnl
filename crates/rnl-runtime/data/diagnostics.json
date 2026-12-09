@@ -5270,6 +5270,15 @@
    ]
   },
   {
+   "number": "RNL2222",
+   "name": "package-fill-in-taken",
+   "severity": "hint",
+   "message": "the header record of {file} uses package {name}, {version}, which does not take effect in {level}: {version} of {first}, an included file read before, fills it in there (16.3)",
+   "sections": [
+    "16.3"
+   ]
+  },
+  {
    "number": "RNL5801",
    "name": "table-member-failed",
    "severity": "error",
