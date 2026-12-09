@@ -776,7 +776,7 @@
    "number": "RNL1140",
    "name": "syntax-string-not-closed",
    "severity": "error",
-   "message": "the string is not closed (strings cannot span lines, 3.7)",
+   "message": "the string is not closed on its line (a long string is written in pieces, 3.7)",
    "sections": [
     "3.7"
    ]

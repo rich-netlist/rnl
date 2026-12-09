@@ -1444,7 +1444,19 @@ impl Parser {
     fn value(&mut self) -> PResult<Value> {
         self.skip_ws()?;
         match self.peek() {
-            Some('"') => Ok(Value::Str(self.string()?)),
+            Some('"') => {
+                // strings separated only by white space and comments are one string (3.7)
+                let mut joined = self.string()?;
+                loop {
+                    let after = self.i;
+                    self.skip_ws()?;
+                    if self.peek() != Some('"') {
+                        self.i = after;
+                        return Ok(Value::Str(joined));
+                    }
+                    joined.push_str(&self.string()?);
+                }
+            }
             Some('[') => self.nested(Parser::array),
             Some('?') => {
                 self.i += 1;
@@ -1577,6 +1589,8 @@ impl Parser {
         }
     }
 
+    /// One string as written, in its quotes on one line; [`Parser::value`] joins the pieces of a
+    /// longer one (3.7).
     fn string(&mut self) -> PResult<String> {
         let mut j = self.i + 1;
         let mut out = String::new();
@@ -1585,7 +1599,7 @@ impl Parser {
                 None | Some('\n') => {
                     return self.err(
                         codes::SYNTAX_STRING_NOT_CLOSED,
-                        "the string is not closed (strings cannot span lines, 3.7)",
+                        "the string is not closed on its line (a long string is written in pieces, 3.7)",
                     )
                 }
                 Some('"') => {
@@ -1906,8 +1920,20 @@ pub fn statement_tokens_features(t: &[char], start: usize, end: usize, member_pl
             continue;
         }
         if c == '"' {
-            let j = string_end(t, i, end);
-            out.push(text(i, j));
+            let mut j = string_end(t, i, end);
+            let mut token = text(i, j);
+            // inside brackets, the pieces of a string are one string (3.7), and so one token
+            if depth > 0 {
+                let mut k = blank_end(t, j, end);
+                while at(k) == Some('"') {
+                    let next = string_end(t, k, end);
+                    token.pop();
+                    token.push_str(&text(k + 1, next));
+                    j = next;
+                    k = blank_end(t, j, end);
+                }
+            }
+            out.push(token);
             i = j;
             continue;
         }
@@ -1991,6 +2017,20 @@ fn string_end(t: &[char], i: usize, end: usize) -> usize {
         j += 1;
     }
     end
+}
+
+/// After the white space and the comments that start at `i` (3.4, 3.5).
+fn blank_end(t: &[char], mut i: usize, end: usize) -> usize {
+    while i < end {
+        if matches!(t[i], ' ' | '\t' | '\n' | '\r') {
+            i += 1;
+        } else if t[i] == '/' && i + 1 < end && t[i + 1] == '*' {
+            i = (i + 2..end.saturating_sub(1)).find(|&j| t[j] == '*' && t[j + 1] == '/').map_or(end, |j| j + 2);
+        } else {
+            break;
+        }
+    }
+    i
 }
 
 /// After the unquoted ASCII name that starts at `i` (3.6).
@@ -2296,6 +2336,40 @@ mod tests {
     }
 
     #[test]
+    fn strings_separated_only_by_white_space_and_comments_are_one_string() {
+        // in the body: across a line break, across a comment, in an array; a `""` in a piece
+        let b = body(
+            "@RNL {#M1 @TEXT(\"a long \"\n  \"text\", key=\"k\" /* key */ \"1\");\n\
+             #M1 @ORIENT([\"M\" \"Y\", \"R0\"]);\n\
+             #M1 @TEXT(\"say \"\"\" \"hi\"\"\")}",
+        );
+        assert!(b.members.iter().all(|m| m.error.is_none()));
+        let params = |k: usize| b.members[k].segments[0].call.as_ref().unwrap().params.clone().unwrap();
+        assert_eq!(params(0).positional, [Value::Str("a long text".into())]);
+        assert_eq!(params(0).get("key"), Some(&Value::Str("k1".into())));
+        assert_eq!(params(1).positional, [Value::Arr(vec![Value::Str("MY".into()), Value::Str("R0".into())])]);
+        assert_eq!(params(2).positional, [Value::Str("say \"hi\"".into())]);
+        // in the head, by the same rule, read with the record or alone
+        let text = "@RNL(type=\"comm\"\n \"ent\", text=\"first, \" /* then */\n \"second\") {}";
+        let head = parse_record(text).header.unwrap();
+        assert_eq!(head.get("type"), Some(&Value::Str("comment".into())));
+        assert_eq!(head.get("text"), Some(&Value::Str("first, second".into())));
+        assert_eq!(parse_record_head(text), Some(head));
+        // a token between two strings that is not a string is still an error
+        for text in ["@RNL {#M1 @TEXT(\"a\" 1)}", "@RNL {#M1 @TEXT(\"a\" k=\"b\")}", "@RNL {#M1 @TEXT(\"a\" \"b\"=1)}"]
+        {
+            assert!(body(text).members[0].error.is_some(), "{text}");
+        }
+        // a quoted name is one piece: a role in pieces is an error too (3.7)
+        let role = |label: &str| body(&format!("@RNL {{#M1({label}) #M2 @ALIGN(axis=\"y\")}}"));
+        assert!(role("\"input\"").members[0].error.is_none());
+        assert!(role("\"in\" \"put\"").members[0].error.is_some());
+        // each piece is closed on its line
+        let b = body("@RNL {#M1 @TEXT(\"a\" \"b\n\")}");
+        assert!(b.members[0].error.as_ref().unwrap().message.contains("not closed"));
+    }
+
+    #[test]
     fn a_record_head_separated_from_the_entry_fails_the_whole_record() {
         for text in [
             "@RNL (priority=\"low\") {#M1 @PLACE(1, 2)}",
@@ -2389,6 +2463,11 @@ mod tests {
         // a `:` without a name, and a `-` that ends a keyword, are free text
         assert_eq!(tokens("#M1: the left one {#M1 #M2} @GROUP- the pair"), "#M1 { #M1 #M2 } @GROUP");
         assert_eq!(tokens("%#2 @WIRE {%#3::mid (12, 2)}"), "%#2 @WIRE { %#3::mid ( 12 , 2 ) }");
+        // the pieces of a string are one token, as the string they make is written in one
+        assert_eq!(
+            tokens("#M1 @TEXT(\"say \"\"\"\n /* on */ \"hi\"\"\", key=\"a\" \"b\")"),
+            tokens("#M1 @TEXT(\"say \"\"hi\"\"\", key=\"ab\")")
+        );
     }
 
     #[test]
