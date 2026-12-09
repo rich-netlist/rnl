@@ -1,5 +1,16 @@
 // Compile consumer requests against the declarations shipped beside the built core.
-import type { Core, FileHints, FileRest, Op, SymbolPin, Vertex, WriteRequest } from "../dist/core.js";
+import type {
+  Commented,
+  CommentOp,
+  Core,
+  EditCommentsRequest,
+  FileHints,
+  FileRest,
+  Op,
+  SymbolPin,
+  Vertex,
+  WriteRequest,
+} from "../dist/core.js";
 import { startCore } from "../dist/client.js";
 
 export const pins: SymbolPin[] = [
@@ -78,4 +89,24 @@ export function restOf(core: Core): FileRest | FileHints | null {
   const hints = core.respond({ entry: "/w/top.sp", files: {}, hints_of: "/w/top.sp" });
   if ("hints" in hints) return hints.hints;
   return null;
+}
+
+// a comment change and a comment file, through the core and through the Worker
+export const comment: EditCommentsRequest = {
+  edit_comments: { op: "add-comment", anchor: "#M1", text: "Why 4u?", marks: ["@RECTANGLE {(-2, -3) (10, 6)}"] },
+  stamp: { seconds: 1796812285, seed: 1 },
+  entry: "/w/review.sp",
+};
+// @ts-expect-error a status is open or resolved
+export const pending: CommentOp = { op: "set-status", id: "k3f9ab", status: "pending" };
+
+export async function commentInWorker(core: Core): Promise<Commented> {
+  core.commentFile("amp.sp", "spice");
+  const worker = startCore();
+  try {
+    await worker.commentFile("amp.sp", "spectre");
+    return await worker.editComments(comment);
+  } finally {
+    worker.terminate();
+  }
 }

@@ -520,6 +520,68 @@ export interface Replaced {
 }
 
 /**
+ * A change to the comment records (2.10) of a file, at the user's request. A new comment goes at the
+ * end of its level, a reply after the last record of the level that holds the comment it answers; a
+ * changed comment keeps its place, its marks and its `time`, and gets `modified`.
+ */
+export type CommentOp =
+  | {
+      op: "add-comment";
+      /** The level, a subcircuit of the file by its name or the file by its file name; the file level when omitted. */
+      level?: string;
+      /** `scope=`: the subcircuit below the level the comment is about, as a comment file names one of its source. */
+      scope?: string;
+      /** `anchor=`: what the comment is about, a reference such as `#M1`; the level itself when omitted. */
+      anchor?: string;
+      /** The words, with `\n` for a line break, which the record writes `\\`. */
+      text: string;
+      by?: string;
+      /** The marks of its body, each a statement such as `@RECTANGLE {(-2, -3) (10, 6)}`. */
+      marks?: string[];
+    }
+  | { op: "reply"; to: string; text: string; by?: string }
+  | { op: "set-status"; id: string; status: "open" | "resolved" }
+  | { op: "edit-text"; id: string; text: string }
+  /** The comment taken out; its replies stay. */
+  | { op: "delete-comment"; id: string };
+
+/**
+ * What to change: the comments of the file at `entry`, read among `files` as a build reads it. Only
+ * that file changes, and only the comment records named in it.
+ */
+export interface EditCommentsRequest {
+  edit_comments: CommentOp;
+  /** The module has no system time and no randomness: the caller gives both. */
+  stamp: {
+    /** The time of the change, in whole seconds since 1970-01-01 UTC, written to the minute. */
+    seconds: number;
+    /** A whole number a new `id` is drawn from. */
+    seed: number;
+  };
+  /** The path of the file whose comments change, as the frontend names it, such as `/w/review.sp`. */
+  entry: string;
+  files?: Record<string, string>;
+  pool?: string[];
+  package_dirs?: string[];
+  search_paths?: string[];
+  dialect?: "spice" | "spectre";
+  formats?: Record<string, string>;
+  std?: boolean;
+  include_std?: boolean;
+  std_version?: string;
+}
+
+/** The file a comment change changed. */
+export interface Commented {
+  /** The path of the file, as the workspace names it, normalized. */
+  path: string;
+  /** Its new text: every byte but those of the comment records named is as it was, line endings included. */
+  text: string;
+  /** The `id` of the comment written or changed. */
+  id: string;
+}
+
+/**
  * What to list: the catalog of the packages the core has, those of `package_dirs` among `files`
  * and the bundled ones under them, the standard series, each read as
  * `rnl check` reads a package file, checked on its own (2.7).
@@ -598,6 +660,20 @@ export interface Core {
    * version that is not interpreted (RNL8409), or the records given do not read (RNL8410, RNL8411).
    */
   replaceRecords(request: ReplaceRecordsRequest | string): Replaced;
+  /**
+   * Make one change to the comments of a file and give its new text. Throws an Error that begins with
+   * the kind of the refusal and carries `code` and `diagnosticName`: no comment of the file has the
+   * id (RNL8412); the comment (RNL8413) or the level (RNL8414) is in another file, such as the netlist
+   * a comment file includes; a field does not fit on a line (RNL8415); the level has no place for a
+   * record (RNL8416); the comment does not read back (RNL8417); the level is not found (RNL8403); the
+   * text is empty (RNL8604); or the request is not one (RNL8603).
+   */
+  editComments(request: EditCommentsRequest | string): Commented;
+  /**
+   * The text of a new comment file for the netlist `source`, a path from the comment file: a title,
+   * the include of the source and the header record. Throws as `editComments` does.
+   */
+  commentFile(source: string, dialect: "spice" | "spectre"): string;
   /** List the symbols, definitions and sets of the packages the core has. */
   catalog(request: CatalogRequest | string): Catalog;
   /** The drawings of the objects a request names, from the last build that kept them; throws when none did. */
@@ -619,6 +695,8 @@ export interface Core {
       | Request
       | WriteRequest
       | ReplaceRecordsRequest
+      | EditCommentsRequest
+      | { comment_file: { source: string; dialect: "spice" | "spectre" } }
       | CatalogRequest
       | DrawingsRequest
       | LibraryRequest
@@ -636,6 +714,8 @@ export interface Core {
     | { snapshot: Snapshot }
     | { written: Written }
     | { replaced: Replaced }
+    | { commented: Commented }
+    | { comment_file: string }
     | { catalog: Catalog }
     | { drawings: UnplacedDrawing[] }
     | { library: string[] }
@@ -663,6 +743,7 @@ export function requestText(
     | Request
     | WriteRequest
     | ReplaceRecordsRequest
+    | EditCommentsRequest
     | CatalogRequest
     | DrawingsRequest
     | LibraryRequest
