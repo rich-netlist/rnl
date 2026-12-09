@@ -13,8 +13,14 @@ R1 a 0 1k
 *   @RECTANGLE {(-2, -3) (2, 3)}
 * }
 * @RNL(type="comment", reply="k3f9ab", id="p2q8zz", by="agent", time="2026-12-07T10:20Z",
-*   status="resolved", text="It sets the gain; kept at 1k") {}
+*   text="It sets the gain; kept at 1k") {}
 .end
+```
+
+The reviewer asked, and the agent answered with a reply. Both comments are still open: a status belongs to one comment, and a reply does not close the comment it answers. Once the question is settled, resolve the reviewer's comment itself. That sets its `status="resolved"` and `modified`:
+
+```text
+rnl comment resolve k3f9ab --into amp.sp
 ```
 
 ## The record
@@ -53,8 +59,8 @@ rnl comment delete ID --into FILE
 ```
 
 - **Read** the comments with `rnl comments FILE`: each level's threads, with their ids, status, anchor, author, time and words.
-- **Where they go.** Comments go into the netlist itself, or into a comment file that includes it, so that the netlist stays as it was. `rnl comment new SOURCE --out FILE` writes such a file: a title, the include of SOURCE and a header record. The command has no default name for it; ask the user where it goes.
-- **Answer a review** with `reply`, by the `id` of the comment, and `resolve` the comment when it is done. `--by` names who writes; use the name of the agent or the one the user gives.
+- **Where they go.** Comments go into the netlist itself, or into a comment file that includes it, so that the netlist stays as it was. `rnl comment new SOURCE --out FILE` writes such a file: a title, the include of SOURCE and a header record. Name it `<source>.comment.rnl`, or `<source>.<label>.comment.rnl` with a label of `[A-Za-z0-9_-]+`, such as `amp.sp.comment.rnl` or `amp.sp.agent.comment.rnl`, beside the source: the Viewer finds the comment files of a netlist there. The command itself has no default name; ask the user only when they want the comments somewhere else.
+- **Answer a review** with `reply`, by the `id` of the comment. When the question is settled, `resolve` that comment, the one answered, not the reply: a reply has a status of its own and does not close the comment it answers. `--by` names who writes; use the name of the agent or the one the user gives.
 - **Delete** only when the user asks: `delete` takes the comment out with its whole thread.
 - A refusal writes nothing and names its kind, such as RNL8412 for an `id` that the file does not have, or RNL8413 for a comment kept in another file, such as the netlist a comment file includes, which is changed there.
 - In a web page or Node, the npm package `@rich-netlist/runtime` makes the same changes with a request that has an `edit_comments` field ([tools.md](tools.md)).
