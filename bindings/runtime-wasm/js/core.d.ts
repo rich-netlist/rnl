@@ -692,6 +692,11 @@ export interface Core {
    * that the Library lists, as every viewer lists a folder included; the folders that had more files than are listed.
    */
   folders(paths: string[]): FolderListing;
+  /**
+   * What a PATH folder lists, from the paths of what is below it as a host gives them (`/`-separated, relative to
+   * `dir`, a folder's ending in `/`), as every viewer lists one.
+   */
+  pathListing(dir: string, paths: string[], subfolders?: boolean): PathListing;
   /** The core's answer as it gives it; throws only when the core stops. */
   respond(
     request:
@@ -706,6 +711,7 @@ export interface Core {
       | FormatsRequest
       | { bundled: true }
       | { folders: { paths: string[] } }
+      | { path_listing: { dir: string; paths: string[]; subfolders?: boolean } }
       | string,
   ):
     | { document: Document }
@@ -725,6 +731,7 @@ export interface Core {
     | { formats: FormatList }
     | { bundled: Record<string, string> }
     | { folders: FolderListing }
+    | { path_listing: PathListing }
     | { error: string };
 }
 
@@ -735,6 +742,16 @@ export interface FolderListing {
   truncated: string[];
   /** How many files a folder brings in at most. */
   limit: number;
+}
+
+/** What a PATH folder lists, as lookup searches it. */
+export interface PathListing {
+  /** The folders lookup searches, in order: the folder, then with its sub-folders each of them, depth first by name. */
+  dirs: string[];
+  /** The packages and netlists in them, and directly in their version folders, sorted. */
+  files: string[];
+  /** Whether it had more sub-folders than are listed. */
+  truncated: boolean;
 }
 
 /** Load the core: the module by URL, as a response, as bytes, or compiled. */

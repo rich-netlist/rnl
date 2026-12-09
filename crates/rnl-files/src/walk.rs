@@ -5,28 +5,20 @@
 //!
 //! Both walks leave out what is hidden (a name that starts with `.`), enter no folder through a
 //! link, and leave out a file whose link leads out of the folder walked. A file is listed by its
-//! suffix ([`rnl_view::is_listed`]). A folder included is walked as every viewer walks one
-//! ([`rnl_view::folder::walk_folder`]): the web viewer walks the paths a browser gives with it too.
+//! suffix ([`rnl_view::is_listed`]). Each is walked as every viewer walks it: a folder included
+//! ([`rnl_view::folder::walk_folder`]), which the web viewer walks the paths a browser gives with too,
+//! and a PATH folder ([`rnl_view::path_folder::walk_path`]), whose paths the VS Code extension's host
+//! gives the core in its page.
 
 use std::path::{Path, PathBuf};
 
 use rnl_view::folder::{walk_folder, Entries, Entry};
 pub use rnl_view::folder::{Listing, Walk, INCLUDE_FOLDER};
+pub use rnl_view::path_folder::PATH_SUBFOLDERS;
 
-/// The sub-folders a PATH folder added with them brings in: all of them, up to 500.
-pub const PATH_SUBFOLDERS: Walk = Walk { depth: None, limit: 500 };
-
-/// What a PATH folder lists, and how lookup searches it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PathListing {
-    /// The folders lookup searches for it, in order: the folder, then with its sub-folders each of
-    /// them ([`subfolders`]). Each is a package directory and a search path for bare includes.
-    pub dirs: Vec<PathBuf>,
-    /// The packages and netlists in them, as lookup finds them, sorted.
-    pub files: Vec<PathBuf>,
-    /// Whether there were more sub-folders than [`PATH_SUBFOLDERS`] brings in.
-    pub truncated: bool,
-}
+/// What a PATH folder lists, and how lookup searches it ([`rnl_view::path_folder::PathListing`]), by
+/// the paths of the file system.
+pub type PathListing = rnl_view::path_folder::PathListing<PathBuf>;
 
 fn hidden(name: &std::ffi::OsStr) -> bool {
     rnl_view::folder::hidden(&name.to_string_lossy())
@@ -62,64 +54,33 @@ fn listed_file(path: &Path, root: &Path) -> bool {
             .is_ok_and(|real| real.is_file() && real.strip_prefix(root).is_ok_and(|below| !below.iter().any(hidden)))
 }
 
-/// The folders below `dir`, depth first and by name, up to `walk`: not the hidden ones, not links,
-/// and not the folders named by a version number, which lookup reads with their parent; and whether
-/// there were more than its limit.
-pub fn subfolders(dir: &Path, walk: Walk) -> (Vec<PathBuf>, bool) {
-    fn below(dir: &Path, level: usize, walk: Walk, out: &mut Vec<PathBuf>) -> bool {
-        if walk.depth.is_some_and(|d| level >= d) {
-            return false;
-        }
-        for entry in entries(dir) {
-            if !real_dir(&entry) || rnl_runtime::source::version_directory(&entry.file_name().to_string_lossy()) {
-                continue;
-            }
-            if out.len() == walk.limit {
-                return true;
-            }
-            out.push(entry.path());
-            if below(&entry.path(), level + 1, walk, out) {
-                return true;
-            }
-        }
-        false
-    }
-    let mut out = Vec::new();
-    let more = below(dir, 0, walk, &mut out);
-    (out, more)
+/// What a folder holds, each by its name: a folder each that is one, not a link to one; a file each
+/// of the others.
+fn held(dir: &Path) -> Entries<PathBuf, PathBuf> {
+    let entry = |e: std::fs::DirEntry| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        (name, if real_dir(&e) { Entry::Folder(e.path()) } else { Entry::File(e.path()) })
+    };
+    entries(dir).into_iter().map(entry).collect()
 }
 
-/// The packages and netlists of one folder of PATH as lookup finds them there: its files, and those
-/// of its folders named by a version number, that are in `root`.
-fn path_folder(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
-    for entry in entries(dir) {
-        let path = entry.path();
-        if real_dir(&entry) {
-            if rnl_runtime::source::version_directory(&entry.file_name().to_string_lossy()) {
-                out.extend(entries(&path).into_iter().map(|e| e.path()).filter(|p| listed_file(p, root)));
-            }
-        } else if listed_file(&path, root) {
-            out.push(path);
-        }
-    }
+/// The folders below `dir`, depth first and by name, up to `walk`: not the hidden ones, not links,
+/// and not the folders named by a version number, which lookup reads with their parent; and whether
+/// there were more than its limit ([`rnl_view::path_folder::subfolders`]).
+pub fn subfolders(dir: &Path, walk: Walk) -> (Vec<PathBuf>, bool) {
+    rnl_view::path_folder::subfolders(&dir.to_path_buf(), walk, &|d: &PathBuf| held(d))
 }
 
 /// What the PATH folder `dir` lists, and the folders lookup searches for it: the folder, and with
-/// `with_subfolders` those below it ([`subfolders`], [`PATH_SUBFOLDERS`]). Each file is named below
-/// `dir` as given. An error when `dir` is not a folder.
+/// `with_subfolders` those below it ([`subfolders`], [`PATH_SUBFOLDERS`]), as every viewer lists one
+/// ([`rnl_view::path_folder::walk_path`]): the files of each, and of its version folders, that are in
+/// `dir` as the file system resolves it. Each file is named below `dir` as given. An error when `dir`
+/// is not a folder.
 pub fn path_listing(dir: &Path, with_subfolders: bool) -> Result<PathListing, String> {
     let root = root(dir)?;
-    let mut dirs = vec![dir.to_path_buf()];
-    let mut truncated = false;
-    if with_subfolders {
-        let (below, more) = subfolders(dir, PATH_SUBFOLDERS);
-        dirs.extend(below);
-        truncated = more;
-    }
-    let mut files = Vec::new();
-    for folder in &dirs {
-        path_folder(folder, &root, &mut files);
-    }
+    let listed = |path: &PathBuf| listed_file(path, &root);
+    let (dirs, mut files, truncated) =
+        rnl_view::path_folder::walk_path(&dir.to_path_buf(), with_subfolders, &|d: &PathBuf| held(d), &listed);
     files.sort();
     files.dedup();
     Ok(PathListing { dirs, files, truncated })
@@ -131,15 +92,8 @@ pub fn path_listing(dir: &Path, with_subfolders: bool) -> Result<PathListing, St
 /// below `dir` as given. An error when `dir` is not a folder.
 pub fn folder_files(dir: &Path, walk: Walk) -> Result<Listing<PathBuf>, String> {
     let root = root(dir)?;
-    // a folder's entries, a folder each that is one, not a link to one; a file each of the others
-    let held = |dir: &PathBuf| -> Entries<PathBuf, PathBuf> {
-        let entry = |e: std::fs::DirEntry| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            (name, if real_dir(&e) { Entry::Folder(e.path()) } else { Entry::File(e.path()) })
-        };
-        entries(dir).into_iter().map(entry).collect()
-    };
-    let (mut out, more) = walk_folder(&dir.to_path_buf(), walk, &held, &|p: &PathBuf| listed_file(p, &root));
+    let (mut out, more) =
+        walk_folder(&dir.to_path_buf(), walk, &|d: &PathBuf| held(d), &|p: &PathBuf| listed_file(p, &root));
     out.sort();
     // (the folder by its name, as the web viewer names a folder a browser gives by the first part of its paths)
     let name = || dir.file_name().map_or_else(|| crate::path_str(dir), |n| n.to_string_lossy().into_owned());
@@ -229,6 +183,69 @@ mod tests {
         let deep = path_listing(&dir, true).unwrap();
         assert!(deep.truncated);
         assert_eq!((deep.files.len(), deep.dirs.len()), (PATH_SUBFOLDERS.limit, PATH_SUBFOLDERS.limit + 1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every file and folder below `dir`, hidden ones too, as a host that walks the disk gives them to
+    /// the core in its page: `/`-separated, relative to `dir`, a folder's ending in `/`.
+    fn every_path(dir: &Path) -> Vec<String> {
+        fn below(dir: &Path, root: &Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+                let name = names(root, &[entry.path()]).remove(0);
+                if entry.file_type().unwrap().is_dir() {
+                    out.push(format!("{name}/"));
+                    below(&entry.path(), root, out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        below(dir, dir, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_path_folder_is_listed_from_its_paths_as_it_is_from_the_disk() {
+        let dir = temp("path-parity");
+        write(
+            &dir,
+            &[
+                "top.sp",
+                "notes.txt",
+                "cell.va",
+                ".hidden.sp",
+                ".git/x.sp",
+                "0.3/versioned.rnl",
+                "0.3/nested/deep.sp",
+                "0.3/.h.sp",
+                "v1.2/other.rnl",
+                "lib/a.inc",
+                "lib/1.0/b.rnl",
+                "lib/.cache/c.sp",
+                "lib/sub/d.SP",
+            ],
+        );
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for i in 0..PATH_SUBFOLDERS.limit + 3 {
+            write(&dir, &[&format!("many/d{i:04}/f.sp")]);
+        }
+        let paths = every_path(&dir);
+        let root = crate::path_str(&dir).replace('\\', "/");
+        let relative = |listed: &[String]| -> Vec<String> {
+            listed.iter().map(|p| p.strip_prefix(&root).unwrap().trim_start_matches('/').to_string()).collect()
+        };
+        for deep in [false, true] {
+            let disk = path_listing(&dir, deep).unwrap();
+            let pure = rnl_view::path_folder::path_listing(&root, &paths, deep);
+            assert_eq!(
+                relative(&pure.dirs),
+                names(&dir, &disk.dirs).iter().map(|n| n.trim_start_matches('/').to_string()).collect::<Vec<_>>()
+            );
+            assert_eq!(relative(&pure.files), names(&dir, &disk.files));
+            assert_eq!(pure.truncated, disk.truncated);
+        }
+        assert!(path_listing(&dir, true).unwrap().truncated);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

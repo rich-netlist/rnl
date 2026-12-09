@@ -236,10 +236,14 @@
  *   as a browser gives them (each path's first part the folder included, or a file given alone) that the Library lists,
  *   as every viewer lists a folder included; the folders that had more files than are listed, by name; and how many
  *   files a folder brings in at most.
+ * @property {(dir: string, paths: string[], subfolders?: boolean) => { dirs: string[], files: string[], truncated: boolean }} pathListing
+ *   What a PATH folder lists, from the paths of what is below it as a host gives them (`/`-separated, relative to
+ *   `dir`, a folder's ending in `/`), as every viewer lists one: the folders lookup searches, in order; the packages and
+ *   netlists in them, sorted; and whether it had more sub-folders than are listed.
  * @property {(request: Request | WriteRequest | ReplaceRecordsRequest | EditCommentsRequest | CatalogRequest | DrawingsRequest | string) => object} respond
  *   The core's answer as it gives it: `{ document }`, `{ outline }`, `{ file }`, `{ symbols }`, `{ snapshot }`, `{ written }`, `{ replaced }`,
  *   `{ commented }`, `{ comment_file }`,
- *   `{ catalog }`, `{ drawings }`, `{ library }`, `{ formats }`, `{ bundled }`, `{ folders }` or `{ error }`. Throws only when the core stops.
+ *   `{ catalog }`, `{ drawings }`, `{ library }`, `{ formats }`, `{ bundled }`, `{ folders }`, `{ path_listing }` or `{ error }`. Throws only when the core stops.
  */
 
 const encoder = new TextEncoder();
@@ -261,6 +265,7 @@ const ASKS = {
   formats: "a formats request",
   bundled: "a bundled request",
   folders: "a folders request",
+  path_listing: "a PATH-listing request",
 };
 const REPLACEMENT = String.fromCharCode(0xfffd);
 
@@ -382,6 +387,7 @@ export async function loadCore(wasm) {
     formats: (request) => part(request, "formats"),
     bundled: () => part({ bundled: true }, "bundled"),
     folders: (paths) => part({ folders: { paths } }, "folders"),
+    pathListing: (dir, paths, subfolders = false) => part({ path_listing: { dir, paths, subfolders } }, "path_listing"),
   };
 }
 

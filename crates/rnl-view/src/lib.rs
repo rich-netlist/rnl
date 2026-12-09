@@ -16,6 +16,7 @@ mod library;
 mod outline;
 pub mod overlays;
 mod params;
+pub mod path_folder;
 #[cfg(test)]
 mod pin_attachments;
 #[cfg(test)]
