@@ -720,7 +720,7 @@ export function paintUsages(svg, view, groups) {
   placeConstraintBox(project);
   paintOrigins(svg, view);
   paintNetLabels(svg, view);
-  paintCommentMarks(svg);
+  paintCommentMarks(svg, view);
   paintLayout(svg, view);
   paintSkeleton(svg, view);
 }

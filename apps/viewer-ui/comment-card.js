@@ -5,13 +5,15 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 // reply. A new comment is written in a card of the same look, the composer. The changes are written through
 // comment-actions.js, one at a time; a refusal of the core is shown in the card as the core words it.
 
-import { commentName, MAX_WRITE, removeThread, repliesTo, showError, write } from "./comment-actions.js";
+import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
 import { MAX_TEXT } from "./comments.js";
+import * as commentFiles from "./comment-files.js";
+import { commentTarget } from "./comment-files.js";
 import { setPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { span } from "./util.js";
 
-const drafts = new Map(); // "reply:<id>" or "edit:<id>" -> the words in its box, kept while the cards are made again
+const drafts = new Map(); // "reply:<id>", "edit:<id>" or "new" -> the words in its box, kept while the cards are made again
 
 /** A comment's time as written, `2026-12-07T10:02Z`, in full: "2026-12-07 10:02 UTC"; other text as it is. */
 export function shownTime(time) {
@@ -310,4 +312,108 @@ export function threadCard(thread, { open = false, close = null } = {}) {
   return card;
 }
 
+/** The last part of a path. */
+const baseName = (path) => path.split(/[\\/]/).pop();
+
+/** Who the user is in a card's head: their name, or "Anonymous" when they have none. */
+function me() {
+  const el = document.createElement("span");
+  el.className = "comment-me";
+  const fill = () => {
+    const who = commentName();
+    el.replaceChildren(avatar(who), who ? span("comment-by", who) : span("comment-by none", m("Anonymous")));
+  };
+  fill();
+  return el;
+}
+window.addEventListener("comment-name-changed", () => {
+  for (const el of document.querySelectorAll(".comment-me")) el.replaceWith(me());
+});
+
+/**
+ * Ask for the user's name, the first time they write a comment, in the card: Save keeps it, Skip leaves them
+ * anonymous; neither asks again. It never stops the page: the card's box can be written in meanwhile.
+ */
+function namePrompt() {
+  const box = document.createElement("div");
+  box.className = "comment-name-prompt";
+  box.setAttribute("role", "group");
+  const text = document.createElement("div");
+  setText(text, m("What name should go with your comments? It is written in the file with each one. You can change it later in the Comments panel."));
+  const row = document.createElement("div");
+  row.className = "comment-name-row";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 80;
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  setAttr(input, "placeholder", m("Your name"));
+  setAttr(input, "aria-label", m("Your name"));
+  const done = (value) => {
+    setCommentName(value);
+    box.remove();
+  };
+  const ok = button(m("Save"), () => done(input.value), "comment-post");
+  ok.disabled = true;
+  input.addEventListener("input", () => { ok.disabled = !input.value.trim(); });
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter" && input.value.trim()) {
+      e.preventDefault();
+      done(input.value);
+    }
+  });
+  row.append(input, ok, button(m("Skip"), () => done(""), "comment-cancel"));
+  box.append(text, row);
+  return box;
+}
+
+/**
+ * The card a new comment is written in, about `about` (an anchor, or null for the level): who writes it, the time, the
+ * box, and Post; `post(text)` writes it and resolves to whether it was written; `close` takes the card away. The first
+ * time, it asks for the user's name.
+ */
+export function composerCard({ about, post, close }) {
+  const card = document.createElement("div");
+  card.className = "comment-card composer open";
+  const head = document.createElement("div");
+  head.className = "comment-head composer-head";
+  const now = span("comment-time", shortTime(new Date().toISOString()));
+  head.append(me(), now);
+  if (close) head.append(button(m("Close"), close, "comment-close", CLOSE));
+  const aboutLine = document.createElement("div");
+  aboutLine.className = "comment-about";
+  append(aboutLine, span(about === null ? "comment-anchor level" : "comment-anchor", about ?? m("This level")));
+  const { box, area, foot } = wordsBox(card, "new", {
+    placeholder: m("Add a comment…"), action: m("Post"), rows: 3, cancel: close, cancelButton: false,
+    submit: (text) => post(text),
+  });
+  const target = commentTarget();
+  if (target) {
+    const where = span("comment-target", m`Into ${baseName(target.path)}`);
+    where.title = target.path;
+    // another file is chosen once comment files can be chosen (comment-files.js)
+    if (typeof commentFiles.chooseCommentTarget === "function") {
+      const change = button(m("Change…"), async () => {
+        await commentFiles.chooseCommentTarget();
+        const now = commentTarget();
+        if (now) setText(where.firstChild ?? where, m`Into ${baseName(now.path)}`);
+      }, "comment-change");
+      where.append(" ", change);
+    }
+    foot.prepend(where);
+  }
+  card.append(head, aboutLine, box);
+  if (!nameAsked()) head.after(namePrompt());
+  card.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && close) {
+      e.stopPropagation();
+      close();
+    }
+  });
+  return { card, focus: () => area.focus() };
+}
+
+/** Forget the words of the new comment, once it is written or given up. */
+export const dropNewDraft = () => drafts.delete("new");
 export { repliesTo };

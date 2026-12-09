@@ -1,12 +1,18 @@
 import { m, setText } from "./i18n.js";
-// What the comment cards change, at the user's request (2.10, 17): a reply to a thread, a thread resolved
+// What the comment cards change, at the user's request (2.10, 17): a new comment, a reply to a thread, a thread resolved
 // or opened again, a comment's words edited, a comment deleted with its replies. Each is one change of the core's
 // comment ops, written through `writeComment` (comment-files.js), which writes the file the comment is in and reads the
 // document again; the cards are then made anew. A refusal of the core is shown in its card as the core words it. The
-// name written with a comment is the user's, set in the Comments panel, which may stay empty: anonymous, no `by`.
+// name written with a comment is the user's, set in the Comments panel, which may stay empty: anonymous, no `by`. The
+// first time a person writes a comment, its card asks for it once (comment-card.js); an agent's writes never ask.
+//
+// Comment on Selection (Edit menu, key C) asks for a new comment's card about the object selected, or the level when
+// none is: over the drawing, or in the Comments panel when it is open (comment-float.js); an agent's command gives the
+// words and the anchor and nothing is asked.
 
 import { writeComment } from "./comment-files.js";
 import { decide } from "./dialog.js";
+import { current, doc, selected } from "./state.js";
 import { load, save } from "./util.js";
 
 /** The most characters of words the page writes in one comment; longer ones are refused before the core is asked. */
@@ -14,6 +20,7 @@ export const MAX_WRITE = 10000;
 
 let busy = false; // a change is being written: the others wait
 let name = ""; // the user's name, read with the settings
+let asked = false; // the user was asked for it once, and answered or skipped
 
 /** The name written as `by` with the user's comments and replies; empty for none. */
 export const commentName = () => name;
@@ -22,11 +29,19 @@ export const commentName = () => name;
 export function startCommentActions() {
   const saved = load("comment-name", "");
   name = typeof saved === "string" ? saved.trim() : "";
+  asked = load("comment-name-asked", false) === true || !!name;
 }
 
-/** Keep the user's name for their comments, empty for none. */
+/** Whether the user was asked for their name once: answered, skipped, or set it in the panel. */
+export const nameAsked = () => asked;
+
+/** Keep the user's name for their comments, empty for none; they are not asked again. */
 export function setCommentName(value) {
   const next = String(value ?? "").trim().slice(0, 80);
+  if (!asked) {
+    asked = true;
+    save("comment-name-asked", true);
+  }
   if (next === name) return;
   name = next;
   save("comment-name", name);
@@ -94,4 +109,49 @@ export async function removeThread(c, thread, card) {
     action: "Delete",
   });
   if (answer === "Delete") await write(card, { op: { op: "delete-comment", id: c.id }, file: c.file });
+}
+
+/**
+ * What a new comment on the object `k` of `doc.objects` is about, as `anchor` writes it: an instance or a bundle by its
+ * host reference, a pin by its own (`#R1:1`), a net by `&`, a usage or a group by its name when it has one; null for
+ * anything else, so that the comment is about the level.
+ */
+export function anchorOf(k) {
+  const o = k === null || k === undefined ? null : doc?.objects[k];
+  if (!o) return null;
+  if (o.kind === "pin") return o.pin?.reference?.startsWith("#") ? o.pin.reference : null;
+  if (o.kind === "instance" || o.kind === "bundle") return o.name.startsWith("#") ? o.name : `#${o.name}`;
+  if (o.kind === "net") return o.name.startsWith("&") ? o.name : `&${o.name}`;
+  if (o.kind === "usage" || o.kind === "group") return o.name.startsWith("%") ? o.name : null;
+  return null;
+}
+
+/** Write a new comment about `about` (null for the level) on the level shown, with no marks, from `card`. */
+export function addComment(card, about, text) {
+  return write(card, {
+    op: { op: "add-comment", ...(about ? { anchor: about } : {}), text, ...(name ? { by: name } : {}) },
+    level: current,
+  });
+}
+
+/**
+ * Comment on Selection: a new comment about the object selected, or about the level shown when nothing is, with no
+ * marks, written in a card (comment-float.js). `text` given, as an agent's command gives it, writes it without a card:
+ * `anchor` a reference such as "#R1", or null for the level, the object selected when left out; `by` the agent's own
+ * name, none when left out: an agent's comment never takes the person's. Resolves to what `writeComment` gave.
+ */
+export async function commentOnSelection({ text, anchor, by } = {}) {
+  if (!doc) return null;
+  if (anchor !== undefined && anchor !== null && typeof anchor !== "string") throw new Error("The anchor is a reference such as #R1, or null for the level.");
+  // the object selected is one of the level shown, where the comment goes
+  const about = anchor === undefined ? anchorOf(selected) : anchor || null;
+  if (typeof text === "string") {
+    const words = text.replace(/\r\n?/g, "\n").trim();
+    if (!words) throw new Error(m("Write the words of the comment first."));
+    if (words.length > MAX_WRITE) throw new Error(m`A comment is at most ${MAX_WRITE} characters long.`);
+    const signed = typeof by === "string" ? by.trim().slice(0, 80) : "";
+    return writeComment({ op: { op: "add-comment", ...(about ? { anchor: about } : {}), text: words, ...(signed ? { by: signed } : {}) }, level: current });
+  }
+  window.dispatchEvent(new CustomEvent("comment-compose", { detail: { about, object: anchor === undefined ? selected : null } }));
+  return null;
 }

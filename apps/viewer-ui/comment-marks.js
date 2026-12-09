@@ -5,9 +5,11 @@
 // or has no position has no origin and draws none (the Comments panel says why). The layer is not part of the drawing:
 // File > Export Image asks the core for the drawing, which never has comments, so an exported image has no marks.
 // `paintCommentMarks` is called with the view by `paintUsages` (usages.js), which paints the page's other layers.
+// Each thread with a place on the drawing has a badge there, at the top right of what it is about, of the same size at
+// every zoom: a click on it or on a mark opens the thread (drawing.js tells of the click, comment-float.js opens it).
 
 import { setCheck } from "./commands.js";
-import { activeThread, drawnComments } from "./comments.js";
+import { activeThread, drawnComments, MAX_THREADS, shownThreads, targetObject } from "./comments.js";
 import { current, doc } from "./state.js";
 import { load, save, svgElement } from "./util.js";
 
@@ -19,6 +21,7 @@ let layer = null;
 let drawn = null; // what the layer was made for: [svg, doc, level, revision]
 let revision = 0; // changed when what is shown of the comments changes
 let focused = null; // the comment ids of the thread the panel points at
+let badges = []; // the badges of the layer, each [element, x, y] in the drawing's pixels
 
 /** Whether the comments' marks are drawn. */
 export const commentMarksShown = () => shown;
@@ -45,43 +48,106 @@ export function focusCommentMarks(ids) {
   showFocus();
 }
 
-/** Mark the marks the panel points at, and those of the thread picked. */
 function showFocus() {
   if (!layer) return;
   const on = activeThread();
-  for (const g of layer.children) {
+  for (const g of layer.querySelectorAll("g.comment")) {
     g.classList.toggle("focus", !!focused && focused.has(g.dataset.comment));
     g.classList.toggle("active", on !== null && g.dataset.thread === on);
+  }
+  for (const [b] of badges) {
+    b.classList.toggle("focus", !!focused && focused.has(b.dataset.thread));
+    b.classList.toggle("active", on !== null && b.dataset.thread === on);
   }
 }
 
 window.addEventListener("comments-changed", () => { revision++; });
 window.addEventListener("comment-thread-active", showFocus);
 
+const BUBBLE = "M3 -21h17a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11l-5 4v-4h-1a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z";
+
+/**
+ * Where a thread's badge goes, in the drawing's pixels: the top right of what it is about, from the hits of the level;
+ * else the first point of its first mark drawn; null when it has no place.
+ */
+function badgePlace(thread, level, marked) {
+  const k = targetObject(doc, level.host, thread.root.target);
+  if (k !== null && thread.root.origin !== null) {
+    const pts = level.hits.filter((h) => h.kind !== "flyline" && h.objects.includes(k)).flatMap((h) => h.points);
+    if (pts.length) return [Math.max(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1]))];
+  }
+  const first = marked.get(thread.root);
+  if (first) {
+    const point = first.marks.find((mk) => mk.points.length)?.points[0];
+    if (point) return [(first.origin[0] + point[0]) * level.scale, -(first.origin[1] + point[1]) * level.scale];
+  }
+  return null;
+}
+
+/** A thread's badge: a bubble with the number of its comments. */
+function badge(thread, x, y) {
+  const g = svgElement("g", { class: thread.resolved ? "comment-badge resolved" : "comment-badge" });
+  g.dataset.thread = thread.root.id ?? "";
+  g.append(svgElement("path", { d: BUBBLE }));
+  const count = svgElement("text", { x: 11.5, y: -11.5, "text-anchor": "middle", "dominant-baseline": "central" });
+  count.textContent = String(thread.comments.length);
+  g.append(count);
+  const title = svgElement("title", {});
+  title.textContent = `${thread.root.anchor ?? ""} ${thread.root.text.slice(0, 80)}`.trim();
+  g.append(title);
+  badges.push([g, x, y]);
+  return g;
+}
+
 /** Make the marks of the level shown when something changed: `svg` null takes them away. */
-export function paintCommentMarks(svg) {
+export function paintCommentMarks(svg, view = null) {
   const level = doc?.levels[current];
   if (!svg || !shown || !level?.comments?.length) {
     layer?.remove();
     layer = null;
     drawn = null;
+    badges = [];
     return;
   }
   if (!drawn || drawn[0] !== svg || drawn[1] !== doc || drawn[2] !== current || drawn[3] !== revision) {
     layer?.remove();
-    layer = svgElement("g", { class: "comment-marks", "pointer-events": "none" });
+    layer = svgElement("g", { class: "comment-marks" });
+    badges = [];
     const font = svg.getAttribute("font-family");
     if (font) layer.setAttribute("font-family", font);
+    const marked = new Map(); // a thread's first comment -> its first comment drawn (threadsOf makes new threads each call)
     for (const { thread, comment: c } of drawnComments(level).drawn) {
       const g = svgElement("g", { class: thread.resolved ? "comment resolved" : "comment" });
       g.dataset.comment = c.id ?? "";
       g.dataset.thread = thread.root.id ?? "";
-      for (const mark of c.marks) for (const el of markElements(mark, c.origin, level.scale)) g.append(el);
+      for (const mark of c.marks) {
+        for (const el of markElements(mark, c.origin, level.scale)) {
+          g.append(el);
+          // a wide line that takes the pointer, along each line of the mark
+          if (el.tagName !== "text" && !el.classList.contains("head")) {
+            const hit = el.cloneNode(false);
+            hit.setAttribute("class", "hit");
+            g.append(hit);
+          }
+        }
+      }
       layer.append(g);
+      if (!marked.has(thread.root)) marked.set(thread.root, c);
     }
+    const marks = layer.childElementCount;
+    for (const thread of shownThreads(level).slice(0, MAX_THREADS)) {
+      if (thread.root.id === null) continue;
+      const place = badgePlace(thread, level, marked);
+      if (place) layer.append(badge(thread, ...place));
+    }
+    if (!marks && !badges.length) layer = null;
     drawn = [svg, doc, current, revision];
     showFocus();
   }
+  if (!layer) return;
+  // the badges keep their size on the screen at every zoom
+  const k = view?.k ?? 1;
+  for (const [b, x, y] of badges) b.setAttribute("transform", `translate(${x + 2 / k} ${y - 2 / k}) scale(${1 / k})`);
   if (layer.parentNode !== svg) svg.insertBefore(layer, svg.querySelector(":scope > .current-overlays"));
 }
 
