@@ -7,7 +7,7 @@
 // `window.viewer` (main.js) stays a handle for tests, with no promise kept.
 
 import { m, locale, setLanguage, translate, uiLanguages } from "./i18n.js";
-import { EMBED_COMMANDS, command, isChecked, isEnabled, offeredCommands } from "./commands.js";
+import { EMBED_COMMANDS, isChecked, isEnabled, offeredCommands, runCommand } from "./commands.js";
 import { isDark, setBackground } from "./background.js";
 import { modal } from "./dialog.js";
 import { reloadsChanged, setReloadChanged } from "./disk-changes.js";
@@ -211,7 +211,7 @@ async function runNow(id, args) {
   });
   const ran = (async () => {
     if (own) return await own(args);
-    const result = await command(id);
+    const result = await runCommand(id);
     return done(result === undefined ? null : json(result));
   })().catch((error) => failure("failed", error instanceof Error ? error.message : String(error)));
   try {

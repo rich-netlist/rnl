@@ -105,11 +105,31 @@ window.addEventListener("language-changed", languageChecks);
 export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend-new-window", "ascend"];
 
 /**
- * Run a command by its id. Exit is the platform's own: the page has nothing to do for it. About is the page's, with
- * the versions the shell gives (about). What the command gives, given, once it is done: the agent API
- * (agent-api.js) waits for it.
+ * The commands that start something that goes on after `command` gives back: a dialog for the person, a solve, a
+ * reading. `command` gives nothing for them, so that the menus, the keys and `window.viewer.command` (whose callers,
+ * the tests among them, go on to answer the dialog) do not wait on them; the agent API waits (`runCommand`).
+ */
+const GOES_ON = new Set([
+  "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
+  "save", "save-as", "save-utf8", "save-as-utf8", "toggle-edit", "apply-edits", "discard-edits", "fit", "zoom-in", "zoom-out",
+  "background-light", "background-dark", "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes", "grid-settings",
+  "toggle-hover-names", "toggle-hover-roles", "toggle-netlist", "toggle-problems", "solve", "solve-all", "solve-respace",
+  "solve-respace-all", "solve-close", "solve-save", "solve-save-utf8", "solve-settings", "check-updates", "public-packages",
+  "about", "desktop-viewer", "shortcuts",
+]);
+
+/**
+ * Run a command by its id, as its menu item does. Exit is the platform's own: the page has nothing to do for it. About is
+ * the page's, with the versions the shell gives (about). What a command that is done at once gives, given; nothing for one
+ * that goes on (`GOES_ON`).
  */
 export function command(id, options = {}) {
+  const result = runCommand(id, options);
+  return GOES_ON.has(id) ? undefined : result;
+}
+
+/** Run a command by its id, as `command` does, and give what it gives once it is done: what the agent API waits for. */
+export function runCommand(id, options = {}) {
   if (!isEnabled(id)) return;
   if (shell?.embed && !EMBED_COMMANDS.includes(id)) return;
   const language = uiLanguages().find((l) => `language-${l.lang}` === id);
