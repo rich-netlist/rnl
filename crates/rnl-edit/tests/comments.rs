@@ -140,14 +140,48 @@ fn a_comment_and_its_thread_are_written_into_the_comment_file() {
     let (again, _) = edit_at(&files(&edited), entry, &words, 6, "2026-12-09T12:30Z").unwrap();
     assert!(again.ends_with(&head.replace("12:00Z", "12:30Z").replace("W is 2u now", "W is 2u")));
 
-    // deleting the first leaves its reply
+    // deleting a reply takes it out alone; deleting the first takes its whole thread, the reply to
+    // its reply too, and leaves the other comments
+    let answer = CommentOp::Reply { to: reply_id.clone(), text: "Thanks".into(), by: None };
+    let (deeper, _) = edit(&files(&text), entry, &answer, 7).unwrap();
+    let other = add(Some("#X1"), "Another", &[]);
+    let (both, other_id) = edit(&files(&deeper), entry, &other, 8).unwrap();
+    let delete_reply = CommentOp::DeleteComment { id: reply_id.clone() };
+    let written = edit_comments(
+        &Reading { entry, dialect: None, formats: &BTreeMap::new(), options: &Options::default() },
+        &files(&text),
+        &delete_reply,
+        &Stamp { time: TIME.into(), seed: 9 },
+    )
+    .unwrap();
+    assert!(written.text.contains(&format!("id=\"{id}\"")) && written.replies == 0);
     let delete = CommentOp::DeleteComment { id: id.clone() };
-    let (deleted, _) = edit(&files(&text), entry, &delete, 6).unwrap();
-    assert!(!deleted.contains(&format!("id=\"{id}\"")));
-    assert!(deleted.starts_with(&start));
-    assert!(deleted.contains(&format!("id=\"{reply_id}\"")));
-    let delete_reply = CommentOp::DeleteComment { id: reply_id };
-    assert_eq!(edit(&files(&deleted), entry, &delete_reply, 7).unwrap().0, start);
+    let (deleted, _) = edit(&files(&both), entry, &delete, 10).unwrap();
+    assert_eq!(deleted.matches("type=\"comment\"").count(), 1, "{deleted}");
+    assert!(deleted.starts_with(&start) && deleted.contains(&format!("id=\"{other_id}\"")), "{deleted}");
+    let thread = edit_comments(
+        &Reading { entry, dialect: None, formats: &BTreeMap::new(), options: &Options::default() },
+        &files(&deeper),
+        &delete,
+        &Stamp { time: TIME.into(), seed: 11 },
+    )
+    .unwrap();
+    assert_eq!((thread.text, thread.id, thread.replies), (start, id, 2));
+}
+
+#[test]
+fn deleting_a_comment_of_a_cycle_of_replies_takes_the_cycle_out() {
+    let record = |id: &str, to: &str, text: &str| {
+        format!("* @RNL(type=\"comment\", reply=\"{to}\", id=\"{id}\", time=\"{TIME}\", text=\"{text}\") {{}}\n")
+    };
+    let start = comment_file("amp.sp", "spice").unwrap();
+    let cycle =
+        [record("cyc1a1", "cyc3c3", "one"), record("cyc2b2", "cyc1a1", "two"), record("cyc3c3", "cyc2b2", "three")];
+    let other = "* @RNL(type=\"comment\", id=\"oth4d4\", time=\"2026-12-09T10:31Z\", text=\"other\") {}\n";
+    let text = format!("{start}{}{other}", cycle.concat());
+    let delete = CommentOp::DeleteComment { id: "cyc2b2".into() };
+    let (deleted, id) = edit(&files(&text), "/w/amp.sp.comment.rnl", &delete, 1).unwrap();
+    assert_eq!((deleted, id), (format!("{start}{other}"), "cyc2b2".to_string()));
 }
 
 #[test]

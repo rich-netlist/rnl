@@ -69,7 +69,7 @@ The file changed is the entry of `reading`, which may be the netlist itself or a
 - `reply`: `to`, the `id` of the comment it answers, `text` and `by`. It goes at the end of the level that holds that comment, with its `scope`.
 - `set-status`: `id` and `status`, `resolved`, or `open`, which is written by leaving `status` out.
 - `edit-text`: `id` and `text`.
-- `delete-comment`: `id`. The replies to it stay.
+- `delete-comment`: `id`. Its thread goes with it: every comment record of the file that answers it, or answers one of those, and so on, each once, so that a cycle of replies ends. `CommentWritten::replies` counts them.
 
 `set-status` and `edit-text` set `modified` (2.8, the time of the last change) to the `Stamp`'s time, replacing it where the comment has one and adding it before `text` where not; `time` stays.
 

@@ -327,3 +327,30 @@ fn a_bundle_is_found_by_its_name_and_its_terminals_at_its_pins() {
     assert!(by_text("bundle terminal").origin.is_some());
     assert_eq!(by_text("bundle, other case").target, None);
 }
+
+#[test]
+fn a_graphic_or_a_text_as_an_anchor_draws_the_marks_from_its_own_point() {
+    // a graphic from its first point, a text from the point it is drawn at, a key text of an object
+    // too, as a named point from its position (2.10)
+    let text = "* top\nR1 a b 1k\n\
+        * @RNL {\n\
+        *   #R1 @PLACE(10, 20);\n\
+        *   %f1 = @RECTANGLE {(2, 3) (6, 7)};\n\
+        *   (50, 18) @TEXT(\"note\") => %n1;\n\
+        *   #R1 @TEXT(\"R\", key=\"name\", dx=1, dy=2)\n\
+        * }\n\
+        * @RNL(type=\"comment\", anchor=\"%f1\", text=\"graphic\") { (1, 1) @TEXT(\"g\") }\n\
+        * @RNL(type=\"comment\", anchor=\"%n1\", text=\"text\") { (1, 1) @TEXT(\"t\") }\n\
+        * @RNL(type=\"comment\", anchor=\"#R1::name\", text=\"key text\") { (1, 1) @TEXT(\"k\") }\n\
+        .end\n";
+    let r = read(text, false);
+    assert!(shown(&r).iter().all(|d| d.0 != Severity::Error), "{:?}", shown(&r));
+    let level = &r.model.levels[0];
+    let by_text = |t: &str| level.comments.iter().find(|c| c.text == t).unwrap();
+    assert_eq!((by_text("graphic").target.as_deref(), by_text("graphic").origin), (Some("%f1"), Some((2.0, 3.0))));
+    assert_eq!((by_text("text").target.as_deref(), by_text("text").origin), (Some("%n1"), Some((50.0, 18.0))));
+    let label = level.texts.iter().find(|t| t.object_id == "#R1::name").unwrap();
+    assert_eq!(by_text("key text").target.as_deref(), Some("#R1::name"));
+    assert_eq!(by_text("key text").origin, Some(label.anchor));
+    assert_ne!(label.anchor, (0.0, 0.0));
+}

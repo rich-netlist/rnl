@@ -380,7 +380,7 @@ Este estándar no define cómo elige un solucionador entre posiciones que cumple
 
 **Las pruebas de conformidad** comprueban los errores, con sus ubicaciones y el alcance de cada fallo, y la escena resultante. Las advertencias pueden comprobarse como expectativas opcionales; las indicaciones no se comprueban (7.6).
 
-<!-- translated from en/ch02.md sha256:6a9029bf9c1a -->
+<!-- translated from en/ch02.md sha256:8d0cd5bba545 -->
 
 ## 2 Incrustación en el anfitrión
 
@@ -640,6 +640,7 @@ Un netlist Spectre que escriba `ahdl_include "vco.va"` y `I1 (ctl out vdd 0) vco
   - una instancia, una agrupación, un pin o un terminal que tiene pin: desde su origen;
   - un uso dibujado con un símbolo (un puerto, una tierra, una etiqueta): desde su punto propio, el origen de su símbolo, dondequiera que lo haya colocado un solucionador;
   - un uso sin símbolo, como `%dp1`: desde su objeto principal, el objeto que ocupa su primer rol (1.4 objeto principal, 13.6), y así sucesivamente hacia abajo cuando este también es un uso; una red ahí da coordenadas absolutas;
+  - un punto que el nivel nombra, como `%j1`: desde su posición; un gráfico que el nivel nombra, como `%box1`: desde su primer punto; un texto que el nivel nombra, o el texto de clave de un objeto, como `#M1::name`: desde el punto en que se dibuja;
   - una red, o ningún `anchor` (el nivel): coordenadas absolutas.
 - **Un anclaje sin posición** en la lectura (aún no colocado, o un terminal sin pin): las marcas no se dibujan, y una indicación lo dice. Nunca se dibujan en coordenadas absolutas en su lugar, de modo que un símbolo nuevo o una nueva resolución no mueven un comentario a otra parte.
 - **Un anclaje que no se encuentra** (eliminado o renombrado): el comentario se conserva, sus marcas no se dibujan, y una indicación lo dice. Las herramientas lo muestran como un comentario sin destino, con su `anchor` tal como está escrito. Un `scope` que no se encuentra también es una indicación, no un error (2.6).

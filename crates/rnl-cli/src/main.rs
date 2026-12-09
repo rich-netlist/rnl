@@ -183,7 +183,7 @@ knows no name for a comment file and writes only where it is told):
   rnl comment reply ID --into FILE --text TEXT [--by NAME]
   rnl comment resolve ID --into FILE  and rnl comment reopen ID --into FILE
   rnl comment edit ID --into FILE --text TEXT
-  rnl comment delete ID --into FILE   the comment goes; the replies to it stay
+  rnl comment delete ID --into FILE   the comment goes, with the replies of its thread
   FILE is written over, in the encoding it was read in, and only the comment's lines change. A new
   comment has a new id and the time, UTC to the minute; resolve, reopen and edit set modified. It
   refuses, writing nothing, printing the kind of the refusal and exiting with 1, where the id is

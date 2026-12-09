@@ -444,7 +444,7 @@ impl Interp<'_> {
 
     /// A sub-object of an object of the level, `object::name` (6.5), looked up in the order of 6.5:
     /// `position`, the object itself; a role of a usage, what fills it; a pin of the object's symbol,
-    /// at the pin; a key of a text, which gives the origin, as other named objects do. Until the
+    /// at the pin; a key of a text, at the point the text is drawn at. Until the
     /// object has a symbol, a name that may be one of its pins has no position.
     fn anchor_subobject(&self, view: &LevelView, o: &crate::model::ObjectInfo, name: &str, anchor: &str) -> Located {
         if name == "position" {
@@ -460,8 +460,8 @@ impl Interp<'_> {
             return Located::Found { target: anchor.to_string(), origin: pin.at };
         }
         let key = format!("{}::{name}", o.id);
-        if view.texts.iter().any(|t| t.object_id == key) {
-            return Located::Found { target: key, origin: Some((0.0, 0.0)) };
+        if let Some(t) = view.texts.iter().find(|t| t.object_id == key) {
+            return Located::Found { target: key, origin: Some(t.anchor) };
         }
         if o.symbol.is_none() {
             return Located::Found { target: anchor.to_string(), origin: None };
@@ -480,7 +480,8 @@ impl Interp<'_> {
     /// Where the marks of a comment on the object `id` start, as 2.10 lists it: None when the level
     /// has no such object, Some(None) when it has no position. A usage without a symbol is placed by
     /// its main object, the one that fills its first role, and so on down; a net gives the origin.
-    /// Any other object the level names, such as a graphic, gives the origin as well.
+    /// A point the level names is at its position, a graphic at its first point, and a text at the
+    /// point it is drawn at.
     fn main_position(&self, view: &LevelView, id: &str, depth: usize) -> Option<Option<Pt>> {
         if id.starts_with('&') {
             return Some(Some((0.0, 0.0)));
@@ -501,8 +502,11 @@ impl Interp<'_> {
         if let Some(pin) = view.objects.iter().flat_map(|o| &o.pins).find(|p| p.terminals.iter().any(|t| t == id)) {
             return Some(pin.at);
         }
-        let named = view.shapes.iter().any(|s| s.object_id == id) || view.texts.iter().any(|t| t.object_id == id);
-        named.then_some(Some((0.0, 0.0)))
+        // a graphic at its first point, a text at the point it is drawn at
+        if let Some(s) = view.shapes.iter().find(|s| s.object_id == id) {
+            return Some(s.points.first().copied());
+        }
+        view.texts.iter().find(|t| t.object_id == id).map(|t| Some(t.anchor))
     }
 
     /// Where what fills a role is: an object or a point, the first member of a set.
