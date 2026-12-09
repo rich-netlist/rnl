@@ -1,5 +1,5 @@
 {
- "about": "The kinds of diagnostics of the toolkit: each with its number, RNL and four digits, and its short name, which are kept from one version to the next and never given to another kind; the severity and the message it is given with, as the code writes it; and the sections of the standard it is about. The thousands give the domain: 0 to 6 the domains of the standard, 7 the geometry hints, 8 the tools, 9 the kinds of the implementation of the domains 0 to 6 (9D00, D the domain). A kind that the toolkit no longer gives is listed among the retired, with the last core that gave it: its number and name are given to no other kind.",
+ "about": "The kinds of diagnostics of the toolkit: each with its number, RNL and four digits, and its short name, which are kept from one version to the next and never given to another kind; the severity and the message it is given with, as the code writes it; and the sections of the standard it is about. The thousands give the domain: 0 to 6 the domains of the standard, 7 the geometry hints, 8 the tools, 9 the kinds of the implementation of the domains 0 to 6 (9D00, D the domain). A kind that the toolkit no longer gives is listed among the retired, with the last core that gave it, or null when no released core gave it: its number and name are given to no other kind.",
  "kinds": [
   {
    "number": "RNL3418",
@@ -4545,16 +4545,6 @@
    ]
   },
   {
-   "number": "RNL8415",
-   "name": "writeback-comment-too-long",
-   "severity": "error",
-   "message": "the comment is not written: its {field} does not fit on a line of {n} characters, and a string cannot go on to the next line (2.2, 3.7)",
-   "sections": [
-    "2.2",
-    "3.7"
-   ]
-  },
-  {
    "number": "RNL8416",
    "name": "writeback-comment-no-place",
    "severity": "error",
@@ -4570,6 +4560,16 @@
    "message": "the comment is not written: {problems}",
    "sections": [
     "2.10"
+   ]
+  },
+  {
+   "number": "RNL8418",
+   "name": "writeback-comment-token-too-long",
+   "severity": "error",
+   "message": "the comment is not written: its {part} has a token that does not fit on a line of {n} characters, and only a string value is written in pieces (2.2, 3.7)",
+   "sections": [
+    "2.2",
+    "3.7"
    ]
   },
   {
@@ -5551,6 +5551,11 @@
   {
    "name": "place-usage-at-point",
    "last": "0.5.7"
+  },
+  {
+   "number": "RNL8415",
+   "name": "writeback-comment-too-long",
+   "last": null
   }
  ]
 }

@@ -18,7 +18,8 @@
 //! - in the comment carrier of the header, `*` or `//`, and `*` in a `simulator lang=spice` section
 //!   of a Spectre netlist, where `//` is no comment (2.2);
 //! - the statements in the standard form (4.3), in the order of the ops, each line at most 132
-//!   characters long, broken only at spaces outside strings and brackets.
+//!   characters long, broken only at spaces outside strings and brackets, and a string value too
+//!   long for a line written in pieces (3.7).
 //!
 //! Merging with records already in the file, `replace_own`, `base` and the refusal of ops that do
 //! not take effect are set aside, as Analog Canvas, which writes with this crate, reads RNL into its

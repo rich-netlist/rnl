@@ -206,6 +206,35 @@ fn a_comment_in_the_comment_file_is_drawn_from_its_anchor_in_the_source() {
 }
 
 #[test]
+fn a_long_text_is_written_in_pieces_and_reads_back_whole() {
+    let entry = "/w/amp.sp.comment.rnl";
+    let start = comment_file("amp.sp", "spice").unwrap();
+    // words, a run with no space, and a doubled quote where a piece could end
+    let texts = [
+        "word ".repeat(40).trim_end().to_string(),
+        "x".repeat(300),
+        format!("{}\"q\" {}", "y".repeat(118), "差分对的宽度".repeat(30)),
+    ];
+    for text in texts {
+        let (written, id) = edit(&files(&start), entry, &add(Some("#M1"), &text, &[]), 1).unwrap();
+        assert!(written.lines().all(|l| l.chars().count() <= rnl_edit::LINE), "{written}");
+        assert!(written.contains("\"\n*   \""), "{written}");
+        // and the same when the comment is written again with a new status
+        let resolve = CommentOp::SetStatus { id: id.clone(), status: "resolved".into() };
+        let (again, _) = edit(&files(&written), entry, &resolve, 1).unwrap();
+        assert!(again.lines().all(|l| l.chars().count() <= rnl_edit::LINE), "{again}");
+        for written in [&written, &again] {
+            let read = rnl_view::interpret(entry, None, &files(written), &Options::default()).unwrap();
+            let errors: Vec<_> =
+                read.diagnostics().into_iter().filter(|d| d.severity == rnl_runtime::diag::Severity::Error).collect();
+            assert!(errors.is_empty(), "{errors:?}");
+            let comments: Vec<_> = read.model.levels.iter().flat_map(|lv| &lv.comments).collect();
+            assert_eq!(comments[0].text, text);
+        }
+    }
+}
+
+#[test]
 fn a_file_without_a_header_gets_one_first() {
     let plain = "* top\nR1 a b 1k\n.end\n";
     let files = MemoryProvider::new().with("/w/top.sp", plain);
@@ -275,9 +304,12 @@ fn what_is_refused_writes_nothing() {
     assert_eq!(code(edit(&files, entry, &bad, 1)), codes::EDIT_FIELD_INVALID.to_string());
     assert_eq!(code(edit(&files, entry, &add(None, " \n ", &[]), 1)), codes::EDIT_FIELD_MISSING.to_string());
 
-    // words that do not fit on a line: a string cannot go on to the next
-    let long = "word ".repeat(30);
-    assert_eq!(code(edit(&files, entry, &add(None, &long, &[]), 1)), codes::WRITEBACK_COMMENT_TOO_LONG.to_string());
+    // a token that no line holds and that is not a string value, which alone is written in pieces
+    let wide = format!("@LINE {{(0, 0) (1{}, 1)}}", "0".repeat(130));
+    assert_eq!(
+        code(edit(&files, entry, &add(None, "too wide", &[&wide]), 1)),
+        codes::WRITEBACK_COMMENT_TOKEN_TOO_LONG.to_string()
+    );
 
     // a mark that is not a graphic at literal coordinates
     let placed = add(Some("#M1"), "move it", &["#M1 @PLACE(1, 1)"]);

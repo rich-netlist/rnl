@@ -411,37 +411,35 @@ fn comment<'a>(doc: &'a HostDocument, file: &str, id: &str) -> Result<(LevelId, 
     }
 }
 
+/// The refusal of a comment whose `part` has a token that no line holds: only a string value is
+/// written in pieces, and a tool does not write a longer line (2.2, 3.7).
+fn token_too_long(part: &str) -> Failure {
+    refused(
+        codes::WRITEBACK_COMMENT_TOKEN_TOO_LONG,
+        format!(
+            "the comment is not written: its {part} has a token that does not fit on a line of {LINE} characters, \
+             and only a string value is written in pieces (2.2, 3.7)"
+        ),
+    )
+}
+
 /// A comment record in the standard form, for the carrier `marker`: its head on one line when it
-/// fits, else broken after its commas; its marks one a line.
+/// fits, else broken after its commas, a long string value in pieces; its marks one a line.
 fn record(head: &[(String, String)], marks: &[String], marker: &str) -> Result<String, Failure> {
     // "* " carries the record
     let width = LINE.saturating_sub(marker.len() + 1);
     let fields: Vec<String> = head.iter().map(|(name, value)| format!("{name}={value}")).collect();
     let open = format!("@RNL({}) {}", fields.join(", "), if marks.is_empty() { "{}" } else { "{" });
+    // a long string value is written in pieces (3.7)
     let mut out = wrap(&open, width, 2);
-    if let Some(long) = out.iter().find(|l| l.chars().count() > width) {
-        let field = head
-            .iter()
-            .find(|(name, value)| long.contains(&format!("{name}={value}")))
-            .map_or("head", |(name, _)| name.as_str());
-        return Err(refused(
-            codes::WRITEBACK_COMMENT_TOO_LONG,
-            format!(
-                "the comment is not written: its {field} does not fit on a line of {LINE} characters, and a string \
-                 cannot go on to the next line (2.2, 3.7)"
-            ),
-        ));
+    if out.iter().any(|l| l.chars().count() > width) {
+        return Err(token_too_long("head"));
     }
     for (k, mark) in marks.iter().enumerate() {
         let mark = if k + 1 < marks.len() { format!("{};", mark.trim()) } else { mark.trim().to_string() };
         let lines = wrap(&mark, width.saturating_sub(2), 4);
         if lines.iter().any(|l| l.chars().count() + 2 > width) {
-            return Err(refused(
-                codes::WRITEBACK_COMMENT_TOO_LONG,
-                format!(
-                    "the comment is not written: its mark `{mark}` does not fit on lines of {LINE} characters (2.2)"
-                ),
-            ));
+            return Err(token_too_long(&format!("mark `{mark}`")));
         }
         out.extend(lines.into_iter().map(|l| format!("  {l}")));
     }
@@ -531,21 +529,16 @@ fn change(
             (None, None) => {}
         }
     }
-    // the body as it is written, from its `{`
-    let body = rec.text.get(params.end..).unwrap_or_default().trim_start();
+    // the body as it is written, from its `{`; the head ends at a character, not a byte
+    let end = rec.text.char_indices().nth(params.end).map_or(rec.text.len(), |(byte, _)| byte);
+    let body = rec.text[end..].trim_start();
     let fields: Vec<String> = head.iter().map(|(name, value)| format!("{name}={value}")).collect();
     let line = rec.lines.0;
     let marker = carrier_in_mode(doc, file, line, carrier(doc, file, text));
     let width = LINE.saturating_sub(marker.len() + 1);
     let mut first = wrap(&format!("@RNL({})", fields.join(", ")), width, 2);
     if first.iter().any(|l| l.chars().count() > width) {
-        return Err(refused(
-            codes::WRITEBACK_COMMENT_TOO_LONG,
-            format!(
-                "the comment is not written: its head does not fit on lines of {LINE} characters, and a string cannot \
-                 go on to the next line (2.2, 3.7)"
-            ),
-        ));
+        return Err(token_too_long("head"));
     }
     let mut body_lines = body.split('\n');
     let opening = body_lines.next().unwrap_or("{}");
