@@ -538,6 +538,13 @@ export type CommentOp =
       by?: string;
       /** The marks of its body, each a statement such as `@RECTANGLE {(-2, -3) (10, 6)}`. */
       marks?: string[];
+      /**
+       * Where the points of `marks` are: `"anchor"`, the default, offsets from where the anchor is
+       * drawn, as the record holds them; `"scene"`, the coordinates of the level, which the change
+       * makes offsets from where the anchor is drawn as the file reads. Refused, kind RNL8419, when
+       * the anchor is not found or has no position.
+       */
+      marks_at?: "anchor" | "scene";
     }
   | { op: "reply"; to: string; text: string; by?: string }
   | { op: "set-status"; id: string; status: "open" | "resolved" }

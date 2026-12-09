@@ -178,8 +178,11 @@ knows no name for a comment file and writes only where it is told):
                                       include of SOURCE and a header record; FILE that is there
                                       already is not changed
   rnl comment add --into FILE --text TEXT [--level TITLE] [--scope SUBCKT] [--anchor REF]
-                  [--by NAME] [--mark GRAPHIC]…   add a comment at the end of the level, the file
-                                      level by default; --mark, repeatable, is a graphic of its body
+                  [--by NAME] [--mark GRAPHIC]… [--marks-at anchor|scene]   add a comment at the
+                                      end of the level, the file level by default; --mark,
+                                      repeatable, is a graphic of its body, its points offsets from
+                                      the anchor, or with --marks-at scene in the level's
+                                      coordinates, made offsets from where the anchor is drawn
   rnl comment reply ID --into FILE --text TEXT [--by NAME]
   rnl comment resolve ID --into FILE  and rnl comment reopen ID --into FILE
   rnl comment edit ID --into FILE --text TEXT

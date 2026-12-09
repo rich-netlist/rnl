@@ -4573,6 +4573,15 @@
    ]
   },
   {
+   "number": "RNL8419",
+   "name": "writeback-comment-no-origin",
+   "severity": "error",
+   "message": "the comment is not written: its marks are in the coordinates of the level, and {the anchor} {is not found or has no position yet | is in no level drawn | is drawn at different places in the levels the comment is about} (2.10)",
+   "sections": [
+    "2.10"
+   ]
+  },
+  {
    "number": "RNL8500",
    "name": "status-constraints",
    "severity": "hint",

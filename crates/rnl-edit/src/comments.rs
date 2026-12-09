@@ -20,7 +20,7 @@ use serde::Deserialize;
 use rnl_runtime::diag::{codes, Code, Severity, Sink};
 use rnl_runtime::host::{file_name, HostDocument, LevelId, LevelKind, Record};
 use rnl_runtime::source::{normalize, Layered, MemoryProvider, Provider};
-use rnl_runtime::syntax::{parse_record_head, Params, Value};
+use rnl_runtime::syntax::{parse_record_head, Coord, ObjExpr, Params, Value};
 use rnl_runtime::writeback::{
     add_header, carried, carrier, carrier_in_mode, record_line, record_type, remove_records, Refused,
 };
@@ -56,6 +56,11 @@ pub enum CommentOp {
         /// The marks of its body, each a statement of RNL such as `@RECTANGLE {(-2, -3) (10, 6)}`.
         #[serde(default)]
         marks: Vec<String>,
+        /// Where the points of `marks` are: "anchor", the default, offsets from where the anchor is
+        /// drawn, as the record holds them (2.10); or "scene", the coordinates of the level, which
+        /// the change makes offsets from where the anchor is drawn in this reading.
+        #[serde(default)]
+        marks_at: Option<String>,
     },
     /// An answer to the comment `to`, written after the last record of the level that holds it,
     /// with its `scope`.
@@ -124,7 +129,17 @@ pub fn edit_comments(
 
     let mut replies = 0;
     let (id, text, lines) = match op {
-        CommentOp::AddComment { level, scope, anchor, text: words, by, marks } => {
+        CommentOp::AddComment { level, scope, anchor, text: words, by, marks, marks_at } => {
+            let scene = match marks_at.as_deref() {
+                None | Some("anchor") => false,
+                Some("scene") => true,
+                Some(other) => {
+                    return Err(refused(
+                        codes::EDIT_FIELD_INVALID,
+                        format!("marks_at `{other}` is not anchor or scene (2.10)"),
+                    ))
+                }
+            };
             let level = level_of(&doc, &file, level.as_deref())?;
             let id = new_id(stamp.seed, &ids(&doc));
             let fields = vec![
@@ -137,8 +152,17 @@ pub fn edit_comments(
                 ("text", Some(words_of(words)?)),
             ];
             let head = written_fields(&fields);
-            let (text, lines) = add(&doc, &file, &text, level, &head, marks, &reread)?;
-            (id, text, lines)
+            let (mut new, mut lines) = add(&doc, &file, &text, level, &head, marks, &reread)?;
+            if scene && !marks.is_empty() {
+                // where the anchor is drawn, as the file reads with the comment, and the marks
+                // written again as offsets from it
+                let (x, y) = origin(&reread(&new)?, &id, anchor.as_deref())?;
+                if (x, y) != (0.0, 0.0) {
+                    let marks = marks.iter().map(|m| shifted(m, (-x, -y))).collect::<Result<Vec<_>, _>>()?;
+                    (new, lines) = add(&doc, &file, &text, level, &head, &marks, &reread)?;
+                }
+            }
+            (id, new, lines)
         }
         CommentOp::Reply { to, text: words, by } => {
             let (level, parent) = comment(&doc, &file, to)?;
@@ -447,6 +471,90 @@ fn record(head: &[(String, String)], marks: &[String], marker: &str) -> Result<S
         out.push("}".into());
     }
     Ok(out.join("\n"))
+}
+
+/// Where the marks of the comment `id`, as the file `read` reads with it, start: where its anchor is
+/// drawn. Refused when the anchor is not found or has no position, or the comment is about levels
+/// where it is drawn in different places (2.6, 2.10).
+fn origin(read: &rnl_runtime::Interpretation, id: &str, anchor: Option<&str>) -> Result<(f64, f64), Failure> {
+    let what = anchor.map_or_else(|| "the level".to_string(), |a| format!("the anchor {a}"));
+    let listed: Vec<Option<(f64, f64)>> = read
+        .model
+        .levels
+        .iter()
+        .flat_map(|l| &l.comments)
+        .filter(|c| c.id.as_deref() == Some(id))
+        .map(|c| c.origin)
+        .collect();
+    let refuse = |why: &str| {
+        refused(
+            codes::WRITEBACK_COMMENT_NO_ORIGIN,
+            format!(
+                "the comment is not written: its marks are in the coordinates of the level, and {what} {why} (2.10)"
+            ),
+        )
+    };
+    match listed.as_slice() {
+        [] => Err(refuse("is in no level drawn")),
+        all if all.iter().any(Option::is_none) => {
+            Err(refuse("is not found or has no position yet, which they would be offsets from"))
+        }
+        [first, rest @ ..] if rest.iter().any(|o| o != first) => {
+            Err(refuse("is drawn at different places in the levels the comment is about"))
+        }
+        [first, ..] => Ok(first.expect("a position")),
+    }
+}
+
+/// The mark `mark`, a statement of RNL, with each of its points moved by `by`; the rest of it as it
+/// is written.
+fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
+    const OPEN: &str = "@RNL { ";
+    let wrapped = format!("{OPEN}{mark} }}");
+    let ast = rnl_runtime::syntax::parse_record(&wrapped);
+    let not_a_mark = || {
+        refused(
+            codes::EDIT_FIELD_INVALID,
+            format!("the mark `{mark}` does not read as a statement of RNL: its points cannot be moved (2.10)"),
+        )
+    };
+    let body = ast.body.as_ref().filter(|_| ast.error.is_none()).ok_or_else(not_a_mark)?;
+    let mut points = Vec::new();
+    for m in &body.members {
+        points_of(m, &mut points);
+    }
+    // the spans are of characters, as the reader counts them
+    let chars: Vec<char> = wrapped.chars().collect();
+    let mut out = String::new();
+    let mut at = OPEN.chars().count();
+    points.sort_by_key(|p| p.start);
+    for p in points {
+        if let (Coord::Num(x), Coord::Num(y)) = (&p.x, &p.y) {
+            out.extend(&chars[at..p.start]);
+            out.push_str(&crate::form::point([x + by.0, y + by.1]));
+            at = p.end;
+        }
+    }
+    let end = chars.len() - " }".chars().count();
+    out.extend(&chars[at..end]);
+    Ok(out)
+}
+
+/// The points written in a statement, in its sets too.
+fn points_of(m: &rnl_runtime::syntax::Member, out: &mut Vec<rnl_runtime::syntax::Point>) {
+    for s in &m.segments {
+        for arg in &s.args {
+            match &arg.obj {
+                ObjExpr::Point(p) => out.push(p.clone()),
+                ObjExpr::Set(set) => {
+                    for m in &set.members {
+                        points_of(m, out);
+                    }
+                }
+                ObjExpr::Ref(_) => {}
+            }
+        }
+    }
 }
 
 /// The lines a change writes, the first and the last, 1-based.
