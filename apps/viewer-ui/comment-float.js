@@ -7,8 +7,10 @@
 
 import { addComment } from "./comment-actions.js";
 import { closeMenu, composerCard, dropNewDraft, threadCard } from "./comment-card.js";
+import { clearDrawnMark } from "./comment-tools.js";
 import { activeThread, setActiveThread, targetObject, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
+import { hideTip } from "./hover.js";
 import { phone } from "./panels.js";
 import { current, doc } from "./state.js";
 import { $, clamp } from "./util.js";
@@ -34,7 +36,10 @@ export const panelOpen = () => !$("pane-comments").hidden && !app.classList.cont
 /** Close the floating card. */
 export function closeFloat() {
   if (!shown) return;
-  if (shown.kind === "new") dropNewDraft();
+  if (shown.kind === "new") {
+    dropNewDraft();
+    clearDrawnMark();
+  }
   if (shown.kind === "thread" && activeThread() === shown.id) setActiveThread(null);
   shown = null;
   moved = false;
@@ -101,6 +106,12 @@ function aboutBox() {
     const box = objectBox(k);
     return box && onScreen(box);
   }
+  // a mark drawn for it, else the object
+  const draft = canvas.querySelector(".comment-draft");
+  if (draft) {
+    const r = draft.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+    return { x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top };
+  }
   const box = objectBox(shown.object);
   return box && onScreen(box);
 }
@@ -148,11 +159,26 @@ export function openThread(id) {
 // the card is the page's own: the drawing under it neither pans, zooms nor selects through it, and keys typed in it
 // stay in it
 for (const type of ["pointerdown", "dblclick", "wheel", "contextmenu"]) card.addEventListener(type, (e) => e.stopPropagation());
+// nor names what is under it on hover
+card.addEventListener("pointermove", (e) => {
+  e.stopPropagation();
+  hideTip();
+});
 card.addEventListener("focusin", () => (keyboard = true));
 // a box disabled while a change is written loses the focus to nothing; the focus taken elsewhere leaves the card
 card.addEventListener("focusout", (e) => {
   if (e.relatedTarget && !card.contains(e.relatedTarget)) keyboard = false;
 });
+// Escape while a change is written, its box disabled and the focus nowhere, closes the card still
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !shown || !keyboard) return;
+  const at = document.activeElement;
+  if (at && at !== document.body && at !== canvas) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeFloat();
+  canvas.focus({ preventScroll: true });
+}, true);
 card.addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (e.key === "Escape") {

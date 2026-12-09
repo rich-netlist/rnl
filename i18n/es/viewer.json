@@ -921,5 +921,16 @@
   "{0} has comments on this file.": "{0} tiene comentarios sobre este archivo.",
   "Open Comment File": "Abrir el archivo de comentarios",
   "Comment files about this file:": "Archivos de comentarios sobre este archivo:",
-  "More files beside it may hold comments: only the first {0} were looked at.": "Puede haber más archivos con comentarios a su lado: solo se revisaron los primeros {0}."
+  "More files beside it may hold comments: only the first {0} were looked at.": "Puede haber más archivos con comentarios a su lado: solo se revisaron los primeros {0}.",
+  "Comment with a Rec&tangle": "Comentar con un &rectángulo",
+  "Comment with an A&rrow": "Comentar con una &flecha",
+  "Comment with a P&oint": "Comentar con un pu&nto",
+  "Drag a rectangle around what the comment is about. Esc cancels.": "Arrastre un rectángulo alrededor de aquello a lo que se refiere el comentario. Esc cancela.",
+  "Drag from where the arrow starts to what it points at. Esc cancels.": "Arrastre desde donde empieza la flecha hasta lo que señala. Esc cancela.",
+  "Click the point the comment is about. Esc cancels.": "Haga clic en el punto al que se refiere el comentario. Esc cancela.",
+  "Rectangle": "Rectángulo",
+  "Arrow": "Flecha",
+  "Point": "Punto",
+  "{0} ({1})": "{0} ({1})",
+  "Draw a mark for a new comment": "Dibujar una marca para un comentario nuevo"
 }

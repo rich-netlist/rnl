@@ -921,5 +921,16 @@
   "{0} has comments on this file.": "{0}에 이 파일에 대한 코멘트가 있습니다.",
   "Open Comment File": "코멘트 파일 열기",
   "Comment files about this file:": "이 파일에 대한 코멘트 파일:",
-  "More files beside it may hold comments: only the first {0} were looked at.": "같은 폴더의 다른 파일에도 코멘트가 있을 수 있습니다. 처음 {0}개만 확인했습니다."
+  "More files beside it may hold comments: only the first {0} were looked at.": "같은 폴더의 다른 파일에도 코멘트가 있을 수 있습니다. 처음 {0}개만 확인했습니다.",
+  "Comment with a Rec&tangle": "사각형으로 댓글(&T)",
+  "Comment with an A&rrow": "화살표로 댓글(&R)",
+  "Comment with a P&oint": "점으로 댓글(&O)",
+  "Drag a rectangle around what the comment is about. Esc cancels.": "댓글 대상을 둘러싸도록 사각형을 드래그하세요. Esc로 취소합니다.",
+  "Drag from where the arrow starts to what it points at. Esc cancels.": "화살표 시작점에서 가리킬 대상까지 드래그하세요. Esc로 취소합니다.",
+  "Click the point the comment is about. Esc cancels.": "댓글 대상이 되는 점을 클릭하세요. Esc로 취소합니다.",
+  "Rectangle": "사각형",
+  "Arrow": "화살표",
+  "Point": "점",
+  "{0} ({1})": "{0} ({1})",
+  "Draw a mark for a new comment": "새 댓글의 표시 그리기"
 }
