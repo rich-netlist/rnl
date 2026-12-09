@@ -34,7 +34,7 @@ The package is in English only: its files, the guide and the reference to the pa
 
 | File of `skills/rnl/` | Source |
 | --- | --- |
-| `SKILL.md`, `references/tools.md`, `examples/*`, `LICENSE.md` | Written by hand. |
+| `SKILL.md`, `references/tools.md`, `references/comments.md`, `examples/*`, `LICENSE.md` | Written by hand. |
 | `references/language.md` | A copy of [`spec/rnl-0.4-guide.md`](../spec/rnl-0.4-guide.md), the short guide to the language, which the page of the standard ([`scripts/spec`](../scripts/spec/README.md)) also shows, with a line that it is not the standard. The package is in English. |
 | `references/packages.md` | Written from the package files of the series 0.4 in [`libraries/`](../libraries/README.md), what each says it is for in its opening comment, and `rnl catalog --all-versions`, so that it is in step with them. Public packages of the lock are listed too when they are written in 0.4. |
 | `LICENSES/` | Copies of the licence texts in [`LICENSES/`](../LICENSES) that the package's files are under. |
