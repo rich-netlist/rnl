@@ -190,6 +190,16 @@
  * @property {(source: Source, file: SavedFile, encoding?: "preserve" | "utf8") => Promise<Source | null>} [saveAs] Ask where to save the
  *   text of the netlist that was opened, write it there, and give the source of the file written; null
  *   when the user cancels. Rejects with a message when it cannot. Only the desktop offers it.
+ * @property {(change: { source: Source, doc: object, file: string, op: object, stamp: { seconds: number, seed: number }, edits?: Edits }) => Promise<{ path: string, text: string, id: string, replies: number }>} [editComments]
+ *   One change to the comment records (2.10) of `file`, a file of `doc`, the Document shown, as it names it
+ *   (`SourceFile.path`), at the user's request (comment-files.js `writeComment`): `op` is one of rnl-edit's comment ops
+ *   (`{ op: "add-comment", … }`), `stamp` the time in seconds and the seed of a new `id`. The core reads the files of
+ *   `source`, the entry's own source, as a reading does, with `edits` over them, and gives the file's new text, the `id`
+ *   of the comment written or changed and the replies deleted with it; nothing is written. A refusal rejects with an
+ *   Error with `code` and `diagnosticName`, as the WebAssembly core's client gives it.
+ * @property {(source: string, dialect: "spice" | "spectre") => Promise<string>} [commentFile] The text of a new comment
+ *   file for the netlist `source`, a path from the comment file, in `dialect`, as the core writes it: a title, the
+ *   include of the source and the header record.
  * @property {(title: string) => void} [setTitle] Name the window `title`, as the page writes it (window-title.js),
  *   where the page's own title does not name it: the desktop's. Without it the page's title is set.
  * @property {(dirty: boolean) => void} [setDirty] Tell the platform that files have changes that are not

@@ -162,6 +162,38 @@ test("File > Save writes the file where it is, and a change on disk is told and 
   await expect.poll(() => readFileSync(top, "utf8")).toContain("* second");
 });
 
+test("a comment is written into the file at once by the core in the page, read again, and changed and taken out by its id", async ({ page }) => {
+  await open(page);
+  const top = join(work, "proj", "sim", "top.sp");
+  const write = (request) => page.evaluate(async (request) => (await import("./comment-files.js")).writeComment(request), request);
+  const comments = () => page.evaluate(() => window.viewer.doc.levels[0].comments ?? []);
+  const { id, path, replies } = await write({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" } });
+  expect([path, replies]).toEqual(["top.sp", 0]);
+  expect(id).toMatch(/^[0-9a-z]{6}$/);
+  // on disk at once, in a record of its own, and in the reading the page shows
+  const written = readFileSync(top, "utf8");
+  expect(written).toMatch(new RegExp(`^\\* @RNL\\(type="comment", anchor="#R1", id="${id}", by="reviewer", time="\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\dZ", text="Why 1k\\?"\\) \\{ ?\\}$`, "m"));
+  expect(written.startsWith("* A top level\n.include extra.inc\n")).toBe(true);
+  await expect.poll(async () => (await comments()).map((c) => [c.id, c.text, c.anchor, c.resolved])).toEqual([[id, "Why 1k?", "#R1", false]]);
+  expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([]);
+  // an agent's answer, resolved, into the file the comment is in
+  const reply = await write({ op: { op: "reply", to: id, text: "Made it 2k", by: "agent" }, file: "top.sp" });
+  await write({ op: { op: "set-status", id, status: "resolved" }, file: "top.sp" });
+  await expect.poll(async () => (await comments()).map((c) => [c.id, c.reply, c.resolved]).sort()).toEqual([[id, null, true], [reply.id, id, false]].sort());
+  // taken out with its thread, and the file is as it was
+  expect((await write({ op: { op: "delete-comment", id }, file: "top.sp" })).replies).toBe(1);
+  await expect.poll(comments).toEqual([]);
+  expect(readFileSync(top, "utf8")).not.toContain("type=\"comment\"");
+  // a refusal of the core comes back with its kind, and nothing is written
+  const before = readFileSync(top, "utf8");
+  const refused = await page.evaluate(async () => {
+    try { await (await import("./comment-files.js")).writeComment({ op: { op: "edit-text", id: "zzzzzz", text: "x" }, file: "top.sp" }); }
+    catch (e) { return { code: e.code, name: e.diagnosticName }; }
+  });
+  expect(refused).toEqual({ code: "RNL8412", name: "writeback-comment-not-found" });
+  expect(readFileSync(top, "utf8")).toBe(before);
+});
+
 test("Solve runs in the program and shows its preview", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("solve"));

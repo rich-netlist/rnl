@@ -1523,6 +1523,26 @@ export default {
     }
     return core.drawings({ drawings: { level, items, names } });
   },
+  /**
+   * One change to the comment records of `file`, a file of `doc` as it names it (comment-files.js `writeComment`): the
+   * core writes it into the file's text, read as a build of `source` reads its files, with `edits` over them, the texts
+   * the page holds of `doc`'s other files beside them; nothing is written. The local program's page does the same.
+   */
+  async editComments({ source, doc, file, op, stamp, edits }) {
+    const { request } = await prepare(source, edits);
+    const files = { ...request.files };
+    for (const f of doc.files) {
+      const path = sourcePath(doc, f);
+      if (f.text && !path.startsWith("<")) files[path] ??= f.text;
+    }
+    const dir = request.entry.slice(0, request.entry.lastIndexOf("/"));
+    return (await someCore()).editComments({
+      edit_comments: op, stamp, entry: joined(dir, file), files, pool: request.pool, package_dirs: request.package_dirs,
+      search_paths: request.search_paths, formats: request.formats,
+    });
+  },
+  /** The text of a new comment file for the netlist `source`, a path from it, in `dialect` (comment-files.js). */
+  commentFile: async (source, dialect) => (await someCore()).commentFile(source, dialect),
   /** Download the files: the web cannot write them where they were read from (decision 0011). */
   async save(source, files) {
     for (const f of files) download(f.name.split("/").pop(), f.text);

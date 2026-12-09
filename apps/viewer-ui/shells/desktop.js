@@ -37,6 +37,12 @@ let kept = 0;
 // there; the core compares the paths it reads the same way (Provider::path_key).
 const caseless = /^(Win|Mac)/i.test(navigator.platform || "");
 
+/** A refusal of the app's comment commands (comments.rs) as an Error, with the kind's code and name, as client.js gives it. */
+function editError(e) {
+  if (!e || typeof e !== "object") return new Error(String(e));
+  return Object.assign(new Error(e.error), e.code ? { code: e.code, diagnosticName: e.name, diagnostics: [] } : {});
+}
+
 /** A file on disk, named by its path; null for no path. */
 const file = (path) => (path ? { name: path, path } : null);
 
@@ -323,6 +329,17 @@ export default {
     invoke("save_files", { entry: source.path, files, overwrite: overwrite === true, encoding }).then((saved) =>
       saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written },
     ),
+  // one change to the comment records of a file of the document (comment-files.js writeComment): the core writes it into
+  // the file's text, read as the readings read it, with the edits over the files (comments.rs); the page writes it. A
+  // refusal is an Error with the kind's code and name, as the WebAssembly core gives it (client.js).
+  async editComments({ source, file, op, stamp, edits }) {
+    await flushSettings();
+    await poolReady;
+    const args = { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
+      unit: unitArgs(source), ...circuitArgs() };
+    return invoke("edit_comments", { source: args, file, op, stamp }).catch((e) => { throw editError(e); });
+  },
+  commentFile: (source, dialect) => invoke("comment_file", { source, dialect }).catch((e) => { throw editError(e); }),
   saveAs: (source, saved, encoding) =>
     invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding }).then(file),
   setDirty(dirty) {
