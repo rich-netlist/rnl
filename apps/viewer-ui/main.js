@@ -31,6 +31,7 @@ import { current, doc, path, selected } from "./state.js";
 import { renderUnplaced } from "./unplaced.js";
 import { startCommentMarks } from "./comment-marks.js";
 import { startComments } from "./comments.js";
+import { startCommentActions } from "./comment-actions.js";
 import { setSemanticsOnly, setRnlOnly } from "./text.js";
 import { $, load, save, startSettings } from "./util.js";
 
@@ -58,6 +59,7 @@ async function start() {
   // the comments: their marks drawn unless the user hid them, resolved threads hidden unless shown (comment-marks.js, comments.js)
   startCommentMarks();
   startComments();
+  startCommentActions();
   setPane(load("side-pane", "netlist"));
   setShowFailed(load("show-failed", true));
   setSemanticsOnly(load("semantics-only", false));

@@ -877,5 +877,17 @@
   "The document is being read. Try again once it is shown.": "正在读取文档，显示后再试。",
   "{0} is read only, so the comment was not written.": "{0} 是只读的，评论没有写入。",
   "Apply or discard the changes in the netlist first.": "请先应用或放弃网表中的更改。",
-  "{0} changed on disk while the comment was written, so it was not written.": "写入评论时 {0} 在磁盘上被更改，评论没有写入。"
+  "{0} changed on disk while the comment was written, so it was not written.": "写入评论时 {0} 在磁盘上被更改，评论没有写入。",
+  "Reply": "回复",
+  "Reopen": "重新打开",
+  "Resolve": "标为已解决",
+  "Edit": "编辑",
+  "Delete": "删除",
+  "Write a reply": "写回复",
+  "Edit the comment": "编辑评论",
+  "Delete the comment": "删除评论",
+  "Its {0} replies are deleted with it, and the records are taken out of the file.": "它的 {0} 条回复也一并删除，这些记录会从文件中移除。",
+  "Its record is taken out of the file.": "这条记录会从文件中移除。",
+  "Your name": "你的名字",
+  "The name written with your comments and replies; it may stay empty": "写在你的评论和回复上的名字，可以留空"
 }

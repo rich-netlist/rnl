@@ -326,6 +326,21 @@ body[data-background="dark"] .usage-overlays, body[data-background="dark"] .cons
 .comment-by { color: var(--fg); font-weight: 600; }
 .comment-where { margin-left: auto; color: var(--muted); }
 .comment-text { margin-top: 1px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.comments-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.comments-name-label { display: inline-flex; align-items: center; gap: 6px; }
+.comments-name-label input { width: 10em; font: inherit; }
+.comment-own-actions { display: inline-flex; gap: 6px; }
+.comment-thread:not(:hover):not(:focus-within) .comment-own-actions { visibility: hidden; }
+.comment-actions { display: flex; gap: 8px; margin-top: 6px; }
+.comment-action { padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--tab); color: var(--fg); font-size: 12px; cursor: pointer; }
+.comment-action.small { padding: 0 5px; font-size: 11px; }
+.comment-action.primary { border-color: var(--accent); }
+.comment-action:disabled { opacity: 0.5; cursor: default; }
+.comment-box { margin-top: 6px; }
+.comment-box textarea { box-sizing: border-box; width: 100%; font: inherit; font-size: 13px; resize: vertical; }
+.comment-box-buttons { display: flex; gap: 8px; margin-top: 4px; }
+.comment-error { margin-top: 6px; color: var(--error); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-thread.busy { opacity: 0.7; }
 .comment-more { padding: 0; border: 0; background: none; color: var(--accent); font-size: 11px; cursor: pointer; text-decoration: underline; }
 
 .vsplit, .hsplit {

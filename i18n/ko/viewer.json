@@ -876,5 +876,17 @@
   "The document is being read. Try again once it is shown.": "문서를 읽는 중입니다. 표시된 후 다시 시도하세요.",
   "{0} is read only, so the comment was not written.": "{0}은(는) 읽기 전용이므로 코멘트를 쓰지 않았습니다.",
   "Apply or discard the changes in the netlist first.": "먼저 넷리스트의 변경 사항을 적용하거나 취소하세요.",
-  "{0} changed on disk while the comment was written, so it was not written.": "코멘트를 쓰는 동안 {0}이(가) 디스크에서 변경되어 코멘트를 쓰지 않았습니다."
+  "{0} changed on disk while the comment was written, so it was not written.": "코멘트를 쓰는 동안 {0}이(가) 디스크에서 변경되어 코멘트를 쓰지 않았습니다.",
+  "Reply": "답글",
+  "Reopen": "다시 열기",
+  "Resolve": "해결",
+  "Edit": "편집",
+  "Delete": "삭제",
+  "Write a reply": "답글 쓰기",
+  "Edit the comment": "코멘트 편집",
+  "Delete the comment": "코멘트 삭제",
+  "Its {0} replies are deleted with it, and the records are taken out of the file.": "답글 {0}개도 함께 삭제되고, 레코드가 파일에서 빠집니다.",
+  "Its record is taken out of the file.": "레코드가 파일에서 빠집니다.",
+  "Your name": "이름",
+  "The name written with your comments and replies; it may stay empty": "코멘트와 답글에 함께 쓰는 이름입니다. 비워 둘 수 있습니다"
 }

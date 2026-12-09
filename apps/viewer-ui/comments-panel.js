@@ -7,6 +7,7 @@ import { append, m, setText } from "./i18n.js";
 // on the drawing (comment-marks.js); picking it selects what it is about and shows its marks, and its place in the
 // netlist is a click away.
 
+import { commentActions, threadActions } from "./comment-actions.js";
 import { commentMarksShown, focusCommentMarks } from "./comment-marks.js";
 import { drawnComments, MAX_MARKS, MAX_TEXT, MAX_THREADS, resolvedThreadsShown, setResolvedShown, shownThreads, targetObject, threadsOf } from "./comments.js";
 import { showBox, showSelection } from "./drawing.js";
@@ -109,16 +110,18 @@ function threadRow(thread, level) {
     setText(note, m`It answers ${root.reply}, which is not on this level.`);
     row.append(note);
   }
-  for (const c of thread.comments) row.append(commentBlock(c, c !== root));
+  for (const c of thread.comments) row.append(commentBlock(c, c !== root, thread, row));
+  row.append(threadActions(thread, row));
   row.addEventListener("pointerenter", () => focusCommentMarks(ids));
   row.addEventListener("pointerleave", () => focusCommentMarks(null));
   row.addEventListener("focus", () => focusCommentMarks(ids));
   row.addEventListener("blur", () => focusCommentMarks(null));
   row.addEventListener("click", (e) => {
-    if (e.target.closest("button, a")) return;
+    if (e.target.closest("button, a, textarea, .comment-box")) return;
     pick(thread, level);
   });
   row.addEventListener("keydown", (e) => {
+    if (e.target !== row) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       pick(thread, level);
@@ -127,8 +130,8 @@ function threadRow(thread, level) {
   return row;
 }
 
-/** One comment: who and when, its words, and where it is written. */
-function commentBlock(c, reply) {
+/** One comment: who and when, its words, where it is written, and its own buttons. */
+function commentBlock(c, reply, thread, row) {
   const block = document.createElement("div");
   block.className = "comment" + (reply ? " reply" : "");
   const meta = document.createElement("div");
@@ -164,6 +167,7 @@ function commentBlock(c, reply) {
     text.textContent = c.text;
     block.append(text);
   }
+  where.before(commentActions(c, thread, row, text));
   return block;
 }
 
