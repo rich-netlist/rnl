@@ -873,5 +873,9 @@
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 个标记未绘制：每个层级最多绘制 {1} 个。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} 还没有位置，因此不绘制此线程的标记。",
   "It answers {0}, which is not on this level.": "它回复的 {0} 不在此层级上。",
-  "Show the record in the netlist: {0}, line {1}": "在网表中显示这条记录：{0}，第 {1} 行"
+  "Show the record in the netlist: {0}, line {1}": "在网表中显示这条记录：{0}，第 {1} 行",
+  "The document is being read. Try again once it is shown.": "正在读取文档，显示后再试。",
+  "{0} is read only, so the comment was not written.": "{0} 是只读的，评论没有写入。",
+  "Apply or discard the changes in the netlist first.": "请先应用或放弃网表中的更改。",
+  "{0} changed on disk while the comment was written, so it was not written.": "写入评论时 {0} 在磁盘上被更改，评论没有写入。"
 }

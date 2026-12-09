@@ -872,5 +872,9 @@
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "No se dibujan {0} marcas: el dibujo muestra como máximo {1} por nivel.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} aún no tiene posición, así que las marcas de este hilo no se dibujan.",
   "It answers {0}, which is not on this level.": "Responde a {0}, que no está en este nivel.",
-  "Show the record in the netlist: {0}, line {1}": "Mostrar el registro en el netlist: {0}, línea {1}"
+  "Show the record in the netlist: {0}, line {1}": "Mostrar el registro en el netlist: {0}, línea {1}",
+  "The document is being read. Try again once it is shown.": "Se está leyendo el documento. Vuelva a intentarlo cuando se muestre.",
+  "{0} is read only, so the comment was not written.": "{0} es de solo lectura, así que el comentario no se escribió.",
+  "Apply or discard the changes in the netlist first.": "Primero aplique o descarte los cambios en el netlist.",
+  "{0} changed on disk while the comment was written, so it was not written.": "{0} cambió en el disco mientras se escribía el comentario, así que no se escribió."
 }

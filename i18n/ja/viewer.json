@@ -872,5 +872,9 @@
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 個の印は描画していません。1 つのレベルに描画するのは {1} 個までです。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} にはまだ位置がないため、このスレッドの印は描画されません。",
   "It answers {0}, which is not on this level.": "返信先の {0} はこのレベルにありません。",
-  "Show the record in the netlist: {0}, line {1}": "ネットリストでレコードを表示：{0}、{1} 行目"
+  "Show the record in the netlist: {0}, line {1}": "ネットリストでレコードを表示：{0}、{1} 行目",
+  "The document is being read. Try again once it is shown.": "ドキュメントを読み込み中です。表示されてからもう一度試してください。",
+  "{0} is read only, so the comment was not written.": "{0} は読み取り専用のため、コメントは書き込まれませんでした。",
+  "Apply or discard the changes in the netlist first.": "先にネットリストの変更を適用するか破棄してください。",
+  "{0} changed on disk while the comment was written, so it was not written.": "コメントの書き込み中に {0} がディスク上で変更されたため、書き込まれませんでした。"
 }
