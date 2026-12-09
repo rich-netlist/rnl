@@ -771,3 +771,30 @@ test("the format chosen for a file of the machine is kept for the next start", a
   await page.evaluate((path) => import("./formats.js").then((f) => f.chooseFormat(path, "spectre")), top);
   await expect.poll(() => JSON.parse(readFileSync(join(work, "settings.json"), "utf8"))["file-formats"] ?? {}).toEqual({ [top]: "spectre" });
 });
+
+test("an agent gives a path in place of the chooser: one below the folders allowed, and a file there is replaced only when it says", async ({ page }) => {
+  await open(page);
+  const run = (id, args) => page.evaluate(([id, args]) => window.rnlViewer.run(id, args), [id, args]);
+  const at = (...parts) => pagePath(join(work, ...parts));
+  // the folder of the netlist is allowed: a file beside it opens, read from the machine, with no chooser
+  expect(await run("open", { path: at("proj", "sim", "other.sp") })).toMatchObject({ ok: true, used: true });
+  await page.waitForFunction(() => window.viewer.doc?.path.endsWith("other.sp"));
+  // a file outside the folders allowed is refused, and asking allows nothing
+  expect(await run("open", { path: at("outside.inc") })).toMatchObject({ ok: false, reason: "refused" });
+  expect(await run("include-folder", { path: at() })).toMatchObject({ ok: false, reason: "refused" });
+  expect(await served(page, join(work, "outside.inc"))).toBe(403);
+  // Save As writes a new file where the agent says
+  expect(await run("save-as", { path: at("proj", "sim", "copy.sp") })).toMatchObject({ ok: true, used: true });
+  expect(readFileSync(join(work, "proj", "sim", "copy.sp"), "utf8")).toContain("R9 x 0 9k");
+  // a file that is there is kept, and the agent told, until it says to replace it
+  writeFileSync(join(work, "proj", "sim", "taken.sp"), "* taken\n");
+  expect(await run("save-as", { path: at("proj", "sim", "taken.sp") })).toMatchObject({ ok: false, reason: "exists" });
+  expect(readFileSync(join(work, "proj", "sim", "taken.sp"), "utf8")).toBe("* taken\n");
+  expect(await run("save-as", { path: at("proj", "sim", "taken.sp"), overwrite: true })).toMatchObject({ ok: true });
+  expect(readFileSync(join(work, "proj", "sim", "taken.sp"), "utf8")).toContain("R9 x 0 9k");
+  // Export Image writes the image there too
+  expect(await run("export-svg", { path: at("proj", "sim", "drawing.svg") })).toMatchObject({ ok: true, used: true });
+  expect(readFileSync(join(work, "proj", "sim", "drawing.svg"), "utf8")).toContain("<svg");
+  // and no dialog asked the person anything
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+});
