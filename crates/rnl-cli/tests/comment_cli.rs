@@ -61,32 +61,29 @@ fn masked(text: &str, ids: &[String]) -> String {
 fn a_thread_is_written_into_a_comment_file_and_listed() {
     let d = dir("thread");
     std::fs::write(d.join("amp.sp"), AMP).unwrap();
-    let (code, out, err) = rnl(&d, &["comment", "new", "amp.sp", "--out", "amp.comment.sp"]);
-    assert_eq!((code, out.as_str(), err.as_str()), (0, "wrote amp.comment.sp\n", ""));
-    let made = std::fs::read_to_string(d.join("amp.comment.sp")).unwrap();
+    let (code, out, err) = rnl(&d, &["comment", "new", "amp.sp", "--out", "review.sp"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "wrote review.sp\n", ""));
+    let made = std::fs::read_to_string(d.join("review.sp")).unwrap();
     assert_eq!(made, "* comments for amp.sp\n.include \"amp.sp\"\n* @RNL(type=\"header\") { @VERSION(\"0.4\")}\n");
 
-    let into = ["--into", "amp.comment.sp"];
+    let into = ["--into", "review.sp"];
     let mark = "@RECTANGLE {(-2, -3) (10, 6)}";
     let add = ["comment", "add", "--anchor", "#R1", "--text", "Why 1k here?", "--by", "reviewer", "--mark", mark];
     let (code, out, err) = rnl(&d, &[&add[..], &into].concat());
     assert_eq!(code, 0, "{err}");
-    let id = out.trim().strip_prefix("added the comment ").unwrap().strip_suffix(" to amp.comment.sp").unwrap();
+    let id = out.trim().strip_prefix("added the comment ").unwrap().strip_suffix(" to review.sp").unwrap();
     assert!(id.len() == 6 && id.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()), "{id}");
     let (code, out, err) =
         rnl(&d, &[&["comment", "reply", id, "--text", "It sets the gain", "--by", "agent"][..], &into].concat());
     assert_eq!(code, 0, "{err}");
-    assert!(
-        out.starts_with("added the reply ") && out.trim().ends_with(&format!(" to {id} in amp.comment.sp")),
-        "{out}"
-    );
+    assert!(out.starts_with("added the reply ") && out.trim().ends_with(&format!(" to {id} in review.sp")), "{out}");
     let (code, out, _) = rnl(&d, &[&["comment", "resolve", id][..], &into].concat());
-    assert_eq!((code, out), (0, format!("resolved {id} in amp.comment.sp\n")));
+    assert_eq!((code, out), (0, format!("resolved {id} in review.sp\n")));
     rnl(&d, &[&["comment", "add", "--text", "A note on the level"][..], &into].concat());
 
     // the netlist is as it was; the records are in the comment file, the level's at its end
     assert_eq!(std::fs::read_to_string(d.join("amp.sp")).unwrap(), AMP);
-    let file = std::fs::read_to_string(d.join("amp.comment.sp")).unwrap();
+    let file = std::fs::read_to_string(d.join("review.sp")).unwrap();
     let ids = ids(&file);
     assert_eq!(ids.len(), 3, "{file}");
     let written = masked(&file, &ids);
@@ -102,23 +99,23 @@ fn a_thread_is_written_into_a_comment_file_and_listed() {
     );
 
     // the threads, the level's note first by its time, then by its text
-    let (code, out, err) = rnl(&d, &["comments", "amp.comment.sp"]);
+    let (code, out, err) = rnl(&d, &["comments", "review.sp"]);
     assert_eq!(code, 0, "{err}");
     let listed = masked(&out, &ids);
     assert_eq!(
         listed,
-        "amp.comment.sp · 3 comments, 2 open\n\
-         \x20 ID · open · the level · TIME · amp.comment.sp:9\n\
+        "review.sp · 3 comments, 2 open\n\
+         \x20 ID · open · the level · TIME · review.sp:9\n\
          \x20   A note on the level\n\
-         \x20 ID · resolved · #R1 at (0, 0) · reviewer · TIME · amp.comment.sp:4 · 1 mark\n\
+         \x20 ID · resolved · #R1 at (0, 0) · reviewer · TIME · review.sp:4 · 1 mark\n\
          \x20   Why 1k here?\n\
-         \x20   ID · open · agent · TIME · amp.comment.sp:8\n\
+         \x20   ID · open · agent · TIME · review.sp:8\n\
          \x20     It sets the gain\n"
     );
-    let (code, out, _) = rnl(&d, &["comments", "amp.comment.sp", "--json"]);
+    let (code, out, _) = rnl(&d, &["comments", "review.sp", "--json"]);
     assert_eq!(code, 0);
     let json: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(json[0]["level"], "amp.comment.sp");
+    assert_eq!(json[0]["level"], "review.sp");
     let first = json[0]["comments"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap();
     assert_eq!(first["target"], "#R1");
     assert_eq!(first["origin"], serde_json::json!([0.0, 0.0]));
@@ -127,14 +124,14 @@ fn a_thread_is_written_into_a_comment_file_and_listed() {
 
     // reopened, its words edited; then deleted, and its reply stays, a thread of its own
     let (code, out, _) = rnl(&d, &[&["comment", "reopen", id][..], &into].concat());
-    assert_eq!((code, out), (0, format!("reopened {id} in amp.comment.sp\n")));
+    assert_eq!((code, out), (0, format!("reopened {id} in review.sp\n")));
     let (code, out, _) = rnl(&d, &[&["comment", "edit", id, "--text", "Why not 2k?"][..], &into].concat());
-    assert_eq!((code, out), (0, format!("edited {id} in amp.comment.sp\n")));
-    let text = std::fs::read_to_string(d.join("amp.comment.sp")).unwrap();
+    assert_eq!((code, out), (0, format!("edited {id} in review.sp\n")));
+    let text = std::fs::read_to_string(d.join("review.sp")).unwrap();
     assert!(text.contains("text=\"Why not 2k?\"") && !text.contains("status="), "{text}");
     let (code, out, _) = rnl(&d, &[&["comment", "delete", id][..], &into].concat());
-    assert_eq!((code, out), (0, format!("deleted {id} from amp.comment.sp\n")));
-    let (_, out, _) = rnl(&d, &["comments", "amp.comment.sp"]);
+    assert_eq!((code, out), (0, format!("deleted {id} from review.sp\n")));
+    let (_, out, _) = rnl(&d, &["comments", "review.sp"]);
     assert!(out.contains(&format!(" · open · reply to {id}, not found · agent · ")), "{out}");
     assert!(!out.contains("Why not 2k?"), "{out}");
 }
@@ -225,4 +222,40 @@ fn what_is_refused_writes_nothing() {
     assert_eq!(rnl(&d, &["comments", "amp.sp"]), (0, String::new(), String::new()));
     let (_, out, _) = rnl(&d, &["comments", "amp.sp", "--level", "amp.sp"]);
     assert_eq!(out, "amp.sp · 0 comments, 0 open\n");
+}
+
+#[test]
+fn the_comments_of_a_cycle_of_replies_are_listed_as_threads_of_their_own() {
+    let d = dir("cycle");
+    let record = |id: &str, to: &str, minute: u32, text: &str| {
+        format!("* @RNL(type=\"comment\", reply=\"{to}\", id=\"{id}\", time=\"2026-12-07T10:0{minute}Z\", text=\"{text}\") {{}}\n")
+    };
+    let text = [
+        "* top\nR1 a b 1k\n* @RNL(type=\"header\") { @VERSION(\"0.4\")}\n".to_string(),
+        record("cyc1a1", "cyc2b2", 1, "one"),
+        record("cyc2b2", "cyc1a1", 2, "two"),
+        record("tri1a1", "tri3c3", 3, "three"),
+        record("tri2b2", "tri1a1", 4, "four"),
+        record("tri3c3", "tri2b2", 5, "five"),
+        ".end\n".to_string(),
+    ]
+    .concat();
+    std::fs::write(d.join("top.sp"), text).unwrap();
+    let (code, out, err) = rnl(&d, &["comments", "top.sp"]);
+    assert_eq!(code, 0, "{err}");
+    // each cycle is headed by its first comment, which answers one of the cycle
+    assert_eq!(
+        out,
+        "top.sp · 5 comments, 5 open\n\
+         \x20 cyc1a1 · open · reply to cyc2b2 · 2026-12-07T10:01Z · top.sp:4\n\
+         \x20   one\n\
+         \x20   cyc2b2 · open · 2026-12-07T10:02Z · top.sp:5\n\
+         \x20     two\n\
+         \x20 tri1a1 · open · reply to tri3c3 · 2026-12-07T10:03Z · top.sp:6\n\
+         \x20   three\n\
+         \x20   tri2b2 · open · 2026-12-07T10:04Z · top.sp:7\n\
+         \x20     four\n\
+         \x20     tri3c3 · open · 2026-12-07T10:05Z · top.sp:8\n\
+         \x20       five\n"
+    );
 }

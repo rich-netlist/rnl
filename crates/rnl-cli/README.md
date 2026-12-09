@@ -281,14 +281,14 @@ It refuses, writing nothing, printing `error: RNL8xxx short-name: the reason` on
 
 ## comments
 
-`rnl comments FILE [--level TITLE] [--json]` lists the comment records (`type="comment"`, 2.10) of each level of the netlist FILE that has one, or of the level `--level` names: a line for the level, with its counts, then each thread, a comment and the replies to it indented under it. A comment's line gives its `id`, `open` or `resolved`, what it is about and where that is drawn (the level, `#R1 at (0, 0)`, or an anchor not found or without a position), who wrote it, when, its file and line, and how many marks its body has; its words follow, a line break of `text` (`\\`) a new line. A reply to an `id` the level does not have is a thread of its own, marked so. `--json` gives, for each level, its title and its comments as `rnl view` gives them (`Level::comments`): the anchor, what it names, the origin of the marks and the marks.
+`rnl comments FILE [--level TITLE] [--json]` lists the comment records (`type="comment"`, 2.10) of each level of the netlist FILE that has one, or of the level `--level` names: a line for the level, with its counts, then each thread, a comment and the replies to it indented under it. A comment's line gives its `id`, `open` or `resolved`, what it is about and where that is drawn (the level, `#R1 at (0, 0)`, or an anchor not found or without a position), who wrote it, when, its file and line, and how many marks its body has; its words follow, a line break of `text` (`\\`) a new line. A reply to an `id` the level does not have is a thread of its own, marked so; so is the first comment of a cycle of replies, which no other thread reaches, marked `reply to ID`. `--json` gives, for each level, its title and its comments as `rnl view` gives them (`Level::comments`): the anchor, what it names, the origin of the marks and the marks.
 
 ```text
-$ rnl comments amp.comment.sp
-amp.comment.sp · 2 comments, 1 open
-  k3f9ab · resolved · #R1 at (0, 0) · reviewer · 2026-12-07T10:02Z · amp.comment.sp:4 · 1 mark
+$ rnl comments review.sp
+review.sp · 2 comments, 1 open
+  k3f9ab · resolved · #R1 at (0, 0) · reviewer · 2026-12-07T10:02Z · review.sp:4 · 1 mark
     Why 1k here?
-    p2q8zz · open · agent · 2026-12-07T10:20Z · amp.comment.sp:8
+    p2q8zz · open · agent · 2026-12-07T10:20Z · review.sp:8
       It sets the gain
 ```
 
@@ -307,10 +307,10 @@ rnl comment delete ID --into FILE
 `--into FILE` is needed: the file changed, written over in the encoding it was read in. It is the netlist itself, or a comment file that includes it, which `rnl comment new SOURCE --out FILE` writes: a title, the include of SOURCE by its path from the directory of FILE, and a header record, in the dialect of SOURCE or `--dialect`; FILE that is there already is not written over (RNL8042). The command knows no name for a comment file and has no default: where it is kept and what it is called is for the user or the tool that calls it. `add` writes a new comment at the end of the level `--level` names, the file level by default, with `--scope`, `--anchor`, `--by` and a mark of its body for each `--mark`, such as `--mark '@RECTANGLE {(-2, -3) (10, 6)}'`; `reply` answers the comment ID, at the end of its level; `resolve` and `reopen` set its status; `edit` gives it new words; `delete` takes it out, and the replies to it stay. A new comment has a new `id`, which the command prints, and the time, UTC to the minute; `resolve`, `reopen` and `edit` set `modified` to it.
 
 ```text
-$ rnl comment add --into amp.comment.sp --anchor '#R1' --text 'Why 1k here?' --by reviewer
-added the comment k3f9ab to amp.comment.sp
-$ rnl comment resolve k3f9ab --into amp.comment.sp
-resolved k3f9ab in amp.comment.sp
+$ rnl comment add --into review.sp --anchor '#R1' --text 'Why 1k here?' --by reviewer
+added the comment k3f9ab to review.sp
+$ rnl comment resolve k3f9ab --into review.sp
+resolved k3f9ab in review.sp
 ```
 
 It refuses, writing nothing, printing `error: RNL84xx short-name: the reason` on the standard error and exiting with 1, where no comment of FILE has the ID (RNL8412); the comment is in another file, such as the netlist a comment file includes (RNL8413); the level is in another file, where a comment file names a subcircuit of its netlist with `--scope` (RNL8414); a field does not fit on a line (RNL8415); the level has no place for a record (RNL8416); or the comment does not read, such as a mark that is not a graphic (RNL8417). An empty `--text` is RNL8604. Arguments that do not read exit with 2: an action that is not one of these or the wrong arguments for it (RNL8041), a needed option left out (RNL8036), an option of another action (RNL8011).

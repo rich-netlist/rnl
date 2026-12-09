@@ -90,7 +90,7 @@ impl CommentArgs {
             return Err(Said::new(codes::CLI_COMMENT_ARGS, text));
         }
         let (takes, example) = match action {
-            "new" => (Some("SOURCE"), "rnl comment new amp.sp --out amp.comment.sp"),
+            "new" => (Some("SOURCE"), "rnl comment new amp.sp --out review.sp"),
             "add" => (None, "rnl comment add --into amp.sp --anchor '#M1' --text 'Why 1k?'"),
             "reply" => (Some("ID"), "rnl comment reply k3f9ab --into amp.sp --text 'It sets the gain'"),
             "edit" => (Some("ID"), "rnl comment edit k3f9ab --into amp.sp --text 'Why 2k?'"),

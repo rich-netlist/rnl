@@ -46,8 +46,9 @@ pub fn lines(doc: &Document, level: Option<&str>) -> Result<Vec<String>, (Code, 
     Ok(out)
 }
 
-/// The comments in threads: those that answer none, or one the level does not have, first; each
-/// followed by its replies, in order.
+/// The comments in threads: those that answer none, or one the level does not have, first, each
+/// followed by its replies, in order; then each comment of a cycle of replies, which none of those
+/// reaches, as a thread of its own, in order.
 fn thread(comments: &[Comment], out: &mut Vec<String>) {
     let ids: HashSet<&str> = comments.iter().filter_map(|c| c.id.as_deref()).collect();
     let mut replies: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -59,20 +60,22 @@ fn thread(comments: &[Comment], out: &mut Vec<String>) {
         }
     }
     let mut shown = vec![false; comments.len()];
-    let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&k| (k, 0)).collect();
-    while let Some((k, depth)) = stack.pop() {
-        if std::mem::replace(&mut shown[k], true) {
-            continue;
-        }
-        let c = &comments[k];
-        let indent = "  ".repeat(depth + 1);
-        out.push(format!("{indent}{}", head(c, depth > 0, ids.contains(c.reply.as_deref().unwrap_or("")))));
-        for line in c.text.split('\n') {
-            out.push(format!("{indent}  {line}"));
-        }
-        if let Some(id) = c.id.as_deref() {
-            for &r in replies.get(id).into_iter().flatten().rev() {
-                stack.push((r, depth + 1));
+    for start in roots.into_iter().chain(0..comments.len()) {
+        let mut stack = vec![(start, 0)];
+        while let Some((k, depth)) = stack.pop() {
+            if std::mem::replace(&mut shown[k], true) {
+                continue;
+            }
+            let c = &comments[k];
+            let indent = "  ".repeat(depth + 1);
+            out.push(format!("{indent}{}", head(c, depth > 0, ids.contains(c.reply.as_deref().unwrap_or("")))));
+            for line in c.text.split('\n') {
+                out.push(format!("{indent}  {line}"));
+            }
+            if let Some(id) = c.id.as_deref() {
+                for &r in replies.get(id).into_iter().flatten().rev() {
+                    stack.push((r, depth + 1));
+                }
             }
         }
     }
@@ -83,8 +86,10 @@ fn thread(comments: &[Comment], out: &mut Vec<String>) {
 fn head(c: &Comment, reply: bool, answered_found: bool) -> String {
     let mut parts = vec![c.id.clone().unwrap_or_else(|| "(no id)".into())];
     parts.push(if c.resolved { "resolved" } else { "open" }.into());
+    // a reply that heads a thread: to a comment the level does not have, or of a cycle of replies
     match (&c.reply, reply) {
         (Some(to), false) if !answered_found => parts.push(format!("reply to {to}, not found")),
+        (Some(to), false) => parts.push(format!("reply to {to}")),
         _ => {}
     }
     match (&c.anchor, &c.target, &c.origin) {
