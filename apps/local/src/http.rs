@@ -1,7 +1,8 @@
-//! The small piece of HTTP/1.1 the page needs, over `std::net`, with no crate: one request and one response on a
-//! connection, which is then closed. The server is for one user's browser on the loopback address, so what it takes
-//! is strict and small: a request line and headers of at most `MAX_HEAD` bytes, a body with a `Content-Length` of at
-//! most `max_body` bytes, and nothing else (no chunked bodies, no upgrades, no pipelining).
+//! The small piece of HTTP/1.1 the page needs, over `std::net`, with no crate: a request and its response at a time on a
+//! connection, which is kept open for the next request ([`KEEP_IDLE`], [`KEEP_MAX`]) when both ends can. The server is for
+//! one user's browser on the loopback address, so what it takes is strict and small: a request line and headers of at most
+//! `MAX_HEAD` bytes, a body with a `Content-Length` of at most `max_body` bytes, and nothing else (no chunked bodies, no
+//! upgrades, no pipelining).
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -21,6 +22,8 @@ pub struct Request {
     /// The headers: names in lower case, in the order sent.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Whether the client lets the connection be kept for another request: HTTP/1.1 without `Connection: close`.
+    pub keep_alive: bool,
 }
 
 impl Request {
@@ -140,8 +143,16 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// The head of a response. Every response closes the connection and says it is never cached or sniffed.
-fn head_of(response: &Response) -> String {
+/// How long a connection kept open waits for the next request before it is closed. A browser that sends one on it just as
+/// it is closed sends that again on another, as it does with any connection it kept.
+pub const KEEP_IDLE: Duration = Duration::from_secs(5);
+
+/// The most requests one connection serves; the last of them is answered with `Connection: close`.
+pub const KEEP_MAX: usize = 1000;
+
+/// The head of a response, which says that it is never cached or sniffed, and whether the connection is kept for another
+/// request (`keep`): never after a streamed body, whose end is the end of the connection.
+fn head_of(response: &Response, keep: bool) -> String {
     let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, reason(response.status));
     for (name, value) in &response.headers {
         // (a header never holds a line end: the values are the program's own, but a path may reach one)
@@ -154,15 +165,26 @@ fn head_of(response: &Response) -> String {
     if !response.is_streamed() {
         head.push_str(&format!("Content-Length: {}\r\n", response.body.len()));
     }
-    head.push_str("Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
+    if keep && !response.is_streamed() {
+        head.push_str(&format!("Connection: keep-alive\r\nKeep-Alive: timeout={}\r\n", KEEP_IDLE.as_secs()));
+    } else {
+        head.push_str("Connection: close\r\n");
+    }
+    head.push_str("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
     // (no page of another site may frame the program's: it would draw over what the user sees)
     head.push_str("Content-Security-Policy: frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n\r\n");
     head
 }
 
-/// Write a response and flush it. Each write may take as long as the stream's write timeout.
-pub fn write_response(stream: &mut TcpStream, response: &Response, head_only: bool) -> io::Result<()> {
-    stream.write_all(head_of(response).as_bytes())?;
+/// Whether the connection is kept after this response: the client lets it be (`keep_alive`), and the body has a length.
+pub fn keeps(keep_alive: bool, response: &Response) -> bool {
+    keep_alive && !response.is_streamed()
+}
+
+/// Write a response and flush it, saying whether the connection is kept (`keep`). Each write may take as long as the
+/// stream's write timeout.
+pub fn write_response(stream: &mut TcpStream, response: &Response, head_only: bool, keep: bool) -> io::Result<()> {
+    stream.write_all(head_of(response, keep).as_bytes())?;
     stream.flush()?;
     if !head_only {
         stream.write_all(&response.body)?;
@@ -179,6 +201,7 @@ pub fn write_response_within(
     response: &Response,
     head_only: bool,
     total: Duration,
+    keep: bool,
 ) -> io::Result<()> {
     let deadline = Instant::now() + total;
     let mut send = |bytes: &[u8]| -> io::Result<()> {
@@ -192,7 +215,7 @@ pub fn write_response_within(
         }
         Ok(())
     };
-    send(head_of(response).as_bytes())?;
+    send(head_of(response, keep).as_bytes())?;
     if !head_only {
         send(&response.body)?;
     }
@@ -254,6 +277,15 @@ pub fn read_head(stream: &mut TcpStream) -> Result<Head, Rejected> {
     read_head_within(stream, HEAD_TIME)
 }
 
+/// Whether a next request begins, within `idle`, on a connection kept open: its first byte has come (and is not read yet).
+/// False when the client closed the connection or sent nothing in that time: it is then closed without an answer.
+pub fn next_request_comes(stream: &TcpStream, idle: Duration) -> bool {
+    if stream.set_read_timeout(Some(idle)).is_err() {
+        return false;
+    }
+    matches!(stream.peek(&mut [0u8; 1]), Ok(n) if n > 0)
+}
+
 /// Read the head of a request from the stream, in `time` at most.
 pub fn read_head_within(stream: &mut TcpStream, time: Duration) -> Result<Head, Rejected> {
     let deadline = Instant::now() + time;
@@ -308,6 +340,11 @@ pub fn read_head_within(stream: &mut TcpStream, time: Duration) -> Result<Head, 
     if headers.iter().any(|(n, _)| n == "transfer-encoding") {
         return Err(Rejected(501, "a chunked body is not taken"));
     }
+    // (HTTP/1.1 keeps the connection unless a Connection header says close; HTTP/1.0 is answered, and the connection closed)
+    let keep_alive = version == "HTTP/1.1"
+        && !headers
+            .iter()
+            .any(|(n, v)| n == "connection" && v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close")));
     if headers.iter().filter(|(n, _)| n == "host").count() != 1 {
         return Err(Rejected(400, "a request has one Host"));
     }
@@ -324,7 +361,14 @@ pub fn read_head_within(stream: &mut TcpStream, time: Duration) -> Result<Head, 
         return Err(Rejected(400, "more was sent than the Content-Length says"));
     }
     Ok(Head {
-        request: Request { method: method.to_string(), path, query: query.to_string(), headers, body: Vec::new() },
+        request: Request {
+            method: method.to_string(),
+            path,
+            query: query.to_string(),
+            headers,
+            body: Vec::new(),
+            keep_alive,
+        },
         length,
         early,
     })
@@ -508,13 +552,13 @@ mod tests {
         let big = Response::new(200, "application/octet-stream", vec![0u8; 64 * 1024 * 1024]);
         let started = Instant::now();
         // (the client never reads: the buffers of the two ends fill, and what is left waits for a reader that is not there)
-        assert!(write_response_within(&mut server, &big, false, Duration::from_millis(500)).is_err());
+        assert!(write_response_within(&mut server, &big, false, Duration::from_millis(500), false).is_err());
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         drop(client);
         // one that is read is written whole
         let (mut client, mut server) = pair();
         let small = Response::text(200, "hello");
-        write_response_within(&mut server, &small, false, Duration::from_secs(5)).unwrap();
+        write_response_within(&mut server, &small, false, Duration::from_secs(5), false).unwrap();
         drop(server);
         let mut text = String::new();
         client.read_to_string(&mut text).unwrap();
@@ -528,7 +572,9 @@ mod tests {
             out.write_all(b"{\"a\":1}\n")?;
             out.write_all(b"{\"b\":2}\n")
         });
-        write_response(&mut server, &streamed, false).unwrap();
+        // (the client would keep the connection, but a streamed body ends with it)
+        assert!(!keeps(true, &streamed));
+        write_response(&mut server, &streamed, false, true).unwrap();
         drop(server);
         let mut text = String::new();
         client.read_to_string(&mut text).unwrap();
@@ -536,7 +582,8 @@ mod tests {
         assert!(
             head.starts_with("HTTP/1.1 200 OK")
                 && head.contains("application/x-ndjson")
-                && !head.contains("Content-Length"),
+                && !head.contains("Content-Length")
+                && head.contains("Connection: close"),
             "{head}"
         );
         assert_eq!(body, "{\"a\":1}\n{\"b\":2}\n");
@@ -558,6 +605,55 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_is_kept_for_http_1_1_unless_the_client_says_close() {
+        let keep = |raw: &str| {
+            let (mut client, mut server) = pair();
+            client.write_all(raw.as_bytes()).unwrap();
+            read_head(&mut server).unwrap().request.keep_alive
+        };
+        assert!(keep("GET / HTTP/1.1\r\nHost: h\r\n\r\n"));
+        assert!(keep("GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n"));
+        assert!(!keep("GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"));
+        assert!(!keep("GET / HTTP/1.1\r\nHost: h\r\nConnection: Upgrade, Close\r\n\r\n"));
+        assert!(!keep("GET / HTTP/1.0\r\nHost: h\r\n\r\n"));
+        // the head says which it is, and how long the connection waits for the next request
+        let (mut client, mut server) = pair();
+        let text = Response::text(200, "a");
+        write_response(&mut server, &text, false, true).unwrap();
+        write_response(&mut server, &text, false, false).unwrap();
+        drop(server);
+        let mut got = String::new();
+        client.read_to_string(&mut got).unwrap();
+        let heads: Vec<_> = got.split("HTTP/1.1 ").skip(1).collect();
+        assert_eq!(heads.len(), 2, "{got}");
+        assert!(heads[0].contains("Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"), "{}", heads[0]);
+        assert!(heads[1].contains("Connection: close\r\n") && !heads[1].contains("Keep-Alive"), "{}", heads[1]);
+    }
+
+    #[test]
+    fn a_next_request_is_waited_for_as_long_as_the_idle_time() {
+        // a byte comes: it is there, and still to be read
+        let (mut client, server) = pair();
+        client.write_all(b"G").unwrap();
+        assert!(next_request_comes(&server, Duration::from_secs(5)));
+        let mut server = server;
+        let mut byte = [0u8; 1];
+        server.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"G");
+        // nothing comes: given up after the idle time, not before
+        let (client, server) = pair();
+        let started = Instant::now();
+        assert!(!next_request_comes(&server, Duration::from_millis(300)));
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(250) && waited < Duration::from_secs(3), "{waited:?}");
+        // the client closes it
+        drop(client);
+        let (client, server) = pair();
+        drop(client);
+        assert!(!next_request_comes(&server, Duration::from_secs(5)));
+    }
+
+    #[test]
     fn parameters_are_found_by_name() {
         let r = Request {
             method: "GET".into(),
@@ -565,6 +661,7 @@ mod tests {
             query: "dir=%2Fhome%2Fu&x=1&flag".into(),
             headers: vec![("x-a".into(), "1".into())],
             body: Vec::new(),
+            keep_alive: true,
         };
         assert_eq!(r.header("x-a"), Some("1"));
         assert_eq!(r.param("dir").as_deref(), Some("/home/u"));

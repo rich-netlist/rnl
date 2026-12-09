@@ -386,39 +386,62 @@ fn print_address(address: &str, port: u16) {
     println!("To use a browser on another computer, start the program with --port {port} (or any port) on both sides of\n  ssh -L {port}:127.0.0.1:{port} THIS-HOST\nand open the address in that computer's browser.");
 }
 
-/// One connection: one request, one answer. The head of the request has `http::HEAD_TIME` to come, in a place of the gate that
-/// is taken from it if too many wait; once it is in, the request is one of at most `MAX_ACTIVE`.
-fn serve(app: &App, gate: &Gate, mut stream: TcpStream) {
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
-    let waiting = gate.enter(&stream);
-    // (which count it is in: what the session's page asks is not kept waiting by what is not of it)
-    let counted: Cell<Option<&AtomicUsize>> = Cell::new(None);
-    let of_session = Cell::new(false);
-    let (response, head_only) = app::respond(app, &mut stream, |signed| {
+/// One connection: a request and its answer at a time, and the connection kept for the next while both ends can (a page reads
+/// some 250 files, and a connection for each used up a Windows computer's ports for them: `http::KEEP_IDLE`). Each request
+/// waits for its head in a place of the gate, which is taken from it if too many wait: the idle time of a connection kept
+/// open too, so that kept connections cannot hold the places. The head then has `http::HEAD_TIME` to come; once it is in, the
+/// request is one of at most `MAX_ACTIVE`.
+fn serve(app: &App, gate: &Gate, stream: TcpStream) {
+    serve_kept(app, gate, stream, http::KEEP_IDLE);
+}
+
+/// [`serve`], with the time a connection kept open waits for its next request.
+fn serve_kept(app: &App, gate: &Gate, mut stream: TcpStream, idle: Duration) {
+    for served in 0..http::KEEP_MAX {
+        // (each answer's own: an answer that is not of the session leaves a shorter one, of its own time, on the connection)
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
+        let waiting = gate.enter(&stream);
+        // (a connection kept open, and closed when no request comes on it in time, or when its place was taken)
+        if served > 0 && !http::next_request_comes(&stream, idle) {
+            if let Some(id) = waiting {
+                gate.leave(id);
+            }
+            return;
+        }
+        // (which count it is in: what the session's page asks is not kept waiting by what is not of it)
+        let counted: Cell<Option<&AtomicUsize>> = Cell::new(None);
+        let of_session = Cell::new(false);
+        let answered = app::respond(app, &mut stream, |signed| {
+            if let Some(id) = waiting {
+                gate.leave(id);
+            }
+            let (count, most) = if signed { (&gate.active, MAX_ACTIVE) } else { (&gate.anonymous, MAX_ANONYMOUS) };
+            if count.fetch_add(1, Ordering::SeqCst) >= most {
+                count.fetch_sub(1, Ordering::SeqCst);
+                return false;
+            }
+            counted.set(Some(count));
+            of_session.set(signed);
+            true
+        });
         if let Some(id) = waiting {
             gate.leave(id);
         }
-        let (count, most) = if signed { (&gate.active, MAX_ACTIVE) } else { (&gate.anonymous, MAX_ANONYMOUS) };
-        if count.fetch_add(1, Ordering::SeqCst) >= most {
+        // (the last request a connection serves says so)
+        let keep = answered.keep_alive && served + 1 < http::KEEP_MAX;
+        let written = if of_session.get() {
+            http::write_response(&mut stream, &answered.response, answered.head_only, keep)
+        } else {
+            // (what is not of the session is given a time for the whole answer, by its size: 30 seconds, and 64 KiB each second)
+            let total = Duration::from_secs(30 + answered.response.body.len() as u64 / (64 * 1024));
+            http::write_response_within(&mut stream, &answered.response, answered.head_only, total, keep)
+        };
+        if let Some(count) = counted.get() {
             count.fetch_sub(1, Ordering::SeqCst);
-            return false;
         }
-        counted.set(Some(count));
-        of_session.set(signed);
-        true
-    });
-    if let Some(id) = waiting {
-        gate.leave(id);
-    }
-    if of_session.get() {
-        let _ = http::write_response(&mut stream, &response, head_only);
-    } else {
-        // (what is not of the session is given a time for the whole answer, by its size: 30 seconds, and 64 KiB each second)
-        let total = Duration::from_secs(30 + response.body.len() as u64 / (64 * 1024));
-        let _ = http::write_response_within(&mut stream, &response, head_only, total);
-    }
-    if let Some(count) = counted.get() {
-        count.fetch_sub(1, Ordering::SeqCst);
+        if !keep || written.is_err() {
+            return;
+        }
     }
 }
 
@@ -455,6 +478,122 @@ mod tests {
         let id = gate.enter(&servers[1]).unwrap();
         gate.leave(id);
         assert!(gate.waiting.lock().unwrap().iter().all(|(i, _)| *i != id));
+    }
+
+    /// A test app served on a connection of its own by `serve_kept`, with the idle time given: the client's end of it, the
+    /// app's token, the gate, and the thread that serves it, which ends when the connection does.
+    fn kept(idle: Duration) -> (TcpStream, String, Arc<Gate>, std::thread::JoinHandle<()>) {
+        let (app, token, _dir) = app::tests::app(assets::Site::Embedded);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let gate = Arc::new(Gate::default());
+        let served = gate.clone();
+        let thread = std::thread::spawn(move || serve_kept(&app, &served, server, idle));
+        client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        (client, token, gate, thread)
+    }
+
+    /// One response read from the connection, by its length: its status, its head, and its body.
+    fn response(client: &mut TcpStream) -> (u16, String, Vec<u8>) {
+        use std::io::Read;
+        let mut got = Vec::new();
+        let mut byte = [0u8; 1];
+        while !got.ends_with(b"\r\n\r\n") {
+            assert_eq!(client.read(&mut byte).unwrap(), 1, "the connection ended before a response: {got:?}");
+            got.push(byte[0]);
+        }
+        let head = String::from_utf8(got).unwrap();
+        let length = head
+            .lines()
+            .find_map(|l| l.strip_prefix("Content-Length: "))
+            .map_or(0, |n| n.trim().parse::<usize>().unwrap());
+        let mut body = vec![0u8; length];
+        client.read_exact(&mut body).unwrap();
+        (head[9..12].parse().unwrap(), head, body)
+    }
+
+    /// Whether the server has closed the connection: it reads its end.
+    fn ended(client: &mut TcpStream) -> bool {
+        use std::io::Read;
+        matches!(client.read(&mut [0u8; 1]), Ok(0))
+    }
+
+    #[test]
+    fn a_connection_serves_request_after_request_until_the_client_says_close() {
+        use std::io::Write;
+        let (mut client, token, _gate, thread) = kept(http::KEEP_IDLE);
+        let get = |path: &str, extra: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:1\r\n{extra}\r\n");
+        // a file of the page (not of the session), the session's way in, and requests of the session: each answered on the
+        // same connection
+        client.write_all(get("/", "").as_bytes()).unwrap();
+        let (_, head, _) = response(&mut client);
+        assert!(head.contains("Connection: keep-alive"), "{head}");
+        client.write_all(get(&format!("/__start?t={token}"), "").as_bytes()).unwrap();
+        let (status, head, _) = response(&mut client);
+        assert_eq!(status, 302);
+        let key = head.lines().find_map(|l| l.strip_prefix("Location: /?shell=local#k=")).unwrap().to_string();
+        for _ in 0..3 {
+            client.write_all(get("/api/session", &format!("X-RNL-Key: {key}\r\n")).as_bytes()).unwrap();
+            let (status, head, body) = response(&mut client);
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+            assert!(head.contains("Connection: keep-alive"), "{head}");
+        }
+        // the client's close: answered, and the connection ends
+        client
+            .write_all(get("/api/session", &format!("X-RNL-Key: {key}\r\nConnection: close\r\n")).as_bytes())
+            .unwrap();
+        let (status, head, _) = response(&mut client);
+        assert_eq!(status, 200);
+        assert!(head.contains("Connection: close"), "{head}");
+        assert!(ended(&mut client));
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_request_refused_by_its_head_is_answered_and_its_connection_closed() {
+        use std::io::Write;
+        // (not of the session, to what is the session's: refused before its body, as a page of another site would be)
+        let (mut client, _token, _gate, thread) = kept(http::KEEP_IDLE);
+        client.write_all(b"GET /api/session HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n").unwrap();
+        let (status, head, _) = response(&mut client);
+        assert_eq!(status, 403);
+        assert!(head.contains("Connection: close"), "{head}");
+        assert!(ended(&mut client));
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_kept_connection_waits_in_a_place_of_the_gate_and_is_closed_when_nothing_comes() {
+        use std::io::Write;
+        let (mut client, _token, gate, thread) = kept(Duration::from_millis(400));
+        client.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n").unwrap();
+        assert!(response(&mut client).1.contains("Connection: keep-alive"));
+        // (waiting for the next request, it has a place of the gate, which another connection can take from it)
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(gate.waiting.lock().unwrap().len(), 1);
+        let started = std::time::Instant::now();
+        assert!(ended(&mut client), "the connection was not closed");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        thread.join().unwrap();
+        assert!(gate.waiting.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_request_whose_body_is_not_read_is_answered_and_its_connection_closed() {
+        use std::io::Write;
+        let (mut client, _token, _gate, thread) = kept(http::KEEP_IDLE);
+        // (refused before its body: what is left of it on the connection is not to be taken for a request)
+        client
+            .write_all(
+                b"POST /api/settings HTTP/1.1\r\nHost: 127.0.0.1:1\r\nX-RNL: 1\r\nContent-Length: 5\r\n\r\nGET /",
+            )
+            .unwrap();
+        let (status, head, _) = response(&mut client);
+        assert_eq!(status, 403);
+        assert!(head.contains("Connection: close"), "{head}");
+        assert!(ended(&mut client));
+        thread.join().unwrap();
     }
 
     #[test]
