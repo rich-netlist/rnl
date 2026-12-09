@@ -904,5 +904,12 @@
   "Filter the comments": "コメントを絞り込み",
   "The name written with your comments and replies; leave it empty to stay anonymous": "コメントと返信に書き込まれる名前。空欄なら匿名になります",
   "Anonymous": "匿名",
-  "Commenting as": "コメントの署名"
+  "Commenting as": "コメントの署名",
+  "Open Comment Files Directly": "コメントファイルを直接開く",
+  "Comment files": "コメントファイル",
+  "Comments on {0}.": "{0} へのコメント。",
+  "{0} has comments on this file.": "{0} にこのファイルへのコメントがあります。",
+  "Open Comment File": "コメントファイルを開く",
+  "Comment files about this file:": "このファイルのコメントファイル:",
+  "More files beside it may hold comments: only the first {0} were looked at.": "同じフォルダーの他のファイルにもコメントがあるかもしれません。調べたのは最初の {0} 個だけです。"
 }

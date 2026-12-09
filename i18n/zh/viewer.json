@@ -905,5 +905,12 @@
   "Filter the comments": "筛选评论",
   "The name written with your comments and replies; leave it empty to stay anonymous": "随评论和回复一起写入的署名；留空即为匿名",
   "Anonymous": "匿名",
-  "Commenting as": "署名"
+  "Commenting as": "署名",
+  "Open Comment Files Directly": "直接打开评论文件",
+  "Comment files": "评论文件",
+  "Comments on {0}.": "关于 {0} 的评论。",
+  "{0} has comments on this file.": "{0} 中有关于此文件的评论。",
+  "Open Comment File": "打开评论文件",
+  "Comment files about this file:": "关于此文件的评论文件：",
+  "More files beside it may hold comments: only the first {0} were looked at.": "同一文件夹中可能还有其他评论文件：只查看了前 {0} 个。"
 }

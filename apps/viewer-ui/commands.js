@@ -15,6 +15,7 @@ import { gridCommand } from "./grid.js";
 import { hoverNamesOn, hoverRolesOn, setHoverNames, setHoverRoles } from "./hover.js";
 import { loadClipboard, pickAndOpen, reload } from "./open.js";
 import { toggleReloadChanged } from "./disk-changes.js";
+import { toggleOpenCommentFilesDirectly } from "./comment-bar.js";
 import { setProblems, setSidebar, showPane } from "./panels.js";
 import { clearSelection } from "./selection.js";
 import { downloads, shell } from "./shell.js";
@@ -148,6 +149,7 @@ export function runCommand(id, options = {}) {
     case "toggle-reload-changed": return toggleReloadChanged();
     case "reload-library": return reloadLibrary();
     case "toggle-auto-include": return toggleAutoInclude();
+    case "toggle-open-comment-files": return toggleOpenCommentFilesDirectly();
     case "memory-cache": return memoryCache();
     case "save": return save();
     case "save-project": return saveProject();

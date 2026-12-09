@@ -80,7 +80,7 @@ test.describe("on the web", () => {
         letter: "F",
         items: [
           "New Window", "Open File...Ctrl+O", "Include File...", "Include Folder (with Sub-folders)...", "Include Public Package...", "Open URL...", "Open Project...", "Load Manifest...", "Load from Clipboard...Ctrl+Shift+V", "ReloadF5",
-          "Reload Library", "Auto Include",
+          "Reload Library", "Auto Include", "Open Comment Files Directly",
           "", "Download FileCtrl+S", "Download Project...", "Download Manifest...", "Export Image", "Export SVG...", "Export PNG...",
         ],
       },
@@ -451,6 +451,7 @@ test.describe("with a native menu", () => {
       ["toggle-skeleton-wires", false],
       ["toggle-outdated-layouts", false],
       ["toggle-reload-changed", false],
+      ["toggle-open-comment-files", false],
     ];
     expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining(marks));
     await page.keyboard.press("Control+B");

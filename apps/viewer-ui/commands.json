@@ -18,6 +18,7 @@
         { "id": "toggle-reload-changed", "label": "Reload Changed Files Auto&matically", "check": true, "platforms": ["desktop"], "agent": "run" },
         { "id": "reload-library", "label": "Reload Li&brary", "agent": "run" },
         { "id": "toggle-auto-include", "label": "Auto Includ&e", "check": true, "agent": "run" },
+        { "id": "toggle-open-comment-files", "label": "Open Comment Files Directly", "check": true, "agent": "run" },
         { "id": "memory-cache", "label": "Memory Cac&he...", "with": "reader", "agent": "person" },
         "-",
         { "id": "save", "label": "&Save", "keys": ["Ctrl+S"], "platforms": ["desktop"], "agent": "run" },

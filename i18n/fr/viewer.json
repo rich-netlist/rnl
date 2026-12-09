@@ -904,5 +904,12 @@
   "Filter the comments": "Filtrer les commentaires",
   "The name written with your comments and replies; leave it empty to stay anonymous": "Le nom écrit avec vos commentaires et réponses ; laissez-le vide pour rester anonyme",
   "Anonymous": "Anonyme",
-  "Commenting as": "Commenter en tant que"
+  "Commenting as": "Commenter en tant que",
+  "Open Comment Files Directly": "Ouvrir directement les fichiers de commentaires",
+  "Comment files": "Fichiers de commentaires",
+  "Comments on {0}.": "Commentaires sur {0}.",
+  "{0} has comments on this file.": "{0} contient des commentaires sur ce fichier.",
+  "Open Comment File": "Ouvrir le fichier de commentaires",
+  "Comment files about this file:": "Fichiers de commentaires sur ce fichier :",
+  "More files beside it may hold comments: only the first {0} were looked at.": "D’autres fichiers à côté peuvent contenir des commentaires : seuls les {0} premiers ont été examinés."
 }

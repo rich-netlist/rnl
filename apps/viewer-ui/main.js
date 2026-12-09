@@ -9,6 +9,7 @@ import "./usage-menu.js";
 import "./agent-api.js";
 // (looks for the comment files of each document shown, and gives them their netlist's format before the first build)
 import "./comment-files.js";
+import { setOpenCommentFilesDirectly } from "./comment-bar.js";
 import { startPreload } from "./preload.js";
 import { startUsages } from "./usages.js";
 import { startNetlistColors } from "./netlist-colors.js";
@@ -73,6 +74,8 @@ async function start() {
   setCheck("toggle-outdated-layouts", false);
   // a file that changed on disk is read again at once only when the user said so (the local program's --reload-on-change: for its run)
   setReloadChanged(shell.reloadOnChange === true || load("reload-changed", false), { persist: false });
+  // a netlist shows itself, not its comment file, unless the user said so (comment-bar.js)
+  setOpenCommentFilesDirectly(load("open-comment-files", false) === true, { persist: false });
   setIndexHeight(load("index-height", 260));
   // the grid: dots at the integer points, and no axes, since the origin means nothing in particular
   setGrid({

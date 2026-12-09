@@ -151,6 +151,14 @@ test("the comment files of a netlist are found among the files given, by what th
       { path: "/amp.sp.agent.comment.rnl", name: "amp.sp.agent.comment.rnl", label: "agent" },
     ],
   });
+  // the bar opens one of them, from the Library, and the comment file leads back to its netlist
+  const bar = page.locator("#comment-bar");
+  await expect(bar).toContainText("Comment files about this file:");
+  await opened(page, () => bar.getByRole("button", { name: "amp.sp.comment.rnl", exact: true }).click());
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp.comment.rnl");
+  await expect(bar).toContainText("Comments on amp.sp.");
+  await opened(page, () => bar.getByRole("button", { name: "Open amp.sp" }).click());
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp");
 });
 
 test("a netlist opened by its address looks for no comment file on the server", async ({ page }) => {

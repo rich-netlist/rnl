@@ -406,10 +406,16 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 /* the bar of files opened by a manifest (manifest-bar.js), between the level bar and the drawing; rows fixed, as it is mostly hidden */
 .drawing > .level-bar { grid-row: 1; }
 .drawing > .manifest-bar { grid-row: 2; }
-.drawing > .params-bar { grid-row: 3; }
-.drawing > .canvas { grid-row: 4; }
+.drawing > .comment-bar { grid-row: 3; }
+.drawing > .params-bar { grid-row: 4; }
+.drawing > .canvas { grid-row: 5; }
 .manifest-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 4px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel); }
 .manifest-bar[hidden] { display: none; }
+/* the comment files of the file shown (comment-bar.js), each opened by its button */
+.comment-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel); }
+.comment-bar[hidden] { display: none; }
+.comment-bar-text { color: var(--fg); }
+.comment-bar-open { font: inherit; padding: 0 6px; }
 /* the parameters of the subcircuit shown (params.js): the values, each with where it comes from, folded into a summary when many */
 .params-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 14px; padding: 4px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel); }
 .params-bar[hidden] { display: none; }
@@ -613,7 +619,7 @@ button.crumb:hover:not(:disabled) { color: var(--fg); }
 
 .drawing {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
