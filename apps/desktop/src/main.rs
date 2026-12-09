@@ -9,6 +9,7 @@
 // Viewer is a GUI application, including local fast/debug builds. The CLI keeps its console.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod comments;
 mod core_thread;
 mod export;
 mod files;
@@ -343,6 +344,8 @@ fn main() {
             reading::file_hashes,
             reading::file_texts,
             reading::file_symbols,
+            comments::edit_comments,
+            comments::comment_file,
             set_title,
             unplaced_drawings,
             save_files,

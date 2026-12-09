@@ -851,5 +851,9 @@
   "To show the layout solved for the earlier circuit all the same: Solve › Use Outdated Layouts. ": "Pour afficher quand même le placement résolu pour le circuit précédent : Résoudre › Utiliser les placements obsolètes. ",
   "Reload Changed Files Auto&matically": "Recharger auto&matiquement les fichiers modifiés",
   "{0} changed on disk, and was read again.": "{0} a changé sur le disque et a été rechargé.",
-  "{0} changed on disk, and is not read again while there are changes not saved or not applied. F5 reloads the netlist.": "{0} a changé sur le disque et n'est pas rechargé tant qu'il reste des modifications non enregistrées ou non appliquées. F5 recharge la netlist."
+  "{0} changed on disk, and is not read again while there are changes not saved or not applied. F5 reloads the netlist.": "{0} a changé sur le disque et n'est pas rechargé tant qu'il reste des modifications non enregistrées ou non appliquées. F5 recharge la netlist.",
+  "The document is being read. Try again once it is shown.": "Le document est en cours de lecture. Réessayez une fois qu'il est affiché.",
+  "{0} is read only, so the comment was not written.": "{0} est en lecture seule ; le commentaire n'a donc pas été écrit.",
+  "Apply or discard the changes in the netlist first.": "Appliquez ou annulez d'abord les modifications de la netlist.",
+  "{0} changed on disk while the comment was written, so it was not written.": "{0} a changé sur le disque pendant l'écriture du commentaire ; il n'a donc pas été écrit."
 }

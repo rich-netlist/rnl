@@ -126,7 +126,7 @@ fn options(base: &BuildOptions, bind: Option<Bind>, constraints: bool) -> BuildO
 /// reading reads them, and the options every reading of it is made with ([`base_options`]): its edits over the disk,
 /// the file pool, a unit's library folders, PATH and the public packages, and the Library, Auto Include when it is on.
 /// With `drawn`, it runs on the core thread, which holds the drawings; otherwise on a thread of its own, with none. With `progress`, the window is told when the first file is read (`load-stage`).
-async fn with_files<T: Send + 'static>(
+pub(crate) async fn with_files<T: Send + 'static>(
     core: &Core,
     settings: &settings::Settings,
     library: &library::Library,

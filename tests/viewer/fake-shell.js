@@ -516,6 +516,25 @@ export default {
   browse(url) {
     fake.calls.push(["browse", url]);
   },
+  /**
+   * A change to comment records (comment-files.js `writeComment`): recorded, with the stamp and the edits it was given,
+   * as ["editComments", file, op]; it gives the file's text with a line added that names the op, as a core gives the
+   * file's new text, or rejects with `commentFail`, a refusal `{ message, code, diagnosticName }`.
+   */
+  async editComments({ doc, file, op, stamp, edits }) {
+    fake.calls.push(["editComments", file, op]);
+    (fake.commentStamps ||= []).push(stamp);
+    (fake.commentEdits ||= []).push(edits);
+    const fail = fake.commentFail;
+    fake.commentFail = null;
+    if (fail) throw Object.assign(new Error(fail.message), fail);
+    const text = doc.files.find((f) => f.path === file).text;
+    return { path: file, text: `${text}${text.endsWith("\n") ? "" : "\n"}* comment: ${op.op}\n`, id: "k3f9ab", replies: 0 };
+  },
+  async commentFile(src, dialect) {
+    fake.calls.push(["commentFile", src, dialect]);
+    return `* comments for ${src}\n`;
+  },
   /** Decision 0011: Save writes the files and says so; on the desktop Save As asks where; the platform is told of changes not saved. */
   async save(src, files, overwrite, encoding) {
     (fake.encodings ||= []).push(["save", encoding]);
