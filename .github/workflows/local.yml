@@ -80,7 +80,7 @@ jobs:
         env:
           RNL_SITE_DIR: ${{ github.workspace }}/apps/web/dist
         run: |
-          cargo test
+          cargo test -p rnl-viewer-serve -p rnl-viewer-local
           cargo build
       - name: Test the page against the program, in Chromium and WebKit
         working-directory: apps/local

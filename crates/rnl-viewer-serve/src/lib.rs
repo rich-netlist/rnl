@@ -1,0 +1,15 @@
+//! The web viewer served on the loopback address to a browser, by the program that runs it: the local viewer
+//! (`apps/local`, `rnl-viewer-local`), whose command line is [`cli::main`]. It serves the page, which it embeds (build.rs),
+//! reads and writes the files of the machine for it below the folders it allows, solves with the core's own solver, and
+//! tells the page what changed on disk; `apps/local/README.md` says how, and what it keeps out.
+
+mod app;
+mod assets;
+pub mod cli;
+mod files;
+mod http;
+mod launch;
+mod library;
+mod security;
+mod service;
+mod settings;

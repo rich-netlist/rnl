@@ -166,7 +166,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             # when they cannot be read, test
             if files=$(git diff --name-only HEAD^1 HEAD); then
-              if ! grep -qE -e '^apps/local/' -e '^Cargo\.lock$' -e '(^|/)rust-toolchain(\.toml)?$' \
+              if ! grep -qE -e '^apps/local/' -e '^crates/rnl-viewer-serve/' -e '^Cargo\.lock$' -e '(^|/)rust-toolchain(\.toml)?$' \
                   -e '^\.github/workflows/(local-linux|viewer-release)\.yml$' <<<"$files"; then
                 test=false
               fi

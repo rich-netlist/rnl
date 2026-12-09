@@ -6,20 +6,13 @@ rust-version = "1.89"
 license = "MIT"
 publish = false
 description = "RNL Viewer for older enterprise Linux: a local server for the web viewer, drawn in a browser"
-build = "build.rs"
 
 # A workspace of its own, as the desktop viewer's is: its builds stay apart from the library crates'.
 [workspace]
 
 [dependencies]
-rnl-files = { path = "../../crates/rnl-files" }
-rnl-solve = { path = "../../crates/rnl-solve" }
-rnl-runtime = { path = "../../crates/rnl-runtime" }
-rnl-solver = { path = "../../crates/rnl-solver" }
-rnl-view = { path = "../../crates/rnl-view" }
-rnl-viewer-files = { path = "../../crates/rnl-viewer-files" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# the server and its command line (crates/rnl-viewer-serve)
+rnl-viewer-serve = { path = "../../crates/rnl-viewer-serve" }
 
 # the core is optimized in debug builds too: an unoptimized interpreter and solver are slow to try the program with
 [profile.dev.package.rnl-runtime]

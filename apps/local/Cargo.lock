@@ -327,6 +327,13 @@ name = "rnl-viewer-local"
 version = "0.6.4"
 dependencies = [
  "mimalloc",
+ "rnl-viewer-serve",
+]
+
+[[package]]
+name = "rnl-viewer-serve"
+version = "0.6.5"
+dependencies = [
  "rnl-files",
  "rnl-runtime",
  "rnl-solve",
