@@ -21,7 +21,10 @@ export const commentName = () => {
   return typeof name === "string" ? name.trim() : "";
 };
 
-nameBox.value = commentName();
+/** Show the saved name in the panel, once the settings are read: not in an embedded drawing, which reads none. */
+export function startCommentActions() {
+  nameBox.value = commentName();
+}
 nameBox.addEventListener("change", () => save("comment-name", nameBox.value.trim()));
 
 /** A small button of a thread. */
