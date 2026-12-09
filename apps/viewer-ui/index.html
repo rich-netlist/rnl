@@ -259,14 +259,16 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
       <div id="unplaced-list" class="unplaced-list" role="listbox" aria-label="Objects of the level shown that are not drawn"></div>
     </div>
     <div id="pane-comments" class="pane comments-pane" role="tabpanel" aria-labelledby="tab-comments" hidden>
-      <div class="sub-head">
-        <span class="pane-title">Comments</span>
-        <span id="comments-count" class="index-count"></span>
+      <div class="comments-bar">
+        <span id="comments-count" class="comments-count"></span>
+        <span class="comments-bar-tools">
+          <button id="comments-search-button" class="comments-tool" type="button" aria-pressed="false" title="Search the comments" aria-label="Search the comments"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+          <button id="comments-sort" class="comments-tool" type="button" title="Sort the comments" aria-label="Sort the comments" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5v11M2 11l2.5 2.5L7 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 4h5M9 8h3.5M9 12h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+          <button id="comments-filter" class="comments-tool" type="button" title="Filter the comments" aria-label="Filter the comments" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12L9.5 8.5V13l-3-1.5v-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+        </span>
       </div>
-      <div class="comments-options">
-        <label class="dialog-choice"><input id="comments-resolved" type="checkbox"> <span class="caption">Show resolved</span></label>
-        <label class="comments-name-label" title="The name written with your comments and replies; it may stay empty"><span class="caption">Your name</span> <input id="comments-name" type="text" spellcheck="false" autocomplete="off" maxlength="80"></label>
-      </div>
+      <label class="comments-me" title="The name written with your comments and replies; leave it empty to stay anonymous"><span class="caption">Commenting as</span> <input id="comments-name" type="text" spellcheck="false" autocomplete="off" maxlength="80" placeholder="Anonymous"></label>
+      <div id="comments-search-row" class="comments-search" hidden><input id="comments-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search the comments" aria-label="Search the comments"></div>
       <div id="comments-list" class="comments-list" role="list" aria-label="Comment threads of the level shown"></div>
     </div>
     <div id="pane-solve" class="pane solve-pane" role="tabpanel" hidden>

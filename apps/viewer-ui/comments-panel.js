@@ -1,31 +1,28 @@
-import { append, m, setText } from "./i18n.js";
+import { m, setText } from "./i18n.js";
 // The Comments view of the side panel: the comment threads of the level shown (2.10), as the core reads them
-// (`Level.comments`, comments.js). Each thread is a comment and its replies, in the core's order, by time and then by
-// text, with who wrote each, when, its words and where it is written; a resolved thread is listed only with "Show
-// resolved". A thread whose anchor names nothing on the level is listed under "No target", with the reference as
-// written; one whose anchor has no position yet says that its marks are not drawn. Pointing at a thread marks its marks
-// on the drawing (comment-marks.js); picking it selects what it is about and shows its marks, and its place in the
-// netlist is a click away.
+// (`Level.comments`, comments.js), a card to a thread (comment-card.js). Its bar counts them and holds Search, Sort (by time, or by place on the drawing) and Filter (open, resolved or all; by who wrote them). A thread whose
+// anchor names nothing on the level is listed under "No target", with the reference as written. Pointing at a card marks
+// its thread's marks on the drawing (comment-marks.js); picking it opens it, with a box to reply at its foot, selects
+// what it is about and shows its marks; a click on a badge or a mark on the drawing picks its card here.
 
-import { commentActions, threadActions } from "./comment-actions.js";
+import { commentName, setCommentName } from "./comment-actions.js";
+import { popMenu, threadCard } from "./comment-card.js";
 import { commentMarksShown, focusCommentMarks } from "./comment-marks.js";
-import { drawnComments, MAX_MARKS, MAX_TEXT, MAX_THREADS, resolvedThreadsShown, setResolvedShown, shownThreads, targetObject, threadsOf } from "./comments.js";
-import { showBox, showSelection } from "./drawing.js";
-import { setPane } from "./panels.js";
+import { activeThread, drawnComments, MAX_MARKS, MAX_THREADS, setActiveThread, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf } from "./comments.js";
+import { objectBox, showBox, showSelection } from "./drawing.js";
 import { select } from "./selection.js";
 import { current, doc } from "./state.js";
-import { revealLine } from "./text.js";
-import { $, span } from "./util.js";
+import { $ } from "./util.js";
 
 const pane = $("pane-comments");
 const list = $("comments-list");
-const resolvedBox = $("comments-resolved");
+const searchRow = $("comments-search-row");
+const searchBox = $("comments-search");
+const nameBox = $("comments-name");
 
-/** A comment's time as written, `2026-12-07T10:02Z`, as "2026-12-07 10:02 UTC"; other text as it is. */
-export function shownTime(time) {
-  const t = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d(?:\.\d+)?)?Z$/.exec(time ?? "");
-  return t ? `${t[1]} ${t[2]} UTC` : time ?? "";
-}
+let query = ""; // the words searched for, in lower case
+let order = "time"; // "time", the core's order, or "position", top to bottom on the drawing
+let authors = null; // the names whose threads are listed; null for everyone
 
 /** The count on the tab: the open threads of the level shown. */
 function showCount(level) {
@@ -33,36 +30,60 @@ function showCount(level) {
   setText($("comments-tab-count"), open ? ` (${open})` : "");
 }
 
+/** Whether a thread has the words searched for, in its words, its names or its anchor. */
+function found(thread) {
+  if (!query) return true;
+  return thread.comments.some((c) => `${c.text}\n${c.by ?? ""}\n${c.anchor ?? ""}`.toLowerCase().includes(query));
+}
+
+/** Where a thread is on the drawing, for Sort by position: top to bottom, then left to right; nowhere last. */
+function placeKey(thread, level) {
+  const box = objectBox(targetObject(doc, level.host, thread.root.target));
+  if (box) return [box.y0, box.x0];
+  const c = thread.comments.find((x) => x.origin && x.marks.length);
+  if (c) return [-c.origin[1] * level.scale, c.origin[0] * level.scale];
+  return [Infinity, Infinity];
+}
+
 /** Make the list again, when the pane is shown. */
 export function renderComments() {
   const level = doc?.levels[current] ?? null;
   showCount(level);
-  resolvedBox.checked = resolvedThreadsShown();
   if (pane.hidden) return;
   focusCommentMarks(null);
+  if (document.activeElement !== nameBox) nameBox.value = commentName();
+  const keep = list.scrollTop;
   list.replaceChildren();
   const all = threadsOf(level);
-  const threads = shownThreads(level);
-  const resolved = all.filter((t) => t.resolved).length;
-  setText($("comments-count"), all.length ? m`${all.length - resolved} open, ${resolved} resolved` : "");
+  let threads = shownThreads(level).filter(found).filter((t) => !authors || t.comments.some((c) => authors.has(c.by ?? "")));
+  if (order === "position") {
+    const keys = new Map(threads.map((t) => [t, placeKey(t, level)]));
+    threads = [...threads].sort((a, b) => keys.get(a)[0] - keys.get(b)[0] || keys.get(a)[1] - keys.get(b)[1]);
+  }
+  // the open threads, as the tab counts them, and all of them; and how many a search or a name filter leaves
+  const open = all.filter((t) => !t.resolved).length;
+  const counts = m`${open} open · ${all.length} comments`;
+  setText($("comments-count"), query || authors ? m`${counts} · ${threads.length} shown` : counts);
+  $("comments-filter").classList.toggle("on", threadStatus() !== "open" || !!authors);
   if (!threads.length) {
     const empty = document.createElement("p");
     empty.className = "comments-empty";
-    setText(empty, all.length ? m("Every thread of this level is resolved.") : m("This level has no comments."));
+    setText(empty, !all.length ? m("This level has no comments.")
+      : query || authors ? m("No comment matches.") : threadStatus() === "open" ? m("Every thread of this level is resolved.") : m("No comment matches."));
     list.append(empty);
     return;
   }
   const listed = threads.slice(0, MAX_THREADS);
-  const found = listed.filter((t) => t.root.anchor === null || t.root.target !== null);
+  const placed = listed.filter((t) => t.root.anchor === null || t.root.target !== null);
   const lost = listed.filter((t) => t.root.anchor !== null && t.root.target === null);
-  for (const t of found) list.append(threadRow(t, level));
+  for (const t of placed) list.append(card(t, level));
   if (lost.length) {
     const head = document.createElement("div");
     head.className = "comments-subhead";
     setText(head, m("No target"));
     head.title = m("Their anchors name nothing on this level: the object was deleted or renamed.");
     list.append(head);
-    for (const t of lost) list.append(threadRow(t, level));
+    for (const t of lost) list.append(card(t, level));
   }
   const notes = [];
   if (threads.length > listed.length) notes.push(m`${threads.length - listed.length} more threads are not listed: the panel lists ${MAX_THREADS}.`);
@@ -74,105 +95,35 @@ export function renderComments() {
     setText(p, text);
     list.append(p);
   }
+  list.scrollTop = keep;
 }
 
-/** What a thread is about: its anchor as written, or the level. */
-function aboutText(c) {
-  return c.anchor ?? m("This level");
-}
-
-/** The row of a thread: what it is about, then each comment. */
-function threadRow(thread, level) {
-  const row = document.createElement("div");
-  row.className = "comment-thread" + (thread.resolved ? " resolved" : "");
-  row.tabIndex = 0;
-  row.setAttribute("role", "listitem");
+/** The card of a thread in the list; the one picked is open, with a box to reply. */
+function card(thread, level) {
+  const open = thread.root.id !== null && thread.root.id === activeThread();
+  const el = threadCard(thread, { open });
+  el.tabIndex = 0;
+  el.setAttribute("role", "listitem");
   const ids = thread.comments.map((c) => c.id ?? "");
-  const root = thread.root;
-  const head = document.createElement("div");
-  head.className = "comment-about";
-  append(head, span(root.anchor === null ? "comment-anchor level" : "comment-anchor", aboutText(root)));
-  if (thread.resolved) append(head, span("comment-state", m("resolved")));
-  if (root.anchor !== null && root.target === null) append(head, span("comment-state lost", m("no target")));
-  else if (root.target !== null && root.origin === null && thread.comments.some((c) => c.marks.length)) {
-    append(head, span("comment-state", m("not placed")));
-  }
-  row.append(head);
-  if (root.anchor !== null && root.target !== null && root.origin === null && thread.comments.some((c) => c.marks.length)) {
-    const note = document.createElement("div");
-    note.className = "comment-hint";
-    setText(note, m`${root.anchor} has no position yet, so the marks of this thread are not drawn.`);
-    row.append(note);
-  }
-  if (thread.orphan) {
-    const note = document.createElement("div");
-    note.className = "comment-hint";
-    setText(note, m`It answers ${root.reply}, which is not on this level.`);
-    row.append(note);
-  }
-  for (const c of thread.comments) row.append(commentBlock(c, c !== root, thread, row));
-  row.append(threadActions(thread, row));
-  row.addEventListener("pointerenter", () => focusCommentMarks(ids));
-  row.addEventListener("pointerleave", () => focusCommentMarks(null));
-  row.addEventListener("focus", () => focusCommentMarks(ids));
-  row.addEventListener("blur", () => focusCommentMarks(null));
-  row.addEventListener("click", (e) => {
-    if (e.target.closest("button, a, textarea, .comment-box")) return;
+  el.addEventListener("pointerenter", () => focusCommentMarks(ids));
+  el.addEventListener("pointerleave", () => focusCommentMarks(null));
+  el.addEventListener("click", (e) => {
+    if (e.target.closest("button, a, textarea, input, .comment-box")) return;
     pick(thread, level);
   });
-  row.addEventListener("keydown", (e) => {
-    if (e.target !== row) return;
+  el.addEventListener("keydown", (e) => {
+    if (e.target !== el) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       pick(thread, level);
     }
   });
-  return row;
+  return el;
 }
 
-/** One comment: who and when, its words, where it is written, and its own buttons. */
-function commentBlock(c, reply, thread, row) {
-  const block = document.createElement("div");
-  block.className = "comment" + (reply ? " reply" : "");
-  const meta = document.createElement("div");
-  meta.className = "comment-meta";
-  if (c.by) append(meta, span("comment-by", c.by));
-  if (c.time) append(meta, span("comment-time", shownTime(c.time)));
-  if (c.resolved && reply) append(meta, span("comment-state", m("resolved")));
-  const where = document.createElement("a");
-  where.className = "comment-where";
-  where.href = "#";
-  setText(where, `${c.file.split(/[\\/]/).pop()}:${c.line}`);
-  where.title = m`Show the record in the netlist: ${c.file}, line ${c.line}`;
-  where.addEventListener("click", (e) => {
-    e.preventDefault();
-    setPane("netlist");
-    revealLine(c.file_index, c.line, true);
-  });
-  meta.append(where);
-  block.append(meta);
-  const text = document.createElement("div");
-  text.className = "comment-text";
-  if (c.text.length > MAX_TEXT) {
-    text.textContent = c.text.slice(0, MAX_TEXT) + "…";
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "comment-more";
-    setText(more, m("Show all"));
-    more.addEventListener("click", () => {
-      text.textContent = c.text;
-    });
-    block.append(text, more);
-  } else {
-    text.textContent = c.text;
-    block.append(text);
-  }
-  where.before(commentActions(c, thread, row, text));
-  return block;
-}
-
-/** Pick a thread: select what it is about, and bring its marks into view, or else the object. */
+/** Pick a thread: open its card, select what it is about, and bring its marks into view, or else the object. */
 function pick(thread, level) {
+  setActiveThread(thread.root.id);
   const target = targetObject(doc, level.host, thread.root.target);
   if (target !== null) select(target, "list");
   const box = marksBox(thread);
@@ -180,7 +131,7 @@ function pick(thread, level) {
   else if (target !== null) showSelection();
 }
 
-/** The box, in the drawing's pixels, of the marks of a thread drawn now; null when none is. */
+/** The box, in the drawing's pixels, of the marks and the badge of a thread drawn now; null when none is. */
 function marksBox(thread) {
   const ids = new Set(thread.comments.map((c) => c.id ?? ""));
   let box = null;
@@ -194,7 +145,64 @@ function marksBox(thread) {
   return box;
 }
 
-resolvedBox.addEventListener("change", () => setResolvedShown(resolvedBox.checked));
+// the bar
+$("comments-search-button").addEventListener("click", () => {
+  searchRow.hidden = !searchRow.hidden;
+  $("comments-search-button").setAttribute("aria-pressed", String(!searchRow.hidden));
+  if (!searchRow.hidden) searchBox.focus();
+  else if (query) {
+    query = searchBox.value = "";
+    renderComments();
+  }
+});
+searchBox.addEventListener("input", () => {
+  query = searchBox.value.trim().toLowerCase();
+  renderComments();
+});
+searchBox.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Escape") $("comments-search-button").click();
+});
+$("comments-sort").addEventListener("click", (e) => popMenu(e.currentTarget, [
+  { label: m("By time"), checked: order === "time", run: () => { order = "time"; renderComments(); } },
+  { label: m("By position on the drawing"), checked: order === "position", run: () => { order = "position"; renderComments(); } },
+]));
+$("comments-filter").addEventListener("click", (e) => {
+  const level = doc?.levels[current] ?? null;
+  const names = [...new Set(threadsOf(level).flatMap((t) => t.comments.map((c) => c.by ?? "")))].sort();
+  const status = threadStatus();
+  popMenu(e.currentTarget, [
+    { label: m("Open"), checked: status === "open", run: () => setThreadStatus("open") },
+    { label: m("Resolved"), checked: status === "resolved", run: () => setThreadStatus("resolved") },
+    { label: m("All"), checked: status === "all", run: () => setThreadStatus("all") },
+    "-",
+    { label: m("Everyone"), checked: !authors, run: () => { authors = null; renderComments(); } },
+    ...names.map((name) => ({
+      label: name || m("No name"), checked: !!authors?.has(name),
+      run: () => {
+        authors = new Set(authors ?? []);
+        if (authors.has(name)) authors.delete(name);
+        else authors.add(name);
+        if (!authors.size) authors = null;
+        renderComments();
+      },
+    })),
+  ]);
+});
+
+nameBox.addEventListener("change", () => setCommentName(nameBox.value));
+nameBox.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Enter") nameBox.blur();
+});
+window.addEventListener("comment-name-changed", () => {
+  if (document.activeElement !== nameBox) nameBox.value = commentName();
+});
+window.addEventListener("comment-thread-active", () => {
+  renderComments();
+  const id = activeThread();
+  if (id !== null) list.querySelector(`.comment-card[data-thread="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+});
 window.addEventListener("viewer-level", renderComments);
 window.addEventListener("comments-changed", renderComments);
 window.addEventListener("language-changed", renderComments);

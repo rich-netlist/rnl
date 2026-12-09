@@ -1,0 +1,313 @@
+import { append, locale, m, setAttr, setText } from "./i18n.js";
+// The card of a comment thread (2.10), as the Comments panel lists it and the floating card shows it over the drawing:
+// what the thread is about, then each comment with who wrote it and when, under a "…" menu of its own (Edit, Delete;
+// Resolve or Reopen on the first), the replies set in under the first; the card picked has one box at its foot to
+// reply. A new comment is written in a card of the same look, the composer. The changes are written through
+// comment-actions.js, one at a time; a refusal of the core is shown in the card as the core words it.
+
+import { commentName, MAX_WRITE, removeThread, repliesTo, showError, write } from "./comment-actions.js";
+import { MAX_TEXT } from "./comments.js";
+import { setPane } from "./panels.js";
+import { revealLine } from "./text.js";
+import { span } from "./util.js";
+
+const drafts = new Map(); // "reply:<id>" or "edit:<id>" -> the words in its box, kept while the cards are made again
+
+/** A comment's time as written, `2026-12-07T10:02Z`, in full: "2026-12-07 10:02 UTC"; other text as it is. */
+export function shownTime(time) {
+  const t = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d(?:\.\d+)?)?Z$/.exec(time ?? "");
+  return t ? `${t[1]} ${t[2]} UTC` : time ?? "";
+}
+
+/** A comment's time, short, in the user's time zone: the hour today, the day this year, else the date. */
+export function shortTime(time, now = new Date()) {
+  const at = new Date(time ?? "");
+  if (Number.isNaN(at.getTime())) return time ?? "";
+  const sameDay = at.toDateString() === now.toDateString();
+  const options = sameDay ? { hour: "2-digit", minute: "2-digit" }
+    : at.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
+      : { year: "numeric", month: "short", day: "numeric" };
+  try {
+    return new Intl.DateTimeFormat(locale(), options).format(at);
+  } catch {
+    return shownTime(time);
+  }
+}
+
+/** A round mark with the first letter of a name, in a colour of its own, the same for the same name. */
+export function avatar(name) {
+  const el = document.createElement("span");
+  el.className = "comment-avatar";
+  el.setAttribute("aria-hidden", "true");
+  const text = (name ?? "").trim();
+  el.textContent = text ? [...text][0].toUpperCase() : "";
+  if (!text) el.classList.add("anon");
+  let hash = 0;
+  for (const ch of text) hash = (hash * 31 + ch.codePointAt(0)) | 0;
+  el.style.setProperty("--avatar-hue", String(Math.abs(hash) % 360));
+  return el;
+}
+
+/** A small button of a card, `label` for its name, `glyph` shown in place of it when given. */
+function button(label, run, cls = "", glyph = null) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = cls;
+  if (glyph) {
+    b.innerHTML = glyph;
+    setAttr(b, "aria-label", label);
+    setAttr(b, "title", label);
+  } else setText(b, label);
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    run(e);
+  });
+  return b;
+}
+
+export const MORE = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>';
+export const CLOSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+let openMenu = null;
+
+/** Close the menu shown, if one is. */
+export function closeMenu() {
+  openMenu?.remove();
+  openMenu = null;
+}
+
+/**
+ * Show a small menu under `anchor`: `items` each `{ label, run, danger? }`, or "-" for a line. Esc, a click elsewhere or
+ * a choice closes it; the arrow keys move between its items.
+ */
+export function popMenu(anchor, items) {
+  closeMenu();
+  const menu = document.createElement("div");
+  menu.className = "comment-menu";
+  menu.setAttribute("role", "menu");
+  for (const item of items) {
+    if (item === "-") {
+      menu.append(Object.assign(document.createElement("div"), { className: "comment-menu-line" }));
+      continue;
+    }
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.className = item.danger ? "danger" : "";
+    if (item.checked !== undefined) b.setAttribute("aria-checked", String(item.checked));
+    if (item.checked !== undefined) b.setAttribute("role", "menuitemcheckbox");
+    setText(b, item.label);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMenu();
+      item.run();
+    });
+    menu.append(b);
+  }
+  menu.addEventListener("keydown", (e) => {
+    const all = [...menu.querySelectorAll("button")];
+    const at = all.indexOf(document.activeElement);
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      closeMenu();
+      anchor.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      all[(at + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+    }
+  });
+  menu.addEventListener("pointerdown", (e) => e.stopPropagation());
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(4, Math.min(r.right - w, innerWidth - w - 4))}px`;
+  menu.style.top = `${r.bottom + h + 4 > innerHeight ? Math.max(4, r.top - h - 2) : r.bottom + 2}px`;
+  openMenu = menu;
+  menu.querySelector("button")?.focus();
+}
+document.addEventListener("pointerdown", (e) => {
+  if (openMenu && !openMenu.contains(e.target)) closeMenu();
+}, true);
+
+/**
+ * A box for words, `key` to keep them by: `placeholder` in it, `action` on its button, `submit(words)` writes them and
+ * resolves to whether they were written. Ctrl+Enter writes; Escape calls `cancel`, when given.
+ */
+export function wordsBox(card, key, { initial = "", placeholder, action, submit, cancel, cancelButton = true, rows = 2 }) {
+  const box = document.createElement("div");
+  box.className = "comment-box";
+  box.dataset.key = key;
+  const area = document.createElement("textarea");
+  area.rows = rows;
+  area.maxLength = MAX_WRITE;
+  area.value = drafts.get(key) ?? initial;
+  setAttr(area, "aria-label", placeholder);
+  setAttr(area, "placeholder", placeholder);
+  const foot = document.createElement("div");
+  foot.className = "comment-box-foot";
+  const go = async () => {
+    const words = area.value.replace(/\r\n?/g, "\n").trim();
+    if (!words) return;
+    if (words.length > MAX_WRITE) return showError(card, m`A comment is at most ${MAX_WRITE} characters long.`);
+    if (await submit(words)) drafts.delete(key);
+  };
+  const post = button(action, go, "comment-post");
+  const sync = () => {
+    drafts.set(key, area.value);
+    post.disabled = !area.value.trim();
+  };
+  area.addEventListener("input", sync);
+  area.addEventListener("keydown", (e) => {
+    // Escape goes on to the card, which closes, when the box has nothing of its own to cancel
+    if (e.key !== "Escape" || cancel) e.stopPropagation();
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      go();
+    } else if (e.key === "Escape" && cancel) {
+      e.preventDefault();
+      drafts.delete(key);
+      cancel();
+    }
+  });
+  if (cancel && cancelButton) foot.append(button(m("Cancel"), () => { drafts.delete(key); cancel(); }, "comment-cancel"));
+  foot.append(post);
+  box.append(area, foot);
+  if (area.value) sync();
+  else post.disabled = true;
+  return { box, area, foot };
+}
+
+/** Whether a box of words of this key has words kept, to open it again when the cards are made again. */
+export const hasDraft = (key) => drafts.has(key);
+
+/** One comment of a card: who and when, a "…" menu, its words. */
+function commentEntry(c, thread, card, { reply }) {
+  const entry = document.createElement("div");
+  entry.className = "comment-entry" + (reply ? " reply" : "");
+  entry.dataset.comment = c.id ?? "";
+  const head = document.createElement("div");
+  head.className = "comment-head";
+  head.append(avatar(c.by));
+  const who = span("comment-by", c.by || m("No name"));
+  if (!c.by) who.classList.add("none");
+  const when = span("comment-time", c.time ? shortTime(c.time) : "");
+  when.title = shownTime(c.time);
+  append(head, who, when);
+  if (c.resolved && reply) append(head, span("comment-state", m("resolved")));
+  if (c.id !== null) {
+    head.append(button(m("More actions"), (e) => popMenu(e.currentTarget, entryMenu(c, thread, card, entry)), "comment-more-button", MORE));
+  }
+  const text = document.createElement("div");
+  text.className = "comment-text";
+  if (c.text.length > MAX_TEXT) {
+    text.textContent = c.text.slice(0, MAX_TEXT) + "…";
+    const more = button(m("Show all"), () => {
+      text.textContent = c.text;
+      more.remove();
+    }, "comment-show-all");
+    entry.append(head, text, more);
+  } else {
+    text.textContent = c.text;
+    entry.append(head, text);
+  }
+  if (hasDraft(`edit:${c.id}`)) queueMicrotask(() => editEntry(c, card, entry));
+  return entry;
+}
+
+/** The "…" menu of one comment. */
+function entryMenu(c, thread, card, entry) {
+  const items = [{ label: m("Edit"), run: () => editEntry(c, card, entry) }];
+  if (c === thread.root) {
+    items.push(thread.resolved
+      ? { label: m("Reopen"), run: () => reopen(thread, card) }
+      : { label: m("Resolve"), run: () => write(card, { op: { op: "set-status", id: c.id, status: "resolved" }, file: c.file }) });
+  }
+  items.push({ label: m`Show in the netlist (${c.file.split(/[\\/]/).pop()}:${c.line})`, run: () => {
+    setPane("netlist");
+    revealLine(c.file_index, c.line, true);
+  } });
+  items.push("-", { label: m("Delete"), danger: true, run: () => removeThread(c, thread, card) });
+  return items;
+}
+
+/** The thread open again: every resolved comment of it opened, one at a time. */
+async function reopen(thread, card) {
+  for (const c of thread.comments.filter((x) => x.resolved && x.id !== null)) {
+    if (!(await write(card, { op: { op: "set-status", id: c.id, status: "open" }, file: c.file }))) return;
+  }
+}
+
+/** Edit one comment's words in place. */
+function editEntry(c, card, entry) {
+  const text = entry.querySelector(".comment-text");
+  if (!text || entry.querySelector(".comment-box")) return;
+  const restore = () => {
+    edit.box.remove();
+    text.hidden = false;
+  };
+  const edit = wordsBox(card, `edit:${c.id}`, {
+    initial: c.text, placeholder: m("Edit the comment"), action: m("Save"), rows: 3, cancel: restore,
+    submit: (words) => words === c.text ? Promise.resolve(true).then((ok) => (restore(), ok))
+      : write(card, { op: { op: "edit-text", id: c.id, text: words }, file: c.file }),
+  });
+  text.hidden = true;
+  text.after(edit.box);
+  edit.area.focus();
+}
+
+/** What a thread is about, as its card heads it: the anchor as written, or the level; and its state. */
+function aboutLine(thread) {
+  const root = thread.root;
+  const line = document.createElement("div");
+  line.className = "comment-about";
+  append(line, span(root.anchor === null ? "comment-anchor level" : "comment-anchor", root.anchor ?? m("This level")));
+  if (thread.resolved) append(line, span("comment-state", m("resolved")));
+  const marked = thread.comments.some((c) => c.marks.length);
+  if (root.anchor !== null && root.target === null) append(line, span("comment-state lost", m("no target")));
+  else if (root.target !== null && root.origin === null && marked) append(line, span("comment-state", m("not placed")));
+  return line;
+}
+
+/** The hints of a thread: an anchor with no position, a reply to a comment not on this level. */
+function hints(thread) {
+  const root = thread.root;
+  const out = [];
+  if (root.anchor !== null && root.target !== null && root.origin === null && thread.comments.some((c) => c.marks.length)) {
+    out.push(m`${root.anchor} has no position yet, so the marks of this thread are not drawn.`);
+  }
+  if (thread.orphan) out.push(m`It answers ${root.reply}, which is not on this level.`);
+  return out.map((text) => {
+    const note = document.createElement("div");
+    note.className = "comment-hint";
+    setText(note, text);
+    return note;
+  });
+}
+
+/**
+ * The card of a thread: what it is about, its comments, and, when `open`, a box to reply to it at its foot. `close`,
+ * when given, puts a × in its head.
+ */
+export function threadCard(thread, { open = false, close = null } = {}) {
+  const card = document.createElement("div");
+  card.className = "comment-card" + (thread.resolved ? " resolved" : "") + (open ? " open" : "");
+  card.dataset.thread = thread.root.id ?? "";
+  const top = document.createElement("div");
+  top.className = "comment-card-top";
+  top.append(aboutLine(thread));
+  if (close) top.append(button(m("Close"), close, "comment-close", CLOSE));
+  card.append(top, ...hints(thread));
+  thread.comments.forEach((c, i) => card.append(commentEntry(c, thread, card, { reply: i > 0 })));
+  if (open && thread.root.id !== null) {
+    const root = thread.root;
+    const { box } = wordsBox(card, `reply:${root.id}`, {
+      placeholder: m("Reply…"), action: m("Post"),
+      submit: (text) => write(card, { op: { op: "reply", to: root.id, text, ...(commentName() ? { by: commentName() } : {}) }, file: root.file }),
+    });
+    box.classList.add("comment-reply-box");
+    card.append(box);
+  }
+  return card;
+}
+
+export { repliesTo };

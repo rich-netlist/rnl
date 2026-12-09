@@ -11,19 +11,32 @@ export const MAX_THREADS = 2000; // threads listed in the panel
 export const MAX_MARKS = 5000; // marks drawn on the layer
 export const MAX_TEXT = 2000; // characters of a comment's text shown before "Show all"
 
-let resolvedShown = false;
+const STATUSES = ["open", "resolved", "all"];
+let status = "open"; // the threads listed and drawn: the open ones, the resolved ones, or all
+let active = null; // the first comment's id of the thread picked, in the panel or on the drawing
 
-/** Whether resolved threads are listed and drawn. */
-export const resolvedThreadsShown = () => resolvedShown;
+/** Which threads are listed and drawn: "open", "resolved" or "all". */
+export const threadStatus = () => status;
 
 export function startComments() {
-  resolvedShown = load("comments-resolved-shown", false) === true;
+  const saved = load("comments-status", "open");
+  status = STATUSES.includes(saved) ? saved : "open";
 }
 
-export function setResolvedShown(on, { persist = true } = {}) {
-  resolvedShown = !!on;
-  if (persist) save("comments-resolved-shown", resolvedShown);
+export function setThreadStatus(value, { persist = true } = {}) {
+  status = STATUSES.includes(value) ? value : "open";
+  if (persist) save("comments-status", status);
   window.dispatchEvent(new Event("comments-changed"));
+}
+
+/** The thread picked, by its first comment's id; null for none. */
+export const activeThread = () => active;
+
+/** Pick a thread, by its first comment's id, or none: its card opens and its marks stand out. */
+export function setActiveThread(id) {
+  if (id === active) return;
+  active = id ?? null;
+  window.dispatchEvent(new Event("comment-thread-active"));
 }
 
 /**
@@ -85,10 +98,10 @@ export function threadsOf(level) {
   return [...threads.values()];
 }
 
-/** The threads shown: all, or the open ones while resolved threads are hidden. */
+/** The threads shown, as the status filter says: the open ones, the resolved ones, or all. */
 export function shownThreads(level) {
   const all = threadsOf(level);
-  return resolvedShown ? all : all.filter((t) => !t.resolved);
+  return status === "all" ? all : all.filter((t) => t.resolved === (status === "resolved"));
 }
 
 /**
