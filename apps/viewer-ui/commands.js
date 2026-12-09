@@ -107,7 +107,8 @@ export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend
 /**
  * The commands that start something that goes on after `command` gives back: a dialog for the person, a solve, a
  * reading. `command` gives nothing for them, so that the menus, the keys and `window.viewer.command` (whose callers,
- * the tests among them, go on to answer the dialog) do not wait on them; the agent API waits (`runCommand`).
+ * the tests among them, go on to answer the dialog) do not wait on them; the agent API waits (`runCommand`). A command
+ * added that opens a dialog, solves or reads goes into this list too.
  */
 const GOES_ON = new Set([
   "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
