@@ -1,0 +1,106 @@
+//! `rnl comments`: the comment records of each level (2.10), as threads, in lines or as JSON.
+
+use std::collections::{BTreeMap, HashSet};
+
+use rnl_runtime::diag::{codes, Code};
+use rnl_view::{Comment, Document};
+
+/// The levels whose comments are listed: the one titled `level`, or every level that has a
+/// comment. A title that no level has is an error that lists the titles.
+fn levels<'a>(doc: &'a Document, level: Option<&str>) -> Result<Vec<&'a rnl_view::Level>, (Code, String)> {
+    match level {
+        Some(t) => {
+            let found: Vec<_> = doc.levels.iter().filter(|l| l.title == t).collect();
+            if found.is_empty() {
+                let mut titles: Vec<&str> = doc.levels.iter().map(|l| l.title.as_str()).collect();
+                titles.sort();
+                titles.dedup();
+                let text = format!("no level is titled {t}; the levels are {}", titles.join(", "));
+                return Err((codes::CLI_EXPLAIN_LEVEL_NOT_FOUND, text));
+            }
+            Ok(found)
+        }
+        None => Ok(doc.levels.iter().filter(|l| !l.comments.is_empty()).collect()),
+    }
+}
+
+/// The comments of the levels as JSON: for each level, its title and its comments as the Document
+/// gives them ([`rnl_view::Comment`]), in the order of time.
+pub fn json(doc: &Document, level: Option<&str>) -> Result<serde_json::Value, (Code, String)> {
+    let levels = levels(doc, level)?;
+    let list = levels.iter().map(|l| serde_json::json!({ "level": l.title, "comments": l.comments })).collect();
+    Ok(serde_json::Value::Array(list))
+}
+
+/// The comments of the levels as lines: for each level a line with its title and counts, then
+/// each thread, a comment and the replies to it, indented under it, each with its id, status,
+/// anchor, author, time, place and marks, and its words below.
+pub fn lines(doc: &Document, level: Option<&str>) -> Result<Vec<String>, (Code, String)> {
+    let mut out = Vec::new();
+    for l in levels(doc, level)? {
+        let open = l.comments.iter().filter(|c| !c.resolved).count();
+        let count = |n: usize, noun: &str| if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") };
+        out.push(format!("{} · {}, {open} open", l.title, count(l.comments.len(), "comment")));
+        thread(&l.comments, &mut out);
+    }
+    Ok(out)
+}
+
+/// The comments in threads: those that answer none, or one the level does not have, first; each
+/// followed by its replies, in order.
+fn thread(comments: &[Comment], out: &mut Vec<String>) {
+    let ids: HashSet<&str> = comments.iter().filter_map(|c| c.id.as_deref()).collect();
+    let mut replies: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut roots = Vec::new();
+    for (k, c) in comments.iter().enumerate() {
+        match c.reply.as_deref() {
+            Some(to) if ids.contains(to) && c.id.as_deref() != Some(to) => replies.entry(to).or_default().push(k),
+            _ => roots.push(k),
+        }
+    }
+    let mut shown = vec![false; comments.len()];
+    let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|&k| (k, 0)).collect();
+    while let Some((k, depth)) = stack.pop() {
+        if std::mem::replace(&mut shown[k], true) {
+            continue;
+        }
+        let c = &comments[k];
+        let indent = "  ".repeat(depth + 1);
+        out.push(format!("{indent}{}", head(c, depth > 0, ids.contains(c.reply.as_deref().unwrap_or("")))));
+        for line in c.text.split('\n') {
+            out.push(format!("{indent}  {line}"));
+        }
+        if let Some(id) = c.id.as_deref() {
+            for &r in replies.get(id).into_iter().flatten().rev() {
+                stack.push((r, depth + 1));
+            }
+        }
+    }
+}
+
+/// A comment's line: its id, `open` or `resolved`, what it is about and where that is, who wrote
+/// it and when, its file and line, and its marks.
+fn head(c: &Comment, reply: bool, answered_found: bool) -> String {
+    let mut parts = vec![c.id.clone().unwrap_or_else(|| "(no id)".into())];
+    parts.push(if c.resolved { "resolved" } else { "open" }.into());
+    match (&c.reply, reply) {
+        (Some(to), false) if !answered_found => parts.push(format!("reply to {to}, not found")),
+        _ => {}
+    }
+    match (&c.anchor, &c.target, &c.origin) {
+        (None, _, _) if reply || c.reply.is_some() => {}
+        (None, _, _) => parts.push("the level".into()),
+        (Some(a), None, _) => parts.push(format!("{a}, not found")),
+        (Some(a), Some(_), Some([x, y])) => parts.push(format!("{a} at ({x}, {y})")),
+        (Some(a), Some(_), None) => parts.push(format!("{a}, without a position")),
+    }
+    parts.extend(c.by.clone());
+    parts.extend(c.time.clone());
+    parts.push(format!("{}:{}", c.file, c.line));
+    match c.marks.len() {
+        0 => {}
+        1 => parts.push("1 mark".into()),
+        n => parts.push(format!("{n} marks")),
+    }
+    parts.join(" · ")
+}

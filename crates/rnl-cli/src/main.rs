@@ -13,6 +13,7 @@ use rnl_runtime::{Interpretation, Options};
 use rnl_solve::solve::Target;
 use rnl_view::BuildOptions;
 
+mod comment_args;
 mod solver_args;
 
 const USAGE: &str = concat!(
@@ -38,6 +39,10 @@ const USAGE: &str = concat!(
   rnl write REQUEST.json -o OUT     write an edit transaction's ops into its netlist
   rnl replace-records FILE --level TITLE --records RECORDS (-o DIR | --in-place) [options]
                                     replace the RNL records of one level with the records in RECORDS
+  rnl comments FILE [options]       print the comments of each level, in threads, with what each is
+                                    about and where that is drawn
+  rnl comment ACTION … [options]    write one change to the comments of a file: new, add, reply,
+                                    resolve, reopen, edit or delete
 
 FILE is a SPICE netlist, a Spectre netlist or a package file (.rnl), which is checked on its own;
 catalog and formats take none. Without --dialect or --format, a netlist is SPICE or Spectre by its
@@ -160,7 +165,30 @@ replace-records options (FILE may have RNL records already; -o DIR or --in-place
   level has the title or several do, where the level has no place for a record (in a region written
   to be encrypted, for one), where the records would come before the header record of the file, where
   the file declares a language version that is not interpreted, and where the records given do not
-  read: the netlist is read again with them, and an error in their lines refuses"
+  read: the netlist is read again with them, and an error in their lines refuses
+comments options:
+  --level TITLE       only the level with this title: a subcircuit name, or the file name
+  --json              print the comments of each level as JSON, as rnl view gives them
+  each comment is a line: its id · open or resolved · what it is about and where that is drawn ·
+  who wrote it · when · its file and line · its marks; its words follow, and the replies to it,
+  indented. A level is listed when it has a comment, or when --level names it
+comment (FILE, the file changed, is the netlist or a comment file that includes it; the command
+knows no name for a comment file and writes only where it is told):
+  rnl comment new SOURCE --out FILE   write a new comment file for the netlist SOURCE: a title, the
+                                      include of SOURCE and a header record; FILE that is there
+                                      already is not changed
+  rnl comment add --into FILE --text TEXT [--level TITLE] [--scope SUBCKT] [--anchor REF]
+                  [--by NAME] [--mark GRAPHIC]…   add a comment at the end of the level, the file
+                                      level by default; --mark, repeatable, is a graphic of its body
+  rnl comment reply ID --into FILE --text TEXT [--by NAME]
+  rnl comment resolve ID --into FILE  and rnl comment reopen ID --into FILE
+  rnl comment edit ID --into FILE --text TEXT
+  rnl comment delete ID --into FILE   the comment goes; the replies to it stay
+  FILE is written over, in the encoding it was read in, and only the comment's lines change. A new
+  comment has a new id and the time, UTC to the minute; resolve, reopen and edit set modified. It
+  refuses, writing nothing, printing the kind of the refusal and exiting with 1, where the id is
+  not in FILE, the comment or the level is in another file, a field does not fit on a line, the
+  level has no place for a record, or the comment does not read"
 );
 
 struct Args {
@@ -222,6 +250,8 @@ struct Args {
     only_file: Option<String>,
     /// `dump`'s `--each-file`.
     each_file: bool,
+    /// `comment`'s action and options.
+    comment: comment_args::CommentArgs,
 }
 
 /// What the `rnl` command says of its own, printed as `error: RNL8010 cli-option-needs-value: …`:
@@ -276,7 +306,7 @@ fn unknown_encoding(text: String) -> Said {
 }
 
 /// The commands, as `run` takes them.
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 18] = [
     "solver-defaults",
     "check",
     "dump",
@@ -293,6 +323,8 @@ const COMMANDS: [&str; 16] = [
     "strip-generated",
     "write",
     "replace-records",
+    "comments",
+    "comment",
 ];
 
 /// What `rnl upgrade` says: the command that wrote a file of 0.2 or 0.3 in 0.4 is a command of the
@@ -344,6 +376,7 @@ fn parse_args() -> Result<Args, Said> {
     let mut encoding = None;
     let mut only_file = None;
     let mut each_file = false;
+    let mut comment = comment_args::CommentArgs::default();
     while let Some(a) = it.next() {
         if a.starts_with('-') {
             written_options.push(a.clone());
@@ -454,6 +487,7 @@ fn parse_args() -> Result<Args, Said> {
             }
             _ if a.starts_with("--encoding=") => encoding = Some(a[11..].parse().map_err(unknown_encoding)?),
             _ if solver.take(&a, &mut it)? => {}
+            _ if comment.take(&a, &mut it)? => {}
             _ if a.starts_with('-') => {
                 return Err(Said::new(codes::CLI_UNKNOWN_OPTION, format!("unknown option {a}\n{USAGE}")))
             }
@@ -462,7 +496,9 @@ fn parse_args() -> Result<Args, Said> {
     }
     for option in &written_options {
         let commands: &[&str] = match option.as_str() {
-            "--level" => &["problem", "solve", "preview", "explain", "groups", "replace-records"],
+            "--level" => {
+                &["problem", "solve", "preview", "explain", "groups", "replace-records", "comments", "comment"]
+            }
             "--parts" => &["snapshot"],
             "--author" => &["write"],
             "--report" => &["solve"],
@@ -480,7 +516,7 @@ fn parse_args() -> Result<Args, Said> {
             "--flylines" => &["view", "snapshot", "render"],
             "--hints" => &["view"],
             "--package" | "--all-versions" => &["catalog"],
-            "-o" | "--out" => &["render", "solve", "strip-generated", "write", "replace-records"],
+            "-o" | "--out" => &["render", "solve", "strip-generated", "write", "replace-records", "comment"],
             _ => continue,
         };
         if !commands.contains(&command.as_str()) {
@@ -504,7 +540,9 @@ fn parse_args() -> Result<Args, Said> {
     } else {
         None
     };
-    let file = positional.pop().map(PathBuf::from);
+    // comment takes its action, and its file from --into or after new
+    let comment_file = comment.check(&command, &mut positional, level.is_some(), out.is_some())?;
+    let file = positional.pop().map(PathBuf::from).or(comment_file);
     if solver.check && out.is_some() {
         let text = "solve --check solves and writes nothing, so it takes no -o";
         return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, text));
@@ -512,8 +550,8 @@ fn parse_args() -> Result<Args, Said> {
     if json && command == "solve" && !solver.check {
         return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, "--json is an option of solve only with --check"));
     }
-    if json && !matches!(command.as_str(), "explain" | "groups" | "solve" | "solver-defaults") {
-        let text = "--json is an option of explain, groups and solver-defaults";
+    if json && !matches!(command.as_str(), "explain" | "groups" | "solve" | "solver-defaults" | "comments") {
+        let text = "--json is an option of explain, groups, solver-defaults and comments";
         return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, text));
     }
     if constraints && command != "view" {
@@ -533,8 +571,8 @@ fn parse_args() -> Result<Args, Said> {
         return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, "overlay options are options of render"));
     }
     overlays.validate_coded()?;
-    if encoding.is_some() && !matches!(command.as_str(), "solve" | "strip-generated" | "replace-records") {
-        let text = "--encoding is only for solve, strip-generated and replace-records";
+    if encoding.is_some() && !matches!(command.as_str(), "solve" | "strip-generated" | "replace-records" | "comment") {
+        let text = "--encoding is only for solve, strip-generated, replace-records and comment";
         return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, text));
     }
     if records.is_some() && command != "replace-records" {
@@ -596,6 +634,7 @@ fn parse_args() -> Result<Args, Said> {
         bind,
         only_file,
         each_file,
+        comment,
     })
 }
 
@@ -1118,6 +1157,32 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
         "solve" => solver_args::solve(args, &provider),
         "preview" => solver_args::preview(args, &input),
         "replace-records" => replace_records(args, &provider),
+        "comment" => comment_args::comment(args, &provider),
+        "comments" => {
+            let options = BuildOptions {
+                dialect: input.dialect.clone(),
+                formats: input.formats.clone(),
+                runtime: options_in(args, &input),
+                svg: false,
+                primitives: false,
+                flylines: false,
+                hints: false,
+                status: false,
+                constraints: false,
+                bind: None,
+            };
+            let doc = rnl_view::build(&input.entry, input.provider(), &options)?;
+            let level = args.level.as_deref();
+            if args.json {
+                let json = rnl_cli::comments::json(&doc, level)?;
+                println!("{}", serde_json::to_string_pretty(&json).unwrap());
+            } else {
+                for line in rnl_cli::comments::lines(&doc, level)? {
+                    println!("{line}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "strip-generated" => {
             let out =
                 args.out.clone().ok_or_else(|| Said::new(codes::CLI_NEEDS_OUT, "strip-generated needs -o OUT"))?;

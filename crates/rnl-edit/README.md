@@ -69,9 +69,9 @@ The file changed is the entry of `reading`, which may be the netlist itself or a
 - `reply`: `to`, the `id` of the comment it answers, `text` and `by`. It goes at the end of the level that holds that comment, with its `scope`.
 - `set-status`: `id` and `status`, `resolved`, or `open`, which is written by leaving `status` out.
 - `edit-text`: `id` and `text`.
-
-Both set `modified` (2.8, the time of the last change) to the `Stamp`'s time, replacing it where the comment has one and adding it before `text` where not; `time` stays.
 - `delete-comment`: `id`. The replies to it stay.
+
+`set-status` and `edit-text` set `modified` (2.8, the time of the last change) to the `Stamp`'s time, replacing it where the comment has one and adding it before `text` where not; `time` stays.
 
 A new comment has a new `id`, six characters of `0-9a-z` that no comment of the reading has, and `time` from the `Stamp` the caller gives: `utc_minute(seconds)` writes a time as `2026-12-07T10:02Z`, and `seed` draws the `id` (`new_id`), so that a test writes the same text each time and a host such as a web page gives its own. The record is in the standard form: its head on one line when it fits in 132 characters, else broken after a comma; its marks one a line. A comment that is changed keeps its place, its marks as written and its other fields; its head is written anew. Every other byte of the file stays.
 
