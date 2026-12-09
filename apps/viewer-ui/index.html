@@ -87,7 +87,7 @@ if (new URLSearchParams(location.search).get("debug") === "keys") (function () {
 window.rnlEarlyKeys = [];
 window.rnlEarlyKeyListener = function (event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-7]$/.test(event.key)) return;
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-8]$/.test(event.key)) return;
   if (!(event.target instanceof Element) || event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog')) return;
   window.rnlEarlyKeys.push(event.key);
   event.preventDefault();
@@ -153,6 +153,7 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
         <button id="tab-usages" type="button" role="tab" aria-controls="pane-usages" aria-selected="false" aria-keyshortcuts="5"><span class="tab-key" aria-hidden="true">5</span>Usage</button>
         <button id="tab-unplaced" type="button" role="tab" aria-controls="pane-unplaced" aria-selected="false" aria-keyshortcuts="6" title="Objects in the current level that are not drawn: unplaced objects and devices without a matching symbol"><span class="tab-key" aria-hidden="true">6</span>Not drawn<span id="unplaced-tab-count" class="tab-count"></span></button>
         <button id="tab-solve" type="button" role="tab" aria-controls="pane-solve" aria-selected="false" aria-keyshortcuts="7" hidden><span class="tab-key" aria-hidden="true">7</span>Solve</button>
+        <button id="tab-comments" type="button" role="tab" aria-controls="pane-comments" aria-selected="false" aria-keyshortcuts="8" title="The comment threads of the current level"><span class="tab-key" aria-hidden="true">8</span>Comments<span id="comments-tab-count" class="tab-count"></span></button>
       </nav>
       <button id="hide-sidebar" class="icon" type="button" title="Hide the side panel (Ctrl+B)" aria-label="Hide the side panel">&#x2039;</button>
     </div>
@@ -256,6 +257,16 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
         <input id="unplaced-search" type="search" placeholder="Search by name" spellcheck="false" autocomplete="off" aria-label="Search the objects not drawn by name">
       </div>
       <div id="unplaced-list" class="unplaced-list" role="listbox" aria-label="Objects of the level shown that are not drawn"></div>
+    </div>
+    <div id="pane-comments" class="pane comments-pane" role="tabpanel" aria-labelledby="tab-comments" hidden>
+      <div class="sub-head">
+        <span class="pane-title">Comments</span>
+        <span id="comments-count" class="index-count"></span>
+      </div>
+      <div class="comments-options">
+        <label class="dialog-choice"><input id="comments-resolved" type="checkbox"> <span class="caption">Show resolved</span></label>
+      </div>
+      <div id="comments-list" class="comments-list" role="list" aria-label="Comment threads of the level shown"></div>
     </div>
     <div id="pane-solve" class="pane solve-pane" role="tabpanel" hidden>
       <div class="sub-head">

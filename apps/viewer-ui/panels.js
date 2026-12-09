@@ -7,6 +7,7 @@ import { paintSourceSelection, revealPending, refreshSource, updateSourceFilters
 import { showSelection } from "./drawing.js";
 import { selected } from "./state.js";
 import { showUnplaced } from "./unplaced.js";
+import { renderComments } from "./comments-panel.js";
 import { renderSymbol } from "./symbol.js";
 import { renderUsages } from "./usages.js";
 import { $, clamp, load, save } from "./util.js";
@@ -49,7 +50,7 @@ const TREE_MIN = 100;
 // All entry points (tabs, shortcuts, restore and menu) publish the same visible-pane state.
 function syncPanelCommands() {
   const shown = !app.classList.contains("sidebar-hidden");
-  for (const name of ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve"]) {
+  for (const name of ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"]) {
     const tab = $(`tab-${name}`);
     setCheck(`panel-${name}`, shown && !tab.hidden && tab.getAttribute("aria-selected") === "true");
   }
@@ -79,8 +80,12 @@ function showPage() {
 /** Select a side-panel view; Solve is available in shells with a solver. */
 export function setPane(name) {
   const view =
-    name === "files" || name === "hierarchy" || name === "symbol" || name === "usages" || name === "unplaced" || (name === "solve" && !$("tab-solve").hidden) ? name : "netlist";
-  const panes = { files: $("pane-files"), netlist: netlistPane, hierarchy: hierarchyPane, symbol: $("pane-symbol"), usages: $("pane-usages"), unplaced: $("pane-unplaced"), solve: $("pane-solve") };
+    name === "files" || name === "hierarchy" || name === "symbol" || name === "usages" || name === "unplaced" || name === "comments"
+    || (name === "solve" && !$("tab-solve").hidden) ? name : "netlist";
+  const panes = {
+    files: $("pane-files"), netlist: netlistPane, hierarchy: hierarchyPane, symbol: $("pane-symbol"), usages: $("pane-usages"), unplaced: $("pane-unplaced"),
+    solve: $("pane-solve"), comments: $("pane-comments"),
+  };
   for (const [k, el] of Object.entries(panes)) {
     el.hidden = k !== view;
     $(`tab-${k}`).setAttribute("aria-selected", String(k === view));
@@ -105,6 +110,8 @@ export function setPane(name) {
     renderUsages();
   } else if (view === "solve") {
     window.dispatchEvent(new Event("solve-shown"));
+  } else if (view === "comments") {
+    renderComments();
   }
 }
 
@@ -309,6 +316,7 @@ $("tab-symbol").addEventListener("click", () => setPane("symbol"));
 $("tab-usages").addEventListener("click", () => setPane("usages"));
 $("tab-unplaced").addEventListener("click", () => setPane("unplaced"));
 $("tab-solve").addEventListener("click", () => setPane("solve"));
+$("tab-comments").addEventListener("click", () => setPane("comments"));
 
 // a phone's netlist keeps its options behind a button, to leave the netlist its lines
 $("netlist-options-button").addEventListener("click", () => {

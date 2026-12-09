@@ -14,6 +14,7 @@ import { constraintBox } from "./constraint-box.js";
 import { paintOrigins, startOrigins } from "./origins.js";
 import { startFlylines } from "./flylines.js";
 import { paintNetLabels, startNetLabels } from "./net-labels.js";
+import { paintCommentMarks } from "./comment-marks.js";
 import { paintLayout, startLayout } from "./layout-frame.js";
 import { paintSkeleton, startSkeleton } from "./skeleton-lines.js";
 
@@ -625,6 +626,7 @@ export function paintUsages(svg, view, groups) {
     frames = []; layer?.remove(); underlay?.remove(); currentLayer?.remove(); constraintLayer?.remove(); underlay = layer = currentLayer = constraintLayer = constraintShown = null;
     paintOrigins(null, null);
     paintNetLabels(null, null);
+    paintCommentMarks(null);
     paintLayout(null, null);
     paintSkeleton(null, null);
     drawing = layerDoc = null; layerLevel = -1; layerRevision = -1; layerSelected = null; context = null;
@@ -718,6 +720,7 @@ export function paintUsages(svg, view, groups) {
   placeConstraintBox(project);
   paintOrigins(svg, view);
   paintNetLabels(svg, view);
+  paintCommentMarks(svg);
   paintLayout(svg, view);
   paintSkeleton(svg, view);
 }
@@ -832,6 +835,8 @@ window.addEventListener("viewer-selection", showSelected);
 window.addEventListener("origins-changed", repaint);
 // and so is View > Show Net Names (net-labels.js)
 window.addEventListener("net-labels-changed", repaint);
+// and the marks of the comments (comment-marks.js)
+window.addEventListener("comments-changed", repaint);
 // and Solve > Show Layout Table (layout-frame.js) and Skeleton Lines (skeleton-lines.js)
 window.addEventListener("layout-changed", repaint);
 window.addEventListener("skeleton-changed", repaint);

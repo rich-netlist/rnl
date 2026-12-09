@@ -91,8 +91,8 @@ test.describe("on the web", () => {
         items: [
           "Fit to WindowF", "Zoom InCtrl++", "Zoom OutCtrl+-", "Color Scheme...",
           "Background", "Light", "Dark",
-          "Grid", "Show GridG", "", "None", "Dots", "Lines", "", "Axes", "", "Grid Settings...", "Show Names on Hover", "Show Roles on Hover", "Show UsagesCtrl+R", "Show Current DirectionsShift+R", "Show Registration Points", "Show FlylinesL", "Show Net NamesN", "Language", ...uiLanguages(repository).map((l) => l.name), "",
-          "Side Panels", "Library1", "Netlist2", "Hierarchy3", "Symbol4", "Usage5", "Not Drawn6", "Solve7", "", "Hide",
+          "Grid", "Show GridG", "", "None", "Dots", "Lines", "", "Axes", "", "Grid Settings...", "Show Names on Hover", "Show Roles on Hover", "Show UsagesCtrl+R", "Show Current DirectionsShift+R", "Show Registration Points", "Show FlylinesL", "Show Net NamesN", "Show Comment Marks", "Language", ...uiLanguages(repository).map((l) => l.name), "",
+          "Side Panels", "Library1", "Netlist2", "Hierarchy3", "Symbol4", "Usage5", "Not Drawn6", "Solve7", "Comments8", "", "Hide",
         ],
       },
     ]);
@@ -443,7 +443,7 @@ test.describe("with a native menu", () => {
       ["background-light", true], ["background-dark", false],
       ["toggle-netlist", true], ["toggle-problems", true], ["toggle-edit", false],
       ["toggle-grid", false], ["grid-none", true], ["grid-dots", false], ["grid-lines", false], ["grid-axes", false],
-      ["toggle-hover-names", true], ["toggle-hover-roles", false], ["toggle-usages", false], ["toggle-currents", false], ["toggle-origins", false], ["toggle-flylines", false], ["toggle-net-labels", false],
+      ["toggle-hover-names", true], ["toggle-hover-roles", false], ["toggle-usages", false], ["toggle-currents", false], ["toggle-origins", false], ["toggle-flylines", false], ["toggle-net-labels", false], ["toggle-comment-marks", true],
       ...uiLanguages(repository).map((l, i) => [`language-${l.lang}`, i === 0]),
       ["toggle-auto-include", true],
       ["toggle-layout", false],
@@ -458,7 +458,7 @@ test.describe("with a native menu", () => {
     expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining([["toggle-netlist", false], ["toggle-problems", false]]));
     expect(await page.evaluate(() => window.fakeShell.checks)).toEqual({
       ...Object.fromEntries(marks), "toggle-netlist": false, "toggle-problems": false,
-      ...Object.fromEntries(["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve"].map(name => [`panel-${name}`, false])),
+      ...Object.fromEntries(["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"].map(name => [`panel-${name}`, false])),
     });
     // Alt and F10 do nothing on the page
     await page.keyboard.press("Alt");

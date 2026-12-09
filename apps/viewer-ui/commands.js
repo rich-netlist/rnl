@@ -35,6 +35,7 @@ import { toggleUsages, toggleCurrents } from "./usages.js";
 import { toggleOrigins } from "./origins.js";
 import { toggleFlylines } from "./flylines.js";
 import { toggleNetLabels } from "./net-labels.js";
+import { toggleCommentMarks } from "./comment-marks.js";
 import { toggleLayout } from "./layout-frame.js";
 import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { netlistColors } from "./netlist-colors.js";
@@ -160,6 +161,7 @@ export function command(id, options = {}) {
     case "toggle-origins": return toggleOrigins();
     case "toggle-flylines": return toggleFlylines();
     case "toggle-net-labels": return toggleNetLabels();
+    case "toggle-comment-marks": return toggleCommentMarks();
     case "toggle-netlist": setSidebar($("app").classList.contains("sidebar-hidden")); break;
     case "toggle-problems": setProblems($("pane-netlist").classList.contains("problems-folded")); break;
     case "panel-hide": return setSidebar(false);
@@ -169,13 +171,14 @@ export function command(id, options = {}) {
     case "panel-symbol":
     case "panel-usages":
     case "panel-unplaced":
-    case "panel-solve": return showPane(id.slice("panel-".length));
+    case "panel-solve":
+    case "panel-comments": return showPane(id.slice("panel-".length));
     case "descend": return descend(selected, options);
     case "descend-new-window": return descend(selected, { newWindow: true });
     case "ascend": return ascend(options);
     case "edit-params": return editParameters();
     case "shortcuts": inform({ title: m("Keyboard Shortcuts"), paragraphs: [
-      m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
+      m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}${m(" 8: Comments.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
       m("Ctrl+R: Show Usages. Shift+R: Show Current Directions. F5: Reload the netlist."),
       m("G: Show Grid. L: Show Flylines. N: Show Net Names. These keys do not run while typing."),
       m("E or Enter: Open Subcircuit. Ctrl+E or Backspace: Up to Parent Level."),
@@ -349,7 +352,7 @@ function matches(e, spec) {
   if (key === "e" || key === "enter") return !ctrl && !e.altKey && e.shiftKey === parts.includes("Shift");
   // A letter written with Shift, such as Shift+R, needs it, so that the bare letter stays free.
   if (parts.includes("Shift") && /^[a-z]$/.test(key)) return !ctrl && !e.altKey && e.shiftKey;
-  if (/^[1-7]$/.test(key)) return !ctrl && !e.altKey && !e.shiftKey;
+  if (/^[1-8]$/.test(key)) return !ctrl && !e.altKey && !e.shiftKey;
   return !(ctrl || e.altKey) || !(key.length === 1 || key === "backspace");
 }
 

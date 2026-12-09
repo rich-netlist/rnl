@@ -264,6 +264,16 @@ body[data-background="dark"] .origin-marks { --origin-color: #ff6b9a; --usage-la
 /* View > Show Net Names (net-labels.js) */
 .net-labels { --net-label-color: #6b6b6b; --net-label-halo: white; }
 body[data-background="dark"] .net-labels { --net-label-color: #a8a8a8; --net-label-halo: black; }
+/* View > Show Comment Marks (comment-marks.js): the marks of the comments, in one colour of their own, no style rule of the drawing */
+.comment-marks { --comment-color: #7048e8; --comment-fill: rgba(112, 72, 232, 0.12); }
+body[data-background="dark"] .comment-marks { --comment-color: #9775fa; --comment-fill: rgba(151, 117, 250, 0.18); }
+.comment-marks path, .comment-marks rect, .comment-marks circle, .comment-marks ellipse { fill: none; stroke: var(--comment-color); stroke-width: 1.6px; }
+.comment-marks .fill { fill: var(--comment-fill); }
+.comment-marks path.head { fill: var(--comment-color); stroke-width: 1px; }
+.comment-marks text { fill: var(--comment-color); stroke: none; }
+.comment-marks g.resolved { opacity: 0.35; }
+.comment-marks g.focus path, .comment-marks g.focus rect, .comment-marks g.focus circle, .comment-marks g.focus ellipse { stroke-width: 3px; }
+.comment-marks g.focus { opacity: 1; }
 .usage-overlays, .constraint-box { --usage-label-bg: white; --usage-btn: #f2f2f5; --usage-btn-hover: #ffffff; --usage-btn-down: #d9d9e0; --usage-btn-line: #8a8a94; --usage-btn-line-hover: #4a4a54; }
 body[data-background="dark"] .usage-overlays, body[data-background="dark"] .constraint-box { --usage-label-bg: black; --usage-btn: #3a3a42; --usage-btn-hover: #4c4c56; --usage-btn-down: #26262c; --usage-btn-line: #9a9aa6; --usage-btn-line-hover: #d8d8e0; }
 .netlist-pane {
@@ -291,6 +301,32 @@ body[data-background="dark"] .usage-overlays, body[data-background="dark"] .cons
   grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
+/* the Comments view (comments-panel.js): a thread to a row, its comments under what it is about */
+.comments-pane {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.comments-options { padding: 4px 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.comments-list { overflow: auto; min-height: 0; }
+.comments-empty, .comments-note { margin: 10px; color: var(--muted); font-size: 12px; }
+.comments-subhead { padding: 8px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); border-top: 1px solid var(--line); }
+.comment-thread { padding: 6px 10px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.comment-thread:hover, .comment-thread:focus-visible { background: var(--select-line); outline: none; }
+.comment-thread.resolved { opacity: 0.65; }
+.comment-about { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 12px; }
+.comment-anchor { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace, var(--ui-cjk); font-weight: 600; overflow-wrap: anywhere; }
+.comment-anchor.level { font-family: inherit; }
+.comment-state { padding: 0 5px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 11px; }
+.comment-state.lost { color: var(--warning); }
+.comment-hint { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.comment { margin-top: 5px; }
+.comment.reply { margin-left: 12px; padding-left: 8px; border-left: 2px solid var(--line); }
+.comment-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--muted); font-size: 11px; }
+.comment-by { color: var(--fg); font-weight: 600; }
+.comment-where { margin-left: auto; color: var(--muted); }
+.comment-text { margin-top: 1px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.comment-more { padding: 0; border: 0; background: none; color: var(--accent); font-size: 11px; cursor: pointer; text-decoration: underline; }
 
 .vsplit, .hsplit {
   background: var(--bg);

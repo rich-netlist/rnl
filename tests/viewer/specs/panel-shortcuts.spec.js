@@ -1,12 +1,13 @@
 import { dialogGone, expect, test } from "../viewer.js";
 
-const panes = ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve"];
+const panes = ["files", "netlist", "hierarchy", "symbol", "usages", "unplaced", "solve", "comments"];
 
 for (const [resource, platform, key, pane] of [
   ["main.js", "web", "6", "unplaced"],
   ["commands.json", "web", "6", "unplaced"],
   ["commands.json", "desktop", "7", "solve"],
   ["commands.json", "web", "7", "solve"],
+  ["main.js", "desktop", "8", "comments"],
 ]) {
   test(`${platform}: startup preserves panel shortcut ${key} while ${resource} is loading`, async ({ page, viewer }) => {
     let release;

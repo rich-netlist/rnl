@@ -232,3 +232,43 @@ test('the preview of a solve in the browser is exported as it is drawn, from the
   const positions = (svg) => [...svg.matchAll(/transform="translate\(([^)]*)\)"/g)].map((t) => t[1]).sort();
   expect(positions(text)).toEqual(positions(drawn));
 });
+
+test('an exported image has none of the comments, whose marks the page draws on a layer of its own', async ({ page }) => {
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator('#menubar')).toBeVisible();
+  const commented = path.join(import.meta.dirname, '..', 'inputs', 'comments-04.sp');
+  await page.locator('#file-input').setInputFiles({ name: 'comments-04.sp', mimeType: 'text/plain', buffer: fs.readFileSync(commented) });
+  await page.waitForFunction(() => window.viewer.doc && !document.body.classList.contains('busy'));
+  // the web's core reads the comments, and the page draws their marks
+  await expect(page.locator('#canvas g.comment-marks > g.comment')).toHaveCount(3);
+  for (const command of ['export-svg', 'export-png']) {
+    const { bytes } = await exported(page, command);
+    if (command === 'export-svg') {
+      const text = bytes.toString();
+      expect(text.startsWith('<?xml')).toBe(true);
+      expect(text).not.toContain('comment');
+      expect(text).not.toContain('>tap<');
+    } else {
+      expect(bytes.subarray(1, 4).toString()).toBe('PNG');
+      // and no pixel of the comments' colour, which nothing else on this level has
+      const violet = await page.evaluate(async (data) => {
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, image.width, image.height).data;
+        let n = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+          if (b > 180 && r > 80 && r < 160 && g < 110) n++;
+        }
+        return n;
+      }, bytes.toString('base64'));
+      expect(violet).toBe(0);
+    }
+  }
+  // the page's own marks are there still
+  await expect(page.locator('#canvas g.comment-marks > g.comment')).toHaveCount(3);
+});

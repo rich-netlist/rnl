@@ -20,6 +20,7 @@ export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 /** The fixtures by name, and the files of the corpus they are built from. */
 export const FILES = {
   "15-chinese": "tests/conformance/cases-0.4/from-0.2/15-chinese.sp",
+  "comments-04": "tests/viewer/inputs/comments-04.sp",
   "usage-current": "tests/viewer/inputs/usage-current.sp",
   "verilog-a": "tests/viewer/inputs/resistor.va",
   "verilog": "tests/viewer/inputs/inverter.v",
