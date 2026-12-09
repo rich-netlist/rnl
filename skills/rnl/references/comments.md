@@ -66,3 +66,24 @@ rnl comment delete ID --into FILE
 - In a web page or Node, the npm package `@rich-netlist/runtime` makes the same changes with a request that has an `edit_comments` field ([tools.md](tools.md)).
 
 After a change, check the file as after any other ([tools.md](tools.md)): a comment that does not read is an error of the file.
+
+## In the viewers
+
+The web, desktop and local viewers show the comments of the circuit shown, and a person changes them there:
+
+- **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. They are never part of an exported image.
+- **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
+- **A new comment.** Edit › Comment on Selection (key C) writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it.
+- **The name** a person's comments go with is set in the panel, *Commenting as*; left empty, their comments have no `by`.
+
+An agent that shows the netlist in its browser panel with the local viewer ([tools.md](tools.md#the-local-viewer-in-an-agents-browser-panel)) can write a comment from the page, with the agent API of the page, `window.rnlViewer`, when the person is looking at it:
+
+```js
+await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: "#R1", by: "agent" });
+// { ok: true, result: { id: "k3f9ab", path: "amp.sp.comment.rnl", replies: [] } }
+```
+
+- `anchor` is a reference, name or net of the circuit shown, such as `"#R1"`, `"#R1:1"` (a pin), `"&vout"` or `"%dp1"`; `null` for the level; left out, the object selected.
+- `by` is the agent's own name. Left out, the comment has none. The page never signs an agent's comment with the person's name.
+- The comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: a comment file of the netlist, named as in *Where they go* (such as `amp.sp.comment.rnl`), when the page has one open, else the netlist shown. `path` in the result names it. Nothing is asked and no card is shown. A refusal comes back as `{ ok: false, reason, message }`; `result` is `null` when nothing was written because the netlist changed meanwhile: run it again.
+- To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page reads it again by itself and shows the change.
