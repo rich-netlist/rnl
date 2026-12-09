@@ -41,6 +41,8 @@
  *   of the shell's own file dialogs, translated, by their English. The page sets the check marks and enabled state again.
  * @property {() => Promise<Array<{code: string, lang: string, name: string, english?: string, matches: string[]}>>} [uiLanguages] The UI languages, English first, each with `english`, its name in English; without it the page reads locales/languages.json.
  * @property {(code: string) => Promise<Record<string, string>>} [uiCatalog] A UI language's catalog, {English: translation}; without it the page reads locales/<code>.json.
+ * @property {string[]} [systemLanguages] The languages the platform asks for, in its order, in place of the browser's
+ *   (`navigator.languages`) when the user has chosen none: in VS Code, the language VS Code is shown in.
  * @property {() => Promise<Record<string, string>>} [bundledFiles] Built-in package texts by path.
  * @property {() => Promise<Array<{name: string, version: string, path: string, description: string, builtin: boolean}>>} [publicPackages] Published package metadata for lookup hints.
  * @property {(pkg: {name: string, version: string}, signal?: AbortSignal) => Promise<object[]>} [includePackage] Include an exact published package.
@@ -334,10 +336,15 @@ export const downloads = () => shell.platform === "web";
 
 /**
  * Choose the shell and load it: shells/desktop.js when the page runs in the desktop viewer
- * (window.__TAURI__ is there), otherwise the shell that `?shell=NAME` names, "web" by default.
+ * (window.__TAURI__ is there), shells/vscode.js in the VS Code extension's webview (acquireVsCodeApi is there),
+ * otherwise the shell that `?shell=NAME` names, "web" by default.
  */
 export async function loadShell() {
-  const name = "__TAURI__" in window ? "desktop" : new URLSearchParams(location.search).get("shell") || "web";
+  const name = "__TAURI__" in window
+    ? "desktop"
+    : typeof acquireVsCodeApi === "function"
+      ? "vscode"
+      : new URLSearchParams(location.search).get("shell") || "web";
   if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`"${name}" is not the name of a shell.`);
   try {
     shell = (await import(`./shells/${name}.js`)).default;

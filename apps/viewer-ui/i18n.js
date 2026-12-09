@@ -141,7 +141,7 @@ async function locales(name) {
 
 /**
  * Take the languages and their catalogs, and show the interface in the saved language, else the one the
- * system asks for, else English. A language whose catalog cannot be read is left out, and the page
+ * system asks for (the shell's `systemLanguages`, else the browser's), else English. A language whose catalog cannot be read is left out, and the page
  * starts without it; without the list of languages, it starts in English alone (decision 0015: what
  * is missing shows in English). Resolves to a line that says what was left out, or null: in English in
  * every language, as every notice about translation itself, naming a language by its English name, and
@@ -166,7 +166,7 @@ export async function startI18n(shell, saved, save) {
   } catch {
     known = null;
   }
-  const wanted = languages.some((l) => l.code === saved) ? saved : preferredLanguage();
+  const wanted = languages.some((l) => l.code === saved) ? saved : preferredLanguage(host.systemLanguages);
   const failed = [];
   await Promise.all(languages.slice(1).filter((l) => !known || l.code === wanted).map(async (l) => {
     try {
@@ -181,7 +181,7 @@ export async function startI18n(shell, saved, save) {
     unavailable = `The interface could not load ${failed.map((l) => l.english || l.name).join(", ")}; it is offered in the other languages.`;
   }
   if (!languages.length || languages[0].code !== english.code) languages = [english, ...languages.filter((l) => l.code !== english.code)];
-  language = languages.some((l) => l.code === saved) ? saved : preferredLanguage();
+  language = languages.some((l) => l.code === saved) ? saved : preferredLanguage(host.systemLanguages);
   bindStatic();
   refresh();
   return unavailable;

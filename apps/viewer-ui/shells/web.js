@@ -14,6 +14,7 @@ import { append, m, setAttr } from "../i18n.js";
 // embedded viewer, and the viewer API, read the whole document (`build`).
 
 import { collect, collectFile, collectOutline, coreVersion, decodeText, fileResultFormat, startCore } from "../core/client.js";
+import { coreOptions, pageFile, solverSource } from "./worker-sources.js";
 import { removeOldStore } from "../result-cache.js";
 import { libraryStamps, outlinePaths, requestPath, textHash } from "../file-results.js";
 import { loadManifest, readManifest } from "../manifest.js";
@@ -73,7 +74,7 @@ const solver = await localSolver();
 async function browserSolver() {
   if (embed || solver) return null;
   try {
-    const response = await fetch(new URL("solver.json", location.href));
+    const response = await fetch(pageFile("solver.json"));
     const info = response.ok ? await response.json() : null;
     return info && typeof info.worker === "string" ? info : null;
   } catch {
@@ -102,13 +103,53 @@ let solverCallId = 0;
 // how the Worker's first load of the solver goes, while it goes (its last event `load`): a solve that joins a load that
 // another call began, such as Solve › Settings reading the table, is told it first; null when nothing loads
 let solverLoad = null;
+let solverStops = 0; // how many times the solver was stopped: a start under way then is given up
+let stoppedWhy = ""; // why it was stopped last
 /** Stop the solver's Worker, and with it the calls under way; the next call starts another. */
 function stopSolver(why = "the solver was stopped") {
+  solverStops += 1;
+  stoppedWhy = why;
   solverWorker?.terminate();
   solverWorker = null;
   solverLoad = null;
   for (const call of solverCalls.values()) call.reject(why);
   solverCalls.clear();
+}
+/**
+ * The solver's Worker, which the first call that needs it starts, from where the page starts it (worker-sources.js); a
+ * call that waited while another started it gets that one. Rejects with why when it could not be started, or when the
+ * solver was stopped meanwhile.
+ */
+async function startedSolver(info) {
+  if (solverWorker) return solverWorker;
+  const stops = solverStops;
+  let from;
+  try {
+    from = await solverSource(info.worker);
+  } catch (e) {
+    throw `the solver could not be started: ${e instanceof Error ? e.message : e}`;
+  }
+  if (stops !== solverStops) throw stoppedWhy;
+  if (solverWorker) return solverWorker;
+  const worker = new Worker(from, { type: "module" });
+  worker.onmessage = ({ data }) => {
+    if (data.load) {
+      solverLoad = data.load.phase === "ready" ? null : data.load;
+      return solveProgress?.({ event: "load", ...data.load });
+    }
+    const call = solverCalls.get(data.id);
+    if (!call) return;
+    if (data.event) return call.onEvent?.(data.event);
+    solverCalls.delete(data.id);
+    // (a load that failed is over: the next call loads again, and says so)
+    if (data.error !== undefined) {
+      solverLoad = null;
+      call.reject(data.error);
+    } else call.resolve(data.table ?? data.answer);
+  };
+  worker.onerror = (e) => stopSolver(`the solver could not be started${e.message ? `: ${e.message}` : ""}`);
+  solverWorker = worker;
+  return worker;
 }
 /**
  * A call to the solver's Worker, which a first call starts: `message` is `{ request }` (a solve) or `{ table: true }`;
@@ -119,37 +160,19 @@ function stopSolver(why = "the solver was stopped") {
  */
 function callSolver(info, message, onEvent) {
   return new Promise((resolve, reject) => {
-    if (!solverWorker) {
-      const worker = new Worker(new URL(info.worker, location.href), { type: "module" });
-      worker.onmessage = ({ data }) => {
-        if (data.load) {
-          solverLoad = data.load.phase === "ready" ? null : data.load;
-          return solveProgress?.({ event: "load", ...data.load });
-        }
-        const call = solverCalls.get(data.id);
-        if (!call) return;
-        if (data.event) return call.onEvent?.(data.event);
-        solverCalls.delete(data.id);
-        // (a load that failed is over: the next call loads again, and says so)
-        if (data.error !== undefined) {
-          solverLoad = null;
-          call.reject(data.error);
-        } else call.resolve(data.table ?? data.answer);
-      };
-      worker.onerror = (e) => stopSolver(`the solver could not be started${e.message ? `: ${e.message}` : ""}`);
-      solverWorker = worker;
-    }
-    const id = ++solverCallId;
-    solverCalls.set(id, { resolve, reject, onEvent });
-    solverWorker.postMessage({ id, ...message, size: info.bytes });
-    if (solverLoad) solveProgress?.({ event: "load", ...solverLoad });
+    startedSolver(info).then((worker) => {
+      const id = ++solverCallId;
+      solverCalls.set(id, { resolve, reject, onEvent });
+      worker.postMessage({ id, ...message, size: info.bytes });
+      if (solverLoad) solveProgress?.({ event: "load", ...solverLoad });
+    }, reject);
   });
 }
 let solveProgress = null; // the page's handler of the events of the solve under way
 
 const WARMUP = { entry: "/ready.sp", files: { "/ready.sp": "* Ready\n.end\n" }, svg: false };
 function warmCore() {
-  const worker = startCore();
+  const worker = startCore(coreOptions);
   const ready = worker.build(WARMUP);
   ready.catch(() => {}); // prepareViewer or the next build reports initialization failures.
   return { worker, ready };
