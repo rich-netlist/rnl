@@ -450,6 +450,15 @@ function clickAt(e) {
   else if (!blocked) clearSelection();
 }
 
+/** The box of an object of the level shown, in the drawing's pixels, from its hits; null when it is not drawn. */
+export function objectBox(k) {
+  if (!doc || k === null || k === undefined) return null;
+  const points = doc.levels[current].hits.filter((h) => h.objects.includes(k) && h.kind !== "flyline").flatMap((h) => h.points);
+  if (!points.length) return null;
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
 /** A double click, or a double tap: open the subcircuit instance there, or else fit the drawing. */
 function doubleAt(e) {
   const box = boxAt(doc && doc.levels[current], view, canvasPoint(e));

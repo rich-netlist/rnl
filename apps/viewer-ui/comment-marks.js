@@ -7,7 +7,7 @@
 // `paintCommentMarks` is called with the view by `paintUsages` (usages.js), which paints the page's other layers.
 
 import { setCheck } from "./commands.js";
-import { drawnComments } from "./comments.js";
+import { activeThread, drawnComments } from "./comments.js";
 import { current, doc } from "./state.js";
 import { load, save, svgElement } from "./util.js";
 
@@ -42,11 +42,21 @@ export function toggleCommentMarks() {
 /** Mark the thread of these comment ids as the one the panel points at; null for none. */
 export function focusCommentMarks(ids) {
   focused = ids ? new Set(ids) : null;
+  showFocus();
+}
+
+/** Mark the marks the panel points at, and those of the thread picked. */
+function showFocus() {
   if (!layer) return;
-  for (const g of layer.children) g.classList.toggle("focus", !!focused && focused.has(g.dataset.comment));
+  const on = activeThread();
+  for (const g of layer.children) {
+    g.classList.toggle("focus", !!focused && focused.has(g.dataset.comment));
+    g.classList.toggle("active", on !== null && g.dataset.thread === on);
+  }
 }
 
 window.addEventListener("comments-changed", () => { revision++; });
+window.addEventListener("comment-thread-active", showFocus);
 
 /** Make the marks of the level shown when something changed: `svg` null takes them away. */
 export function paintCommentMarks(svg) {
@@ -65,11 +75,12 @@ export function paintCommentMarks(svg) {
     for (const { thread, comment: c } of drawnComments(level).drawn) {
       const g = svgElement("g", { class: thread.resolved ? "comment resolved" : "comment" });
       g.dataset.comment = c.id ?? "";
+      g.dataset.thread = thread.root.id ?? "";
       for (const mark of c.marks) for (const el of markElements(mark, c.origin, level.scale)) g.append(el);
       layer.append(g);
     }
     drawn = [svg, doc, current, revision];
-    focusCommentMarks(focused && [...focused]);
+    showFocus();
   }
   if (layer.parentNode !== svg) svg.insertBefore(layer, svg.querySelector(":scope > .current-overlays"));
 }

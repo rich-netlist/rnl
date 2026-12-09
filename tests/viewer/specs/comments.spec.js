@@ -1,12 +1,18 @@
 // The comments of a level (2.10): their marks on a layer of the page's own (apps/viewer-ui/comment-marks.js), and the
-// Comments view of the side panel (comments-panel.js), from `Level.comments` as the core reads them. The fixture,
-// inputs/comments-04.sp, has a resolved thread of three on #R1, open comments on #R2, on the level and on the net b, one
-// whose anchor #R9 is not found and one whose anchor #R4 has no position.
+// Comments view of the side panel (comments-panel.js), a card to a thread (comment-card.js), from `Level.comments` as
+// the core reads them. The fixture, inputs/comments-04.sp, has a resolved thread of three on #R1, open comments on #R2,
+// on the level and on the net b, one whose anchor #R9 is not found and one whose anchor #R4 has no position.
 
 import { expect, test } from "../viewer.js";
 
 const marks = (page) => page.locator("#canvas g.comment-marks > g.comment");
-const threads = (page) => page.locator("#comments-list .comment-thread");
+const cards = (page) => page.locator("#comments-list .comment-card");
+
+/** Choose an item of the Filter menu of the Comments view. */
+async function filter(page, label) {
+  await page.locator("#comments-filter").click();
+  await page.locator(".comment-menu button", { hasText: new RegExp(`^${label}$`) }).click();
+}
 
 for (const platform of ["web", "desktop"]) {
   test.describe(`on the ${platform}`, () => {
@@ -29,18 +35,21 @@ for (const platform of ["web", "desktop"]) {
       expect(await page.locator("#canvas g.comment-marks").getAttribute("pointer-events")).toBe("none");
     });
 
-    test("Show resolved lists and draws a resolved thread, faint, and the choice is kept", async ({ page, viewer }) => {
+    test("Filter lists and draws the open, the resolved or all threads, a resolved one faint, and the choice is kept", async ({ page, viewer }) => {
       await viewer.open("comments-04", { platform });
       await page.evaluate(() => window.viewer.command("panel-comments"));
-      await expect(threads(page)).toHaveCount(5);
-      await page.locator("#comments-resolved").check();
-      await expect(threads(page)).toHaveCount(6);
+      await expect(cards(page)).toHaveCount(5);
+      await filter(page, "Resolved");
+      await expect(cards(page)).toHaveCount(1);
+      await expect(marks(page)).toHaveCount(1);
+      await filter(page, "All");
+      await expect(cards(page)).toHaveCount(6);
       await expect(marks(page)).toHaveCount(4);
       await expect(page.locator('#canvas g.comment.resolved[data-comment="c1"]')).toHaveCount(1);
+      await expect(page.locator("#comments-filter")).toHaveClass(/\bon\b/);
       await viewer.open("comments-04", { platform });
       await page.evaluate(() => window.viewer.command("panel-comments"));
-      await expect(page.locator("#comments-resolved")).toBeChecked();
-      await expect(threads(page)).toHaveCount(6);
+      await expect(cards(page)).toHaveCount(6);
     });
 
     test("View > Show Comment Marks starts on, hides the layer, and the choice is kept", async ({ page, viewer }) => {
@@ -63,52 +72,97 @@ for (const platform of ["web", "desktop"]) {
       await expect(marks(page)).toHaveCount(3);
     });
 
-    test("the Comments view lists the threads, the anchors not found under No target, and why marks are not drawn", async ({ page, viewer }) => {
+    test("the Comments view lists a card to a thread, the anchors not found under No target, and why marks are not drawn", async ({ page, viewer }) => {
       await viewer.open("comments-04", { platform });
       await expect(page.locator("#comments-tab-count")).toHaveText(" (5)");
       await page.keyboard.press("8");
       await expect(page.locator("#pane-comments")).toBeVisible();
-      await expect(page.locator("#comments-count")).toHaveText("5 open, 1 resolved");
+      // the open threads, as the tab counts them, and all of them
+      await expect(page.locator("#comments-count")).toHaveText("5 open · 6 comments");
       // in the core's order, by time; the threads whose anchors are found first, then those under No target
-      expect(await threads(page).locator(".comment-anchor").allTextContents()).toEqual(["#R2", "This level", "&b", "#R4", "#R9"]);
+      expect(await cards(page).locator(".comment-anchor").allTextContents()).toEqual(["#R2", "This level", "&b", "#R4", "#R9"]);
       await expect(page.locator("#comments-list .comments-subhead")).toHaveText("No target");
-      const lost = threads(page).last();
-      await expect(lost.locator(".comment-state")).toHaveText("no target");
+      const lost = cards(page).last();
+      await expect(lost.locator(".comment-about .comment-state")).toHaveText("no target");
       await expect(lost.locator(".comment-text")).toHaveText("Where did R9 go?");
-      const unplaced = threads(page).nth(3);
-      await expect(unplaced.locator(".comment-state")).toHaveText("not placed");
+      const unplaced = cards(page).nth(3);
+      await expect(unplaced.locator(".comment-about .comment-state")).toHaveText("not placed");
       await expect(unplaced.locator(".comment-hint")).toHaveText("#R4 has no position yet, so the marks of this thread are not drawn.");
-      const first = threads(page).first();
+      const first = cards(page).first();
       await expect(first.locator(".comment-by")).toHaveText("reviewer");
-      await expect(first.locator(".comment-time")).toHaveText("2026-12-07 10:05 UTC");
-      await expect(first.locator(".comment-where")).toHaveText("comments-04.sp:17");
+      await expect(first.locator(".comment-avatar")).toHaveText("R");
+      // the time short, in the user's zone; in full, as written, on pointing at it
+      await expect(first.locator(".comment-time")).toHaveAttribute("title", "2026-12-07 10:05 UTC");
+      await expect(first.locator(".comment-time")).not.toHaveText("");
+      // a comment with no name says so
+      await expect(cards(page).nth(2).locator(".comment-by")).toHaveText("No name");
       // the hints are in Problems, as the core gives them
       const codes = await page.evaluate(() => window.viewer.doc.diagnostics.map((d) => d.code));
       expect(codes).toEqual(expect.arrayContaining(["RNL2500", "RNL2501"]));
     });
 
-    test("a thread lists its replies in order, with their line breaks", async ({ page, viewer }) => {
+    test("a card lists its replies in order, set in, with their line breaks", async ({ page, viewer }) => {
       await viewer.open("comments-04", { platform });
       await page.evaluate(() => window.viewer.command("panel-comments"));
-      await page.locator("#comments-resolved").check();
-      const thread = threads(page).filter({ hasText: "Why 1k here?" });
-      await expect(thread.locator(".comment")).toHaveCount(3);
-      await expect(thread.locator(".comment.reply")).toHaveCount(2);
-      expect(await thread.locator(".comment-text").allTextContents()).toEqual(["Why 1k here?", "It sets the bias.\nChanged nothing.", "Fine."]);
-      await expect(thread.locator(".comment-anchor + .comment-state")).toHaveText("resolved");
+      await filter(page, "All");
+      const card = cards(page).filter({ hasText: "Why 1k here?" });
+      await expect(card.locator(".comment-entry")).toHaveCount(3);
+      await expect(card.locator(".comment-entry.reply")).toHaveCount(2);
+      expect(await card.locator(".comment-text").allTextContents()).toEqual(["Why 1k here?", "It sets the bias.\nChanged nothing.", "Fine."]);
+      await expect(card.locator(".comment-about .comment-state")).toHaveText("resolved");
     });
 
-    test("pointing at a thread marks its marks; picking it selects its anchor and shows its marks", async ({ page, viewer }) => {
+    test("pointing at a card marks its marks; picking it opens it, selects its anchor and marks its marks", async ({ page, viewer }) => {
       await viewer.open("comments-04", { platform });
       await page.evaluate(() => window.viewer.command("panel-comments"));
-      const thread = threads(page).first();
-      await thread.hover();
-      await expect(page.locator('#canvas g.comment.focus')).toHaveAttribute("data-comment", "c4");
-      await thread.click();
+      const card = cards(page).first();
+      await card.hover();
+      await expect(page.locator("#canvas g.comment.focus")).toHaveAttribute("data-comment", "c4");
+      await expect(card.locator(".comment-reply-box")).toHaveCount(0);
+      await card.click({ position: { x: 120, y: 12 } });
       await expect(page.locator("#selection b")).toHaveText("R2");
-      // the location goes to the record in the netlist
-      await thread.locator(".comment-where").click();
+      await expect(cards(page).first()).toHaveClass(/\bopen\b/);
+      await expect(cards(page).first().locator(".comment-reply-box")).toHaveCount(1);
+      await expect(page.locator("#canvas g.comment.active")).toHaveAttribute("data-comment", "c4");
+      // only one card is open: picking another closes it
+      await cards(page).nth(1).click({ position: { x: 120, y: 12 } });
+      await expect(page.locator("#comments-list .comment-card.open")).toHaveCount(1);
+      await expect(page.locator("#canvas g.comment.active")).toHaveAttribute("data-comment", "c5");
+      // the record in the netlist, from a comment's "…" menu
+      await cards(page).first().locator(".comment-more-button").click();
+      await page.locator(".comment-menu button", { hasText: "Show in the netlist (comments-04.sp:17)" }).click();
       await expect(page.locator("#pane-netlist")).toBeVisible();
+    });
+
+    test("Search finds threads by their words, names and anchors; Sort by position orders them top to bottom", async ({ page, viewer }) => {
+      await viewer.open("comments-04", { platform });
+      await page.evaluate(() => window.viewer.command("panel-comments"));
+      await page.locator("#comments-search-button").click();
+      await page.locator("#comments-search").fill("tap");
+      await expect(cards(page)).toHaveCount(1);
+      await expect(page.locator("#comments-count")).toHaveText("5 open · 6 comments · 1 shown");
+      await page.locator("#comments-search").fill("&B");
+      expect(await cards(page).locator(".comment-anchor").allTextContents()).toEqual(["&b"]);
+      await page.locator("#comments-search").press("Escape");
+      await expect(page.locator("#comments-search-row")).toBeHidden();
+      await expect(cards(page)).toHaveCount(5);
+      await page.locator("#comments-sort").click();
+      await page.locator(".comment-menu button", { hasText: "By position on the drawing" }).click();
+      // R2's box is above the net b's and the level's arrow; the threads with no place come last
+      const order = await cards(page).locator(".comment-anchor").allTextContents();
+      expect(order.slice(-2)).toEqual(["#R4", "#R9"]);
+      expect(order.indexOf("#R2")).toBeLessThan(order.indexOf("&b"));
+    });
+
+    test("Filter by who wrote them", async ({ page, viewer }) => {
+      await viewer.open("comments-04", { platform });
+      await page.evaluate(() => window.viewer.command("panel-comments"));
+      await filter(page, "All");
+      await filter(page, "agent");
+      expect(await cards(page).locator(".comment-text").first().textContent()).toBe("Why 1k here?");
+      await expect(cards(page)).toHaveCount(1);
+      await filter(page, "Everyone");
+      await expect(cards(page)).toHaveCount(6);
     });
   });
 }
@@ -124,4 +178,17 @@ test("a level with more marks than the layer draws leaves whole comments out, an
     return { drawn: drawn.map((d) => d.comment.id), skipped };
   });
   expect(result).toEqual({ drawn: ["x0", "x2"], skipped: 2 });
+});
+
+test("a comment's short time: the hour today, the day this year, the date before", async ({ page, viewer }) => {
+  await viewer.open("comments-04", { platform: "web" });
+  const shown = await page.evaluate(async () => {
+    const { shortTime } = await import("./comment-card.js");
+    const now = new Date("2026-12-09T12:00:00Z");
+    return [shortTime("2026-12-09T11:30Z", now), shortTime("2026-03-01T08:00Z", now), shortTime("2025-03-01T08:00Z", now), shortTime("soon", now)];
+  });
+  expect(shown[0]).toMatch(/\d\d:\d\d/);
+  expect(shown[1]).toMatch(/Mar/);
+  expect(shown[2]).toMatch(/2025/);
+  expect(shown[3]).toBe("soon");
 });
