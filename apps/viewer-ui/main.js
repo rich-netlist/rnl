@@ -36,6 +36,7 @@ import { renderUnplaced } from "./unplaced.js";
 import { startCommentMarks } from "./comment-marks.js";
 import { startComments } from "./comments.js";
 import { startCommentActions } from "./comment-actions.js";
+import "./comment-float.js";
 import { setSemanticsOnly, setRnlOnly } from "./text.js";
 import { $, load, save, startSettings } from "./util.js";
 

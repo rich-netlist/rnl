@@ -42,8 +42,10 @@ test("the reasons a command is not run", async ({ page, viewer }) => {
   expect(await run(page, "fit", { x: 1 })).toMatchObject({ ok: false, reason: "invalid-args" });
   expect(await run(page, "go-level", {})).toMatchObject({ ok: false, reason: "invalid-args" });
   expect(await run(page, "go-level", { name: 3 })).toMatchObject({ ok: false, reason: "invalid-args" });
-  // a path from an agent: no shell takes one yet
-  expect(await run(page, "save-as", { path: "out.sp" })).toMatchObject({ ok: false, reason: "refused" });
+  // a path from an agent: only the local program's shell takes one (apps/local/tests/local.spec.mjs)
+  expect(await run(page, "save-as", { path: "/out.sp" })).toMatchObject({ ok: false, reason: "refused" });
+  // a path is a string
+  expect(await run(page, "save-as", { path: 3 })).toMatchObject({ ok: false, reason: "invalid-args" });
   // the side panel hidden: Side Panels › Hide is greyed
   expect(await run(page, "toggle-netlist")).toMatchObject({ ok: true });
   expect(await run(page, "panel-hide")).toMatchObject({ ok: false, reason: "disabled" });
@@ -108,6 +110,24 @@ test("set-setting changes the settings it names, and no others", async ({ page, 
   expect(await run(page, "set-setting", { key: "grid", value: { style: "squares" } })).toMatchObject({ ok: false, reason: "invalid-args" });
   expect(await run(page, "set-setting", { key: "background", value: "blue" })).toMatchObject({ ok: false, reason: "invalid-args" });
   expect(await run(page, "set-setting", { key: "recent-files", value: [] })).toMatchObject({ ok: false, reason: "invalid-args" });
+});
+
+test("set-setting changes the solver's settings as Solve › Settings keeps them, after the solver checks them", async ({ page, viewer }) => {
+  await viewer.open("T4-miller-conflicts", DESKTOP);
+  expect(await run(page, "set-setting", { key: "solver", value: { seconds: 5 } })).toEqual({ ok: true, result: { solver: { seconds: 5 } } });
+  expect((await state(page)).settings.solver).toEqual({ seconds: 5 });
+  // the default again: nothing kept
+  expect(await run(page, "set-setting", { key: "solver", value: { seconds: null } })).toEqual({ ok: true, result: { solver: {} } });
+  expect(await run(page, "set-setting", { key: "solver", value: { no_such_setting: 1 } })).toMatchObject({ ok: false, reason: "invalid-args" });
+  // what the solver refuses, in its words, and nothing kept
+  await page.evaluate(() => (window.fakeShell.settingErrors = [{ key: "seconds", message: "seconds must be at most 3600." }]));
+  const refused = await run(page, "set-setting", { key: "solver", value: { seconds: 99999 } });
+  expect(refused).toMatchObject({ ok: false, reason: "invalid-args" });
+  expect(refused.message).toContain("seconds must be at most 3600.");
+  expect((await state(page)).settings.solver).toEqual({});
+  expect(await run(page, "set-setting", { key: "timeall", value: 30 })).toEqual({ ok: true, result: { timeall: 30 } });
+  expect(await run(page, "set-setting", { key: "timeall", value: -1 })).toMatchObject({ ok: false, reason: "invalid-args" });
+  expect(await run(page, "set-setting", { key: "timeall", value: null })).toEqual({ ok: true, result: { timeall: null } });
 });
 
 test("a solve is done when run gives its answer, and the listeners hear of it", async ({ page, viewer }) => {

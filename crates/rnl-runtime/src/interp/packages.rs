@@ -238,8 +238,15 @@ impl Interp<'_> {
             EffKey::Alone(u) if self.package_main == Some(u) => u,
             EffKey::Alone(_) => return None,
         };
-        if !self.include_std || self.units[root].uses.iter().any(|decl| decl.in_header && decl.name == STANDARD_PACKAGE)
-        {
+        // nor when the main file's header record writes the standard package, or the header record
+        // of a file it includes, which fills it in (16.3)
+        let writes = |u: UnitId| self.units[u].uses.iter().any(|decl| decl.in_header && decl.name == STANDARD_PACKAGE);
+        let filled = matches!(key, EffKey::Level(_))
+            && self
+                .included_into(0)
+                .iter()
+                .any(|&f| self.units[self.level_unit[f]].ok && self.file_ok(f) && writes(self.level_unit[f]));
+        if !self.include_std || writes(root) || filled {
             return None;
         }
         let language = self.version_of(Some(unit));
@@ -284,7 +291,9 @@ impl Interp<'_> {
     }
 
     /// The uses on a chain, in the order of nearness: the standard package at the root, then
-    /// level by level the USE-PACKAGEs of the header record (at the root) and of the level (16.3).
+    /// level by level the USE-PACKAGEs of the header record (at the root), those of the header
+    /// records of the files included into the level that fill in for it, and those of the level
+    /// (16.3).
     fn uses_on(&mut self, key: EffKey) -> Vec<Use> {
         let standard = STANDARD_PACKAGE;
         let mut uses = Vec::new();
@@ -301,18 +310,22 @@ impl Interp<'_> {
                 if !self.file_ok(level) {
                     chain.clear();
                 }
+                let mut late = Vec::new();
                 for lv in chain {
                     let unit = &self.units[self.level_unit[lv]];
                     if !unit.ok {
                         continue;
                     }
-                    for header in [true, false] {
-                        for d in unit.uses.iter().filter(|d| d.in_header == header) {
-                            let at = if header { At::Root } else { At::Level(lv) };
-                            uses.push(Use { decl: Some(d.clone()), unit: d.pkg, at, name: d.name.clone() });
-                        }
+                    for d in unit.uses.iter().filter(|d| d.in_header) {
+                        uses.push(Use { decl: Some(d.clone()), unit: d.pkg, at: At::Root, name: d.name.clone() });
+                    }
+                    late.extend(self.fill_in(lv, &mut uses));
+                    let unit = &self.units[self.level_unit[lv]];
+                    for d in unit.uses.iter().filter(|d| !d.in_header) {
+                        uses.push(Use { decl: Some(d.clone()), unit: d.pkg, at: At::Level(lv), name: d.name.clone() });
                     }
                 }
+                self.tell_late_fill_ins(late);
                 // a version of the standard package that a header record on the chain pins comes
                 // first (16.3): it stands in the place of the one of the file's language version,
                 // so that the packages at the root are in the order of the series in effect. An
@@ -333,6 +346,83 @@ impl Interp<'_> {
         self.tell_missing_std(key, &uses);
         self.tell_std_alias(key, &uses);
         uses
+    }
+
+    /// The header records of the files included into the level `lv` fill in for it (16.3): each of
+    /// their USE-PACKAGEs counts as written in the level's header record, after its own, for a
+    /// package name of which no package is in effect there yet, the files in the order of reading.
+    /// Gives the later ones of a name that another version filled in before, each with the one
+    /// that filled it in.
+    fn fill_in(&self, lv: LevelId, uses: &mut Vec<Use>) -> Vec<(LevelId, UseDecl, UseDecl)> {
+        let unit = &self.units[self.level_unit[lv]];
+        let start = uses.len();
+        let mut late = Vec::new();
+        for &f in self.included_into(lv) {
+            let file = &self.units[self.level_unit[f]];
+            if !file.ok || !self.file_ok(f) {
+                continue;
+            }
+            for d in file.uses.iter().filter(|d| d.in_header) {
+                // a USE-PACKAGE of the level itself is in effect there, nearer than any root
+                if unit.uses.iter().any(|own| !own.in_header && own.name == d.name) {
+                    continue;
+                }
+                match uses.iter().rposition(|u| u.name == d.name) {
+                    None => uses.push(Use { decl: Some(d.clone()), unit: d.pkg, at: At::Root, name: d.name.clone() }),
+                    Some(i) if i >= start && !self.same_package(&uses[i], d) => {
+                        late.push((lv, uses[i].decl.clone().expect("a file's USE-PACKAGE"), d.clone()));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        late
+    }
+
+    /// Whether a USE-PACKAGE brings in the same package as a use (16.3): the same package file,
+    /// or the same version of it, neither of them inline.
+    fn same_package(&self, u: &Use, d: &UseDecl) -> bool {
+        if u.unit.is_some() && u.unit == d.pkg {
+            return true;
+        }
+        let inline = |unit: Option<UnitId>| unit.is_some_and(|p| self.units[p].embedded);
+        if inline(u.unit) || inline(d.pkg) {
+            return false;
+        }
+        let version = |unit: Option<UnitId>, decl: Option<&UseDecl>| {
+            unit.map(|p| self.pkg_ver(p)).or_else(|| decl.and_then(|d| d.version.clone()))
+        };
+        version(u.unit, u.decl.as_ref()) == version(d.pkg, Some(d))
+    }
+
+    /// A hint for each USE-PACKAGE of an included file's header record that does not fill in for the
+    /// level that includes it, as one of another version of its name, of a file read before, did
+    /// (16.3); once for each.
+    fn tell_late_fill_ins(&mut self, late: Vec<(LevelId, UseDecl, UseDecl)>) {
+        for (lv, first, later) in late {
+            if !self.fill_in_reported.insert((lv, later.unit, later.rec, later.offset)) {
+                continue;
+            }
+            let file = |s: &Self, d: &UseDecl| {
+                d.rec.map_or_else(String::new, |r| crate::host::file_name(&s.recs[r].loc(0).file).to_string())
+            };
+            let version = |s: &Self, d: &UseDecl| match d.pkg {
+                Some(p) if s.units[p].embedded => "an inline package".to_string(),
+                Some(p) => format!("version {}", s.pkg_ver(p)),
+                None => d.version.as_deref().map_or_else(|| "no version".to_string(), |v| format!("version {v}")),
+            };
+            let message = format!(
+                "the header record of {} uses package {}, {}, which does not take effect in {}: {} of {}, an included file read before, fills it in there (16.3)",
+                file(self, &later),
+                later.name,
+                version(self, &later),
+                self.doc.levels[lv].name,
+                version(self, &first),
+                file(self, &first),
+            );
+            let loc = self.rec_loc(later.rec, later.offset);
+            self.diag_in(Severity::Hint, codes::PACKAGE_FILL_IN_TAKEN, message, loc, "");
+        }
     }
 
     fn tell_std_alias(&mut self, key: EffKey, uses: &[Use]) {

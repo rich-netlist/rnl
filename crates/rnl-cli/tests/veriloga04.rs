@@ -258,3 +258,24 @@ fn the_solver_writes_nothing_in_a_verilog_a_file() {
     assert_eq!(std::fs::read_to_string(dir.join("out").join("vco.va")).unwrap(), VCO);
     assert!(std::fs::read_to_string(dir.join("out").join("t.scs")).unwrap().contains("type=\"generated\""));
 }
+
+#[test]
+fn the_header_package_of_a_verilog_a_file_fills_in_for_the_level_that_brings_it_in() {
+    // the main file uses no package p: the one the Verilog-A file's header record uses counts as
+    // written in the main file's header record, as for any included file (2.9, 16.3)
+    let header = "// @RNL(type=\"header\") { @VERSION(\"0.4\")}";
+    assert!(VCO.starts_with(header));
+    let vco = VCO.replacen(
+        header,
+        "// @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"p\", version=\"1.0\", path=\"p.rnl\") }",
+        1,
+    );
+    let package = "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"p\", version=\"1.0\") }\n\
+                   @RNL { $P_STYLE = @DEFINE-STYLE { } }\n";
+    let main = "// t\n// @RNL(type=\"header\") { @VERSION(\"0.4\")}\nahdl_include \"vco.va\"\n\
+                I1 (ctl out vdd 0) vco\n// @RNL { %e = $P_STYLE }\n";
+    let files = MemoryProvider::new().with("t.scs", main).with("vco.va", &vco).with("p.rnl", package);
+    let r = interpret_file(Path::new("t.scs"), None, &files, &Options { std: false, ..Options::default() }).unwrap();
+    assert!(holds(&r), "{:?}", r.diagnostics().iter().map(|d| r.sink.render(d)).collect::<Vec<_>>());
+    assert_eq!(symbol(&r, "I1"), "%vco");
+}

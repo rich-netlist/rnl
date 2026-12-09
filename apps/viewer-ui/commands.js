@@ -37,6 +37,7 @@ import { toggleOrigins } from "./origins.js";
 import { toggleFlylines } from "./flylines.js";
 import { toggleNetLabels } from "./net-labels.js";
 import { toggleCommentMarks } from "./comment-marks.js";
+import { commentOnSelection } from "./comment-actions.js";
 import { toggleLayout } from "./layout-frame.js";
 import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { netlistColors } from "./netlist-colors.js";
@@ -108,7 +109,8 @@ export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend
 /**
  * The commands that start something that goes on after `command` gives back: a dialog for the person, a solve, a
  * reading. `command` gives nothing for them, so that the menus, the keys and `window.viewer.command` (whose callers,
- * the tests among them, go on to answer the dialog) do not wait on them; the agent API waits (`runCommand`).
+ * the tests among them, go on to answer the dialog) do not wait on them; the agent API waits (`runCommand`). A command
+ * added that opens a dialog, solves or reads goes into this list too.
  */
 const GOES_ON = new Set([
   "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
@@ -203,6 +205,7 @@ export function runCommand(id, options = {}) {
     case "descend-new-window": return descend(selected, { newWindow: true });
     case "ascend": return ascend(options);
     case "edit-params": return editParameters();
+    case "comment-selection": return commentOnSelection();
     case "shortcuts": inform({ title: m("Keyboard Shortcuts"), paragraphs: [
       m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}${m(" 8: Comments.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
       m("Ctrl+R: Show Usages. Shift+R: Show Current Directions. F5: Reload the netlist."),

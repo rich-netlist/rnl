@@ -10,9 +10,9 @@
         { "id": "add-path-subfolders", "label": "Add Folder to &PATH (with Sub-folders)...", "platforms": ["desktop"], "with": "pathPackages", "agent": { "args": { "path": "path" } } },
         { "id": "include-library", "label": "Include Public Pac&kage...", "platforms": ["web"], "agent": "person" },
         { "id": "open-url", "label": "Open &URL...", "platforms": ["web"], "agent": "person" },
-        { "id": "open-project", "label": "Open Projec&t...", "agent": { "args": { "path": "path" } } },
+        { "id": "open-project", "label": "Open Projec&t...", "agent": "person" },
         { "id": "load-manifest", "label": "Load &Manifest...", "platforms": ["web"], "agent": "person" },
-        { "id": "open-library", "label": "Open Librar&y Folder...", "with": "pickLibrary", "agent": { "args": { "path": "path" } } },
+        { "id": "open-library", "label": "Open Librar&y Folder...", "with": "pickLibrary", "agent": "person" },
         { "id": "load-clipboard", "label": "Load from &Clipboard...", "keys": ["Ctrl+Shift+V"], "agent": "person" },
         { "id": "reload", "label": "&Reload", "keys": ["F5"], "agent": "run" },
         { "id": "toggle-reload-changed", "label": "Reload Changed Files Auto&matically", "check": true, "platforms": ["desktop"], "agent": "run" },
@@ -53,7 +53,9 @@
         { "id": "descend", "label": "Open &Subcircuit", "keys": ["E", "Enter"], "page": true, "agent": "run" },
         { "id": "descend-new-window", "label": "Open Subcircuit in New &Window", "keys": ["Shift+E", "Shift+Enter"], "page": true, "agent": "person" },
         { "id": "ascend", "label": "&Up to Parent Level", "keys": ["Ctrl+E", "Backspace"], "page": true, "agent": "run" },
-        { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" }
+        { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" },
+        "-",
+        { "id": "comment-selection", "label": "Co&mment on Selection...", "keys": ["C"], "page": true, "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?" } } }
       ]
     },
     {

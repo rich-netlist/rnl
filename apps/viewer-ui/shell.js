@@ -51,6 +51,13 @@
  *   The items of PATH have `searchPath`, and `searched` is the folders PATH searches, in order (the `dirs` of each
  *   `pathPackages` answer): a shell whose core does not read the disk gives them to it as folders, not in the pool.
  * @property {() => Promise<string | null>} [pickPath] Pick a desktop search directory.
+ * @property {(path: string, kind: "file" | "folder" | "write") => Promise<string>} [agentPath] A path an agent gave a
+ *   command (agent-api.js), as the platform resolves it, when it is below a folder allowed already; rejects with why not.
+ *   Only a shell that checks it has it (the local program's).
+ * @property {(path: string, overwrite: boolean) => void} [agentChoose] Give the command an agent runs next the path
+ *   `agentPath` gave, in place of the chooser; `overwrite`, whether a file that is there is replaced.
+ * @property {() => { used: boolean, exists: string | null }} [agentChosen] The command is done: whether it took the
+ *   path, and the file it did not replace, for want of `overwrite`.
  * @property {(dir: string, subfolders?: boolean) => Promise<string[] | { files: string[], dirs?: string[], truncated?: boolean }>} [pathPackages] Package and netlist paths in a PATH directory (desktop, and the local program's page), with those of its sub-folders when asked, and the folders lookup searches for it, in order (`dirs`, rnl_files::walk).
  * @property {(path: string) => { source: Source, read?: () => Promise<File> }} [pathItem] A file of a PATH directory as the Library searches and opens it, for a shell that reads it itself; without it, the shell builds from the path.
  * @property {(source: Source) => object} [poolItem] A web source's entry as a searchable file.
