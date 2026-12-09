@@ -61,6 +61,7 @@ fn add(anchor: Option<&str>, text: &str, marks: &[&str]) -> CommentOp {
         text: text.into(),
         by: Some("reviewer".into()),
         marks: marks.iter().map(|m| m.to_string()).collect(),
+        marks_at: None,
     }
 }
 
@@ -260,6 +261,7 @@ fn a_comment_goes_at_the_end_of_its_level_or_names_a_subcircuit_with_scope() {
         text: "check".into(),
         by: None,
         marks: Vec::new(),
+        marks_at: None,
     };
     let op = at(Some("CELL"), None);
     let (text, id) = edit(&files, "/w/amp.sp", &op, 1).unwrap();
@@ -364,9 +366,100 @@ fn ops_are_read_from_json() {
             text: "why".into(),
             by: None,
             marks: vec!["@LINE {(0, 0) (1, 1)}".into()],
+            marks_at: None,
         }
     );
     let op: CommentOp = serde_json::from_str(r#"{"op": "set-status", "id": "k3f9x2", "status": "resolved"}"#).unwrap();
     assert_eq!(op, CommentOp::SetStatus { id: "k3f9x2".into(), status: "resolved".into() });
     assert!(serde_json::from_str::<CommentOp>(r#"{"op": "delete-comment", "id": "a", "extra": 1}"#).is_err());
+}
+
+/// A comment on `anchor` with `marks` in the coordinates of the level.
+fn add_in_scene(anchor: Option<&str>, marks: &[&str]) -> CommentOp {
+    match add(anchor, "here", marks) {
+        CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => {
+            CommentOp::AddComment { level, scope, anchor, text, by, marks, marks_at: Some("scene".into()) }
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn marks_in_the_coordinates_of_the_level_are_written_as_offsets_from_the_anchor() {
+    // M1 is drawn at (10, 20): the marks are written from there, and drawn where they were given
+    let placed = AMP.replace("#M1 @PLACE(0, 0)", "#M1 @PLACE(10, 20)");
+    let files = MemoryProvider::new().with("/w/amp.sp", &placed);
+    let marks = [
+        "@RECTANGLE(fill=\"fillcolor\", fillcolor=\"#ff0000\") {(8, 18) (16.5, 24)}",
+        "(12, 26) @TEXT(\"here (see)\")",
+    ];
+    let (text, id) = edit(&files, "/w/amp.sp", &add_in_scene(Some("#M1"), &marks), 1).unwrap();
+    assert!(text.contains("@RECTANGLE(fill=\"fillcolor\", fillcolor=\"#ff0000\") {(-2, -2) (6.5, 4)};"), "{text}");
+    assert!(text.contains("(2, 6) @TEXT(\"here (see)\")"), "{text}");
+    let read =
+        rnl_view::interpret("/w/amp.sp", None, &MemoryProvider::new().with("/w/amp.sp", &text), &Options::default())
+            .unwrap();
+    let comment = read.model.levels.iter().flat_map(|lv| &lv.comments).find(|c| c.id.as_deref() == Some(&id)).unwrap();
+    let origin = comment.origin.unwrap();
+    let drawn: Vec<(f64, f64)> =
+        comment.marks.iter().flat_map(|m| &m.points).map(|p| (p.0 + origin.0, p.1 + origin.1)).collect();
+    assert_eq!(drawn, [(8.0, 18.0), (16.5, 24.0), (12.0, 26.0)]);
+    // "anchor", the default, writes them as they are
+    let op = match add_in_scene(Some("#M1"), &marks) {
+        CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => {
+            CommentOp::AddComment { level, scope, anchor, text, by, marks, marks_at: Some("anchor".into()) }
+        }
+        _ => unreachable!(),
+    };
+    let (text, _) = edit(&files, "/w/amp.sp", &op, 1).unwrap();
+    assert!(text.contains("{(8, 18) (16.5, 24)}"), "{text}");
+}
+
+#[test]
+fn marks_in_the_coordinates_of_the_level_on_a_net_or_the_level_are_written_as_given() {
+    // a net and the level are drawn from (0, 0): the marks keep their text
+    let files = files(&comment_file("amp.sp", "spice").unwrap());
+    let entry = "/w/amp.sp.comment.rnl";
+    for anchor in [Some("&d"), None] {
+        let (text, _) = edit(&files, entry, &add_in_scene(anchor, &["@LINE {(3,4) (5, 6)}"]), 1).unwrap();
+        assert!(text.contains("@LINE {(3,4) (5, 6)}"), "{text}");
+    }
+}
+
+#[test]
+fn marks_in_the_coordinates_of_the_level_need_an_anchor_with_a_position() {
+    // X1 has no position: its marks cannot be made offsets, and nothing is written
+    let files = files(&comment_file("amp.sp", "spice").unwrap());
+    let entry = "/w/amp.sp.comment.rnl";
+    let op = add_in_scene(Some("#X1"), &["@LINE {(0, 0) (1, 1)}"]);
+    assert_eq!(code(edit(&files, entry, &op, 1)), codes::WRITEBACK_COMMENT_NO_ORIGIN.to_string());
+    let op = add_in_scene(Some("#NOPE"), &["@LINE {(0, 0) (1, 1)}"]);
+    assert_eq!(code(edit(&files, entry, &op, 1)), codes::WRITEBACK_COMMENT_NO_ORIGIN.to_string());
+    // without marks there is nothing to place, and the comment is written
+    assert!(edit(&files, entry, &add_in_scene(Some("#X1"), &[]), 1).is_ok());
+    // a place other than anchor or scene is refused
+    let op = match add_in_scene(Some("#M1"), &[]) {
+        CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => {
+            CommentOp::AddComment { level, scope, anchor, text, by, marks, marks_at: Some("page".into()) }
+        }
+        _ => unreachable!(),
+    };
+    assert_eq!(code(edit(&files, entry, &op, 1)), codes::EDIT_FIELD_INVALID.to_string());
+}
+
+#[test]
+fn marks_in_the_coordinates_of_the_level_with_a_point_not_of_two_numbers_are_refused() {
+    // a point with a name, an expression or `_` in it cannot be moved by the anchor's origin:
+    // nothing is written
+    let placed = AMP.replace("#M1 @PLACE(0, 0)", "#M1 @PLACE(10, 20)");
+    let files = MemoryProvider::new().with("/w/amp.sp", &placed);
+    for mark in ["@LINE {(10, $Y) (12, 22)}", "@LINE {(10, 1+2) (12, 22)}", "@LINE {(10, 20) (_, 22)}"] {
+        match edit(&files, "/w/amp.sp", &add_in_scene(Some("#M1"), &[mark]), 1) {
+            Err(Failure::Refused(r)) => {
+                assert_eq!(r.code, codes::EDIT_FIELD_INVALID);
+                assert!(r.message.contains("is not two numbers"), "{}", r.message);
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+    }
 }

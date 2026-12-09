@@ -31,6 +31,8 @@ pub(crate) struct CommentArgs {
     pub by: Option<String>,
     /// `--mark GRAPHIC`, in order.
     pub marks: Vec<String>,
+    /// `--marks-at anchor|scene`: where the points of the marks are.
+    pub marks_at: Option<String>,
     /// The options given, as written.
     given: Vec<&'static str>,
 }
@@ -45,6 +47,7 @@ impl CommentArgs {
             "--anchor" => ("--anchor", "--anchor needs a reference, such as #M1"),
             "--by" => ("--by", "--by needs a name"),
             "--mark" => ("--mark", "--mark needs a graphic, such as '@RECTANGLE {(-2, -3) (10, 6)}'"),
+            "--marks-at" => ("--marks-at", "--marks-at needs anchor or scene"),
             _ => return Ok(false),
         };
         let value = rest.next().ok_or_else(|| needs(what))?;
@@ -54,6 +57,7 @@ impl CommentArgs {
             "--scope" => self.scope = Some(value),
             "--anchor" => self.anchor = Some(value),
             "--by" => self.by = Some(value),
+            "--marks-at" => self.marks_at = Some(value),
             _ => self.marks.push(value),
         }
         self.given.push(name);
@@ -157,6 +161,7 @@ impl CommentArgs {
                 text,
                 by: self.by.clone(),
                 marks: self.marks.clone(),
+                marks_at: self.marks_at.clone(),
             },
             "reply" => CommentOp::Reply { to: id, text, by: self.by.clone() },
             "resolve" => CommentOp::SetStatus { id, status: "resolved".into() },

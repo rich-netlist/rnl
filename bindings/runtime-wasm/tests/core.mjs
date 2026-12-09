@@ -532,6 +532,12 @@ test("editComments writes one change into a comment file, through the core and t
     e.message.startsWith("RNL8412 writeback-comment-not-found: no comment record has the id zzzzzz");
   assert.throws(() => core.editComments(missing), notFound);
   assert.throws(() => core.commentFile("amp.sp", "verilog"), (e) => e.code === "RNL8602");
+  // marks in the coordinates of the level are made offsets from where the anchor is drawn, M1 at
+  // (0, 0) here; an anchor with no position is refused
+  const inScene = { op: "add-comment", anchor: "#M1", text: "here", marks: ["@LINE {(1, 2) (3, 4)}"], marks_at: "scene" };
+  assert.match(core.editComments(commenting(review, inScene, 3)).text, /@LINE \{\(1, 2\) \(3, 4\)\}/);
+  const nowhere = { ...inScene, anchor: "#X9" };
+  assert.throws(() => core.editComments(commenting(review, nowhere, 3)), (e) => e.code === "RNL8419");
   assert.throws(() => core.editComments(untitled), /the request is not a comment change/);
   assert.throws(() => core.build(commenting(review, add, 1)), /the request is not a build without parts/);
   const worker = startCore();
