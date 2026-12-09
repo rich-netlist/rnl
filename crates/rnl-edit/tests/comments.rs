@@ -446,3 +446,20 @@ fn marks_in_the_coordinates_of_the_level_need_an_anchor_with_a_position() {
     };
     assert_eq!(code(edit(&files, entry, &op, 1)), codes::EDIT_FIELD_INVALID.to_string());
 }
+
+#[test]
+fn marks_in_the_coordinates_of_the_level_with_a_point_not_of_two_numbers_are_refused() {
+    // a point with a name, an expression or `_` in it cannot be moved by the anchor's origin:
+    // nothing is written
+    let placed = AMP.replace("#M1 @PLACE(0, 0)", "#M1 @PLACE(10, 20)");
+    let files = MemoryProvider::new().with("/w/amp.sp", &placed);
+    for mark in ["@LINE {(10, $Y) (12, 22)}", "@LINE {(10, 1+2) (12, 22)}", "@LINE {(10, 20) (_, 22)}"] {
+        match edit(&files, "/w/amp.sp", &add_in_scene(Some("#M1"), &[mark]), 1) {
+            Err(Failure::Refused(r)) => {
+                assert_eq!(r.code, codes::EDIT_FIELD_INVALID);
+                assert!(r.message.contains("is not two numbers"), "{}", r.message);
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+}

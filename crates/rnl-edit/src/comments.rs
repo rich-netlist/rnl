@@ -507,7 +507,7 @@ fn origin(read: &rnl_runtime::Interpretation, id: &str, anchor: Option<&str>) ->
 }
 
 /// The mark `mark`, a statement of RNL, with each of its points moved by `by`; the rest of it as it
-/// is written.
+/// is written, a reference too. Refused when a point is not two numbers, as it could not be moved.
 fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
     const OPEN: &str = "@RNL { ";
     let wrapped = format!("{OPEN}{mark} }}");
@@ -521,7 +521,15 @@ fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
     let body = ast.body.as_ref().filter(|_| ast.error.is_none()).ok_or_else(not_a_mark)?;
     let mut points = Vec::new();
     for m in &body.members {
-        points_of(m, &mut points);
+        // a point the reader cannot read, such as `(10, $Y)`, is an error of its member
+        points_of(m, &mut points).map_err(|message| {
+            refused(
+                codes::EDIT_FIELD_INVALID,
+                format!(
+                    "a point of the mark `{mark}` is not two numbers: with marks_at scene its place cannot be moved:                      {message} (2.10)"
+                ),
+            )
+        })?;
     }
     // the spans are of characters, as the reader counts them
     let chars: Vec<char> = wrapped.chars().collect();
@@ -529,32 +537,44 @@ fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
     let mut at = OPEN.chars().count();
     points.sort_by_key(|p| p.start);
     for p in points {
-        if let (Coord::Num(x), Coord::Num(y)) = (&p.x, &p.y) {
-            out.extend(&chars[at..p.start]);
-            out.push_str(&crate::form::point([x + by.0, y + by.1]));
-            at = p.end;
-        }
+        let (Coord::Num(x), Coord::Num(y)) = (&p.x, &p.y) else {
+            let written: String = chars[p.start..p.end].iter().collect();
+            return Err(refused(
+                codes::EDIT_FIELD_INVALID,
+                format!(
+                    "the point {written} of the mark `{mark}` is not two numbers: with marks_at scene its place                      cannot be moved (2.10)"
+                ),
+            ));
+        };
+        out.extend(&chars[at..p.start]);
+        out.push_str(&crate::form::point([x + by.0, y + by.1]));
+        at = p.end;
     }
     let end = chars.len() - " }".chars().count();
     out.extend(&chars[at..end]);
     Ok(out)
 }
 
-/// The points written in a statement, in its sets too.
-fn points_of(m: &rnl_runtime::syntax::Member, out: &mut Vec<rnl_runtime::syntax::Point>) {
+/// The points written in a statement, in its sets too; a reference is not one.
+/// The error of a statement that does not read, its own or one in its sets.
+fn points_of(m: &rnl_runtime::syntax::Member, out: &mut Vec<rnl_runtime::syntax::Point>) -> Result<(), String> {
+    if let Some(error) = &m.error {
+        return Err(error.message.clone());
+    }
     for s in &m.segments {
         for arg in &s.args {
             match &arg.obj {
                 ObjExpr::Point(p) => out.push(p.clone()),
                 ObjExpr::Set(set) => {
                     for m in &set.members {
-                        points_of(m, out);
+                        points_of(m, out)?;
                     }
                 }
                 ObjExpr::Ref(_) => {}
             }
         }
     }
+    Ok(())
 }
 
 /// The lines a change writes, the first and the last, 1-based.
