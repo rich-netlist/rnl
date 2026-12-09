@@ -460,6 +460,9 @@ for an SVG to look at once.
 5. **Stop it when the work is done**, by its process id (or Ctrl-C in its
    terminal), so that programs do not pile up.
 
+The page shows the comments of the netlist too, and an agent can write one from it
+([comments.md](comments.md#in-the-viewers)).
+
 A panel that shows pages in an `iframe`, such as VS Code's Simple Browser, shows
 nothing: the page may not be framed. The page fits a panel 380 pixels wide and
 more; a narrow one shows the drawing and the side panel as two pages, switched at
