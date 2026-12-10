@@ -34,10 +34,34 @@ const events = [];
 const solved = solver.solve(request, (e) => events.push(e));
 assert.ok(solved.document && solved.report, JSON.stringify(solved).slice(0, 400));
 assert.equal(solved.report.mode, "solve");
+assert.deepEqual(solved.copy, { entry: "/w/main.sp", read: ["/w/main.sp"] });
 const written = solved.files["/w/main.sp"];
 assert.match(written, /@RNL\(type="generated"/);
 assert.equal(events[0].event, "run");
 assert.ok(events.some((e) => e.event === "level-done"), JSON.stringify(events));
+
+const fromFolder = solver.solve({
+  ...request,
+  entry: "/w/./main.sp",
+  files: { "/w/./main.sp": source.replace("R1 in", ".include parts/model.inc\nR1 in"),
+    "/w/parts/model.inc": "* included\n", "/w/other.inc": "* not included\n" },
+});
+assert.equal(fromFolder.copy.entry, "/w/./main.sp");
+assert.deepEqual([...fromFolder.copy.read].sort(), ["/w/./main.sp", "/w/parts/model.inc"]);
+assert.equal(fromFolder.report.one_file, false);
+
+// A package search directory can also contain ordinary netlists used through an explicit include.
+const model = "/w/parts/model.rnl";
+const fromPackageDir = solver.solve({
+  ...request,
+  package_dirs: ["/w/parts"],
+  files: {
+    [request.entry]: source.replace("R1 in", ".include parts/model.rnl\nR1 in"),
+    [model]: "* Diode model\n.model D1N D (IS=1e-14)\n",
+  },
+});
+assert.deepEqual([...fromPackageDir.copy.read].sort(), [request.entry, model]);
+assert.equal(fromPackageDir.report.one_file, false);
 
 // the record just written, spaced again
 const respaced = solver.solve(

@@ -3,13 +3,15 @@
 // under the same rules (roots.mjs). It knows nothing of VS Code itself: what it needs of it is given (`platform`).
 
 import { promises as fs } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import { below, canonical, chosenFile, MAX_FILE } from "./roots.mjs";
 import { machinePath, pagePath } from "./paths.mjs";
-import { destination, encode, outputBytes, readRegular, saveCopy, saveFiles, statTarget, writeChecked } from "./file-operations.mjs";
-import { ProjectOutput } from "./project-output.mjs";
+import { destination, encode, fileEncoding, outputBytes, readRegular, saveCopy, saveFiles, statTarget, writeChecked } from "./file-operations.mjs";
+import { FolderOutput } from "./folder-output.mjs";
+import { planSolvedOutput, writeSolvedOutput } from "./solved-output.mjs";
 import { folder, includeFolder, manifestsIn, openManifest, pathListing, readManifest } from "./listings.mjs";
 
 /** A request the page may not make, or one that is wrong: said to the page as the program says it. */
@@ -57,6 +59,8 @@ export class Host {
   #saveTo = null;
   #outputConflict = null;
   #project = null;
+  #solveDestination = null;
+  #pendingSolve = null;
   #read = new Map();
   #writes = Promise.resolve();
 
@@ -74,11 +78,15 @@ export class Host {
 
   async select(message) {
     if (!this.choose || !["file", "folder", "save"].includes(message.dialog)) throw new Refused("unknown file dialog");
-    if (message.dialog === "save") {
+    if (message.dialog === "save" && message.purpose !== "save-solved") {
       this.#saveTo = null;
       this.#outputConflict = null;
     }
     if (message.purpose === "open-project") this.#project = null;
+    if (message.purpose === "save-solved") {
+      this.#solveDestination = null;
+      this.#pendingSolve = null;
+    }
     let start;
     try {
       start = await this.roots.check(absolute(message.start), true);
@@ -95,13 +103,19 @@ export class Host {
       }
       case "folder": {
         const real = await folder(picked, this.roots);
-        if (message.purpose === "open-project") this.#project = await ProjectOutput.choose(real);
-        this.#chosenFolders.add(real);
+        if (message.purpose === "save-solved") this.#solveDestination = await FolderOutput.choose(real);
+        else {
+          if (message.purpose === "open-project") this.#project = await FolderOutput.choose(real);
+          this.#chosenFolders.add(real);
+        }
         return { path: pagePath(real) };
       }
-      case "save":
-        this.#saveTo = await destination(picked, this.roots);
-        return { path: pagePath(this.#saveTo) };
+      case "save": {
+        const to = await destination(picked, this.roots);
+        if (message.purpose === "save-solved") this.#solveDestination = to;
+        else this.#saveTo = to;
+        return { path: pagePath(to) };
+      }
     }
   }
 
@@ -163,7 +177,8 @@ export class Host {
       for (const { path: asked, name, text, read } of files) {
         if ([asked, name, text, read].some((value) => typeof value !== "string")) throw new Refused("invalid edited file");
         const at = located(entry, asked);
-        const prior = this.#read.get(at);
+        const readFile = this.#read.get(at);
+        const prior = readFile?.writable ? readFile.file : null;
         if (!prior || seen.has(prior)) throw new Refused(`${name} was not read as a writable file of this document`);
         const now = await canonical(at);
         if (!now && !overwrite) { changed.push(name); continue; }
@@ -226,6 +241,43 @@ export class Host {
     return this.#project;
   }
 
+  saveSolved(body) {
+    return this.#write(async () => {
+      const to = absolute(body?.to);
+      const wrote = (file) => this.watcher.wrote(file);
+      if (body.confirm) {
+        const pending = this.#pendingSolve;
+        if (pending?.token !== body.confirm || pending.plan.to !== to) throw new Refused("review the existing files before replacing them");
+        this.#pendingSolve = null;
+        return body.cancel === true ? null : writeSolvedOutput(pending.plan, wrote);
+      }
+      const one = body.copy?.oneFile === true;
+      const chosen = this.#solveDestination;
+      if (one) {
+        if (chosen !== to || await destination(to, this.roots) !== to) throw new Refused("choose the destination in the Save Solved Copy As dialog");
+      } else if (chosen?.root !== to) throw new Refused("choose the folder to save the solved files in");
+      const plan = await planSolvedOutput({ copy: body.copy, encoding: body.encoding, to, folder: one ? null : chosen,
+        source: (name) => {
+          if (!name.startsWith("/") || name.startsWith("/<")) return null;
+          let asked;
+          try {
+            asked = absolute(name);
+          } catch {
+            // The solver also gives in-memory netlists paths such as /clipboard.sp.
+            return null;
+          }
+          const record = this.#read.get(asked);
+          return record ? { ...record, asked } : null;
+        } });
+      if (this.#solveDestination !== chosen) throw new Refused("the chosen destination changed; choose it again");
+      this.#solveDestination = null;
+      if (!plan.conflicts.length) return writeSolvedOutput(plan, wrote);
+      const token = randomUUID();
+      this.#pendingSolve = { token, plan };
+      return { exists: plan.conflicts[0], conflicts: plan.conflicts, confirm: token };
+    });
+  }
+
   /** Packaged assets may be read for a copy, never written by Save. */
   async readable(at) {
     const bundled = await this.bundledRoot;
@@ -271,6 +323,7 @@ export class Host {
           reloadOnChange: this.reloadOnChange,
           language: this.language,
           outputBytes: MAX_FILE,
+          solvedCopy: true,
         };
       case "GET /api/settings":
         return { path: this.settings.path, values: this.settingsValues() };
@@ -328,6 +381,8 @@ export class Host {
         return this.saveAs(body);
       case "POST /api/write":
         return this.writeOutput(param("to"), bytes, param("overwrite") === "1");
+      case "POST /api/save-solved":
+        return this.saveSolved(body);
       case "POST /api/project-folder": {
         const project = this.#project;
         if (!project || project.root !== absolute(body?.dir)) throw new Refused("choose the folder to open the project in");
@@ -340,7 +395,7 @@ export class Host {
         return this.#write(async () => {
           const project = this.projectFor(param("project"));
           try {
-            const result = await project.write(param("path"), bytes, param("overwrite") === "1");
+            const result = await project.write(param("path"), outputBytes(bytes), param("overwrite") === "1");
             if (result.complete) {
               await project.checkRoot();
               await this.roots.allowManifest([project.root], []);
@@ -388,13 +443,13 @@ export class Host {
         return { status: 403, why: e.message };
       }
     }
-    let bytes;
+    let bytes, stamp;
     try {
-      ({ bytes } = await readRegular(real));
+      ({ bytes, stamp } = await readRegular(real));
     } catch (e) {
       return { status: e.code === "EFBIG" ? 413 : 404, why: `${real}: ${e.message}` };
     }
-    if (!bundled) this.#read.set(path.normalize(p), real);
+    this.#read.set(path.normalize(p), { file: real, writable: !bundled, encoding: fileEncoding(bytes), stamp: { dev: stamp.dev, ino: stamp.ino } });
     await this.watcher.watch(real);
     return { bytes: byteBuffer(bytes) };
   }

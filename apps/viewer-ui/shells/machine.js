@@ -18,7 +18,7 @@ import { m, tr } from "../i18n.js";
 // the folder chosen with File › Open Library Folder; the program then allows exactly the folders the manifest names
 // (crates/rnl-viewer-serve/src/library.rs), not the manifest's own.
 
-import web, { useBundledPackages } from "./web.js";
+import web, { solvedCopySnapshot, useBundledPackages } from "./web.js";
 import { agentChoice } from "./agent-choice.js";
 import { decodeText } from "../core/client.js";
 import { offer } from "../dialog.js";
@@ -421,7 +421,8 @@ export async function machineShell(machine) {
     /** Solve, as the web shell's with the program's solver; the program keeps the solve, for Save Solved Copy As. */
     async solve(source, settings, edits) {
       const answer = await web.solve(source, settings, edits);
-      solved = { oneFile: answer.report?.one_file === true, entry: answer.document?.path ?? doc?.path ?? "" };
+      const snapshot = session.solvedCopy ? solvedCopySnapshot() : null;
+      solved = { oneFile: answer.report?.one_file === true, entry: snapshot?.entry ?? answer.document?.path ?? doc?.path ?? "", snapshot };
       return answer;
     },
     /**
@@ -430,22 +431,39 @@ export async function machineShell(machine) {
      */
     async saveSolved(encoding) {
       if (!solved) throw "solve the netlist first: there is no solve to save";
-      const name = solved.entry.split("/").pop() || "netlist";
+      const { entry, oneFile, snapshot } = solved;
+      if (session.solvedCopy && !snapshot) throw new Error("the solver did not return the files of the copy");
+      const name = entry.split("/").pop() || "netlist";
       const dot = name.lastIndexOf(".");
       const copy = dot > 0 ? `${name.slice(0, dot)}-solved${name.slice(dot)}` : `${name}-solved`;
-      const start = folderOf(solved.entry) || lastDir;
-      const chosen = solved.oneFile
-        ? await choose({ kind: "save", start, name: copy, title: m("Save Solved Copy As"), action: tr("Save") })
-        : await choose({ kind: "folder", start, title: m("Save the Solved Files Into a Folder"), action: tr("Choose") });
+      const start = folderOf(entry) || lastDir;
+      const purpose = "save-solved";
+      const chosen = oneFile
+        ? await choose({ kind: "save", start, name: copy, title: m("Save Solved Copy As"), action: tr("Save"), purpose })
+        : await choose({ kind: "folder", start, title: m("Save the Solved Files Into a Folder"), action: tr("Choose"), purpose });
       if (!chosen) return null;
       // (a folder chosen is allowed as one included is: the copy is written into it)
-      if (!solved.oneFile) await api("api/allow", { method: "POST", body: { dir: chosen.path } });
+      if (!oneFile && !snapshot) await api("api/allow", { method: "POST", body: { dir: chosen.path } });
       const body = { to: chosen.path, encoding: encoding ?? "preserve" };
+      if (snapshot) {
+        const size = snapshot.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
+        if (session.outputBytes && size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
+        body.copy = { ...snapshot, oneFile };
+      }
       let saved = await api("api/save-solved", { method: "POST", body });
       if (saved.exists) {
-        const replace = await replaces(saved.exists, () => offer({ title: m("Save Solved Copy As"), paragraphs: [m`${saved.exists} exists already. Replace it?`], action: tr("Replace") }));
-        if (!replace) return null;
-        saved = await api("api/save-solved", { method: "POST", body: { ...body, overwrite: true } });
+        const conflicts = saved.conflicts;
+        const paragraphs = conflicts?.length > 1
+          ? [m`The chosen folder already contains ${conflicts.length} of the files to save.`, m("Replace them?")]
+          : [m`${saved.exists} exists already. Replace it?`];
+        const replace = await replaces(saved.exists, () => offer({ title: m("Save Solved Copy As"), paragraphs, action: tr("Replace") }));
+        if (saved.confirm) {
+          saved = await api("api/save-solved", { method: "POST", body: { to: body.to, confirm: saved.confirm, cancel: !replace } });
+          if (!replace) return null;
+        } else {
+          if (!replace) return null;
+          saved = await api("api/save-solved", { method: "POST", body: { ...body, overwrite: true } });
+        }
       }
       return { to: saved.to, written: saved.written, copied: saved.copied };
     },

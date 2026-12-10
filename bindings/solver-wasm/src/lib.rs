@@ -127,12 +127,12 @@ fn yes() -> bool {
 #[derive(Serialize, Debug)]
 #[serde(untagged)]
 pub enum Answer {
-    /// The Document drawn as solved, the report, and the texts the solve wrote by path, as
-    /// `rnl preview` gives them.
+    /// The Document drawn as solved, the report, the texts written and the paths needed for a copy.
     Solved {
         document: serde_json::Value,
         report: serde_json::Value,
         files: BTreeMap<String, String>,
+        copy: CopyPaths,
     },
     /// The solve was cancelled: nothing is given back.
     Cancelled {
@@ -141,6 +141,13 @@ pub enum Answer {
     Error {
         error: String,
     },
+}
+
+/// The entry and files read by the solve, named by their paths in the request.
+#[derive(Serialize, Debug)]
+pub struct CopyPaths {
+    entry: String,
+    read: Vec<String>,
 }
 
 /// The clock of a solve: milliseconds from `now`, in seconds. It is a wall clock, and reading it
@@ -266,6 +273,10 @@ pub fn solve(request: &[u8], now: &dyn Fn() -> f64, progress: &dyn Fn(&str) -> b
             document: serde_json::to_value(shown.shown()).expect("a Document serializes"),
             report: serde_json::to_value(&shown.report).expect("a report serializes"),
             files: shown.copy.written_by(&asked),
+            copy: {
+                let name = |path: String| asked.get(&normalize(&path)).cloned().unwrap_or(path);
+                CopyPaths { entry: name(shown.copy.entry), read: shown.copy.read.into_iter().map(name).collect() }
+            },
         },
         Err(e) if e == CANCELLED => Answer::Cancelled { cancelled: true },
         Err(error) => Answer::Error { error },
@@ -526,9 +537,11 @@ R1 a b 1k
             events.borrow_mut().push(e.to_string());
             true
         });
-        let Answer::Solved { files, report, document } = answer else { panic!("{answer:?}") };
+        let Answer::Solved { files, report, document, copy } = answer else { panic!("{answer:?}") };
         assert_eq!(report["mode"], "solve");
         assert!(document["levels"].is_array());
+        assert_eq!(copy.entry, "/w/main.sp");
+        assert_eq!(copy.read, ["/w/main.sp"]);
         let options = SolveOptions {
             std: false,
             solver: SolverOptions::default().with_config(CONFIG).unwrap(),

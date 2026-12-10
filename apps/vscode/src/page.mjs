@@ -43,6 +43,7 @@ export const PROBE = `(() => {
       started: window.viewer !== undefined,
       doc: doc ? { path: doc.path ?? null, levels: doc.levels?.length ?? 0, objects: doc.objects?.length ?? 0 } : null,
       busy: document.body.classList.contains("busy"),
+      preview: document.body.classList.contains("preview") && !document.body.classList.contains("solving"),
       drawn: document.querySelectorAll("#canvas > svg").length,
       dirty: document.getElementById("netlist-file")?.dataset.unsaved === "true",
       empty: document.getElementById("empty")?.textContent ?? "",
