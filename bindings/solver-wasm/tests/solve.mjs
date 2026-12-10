@@ -50,6 +50,19 @@ assert.equal(fromFolder.copy.entry, "/w/./main.sp");
 assert.deepEqual([...fromFolder.copy.read].sort(), ["/w/./main.sp", "/w/parts/model.inc"]);
 assert.equal(fromFolder.report.one_file, false);
 
+// A package search directory can also contain ordinary netlists used through an explicit include.
+const model = "/w/parts/model.rnl";
+const fromPackageDir = solver.solve({
+  ...request,
+  package_dirs: ["/w/parts"],
+  files: {
+    [request.entry]: source.replace("R1 in", ".include parts/model.rnl\nR1 in"),
+    [model]: "* Diode model\n.model D1N D (IS=1e-14)\n",
+  },
+});
+assert.deepEqual([...fromPackageDir.copy.read].sort(), [request.entry, model]);
+assert.equal(fromPackageDir.report.one_file, false);
+
 // the record just written, spaced again
 const respaced = solver.solve(
   { ...request, files: { "/w/main.sp": written }, respace: true, solver_config: 'spacing_x=4,limit="work",work=100000000000' },
