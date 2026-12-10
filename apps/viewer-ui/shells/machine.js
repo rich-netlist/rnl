@@ -438,7 +438,7 @@ export async function machineShell(machine) {
       const body = { to: chosen.path, encoding: encoding ?? "preserve" };
       if (snapshot) {
         const size = snapshot.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
-        if (size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
+        if (session.outputBytes && size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
         body.copy = { ...snapshot, oneFile };
       }
       let saved = await api("api/save-solved", { method: "POST", body });

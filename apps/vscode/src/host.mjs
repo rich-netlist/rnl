@@ -259,7 +259,13 @@ export class Host {
       const plan = await planSolvedOutput({ copy: body.copy, encoding: body.encoding, to, folder: one ? null : chosen,
         source: (name) => {
           if (!name.startsWith("/") || name.startsWith("/<")) return null;
-          const asked = absolute(name);
+          let asked;
+          try {
+            asked = absolute(name);
+          } catch {
+            // The solver also gives in-memory netlists paths such as /clipboard.sp.
+            return null;
+          }
           const record = this.#read.get(asked);
           return record ? { ...record, asked } : null;
         } });

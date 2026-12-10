@@ -301,6 +301,18 @@ test("a solved copy preserves the source encoding and refuses the original and i
   assert.deepEqual(readFileSync(output), Buffer.concat([original.subarray(0, 3), Buffer.from("* solved\r\n")]));
 });
 
+test("a solved copy of a clipboard netlist saves as UTF-8", async () => {
+  const to = join(work, "clipboard-solved.sp");
+  const entry = "/clipboard.sp";
+  const text = "* solved clipboard netlist \u03a9\n.end\n";
+  const host = new Host({ roots: new Roots(), watcher: new Watcher(), choose: async () => to });
+  await host.select({ dialog: "save", purpose: "save-solved" });
+  const copy = { oneFile: true, entry, files: [{ path: entry, written: true, text }] };
+
+  assert.deepEqual(await host.saveSolved({ to: pagePath(to), copy }), { to: pagePath(to), written: 1, copied: 0 });
+  assert.equal(readFileSync(to, "utf8"), text);
+});
+
 test("a folder copy uses the preview's dependencies and offers to replace the checked destinations together", async () => {
   const source = join(work, "folder-solve");
   const target = join(work, "folder-copy");
