@@ -80,6 +80,8 @@ pub struct App {
     pub bundled: Option<PathBuf>,
     /// `--reload-on-change`: the page reads a file that changes on disk again at once, in this run (not kept in the settings).
     pub reload_on_change: bool,
+    /// `--agent-control`: an agent runs the page's commands through the program, with the token it was given (control.rs).
+    pub control: Option<crate::control::Control>,
 }
 
 impl App {
@@ -131,6 +133,14 @@ pub fn admit(app: &App, request: &Request) -> Result<usize, Response> {
     if !matches!(method, "GET" | "HEAD" | "POST" | "PUT") {
         return Err(Response::error(405, "GET, HEAD, POST and PUT only"));
     }
+    // (an agent's request: with the token of the control, and not the session's key, which the page alone has)
+    if is_control(&request.path) {
+        return match &app.control {
+            None => Err(Response::error(403, "agent control is not on: start the program with --agent-control")),
+            Some(control) if control.token_ok(request.header("x-rnl-control").unwrap_or("")) => Ok(MAX_SMALL_BODY),
+            Some(_) => Err(Response::error(403, "the control token is not this program's")),
+        };
+    }
     if request.path == "/__start" || !is_protected(&request.path) {
         return Ok(0);
     }
@@ -155,6 +165,11 @@ pub fn admit(app: &App, request: &Request) -> Result<usize, Response> {
             MAX_SMALL_BODY
         },
     )
+}
+
+/// Whether a path is of an agent's control (`--agent-control`): what it asks, and its answers.
+fn is_control(path: &str) -> bool {
+    path == "/control" || path == "/control/result"
 }
 
 /// Whether a path is of what reads or writes the user's files, or solves.
@@ -228,6 +243,12 @@ pub fn handle(app: &App, request: &Request, stream: &TcpStream) -> Response {
     if request.path == "/__start" {
         return start(app, request);
     }
+    if let (true, Some(control)) = (is_control(&request.path), &app.control) {
+        return match agent_control(app, control, request) {
+            Ok(response) => response,
+            Err(Failure(status, message)) => Response::error(status, &message),
+        };
+    }
     if !is_protected(&request.path) {
         return page(app, request);
     }
@@ -291,6 +312,11 @@ fn page(app: &App, request: &Request) -> Response {
     }
 }
 
+/// Whether a page's id is one the page makes: letters and digits, at most 64.
+fn page_id_ok(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 /// Whether the query of the page's address is what the local shell has: `shell=local`, and, for the window that New Window
 /// opens, `viewer-session` with the token of that handoff (which only the window that opened it can answer).
 fn page_query_ok(query: &str) -> bool {
@@ -306,6 +332,43 @@ fn page_query_ok(query: &str) -> bool {
         }
     }
     shell
+}
+
+/// An agent's request (control.rs): what it asks the page, queued and waited for, or the answer of one asked before.
+fn agent_control(app: &App, control: &crate::control::Control, request: &Request) -> Result<Response, Failure> {
+    use crate::control::{Answer, WAIT};
+    let answered = |answer: Answer| match answer {
+        Answer::Done(value) => Response::json(200, &value),
+        Answer::Pending(id) => Response::json(202, &json!({ "id": id, "pending": true })),
+    };
+    match (request.path.as_str(), request.method.as_str()) {
+        ("/control", "POST") => {
+            let body: serde_json::Value = json_body(request)?;
+            let asked = crate::control::request(&body).map_err(bad)?;
+            match control.ask(asked, WAIT, app.quiet_for()) {
+                Ok(answer) => Ok(answered(answer)),
+                Err(refused) => {
+                    let (status, reason, message) = refused.said();
+                    Ok(Response::json(status, &json!({ "error": message, "reason": reason })))
+                }
+            }
+        }
+        ("/control/result", "GET" | "HEAD") => {
+            let id =
+                request.param("id").and_then(|i| i.parse().ok()).ok_or_else(|| bad("id is the number of a request"))?;
+            match control.answer(id, WAIT, app.quiet_for()) {
+                Some(answer) => Ok(answered(answer)),
+                None => Err(Failure(
+                    404,
+                    format!(
+                        "no request {id}: it was never asked, or its answer was kept {} s",
+                        crate::control::KEPT.as_secs()
+                    ),
+                )),
+            }
+        }
+        _ => Err(Failure(405, "POST /control, and GET /control/result?id=".into())),
+    }
 }
 
 fn json_body<T: for<'de> Deserialize<'de>>(request: &Request) -> Result<T, Failure> {
@@ -351,8 +414,32 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 "allowed": app.roots.list().iter().map(|p| files::page_path(p)).collect::<Vec<_>>(),
                 "settings": app.settings.path().to_string_lossy(),
                 "reloadOnChange": app.reload_on_change,
+                "control": app.control.is_some(),
             }),
         )),
+        // the page asks for the next request of the agent that controls it, and gives its answer (control.rs)
+        "/api/control/next" if get => {
+            let control = app.control.as_ref().ok_or_else(|| Failure(404, "agent control is not on".into()))?;
+            let page =
+                request.param("page").filter(|p| page_id_ok(p)).ok_or_else(|| bad("page is the id of the page"))?;
+            Ok(match control.next(&page, crate::control::POLL, app.quiet_for()) {
+                Some((id, asked)) => Response::json(200, &json!({ "id": id, "request": asked })),
+                None => Response::json(200, &serde_json::Value::Null),
+            })
+        }
+        "/api/control/done" if method == "POST" => {
+            #[derive(Deserialize)]
+            struct Done {
+                id: u64,
+                answer: serde_json::Value,
+            }
+            let control = app.control.as_ref().ok_or_else(|| Failure(404, "agent control is not on".into()))?;
+            let done: Done = json_body(request)?;
+            if !control.done(done.id, done.answer) {
+                return Err(Failure(409, format!("the page does not run request {}", done.id)));
+            }
+            Ok(Response::json(200, &json!({})))
+        }
         "/api/settings" if get => Ok(Response::json(
             200,
             &json!({ "path": app.settings.path().to_string_lossy(), "values": app.settings.values() }),
@@ -767,6 +854,7 @@ pub(crate) mod tests {
             project_root: Mutex::new(None),
             bundled: None,
             reload_on_change: false,
+            control: None,
         };
         app.roots.allow_file(&top).unwrap();
         (app, token, dir)
@@ -821,6 +909,72 @@ pub(crate) mod tests {
         assert!(!headers.iter().any(|(n, _)| n == "set-cookie"));
         let location = headers.iter().find(|(n, _)| n == "location").unwrap().1.clone();
         location.strip_prefix("/?shell=local#k=").expect(&location).to_string()
+    }
+
+    /// An agent's request of the control: `POST /control`, with the token `token`, and `body`.
+    fn agent(token: &str, body: &serde_json::Value) -> (String, Vec<u8>) {
+        let body = body.to_string().into_bytes();
+        let head = format!(
+            "POST /control HTTP/1.1\nHost: 127.0.0.1:1\nX-RNL-Control: {token}\nContent-Type: application/json\nContent-Length: {}\n",
+            body.len()
+        );
+        (head, body)
+    }
+
+    #[test]
+    fn an_agent_asks_the_page_with_the_controls_token_and_the_page_answers_with_the_sessions_key() {
+        let (mut app, token, _dir) = app(Site::Embedded);
+        let cookie = sign_in(&app, &token);
+        let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+        // off unless the program was started with --agent-control
+        let (head, body) = agent("anything", &json!({ "list": true }));
+        let (status, _, answer) = ask(&app, &head, &body);
+        assert_eq!(status, 403);
+        assert!(json(&answer)["error"].as_str().unwrap().contains("--agent-control"));
+        assert_eq!(json(&ask(&app, &get("/api/session", Some(&cookie)), b"").2)["control"], false);
+        let (control, control_token) = crate::control::Control::new();
+        app.control = Some(control);
+        assert_eq!(json(&ask(&app, &get("/api/session", Some(&cookie)), b"").2)["control"], true);
+        // the session's key is not the token, nor is a wrong one; and the page's routes are not the agent's
+        for wrong in [cookie.as_str(), "0"] {
+            let (head, body) = agent(wrong, &json!({ "list": true }));
+            assert_eq!(ask(&app, &head, &body).0, 403);
+        }
+        assert_eq!(
+            ask(
+                &app,
+                &format!("GET /api/control/next?page=p HTTP/1.1\nHost: 127.0.0.1:1\nX-RNL-Control: {control_token}\n"),
+                b""
+            )
+            .0,
+            403
+        );
+        // with no page to run it, a request is refused at once
+        let (head, body) = agent(&control_token, &json!({ "command": "fit" }));
+        let (status, _, answer) = ask(&app, &head, &body);
+        assert_eq!((status, json(&answer)["reason"].as_str()), (409, Some("no-page")));
+        // a page that has asked: the request is given to it, and its answer to the agent
+        app.control.as_ref().unwrap().next("p", std::time::Duration::ZERO, None);
+        std::thread::scope(|s| {
+            let asked = s.spawn(|| ask(&app, &head, &body));
+            let (status, _, next) = ask(&app, &get("/api/control/next?page=p", Some(&cookie)), b"");
+            assert_eq!(status, 200);
+            let next = json(&next);
+            assert_eq!(next["request"], json!({ "command": "fit", "args": {} }));
+            let (done, done_body) = post(
+                "/api/control/done",
+                &cookie,
+                &json!({ "id": next["id"], "answer": { "ok": true, "result": null } }),
+            );
+            assert_eq!(ask(&app, &done, &done_body).0, 200);
+            // once: the page runs it no longer
+            assert_eq!(ask(&app, &done, &done_body).0, 409);
+            let (status, _, answer) = asked.join().unwrap();
+            assert_eq!((status, json(&answer)), (200, json!({ "ok": true, "result": null })));
+        });
+        // what is asked is one thing
+        let (head, body) = agent(&control_token, &json!({ "command": "fit", "list": true }));
+        assert_eq!(ask(&app, &head, &body).0, 400);
     }
 
     #[test]

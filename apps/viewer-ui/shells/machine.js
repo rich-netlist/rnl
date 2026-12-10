@@ -469,6 +469,13 @@ export async function machineShell(machine) {
       agentChoice = null;
       return { used: choice.used, exists: choice.exists };
     },
+    // an agent that controls the page through the program, when it was started with --agent-control (agent-api.js)
+    ...(session.control === true ? {
+      /** The next request of the agent, waited for by the program up to 25 s: `{ id, request }`, or null for none. */
+      controlNext: (page) => api(`api/control/next?page=${encodeURIComponent(page)}`),
+      /** The answer to the request `id`. */
+      controlDone: (id, answer) => api("api/control/done", { method: "POST", body: { id, answer } }).then(() => undefined),
+    } : {}),
     // the settings are the program's: in a file of the user's own
     loadSettings: async () => api("api/settings"),
     saveSetting: (key, value) => save(key, value).then(() => undefined),

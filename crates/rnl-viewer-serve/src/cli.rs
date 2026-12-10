@@ -15,7 +15,15 @@
 //!                     are allowed already; for a library's manifest, the folders it names); may be repeated
 //!   --site DIR        serve the web viewer from DIR instead of the copy in the program
 //!   --settings FILE   keep the settings in FILE
+//!   --agent-control   let an agent run the page's commands through the program: the address and the token to ask with
+//!                     are printed on a line `control: URL token=TOKEN`, and nowhere else (control.rs)
 //!   --version, --help
+//!
+//!   rnl-viewer-local --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
+//!   rnl-viewer-local --control URL --list | --state
+//!
+//! asks the program at URL to run a command of its page, with the token in $RNL_VIEWER_CONTROL (or `--token TOKEN`), and
+//! prints the page's answer: [`control_client`].
 
 use std::cell::Cell;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -128,6 +136,7 @@ struct Options {
     browser: bool,
     named_browser: Option<String>,
     reload_on_change: bool,
+    agent_control: bool,
     allow: Vec<PathBuf>,
     site: Option<PathBuf>,
     settings: Option<PathBuf>,
@@ -151,7 +160,17 @@ usage: rnl-viewer-local [OPTIONS] [FILE]...
                     folders it names
   --site DIR        serve the web viewer from DIR instead of the copy in the program
   --settings FILE   keep the settings in FILE (default: ~/.config/rnl-viewer-local/settings.json)
+  --agent-control   let an agent run the page's commands through the program: the address and the token
+                    to ask with are printed on a line `control: URL token=TOKEN`, and nowhere else
   --version, --help
+
+usage: rnl-viewer-local --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
+       rnl-viewer-local --control URL --list | --state
+
+  asks the program at URL, started with --agent-control, to run a command of its page (--list lists
+  them, --state tells the page's state), with the token in $RNL_VIEWER_CONTROL or --token TOKEN, and
+  prints the page's answer as JSON. --arg gives an argument as text (true and false as such), --json
+  as JSON. The page runs one request at a time; one that shows a dialog answers with what it asks.
 ";
 
 fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -161,6 +180,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
         browser: true,
         named_browser: std::env::var("RNL_BROWSER").ok().filter(|b| finds && !b.is_empty()),
         reload_on_change: false,
+        agent_control: false,
         allow: Vec::new(),
         site: None,
         settings: None,
@@ -175,6 +195,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
             }
             "--no-browser" => o.browser = false,
             "--reload-on-change" => o.reload_on_change = true,
+            "--agent-control" => o.agent_control = true,
             "--browser" if finds => o.named_browser = Some(value("--browser")?),
             "--allow" => o.allow.push(PathBuf::from(value("--allow")?)),
             "--site" => o.site = Some(PathBuf::from(value("--site")?)),
@@ -200,7 +221,40 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
 /// Run the local viewer as its command line says, and end the process when it is done or wrong. `version` is the program's
 /// own (its `CARGO_PKG_VERSION`, the Viewer's).
 pub fn main(version: &'static str) {
-    serve_as(local(version), std::env::args().skip(1));
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|first| first == CONTROL) {
+        std::process::exit(control_client("rnl-viewer-local --control", args.skip(1)));
+    }
+    serve_as(local(version), args);
+}
+
+/// The option, first on the command line, that asks a program started with `--agent-control` to run a command of its page:
+/// [`control_client`].
+pub const CONTROL: &str = "--control";
+
+/// The client of agent control: `URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`, `URL --list` or `URL --state`
+/// (`args`), with the token in `$RNL_VIEWER_CONTROL` or `--token TOKEN`. Prints the page's answer, as JSON, and gives the
+/// process's exit status: 0 when the page did what it was asked, 1 when it did not (the answer says why), 2 when the command
+/// line is wrong, 3 when the program could not be asked. `name` names the program in its messages.
+pub fn control_client(name: &str, args: impl Iterator<Item = String>) -> i32 {
+    match crate::control::client(args.collect(), std::env::var("RNL_VIEWER_CONTROL").ok()) {
+        Ok((answer, done)) => {
+            println!("{answer}");
+            if done {
+                0
+            } else {
+                1
+            }
+        }
+        Err(crate::control::ClientError::Usage(message)) => {
+            eprintln!("{name}: {message}");
+            2
+        }
+        Err(crate::control::ClientError::Unreachable(message)) => {
+            eprintln!("{name}: {message}");
+            3
+        }
+    }
 }
 
 /// The local viewer, of the version `version`.
@@ -280,6 +334,10 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
         .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {e}", options.port))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let (auth, token) = security::Auth::new();
+    let (control, control_token) = match options.agent_control.then(crate::control::Control::new) {
+        Some((control, token)) => (Some(control), Some(token)),
+        None => (None, None),
+    };
     let app = Arc::new(App {
         site,
         auth,
@@ -298,6 +356,7 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
         bundled: rnl_viewer_files::bundled::find(program.bundled.iter().cloned())
             .and_then(|root| files::canonical(&root)),
         reload_on_change: options.reload_on_change,
+        control,
     });
     for file in &app.initial {
         app.watcher.watch(file);
@@ -308,6 +367,10 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
     // agent that shows the page in its browser panel, to take as it is)
     if !options.browser {
         println!("{address}");
+    }
+    // (the token of the control, on this program's output alone: the page has it not, nor any file)
+    if let Some(token) = &control_token {
+        println!("control: http://127.0.0.1:{port}/control token={token}");
     }
     println!("{} {}: serving on http://127.0.0.1:{port}/ (this computer only)", program.title, version());
     let mut browser_child = None;

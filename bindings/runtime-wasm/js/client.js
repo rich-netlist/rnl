@@ -66,6 +66,10 @@ export { coreVersion, fileResultFormat } from "./version.js";
  *   folders as a browser gives them (each path's first part the folder included, or a file given alone) that the Library
  *   lists, as every viewer lists a folder included; the folders that had more files than are listed, by name; and how
  *   many files a folder brings in at most.
+ * @property {(dir: string, paths: string[], subfolders?: boolean) => Promise<{ dirs: string[], files: string[], truncated: boolean }>} pathListing
+ *   What a PATH folder lists, from the paths of what is below it as a host gives them (`/`-separated, relative to
+ *   `dir`, a folder's ending in `/`), as every viewer lists one: the folders lookup searches, in order; the packages and
+ *   netlists in them, sorted; and whether it had more sub-folders than are listed.
  * @property {() => void} terminate Stop the Worker; calls still waiting, and later ones, reject.
  */
 
@@ -188,6 +192,7 @@ export function startCore(options = {}) {
     formats: (request) => send(request, "formats"),
     bundled: () => send({ bundled: true }, "bundled"),
     folders: (paths) => send({ folders: { paths } }, "folders"),
+    pathListing: (dir, paths, subfolders = false) => send({ path_listing: { dir, paths, subfolders } }, "path_listing"),
     terminate() {
       stop(new Error("The core was stopped."));
       worker.then((w) => w.terminate(), () => {});

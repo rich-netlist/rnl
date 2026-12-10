@@ -284,6 +284,10 @@ fn main() {
     if serve::asked(std::env::args_os().skip(1)) {
         return serve::main(context());
     }
+    // and the client that asks a program in serve mode to run a command of its page (serve.rs)
+    if serve::control_asked(std::env::args_os().skip(1)) {
+        serve::control();
+    }
     let startup = startup::Startup::new();
     let session = session::read(std::env::args_os().skip(1)).expect("the viewer session could not be read");
     let mut context = context();

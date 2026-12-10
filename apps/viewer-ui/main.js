@@ -6,7 +6,7 @@ import { append, m, setText, startI18n } from "./i18n.js";
 
 import { startPool } from "./pool.js";
 import "./usage-menu.js";
-import "./agent-api.js";
+import { startControl } from "./agent-api.js";
 // (looks for the comment files of each document shown, and gives them their netlist's format before the first build)
 import "./comment-files.js";
 import { setOpenCommentFilesDirectly } from "./comment-bar.js";
@@ -73,6 +73,8 @@ async function start() {
   setCheck("toggle-edit", false);
   // and Use Outdated Layouts is off at start, as the language reads (outdated-layouts.js)
   setCheck("toggle-outdated-layouts", false);
+  // and the comment tools are off until their command puts one on (comment-tools.js)
+  for (const id of ["comment-rectangle", "comment-arrow", "comment-point"]) setCheck(id, false);
   // a file that changed on disk is read again at once only when the user said so (the local program's --reload-on-change: for its run)
   setReloadChanged(shell.reloadOnChange === true || load("reload-changed", false), { persist: false });
   // a netlist shows itself, not its comment file, unless the user said so (comment-bar.js)
@@ -133,7 +135,11 @@ async function start() {
 // a shell may reject with a plain message, as Tauri's invoke does
 start().catch((e) => {
   setText($("empty"), e instanceof Error ? e.message : String(e));
-}).finally(() => finishStartup(runStartupShortcuts));
+}).finally(() => {
+  finishStartup(runStartupShortcuts);
+  // an agent that controls the page through the program, once the page has started (agent-api.js)
+  startControl();
+});
 
 // A handle for tests and the console, which cannot see into the modules.
 window.viewer = {
