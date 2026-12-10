@@ -22,6 +22,8 @@ The files named on the command line are opened; the first is shown. A library's 
 
 ## In an agent's browser panel
 
+The standalone package is for Linux, including older machines and headless servers. On Windows, macOS and Linux desktops, use [RNL Viewer in serve mode](../desktop/README.md#serve-mode).
+
 An agent that writes or changes a netlist can show its schematic in the browser panel of the app it runs in:
 
 1. Start the program in the background on the file: `rnl-viewer-local --no-browser FILE`. The **first line** it prints is the address, which works once, alone: `http://127.0.0.1:PORT/__start?t=TOKEN`.
@@ -99,8 +101,4 @@ The program is released with the desktop viewer, at its version: each release `v
 
 The Firefox is **Mozilla's official ESR, unmodified**: it is unpacked as it is, nothing is added to it or taken from it, and the program starts it in a profile of its own, so that it is not changed either by use. Mozilla's [policy for the distribution of unaltered software](https://www.mozilla.org/en-US/foundation/trademarks/distribution-policy/) allows that if it is not changed, not charged for, no personal data is collected by the distribution, and **the most recent version** is distributed: so a release is made with the newest ESR that Mozilla publishes (`ci/firefox.lock`, which `viewer-release.yml` checks against Mozilla's own list of versions), and a package with Firefox is not to be kept for long; a computer whose own Firefox is 115 ESR or newer needs neither. Firefox is under its own licenses (the Mozilla Public License 2.0 and others: `about:license`), and its source is at <https://archive.mozilla.org/pub/firefox/releases/>.
 
-**Windows and macOS.** The program builds there too, and `local-windows-macos.yml` builds and tests it in CI on Windows x64, macOS arm64 and macOS x86_64: its unit tests, and the page against a release build in Chromium and WebKit. It makes two packages of each, the program with this README and the licences, and the same with the public packages beside it (`rnl-viewer-local-VERSION-windows-x64.zip`, `-macos-arm64.tar.gz`, `-macos-x86_64.tar.gz`, each also `-with-packages`), and keeps them as the run's artifacts: **no release has them yet**. There the program finds a browser only when one is named (`--browser`, `$RNL_BROWSER`) or is on the PATH, and else prints the address to open, as `--no-browser` does; it brings no Firefox. A program downloaded on macOS is unsigned, and the system may refuse to start it until it is allowed (System Settings › Privacy & Security, or `xattr -d com.apple.quarantine rnl-viewer-local`). A pull request runs these builds only when it changes the program itself (`apps/local`), `Cargo.lock` or the workflow; every push to `main` runs them.
-
 ### Open items
-
-- **Finding a browser on Windows and macOS** without `--browser`: Chrome and Edge are not on the PATH there, and a browser of macOS is an application (`/Applications/…app`). To be done before the Windows and macOS packages are ever released (a release that waits for the user's yes).

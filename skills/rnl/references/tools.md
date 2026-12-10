@@ -8,7 +8,7 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | Node 18 or later and a network | the npm package `@rich-netlist/runtime` | the same core as WebAssembly: a Document with diagnostics and an SVG for each level |
 | a person with a browser | the web viewer <https://rich-netlist.github.io/rnl/viewer/> | the drawing, the text and the problems list, with nothing to install |
 | Windows, Linux or macOS with a desktop session | the [desktop viewer downloads](https://rich-netlist.github.io/rnl/en/tools.html#desktop) | the same page in an app that reads local files, edits/saves text and solves as a preview; an agent can launch it with the netlist path |
-| an agent app with a browser panel | the [local viewer](#the-local-viewer-in-an-agents-browser-panel) `rnl-viewer-local` | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
+| an agent app with a browser panel | the [Viewer in serve mode](#the-local-viewer-in-an-agents-browser-panel) | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
 
 All four are the same core, so they read a file the same way. The language is a draft that changes between versions (0.x makes no promise of compatibility), and so does the toolkit. Core releases use `core-vX.Y.Z`: the CLI and npm package share X.Y.Z, independently of Viewer and language versions. Historical npm previews used `runtime-v0.1.0-preview.N`. The npm dist-tag `latest` follows the latest core release; install an exact version to pin one.
 
@@ -358,7 +358,8 @@ or generate a netlist does not require installing an application.
 
 1. Check for an existing compatible viewer and reuse it. On Windows check the
    registered `RNL Viewer` installation (including a custom install location),
-   `%LOCALAPPDATA%\RNL Viewer\rnl-viewer.exe`, and any user-specified portable
+   `%LOCALAPPDATA%\RNL Viewer\bin\rnl-viewer.exe` (in the install root before
+   the release after 0.6.4), and any user-specified portable
    executable. Do not upgrade it just to open a file.
 2. If installation is needed and authorized, discover the latest non-draft,
    non-prerelease **`viewer-v*`** release and its exact assets from
@@ -398,7 +399,11 @@ or generate a netlist does not require installing an application.
    file as its argument, keeping its dependencies beside it:
 
    ```powershell
-   $viewerExe = Join-Path $env:LOCALAPPDATA 'RNL Viewer\rnl-viewer.exe'
+   $installDir = Join-Path $env:LOCALAPPDATA 'RNL Viewer'
+   $viewerExe = Join-Path $installDir 'bin\rnl-viewer.exe'
+   if (-not (Test-Path -LiteralPath $viewerExe)) {
+       $viewerExe = Join-Path $installDir 'rnl-viewer.exe'
+   }
    $netlistPath = (Resolve-Path -LiteralPath 'C:\work\circuit\top.scs').Path
    Start-Process -FilePath $viewerExe -ArgumentList ('"{0}"' -f $netlistPath)
    ```
@@ -415,26 +420,28 @@ or generate a netlist does not require installing an application.
 
 ## The local viewer in an agent's browser panel
 
-An agent app with a browser panel (one that shows a page beside the chat) can show
-the schematic of a netlist the agent writes or changes, there, with the local
-viewer `rnl-viewer-local`: the web viewer served on `127.0.0.1` by one program,
-which reads the netlist and what it includes from disk by their paths, notes when
-a file changes, and solves with the core's own solver
-([its README](https://github.com/rich-netlist/rnl/tree/main/apps/local#readme)).
-Use it when the user wants to see the drawing in the app; `rnl render` is enough
-for an SVG to look at once.
+An agent app with a browser panel can show a netlist's schematic beside the chat.
+The Viewer serves the page on `127.0.0.1`, reads the netlist and its includes from
+disk, and can redraw when files change. For a one-off SVG, use `rnl render`.
 
-1. **Get the program.** A `viewer-v*` release (found as for the desktop viewer,
-   below) has `rnl-viewer-local-VERSION-linux-x86_64.tar.gz` for Linux x86_64;
-   check it against the release's `SHA256SUMS.txt` before running it. Builds for
-   Windows and macOS are made in CI but not released yet: there, build it from an
-   RNL checkout (`node apps/web/build.mjs --no-solver`, then in `apps/local`,
-   `RNL_SITE_DIR=../web/dist cargo build --release`), or use the desktop viewer.
-2. **Start it once, in the background**, on the absolute path of the entry file:
+1. **Get the program.** Use the desktop Viewer released after 0.6.4 on Windows,
+   macOS or a Linux desktop. On an older or headless Linux machine, use
+   `rnl-viewer-local-VERSION-linux-x86_64.tar.gz`. Check the download against the
+   `viewer-v*` release's `SHA256SUMS.txt`.
+2. **Start it once in the background**, on the absolute path of the entry file.
 
-   ```sh
-   rnl-viewer-local --no-browser --reload-on-change /abs/path/top.sp
-   ```
+   | Installation | Command |
+   | --- | --- |
+   | Windows NSIS or MSI | `rnl-viewer --serve --no-browser --reload-on-change "C:\work\top.sp"` |
+   | macOS from the DMG | `"/Applications/RNL Viewer.app/Contents/MacOS/rnl-viewer" --serve --no-browser --reload-on-change /absolute/path/top.sp` |
+   | Debian package | `rnl-viewer --serve --no-browser --reload-on-change /absolute/path/top.sp` |
+   | Linux AppImage | `./RNL-Viewer-VERSION-linux-x86_64.AppImage --serve --no-browser --reload-on-change /absolute/path/top.sp` |
+   | Standalone Linux package | `rnl-viewer-local --no-browser --reload-on-change /absolute/path/top.sp` |
+
+   Restart the agent app after a Windows install so it sees the new PATH.
+   For a portable executable or a Mac app installed elsewhere, substitute the
+   actual executable's full path. The desktop binary on Linux still needs
+   its system libraries, including WebKitGTK.
 
    With `--no-browser` it opens no window and prints the address to open,
    `http://127.0.0.1:PORT/__start?t=TOKEN`, which works **once**. From the

@@ -36,6 +36,7 @@
         <Property Id="AUTOLAUNCHAPP" Secure="yes" />
         <!-- Property to forward cli args to the launched app to not lose those of the pre-update instance -->
         <Property Id="LAUNCHAPPARGS" Secure="yes" />
+        <CustomAction Id="RejectAmbiguousPath" Error="Choose an installation folder without semicolons to add RNL Viewer to PATH." />
 
         {{#if allow_downgrades}}
             <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" />
@@ -44,6 +45,7 @@
         {{/if}}
 
         <InstallExecuteSequence>
+            <Custom Action="RejectAmbiguousPath" Before="WriteEnvironmentStrings">&amp;Environment = 3 AND INSTALLDIR &gt;&lt; ";"</Custom>
             <RemoveShortcuts>Installed AND NOT UPGRADINGPRODUCTCODE</RemoveShortcuts>
         </InstallExecuteSequence>
 
@@ -129,7 +131,9 @@
                 </Component>
             </Directory>
             <Directory Id="$(var.PlatformProgramFilesFolder)" Name="PFiles">
-                <Directory Id="INSTALLDIR" Name="{{product_name}}"/>
+                <Directory Id="INSTALLDIR" Name="{{product_name}}">
+                    <Directory Id="RnlBin" Name="bin"/>
+                </Directory>
             </Directory>
             <Directory Id="ProgramMenuFolder">
                 <Directory Id="ApplicationProgramsFolder" Name="{{product_name}}"/>
@@ -155,7 +159,9 @@
                 </RegistryKey>
                 {{/each~}}
             </Component>
-            <Component Id="Path" Guid="{{path_component_guid}}" Win64="$(var.Win64)">
+        </DirectoryRef>
+        <DirectoryRef Id="RnlBin">
+            <Component Id="Path" Guid="*" Win64="$(var.Win64)">
                 <File Id="Path" Source="{{main_binary_path}}" KeyPath="yes" Checksum="yes"/>
                 {{#each file_associations as |association| ~}}
                 {{#each association.ext as |ext| ~}}
@@ -167,6 +173,14 @@
                 {{/each~}}
                 {{/each~}}
             </Component>
+            <Component Id="RnlUserPath" Guid="*" Win64="$(var.Win64)">
+                <RegistryValue Root="HKCU" Key="Software\{{manufacturer}}\{{product_name}}" Name="CommandPath"
+                               Type="integer" Value="1" KeyPath="yes"/>
+                <Environment Id="RnlViewerPath" Name="Path" Value="[INSTALLDIR]bin" Action="set"
+                             Part="last" System="no" Permanent="no"/>
+            </Component>
+        </DirectoryRef>
+        <DirectoryRef Id="INSTALLDIR">
             {{#each binaries as |bin| ~}}
             <Component Id="{{ bin.id }}" Guid="{{bin.guid}}" Win64="$(var.Win64)">
                 <File Id="Bin_{{ bin.id }}" Source="{{bin.path}}" KeyPath="yes"/>
@@ -240,6 +254,11 @@
                 Absent="disallow">
 
             <ComponentRef Id="RegistryEntries"/>
+            <ComponentRef Id="Path"/>
+
+            {{#each binaries as |bin| ~}}
+                <ComponentRef Id="{{ bin.id }}"/>
+            {{/each~}}
 
             {{#each resource_file_ids as |resource_file_id| ~}}
                 <ComponentRef Id="{{ resource_file_id }}"/>
@@ -254,7 +273,6 @@
             <Feature Id="ShortcutsFeature"
                 Title="Shortcuts"
                 Level="1">
-                <ComponentRef Id="Path"/>
                 <ComponentRef Id="CMP_UninstallShortcut" />
                 <ComponentRef Id="ApplicationShortcut" />
                 <ComponentRef Id="ApplicationShortcutDesktop" />
@@ -266,10 +284,7 @@
                 Description="!(loc.PathEnvVarFeature)"
                 Level="1"
                 Absent="allow">
-            <ComponentRef Id="Path"/>
-            {{#each binaries as |bin| ~}}
-            <ComponentRef Id="{{ bin.id }}"/>
-            {{/each~}}
+                <ComponentRef Id="RnlUserPath"/>
             </Feature>
 
             <!-- RNL: the features of the fragments, such as the public packages, belong to the program -->

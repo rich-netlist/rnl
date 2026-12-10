@@ -12,7 +12,6 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use rnl_viewer_files::bundled::DIR;
 use rnl_viewer_serve::cli::{serve_as, Program, Shows};
 
 /// The option that asks for serve mode: the first of the command line.
@@ -87,12 +86,7 @@ pub fn main<R: tauri::Runtime>(context: tauri::Context<R>) {
         dirs::cache_dir().map(|d| d.join(&identifier)).unwrap_or_else(|| std::env::temp_dir().join(&identifier));
     // the public packages, where the desktop finds them: in the resources, beside the program, in /usr/share/rnl-viewer
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default()).ok();
-    let beside = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent).map(|d| d.to_path_buf());
-    let bundled = [resources, beside, Some(PathBuf::from("/usr/share/rnl-viewer"))]
-        .into_iter()
-        .flatten()
-        .map(|d| d.join(DIR))
-        .collect();
+    let bundled = crate::public_packages::package_candidates(resources).collect();
     // the page's fonts: the window's own, which the context holds for the whole run
     let context: &'static tauri::Context<R> = Box::leak(Box::new(context));
     let assets = context.assets();

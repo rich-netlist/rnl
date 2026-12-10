@@ -1,6 +1,26 @@
 ; Hooks into the NSIS installer that the Tauri bundler writes (tauri.conf.json, bundle > windows >
 ; nsis > installerHooks).
 
+!define RNL_USER_PATH_SCRIPT "${__FILEDIR__}\nsis-user-path.ps1"
+
+; Pass paths through the process environment so they are data even when they contain PowerShell syntax.
+!macro RNL_UPDATE_USER_PATH ACTION
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\rnl-user-path.ps1 "${RNL_USER_PATH_SCRIPT}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_SCRIPT", w "$PLUGINSDIR\rnl-user-path.ps1")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_BIN", w "$INSTDIR\bin")'
+  Push $0
+  nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:RNL_INSTALL_PATH_SCRIPT))) $$env:RNL_INSTALL_PATH_BIN ${ACTION}"'
+  Pop $0
+  ${If} $0 != 0
+    Abort "Could not update the current user's PATH."
+  ${EndIf}
+  System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x1a, p 0, w "Environment", i 2, i 250, *p .r0)'
+  Pop $0
+  System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_SCRIPT", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_BIN", p 0)'
+!macroend
+
 ; Register a candidate in modern Windows' Open With and Default Apps interfaces.
 ; Leave extension defaults and UserChoice intact, including during updates/uninstall.
 !macro RNL_REGISTER_EXTENSION EXT
@@ -13,14 +33,22 @@
   DeleteRegKey /ifempty SHCTX "Software\Classes\.${EXT}\OpenWithProgids"
 !macroend
 
+!macro NSIS_HOOK_PREINSTALL
+  ${StrLoc} $0 "$INSTDIR" ";" ">"
+  ${If} $0 != ""
+    Abort "Choose an installation folder without semicolons to add RNL Viewer to PATH."
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro RNL_UPDATE_USER_PATH add
   WriteRegStr SHCTX "Software\Classes\RNLViewer.Netlist" "" "Netlist or RNL package"
-  WriteRegStr SHCTX "Software\Classes\RNLViewer.Netlist\DefaultIcon" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0'
-  WriteRegStr SHCTX "Software\Classes\RNLViewer.Netlist\shell\open\command" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
+  WriteRegStr SHCTX "Software\Classes\RNLViewer.Netlist\DefaultIcon" "" '$\"$INSTDIR\${RNL_MAIN_EXE}$\",0'
+  WriteRegStr SHCTX "Software\Classes\RNLViewer.Netlist\shell\open\command" "" '$\"$INSTDIR\${RNL_MAIN_EXE}$\" $\"%1$\"'
   WriteRegStr SHCTX "Software\Classes\RNLViewer.Netlist\Application" "ApplicationName" "RNL Viewer"
   WriteRegStr SHCTX "Software\Rich Netlist\RNL Viewer\Capabilities" "ApplicationName" "RNL Viewer"
   WriteRegStr SHCTX "Software\Rich Netlist\RNL Viewer\Capabilities" "ApplicationDescription" "View and edit SPICE/Spectre netlists and RNL packages."
-  WriteRegStr SHCTX "Software\Rich Netlist\RNL Viewer\Capabilities" "ApplicationIcon" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0'
+  WriteRegStr SHCTX "Software\Rich Netlist\RNL Viewer\Capabilities" "ApplicationIcon" '$\"$INSTDIR\${RNL_MAIN_EXE}$\",0'
   WriteRegStr SHCTX "Software\RegisteredApplications" "RNL Viewer" "Software\Rich Netlist\RNL Viewer\Capabilities"
   !insertmacro RNL_REGISTER_EXTENSION "sp"
   !insertmacro RNL_REGISTER_EXTENSION "spi"
@@ -38,6 +66,7 @@
 
 ; The public packages that the installer put beside the program, when it was told to, go with it.
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro RNL_UPDATE_USER_PATH remove
   RMDir /r "$INSTDIR\public-packages"
 !macroend
 

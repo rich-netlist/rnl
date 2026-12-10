@@ -9,10 +9,10 @@
         <RegistryKey Root="HKLM" Key="Software\Classes\RNLViewer.Netlist">
           <RegistryValue Value="Netlist or RNL package" Type="string" />
           <RegistryKey Key="DefaultIcon">
-            <RegistryValue Value="&quot;[INSTALLDIR]rnl-viewer.exe&quot;,0" Type="string" />
+            <RegistryValue Value="&quot;[RnlBin]rnl-viewer.exe&quot;,0" Type="string" />
           </RegistryKey>
           <RegistryKey Key="shell\open\command">
-            <RegistryValue Value="&quot;[INSTALLDIR]rnl-viewer.exe&quot; &quot;%1&quot;" Type="string" />
+            <RegistryValue Value="&quot;[RnlBin]rnl-viewer.exe&quot; &quot;%1&quot;" Type="string" />
           </RegistryKey>
           <RegistryKey Key="Application">
             <RegistryValue Name="ApplicationName" Value="RNL Viewer" Type="string" />
@@ -32,7 +32,7 @@
         <RegistryKey Root="HKLM" Key="Software\Rich Netlist\RNL Viewer\Capabilities">
           <RegistryValue Name="ApplicationName" Value="RNL Viewer" Type="string" />
           <RegistryValue Name="ApplicationDescription" Value="View and edit SPICE/Spectre netlists and RNL packages." Type="string" />
-          <RegistryValue Name="ApplicationIcon" Value="&quot;[INSTALLDIR]rnl-viewer.exe&quot;,0" Type="string" />
+          <RegistryValue Name="ApplicationIcon" Value="&quot;[RnlBin]rnl-viewer.exe&quot;,0" Type="string" />
           <RegistryKey Key="FileAssociations">
             <RegistryValue Name=".sp" Value="RNLViewer.Netlist" Type="string" />
             <RegistryValue Name=".spi" Value="RNLViewer.Netlist" Type="string" />

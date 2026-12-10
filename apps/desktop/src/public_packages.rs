@@ -1,8 +1,8 @@
 //! The public packages that this build bundles (scripts/bundle_packages.py), found without a network.
 //!
 //! The viewer never downloads a package. A build of the release that bundles them has them as files in
-//! a folder `public-packages`: beside the program (the installers, and the zip of the single executable
-//! with packages, which has the folder beside the executable), among its resources (the macOS bundle and
+//! a folder `public-packages`: beside the Windows installers' `bin` directory or the single executable,
+//! among its resources (the macOS bundle and
 //! the AppImage with packages), or in `/usr/share/rnl-viewer` (the Debian package of the public packages). Nothing is copied or written: the program
 //! alone, as the plain single executable is, has none. The folder is `<name>/<version>/…` for each
 //! package, whose `<name>` is a directory of the search path that package lookup reads (16.2), a lock
@@ -22,10 +22,25 @@ pub fn init(app: &AppHandle) {
 }
 
 fn find(app: &AppHandle) -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok().as_deref().and_then(Path::parent).map(|d| d.join(DIR));
-    let resources = app.path().resource_dir().ok().map(|d| d.join(DIR));
-    let system = PathBuf::from("/usr/share/rnl-viewer").join(DIR);
-    bundled::find([resources, beside, Some(system)].into_iter().flatten())
+    bundled::find(package_candidates(app.path().resource_dir().ok()))
+}
+
+/// The window and serve mode search for packages in the same places.
+pub(crate) fn package_candidates(resources: Option<PathBuf>) -> impl Iterator<Item = PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let beside = exe.as_deref().and_then(Path::parent);
+    // The Windows installers keep the command directory clear of other files. LICENSE.txt identifies
+    // the install root, without searching above an arbitrary portable EXE in a folder called bin.
+    #[cfg(windows)]
+    let install = beside
+        .filter(|d| d.file_name().is_some_and(|name| name.eq_ignore_ascii_case("bin")))
+        .and_then(Path::parent)
+        .filter(|d| d.join("LICENSE.txt").is_file())
+        .map(Path::to_path_buf);
+    #[cfg(not(windows))]
+    let install = None;
+    let system = PathBuf::from("/usr/share/rnl-viewer");
+    [resources, beside.map(Path::to_path_buf), install, Some(system)].into_iter().flatten().map(|d| d.join(DIR))
 }
 
 /// The folder of the packages this build bundles, if it does.
