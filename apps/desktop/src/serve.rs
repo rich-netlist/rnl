@@ -10,7 +10,6 @@
 //! (apps/viewer-ui/fonts), which the site leaves out (rnl-viewer-serve's feature `page-fonts-from-program`).
 
 use std::ffi::OsString;
-use std::path::PathBuf;
 
 use rnl_viewer_serve::cli::{serve_as, Program, Shows};
 
@@ -77,7 +76,7 @@ pub fn main<R: tauri::Runtime>(context: tauri::Context<R>) {
     let config = dirs::config_dir().map(|d| d.join(&identifier));
     // (the smoke tests keep the settings apart, as the window's do: settings.rs)
     #[cfg(debug_assertions)]
-    let config = std::env::var_os("RNL_VIEWER_TEST_CONFIG_DIR").map(PathBuf::from).or(config);
+    let config = std::env::var_os("RNL_VIEWER_TEST_CONFIG_DIR").map(std::path::PathBuf::from).or(config);
     let Some(config) = config else {
         eprintln!("rnl-viewer --serve: the folder of the settings cannot be found");
         std::process::exit(1);

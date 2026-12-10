@@ -245,15 +245,17 @@ function userPath(expand = false) {
   `));
 }
 
+// Compare the raw entries: MSI may remove an empty segment when it removes its PATH entry.
+const pathEntries = (list) => list.split(";").filter(Boolean);
+
 function checkCommandPath(dir, before) {
   const bin = path.join(dir, "bin");
   same(fs.readdirSync(bin), [EXE], "the files in the command directory");
   check(!fs.existsSync(path.join(dir, EXE)), "The command also exists at the install root.");
-  const entries = (list) => list.split(";").filter(Boolean);
   const key = (entry) => path.normalize(entry).replace(/[\\/]+$/, "").toLowerCase();
-  const after = entries(userPath());
+  const after = pathEntries(userPath());
   same(after.filter((entry) => key(entry) === key(bin)).length, 1, "the number of command directories on the user PATH");
-  same(after.filter((entry) => key(entry) !== key(bin)), entries(before), "the other user PATH entries");
+  same(after.filter((entry) => key(entry) !== key(bin)), before, "the other user PATH entries");
 
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "path"));
   env.Path = [process.env.Path, userPath(true)].filter(Boolean).join(";");
@@ -308,7 +310,7 @@ async function nsis(setup) {
   const own = registry(OWN_KEY);
   check(registry(`HKCU\\Software\\Classes\\${PROGID}`) === null, "RNL Viewer file associations already exist; leave them intact.");
   const defaults = associationDefaults("HKCU");
-  const pathBefore = userPath();
+  const pathBefore = pathEntries(userPath());
   const exe = path.join(dir, "bin", EXE);
 
   console.log(`installing ${setup} into ${dir}`);
@@ -335,7 +337,7 @@ async function nsis(setup) {
   );
   same(present(shortcuts), [], "the shortcuts left");
   same(registry(OWN_KEY), own, `what is left in ${OWN_KEY}`);
-  same(userPath(), pathBefore, "the user PATH after uninstall");
+  same(pathEntries(userPath()), pathBefore, "the user PATH after uninstall");
   checkAssociationsRemoved("HKCU", defaults);
   if (base) fs.rmSync(base, { recursive: true, force: true });
   console.log("the NSIS installer installed the app for the user, and its uninstaller left nothing of it");
@@ -351,7 +353,7 @@ async function msi(pkg) {
   const defaults = associationDefaults("HKLM");
   const shortcuts = [path.join(shell.CommonPrograms, NAME, `${NAME}.lnk`), path.join(shell.CommonDesktopDirectory, `${NAME}.lnk`)];
   const log = path.join(os.tmpdir(), "rnl-viewer-msi.log");
-  const pathBefore = userPath();
+  const pathBefore = pathEntries(userPath());
   const exe = path.join(dir, "bin", EXE);
 
   console.log(`installing ${pkg}, logging to ${log}`);
@@ -373,7 +375,7 @@ async function msi(pkg) {
   );
   same(present([dir, ...shortcuts]), [], "the files and shortcuts left");
   same(machineEntries(), [], "the entries left among the installed apps");
-  same(userPath(), pathBefore, "the user PATH after uninstall");
+  same(pathEntries(userPath()), pathBefore, "the user PATH after uninstall");
   checkAssociationsRemoved("HKLM", defaults);
   console.log("the MSI installed the app for the machine, and uninstalling it left nothing of it");
 }
