@@ -151,6 +151,7 @@ export async function startI18n(shell, saved, save) {
   host = shell;
   persist = save;
   const english = languages[0];
+  const systemLanguages = host.systemLanguages?.length ? host.systemLanguages : undefined;
   let unavailable = null;
   try {
     languages = await (host.uiLanguages ? host.uiLanguages() : locales("languages.json"));
@@ -166,7 +167,7 @@ export async function startI18n(shell, saved, save) {
   } catch {
     known = null;
   }
-  const wanted = languages.some((l) => l.code === saved) ? saved : preferredLanguage(host.systemLanguages);
+  const wanted = languages.some((l) => l.code === saved) ? saved : preferredLanguage(systemLanguages);
   const failed = [];
   await Promise.all(languages.slice(1).filter((l) => !known || l.code === wanted).map(async (l) => {
     try {
@@ -181,7 +182,7 @@ export async function startI18n(shell, saved, save) {
     unavailable = `The interface could not load ${failed.map((l) => l.english || l.name).join(", ")}; it is offered in the other languages.`;
   }
   if (!languages.length || languages[0].code !== english.code) languages = [english, ...languages.filter((l) => l.code !== english.code)];
-  language = languages.some((l) => l.code === saved) ? saved : preferredLanguage(host.systemLanguages);
+  language = languages.some((l) => l.code === saved) ? saved : preferredLanguage(systemLanguages);
   bindStatic();
   refresh();
   return unavailable;

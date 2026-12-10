@@ -98,7 +98,7 @@ function solvedBy(request, read, answer) {
 }
 let solving = null; // the AbortController of the solve under way
 let solverWorker = null; // the Worker of the solver in the browser, once a call has started it
-const solverCalls = new Map(); // the calls the Worker has not answered, by id: { resolve, reject, onEvent }
+const solverCalls = new Map(); // pending calls, including those waiting for the Worker, by id: { resolve, reject, onEvent }
 let solverCallId = 0;
 // how the Worker's first load of the solver goes, while it goes (its last event `load`): a solve that joins a load that
 // another call began, such as Solve › Settings reading the table, is told it first; null when nothing loads
@@ -123,15 +123,15 @@ function stopSolver(why = "the solver was stopped") {
 async function startedSolver(info) {
   if (solverWorker) return solverWorker;
   const stops = solverStops;
-  let from;
+  let worker;
   try {
-    from = await solverSource(info.worker);
+    const from = await solverSource(info.worker);
+    if (stops !== solverStops) throw stoppedWhy;
+    if (solverWorker) return solverWorker;
+    worker = new Worker(from, { type: "module" });
   } catch (e) {
-    throw `the solver could not be started: ${e instanceof Error ? e.message : e}`;
+    throw stops !== solverStops ? stoppedWhy : `the solver could not be started: ${e instanceof Error ? e.message : e}`;
   }
-  if (stops !== solverStops) throw stoppedWhy;
-  if (solverWorker) return solverWorker;
-  const worker = new Worker(from, { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.load) {
       solverLoad = data.load.phase === "ready" ? null : data.load;
@@ -160,12 +160,15 @@ async function startedSolver(info) {
  */
 function callSolver(info, message, onEvent) {
   return new Promise((resolve, reject) => {
+    const id = ++solverCallId;
+    solverCalls.set(id, { resolve, reject, onEvent });
     startedSolver(info).then((worker) => {
-      const id = ++solverCallId;
-      solverCalls.set(id, { resolve, reject, onEvent });
+      if (!solverCalls.has(id)) return;
       worker.postMessage({ id, ...message, size: info.bytes });
       if (solverLoad) solveProgress?.({ event: "load", ...solverLoad });
-    }, reject);
+    }).catch((error) => {
+      if (solverCalls.delete(id)) reject(error);
+    });
   });
 }
 let solveProgress = null; // the page's handler of the events of the solve under way

@@ -1,7 +1,7 @@
 // The VS Code shell: the page in a webview of the VS Code extension (apps/vscode), an editor of VS Code that shows a
 // netlist of the workspace. It is the shell of a machine's files (shells/machine.js), the desktop viewer: the files are
 // those of the machine the extension's host runs on (this computer, or a remote one, WSL or a container, as VS Code
-// reaches it), which the host reads and writes for the page with VS Code's file system, under the local program's rules
+// reaches it), which the host reads for the page with Node's file system, under the local program's rules
 // (crates/rnl-viewer-serve). The page asks the host with messages (`postMessage`), each with an id that its answer
 // has too; bytes go as an ArrayBuffer. The host answers the routes of the local program's API, and reads a file of the
 // machine by its path, as the page names it (`/C:/x/y` on Windows, the path itself elsewhere).
@@ -47,22 +47,21 @@ const api = (route, { method = "GET", body, bytes } = {}) =>
 
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
 
-const session = await api("api/session");
-
 /** @type {import("../shell.js").Shell} */
-export default {
-  ...(await machineShell({
-    api,
-    file: (path, again) => ask("file", { path, again: again === true }),
-    encodeLike: async (path, text) => new Uint8Array(await ask("encode-like", { path, text })),
-    // VS Code's own dialogs, which start in `start` and say where the user chose
-    async choose({ kind, start, name, title, action, remember }) {
-      const chosen = await ask("choose", { kind, start, name: name ?? null, title: title ?? null, action: action ?? null });
-      if (!chosen) return null;
-      remember(kind === "folder" ? chosen.path : folderOf(chosen.path));
-      return chosen;
-    },
-  })),
-  // the interface in the language VS Code is shown in, until the user chooses another
-  systemLanguages: session.language ? [session.language] : undefined,
-};
+export default await machineShell({
+  api,
+  file: (path, again) => ask("file", { path, again: again === true }),
+  encodeLike: async (path, text) => new Uint8Array(await ask("encode-like", { path, text })),
+  // VS Code's own dialogs, which start in `start` and say where the user chose
+  async choose({ kind, start, name, title, action, remember }) {
+    // Translate Message objects before postMessage loses their prototype.
+    const chosen = await ask("choose", {
+      kind, start, name: name ?? null,
+      title: title == null ? null : String(title),
+      action: action == null ? null : String(action),
+    });
+    if (!chosen) return null;
+    remember(kind === "folder" ? chosen.path : folderOf(chosen.path));
+    return chosen;
+  },
+});

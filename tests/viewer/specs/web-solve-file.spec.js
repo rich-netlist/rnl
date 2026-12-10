@@ -68,6 +68,41 @@ async function descend(page, name) {
   await idle(page);
 }
 
+test('a settings request can be cancelled while the solver Worker source is loading', async ({ page }) => {
+  // Exercise the extension's blob Worker path with a solver bundle whose response is held until after cancellation.
+  await page.route('**/index.html', async (route) => {
+    const response = await route.fetch();
+    const meta = '<meta name="rnl-workers" content=\'{"solver":{"module":"held-solver.js","wasm":"held-solver.wasm"}}\'>';
+    const body = (await response.text()).replace('<head>', `<head>${meta}`);
+    await route.fulfill({ response, body });
+  });
+  let releaseBundle;
+  const heldBundle = new Promise((resolve) => { releaseBundle = resolve; });
+  await page.route('**/held-solver.js', async (route) => {
+    await heldBundle;
+    await route.fulfill({
+      contentType: 'text/javascript',
+      body: 'const wasm = "__RNL_WASM__"; onmessage = ({ data }) => postMessage({ id: data.id, table: { ready: true } });',
+    });
+  });
+  await page.route('**/held-solver.wasm', (route) => route.fulfill({ contentType: 'application/wasm', body: '' }));
+  await open(page, [['top.sp', TOP], ['cells.inc', CELLS]]);
+  try {
+    await Promise.all([
+      page.waitForRequest('**/held-solver.js'),
+      page.evaluate(async () => {
+        const { shell } = await import('./shell.js');
+        shell.solverTable().catch((error) => { window.solverTableError = String(error); });
+      }),
+    ]);
+    await page.evaluate(async () => (await import('./shell.js')).shell.cancelSolve());
+    await expect.poll(() => page.evaluate(() => window.solverTableError)).toBe('the solve was cancelled');
+  } finally {
+    releaseBundle();
+  }
+  expect(await page.evaluate(async () => (await import('./shell.js')).shell.solverTable())).toEqual({ ready: true });
+});
+
 test('a circuit of an included file is solved reading only that file; the way up and back down shows the same preview', async ({ page }) => {
   await open(page, [['top.sp', TOP], ['cells.inc', CELLS]]);
   await descend(page, 'X1');
