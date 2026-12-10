@@ -174,6 +174,7 @@ pub struct Answered {
     pub response: Response,
     pub head_only: bool,
     pub keep_alive: bool,
+    pub unread_body: bool,
 }
 
 /// Read one request from the connection and answer it: the head first (and `head_read`, which is told whether it is of the
@@ -181,30 +182,37 @@ pub struct Answered {
 /// read at this moment do not already add up to too much, the body. A request that is not read whole is answered, and its
 /// connection is not kept: what is left of it would be taken for the next request.
 pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -> bool) -> Answered {
-    let closing = |response: Response, head_only: bool| Answered { response, head_only, keep_alive: false };
-    let rejected = |Rejected(status, why): Rejected| closing(Response::error(status, why), false);
     let head = match crate::http::read_head(stream) {
         Ok(head) => head,
-        Err(r) => return rejected(r),
+        Err(Rejected(status, why)) => {
+            return Answered {
+                response: Response::error(status, why),
+                head_only: false,
+                keep_alive: false,
+                unread_body: false,
+            }
+        }
     };
     let head_only = head.request.method == "HEAD";
+    let unread_body = head.has_unread_body();
+    let closing = |response| Answered { response, head_only, keep_alive: false, unread_body };
     // (the caller counts the request now: it is of the session, or it is not, which has fewer places)
     // (the way in, `/__start`, has the session's places too: it is the user's own address, a request of a few bytes, and what
     // fills the others must not be able to close it)
     if !head_read(app.auth.signed_in(&head.request) || head.request.path == "/__start") {
-        return closing(Response::error(503, "the program is busy with other requests: try again"), head_only);
+        return closing(Response::error(503, "the program is busy with other requests: try again"));
     }
     let limit = match admit(app, &head.request) {
         Ok(limit) => limit,
-        Err(response) => return closing(response, head_only),
+        Err(response) => return closing(response),
     };
     if head.length > limit {
-        return closing(Response::error(413, "the body is too large"), head_only);
+        return closing(Response::error(413, "the body is too large"));
     }
     let reserved = head.length;
     if reserved > 0 && app.bodies.fetch_add(reserved, Ordering::SeqCst) + reserved > MAX_BODIES {
         app.bodies.fetch_sub(reserved, Ordering::SeqCst);
-        return closing(Response::error(503, "the program is busy with other requests: try again"), head_only);
+        return closing(Response::error(503, "the program is busy with other requests: try again"));
     }
     // (what is reserved is held while the body is in memory: until the answer is made)
     let read = crate::http::read_body(stream, head);
@@ -214,9 +222,9 @@ pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -
             let _ = stream.set_read_timeout(None);
             let response = handle(app, &request, stream);
             let keep_alive = crate::http::keeps(request.keep_alive, &response);
-            Answered { response, head_only, keep_alive }
+            Answered { response, head_only, keep_alive, unread_body: false }
         }
-        Err(r) => rejected(r),
+        Err(Rejected(status, why)) => closing(Response::error(status, why)),
     };
     if reserved > 0 {
         app.bodies.fetch_sub(reserved, Ordering::SeqCst);

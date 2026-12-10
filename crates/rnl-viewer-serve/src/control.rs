@@ -364,9 +364,11 @@ pub fn listen_window(control: Arc<Control>, notify: impl Fn() + Send + Sync + 's
 
 fn window_request(mut stream: TcpStream, control: &Control, notify: impl FnOnce()) {
     let mut head_only = false;
+    let mut unread_body = false;
     let response = (|| {
         let head = http::read_head(&mut stream).map_err(rejected)?;
         head_only = head.request.method == "HEAD";
+        unread_body = head.has_unread_body();
         if !crate::security::host_ok(head.request.header("host").unwrap_or("")) {
             return Err(Response::error(
                 403,
@@ -383,10 +385,14 @@ fn window_request(mut stream: TcpStream, control: &Control, notify: impl FnOnce(
             return Err(Response::error(413, "the body is too large"));
         }
         let request = http::read_body(&mut stream, head).map_err(rejected)?;
+        unread_body = false;
         Ok(respond(control, &request, None, notify))
     })()
     .unwrap_or_else(|response| response);
-    let _ = http::write_response_within(&mut stream, &response, head_only, Duration::from_secs(5), false);
+    let written = http::write_response_within(&mut stream, &response, head_only, Duration::from_secs(5), false);
+    if written.is_ok() && unread_body {
+        http::close_with_unread_body(&mut stream);
+    }
 }
 
 fn rejected(Rejected(status, why): Rejected) -> Response {
@@ -513,11 +519,11 @@ fn send(
     let mut stream = std::net::TcpStream::connect(address).map_err(unreachable)?;
     stream.set_read_timeout(Some(WAIT + Duration::from_secs(30))).map_err(unreachable)?;
     let body = body.map(|b| b.to_string()).unwrap_or_default();
-    let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nX-RNL-Control: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nX-RNL-Control: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(body.as_bytes())).map_err(unreachable)?;
+    stream.write_all(request.as_bytes()).map_err(unreachable)?;
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).map_err(unreachable)?;
     let split = answer.windows(4).position(|w| w == b"\r\n\r\n");
@@ -589,6 +595,34 @@ mod tests {
         let (status, response) = send(&address, "GET", "/control/result?id=1", &token, None).unwrap();
         assert_eq!(status, 200);
         assert_eq!(response, answer);
+    }
+
+    #[test]
+    fn the_window_rejects_a_bad_token_while_the_request_body_is_still_on_its_way() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::Shutdown;
+
+        let control = Arc::new(Control::new().0);
+        control.window_ready(true);
+        let port = listen_window(control.clone(), || unreachable!("an unauthenticated request was queued")).unwrap();
+        let address = format!("127.0.0.1:{port}");
+        let mut client = BufReader::new(TcpStream::connect(&address).unwrap());
+        client.get_ref().set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let body = br#"{"list":true}"#;
+        let head = format!(
+            "POST /control HTTP/1.1\r\nHost: {address}\r\nX-RNL-Control: wrong\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        client.get_mut().write_all(head.as_bytes()).unwrap();
+        let mut status = String::new();
+        client.read_line(&mut status).unwrap();
+        assert_eq!(status, "HTTP/1.1 403 Forbidden\r\n");
+        client.get_mut().write_all(body).unwrap();
+        client.get_ref().shutdown(Shutdown::Write).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.ends_with(r#"{"error":"the control token is not this program's"}"#), "{response}");
+        assert_eq!(control.window_next(), None);
     }
 
     #[test]
