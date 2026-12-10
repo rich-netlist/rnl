@@ -67,6 +67,12 @@ pub fn comment_file(source: String, dialect: String) -> Result<String, Value> {
     rnl_edit::comments::comment_file(&source, &dialect).map_err(refusal)
 }
 
+/// Make the new comment file at `path` with `text` (apps/viewer-ui/comment-files.js), never over a file there.
+#[tauri::command]
+pub fn create_comment_file(path: String, text: String) -> Result<(), String> {
+    rnl_viewer_files::comment_files::create(Path::new(&path), &text)
+}
+
 /// The names of the comment files of the folder `dir`, those that end in `.comment.rnl` in any case, and whether the
 /// file system compares names without case (`rnl_viewer_files::comment_files`): the page tells the candidates of a
 /// netlist among them.

@@ -537,6 +537,19 @@ export default {
     return `* comments for ${src}\n`;
   },
   /**
+   * A new comment file, recorded as ["createFile", path, text]; `createFail`, a message, refuses the next one. Only when
+   * a test sets `createFiles`: without it the shell makes no file, so a new comment goes into the file shown.
+   */
+  get createFile() {
+    if (!fake.createFiles) return undefined;
+    return async (_src, path, text) => {
+      fake.calls.push(["createFile", path, text]);
+      const fail = fake.createFail;
+      fake.createFail = null;
+      if (fail) throw new Error(fail);
+    };
+  },
+  /**
    * The comment files beside a netlist (comment-files.js): `commentNames`, the names a test says the folder has and
    * whether its system ignores case, recorded as ["commentNames", path]; `confirmCommentFile`, whether a candidate
    * includes the netlist, true for the paths of `confirmed`, recorded as ["confirmCommentFile", candidate, netlist, format].

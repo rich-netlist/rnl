@@ -433,6 +433,12 @@ export async function machineShell(machine) {
       machineFiles.has(netlist)
         ? (await api("api/comment-file", { method: "POST", body: { candidate, source: netlist, format: format ?? null } })).confirmed === true
         : shared.confirmCommentFile(source, candidate, netlist, format),
+    // a new comment file beside a netlist read from the machine (comment-files.js), in a folder the program allows, never
+    // over a file there; beside a netlist the page was given, as the web page makes one
+    createFile: async (source, path, text) => {
+      if (!machineFiles.has(source?.path)) return shared.createFile(source, path, text);
+      await api("api/create", { method: "POST", body: { path, text } });
+    },
     /**
      * What changed on disk since the version `since` (disk-changes.js): the program looks at the files the page read. The
      * page asks once a second, which tells the program that it is still open, and how many files have changes saved

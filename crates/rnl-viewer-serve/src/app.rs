@@ -20,6 +20,7 @@
 //!   GET  /api/changes?since=N    the files read that changed on disk since version N
 //!   GET  /api/comment-names?dir= the names of the comment files in a folder allowed, and whether names compare without case
 //!   POST /api/comment-file       {candidate, source, format}: whether the candidate includes beside it that very netlist
+//!   POST /api/create             {path, text}: a new comment file in a folder allowed, never over a file there
 //!   GET  /f/ABSOLUTE/PATH        a file, below the folders allowed
 //!   GET  /rnl-solver             what the solver service is;  GET /rnl-solver/table  the table of its settings;
 //!   POST /rnl-solver/check  a check of settings;  POST /rnl-solver/solve  a solve (service.rs)
@@ -736,6 +737,18 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             let confirmed = comment_files::confirms(&candidate, &source, asked.format.as_deref());
             Ok(Response::json(200, &json!({ "confirmed": confirmed })))
         }
+        "/api/create" if method == "POST" => {
+            // a new comment file beside a netlist, in a folder allowed, never over a file there
+            #[derive(Deserialize)]
+            struct Create {
+                path: String,
+                text: String,
+            }
+            let asked: Create = json_body(request)?;
+            let path = app.roots.check(&files::machine_path(&asked.path), false).map_err(forbidden)?;
+            comment_files::create(&path, &asked.text).map_err(|e| Failure(if path.exists() { 409 } else { 400 }, e))?;
+            Ok(Response::json(200, &json!({ "path": files::page_path(&path) })))
+        }
         _ => Err(Failure(404, "no such address".into())),
     }
 }
@@ -1007,6 +1020,19 @@ pub(crate) mod tests {
         assert_eq!(names(&outside).0, 403);
         assert_eq!(confirm(&outside.join("a.sp.comment.rnl"), &outside.join("a.sp")).0, 403);
         assert_eq!(confirm(&mine, &outside.join("a.sp")).0, 403);
+        // a new comment file is made in a folder allowed only, never over a file there, and only a comment file
+        let create = |path: &Path, text: &str| {
+            let (head, body) = post("/api/create", &cookie, &json!({ "path": files::page_path(path), "text": text }));
+            ask(&app, &head, &body).0
+        };
+        let made = dir.join("other.sp.comment.rnl");
+        assert_eq!(create(&made, "* comments for other.sp\n"), 200);
+        assert_eq!(std::fs::read_to_string(&made).unwrap(), "* comments for other.sp\n");
+        assert_eq!(create(&made, "again"), 409);
+        assert_eq!(std::fs::read_to_string(&made).unwrap(), "* comments for other.sp\n");
+        assert_eq!(create(&dir.join("new.sp"), "x"), 400);
+        assert_eq!(create(&outside.join("b.sp.comment.rnl"), "x"), 403);
+        assert!(!outside.join("b.sp.comment.rnl").exists());
         std::fs::remove_dir_all(&outside).unwrap();
     }
 

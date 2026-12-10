@@ -85,9 +85,39 @@ pub fn confirms(candidate: &Path, source: &Path, format: Option<&str>) -> bool {
     includes_beside(candidate, format).iter().any(|path| same_file(path, source))
 }
 
+/// Make the comment file at `path` with `text`, as UTF-8: a new file whose name ends in `.comment.rnl`, in a folder that
+/// is there, never over a file of that name (another program's, or one made meanwhile).
+pub fn create(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !(name.len() > SUFFIX.len() && name.to_ascii_lowercase().ends_with(SUFFIX)) {
+        return Err(format!("{} is not the name of a comment file", path.display()));
+    }
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{name} is there already")
+        } else {
+            format!("{}: {e}", path.display())
+        }
+    })?;
+    file.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_file_is_made_new_and_never_over_a_file() {
+        let dir = folder("create");
+        let path = dir.join("amp.sp.comment.rnl");
+        create(&path, "* comments for amp.sp\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "* comments for amp.sp\n");
+        assert!(create(&path, "other").unwrap_err().contains("there already"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "* comments for amp.sp\n");
+        assert!(create(&dir.join("amp.sp"), "x").unwrap_err().contains("not the name of a comment file"));
+        assert!(create(&dir.join("missing").join("a.sp.comment.rnl"), "x").is_err());
+    }
 
     /// A folder of its own for a test, empty.
     fn folder(name: &str) -> PathBuf {

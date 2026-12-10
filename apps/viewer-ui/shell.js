@@ -213,6 +213,10 @@
  * @property {(source: string, dialect: "spice" | "spectre") => Promise<string>} [commentFile] The text of a new comment
  *   file for the netlist `source`, a path from the comment file, in `dialect`, as the core writes it: a title, the
  *   include of the source and the header record.
+ * @property {(source: Source, path: string, text: string) => Promise<void>} [createFile] Make the new comment file at
+ *   `path`, as the shell names it, beside the netlist of `source`, with `text` (comment-files.js), never over a file
+ *   there: on the desktop and in the local program on disk, the local program's only in a folder it allows; on the web
+ *   one more of the files the page was given. Rejects when the file is there, or cannot be made.
  * @property {(source: Source, path: string) => Promise<{ names: string[], caseless: boolean }>} [commentNames] The names
  *   of the files beside the netlist at `path` of `source` (as source-path.js names it) that end in `.comment.rnl`, in any
  *   case, and whether the file system compares names without case (comment-files.js): the desktop's and the local

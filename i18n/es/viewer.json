@@ -932,5 +932,9 @@
   "Arrow": "Flecha",
   "Point": "Punto",
   "{0} ({1})": "{0} ({1})",
-  "Draw a mark for a new comment": "Dibujar una marca para un comentario nuevo"
+  "Draw a mark for a new comment": "Dibujar una marca para un comentario nuevo",
+  "Where New Comments Go": "Dónde van los comentarios nuevos",
+  "Comment file {0}": "Archivo de comentarios {0}",
+  "New comment file {0}": "Nuevo archivo de comentarios {0}",
+  "This netlist, {0}": "Este netlist, {0}"
 }

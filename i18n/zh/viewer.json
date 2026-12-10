@@ -933,5 +933,9 @@
   "Arrow": "箭头",
   "Point": "点",
   "{0} ({1})": "{0}（{1}）",
-  "Draw a mark for a new comment": "为新评论画标记"
+  "Draw a mark for a new comment": "为新评论画标记",
+  "Where New Comments Go": "新评论写入何处",
+  "Comment file {0}": "评论文件 {0}",
+  "New comment file {0}": "新建评论文件 {0}",
+  "This netlist, {0}": "此网表（{0}）"
 }

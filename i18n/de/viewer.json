@@ -932,5 +932,9 @@
   "Arrow": "Pfeil",
   "Point": "Punkt",
   "{0} ({1})": "{0} ({1})",
-  "Draw a mark for a new comment": "Markierung für einen neuen Kommentar zeichnen"
+  "Draw a mark for a new comment": "Markierung für einen neuen Kommentar zeichnen",
+  "Where New Comments Go": "Ziel neuer Kommentare",
+  "Comment file {0}": "Kommentardatei {0}",
+  "New comment file {0}": "Neue Kommentardatei {0}",
+  "This netlist, {0}": "Diese Netzliste, {0}"
 }

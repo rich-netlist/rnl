@@ -161,6 +161,18 @@ test("the comment files of a netlist are found among the files given, by what th
   await expect.poll(() => page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp");
 });
 
+test("a first comment makes the netlist's comment file among the files given, shows it, and leaves it not saved", async ({ page }) => {
+  await start(page);
+  await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer: Buffer.from("* amp\nR1 a 0 1k\n.end\n") }));
+  const target = () => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
+  await expect.poll(target).toMatchObject({ kind: "comment-file", path: "/amp.sp.comment.rnl", exists: false });
+  const done = await page.evaluate(async () => (await import("./comment-files.js")).writeComment({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" } }));
+  expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp.comment.rnl");
+  await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => c.text))).toEqual(["Why 1k?"]);
+  // the page's copy holds it, not saved, for File › Download File; the netlist is unchanged
+  expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([done.path]);
+});
+
 test("a netlist opened by its address looks for no comment file on the server", async ({ page }) => {
   const asked = [];
   page.on("request", (request) => { if (/comment\.rnl/i.test(request.url())) asked.push(request.url()); });
