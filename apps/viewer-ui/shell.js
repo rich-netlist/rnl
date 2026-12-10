@@ -237,8 +237,11 @@
  * @property {(paths: string[]) => void} [watchFiles] Look at the files of the Document shown, by the paths the page names
  *   them by (source-path.js), for a change on disk (disk-changes.js). The desktop; the local program looks at the files
  *   the page reads itself.
- * @property {(since: number) => Promise<{ version: number, changed: string[] }>} [fileChanges] The files looked at that
- *   changed on disk, went or came back since the version `since`, each once, and the version now; the shell's own
+ * @property {(path: string | null) => Promise<void>} [watchCommentFolder] Watch the folder of the netlist at `path` for
+ *   changes to comment files, or stop watching it with null. Only shells that read from disk offer it.
+ * @property {(since: number) => Promise<{ version: number, changed: string[], commentFilesChanged?: boolean }>} [fileChanges] The files looked at that
+ *   changed on disk, went or came back since the version `since`, each once, the version now, and whether the watched
+ *   folder's comment files changed; the shell's own
  *   writes are not changes. The page asks once a second and tells the user (disk-changes.js). The desktop and the local
  *   program (rnl-viewer-files watch.rs); the web reads no file of a disk.
  * @property {(handler: () => void) => void} [onCloseRequested] Call `handler` when the user asks to
