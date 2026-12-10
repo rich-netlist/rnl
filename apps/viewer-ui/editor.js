@@ -252,6 +252,20 @@ ${path}: ${unapplied.includes(path) ? m("changes not applied; ") : ""}${m("not s
     titleDirty(any);
     if (shell && shell.setDirty) shell.setDirty(any);
   }
+  if (shell?.syncEdits) shell.syncEdits(currentSource()?.path ?? null, any ? edits.dirty() : []);
+}
+
+/** VS Code saved the snapshot it held, possibly while the editor was in the background. */
+export function savedFromHost(entry, files) {
+  if (currentSource()?.path === entry) edits.markSaved(files, true);
+  refreshEditing();
+}
+
+/** VS Code asked the custom editor to discard its changes and read the file again. */
+export async function revertFromHost() {
+  const source = currentSource();
+  if (source) await openSource(source, true, undefined, true);
+  refreshEditing();
 }
 
 /** A line in the status bar that goes after a few seconds: what was done. */

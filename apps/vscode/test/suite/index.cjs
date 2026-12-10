@@ -10,13 +10,14 @@ const workspace = process.env.RNL_TEST_WORKSPACE;
 const file = (p) => vscode.Uri.file(path.join(workspace, p));
 
 /** The extension's test API: what its pages tell. */
-async function probes() {
+async function extensionApi() {
   const extension = vscode.extensions.getExtension("rich-netlist.rnl-viewer");
   assert.ok(extension, "the extension is there");
   const api = await extension.activate();
   assert.ok(api?.probes, "the extension runs in test mode");
-  return api.probes;
+  return api;
 }
+const probes = async () => (await extensionApi()).probes;
 
 const drawn = (state) => state.doc !== null && state.drawn > 0 && !state.busy;
 
@@ -43,6 +44,42 @@ const tests = {
     fs.writeFileSync(top.fsPath, text);
     const after = await all.until(top.fsPath, (s) => drawn(s) && s.doc.objects > before.doc.objects);
     assert.deepEqual(errors(after), []);
+  },
+
+  async "a dirty custom editor refuses backup without writing a file, and Save All works in the background"() {
+    const top = file("proj/sim/top.sp");
+    const api = await extensionApi();
+    await vscode.commands.executeCommand("vscode.openWith", top, "rnl.viewer");
+    const before = fs.readFileSync(top.fsPath, "utf8");
+    const backupFolder = path.join(workspace, "backup-test");
+    fs.mkdirSync(backupFolder);
+    const destination = vscode.Uri.file(path.join(backupFolder, "top.backup"));
+    await api.probes.command(top.fsPath, "toggle-edit");
+    await api.probes.edit(top.fsPath, "* edited in the viewer\n");
+    await api.probes.until(top.fsPath, (state) => state.dirty);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.isDirty, true);
+    await assert.rejects(api.backup(top, destination), /keeps no backups/);
+    assert.deepEqual(fs.readdirSync(backupFolder), []);
+    assert.equal(fs.readFileSync(top.fsPath, "utf8"), before);
+
+    await vscode.window.showTextDocument(file("proj/sim/extra.inc"));
+    assert.equal(await vscode.workspace.saveAll(false), true);
+    assert.equal(fs.readFileSync(top.fsPath, "utf8"), "* edited in the viewer\n" + before);
+    await vscode.commands.executeCommand("vscode.openWith", top, "rnl.viewer");
+    await api.probes.until(top.fsPath, (state) => !state.dirty);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab.isDirty, false);
+  },
+
+  async "the custom editor reverts unsaved changes back to the file on disk"() {
+    const top = file("proj/sim/top.sp");
+    const api = await extensionApi();
+    const before = fs.readFileSync(top.fsPath, "utf8");
+    await api.probes.edit(top.fsPath, "* discard this edit\n");
+    await api.probes.until(top.fsPath, (state) => state.dirty);
+    await api.revert(top);
+    await api.probes.until(top.fsPath, (state) => drawn(state) && !state.dirty);
+    assert.equal(fs.readFileSync(top.fsPath, "utf8"), before);
+    await vscode.workspace.save(top);
   },
 
   async "the solver starts in its Worker, from a blob, and gives Solve › Settings its table"() {

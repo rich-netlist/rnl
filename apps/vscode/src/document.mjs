@@ -1,0 +1,116 @@
+// The VS Code custom document's pending edits. The page owns rendering and undo; the host keeps
+// the latest save snapshot in memory so Save All also works with a suspended webview.
+
+import path from "node:path";
+import { located } from "./host.mjs";
+import { pagePath } from "./paths.mjs";
+import { MAX_FILE } from "./roots.mjs";
+
+const lf = (text) => text.replace(/\r\n?/g, "\n");
+
+export class ViewerDocument {
+  snapshot = { entry: null, files: [] };
+  version = 0;
+  #updates = [];
+  #busy = false;
+
+  constructor(uri, notify, clearDirty) {
+    this.uri = uri;
+    this.notify = notify;
+    this.clearDirty = clearDirty;
+  }
+
+  dispose() {
+    this.snapshot = { entry: null, files: [] };
+    this.#updates = [];
+    this.host = undefined;
+  }
+
+  /** The page sends a new snapshot whenever the text to save changes, including a manual undo to clean. */
+  sync({ entry, files, version }) {
+    if (version !== this.version || !Array.isArray(files) || files.length > 2000) return;
+    let total = 0;
+    for (const file of files) {
+      if (!file || [file.path, file.name, file.text, file.read].some((value) => typeof value !== "string")) return;
+      total += file.text.length + file.read.length;
+    }
+    const old = this.snapshot;
+    this.snapshot = { entry, files, tooLarge: total > MAX_FILE };
+    if (files.length) this.notify(this);
+    else if (old.files.length && !this.#busy) this.clearDirty(this);
+  }
+
+  /** A suspended webview receives the events when it asks for disk changes on resuming. */
+  updates(since) {
+    if (!Number.isSafeInteger(since) || since < 0 || since > this.version) return [];
+    this.#updates = this.#updates.filter((event) => event.version > since);
+    return this.#updates;
+  }
+
+  #update(event) {
+    this.#updates.push({ version: ++this.version, ...event });
+  }
+
+  async save(confirm, token) {
+    const snapshot = this.snapshot;
+    if (!snapshot.files.length) return;
+    if (this.#busy) throw new Error("The netlist is already being saved.");
+    if (snapshot.tooLarge) throw new Error("The edited files are too large to save together.");
+    const savedFiles = snapshot.files.map(({ path, text }) => ({ path, text }));
+    const pendingSize = this.#updates.flatMap((event) => event.saved ?? []).concat(savedFiles)
+      .reduce((size, file) => size + file.text.length, 0);
+    if (this.#updates.length >= 16 || pendingSize > MAX_FILE) {
+      throw new Error("Open the RNL Viewer tab to synchronize its recent saves.");
+    }
+    this.#busy = true;
+    try {
+      if (token?.isCancellationRequested) throw new Error("Save was cancelled.");
+      const result = await this.host.save(snapshot.entry, snapshot.files);
+      if (result.changed.length) {
+        if (!await confirm(result.changed) || token?.isCancellationRequested) throw new Error("Save was cancelled.");
+        await this.host.save(snapshot.entry, snapshot.files, true);
+      }
+      // Typing may have continued while the save ran. Bring the later edits' disk baseline forward, too.
+      const saved = new Map(snapshot.files.map((file) => [file.path, file.text]));
+      const current = this.snapshot;
+      if (current.entry === snapshot.entry) {
+        this.snapshot = { ...current, files: current.files.flatMap((file) => {
+          const text = saved.get(file.path);
+          if (text === undefined) return [file];
+          return text === file.text ? [] : [{ ...file, read: lf(text) }];
+        }) };
+      }
+      this.#update({ saved: savedFiles, entry: snapshot.entry });
+      if (current !== snapshot) {
+        // VS Code clears the dirty state after saveCustomDocument resolves.
+        setTimeout(() => { if (this.host && (this.snapshot.files.length || this.#updates.length)) this.notify(this); }, 0);
+      }
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  async saveAs(to, token) {
+    if (this.#busy) throw new Error("The netlist is already being saved.");
+    if (token?.isCancellationRequested) throw new Error("Save As was cancelled.");
+    const { entry, files, tooLarge } = this.snapshot;
+    if (tooLarge) throw new Error("The edited files are too large to save together.");
+    const source = entry ?? pagePath(this.host.initial);
+    const at = located(source, source);
+    const main = files.find((file) => located(source, file.path) === at);
+    if (files.some((file) => file !== main)) throw new Error("Save the changes to included files before using Save As.");
+    if (path.normalize(to) === at) throw new Error("Use Save to write changes to the same file.");
+    await this.host.saveAs({ source, text: main?.text, overwrite: true }, to);
+  }
+
+  revert() {
+    if (this.#busy) throw new Error("Wait for the current save before reverting the netlist.");
+    this.snapshot = { entry: this.snapshot.entry, files: [] };
+    this.#updates = [];
+    this.#update({ revert: true });
+  }
+
+  async backup() {
+    throw new Error("RNL Viewer keeps no backups of unsaved changes; save first.");
+  }
+}

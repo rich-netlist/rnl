@@ -87,9 +87,13 @@ export class Settings {
 
   /** Keep a setting: written at once, so that a closed window loses nothing, into what the file holds then. */
   async set(key, value) {
+    await this.setMany({ [key]: value });
+  }
+
+  /** Keep related settings in the same write. */
+  async setMany(values) {
     this.#values = await locked(this.#file, async () => {
-      const next = (await readFile(this.#file)) ?? {};
-      next[key] = value;
+      const next = { ...await readFile(this.#file), ...values };
       await write(this.#file, next);
       return next;
     });

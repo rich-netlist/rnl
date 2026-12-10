@@ -24,15 +24,24 @@ The extension reads the files for the viewer as the local viewer does ([`crates/
 - the folders of the workspace;
 - the folder of the file opened, and the one above it, unless that one is your home folder, holds it, or is the root;
 - a single file of a folder too broad to give whole.
+- folders chosen with **Include Folder** or **Add Folder to PATH**, and the files and folders named by an opened library manifest.
 
 Nothing hidden (a name that starts with a dot) below those folders is read, a link that leads out of them does not count, and a file larger than 256 MiB is not read. The viewer's page asks no server: its policy lets it reach only the extension's own files.
 
 The interface is in the language VS Code is shown in, until you choose another in the viewer. Its settings (the View menu's choices and the others) are kept in a file of the extension's own, in the folder VS Code gives it.
 
+Set **`rnl.path`** to add search folders from VS Code settings. Absolute paths are accepted. Relative paths start in the workspace folder containing the netlist. Workspace values require workspace trust. Configured folders are searched before those added in the viewer.
+
+## Save edits
+
+Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. An edited tab shows VS Code's unsaved indicator. Save checks for disk changes before writing and preserves the source encoding and line endings. Use the viewer's UTF-8 save command to convert the encoding. **Save As** uses a native file dialog and saves the top-level netlist. Save any edited includes in place first.
+
+RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's Save, Don't Save, and Cancel prompt. With hot exit enabled, quitting or reloading with unsaved viewer edits can show VS Code's message that those editors “could not be saved to the backup location.” Choose **OK** to return and save, or **Quit Anyway** or **Reload Anyway** to discard the edits.
+
 ## What differs from the desktop viewer
 
 - The core and the solver run in the page as WebAssembly, as on the web.
-- The menus and dialogs are the page's own; the keys VS Code keeps for itself do not reach the page.
+- The page supplies the viewer menus. The file and folder choosers use VS Code's native dialogs.
 - Only a workspace of files on a disk is supported, on this computer or a remote one (Remote SSH, WSL, Dev Containers): not a virtual one, such as vscode.dev's.
 
 ## Build and test
@@ -54,7 +63,10 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 | --- | --- |
 | `src/extension.mjs` | The custom editor `rnl.viewer` and the commands; a webview for each file opened, its page given by `page.mjs`, its messages answered by `host.mjs`. |
 | `src/page.mjs` | The page's `index.html` as a webview shows it: its base, its content security policy, its Workers' bundles and the nonce of its scripts. |
-| `src/host.mjs` | What the host answers the page ([`shells/vscode.js`](../viewer-ui/shells/vscode.js)): the routes of the local program's API, and a file of the machine read by its path. |
+| `src/host.mjs` | The page bridge and its authorized file operations. |
+| `src/document.mjs` | The custom document's in-memory save snapshot and its changes sent back to the page. |
+| `src/file-operations.mjs` | Bounded file reads, encoding preservation, and checked writes. |
+| `src/listings.mjs` | Disk inputs for the core's folder and PATH listings, and library manifest access. |
 | `src/roots.mjs` | The folders the page may read, by the local program's rules. |
 | `src/changes.mjs` | The files the page read that changed on disk, looked at each time the page asks, once a second. |
 | `src/settings.mjs` | The viewer's settings, in a file of the extension's own, written under a lock. |

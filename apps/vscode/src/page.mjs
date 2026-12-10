@@ -44,6 +44,7 @@ export const PROBE = `(() => {
       doc: doc ? { path: doc.path ?? null, levels: doc.levels?.length ?? 0, objects: doc.objects?.length ?? 0 } : null,
       busy: document.body.classList.contains("busy"),
       drawn: document.querySelectorAll("#canvas > svg").length,
+      dirty: document.getElementById("netlist-file")?.dataset.unsaved === "true",
       empty: document.getElementById("empty")?.textContent ?? "",
       dialog: (document.querySelector("dialog[open]")?.textContent ?? "").slice(0, 400),
       language: document.documentElement.lang,
@@ -60,6 +61,12 @@ export const PROBE = `(() => {
   document.addEventListener("securitypolicyviolation", (e) => errors.push("policy: " + e.violatedDirective + " " + e.blockedURI));
   window.addEventListener("message", (e) => {
     if (e.data?.rnl === 1 && e.data.probe === "command") window.viewer?.command(e.data.command);
+    if (e.data?.rnl === 1 && e.data.probe === "edit") {
+      const area = document.querySelector("#source .editor:not([hidden]) textarea.area");
+      if (!area) return;
+      area.value = e.data.text + area.value;
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    }
   });
   setInterval(tell, 200);
 })();`;

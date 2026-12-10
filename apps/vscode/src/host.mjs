@@ -6,11 +6,15 @@ import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { MAX_FILE, below, canonical, chosenFile } from "./roots.mjs";
+import { below, canonical, chosenFile } from "./roots.mjs";
 import { machinePath, pagePath } from "./paths.mjs";
+import { destination, encode, readRegular, saveCopy, saveFiles } from "./file-operations.mjs";
+import { folder, includeFolder, manifestsIn, openManifest, pathListing, readManifest } from "./listings.mjs";
 
 /** A request the page may not make, or one that is wrong: said to the page as the program says it. */
 class Refused extends Error {}
+const PATH_GRANTS = "vscode-path-grants";
+const paths = (value) => Array.isArray(value) ? value.filter((p) => typeof p === "string") : [];
 
 /**
  * The public packages bundled with the extension (crates/rnl-viewer-files/src/bundled.rs `info`): a folder that holds
@@ -46,9 +50,147 @@ export async function bundledInfo(root) {
  * file of the document shown that changes on disk is read again at once.
  */
 export class Host {
-  constructor({ initial, roots, watcher, settings, bundled = null, version, language, reloadOnChange = false }) {
-    Object.assign(this, { initial, roots, watcher, settings, bundled, version, language, reloadOnChange });
+  #chosenFiles = new Set();
+  #chosenFolders = new Set();
+  #manifests = new Map();
+  #saveTo = null;
+  #read = new Map();
+  #writes = Promise.resolve();
+
+  constructor({ initial, roots, watcher, settings, bundled = null, version, language, reloadOnChange = false,
+    choose, core, configuredPaths = [] }) {
+    Object.assign(this, { initial, roots, watcher, settings, bundled, version, language, reloadOnChange, choose, core, configuredPaths });
     this.bundledRoot = bundled ? canonical(bundled) : Promise.resolve(null);
+  }
+
+  async prepareInitial() {
+    if (await readManifest(this.initial)) this.roots.allowOne(this.initial);
+    else await this.roots.openFile(this.initial);
+    await this.watcher.watch(this.initial);
+  }
+
+  async select(message) {
+    if (!this.choose || !["file", "folder", "save"].includes(message.dialog)) throw new Refused("unknown file dialog");
+    let start;
+    try {
+      start = await this.roots.check(absolute(message.start), true);
+    } catch {
+      // The dialog starts from the resource's folder when the page cannot name a permitted starting point.
+    }
+    const picked = await this.choose({ ...message, start: start ? pagePath(start) : undefined });
+    if (!picked) return null;
+    switch (message.dialog) {
+      case "file": {
+        const real = await chosenFile(picked, this.roots);
+        this.#chosenFiles.add(real);
+        return { path: pagePath(real) };
+      }
+      case "folder": {
+        const real = await folder(picked, this.roots);
+        this.#chosenFolders.add(real);
+        return { path: pagePath(real) };
+      }
+      case "save":
+        this.#saveTo = await destination(picked, this.roots);
+        return { path: pagePath(this.#saveTo) };
+    }
+  }
+
+  settingsValues() {
+    const values = this.settings.values();
+    const grants = new Set(paths(values[PATH_GRANTS]));
+    const configured = this.configuredPaths.map((p) => pagePath(p));
+    const selected = paths(values["search-paths"]).filter((p) => grants.has(p));
+    if (configured.length || Array.isArray(values["search-paths"])) {
+      values["search-paths"] = [...new Set([...configured, ...selected])];
+    }
+    delete values[PATH_GRANTS];
+    return values;
+  }
+
+  async keepSetting(key, value) {
+    if (typeof key !== "string" || [PATH_GRANTS, "__proto__", "constructor", "prototype"].includes(key)) {
+      throw new Refused("the body is not what is asked: a key and its value");
+    }
+    if (key !== "search-paths") return this.settings.set(key, value);
+    const next = paths(value);
+    if (next.length > 500) throw new Refused("there are too many PATH folders");
+    const previous = new Set(paths(this.settings.values()[PATH_GRANTS]));
+    const selected = [];
+    for (const at of next) {
+      const dir = absolute(at);
+      if (this.configuredPaths.includes(dir)) continue;
+      if (!previous.has(at) && !this.#chosenFolders.has(dir)) throw new Refused("choose a folder with Add Folder to PATH");
+      selected.push(at);
+    }
+    await this.settings.setMany({ [key]: selected, [PATH_GRANTS]: selected });
+  }
+
+  async folderAsked(asked) {
+    const real = await folder(absolute(asked), this.roots);
+    if (!this.#chosenFolders.has(real)) await this.roots.check(real, true);
+    return real;
+  }
+
+  async manifestAsked(asked) {
+    const at = absolute(asked);
+    const real = await chosenFile(at, this.roots);
+    return real === this.initial || this.#chosenFiles.has(real) || this.#manifests.get(at) === real ? real : null;
+  }
+
+  // A save from VS Code and a save from the page must check and write in turn.
+  #write(operation) {
+    const done = this.#writes.then(operation);
+    this.#writes = done.catch(() => {});
+    return done;
+  }
+
+  save(entry, files, overwrite = false, encoding) {
+    return this.#write(async () => {
+      if (!Array.isArray(files) || files.length > 2000) throw new Refused("save requires a list of edited files");
+      const targets = [];
+      const changed = [];
+      const seen = new Set();
+      for (const { path: asked, name, text, read } of files) {
+        if ([asked, name, text, read].some((value) => typeof value !== "string")) throw new Refused("invalid edited file");
+        const at = located(entry, asked);
+        const prior = this.#read.get(at);
+        if (!prior || seen.has(prior)) throw new Refused(`${name} was not read as a writable file of this document`);
+        const now = await canonical(at);
+        if (!now && !overwrite) { changed.push(name); continue; }
+        if (now !== prior || await this.roots.check(at, true) !== prior) throw new Refused(`${name} moved or was removed; use Save As to keep the edits`);
+        seen.add(prior);
+        targets.push({ file: prior, name, text, read });
+      }
+      if (changed.length) return { changed, written: [] };
+      return saveFiles(targets, overwrite === true, encoding, (file) => this.watcher.wrote(file));
+    });
+  }
+
+  saveAs(body, nativeDestination) {
+    return this.#write(async () => {
+      const asked = nativeDestination ?? absolute(body.to);
+      if (!nativeDestination && asked !== this.#saveTo) throw new Refused("choose the destination in the Save As dialog");
+      const to = await destination(asked, this.roots);
+      if (to !== asked && !nativeDestination) throw new Refused("the chosen folder changed; choose the destination again");
+      const source = body.source ? await this.readable(absolute(body.source)) : null;
+      const original = source && (body.text === undefined || !["utf8", "utf-8"].includes(body.encoding))
+        ? (await readRegular(source)).bytes : null;
+      const output = body.text === undefined && nativeDestination && original ? original : encode(original, body.text, body.encoding);
+      if (!await saveCopy(to, output, body.overwrite === true)) return { exists: pagePath(to) };
+      this.#saveTo = null;
+      this.#chosenFiles.add(to);
+      await this.watcher.watch(to);
+      await this.watcher.wrote(to);
+      return { path: pagePath(to) };
+    });
+  }
+
+  /** Packaged assets may be read for a copy, never written by Save. */
+  async readable(at) {
+    const bundled = await this.bundledRoot;
+    const real = bundled ? await canonical(at) : null;
+    return real && below(real, bundled) ? real : this.roots.check(at, true);
   }
 
   /** The answer to one message of the page: `{ value }`, or `{ error }`, which the page throws. */
@@ -59,6 +201,12 @@ export class Host {
           return { value: await this.api(message.route, message.method ?? "GET", message.body) };
         case "file":
           return { value: await this.file(message.path) };
+        case "choose":
+          return { value: await this.select(message) };
+        case "encode-like": {
+          const real = await this.readable(absolute(message.path));
+          return { value: byteBuffer(encode((await readRegular(real)).bytes, message.text)) };
+        }
         default:
           throw new Refused(`the viewer does not ask "${message.kind}"`);
       }
@@ -84,27 +232,59 @@ export class Host {
           language: this.language,
         };
       case "GET /api/settings":
-        return { path: this.settings.path, values: this.settings.values() };
+        return { path: this.settings.path, values: this.settingsValues() };
       case "PUT /api/settings":
       case "POST /api/settings": {
-        if (typeof body?.key !== "string") throw new Refused("the body is not what is asked: a key and its value");
-        await this.settings.set(body.key, body.value ?? null);
+        await this.keepSetting(body?.key, body?.value ?? null);
         return {};
       }
       case "POST /api/open": {
-        const asked = absolute(body?.path);
-        const real = await this.roots.openFile(asked);
+        const file = await chosenFile(absolute(body?.path), this.roots);
+        const real = this.#chosenFiles.has(file) ? await this.roots.openFile(file) : await this.roots.check(file, true);
         await this.watcher.watch(real);
         return { path: pagePath(real) };
       }
       case "POST /api/library":
       case "POST /api/manifest": {
-        // a file the page opens that may be a library's manifest (crates/rnl-viewer-serve/src/library.rs), told by its
-        // content: a netlist, whose first character other than a blank is not "{", is none
-        const real = await chosenFile(absolute(body?.path));
-        if (!(await mayBeManifest(real))) return url.pathname === "/api/library" ? { library: null } : { text: null };
-        throw new Refused("a library's manifest is not opened in VS Code yet");
+        const at = await this.manifestAsked(body?.path);
+        const manifest = at ? await readManifest(at) : null;
+        if (url.pathname === "/api/manifest") return { text: manifest?.text ?? null };
+        return { library: manifest ? await openManifest(this.core, this.roots, at, manifest) : null };
       }
+      case "POST /api/library-folder": {
+        const dir = await this.folderAsked(body?.dir);
+        const manifests = await manifestsIn(dir);
+        for (const { path: at } of manifests) {
+          const real = await canonical(absolute(at));
+          if (real && below(real, dir)) this.#manifests.set(absolute(at), real);
+        }
+        return { root: pagePath(dir), manifests };
+      }
+      case "POST /api/folder": {
+        const dir = await this.folderAsked(body?.dir);
+        const listing = await includeFolder(this.core, dir);
+        await this.roots.allowChosen(dir);
+        return listing;
+      }
+      case "GET /api/path": {
+        const at = param("dir");
+        const deep = param("subfolders") === "1";
+        const values = this.settingsValues();
+        if (!paths(values["search-paths"]).includes(at) || (deep && !paths(values["search-paths-subfolders"]).includes(at))) {
+          throw new Refused("only a PATH folder is listed, with subfolders if it was added with them");
+        }
+        const asked = absolute(at);
+        const dir = await folder(asked, this.roots);
+        if (dir !== asked && !this.configuredPaths.includes(asked)) throw new Refused("the PATH folder moved; choose it again");
+        const listing = await pathListing(this.core, dir, deep);
+        await this.roots.allowChosen(dir);
+        return listing;
+      }
+      case "POST /api/save":
+        return this.save(body?.entry, body?.files, body?.overwrite, body?.encoding);
+      case "POST /api/save-as":
+        if (typeof body?.text !== "string") throw new Refused("Save As needs the text of the netlist");
+        return this.saveAs(body);
       case "GET /api/public-packages":
         return bundledInfo(await this.bundledRoot);
       case "GET /api/changes": {
@@ -123,59 +303,48 @@ export class Host {
    * (404 when it is not there or is no file, 403 when the page may not read it, 413 when it is too large).
    */
   async file(asked) {
-    const p = machinePath(String(asked ?? ""));
-    if (!path.isAbsolute(p)) return { status: 403, why: "the path is not absolute" };
+    let p;
+    try {
+      p = absolute(asked);
+    } catch (e) {
+      return { status: 403, why: e.message };
+    }
     // a file of the public packages bundled with the extension is read as one of an allowed folder is; it is never written
     const root = await this.bundledRoot;
     let real = root ? await canonical(p) : null;
-    if (!(real && below(real, root))) {
+    const bundled = real && below(real, root);
+    if (!bundled) {
       try {
         real = await this.roots.check(p, true);
       } catch (e) {
         return { status: 403, why: e.message };
       }
     }
-    let stat;
-    try {
-      stat = await fs.stat(real);
-    } catch (e) {
-      return { status: 404, why: `${real}: ${e.message}` };
-    }
-    if (!stat.isFile()) return { status: 404, why: `${real} is not a file` };
-    if (stat.size > MAX_FILE) return { status: 413, why: `${real} is too large` };
     let bytes;
     try {
-      bytes = await fs.readFile(real);
+      ({ bytes } = await readRegular(real));
     } catch (e) {
-      return { status: 404, why: `${real}: ${e.message}` };
+      return { status: e.code === "EFBIG" ? 413 : 404, why: `${real}: ${e.message}` };
     }
+    if (!bundled) this.#read.set(path.normalize(p), real);
     await this.watcher.watch(real);
-    // (an ArrayBuffer of its own, which a message carries as it is)
-    return { bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+    return { bytes: byteBuffer(bytes) };
   }
 }
 
-/** How much of a file is read to tell a library's manifest from a netlist (rnl_viewer_files::library `manifest_text`). */
-const HEAD = 512;
+/** An ArrayBuffer of its own, which a message carries as it is. */
+const byteBuffer = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
-/** Whether the file may be a library's manifest: its first character other than a blank, after a byte order mark, is "{". */
-async function mayBeManifest(real) {
-  const file = await fs.open(real, "r");
-  try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(HEAD), 0, HEAD, 0);
-    let head = buffer.subarray(0, bytesRead);
-    if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) head = head.subarray(3);
-    const first = head.find((b) => ![0x20, 0x09, 0x0a, 0x0d, 0x0c].includes(b));
-    return first === 0x7b;
-  } finally {
-    await file.close();
-  }
-}
-
-/** The path of the machine of a path the page sent, which must be absolute. */
 function absolute(text) {
-  if (typeof text !== "string") throw new Refused("the body is not what is asked: a path");
+  if (typeof text !== "string") throw new Refused("which path?");
   const p = machinePath(text);
-  if (!path.isAbsolute(p)) throw new Refused("the path is not absolute");
-  return p;
+  if (!path.isAbsolute(p) || (process.platform === "win32" && (path.parse(p).root.length < 3
+    || p.slice(path.parse(p).root.length).includes(":")))) throw new Refused("the path is not an absolute file-system path");
+  return path.normalize(p);
+}
+
+/** Resolve document-relative paths the same way for native and page saves. */
+export function located(entry, asked) {
+  const file = machinePath(asked);
+  return path.normalize(path.isAbsolute(file) ? absolute(asked) : path.resolve(path.dirname(absolute(entry)), file));
 }
