@@ -1,6 +1,7 @@
 // The floating drawing controls used by the web embed and the full viewer's minimal mode.
 import { isDark, setBackground } from "./background.js";
 import { fit, zoomCenter } from "./drawing.js";
+import { hideTip } from "./hover.js";
 import { m, setAttr } from "./i18n.js";
 import { current, doc, path } from "./state.js";
 import { backTo } from "./subcircuits.js";
@@ -11,6 +12,10 @@ export function stopCanvasGestures(...controls) {
     for (const type of ["pointerdown", "dblclick", "wheel"]) {
       control.addEventListener(type, (event) => event.stopPropagation());
     }
+    control.addEventListener("pointermove", (event) => {
+      event.stopPropagation();
+      hideTip();
+    });
   }
 }
 

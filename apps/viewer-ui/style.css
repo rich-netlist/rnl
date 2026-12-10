@@ -1960,6 +1960,7 @@ body.viewer-minimal:not(.embed) > .statusbar {
   pointer-events: none;
 }
 .viewer-minimal #app.minimal ~ .statusbar > :not(#note, #notice, #solve-status),
+.viewer-minimal:not(.solving) #solve-status,
 .viewer-minimal #solve-step { display: none; }
 .viewer-minimal .statusbar > :is(#note, #notice, #solve-status):not([hidden]) {
   padding: 4px 8px;

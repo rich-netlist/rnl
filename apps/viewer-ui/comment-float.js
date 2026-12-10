@@ -31,7 +31,8 @@ let moved = false; // the user dragged it: it stays where they put it
 let keyboard = false; // the keyboard is in the card, or was until a box of it was disabled while a change was written
 
 /** Whether the Comments panel is open, so that a card goes there and not over the drawing. */
-export const panelOpen = () => !$("pane-comments").hidden && !app.classList.contains("sidebar-hidden");
+export const panelOpen = () => !$("pane-comments").hidden
+  && !app.classList.contains("sidebar-hidden") && !app.classList.contains("minimal");
 
 /** Close the floating card. */
 export function closeFloat() {
