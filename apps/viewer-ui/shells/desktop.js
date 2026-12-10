@@ -14,6 +14,7 @@ import { libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
 import { unitOf } from "../units.js";
 import { outdatedLayouts } from "../state.js";
+import { agentChoice } from "./agent-choice.js";
 
 let pool = [];
 let poolReady = Promise.resolve();
@@ -21,6 +22,48 @@ const tauri = window.__TAURI__;
 // (the options are the third argument: write_project_file and save_image take their file's path, name and kind from its
 // headers)
 const invoke = (cmd, args, options) => tauri.core.invoke(cmd, args, options);
+const choice = agentChoice();
+let queued = false;
+let wakeControl = null;
+
+// Install the listener before marking the window ready. Keep a notification that arrived while a
+// command was running, or between a request for the next command and waiting for the event.
+async function controlStart() {
+  const unlisten = await tauri.event.listen("agent-control-queued", () => {
+    queued = true;
+    wakeControl?.();
+  });
+  let enabled = false;
+  try {
+    enabled = await invoke("control_start");
+    return enabled;
+  } finally {
+    if (!enabled) unlisten();
+  }
+}
+
+async function controlNext() {
+  for (;;) {
+    queued = false;
+    const next = await invoke("control_next");
+    if (next) return next;
+    if (!queued) await new Promise((resolve) => { wakeControl = resolve; });
+    wakeControl = null;
+  }
+}
+
+/** A checked save path substitutes for the dialog. The host checks it again at the write. */
+async function agentWrite(write) {
+  let saved = await write(false);
+  if (saved.exists) {
+    if (!choice.replaces(saved.exists)) return null;
+    saved = await write(true);
+  }
+  return saved.path;
+}
+
+const writeAgentBytes = (path, bytes) => agentWrite((overwrite) =>
+  invoke("agent_write", bytes, { headers: { path: encodeURIComponent(path), overwrite: overwrite ? "1" : "0" } }));
 // the native menu's check marks and enabled states, in the order the page sets them, the last of each (in-order.js)
 const menuState = inOrder(([cmd, args]) => invoke(cmd, args));
 // the files given to the Library last, with `opened` for those that joined it by being opened, and their stamps
@@ -113,7 +156,8 @@ export default {
   bundledPackages: () => invoke("public_packages"),
   async include(kind) {
     // the files as a folder's listing is given (rnl_view::folder::Listing), whose folder listed in part is said, as in every shell
-    const listed = await invoke("pick_pool", { kind });
+    const path = choice.take();
+    const listed = path === null ? await invoke("pick_pool", { kind }) : await invoke("agent_include", { kind, path });
     sayListedInPart(listed);
     return listed.files.map(libraryItem);
   },
@@ -121,7 +165,7 @@ export default {
   onInclude(handler) {
     included = handler;
   },
-  pickPath: () => invoke("pick_pool", { kind: "path" }).then(({ files }) => files[0] || null),
+  pickPath: async () => choice.take() ?? (await invoke("pick_pool", { kind: "path" })).files[0] ?? null,
   // a PATH directory's files, with those of its sub-folders when it was added with them
   pathPackages: (dir, subfolders = false) => invoke("path_packages", { dir, subfolders }),
   setPool: (items, reload = false, refresh = []) => {
@@ -182,7 +226,13 @@ export default {
       }
     });
   },
-  pick: (kind) => (kind === "file" ? invoke("pick_file").then(file) : Promise.resolve(null)),
+  pick: async (kind) => kind === "file" ? file(choice.take() ?? await invoke("pick_file")) : null,
+  agentPath: (path, kind) => invoke("agent_path", { path, kind }),
+  agentChoose: choice.begin,
+  agentChosen: choice.end,
+  controlStart,
+  controlNext,
+  controlDone: (id, answer) => invoke("control_done", { id, answer }),
   // a library read in place (library-open.js): the folder chosen for File > Open Library Folder and its JSON files,
   // and a manifest among the files opened, told by its content (units.rs)
   async pickLibrary() {
@@ -193,6 +243,8 @@ export default {
     return { root: folder.root, manifests, sourceFor: file };
   },
   async libraryManifest(path) {
+    // A manifest can name other directories and entries. The person can still open it in the window.
+    if (choice.active) return null;
     const text = await invoke("library_manifest", { path });
     return text === null ? null : { text, sourceFor: file };
   },
@@ -319,7 +371,16 @@ export default {
   cancelSolve() {
     invoke("cancel_solve").catch(() => {});
   },
-  saveSolved: (encoding) => invoke("save_solved_copy", { encoding }),
+  async saveSolved(encoding) {
+    const to = choice.take();
+    if (to === null) return invoke("save_solved_copy", { encoding });
+    let saved = await invoke("agent_save_solved", { to, encoding, overwrite: false });
+    if (saved.exists) {
+      if (!choice.replaces(saved.exists)) return null;
+      saved = await invoke("agent_save_solved", { to, encoding, overwrite: true });
+    }
+    return saved;
+  },
   onSolveProgress(handler) {
     tauri.event.listen("solve-progress", (e) => handler(e.payload));
   },
@@ -344,8 +405,14 @@ export default {
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
   confirmCommentFile: (_source, candidate, netlist, format) => invoke("confirm_comment_file", { candidate, source: netlist, format: format ?? null }),
-  saveAs: (source, saved, encoding) =>
-    invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding }).then(file),
+  async saveAs(source, saved, encoding) {
+    const to = choice.take();
+    if (to === null) {
+      return file(await invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding }));
+    }
+    return file(await agentWrite((overwrite) =>
+      invoke("agent_save_as", { source: source.path || null, to, text: saved.text, encoding, overwrite })));
+  },
   setDirty(dirty) {
     invoke("set_dirty", { dirty }).catch(() => {});
   },
@@ -363,13 +430,22 @@ export default {
       unit: unitArgs(source), ...circuitArgs() };
     return invoke("export_svg", source.text === undefined ? { ...args, path: source.path } : { ...args, name: source.name, text: source.text });
   },
-  saveImage: async (name, blob, kind) =>
-    invoke("save_image", new Uint8Array(await blob.arrayBuffer()), { headers: { name: encodeURIComponent(name), kind } }),
+  async saveImage(name, blob, kind) {
+    const to = choice.take();
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return to === null ? invoke("save_image", bytes, { headers: { name: encodeURIComponent(name), kind } }) : writeAgentBytes(to, bytes);
+  },
   // projects (project.js): the page makes and reads the archive; the app asks where, and reads and writes the bytes
   readFile: async (path) => new Uint8Array(await invoke("read_bytes", { path })),
   /** `text` as bytes in the encoding of the file at `path`, as Save writes it (project.js, for an edited file). */
   encodeLike: async (path, text) => new Uint8Array(await invoke("encode_like", { path, text })),
   async saveProject(name, build) {
+    const to = choice.take();
+    if (to !== null) {
+      const path = await writeAgentBytes(to, new Uint8Array(await (await build()).arrayBuffer()));
+      if (path) lastProject = path;
+      return path || false;
+    }
     const path = await invoke("pick_project_save", { name, last: lastProject });
     if (!path) return false;
     // (the app writes the archive where its dialog was answered, and nowhere else)

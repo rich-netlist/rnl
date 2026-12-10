@@ -46,7 +46,7 @@ use rnl_viewer_files::watch::Watcher;
 pub const MAX_BODY: usize = 512 * 1024 * 1024;
 
 /// The most any other request may carry: a path, a setting.
-const MAX_SMALL_BODY: usize = 1024 * 1024;
+const MAX_SMALL_BODY: usize = crate::control::MAX_BODY;
 
 /// The most that the bodies being read at one moment may add up to, so that a few requests together cannot fill the memory of
 /// a machine that is shared.
@@ -133,12 +133,8 @@ pub fn admit(app: &App, request: &Request) -> Result<usize, Response> {
         return Err(Response::error(405, "GET, HEAD, POST and PUT only"));
     }
     // (an agent's request: with the token of the control, and not the session's key, which the page alone has)
-    if is_control(&request.path) {
-        return match &app.control {
-            None => Err(Response::error(403, "agent control is not on: start the program with --agent-control")),
-            Some(control) if control.token_ok(request.header("x-rnl-control").unwrap_or("")) => Ok(MAX_SMALL_BODY),
-            Some(_) => Err(Response::error(403, "the control token is not this program's")),
-        };
+    if crate::control::is_route(&request.path) {
+        return crate::control::admit(app.control.as_ref(), request);
     }
     if request.path == "/__start" || !is_protected(&request.path) {
         return Ok(0);
@@ -166,11 +162,6 @@ pub fn admit(app: &App, request: &Request) -> Result<usize, Response> {
     )
 }
 
-/// Whether a path is of an agent's control (`--agent-control`): what it asks, and its answers.
-fn is_control(path: &str) -> bool {
-    path == "/control" || path == "/control/result"
-}
-
 /// Whether a path is of what reads or writes the user's files, or solves.
 fn is_protected(path: &str) -> bool {
     path.starts_with("/api/") || path.starts_with("/f/") || path.starts_with("/rnl-solver")
@@ -183,6 +174,7 @@ pub struct Answered {
     pub response: Response,
     pub head_only: bool,
     pub keep_alive: bool,
+    pub unread_body: bool,
 }
 
 /// Read one request from the connection and answer it: the head first (and `head_read`, which is told whether it is of the
@@ -190,30 +182,37 @@ pub struct Answered {
 /// read at this moment do not already add up to too much, the body. A request that is not read whole is answered, and its
 /// connection is not kept: what is left of it would be taken for the next request.
 pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -> bool) -> Answered {
-    let closing = |response: Response, head_only: bool| Answered { response, head_only, keep_alive: false };
-    let rejected = |Rejected(status, why): Rejected| closing(Response::error(status, why), false);
     let head = match crate::http::read_head(stream) {
         Ok(head) => head,
-        Err(r) => return rejected(r),
+        Err(Rejected(status, why)) => {
+            return Answered {
+                response: Response::error(status, why),
+                head_only: false,
+                keep_alive: false,
+                unread_body: false,
+            }
+        }
     };
     let head_only = head.request.method == "HEAD";
+    let unread_body = head.has_unread_body();
+    let closing = |response| Answered { response, head_only, keep_alive: false, unread_body };
     // (the caller counts the request now: it is of the session, or it is not, which has fewer places)
     // (the way in, `/__start`, has the session's places too: it is the user's own address, a request of a few bytes, and what
     // fills the others must not be able to close it)
     if !head_read(app.auth.signed_in(&head.request) || head.request.path == "/__start") {
-        return closing(Response::error(503, "the program is busy with other requests: try again"), head_only);
+        return closing(Response::error(503, "the program is busy with other requests: try again"));
     }
     let limit = match admit(app, &head.request) {
         Ok(limit) => limit,
-        Err(response) => return closing(response, head_only),
+        Err(response) => return closing(response),
     };
     if head.length > limit {
-        return closing(Response::error(413, "the body is too large"), head_only);
+        return closing(Response::error(413, "the body is too large"));
     }
     let reserved = head.length;
     if reserved > 0 && app.bodies.fetch_add(reserved, Ordering::SeqCst) + reserved > MAX_BODIES {
         app.bodies.fetch_sub(reserved, Ordering::SeqCst);
-        return closing(Response::error(503, "the program is busy with other requests: try again"), head_only);
+        return closing(Response::error(503, "the program is busy with other requests: try again"));
     }
     // (what is reserved is held while the body is in memory: until the answer is made)
     let read = crate::http::read_body(stream, head);
@@ -223,9 +222,9 @@ pub fn respond(app: &App, stream: &mut TcpStream, head_read: impl FnOnce(bool) -
             let _ = stream.set_read_timeout(None);
             let response = handle(app, &request, stream);
             let keep_alive = crate::http::keeps(request.keep_alive, &response);
-            Answered { response, head_only, keep_alive }
+            Answered { response, head_only, keep_alive, unread_body: false }
         }
-        Err(r) => rejected(r),
+        Err(Rejected(status, why)) => closing(Response::error(status, why)),
     };
     if reserved > 0 {
         app.bodies.fetch_sub(reserved, Ordering::SeqCst);
@@ -242,11 +241,8 @@ pub fn handle(app: &App, request: &Request, stream: &TcpStream) -> Response {
     if request.path == "/__start" {
         return start(app, request);
     }
-    if let (true, Some(control)) = (is_control(&request.path), &app.control) {
-        return match agent_control(app, control, request) {
-            Ok(response) => response,
-            Err(Failure(status, message)) => Response::error(status, &message),
-        };
+    if let (true, Some(control)) = (crate::control::is_route(&request.path), &app.control) {
+        return crate::control::respond(control, request, app.quiet_for(), || {});
     }
     if !is_protected(&request.path) {
         return page(app, request);
@@ -331,43 +327,6 @@ fn page_query_ok(query: &str) -> bool {
         }
     }
     shell
-}
-
-/// An agent's request (control.rs): what it asks the page, queued and waited for, or the answer of one asked before.
-fn agent_control(app: &App, control: &crate::control::Control, request: &Request) -> Result<Response, Failure> {
-    use crate::control::{Answer, WAIT};
-    let answered = |answer: Answer| match answer {
-        Answer::Done(value) => Response::json(200, &value),
-        Answer::Pending(id) => Response::json(202, &json!({ "id": id, "pending": true })),
-    };
-    match (request.path.as_str(), request.method.as_str()) {
-        ("/control", "POST") => {
-            let body: serde_json::Value = json_body(request)?;
-            let asked = crate::control::request(&body).map_err(bad)?;
-            match control.ask(asked, WAIT, app.quiet_for()) {
-                Ok(answer) => Ok(answered(answer)),
-                Err(refused) => {
-                    let (status, reason, message) = refused.said();
-                    Ok(Response::json(status, &json!({ "error": message, "reason": reason })))
-                }
-            }
-        }
-        ("/control/result", "GET" | "HEAD") => {
-            let id =
-                request.param("id").and_then(|i| i.parse().ok()).ok_or_else(|| bad("id is the number of a request"))?;
-            match control.answer(id, WAIT, app.quiet_for()) {
-                Some(answer) => Ok(answered(answer)),
-                None => Err(Failure(
-                    404,
-                    format!(
-                        "no request {id}: it was never asked, or its answer was kept {} s",
-                        crate::control::KEPT.as_secs()
-                    ),
-                )),
-            }
-        }
-        _ => Err(Failure(405, "POST /control, and GET /control/result?id=".into())),
-    }
 }
 
 fn json_body<T: for<'de> Deserialize<'de>>(request: &Request) -> Result<T, Failure> {

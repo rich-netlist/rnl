@@ -1,7 +1,7 @@
 //! File selection for the session's library, and enumeration of PATH packages.
 use rnl_files::walk::Listing;
 use std::path::Path;
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// Files dropped on the window, or opened with the app: the netlists and packages among them, the files of a
@@ -17,13 +17,26 @@ pub struct Dropped {
 }
 
 #[tauri::command]
-pub async fn dropped_files(paths: Vec<String>) -> Result<Dropped, String> {
-    tauri::async_runtime::spawn_blocking(move || dropped(paths)).await.map_err(|e| e.to_string())?
+pub async fn dropped_files(app: AppHandle, paths: Vec<String>) -> Result<Dropped, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let listed = dropped(&paths)?;
+        for path in paths.iter().map(Path::new) {
+            if path.is_dir() {
+                crate::agent::allow_folder(&app, path);
+            } else if rnl_view::is_listed(&path.to_string_lossy()) {
+                crate::agent::allow_file(&app, path);
+            }
+        }
+        Ok(listed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn dropped(paths: Vec<String>) -> Result<Dropped, String> {
-    let (folders, others): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| Path::new(p).is_dir());
-    let files = others.into_iter().filter(|name| Path::new(name).is_file() && rnl_view::is_listed(name)).collect();
+fn dropped(paths: &[String]) -> Result<Dropped, String> {
+    let (folders, others): (Vec<_>, Vec<_>) = paths.iter().partition(|p| Path::new(p).is_dir());
+    let files =
+        others.into_iter().filter(|name| Path::new(name).is_file() && rnl_view::is_listed(name)).cloned().collect();
     let mut listed = Listing { files, truncated: Vec::new(), limit: rnl_files::walk::INCLUDE_FOLDER.limit };
     for folder in &folders {
         let found = folder_files(Path::new(folder))?;
@@ -56,6 +69,7 @@ pub async fn pick_pool(window: WebviewWindow, kind: String) -> Result<Listing, S
         if kind == "folder" || kind == "path" {
             let Some(chosen) = dialog.blocking_pick_folder() else { return Ok(whole(Vec::new())) };
             let dir = chosen.into_path().map_err(|e| e.to_string())?;
+            crate::agent::allow_folder(window.app_handle(), &dir);
             if kind == "path" {
                 return Ok(whole(vec![rnl_files::path_str(&dir)]));
             }
@@ -67,7 +81,11 @@ pub async fn pick_pool(window: WebviewWindow, kind: String) -> Result<Listing, S
                 .blocking_pick_files()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|f| f.into_path().map(|p| rnl_files::path_str(&p)).map_err(|e| e.to_string()))
+                .map(|f| {
+                    let path = f.into_path().map_err(|e| e.to_string())?;
+                    crate::agent::allow_file(window.app_handle(), &path);
+                    Ok::<_, String>(rnl_files::path_str(&path))
+                })
                 .collect::<Result<_, _>>()?;
             Ok(whole(paths))
         }
@@ -114,8 +132,12 @@ mod tests {
         for name in names {
             std::fs::write(dir.join(name), "R1 a 0 1k").unwrap();
         }
-        let paths = names.into_iter().chain(["missing.sp"]).map(|name| rnl_files::path_str(&dir.join(name))).collect();
-        let kept = tauri::async_runtime::block_on(dropped_files(paths)).unwrap();
+        let paths = names
+            .into_iter()
+            .chain(["missing.sp"])
+            .map(|name| rnl_files::path_str(&dir.join(name)))
+            .collect::<Vec<_>>();
+        let kept = dropped(&paths).unwrap();
         let files = names[..3].iter().map(|name| rnl_files::path_str(&dir.join(name))).collect::<Vec<_>>();
         assert_eq!(kept, Dropped { listed: Listing { files, truncated: Vec::new(), limit: 2000 }, library: false });
         std::fs::remove_dir_all(dir).unwrap();
@@ -199,7 +221,7 @@ mod tests {
         let at = |name: &str| rnl_files::path_str(&dir.join(name));
         // files alone: those of a listed suffix, to open
         assert_eq!(
-            dropped(vec![at("top.sp"), at("notes.txt")]).unwrap(),
+            dropped(&[at("top.sp"), at("notes.txt")]).unwrap(),
             Dropped {
                 listed: Listing { files: vec![at("top.sp")], truncated: Vec::new(), limit: 2000 },
                 library: false
@@ -210,7 +232,7 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(listed[0].ends_with("cell.inc"));
         assert_eq!(
-            dropped(vec![at("top.sp"), at("lib")]).unwrap(),
+            dropped(&[at("top.sp"), at("lib")]).unwrap(),
             Dropped {
                 listed: Listing { files: [vec![at("top.sp")], listed].concat(), truncated: Vec::new(), limit: 2000 },
                 library: true

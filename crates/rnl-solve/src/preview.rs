@@ -591,10 +591,8 @@ pub fn save_copy_with_encoding(
         return Ok(Writing { written: vec![to.to_path_buf()], ..Writing::default() });
     }
     // every file of the folder, written and copied, before any is written
-    let base = dirname(&normalize(&run.entry));
     let target = Target::Dir(to.to_path_buf());
-    let mut places = crate::solve::destinations(run, &target)?;
-    places.extend(run.read.iter().filter_map(|p| relative_to(&normalize(p), &base).map(|rel| to.join(rel))));
+    let places = folder_copy_destinations(run, to)?;
     if places.iter().any(|p| over(p)) {
         return Err(OVER_A_FILE_READ.to_string());
     }
@@ -603,6 +601,21 @@ pub fn save_copy_with_encoding(
         Some(e) => Err(e.clone()),
         None => Ok(writing),
     }
+}
+
+/// Paths a folder copy may write, including netlist files copied next to the solved files.
+pub fn copy_destinations(copy: &Copy, to: &Path) -> Result<Vec<PathBuf>, String> {
+    if one_file(copy) {
+        return Ok(vec![to.to_path_buf()]);
+    }
+    folder_copy_destinations(&copy.run(), to)
+}
+
+fn folder_copy_destinations(run: &SolveRun, to: &Path) -> Result<Vec<PathBuf>, String> {
+    let base = dirname(&normalize(&run.entry));
+    let mut places = crate::solve::destinations(run, &Target::Dir(to.to_path_buf()))?;
+    places.extend(run.read.iter().filter_map(|p| relative_to(&normalize(p), &base).map(|rel| to.join(rel))));
+    Ok(places)
 }
 
 /// A path as it is on disk, for telling two names of one file apart: the file itself when it

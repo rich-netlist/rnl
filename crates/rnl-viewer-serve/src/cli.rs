@@ -623,6 +623,10 @@ fn serve_kept(app: &App, gate: &Gate, mut stream: TcpStream, idle: Duration) {
             http::write_response_within(&mut stream, &answered.response, answered.head_only, total, keep)
         };
         if let Some(count) = counted.get() {
+            // Keep the connection within its concurrency limit while discarding a rejected body.
+            if written.is_ok() && answered.unread_body {
+                http::close_with_unread_body(&mut stream);
+            }
             count.fetch_sub(1, Ordering::SeqCst);
         }
         if !keep || written.is_err() {

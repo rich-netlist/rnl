@@ -243,7 +243,7 @@ async function runNow(id, args) {
   const spec = argsOf(item);
   const problem = argsProblem(spec, args);
   if (problem) return failure("invalid-args", problem);
-  // a command that takes a path: from an agent only where the shell checks it (the local program's)
+  // A command takes a path from an agent only when the shell checks it.
   const pathArg = spec ? Object.keys(spec).find((name) => spec[name].replace("?", "") === "path") : undefined;
   if (pathArg !== undefined && (!PATH_KINDS[id] || !shell?.agentPath)) {
     return failure("refused", `${plain(item.label)} takes no path from an agent in this viewer.`);
@@ -376,10 +376,11 @@ let controlStarted = false;
 export function startControl() {
   if (!shell?.controlNext || controlStarted) return;
   controlStarted = true;
-  void controlled();
+  void controlled().catch((error) => console.warn("Viewer agent control could not start", error));
 }
 
 async function controlled() {
+  if (shell.controlStart && !(await shell.controlStart())) return;
   // the page's id, which the tab keeps: a page read again is the same page, and the program answers what it ran as lost
   let page = sessionStorage.getItem("rnl-control-page");
   if (!page) {
