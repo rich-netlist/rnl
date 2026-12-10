@@ -128,6 +128,8 @@ pub fn edit_comments(
     let shown = file_name(&file).to_string();
 
     let mut replies = 0;
+    // the marks of a new comment, as many as it reads back with
+    let mut given = None;
     let (id, text, lines) = match op {
         CommentOp::AddComment { level, scope, anchor, text: words, by, marks, marks_at } => {
             let scene = match marks_at.as_deref() {
@@ -140,6 +142,10 @@ pub fn edit_comments(
                     ))
                 }
             };
+            for mark in marks {
+                read_mark(mark)?;
+            }
+            given = Some(marks.len());
             let level = level_of(&doc, &file, level.as_deref())?;
             let id = new_id(stamp.seed, &ids(&doc));
             let fields = vec![
@@ -247,7 +253,67 @@ pub fn edit_comments(
             ),
         ));
     }
+    // each mark given is drawn as one: none is a statement the reader takes for no mark, such as an
+    // alias of another keyword
+    if let Some(given) = given {
+        let read: Vec<usize> = read
+            .model
+            .levels
+            .iter()
+            .flat_map(|l| &l.comments)
+            .filter(|c| c.id.as_deref() == Some(id.as_str()))
+            .map(|c| c.marks.len())
+            .collect();
+        if let Some(&marks) = read.iter().find(|&&n| n != given) {
+            return Err(refused(
+                codes::WRITEBACK_COMMENT_UNREAD,
+                format!(
+                    "the comment is not written: {shown} reads it back with {marks} marks, not the {given} given; each is one graphic of 2.10"
+                ),
+            ));
+        }
+    }
     Ok(CommentWritten { path, text, id, replies })
+}
+
+/// Refuse the mark `mark` unless it reads as one statement of RNL, a graphic: not free text alone,
+/// as a member of free text is empty (3.3, 4.1), and not two statements. That it is one of the
+/// graphics of a comment's body, at literal points, is for the reading of the record (2.10).
+fn read_mark(mark: &str) -> Result<(), Failure> {
+    let ast = rnl_runtime::syntax::parse_record(&format!("@RNL {{ {mark} }}"));
+    let error = match (&ast.error, &ast.body) {
+        (Some((error, _)), _) => Some(error.message.clone()),
+        (None, Some(body)) => body.members.iter().find_map(|m| member_error(m)),
+        (None, None) => Some("it has no body".to_string()),
+    };
+    if let Some(message) = error {
+        return Err(refused(codes::EDIT_FIELD_INVALID, format!("the mark `{mark}` does not read: {message}")));
+    }
+    let statements = ast.body.as_ref().map_or(0, |b| {
+        b.members.iter().filter(|m| !m.segments.is_empty() || !m.free_words.is_empty() || !m.binds.is_empty()).count()
+    });
+    let graphic =
+        ast.body.as_ref().is_some_and(|b| b.members.iter().any(|m| m.segments.iter().any(|s| s.call.is_some())));
+    if statements != 1 || !graphic {
+        return Err(refused(
+            codes::EDIT_FIELD_INVALID,
+            format!(
+                "the mark `{mark}` is not one graphic: a mark is one of TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC and BEZIER at literal points (2.10)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The first error of a statement that does not read, its own or one in its sets.
+fn member_error(m: &rnl_runtime::syntax::Member) -> Option<String> {
+    if let Some(error) = &m.error {
+        return Some(error.message.clone());
+    }
+    m.segments.iter().flat_map(|s| &s.args).find_map(|arg| match &arg.obj {
+        ObjExpr::Set(set) => set.members.iter().find_map(|m| member_error(m)),
+        _ => None,
+    })
 }
 
 /// The text of a comment file for the netlist `source`, a file name beside it, in `dialect`,
@@ -526,7 +592,7 @@ fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
             refused(
                 codes::EDIT_FIELD_INVALID,
                 format!(
-                    "a point of the mark `{mark}` is not two numbers: with marks_at scene its place cannot be moved:                      {message} (2.10)"
+                    "a point of the mark `{mark}` is not two numbers: with marks_at scene its place cannot be moved: {message} (2.10)"
                 ),
             )
         })?;
@@ -542,7 +608,7 @@ fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
             return Err(refused(
                 codes::EDIT_FIELD_INVALID,
                 format!(
-                    "the point {written} of the mark `{mark}` is not two numbers: with marks_at scene its place                      cannot be moved (2.10)"
+                    "the point {written} of the mark `{mark}` is not two numbers: with marks_at scene its place cannot be moved (2.10)"
                 ),
             ));
         };
