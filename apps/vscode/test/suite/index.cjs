@@ -111,6 +111,45 @@ const tests = {
     assert.deepEqual(errors(state), []);
   },
 
+  async "the viewer exports SVG and PNG and opens a saved project using the chosen paths"() {
+    const uri = file("proj/sim/exports.sp");
+    const original = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, original);
+    const svg = path.join(workspace, "schematic.svg");
+    const png = path.join(workspace, "schematic.png");
+    const zip = path.join(workspace, "project.zip");
+    const extracted = path.join(path.dirname(workspace), "extracted");
+    fs.mkdirSync(extracted);
+    const all = await probes();
+    all.choices.set(uri.fsPath, [
+      { dialog: "save", path: svg }, { dialog: "save", path: png }, { dialog: "save", path: zip },
+      { dialog: "file", path: zip }, { dialog: "folder", path: extracted },
+    ]);
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+      await all.until(uri.fsPath, drawn);
+      await all.command(uri.fsPath, "export-svg");
+      await all.until(uri.fsPath, (state) => /Exported .*schematic\.svg/.test(state.note));
+      assert.match(fs.readFileSync(svg, "utf8"), /<svg/);
+      await all.command(uri.fsPath, "export-png");
+      await all.until(uri.fsPath, (state) => /Exported .*schematic\.png/.test(state.note));
+      assert.equal(fs.readFileSync(png).subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      await all.command(uri.fsPath, "save-project");
+      await all.until(uri.fsPath, (state) => /Save Project/.test(state.dialog));
+      await all.acceptDialog(uri.fsPath);
+      await all.until(uri.fsPath, (state) => /Saved project .*project\.zip/.test(state.note));
+      assert.equal(fs.readFileSync(zip).subarray(0, 4).toString("hex"), "504b0304");
+      await all.command(uri.fsPath, "open-project");
+      const state = await all.until(uri.fsPath, (state) => drawn(state) && /\/extracted\/.*exports\.sp$/.test(state.doc.path));
+      assert.equal(fs.readFileSync(path.join(extracted, "sim", "exports.sp"), "utf8"), original);
+      assert.equal(fs.readFileSync(path.join(extracted, "models", "m.inc"), "utf8"), "* a model\n");
+      assert.deepEqual(errors(state), []);
+      assert.deepEqual(all.choices.get(uri.fsPath), []);
+    } finally {
+      all.choices.delete(uri.fsPath);
+    }
+  },
+
   async "editing an in-memory netlist does not dirty the native tab or fail Save All"() {
     const scratch = file("proj/sim/scratch.sp");
     const initial = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");

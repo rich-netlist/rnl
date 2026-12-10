@@ -10,6 +10,11 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lf = (text) => text.replace(/\r\n?/g, "\n");
 
+export function outputBytes(bytes) {
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > MAX_FILE) throw new Error("the output must contain at most 256 MiB of bytes");
+  return Buffer.from(bytes);
+}
+
 export async function readRegular(file) {
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
@@ -60,7 +65,7 @@ function sameFile(a, b) {
     && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
-async function statTarget(file) {
+export async function statTarget(file) {
   const stat = await fs.lstat(file).catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -83,7 +88,7 @@ export async function destination(file, roots) {
 }
 
 /** Replace a regular file through a short-lived staging file, or create a new file without clobbering another entry. */
-async function write(file, bytes, expected) {
+export async function writeChecked(file, bytes, expected) {
   const dir = path.dirname(file);
   if (await canonical(dir) !== dir) throw new Error(`${dir} changed while saving`);
   if (expected === null) {
@@ -123,7 +128,7 @@ async function write(file, bytes, expected) {
 export async function saveCopy(to, bytes, overwrite) {
   const current = await statTarget(to);
   if (current && !overwrite) return false;
-  await write(to, bytes, current);
+  await writeChecked(to, bytes, current);
   return true;
 }
 
@@ -147,7 +152,7 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
   const written = [];
   for (const { file, name, output, stamp } of prepared) {
     try {
-      await write(file, output, stamp);
+      await writeChecked(file, output, stamp);
     } catch (error) {
       const before = written.length ? ` Files saved before the error: ${written.join(", ")}.` : "";
       throw new Error(`${error.message}${before}`);

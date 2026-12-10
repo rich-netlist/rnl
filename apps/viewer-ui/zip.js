@@ -163,16 +163,24 @@ export function readZip(bytes) {
       if (view.getUint32(local, true) !== 0x04034b50) throw new Error(`${name}: the ZIP archive is damaged.`);
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
       const body = bytes.subarray(start, start + packed);
-      const data = method === 0 ? body.slice() : await inflate(body);
-      if (data.length !== size || await crc32(data) !== crc) throw new Error(`${name}: the ZIP archive is damaged.`);
+      const damaged = () => new Error(`${name}: the ZIP archive is damaged.`);
+      if (body.length !== packed || (method === 0 && packed !== size)) throw damaged();
+      const data = method === 0 ? body.slice() : await inflate(body, size, damaged);
+      if (data.length !== size || await crc32(data) !== crc) throw damaged();
       return data;
     } });
   }
   return files;
 }
 
-async function inflate(body) {
+async function inflate(body, size, damaged) {
   if (typeof DecompressionStream !== "function") throw new Error("This browser cannot read compressed ZIP archives.");
   const stream = new Blob([body]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  let total = 0;
+  const bounded = new TransformStream({ transform(chunk, controller) {
+    total += chunk.byteLength;
+    if (total > size) throw damaged();
+    controller.enqueue(chunk);
+  } });
+  return new Uint8Array(await new Response(stream.pipeThrough(bounded)).arrayBuffer());
 }

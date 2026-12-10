@@ -38,6 +38,10 @@ Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. An e
 
 RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's Save, Don't Save, and Cancel prompt. With hot exit enabled, quitting or reloading with unsaved viewer edits can show VS Code's message that those editors “could not be saved to the backup location.” Choose **OK** to return and save, or **Quit Anyway** or **Reload Anyway** to discard the edits.
 
+## Export a schematic or move a project
+
+Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. **File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.
+
 ## What differs from the desktop viewer
 
 - The core and the solver run in the page as WebAssembly, as on the web.
@@ -66,6 +70,7 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 | `src/host.mjs` | The page bridge and its authorized file operations. |
 | `src/document.mjs` | The custom document's in-memory save snapshot and its changes sent back to the page. |
 | `src/file-operations.mjs` | Bounded file reads, encoding preservation, and checked writes. |
+| `src/project-output.mjs` | The chosen project folder and its checked extraction plan. |
 | `src/listings.mjs` | Disk inputs for the core's folder and PATH listings, and library manifest access. |
 | `src/roots.mjs` | The folders the page may read, by the local program's rules. |
 | `src/changes.mjs` | The files the page read that changed on disk, looked at each time the page asks, once a second. |

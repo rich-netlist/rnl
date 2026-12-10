@@ -6,9 +6,10 @@ import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { below, canonical, chosenFile } from "./roots.mjs";
+import { below, canonical, chosenFile, MAX_FILE } from "./roots.mjs";
 import { machinePath, pagePath } from "./paths.mjs";
-import { destination, encode, readRegular, saveCopy, saveFiles } from "./file-operations.mjs";
+import { destination, encode, outputBytes, readRegular, saveCopy, saveFiles, statTarget, writeChecked } from "./file-operations.mjs";
+import { ProjectOutput } from "./project-output.mjs";
 import { folder, includeFolder, manifestsIn, openManifest, pathListing, readManifest } from "./listings.mjs";
 
 /** A request the page may not make, or one that is wrong: said to the page as the program says it. */
@@ -54,6 +55,8 @@ export class Host {
   #chosenFolders = new Set();
   #manifests = new Map();
   #saveTo = null;
+  #outputConflict = null;
+  #project = null;
   #read = new Map();
   #writes = Promise.resolve();
 
@@ -71,6 +74,11 @@ export class Host {
 
   async select(message) {
     if (!this.choose || !["file", "folder", "save"].includes(message.dialog)) throw new Refused("unknown file dialog");
+    if (message.dialog === "save") {
+      this.#saveTo = null;
+      this.#outputConflict = null;
+    }
+    if (message.purpose === "open-project") this.#project = null;
     let start;
     try {
       start = await this.roots.check(absolute(message.start), true);
@@ -87,6 +95,7 @@ export class Host {
       }
       case "folder": {
         const real = await folder(picked, this.roots);
+        if (message.purpose === "open-project") this.#project = await ProjectOutput.choose(real);
         this.#chosenFolders.add(real);
         return { path: pagePath(real) };
       }
@@ -169,10 +178,7 @@ export class Host {
 
   saveAs(body, nativeDestination) {
     return this.#write(async () => {
-      const asked = nativeDestination ?? absolute(body.to);
-      if (!nativeDestination && asked !== this.#saveTo) throw new Refused("choose the destination in the Save As dialog");
-      const to = await destination(asked, this.roots);
-      if (to !== asked && !nativeDestination) throw new Refused("the chosen folder changed; choose the destination again");
+      const to = nativeDestination ? await destination(nativeDestination, this.roots) : await this.chosenDestination(body.to);
       const source = body.source ? await this.readable(absolute(body.source)) : null;
       const original = source && (body.text === undefined || !["utf8", "utf-8"].includes(body.encoding))
         ? (await readRegular(source)).bytes : null;
@@ -184,6 +190,40 @@ export class Host {
       await this.watcher.wrote(to);
       return { path: pagePath(to) };
     });
+  }
+
+  async chosenDestination(value) {
+    const asked = absolute(value);
+    if (asked !== this.#saveTo) throw new Refused("choose the destination in the Save As dialog");
+    const to = await destination(asked, this.roots);
+    if (to !== asked) throw new Refused("the chosen folder changed; choose the destination again");
+    return to;
+  }
+
+  writeOutput(asked, bytes, overwrite) {
+    return this.#write(async () => {
+      const to = await this.chosenDestination(asked);
+      const output = outputBytes(bytes);
+      let stamp = await statTarget(to);
+      if (overwrite) {
+        if (this.#outputConflict?.to !== to) throw new Refused("review the existing file before replacing it");
+        ({ stamp } = this.#outputConflict);
+        this.#outputConflict = null;
+      } else if (stamp) {
+        this.#outputConflict = { to, stamp };
+        return { exists: pagePath(to) };
+      }
+      await writeChecked(to, output, stamp);
+      this.#saveTo = null;
+      this.#outputConflict = null;
+      await this.watcher.wrote(to);
+      return { path: pagePath(to) };
+    });
+  }
+
+  projectFor(token) {
+    if (!this.#project || this.#project.token !== token) throw new Refused("choose the folder to open the project in");
+    return this.#project;
   }
 
   /** Packaged assets may be read for a copy, never written by Save. */
@@ -198,7 +238,7 @@ export class Host {
     try {
       switch (message.kind) {
         case "api":
-          return { value: await this.api(message.route, message.method ?? "GET", message.body) };
+          return { value: await this.api(message.route, message.method ?? "GET", message.body, message.bytes) };
         case "file":
           return { value: await this.file(message.path) };
         case "choose":
@@ -216,7 +256,7 @@ export class Host {
   }
 
   /** A route of the program's API, with its query; `body` as the page sent it. */
-  async api(route, method, body) {
+  async api(route, method, body, bytes) {
     const url = new URL(route, "rnl:/");
     const get = method === "GET";
     const param = (name) => url.searchParams.get(name);
@@ -230,6 +270,7 @@ export class Host {
           settings: this.settings.path,
           reloadOnChange: this.reloadOnChange,
           language: this.language,
+          outputBytes: MAX_FILE,
         };
       case "GET /api/settings":
         return { path: this.settings.path, values: this.settingsValues() };
@@ -285,6 +326,33 @@ export class Host {
       case "POST /api/save-as":
         if (typeof body?.text !== "string") throw new Refused("Save As needs the text of the netlist");
         return this.saveAs(body);
+      case "POST /api/write":
+        return this.writeOutput(param("to"), bytes, param("overwrite") === "1");
+      case "POST /api/project-folder": {
+        const project = this.#project;
+        if (!project || project.root !== absolute(body?.dir)) throw new Refused("choose the folder to open the project in");
+        await project.checkRoot();
+        return { dir: pagePath(project.root), project: project.token };
+      }
+      case "POST /api/project-existing":
+        return this.#write(() => this.projectFor(body?.project).plan(body?.paths));
+      case "POST /api/project-file":
+        return this.#write(async () => {
+          const project = this.projectFor(param("project"));
+          try {
+            const result = await project.write(param("path"), bytes, param("overwrite") === "1");
+            if (result.complete) {
+              await project.checkRoot();
+              await this.roots.allowManifest([project.root], []);
+              if (this.#project === project) this.#project = null;
+            }
+            await this.watcher.wrote(absolute(result.path));
+            return { path: result.path };
+          } catch (error) {
+            if (this.#project === project) this.#project = null;
+            throw error;
+          }
+        });
       case "GET /api/public-packages":
         return bundledInfo(await this.bundledRoot);
       case "GET /api/changes": {

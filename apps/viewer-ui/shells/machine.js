@@ -40,7 +40,7 @@ import { dirtyPaths, unappliedPaths } from "../edits.js";
  *   Rejects when the program cannot be reached.
  * @property {(path: string, text: string) => Promise<Uint8Array>} encodeLike `text` as bytes in the encoding of the file
  *   of the machine at `path`, as Save writes it.
- * @property {(options: { kind: "file" | "folder" | "save", start: string, name?: string, title?: string, action?: string,
+ * @property {(options: { kind: "file" | "folder" | "save", start: string, name?: string, title?: string, action?: string, purpose?: string,
  *   remember: (dir: string) => void }) => Promise<{ path: string } | null>} choose The chooser of the machine's files: a
  *   file to open, a folder, or a place to save a file (`name` offered), starting in the folder `start`; `remember` is
  *   told the folder the user chose in. Null when the user cancelled.
@@ -145,7 +145,7 @@ export async function machineShell(machine) {
   const {
     includeLibrary: _library, publicPackages: _published, includePackage: _include, externalFile: _external,
     pickManifest: _pickManifest, sourceFromManifestJson: _manifestJson, saveManifest: _saveManifest,
-    // (the web's limit is of a page that holds a project's texts in its core; the desktop has none, nor has this)
+    // (the desktop has no additional page limit; a host can give one in its session)
     projectLimits: _limits, ...shared
   } = web;
 
@@ -158,7 +158,9 @@ export async function machineShell(machine) {
     const chosen = await choose({ kind: "save", start, name, title, action: tr("Save") });
     if (!chosen) return null;
     // (the bytes are made once the place is known, as the desktop makes them after its dialog)
-    const bytes = await make();
+    const blob = await make();
+    if (session.outputBytes && blob.size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
     const at = (overwrite) => `api/write?${new URLSearchParams({ to: chosen.path, ...(overwrite ? { overwrite: "1" } : {}) })}`;
     let written = await api(at(false), { bytes });
     if (written.exists) {
@@ -192,13 +194,14 @@ export async function machineShell(machine) {
   // the archive of the project saved or opened last, whose folder and name Save Project offers again, as the desktop does
   let lastProject = null;
   // the folder the user chose to open a project in, ending in "/" (projectRoot)
-  let projectFolder = null;
+  let extraction = null;
   // the last solve shown: whether its copy is one file, and the file solved (Save Solved Copy As)
   let solved = null;
 
   return {
     ...shared,
     platform: "desktop",
+    ...(session.outputBytes ? { projectLimits: { projectBytes: session.outputBytes } } : {}),
     // the VS Code host supplies the language it is shown in
     systemLanguages: session.language ? [session.language] : undefined,
     // a file that changes on disk is read again at once in this run: --reload-on-change (disk-changes.js)
@@ -358,8 +361,7 @@ export async function machineShell(machine) {
     /** Save Project, as the desktop's: the archive written where the user says, on the machine of the program. */
     async saveProject(name, build) {
       const offered = lastProject ? lastProject.split("/").pop() : name;
-      const path = await writeChosen({ name: offered, start: folderOf(lastProject) || lastDir, title: m("Save Project") },
-        async () => new Uint8Array(await (await build()).arrayBuffer()));
+      const path = await writeChosen({ name: offered, start: folderOf(lastProject) || lastDir, title: m("Save Project") }, build);
       if (!path) return false;
       lastProject = path;
       return path;
@@ -373,30 +375,40 @@ export async function machineShell(machine) {
     },
     /** The folder to open a project in, which the user chooses; files of the project already there are replaced only when the user says. */
     async projectRoot(picked, manifest) {
-      const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), action: tr("Choose") });
+      extraction = null;
+      const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), action: tr("Choose"), purpose: "open-project" });
       if (!chosen) return null;
-      const { dir } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
-      const { existing } = await api("api/project-existing", { method: "POST", body: { paths: manifest.files.map((f) => f.path) } });
+      const { dir, project } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
+      const { existing } = await api("api/project-existing", { method: "POST", body: { project, paths: manifest.files.map((f) => f.path) } });
       if (existing.length) {
         const shown = existing.slice(0, 5).join(", ") + (existing.length > 5 ? m`, and ${existing.length - 5} more` : "");
         const replace = await offer({ title: m("Open Project"), paragraphs: [m`The folder already has files of this project: ${shown}.`, m("Replace them?")], action: tr("Replace") });
         if (!replace) return null;
       }
-      projectFolder = `${dir.replace(/\/$/, "")}/`;
-      return projectFolder;
+      const root = `${dir.replace(/\/$/, "")}/`;
+      extraction = { root, project, existing: new Set(existing) };
+      return root;
     },
     /** Write a project read into its folder, on the machine of the program: its entry, and its pool as Library files. */
     async projectSource(read, picked) {
+      const plan = extraction;
+      extraction = null;
       for (const [path, bytes] of Object.entries(read.bytes)) {
-        if (!projectFolder || !path.startsWith(projectFolder)) throw new Error(`${path} is not in the folder chosen for the project.`);
-        await api(`api/project-file?${new URLSearchParams({ path: path.slice(projectFolder.length) })}`, { bytes });
+        if (!plan || !path.startsWith(plan.root)) throw new Error(`${path} is not in the folder chosen for the project.`);
+        const name = path.slice(plan.root.length);
+        const query = new URLSearchParams({ path: name });
+        if (plan.project) {
+          query.set("project", plan.project);
+          if (plan.existing.has(name)) query.set("overwrite", "1");
+        }
+        await api(`api/project-file?${query}`, { bytes });
       }
       lastProject = picked.path ?? lastProject;
       return { source: machineSource(read.entry), items: read.pool.map((path) => web.poolItem(machineSource(path))) };
     },
     /** Export Image, as the desktop's: the image written where the user says. */
     saveImage: (name, blob) =>
-      writeChosen({ name, start: folderOf(doc?.path) || lastDir, title: m("Export Image") }, async () => new Uint8Array(await blob.arrayBuffer())),
+      writeChosen({ name, start: folderOf(doc?.path) || lastDir, title: m("Export Image") }, () => blob),
     /** Solve, as the web shell's with the program's solver; the program keeps the solve, for Save Solved Copy As. */
     async solve(source, settings, edits) {
       const answer = await web.solve(source, settings, edits);
