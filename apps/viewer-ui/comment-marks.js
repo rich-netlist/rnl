@@ -22,6 +22,9 @@ let drawn = null; // what the layer was made for: [svg, doc, level, revision]
 let revision = 0; // changed when what is shown of the comments changes
 let focused = null; // the comment ids of the thread the panel points at
 let badges = []; // the badges of the layer, each [element, x, y] in the drawing's pixels
+let draft = null; // a mark being drawn with a comment tool, or waiting for its words (comment-tools.js), in scene units
+let draftLayer = null;
+let draftSvg = null;
 
 /** Whether the comments' marks are drawn. */
 export const commentMarksShown = () => shown;
@@ -101,6 +104,8 @@ function badge(thread, x, y) {
 
 /** Make the marks of the level shown when something changed: `svg` null takes them away. */
 export function paintCommentMarks(svg, view = null) {
+  draftSvg = svg;
+  paintDraft();
   const level = doc?.levels[current];
   if (!svg || !shown || !level?.comments?.length) {
     layer?.remove();
@@ -149,6 +154,27 @@ export function paintCommentMarks(svg, view = null) {
   const k = view?.k ?? 1;
   for (const [b, x, y] of badges) b.setAttribute("transform", `translate(${x + 2 / k} ${y - 2 / k}) scale(${1 / k})`);
   if (layer.parentNode !== svg) svg.insertBefore(layer, svg.querySelector(":scope > .current-overlays"));
+}
+
+/**
+ * Draw `mark`, a comment tool's mark in scene units with y up (`{ kind, points, params }`), over the drawing as a
+ * draft, dashed, whether the comment marks are shown or not; null takes it away.
+ */
+export function setCommentDraft(mark) {
+  draft = mark;
+  paintDraft();
+}
+
+function paintDraft() {
+  const level = doc?.levels[current];
+  if (draftLayer && draftLayer.parentNode === draftSvg && draftLayer.dataset.mark === JSON.stringify(draft)) return;
+  draftLayer?.remove();
+  draftLayer = null;
+  if (!draft || !draftSvg || !level) return;
+  draftLayer = svgElement("g", { class: "comment-marks comment-draft" });
+  draftLayer.dataset.mark = JSON.stringify(draft);
+  for (const el of markElements(draft, [0, 0], level.scale)) draftLayer.append(el);
+  draftSvg.append(draftLayer);
 }
 
 /** A number of a mark's parameters, or `fallback`. */

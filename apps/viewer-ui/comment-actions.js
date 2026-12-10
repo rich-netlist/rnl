@@ -11,6 +11,7 @@ import { m, setText } from "./i18n.js";
 // words and the anchor and nothing is asked.
 
 import { writeComment } from "./comment-files.js";
+import { clearDrawnMark, drawnMark } from "./comment-tools.js";
 import { decide } from "./dialog.js";
 import { current, doc, selected } from "./state.js";
 import { load, save } from "./util.js";
@@ -126,12 +127,19 @@ export function anchorOf(k) {
   return null;
 }
 
-/** Write a new comment about `about` (null for the level) on the level shown, with no marks, from `card`. */
-export function addComment(card, about, text) {
-  return write(card, {
-    op: { op: "add-comment", ...(about ? { anchor: about } : {}), text, ...(name ? { by: name } : {}) },
+/**
+ * Write a new comment about `about` (null for the level) on the level shown, from `card`, with the mark a comment tool
+ * drew for it (comment-tools.js), in the coordinates of the level, which the core makes offsets from the anchor.
+ */
+export async function addComment(card, about, text) {
+  const drawn = drawnMark();
+  const done = await write(card, {
+    op: { op: "add-comment", ...(about ? { anchor: about } : {}), text, ...(name ? { by: name } : {}), ...(drawn ? { marks_at: "scene" } : {}) },
     level: current,
+    ...(drawn ? { marks: [drawn.statement] } : {}),
   });
+  if (done) clearDrawnMark();
+  return done;
 }
 
 /**
@@ -152,6 +160,7 @@ export async function commentOnSelection({ text, anchor, by } = {}) {
     const signed = typeof by === "string" ? by.trim().slice(0, 80) : "";
     return writeComment({ op: { op: "add-comment", ...(about ? { anchor: about } : {}), text: words, ...(signed ? { by: signed } : {}) }, level: current });
   }
+  clearDrawnMark(); // a comment with no mark
   window.dispatchEvent(new CustomEvent("comment-compose", { detail: { about, object: anchor === undefined ? selected : null } }));
   return null;
 }

@@ -84,7 +84,7 @@ test.describe("on the web", () => {
           "", "Download FileCtrl+S", "Download Project...", "Download Manifest...", "Export Image", "Export SVG...", "Export PNG...",
         ],
       },
-      { title: "Edit", letter: "E", items: ["Edit TextCtrl+Q", "Apply and Exit EditingCtrl+Enter", "Discard Changes", "Find in Netlist...Ctrl+F", "", "Open SubcircuitE", "Open Subcircuit in New WindowShift+E", "Up to Parent LevelCtrl+E", "Subcircuit Parameters...", "", "Comment on Selection...C"] },
+      { title: "Edit", letter: "E", items: ["Edit TextCtrl+Q", "Apply and Exit EditingCtrl+Enter", "Discard Changes", "Find in Netlist...Ctrl+F", "", "Open SubcircuitE", "Open Subcircuit in New WindowShift+E", "Up to Parent LevelCtrl+E", "Subcircuit Parameters...", "", "Comment on Selection...C", "Comment with a RectangleR", "Comment with an ArrowA", "Comment with a PointP"] },
       {
         title: "View",
         letter: "V",
@@ -450,6 +450,7 @@ test.describe("with a native menu", () => {
       ["toggle-skeleton-symbols", false],
       ["toggle-skeleton-wires", false],
       ["toggle-outdated-layouts", false],
+      ["comment-rectangle", false], ["comment-arrow", false], ["comment-point", false],
       ["toggle-reload-changed", false],
       ["toggle-open-comment-files", false],
     ];

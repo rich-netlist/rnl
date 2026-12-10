@@ -399,6 +399,12 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 .comment-menu-line { height: 1px; margin: 4px 2px; background: var(--line); }
 
 /* the floating card over the drawing: no dimming, the drawing stays in use */
+/* the comment tools (comment-tools.js): a crosshair, what to do at the top of the drawing, and the mark drawn, dashed */
+.canvas.comment-tool, .canvas.comment-tool.over-object { cursor: crosshair; touch-action: none; }
+.comment-tool-hint { position: absolute; z-index: 25; top: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 999px; background: var(--comment-color, #7048e8); color: #fff; font-size: 12.5px; line-height: 1.4; text-align: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); pointer-events: none; }
+.comment-tool-hint[hidden] { display: none; }
+.comment-marks.comment-draft path, .comment-marks.comment-draft rect, .comment-marks.comment-draft circle { stroke-dasharray: 5 3; stroke-width: 2px; }
+.comment-marks.comment-draft path.head { stroke-dasharray: none; }
 .comment-float { position: absolute; z-index: 30; width: 300px; max-width: calc(100% - 16px); max-height: calc(100% - 16px); overflow: auto; cursor: default; }
 .comment-float > .comment-card { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--card-accent); border-color: var(--card-accent); }
 .comment-float .comment-card-top, .comment-float .composer-head { cursor: move; }

@@ -7,10 +7,11 @@ import { m, setText } from "./i18n.js";
 // what it is about and shows its marks; a click on a badge or a mark on the drawing picks its card here.
 
 import { addComment, commentName, setCommentName } from "./comment-actions.js";
-import { command } from "./commands.js";
+import { command, isChecked } from "./commands.js";
+import { clearDrawnMark } from "./comment-tools.js";
 import { composerCard, dropNewDraft, popMenu, threadCard } from "./comment-card.js";
 import { commentMarksShown, focusCommentMarks } from "./comment-marks.js";
-import { activeThread, drawnComments, MAX_MARKS, MAX_THREADS, setActiveThread, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf } from "./comments.js";
+import { activeThread, drawnComments, levelKey, MAX_MARKS, MAX_THREADS, setActiveThread, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf } from "./comments.js";
 import { objectBox, showBox, showSelection } from "./drawing.js";
 import { select } from "./selection.js";
 import { current, doc } from "./state.js";
@@ -26,7 +27,7 @@ const nameBox = $("comments-name");
 let query = ""; // the words searched for, in lower case
 let order = "time"; // "time", the core's order, or "position", top to bottom on the drawing
 let authors = null; // the names whose threads are listed; null for everyone
-let composing = null; // a new comment's card in the list: { about }, or null
+let composing = null; // a new comment's card in the list: { about, level }, or null
 let wasShown = false;
 
 /** The count on the tab: the open threads of the level shown. */
@@ -118,6 +119,7 @@ function composer(about) {
     close: () => {
       composing = null;
       dropNewDraft();
+      clearDrawnMark();
       renderComments();
     },
     post: async (text) => {
@@ -183,6 +185,15 @@ function marksBox(thread) {
 
 // the bar
 $("comments-new").addEventListener("click", () => command("comment-selection"));
+// the comment tools, as Edit has them (comment-tools.js)
+$("comments-draw").addEventListener("click", (e) => {
+  const item = (id, label, key) => ({ label: m`${label} (${key})`, checked: isChecked(id), run: () => command(id) });
+  popMenu(e.currentTarget, [
+    item("comment-rectangle", m("Rectangle"), "R"),
+    item("comment-arrow", m("Arrow"), "A"),
+    item("comment-point", m("Point"), "P"),
+  ]);
+});
 $("comments-search-button").addEventListener("click", () => {
   searchRow.hidden = !searchRow.hidden;
   $("comments-search-button").setAttribute("aria-pressed", String(!searchRow.hidden));
@@ -236,7 +247,7 @@ window.addEventListener("comment-name-changed", () => {
   if (document.activeElement !== nameBox) nameBox.value = commentName();
 });
 window.addEventListener("comment-compose-panel", (e) => {
-  composing = { about: e.detail.about };
+  composing = { about: e.detail.about, level: levelKey() };
   list.scrollTop = 0;
   renderComments();
 });
@@ -245,8 +256,9 @@ window.addEventListener("comment-thread-active", () => {
   const id = activeThread();
   if (id !== null) list.querySelector(`.comment-card[data-thread="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
 });
+// another level drops a new comment's card; the same level read again, as after a change, keeps it
 window.addEventListener("viewer-level", () => {
-  composing = null;
+  if (composing && composing.level !== levelKey()) composing = null;
   renderComments();
 });
 window.addEventListener("comments-changed", renderComments);

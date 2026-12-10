@@ -3,6 +3,7 @@
 // its own (comment-marks.js) and lists the threads in the Comments panel (comments-panel.js). The core orders a level's
 // comments by time, then by their text; a thread keeps that order.
 
+import { current, doc } from "./state.js";
 import { load, save } from "./util.js";
 
 // Guardrails: what the page shows of a level with very many comments, so that the panel and the layer stay quick. The
@@ -31,6 +32,9 @@ export function setThreadStatus(value, { persist = true } = {}) {
 
 /** The thread picked, by its first comment's id; null for none. */
 export const activeThread = () => active;
+
+/** The level shown, as a key that stays the same while its netlist is read again: its entry file and its title. */
+export const levelKey = () => (doc ? JSON.stringify([doc.files[0]?.path ?? "", doc.levels[current]?.title ?? current]) : null);
 
 /** Pick a thread, by its first comment's id, or none: its card opens and its marks stand out. */
 export function setActiveThread(id) {

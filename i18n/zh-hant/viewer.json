@@ -921,5 +921,16 @@
   "{0} has comments on this file.": "{0} 中有關於此檔案的評論。",
   "Open Comment File": "開啟評論檔案",
   "Comment files about this file:": "關於此檔案的評論檔案：",
-  "More files beside it may hold comments: only the first {0} were looked at.": "同一資料夾中可能還有其他評論檔案：只檢查了前 {0} 個。"
+  "More files beside it may hold comments: only the first {0} were looked at.": "同一資料夾中可能還有其他評論檔案：只檢查了前 {0} 個。",
+  "Comment with a Rec&tangle": "用矩形評論(&T)",
+  "Comment with an A&rrow": "用箭頭評論(&R)",
+  "Comment with a P&oint": "用點評論(&O)",
+  "Drag a rectangle around what the comment is about. Esc cancels.": "拖出一個矩形，框住評論所指的內容。按 Esc 取消。",
+  "Drag from where the arrow starts to what it points at. Esc cancels.": "從箭頭起點拖到它所指的內容。按 Esc 取消。",
+  "Click the point the comment is about. Esc cancels.": "點擊評論所指的位置。按 Esc 取消。",
+  "Rectangle": "矩形",
+  "Arrow": "箭頭",
+  "Point": "點",
+  "{0} ({1})": "{0}（{1}）",
+  "Draw a mark for a new comment": "為新評論畫標記"
 }

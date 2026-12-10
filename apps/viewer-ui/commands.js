@@ -38,6 +38,7 @@ import { toggleFlylines } from "./flylines.js";
 import { toggleNetLabels } from "./net-labels.js";
 import { toggleCommentMarks } from "./comment-marks.js";
 import { commentOnSelection } from "./comment-actions.js";
+import { toggleCommentTool } from "./comment-tools.js";
 import { toggleLayout } from "./layout-frame.js";
 import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { netlistColors } from "./netlist-colors.js";
@@ -206,6 +207,9 @@ export function runCommand(id, options = {}) {
     case "ascend": return ascend(options);
     case "edit-params": return editParameters();
     case "comment-selection": return commentOnSelection();
+    case "comment-rectangle": return toggleCommentTool("rectangle");
+    case "comment-arrow": return toggleCommentTool("arrow");
+    case "comment-point": return toggleCommentTool("point");
     case "shortcuts": inform({ title: m("Keyboard Shortcuts"), paragraphs: [
       m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}${m(" 8: Comments.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
       m("Ctrl+R: Show Usages. Shift+R: Show Current Directions. F5: Reload the netlist."),
@@ -403,17 +407,21 @@ function matches(e, spec) {
 /** The command a key runs, or null. In a text box only keys with Ctrl and function keys count. */
 function keyCommand(e, typing, input) {
   if (!table) return null;
+  let found = null;
   for (const m of [...table.menus, { items: table.shortcuts || [] }]) {
     for (const item of commandsIn(m.items)) {
       if (!offered(item)) continue;
       for (const spec of item.keys || []) {
         // Panel keys work from navigation lists too, but never from editable controls.
         if ((item.id.startsWith("panel-") ? input : typing) && !/^(Ctrl\+|Control\+|F\d+$)/.test(spec)) continue;
-        if (matches(e, spec)) return item.id;
+        if (!matches(e, spec)) continue;
+        // a bare letter matches with Shift too: a command written with Shift has it, as Shift+R over R
+        if (e.shiftKey && spec.includes("Shift")) return item.id;
+        found ??= item.id;
       }
     }
   }
-  return null;
+  return found;
 }
 
 /** Run the most recent available early panel key through the real command table. */

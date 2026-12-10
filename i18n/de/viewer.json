@@ -921,5 +921,16 @@
   "{0} has comments on this file.": "{0} enthält Kommentare zu dieser Datei.",
   "Open Comment File": "Kommentardatei öffnen",
   "Comment files about this file:": "Kommentardateien zu dieser Datei:",
-  "More files beside it may hold comments: only the first {0} were looked at.": "Weitere Dateien daneben können Kommentare enthalten: Nur die ersten {0} wurden geprüft."
+  "More files beside it may hold comments: only the first {0} were looked at.": "Weitere Dateien daneben können Kommentare enthalten: Nur die ersten {0} wurden geprüft.",
+  "Comment with a Rec&tangle": "Mit &Rechteck kommentieren",
+  "Comment with an A&rrow": "Mit Pfei&l kommentieren",
+  "Comment with a P&oint": "Mit P&unkt kommentieren",
+  "Drag a rectangle around what the comment is about. Esc cancels.": "Ziehen Sie ein Rechteck um das, worum es im Kommentar geht. Esc bricht ab.",
+  "Drag from where the arrow starts to what it points at. Esc cancels.": "Ziehen Sie vom Anfang des Pfeils zu dem, worauf er zeigt. Esc bricht ab.",
+  "Click the point the comment is about. Esc cancels.": "Klicken Sie auf den Punkt, um den es im Kommentar geht. Esc bricht ab.",
+  "Rectangle": "Rechteck",
+  "Arrow": "Pfeil",
+  "Point": "Punkt",
+  "{0} ({1})": "{0} ({1})",
+  "Draw a mark for a new comment": "Markierung für einen neuen Kommentar zeichnen"
 }
