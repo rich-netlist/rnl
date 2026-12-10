@@ -19,6 +19,7 @@ import { m, tr } from "../i18n.js";
 // (crates/rnl-viewer-serve/src/library.rs), not the manifest's own.
 
 import web, { useBundledPackages } from "./web.js";
+import { agentChoice } from "./agent-choice.js";
 import { decodeText } from "../core/client.js";
 import { offer } from "../dialog.js";
 import { sayListedInPart } from "../incoming.js";
@@ -125,25 +126,20 @@ export async function machineShell(machine) {
   const save = (key, value) => api("api/settings", { method: "PUT", body: { key, value } });
   // The path an agent gave the command it runs (agent-api.js), which the program checked (`agentPath`), in place of the
   // chooser: `{ path, overwrite, used, exists }`, from `agentChoose` until `agentChosen`; null while a person runs the commands.
-  let agentChoice = null;
+  const choice = agentChoice();
   /**
    * The chooser of the machine's files, which tells the folder chosen in (`remember`); while an agent runs a command, the
    * path it gave, and no dialog.
    */
   const choose = (options) => {
-    if (!agentChoice) return machine.choose({ ...options, remember });
-    agentChoice.used = true;
-    return Promise.resolve({ path: agentChoice.path });
+    const path = choice.take();
+    return path === null ? machine.choose({ ...options, remember }) : Promise.resolve({ path });
   };
   /**
    * Whether to replace the file `exists`, which is there: the person says (`ask`); an agent said it with `overwrite`, and a
    * file it did not say to replace is kept, and the command ends as the person's Cancel ends it, which the agent is told.
    */
-  const replaces = (exists, ask) => {
-    if (!agentChoice) return ask();
-    if (!agentChoice.overwrite) agentChoice.exists = exists;
-    return Promise.resolve(agentChoice.overwrite);
-  };
+  const replaces = choice.replaces;
 
   // what the web shell has that is the web's own: none of it here (a URL, a manifest, public packages online, the Viewer API)
   const {
@@ -203,6 +199,8 @@ export async function machineShell(machine) {
   return {
     ...shared,
     platform: "desktop",
+    // the VS Code host supplies the language it is shown in
+    systemLanguages: session.language ? [session.language] : undefined,
     // a file that changes on disk is read again at once in this run: --reload-on-change (disk-changes.js)
     reloadOnChange: session.reloadOnChange === true,
     // a file of an earlier version of the language: the release of the old viewer, which has no local program, and the old
@@ -237,7 +235,7 @@ export async function machineShell(machine) {
       if (kind !== "file") return null;
       const chosen = await choose({ kind: "file", start: lastDir });
       if (!chosen) return null;
-      if (agentChoice) return machineSource(chosen.path);
+      if (choice.active) return machineSource(chosen.path);
       // a library's manifest allows the folders it names: not its own and the one above, which a netlist opened allows
       const library = await openLibraryAt(chosen.path).catch((error) => ({ error }));
       if (library) {
@@ -254,7 +252,7 @@ export async function machineShell(machine) {
      */
     async libraryManifest(path) {
       // (an agent's file opens as itself: see `pick`)
-      if (agentChoice) return null;
+      if (choice.active) return null;
       const chosen = chosenLibraries.get(path);
       chosenLibraries.delete(path);
       if (chosen?.error) throw chosen.error;
@@ -286,7 +284,7 @@ export async function machineShell(machine) {
       });
       if (!chosen) return [];
       if (kind === "file") {
-        if (!agentChoice) await api("api/open", { method: "POST", body: { path: chosen.path } });
+        if (!choice.active) await api("api/open", { method: "POST", body: { path: chosen.path } });
         return [web.poolItem(machineSource(chosen.path))];
       }
       // the program allows the folder and lists it as the desktop's Include Folder does (rnl_files::walk), by the core's suffixes
@@ -333,7 +331,7 @@ export async function machineShell(machine) {
         written = await api("api/save-as", { method: "POST", body: { ...body, overwrite: true } });
       }
       // (an agent writes below a folder allowed already, which the program looks at)
-      if (!agentChoice) await api("api/open", { method: "POST", body: { path: written.path } });
+      if (!choice.active) await api("api/open", { method: "POST", body: { path: written.path } });
       return machineSource(written.path);
     },
     /** Add PATH: a folder of the machine of the program, chosen as Include Folder's is. */
@@ -435,6 +433,12 @@ export async function machineShell(machine) {
       machineFiles.has(netlist)
         ? (await api("api/comment-file", { method: "POST", body: { candidate, source: netlist, format: format ?? null } })).confirmed === true
         : shared.confirmCommentFile(source, candidate, netlist, format),
+    // a new comment file beside a netlist read from the machine (comment-files.js), in a folder the program allows, never
+    // over a file there; beside a netlist the page was given, as the web page makes one
+    createFile: async (source, path, text) => {
+      if (!machineFiles.has(source?.path)) return shared.createFile(source, path, text);
+      await api("api/create", { method: "POST", body: { path, text } });
+    },
     /**
      * What changed on disk since the version `since` (disk-changes.js): the program looks at the files the page read. The
      * page asks once a second, which tells the program that it is still open, and how many files have changes saved
@@ -454,15 +458,9 @@ export async function machineShell(machine) {
      */
     agentPath: async (path, kind) => (await api("api/agent-path", { method: "POST", body: { path, kind } })).path,
     /** Give the command an agent runs next the path it checked, in place of the chooser; `overwrite`, whether to replace a file. */
-    agentChoose(path, overwrite) {
-      agentChoice = { path, overwrite: overwrite === true, used: false, exists: null };
-    },
+    agentChoose: choice.begin,
     /** The command is done: whether it took the path, and the file it did not replace (`exists`), or null. */
-    agentChosen() {
-      const choice = agentChoice ?? { used: false, exists: null };
-      agentChoice = null;
-      return { used: choice.used, exists: choice.exists };
-    },
+    agentChosen: choice.end,
     // an agent that controls the page through the program, when it was started with --agent-control (agent-api.js)
     ...(session.control === true ? {
       /** The next request of the agent, waited for by the program up to 25 s: `{ id, request }`, or null for none. */

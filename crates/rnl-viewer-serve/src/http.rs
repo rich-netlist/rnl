@@ -5,7 +5,7 @@
 //! upgrades, no pipelining).
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::time::{Duration, Instant};
 
 /// The most the request line and the headers may take.
@@ -223,6 +223,25 @@ pub fn write_response_within(
     stream.flush()
 }
 
+/// Finish a response sent before the request body was read. Closing a socket with unread data
+/// can reset the connection and discard the response. Send EOF first, then discard a bounded
+/// amount of incoming data while a client that is still sending its body receives the response.
+pub fn close_with_unread_body(stream: &mut TcpStream) {
+    if stream.shutdown(Shutdown::Write).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let mut remaining = 64 * 1024;
+    let mut buffer = [0; 4096];
+    while remaining > 0 {
+        let len = remaining.min(buffer.len());
+        match read_some(stream, &mut buffer[..len], deadline, "the rejected body was not read") {
+            Ok(n) if n > 0 => remaining -= n,
+            _ => break,
+        }
+    }
+}
+
 /// How long a request's head may take to arrive, all of it: a client that sends a byte at a time, to keep a connection (and
 /// one of the program's few places for them) for as long as it can, is not served.
 pub const HEAD_TIME: Duration = Duration::from_secs(10);
@@ -248,6 +267,13 @@ pub struct Head {
     pub request: Request,
     pub length: usize,
     early: Vec<u8>,
+}
+
+impl Head {
+    /// Whether any of the declared body is still on its way or in the socket's receive buffer.
+    pub fn has_unread_body(&self) -> bool {
+        self.length > self.early.len()
+    }
 }
 
 /// Read some bytes of the stream, no later than `deadline`.
@@ -544,6 +570,24 @@ mod tests {
         let h = head(&mut client, &mut server, 10);
         assert!(matches!(read_body_paced(&mut server, h, pace), Err(Rejected(408, _))));
         drop(client);
+    }
+
+    #[test]
+    fn the_end_of_a_rejection_can_be_read_while_its_body_is_discarded() {
+        let (mut client, mut server) = pair();
+        client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let closer = std::thread::spawn(move || {
+            write_response(&mut server, &Response::error(403, "refused"), false, false).unwrap();
+            close_with_unread_body(&mut server);
+            assert_eq!(server.read(&mut [0]).unwrap(), 0, "the rejected body was drained");
+        });
+        let mut response = String::new();
+        // Wait for EOF before sending the body. The server must close its write half before draining.
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{response}");
+        client.write_all(b"the rest of the request").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        closer.join().unwrap();
     }
 
     #[test]

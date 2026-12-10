@@ -161,6 +161,18 @@ test("the comment files of a netlist are found among the files given, by what th
   await expect.poll(() => page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp");
 });
 
+test("a first comment makes the netlist's comment file among the files given, shows it, and leaves it not saved", async ({ page }) => {
+  await start(page);
+  await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer: Buffer.from("* amp\nR1 a 0 1k\n.end\n") }));
+  const target = () => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
+  await expect.poll(target).toMatchObject({ kind: "comment-file", path: "/amp.sp.comment.rnl", exists: false });
+  const done = await page.evaluate(async () => (await import("./comment-files.js")).writeComment({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" } }));
+  expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp.comment.rnl");
+  await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => c.text))).toEqual(["Why 1k?"]);
+  // the page's copy holds it, not saved, for File › Download File; the netlist is unchanged
+  expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([done.path]);
+});
+
 test("an agent's comment with marks in the level's coordinates: the core makes them offsets from the anchor, and refuses what it cannot move", async ({ page }) => {
   await start(page);
   const amp = `* amp
@@ -170,9 +182,10 @@ R1 a 0 1k
 .end
 `;
   await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer: Buffer.from(amp) }));
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({ kind: "comment-file", path: "/amp.sp.comment.rnl", exists: false });
   const run = (args) => page.evaluate((a) => window.rnlViewer.run("comment-selection", a), args);
   const written = await run({ text: "Too close", anchor: "#R1", by: "agent", marks: ["@RECTANGLE {(2, 0) (6, 4)}", "(4, 5) @TEXT(\"here\")"] });
-  expect(written).toMatchObject({ ok: true, result: { path: "amp.sp" } });
+  expect(written).toMatchObject({ ok: true, result: { path: "amp.sp.comment.rnl" } });
   const comment = await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].comments.find((c) => c.text === "Too close"));
   expect(comment).toMatchObject({ anchor: "#R1", by: "agent", origin: [4, 2] });
   expect(comment.marks.map((mk) => [mk.kind, mk.points])).toEqual([["RECTANGLE", [[-2, -2], [2, 2]]], ["TEXT", [[0, 3]]]]);

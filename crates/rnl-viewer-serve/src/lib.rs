@@ -15,3 +15,6 @@ mod library;
 mod security;
 mod service;
 mod settings;
+
+pub use control::{listen_window, Control};
+pub use files::{save_as, save_solved, write_chosen, Roots, SavedAs, SavedSolve};

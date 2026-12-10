@@ -1,0 +1,7 @@
+**
+!package.json
+!package.nls*.json
+!l10n/**
+!dist/**
+!README.md
+!LICENSE.txt

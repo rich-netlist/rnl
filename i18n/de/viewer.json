@@ -933,5 +933,9 @@
   "Point": "Punkt",
   "{0} ({1})": "{0} ({1})",
   "Draw a mark for a new comment": "Markierung für einen neuen Kommentar zeichnen",
+  "Where New Comments Go": "Ziel neuer Kommentare",
+  "Comment file {0}": "Kommentardatei {0}",
+  "New comment file {0}": "Neue Kommentardatei {0}",
+  "This netlist, {0}": "Diese Netzliste, {0}",
   "The marks are a list of at most {0} statements, such as @RECTANGLE {(0, 0) (4, 2)}.": "Die Markierungen sind eine Liste von höchstens {0} Anweisungen, etwa @RECTANGLE {(0, 0) (4, 2)}."
 }

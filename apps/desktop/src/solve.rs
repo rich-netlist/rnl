@@ -279,6 +279,33 @@ pub async fn save_solved_copy(
     Ok(Some(SavedSolve::of(&saved.0, &saved.1)))
 }
 
+/// Save the last solve to a checked agent path, with the same copy rules as the local program.
+#[tauri::command]
+pub async fn agent_save_solved(
+    solves: State<'_, Solves>,
+    scope: State<'_, crate::agent::Scope>,
+    to: String,
+    encoding: rnl_files::codec::OutputEncoding,
+    overwrite: bool,
+) -> Result<serde_json::Value, String> {
+    let Some(SavedCopy { copy, in_memory }) = solves.last.lock().map_err(|e| e.to_string())?.clone() else {
+        return Err("solve the netlist first: there is no solve to save".into());
+    };
+    let roots = scope.0.clone();
+    let encoding = if in_memory { rnl_files::codec::OutputEncoding::Utf8 } else { encoding };
+    tauri::async_runtime::spawn_blocking(move || {
+        use rnl_viewer_serve::SavedSolve;
+        Ok(match rnl_viewer_serve::save_solved(&roots, &copy, Path::new(&to), encoding, overwrite)? {
+            SavedSolve::Saved { to, written, copied } => {
+                serde_json::json!({ "to": rnl_files::path_str(&to), "written": written, "copied": copied })
+            }
+            SavedSolve::Exists(path) => serde_json::json!({ "exists": rnl_files::path_str(&path) }),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The name a copy of one file is offered under: the file's, with `-solved` before its extension.
 fn copy_name(entry: &Path) -> String {
     let stem = entry.file_stem().map_or("netlist".into(), |s| s.to_string_lossy().into_owned());

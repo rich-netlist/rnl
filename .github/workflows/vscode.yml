@@ -1,0 +1,87 @@
+# The VS Code extension (apps/vscode): the host's rules and answers, and the files it offers the viewer for, against the
+# core's formats; the extension built with the web viewer in it, and its .vsix; and the extension driven in VS Code, the
+# oldest it supports and the newest, on Linux under a virtual display: a netlist opens in the viewer and is drawn with
+# the files it includes, a change on disk is drawn at once, and the page meets no refusal of its policy.
+name: VS Code extension
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/vscode/**"
+      - "apps/viewer-ui/**"
+      - "apps/web/**"
+      - "apps/desktop/LICENSE.txt"
+      - "i18n/**"
+      - "bindings/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/vscode.yml"
+  # (a pull request of the extension or of the page: the core's pull requests do not wait on it; a break they make shows
+  # on main, the same day)
+  pull_request:
+    paths:
+      - "apps/vscode/**"
+      - "apps/viewer-ui/**"
+      - "apps/web/**"
+      - ".github/workflows/vscode.yml"
+  workflow_dispatch:
+
+# A newer push to the same pull request cancels this run. A run on main or on a tag, and a manual,
+# scheduled or called run, has a group of its own, so it is never cancelled or held back.
+concurrency:
+  group: vscode-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Write the web fonts
+        run: pip install fonttools==4.58.0 brotli==1.2.0 && python scripts/fonts.py web
+      - name: Install the extension's tools
+        working-directory: apps/vscode
+        run: npm ci
+      - name: Check the scripts
+        run: find apps/vscode/src apps/vscode/test apps/vscode/*.mjs \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 | xargs -0 -n 1 node --check
+      - name: Build the extension, with the web viewer and its solver, and its .vsix
+        run: |
+          version=$(node -p 'require("./apps/vscode/package.json").version')
+          node apps/vscode/build.mjs --package "$RUNNER_TEMP/RNL-Viewer-$version-vscode.vsix"
+          ls -l "$RUNNER_TEMP"/*.vsix
+      - name: Test the host and the manifest
+        working-directory: apps/vscode
+        run: npm test
+      - name: Test the extension in VS Code 1.90.0, the oldest it supports
+        working-directory: apps/vscode
+        env:
+          RNL_VSCODE_VERSION: "1.90.0"
+        run: xvfb-run -a node test/run.mjs
+      - name: Test the extension in the newest VS Code
+        working-directory: apps/vscode
+        env:
+          RNL_VSCODE_VERSION: stable
+        run: xvfb-run -a node test/run.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rnl-viewer-vscode
+          path: ${{ runner.temp }}/*.vsix
+          if-no-files-found: error

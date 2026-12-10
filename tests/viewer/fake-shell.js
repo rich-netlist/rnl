@@ -328,6 +328,7 @@ async function saveAs(src, file, encoding) {
 }
 
 export default {
+  systemLanguages: window.fakeSystemLanguages,
   async uiLanguages() {
     const languages = await locales("languages.json");
     return params.has("pseudo") ? [...languages, PSEUDO] : languages;
@@ -534,6 +535,19 @@ export default {
   async commentFile(src, dialect) {
     fake.calls.push(["commentFile", src, dialect]);
     return `* comments for ${src}\n`;
+  },
+  /**
+   * A new comment file, recorded as ["createFile", path, text]; `createFail`, a message, refuses the next one. Only when
+   * a test sets `createFiles`: without it the shell makes no file, so a new comment goes into the file shown.
+   */
+  get createFile() {
+    if (!fake.createFiles) return undefined;
+    return async (_src, path, text) => {
+      fake.calls.push(["createFile", path, text]);
+      const fail = fake.createFail;
+      fake.createFail = null;
+      if (fail) throw new Error(fail);
+    };
   },
   /**
    * The comment files beside a netlist (comment-files.js): `commentNames`, the names a test says the folder has and

@@ -23,7 +23,8 @@ import { downloads, shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { entrySource } from "./visit-source.js";
-import { candidates, isCommentFile, sourcesOf } from "./comment-names.js";
+import { candidates, commentName, isCommentFile, sourcesOf } from "./comment-names.js";
+import { choose } from "./dialog.js";
 
 export { isCommentFile };
 
@@ -42,25 +43,79 @@ function fileState(file) {
   return { writable: !file.path.startsWith("<") && !entry?.readonly, sealed };
 }
 
-/**
- * Where a new comment goes: `{ kind, path, label, exists, writable, sealed }`, `kind` "netlist" or "comment-file", `path`
- * the file as the Document names it; null when no document is shown. For now the file shown, its entry.
- */
-export function commentTarget() {
-  const file = doc?.files[0];
-  if (!file) return null;
+// where the user chose that new comments about a netlist go, by the netlist's path: "netlist", or a comment file's path;
+// none chosen is its comment file without a label (kept while the page is open)
+const chosen = new Map();
+const HERE = "netlist";
+const NEW = "new";
+
+/** The file shown as the target of a new comment, its entry, as the Document names it. */
+function shownTarget(file) {
   const { writable, sealed } = fileState(file);
   return { kind: isCommentFile(file.name) ? "comment-file" : "netlist", path: file.path, label: null, exists: true, writable, sealed };
 }
 
-// the target last told of, by its path, for `comment-target-changed`
+/** What was found for the netlist shown, when the last look was of it; else null. */
+function foundForShown() {
+  const file = doc?.files[0];
+  return file && found.role === "netlist" && found.netlist?.path === sourcePath(doc, file) ? found : null;
+}
+
+/**
+ * Where a new comment goes: `{ kind, path, label, exists, writable, sealed }`, `kind` "netlist" or "comment-file"; null
+ * when no document is shown. A comment file shown takes its own comments, `path` as the Document names it. A netlist's
+ * go into its comment file by default, the one without a label, `path` as the shell names it (`commentFiles`), which is
+ * made at the first comment when it is not there (`exists` false); or where the user chose (`chooseCommentTarget`): one
+ * of its comment files, or the netlist itself. A netlist whose comment files are not looked for, or whose shell makes no
+ * file, takes its own.
+ */
+export function commentTarget() {
+  const file = doc?.files[0];
+  if (!file) return null;
+  const here = foundForShown();
+  if (!here) return shownTarget(file);
+  const choice = chosen.get(here.netlist.path);
+  if (choice === HERE) return shownTarget(file);
+  const f = here.files.find((x) => x.path === choice) ?? here.files.find((x) => x.label === null);
+  if (f) return { kind: "comment-file", path: f.path, label: f.label, exists: true, writable: true, sealed: false };
+  if (!shell.createFile) return shownTarget(file);
+  const dir = here.netlist.path.slice(0, here.netlist.path.lastIndexOf("/") + 1);
+  return { kind: "comment-file", path: dir + commentName(here.netlist.name, null), label: null, exists: false, writable: true, sealed: false };
+}
+
+/**
+ * Ask the user where new comments about the netlist shown go: one of its comment files, a new comment file when it has
+ * none without a label, or the netlist itself. Resolves to the target then (`commentTarget`), or null when the dialog
+ * was cancelled; a document with nothing to choose resolves to its target at once.
+ */
+export async function chooseCommentTarget() {
+  const now = commentTarget();
+  const here = foundForShown();
+  if (!now || !here) return now;
+  const items = here.files.map((f) => ({ label: m`Comment file ${f.name}`, value: f.path }));
+  if (shell.createFile && !here.files.some((f) => f.label === null)) {
+    items.unshift({ label: m`New comment file ${commentName(here.netlist.name, null)}`, value: NEW });
+  }
+  items.push({ label: m`This netlist, ${here.netlist.name}`, value: HERE });
+  const picked = await choose({ title: m("Where New Comments Go"), items, action: m("Choose") });
+  if (picked === null || picked === undefined) return null;
+  if (picked === NEW) chosen.delete(here.netlist.path);
+  else chosen.set(here.netlist.path, picked);
+  tellTarget();
+  return commentTarget();
+}
+
+// the target last told of, for `comment-target-changed`
 let toldTarget;
-window.addEventListener("document-shown", () => {
-  const path = commentTarget()?.path ?? null;
-  if (path === toldTarget) return;
-  toldTarget = path;
+function tellTarget() {
+  const t = commentTarget();
+  const key = t ? `${t.kind}\n${t.path}\n${t.exists}` : null;
+  if (key === toldTarget) return;
+  toldTarget = key;
   window.dispatchEvent(new Event("comment-target-changed"));
-});
+}
+window.addEventListener("document-shown", tellTarget);
+window.addEventListener("comment-files-changed", tellTarget);
 
 /** No document shown, or none whose comment files are looked for. */
 const NONE = Object.freeze({ role: "none", netlist: null, files: [], more: false });
@@ -182,7 +237,10 @@ export async function writeComment({ op, file, level, marks } = {}) {
   if (isLoading()) throw new Error(m("The document is being read. Try again once it is shown."));
   const shown = doc;
   const add = op?.op === "add-comment";
-  const target = add ? shown.files.find((f) => f.path === commentTarget()?.path)
+  const aim = add ? commentTarget() : null;
+  // a comment file not shown: it is made when it is not there, shown, and the comment written into it
+  if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks);
+  const target = add ? shown.files.find((f) => f.path === aim?.path)
     : shown.files.find((f) => f.name === file) ?? shown.files.find((f) => f.path === file);
   if (!target) throw new Error(`${file} is not a file of the document shown.`);
   if (!fileState(target).writable) throw new Error(m`${baseName(target.name)} is read only, so the comment was not written.`);
@@ -193,6 +251,29 @@ export async function writeComment({ op, file, level, marks } = {}) {
     if (marks?.length) change.marks = marks;
   }
   return write(shown, target.path, change, false);
+}
+
+/**
+ * Write a new comment about the level `k` of `shown`, a netlist, into its comment file `aim` (`commentTarget`), which is
+ * not shown: made first when it is not there, with the core's text for it (`shell.commentFile`, in the netlist's
+ * dialect), by the shell, which never writes over a file (`shell.createFile`); then shown, as File › Open shows a file
+ * (changes not saved are asked about), and the comment written into it, at its file level, a subcircuit's with `scope`.
+ * Resolves as `writeComment` does; null when the comment file was not shown, as the user stayed.
+ */
+async function writeInto(shown, aim, op, k, marks) {
+  if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
+  const level = shown.levels[k];
+  const change = { ...op, ...(level?.kind === "subckt" ? { scope: level.title } : {}) };
+  if (marks?.length) change.marks = marks;
+  const source = entrySource(currentSource());
+  if (!aim.exists) {
+    const netlist = shown.files[0];
+    const text = await shell.commentFile(baseName(netlist.name), netlist.format === "spectre" ? "spectre" : "spice");
+    await shell.createFile(source, aim.path, text);
+  }
+  await openSource(shell.sourceForPath(source, aim.path), false);
+  if (!doc || sourcePath(doc, doc.files[0]) !== aim.path) return null;
+  return write(doc, doc.files[0].path, change, false);
 }
 
 /**

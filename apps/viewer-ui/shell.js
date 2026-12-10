@@ -41,6 +41,8 @@
  *   of the shell's own file dialogs, translated, by their English. The page sets the check marks and enabled state again.
  * @property {() => Promise<Array<{code: string, lang: string, name: string, english?: string, matches: string[]}>>} [uiLanguages] The UI languages, English first, each with `english`, its name in English; without it the page reads locales/languages.json.
  * @property {(code: string) => Promise<Record<string, string>>} [uiCatalog] A UI language's catalog, {English: translation}; without it the page reads locales/<code>.json.
+ * @property {string[]} [systemLanguages] The languages the platform asks for, in its order, in place of the browser's
+ *   (`navigator.languages`) when the user has chosen none: in VS Code, the language VS Code is shown in.
  * @property {() => Promise<Record<string, string>>} [bundledFiles] Built-in package texts by path.
  * @property {() => Promise<Array<{name: string, version: string, path: string, description: string, builtin: boolean}>>} [publicPackages] Published package metadata for lookup hints.
  * @property {(pkg: {name: string, version: string}, signal?: AbortSignal) => Promise<object[]>} [includePackage] Include an exact published package.
@@ -211,6 +213,10 @@
  * @property {(source: string, dialect: "spice" | "spectre") => Promise<string>} [commentFile] The text of a new comment
  *   file for the netlist `source`, a path from the comment file, in `dialect`, as the core writes it: a title, the
  *   include of the source and the header record.
+ * @property {(source: Source, path: string, text: string) => Promise<void>} [createFile] Make the new comment file at
+ *   `path`, as the shell names it, beside the netlist of `source`, with `text` (comment-files.js), never over a file
+ *   there: on the desktop and in the local program on disk, the local program's only in a folder it allows; on the web
+ *   one more of the files the page was given. Rejects when the file is there, or cannot be made.
  * @property {(source: Source, path: string) => Promise<{ names: string[], caseless: boolean }>} [commentNames] The names
  *   of the files beside the netlist at `path` of `source` (as source-path.js names it) that end in `.comment.rnl`, in any
  *   case, and whether the file system compares names without case (comment-files.js): the desktop's and the local
@@ -334,10 +340,15 @@ export const downloads = () => shell.platform === "web";
 
 /**
  * Choose the shell and load it: shells/desktop.js when the page runs in the desktop viewer
- * (window.__TAURI__ is there), otherwise the shell that `?shell=NAME` names, "web" by default.
+ * (window.__TAURI__ is there), shells/vscode.js in the VS Code extension's webview (acquireVsCodeApi is there),
+ * otherwise the shell that `?shell=NAME` names, "web" by default.
  */
 export async function loadShell() {
-  const name = "__TAURI__" in window ? "desktop" : new URLSearchParams(location.search).get("shell") || "web";
+  const name = "__TAURI__" in window
+    ? "desktop"
+    : typeof acquireVsCodeApi === "function"
+      ? "vscode"
+      : new URLSearchParams(location.search).get("shell") || "web";
   if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`"${name}" is not the name of a shell.`);
   try {
     shell = (await import(`./shells/${name}.js`)).default;

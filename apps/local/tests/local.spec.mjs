@@ -162,36 +162,45 @@ test("File > Save writes the file where it is, and a change on disk is told and 
   await expect.poll(() => readFileSync(top, "utf8")).toContain("* second");
 });
 
-test("a comment is written into the file at once by the core in the page, read again, and changed and taken out by its id", async ({ page }) => {
+test("a first comment makes the netlist's comment file beside it, shows it, and writes there at once; changed and taken out by its id", async ({ page }) => {
   await open(page);
-  const top = join(work, "proj", "sim", "top.sp");
+  const sim = join(work, "proj", "sim");
+  const top = join(sim, "top.sp");
+  const made = join(sim, "top.sp.comment.rnl");
+  const netlist = readFileSync(top, "utf8");
   const write = (request) => page.evaluate(async (request) => (await import("./comment-files.js")).writeComment(request), request);
   const comments = () => page.evaluate(() => window.viewer.doc.levels[0].comments ?? []);
+  // where it goes, before: the comment file without a label, not there yet
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({ kind: "comment-file", label: null, exists: false });
   const { id, path, replies } = await write({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" } });
-  expect([path, replies]).toEqual(["top.sp", 0]);
+  expect([path, replies]).toEqual(["top.sp.comment.rnl", 0]);
   expect(id).toMatch(/^[0-9a-z]{6}$/);
-  // on disk at once, in a record of its own, and in the reading the page shows
-  const written = readFileSync(top, "utf8");
+  // made beside the netlist, as the core writes a comment file, with the comment in a record of its own; the netlist as it was
+  const written = readFileSync(made, "utf8");
+  expect(written.startsWith('* comments for top.sp\n.include "top.sp"\n')).toBe(true);
   expect(written).toMatch(new RegExp(`^\\* @RNL\\(type="comment", anchor="#R1", id="${id}", by="reviewer", time="\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\dZ", text="Why 1k\\?"\\) \\{ ?\\}$`, "m"));
-  expect(written.startsWith("* A top level\n.include extra.inc\n")).toBe(true);
+  expect(readFileSync(top, "utf8")).toBe(netlist);
+  // shown, with the comment in the reading the page shows
+  expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("top.sp.comment.rnl");
   await expect.poll(async () => (await comments()).map((c) => [c.id, c.text, c.anchor, c.resolved])).toEqual([[id, "Why 1k?", "#R1", false]]);
   expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([]);
   // an agent's answer, resolved, into the file the comment is in
-  const reply = await write({ op: { op: "reply", to: id, text: "Made it 2k", by: "agent" }, file: "top.sp" });
-  await write({ op: { op: "set-status", id, status: "resolved" }, file: "top.sp" });
+  const reply = await write({ op: { op: "reply", to: id, text: "Made it 2k", by: "agent" }, file: "top.sp.comment.rnl" });
+  await write({ op: { op: "set-status", id, status: "resolved" }, file: "top.sp.comment.rnl" });
   await expect.poll(async () => (await comments()).map((c) => [c.id, c.reply, c.resolved]).sort()).toEqual([[id, null, true], [reply.id, id, false]].sort());
-  // taken out with its thread, and the file is as it was
-  expect((await write({ op: { op: "delete-comment", id }, file: "top.sp" })).replies).toBe(1);
+  // taken out with its thread
+  expect((await write({ op: { op: "delete-comment", id }, file: "top.sp.comment.rnl" })).replies).toBe(1);
   await expect.poll(comments).toEqual([]);
-  expect(readFileSync(top, "utf8")).not.toContain("type=\"comment\"");
+  expect(readFileSync(made, "utf8")).not.toContain("type=\"comment\"");
   // a refusal of the core comes back with its kind, and nothing is written
-  const before = readFileSync(top, "utf8");
+  const before = readFileSync(made, "utf8");
   const refused = await page.evaluate(async () => {
-    try { await (await import("./comment-files.js")).writeComment({ op: { op: "edit-text", id: "zzzzzz", text: "x" }, file: "top.sp" }); }
+    try { await (await import("./comment-files.js")).writeComment({ op: { op: "edit-text", id: "zzzzzz", text: "x" }, file: "top.sp.comment.rnl" }); }
     catch (e) { return { code: e.code, name: e.diagnosticName }; }
   });
   expect(refused).toEqual({ code: "RNL8412", name: "writeback-comment-not-found" });
-  expect(readFileSync(top, "utf8")).toBe(before);
+  expect(readFileSync(made, "utf8")).toBe(before);
+  expect(readFileSync(top, "utf8")).toBe(netlist);
 });
 
 test("the comment files of the netlist shown are those of its folder that include it, as the program reads them on disk", async ({ page }) => {

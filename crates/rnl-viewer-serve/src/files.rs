@@ -71,6 +71,9 @@ fn simple(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
         if let Some(rest) = text.strip_prefix(r"\\?\") {
             return PathBuf::from(rest);
         }
@@ -336,12 +339,9 @@ pub fn save_solved(
             .collect(),
         read: copy.read.iter().map(|p| solved_path(p)).collect(),
     };
-    let to = if rnl_solve::preview::one_file(&copy) {
-        let to = roots.check(to, false)?;
-        if !overwrite && std::fs::symlink_metadata(&to).is_ok() {
-            return Ok(SavedSolve::Exists(to));
-        }
-        to
+    let one = rnl_solve::preview::one_file(&copy);
+    let to = if one {
+        roots.check(to, false)?
     } else {
         let to = roots.check(to, true)?;
         if !to.is_dir() {
@@ -349,6 +349,29 @@ pub fn save_solved(
         }
         to
     };
+    let base = if one { to.parent().ok_or("no destination folder")? } else { &to };
+    for dest in rnl_solve::preview::copy_destinations(&copy, &to)? {
+        // Folder copies may create subdirectories. Check the nearest existing ancestor and refuse
+        // linked destinations before the core begins writing, even when replacing files is allowed.
+        let relative = dest.strip_prefix(base).map_err(|_| format!("{} leaves the chosen folder", dest.display()))?;
+        if hidden(relative) {
+            return Err(format!("{} is hidden", dest.display()));
+        }
+        let parent =
+            dest.ancestors().skip(1).find(|p| std::fs::symlink_metadata(p).is_ok()).ok_or("no destination folder")?;
+        let real = canonical(parent).filter(|p| p.is_dir() && p.starts_with(base));
+        if real.is_none() {
+            return Err(format!("{} leaves the chosen folder", dest.display()));
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&dest) {
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err(format!("{} is not a regular destination file", dest.display()));
+            }
+            if !overwrite {
+                return Ok(SavedSolve::Exists(dest));
+            }
+        }
+    }
     let saved = rnl_solve::preview::save_copy_with_encoding(&copy, &to, encoding)?;
     Ok(SavedSolve::Saved { to, written: saved.written.len(), copied: saved.copied.len() })
 }
@@ -363,6 +386,40 @@ mod tests {
         assert_eq!(solved_path("/<pool>/w/lib/a.inc"), machine("/w/lib/a.inc"));
         assert_eq!(solved_path("/w/top.sp"), machine("/w/top.sp"));
         assert_eq!(solved_path("/<api>/pkg.rnl"), "/<api>/pkg.rnl");
+    }
+
+    #[test]
+    fn a_folder_copy_checks_all_destinations_before_replacing_any() {
+        let dir = temp("solve-copy-existing");
+        let input = dir.join("input");
+        let output = dir.join("output");
+        std::fs::create_dir_all(input.join("sub")).unwrap();
+        std::fs::create_dir_all(output.join("sub")).unwrap();
+        let entry = input.join("top.sp");
+        let include = input.join("sub/cell.inc");
+        let conflict = output.join("sub/cell.inc");
+        std::fs::write(&entry, "original").unwrap();
+        std::fs::write(&include, "cell").unwrap();
+        std::fs::write(&conflict, "keep").unwrap();
+        let copy = rnl_solve::preview::Copy {
+            entry: rnl_files::path_str(&entry),
+            files: vec![rnl_solve::solve::SolvedFile { path: rnl_files::path_str(&entry), text: "solved".into() }],
+            read: vec![rnl_files::path_str(&entry), rnl_files::path_str(&include)],
+        };
+        let roots = Roots::default();
+        roots.allow(&dir).unwrap();
+        assert_eq!(
+            save_solved(&roots, &copy, &output, OutputEncoding::Utf8, false).unwrap(),
+            SavedSolve::Exists(conflict.clone())
+        );
+        assert!(!output.join("top.sp").exists());
+        assert_eq!(std::fs::read_to_string(&conflict).unwrap(), "keep");
+        assert!(matches!(
+            save_solved(&roots, &copy, &output, OutputEncoding::Utf8, true).unwrap(),
+            SavedSolve::Saved { written: 1, copied: 1, .. }
+        ));
+        assert_eq!(std::fs::read_to_string(conflict).unwrap(), "cell");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn temp(name: &str) -> PathBuf {

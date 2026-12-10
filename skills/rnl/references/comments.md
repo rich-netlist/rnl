@@ -93,5 +93,5 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
     marks: ["@RECTANGLE {(6, -2) (10, 2)}", '@LINE(arrow="end") {(11, -5) (16, 0)}'],
   });
   ```
-- The comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: a comment file of the netlist, named as in *Where they go* (such as `amp.sp.comment.rnl`), when the page has one open, else the netlist shown. `path` in the result names it. Nothing is asked and no card is shown. A refusal comes back as `{ ok: false, reason, message }`; `result` is `null` when nothing was written because the netlist changed meanwhile: run it again.
+- The comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Nothing is asked and no card is shown. A refusal comes back as `{ ok: false, reason, message }`; `result` is `null` when nothing was written because the netlist changed meanwhile: run it again.
 - To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page reads it again by itself and shows the change.

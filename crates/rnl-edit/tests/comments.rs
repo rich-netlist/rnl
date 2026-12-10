@@ -457,7 +457,51 @@ fn marks_in_the_coordinates_of_the_level_with_a_point_not_of_two_numbers_are_ref
         match edit(&files, "/w/amp.sp", &add_in_scene(Some("#M1"), &[mark]), 1) {
             Err(Failure::Refused(r)) => {
                 assert_eq!(r.code, codes::EDIT_FIELD_INVALID);
-                assert!(r.message.contains("is not two numbers"), "{}", r.message);
+                // a point the reader cannot read does not read as a statement in either mode
+                let why = ["is not two numbers", "does not read: a point is written"];
+                assert!(why.iter().any(|w| r.message.contains(w)), "{}", r.message);
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_mark_that_is_not_one_graphic_is_refused_before_anything_is_written() {
+    // free text alone is an empty member (3.3, 4.1), and would be written as a body with no mark;
+    // two statements are two marks; neither is one mark
+    let files = files(&comment_file("amp.sp", "spice").unwrap());
+    let entry = "/w/amp.sp.comment.rnl";
+    for scene in [false, true] {
+        for mark in ["hello", "@LINE {(0, 0) (1, 1)}; @LINE {(1, 1) (2, 2)}", ""] {
+            let op = if scene { add_in_scene(Some("#M1"), &[mark]) } else { add(Some("#M1"), "here", &[mark]) };
+            match edit(&files, entry, &op, 1) {
+                Err(Failure::Refused(r)) => {
+                    assert_eq!(r.code, codes::EDIT_FIELD_INVALID, "{mark}");
+                    assert!(r.message.contains("is not one graphic"), "{}", r.message);
+                }
+                other => panic!("`{mark}` not refused: {other:?}"),
+            }
+        }
+    }
+    // a mark followed by `;`, or with free text before it, is one graphic
+    for mark in ["@LINE {(0, 0) (1, 1)};", "the gate @LINE {(0, 0) (1, 1)}"] {
+        assert!(edit(&files, entry, &add(Some("#M1"), "here", &[mark]), 1).is_ok(), "{mark}");
+    }
+}
+
+#[test]
+fn a_mark_that_does_not_read_is_refused_with_the_reader_s_error() {
+    // an unclosed set would cut off the record; it is refused as the mark it is, in both modes, and
+    // not as an anchor without a position
+    let placed = AMP.replace("#M1 @PLACE(0, 0)", "#M1 @PLACE(10, 20)");
+    let files = MemoryProvider::new().with("/w/amp.sp", &placed);
+    let mark = "@RECTANGLE {(0, 0)";
+    for op in [add(Some("#M1"), "here", &[mark]), add_in_scene(Some("#M1"), &[mark])] {
+        match edit(&files, "/w/amp.sp", &op, 1) {
+            Err(Failure::Refused(r)) => {
+                assert_eq!(r.code, codes::EDIT_FIELD_INVALID);
+                assert!(r.message.starts_with("the mark `@RECTANGLE {(0, 0)` does not read: "), "{}", r.message);
             }
             other => panic!("not refused: {other:?}"),
         }

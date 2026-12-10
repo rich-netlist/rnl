@@ -103,7 +103,7 @@ pub async fn write_project_file(
 }
 
 /// Percent-decoding of `encodeURIComponent`, as UTF-8.
-fn decode(text: &str) -> String {
+pub(crate) fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut k = 0;
@@ -180,6 +180,9 @@ pub async fn pick_project_folder(
     }
     let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder()).await.ok().flatten();
     let path = chosen.and_then(|c| c.into_path().ok());
+    if let Some(dir) = &path {
+        crate::agent::allow_folder(window.app_handle(), dir);
+    }
     choices.set(&window, |c| c.root = path.clone());
     Ok(path.map(|p| rnl_files::path_str(&p)))
 }

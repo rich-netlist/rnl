@@ -142,6 +142,24 @@ Both show the licence in [`LICENSE.txt`](LICENSE.txt) and install it next to the
 
 The page is the web viewer's, built with `node apps/web/build.mjs --no-solver` into `apps/web/dist` before the app is built, which embeds it (`RNL_SITE_DIR` names another folder). An app built without it says so when `--serve` is asked for, or serves `--site DIR`. The page's fonts are not embedded twice: the site leaves out those of `apps/viewer-ui/fonts`, and serve mode gives the copy the window embeds (the feature `page-fonts-from-program` of rnl-viewer-serve). The page adds about 10 MB to the executable, 6.3 MB of it the core as WebAssembly.
 
+## Agent control in the desktop window
+
+Start the window with `rnl-viewer --agent-control [FILE]` to let an agent with a shell run Viewer commands.
+The switch is optional and off by default. The program prints one line to stdout with the loopback
+address and token. Pass the token through `RNL_VIEWER_CONTROL` and use the same client as serve mode.
+
+```sh
+rnl-viewer --control "$URL" --state
+rnl-viewer --control "$URL" --list
+rnl-viewer --control "$URL" fit
+```
+
+The window displays each command it runs for three seconds. File and folder arguments are scoped to
+the files the user opens and their surrounding project folders, folders the user chooses, and the
+Viewer's configured PATH folders. Hidden paths and paths that resolve outside those roots are
+refused. An agent-supplied path grants no further access. Each new window requires its own explicit
+`--agent-control` launch. See [the agent API](../viewer-ui/README.md#the-agent-api) for commands and replies.
+
 ## Installing
 
 The installers also install and uninstall silently, for scripts and for deployment. The NSIS installer takes the directory last, after `/D=`, unquoted even with spaces:
