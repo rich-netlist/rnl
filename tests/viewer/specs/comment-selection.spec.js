@@ -68,7 +68,8 @@ for (const platform of ["desktop", "web"]) {
       await page.evaluate(() => window.viewer.command("panel-hide"));
       // Escape closes the card, and × does
       await page.keyboard.press("c");
-      await words(page).press("Escape");
+      await expect(words(page)).toBeFocused();
+      await page.keyboard.press("Escape");
       await expect(float(page)).toBeHidden();
       await page.keyboard.press("c");
       await float(page).getByRole("button", { name: "Close" }).click();
