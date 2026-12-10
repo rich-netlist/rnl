@@ -5,6 +5,8 @@
 //! the core, reading the candidate alone, resolves one of its includes beside it to that very file ([`confirms`]): a file
 //! of the same name found through the Library or PATH is not, nor is a name that only looks right.
 
+use std::collections::BTreeMap;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 /// The ending of a comment file's name, compared without case.
@@ -21,17 +23,24 @@ pub const CASELESS: bool = cfg!(any(windows, target_os = "macos"));
 /// files (a name that starts with `.`) are left out, as the viewers' listings of a folder leave them out. None for a
 /// folder that cannot be read.
 pub fn names(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| {
-            !name.starts_with('.') && name.len() > SUFFIX.len() && name.to_ascii_lowercase().ends_with(SUFFIX)
-        })
-        .filter(|name| dir.join(name).is_file())
-        .collect();
-    out.sort();
-    out.truncate(MOST_NAMES);
+    entries(dir).into_keys().collect()
+}
+
+/// The same sorted, bounded listing with the metadata the watcher uses to tell that an existing candidate changed.
+pub(crate) fn entries(dir: &Path) -> BTreeMap<String, Metadata> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return BTreeMap::new() };
+    let mut out = BTreeMap::new();
+    for name in entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|name| {
+        !name.starts_with('.') && name.len() > SUFFIX.len() && name.to_ascii_lowercase().ends_with(SUFFIX)
+    }) {
+        let Ok(meta) = std::fs::metadata(dir.join(&name)) else { continue };
+        if meta.is_file() {
+            out.insert(name, meta);
+            if out.len() > MOST_NAMES {
+                out.pop_last();
+            }
+        }
+    }
     out
 }
 

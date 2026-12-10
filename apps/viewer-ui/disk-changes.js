@@ -10,6 +10,7 @@
 // solve, which Reload solves again: then the note says so, and F5 is the user's.
 import { m } from "./i18n.js";
 import { setCheck } from "./commands.js";
+import { refreshCommentFiles } from "./comment-files.js";
 import { modal } from "./dialog.js";
 import { note } from "./editor.js";
 import { dirtyPaths, unappliedPaths } from "./edits.js";
@@ -76,8 +77,9 @@ async function readAgain(name) {
 
 async function ask() {
   try {
-    const { version: now, changed } = await shell.fileChanges(version);
+    const { version: now, changed, commentFilesChanged } = await shell.fileChanges(version);
     version = now;
+    if (commentFilesChanged) refreshCommentFiles();
     if (doc && changed.length) {
       const shown = new Set(doc.files.map((f) => sourcePath(doc, f)));
       const mine = changed.filter((p) => shown.has(p));

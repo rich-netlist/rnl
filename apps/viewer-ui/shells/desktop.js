@@ -425,6 +425,7 @@ export default {
   watchFiles(paths) {
     invoke("watch_files", { paths }).catch(() => {});
   },
+  watchCommentFolder: (path) => invoke("watch_comment_folder", { folder: path?.slice(0, path.lastIndexOf("/") + 1) || null }),
   fileChanges: (since) => invoke("file_changes", { since }),
   // File > Export Image: the core draws the level again, with the overlays, from what the document shown was built from
   // (a solve's preview: from the files the solve wrote)
