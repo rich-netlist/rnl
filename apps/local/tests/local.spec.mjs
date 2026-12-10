@@ -323,6 +323,34 @@ test("each local viewer tab watches the folder of its own netlist for comment fi
   await expect(second.locator("#comment-bar")).toContainText("other.sp.comment.rnl has comments on this file.", { timeout: 10000 });
 });
 
+test("a refused comment-folder re-registration still lets the local viewer reload a changed file", async ({ page }) => {
+  const file = join(work, "proj", "sim", "top.sp");
+  server.kill();
+  ({ child: server, base, address } = await start("--reload-on-change", file));
+  let retireWatch = false;
+  let refusals = 0;
+  await page.route("**/api/watch-folders", (route) => {
+    if (!retireWatch) return route.continue();
+    refusals++;
+    return route.fulfill({ status: 403, json: { error: "the folder can no longer be watched" } });
+  });
+  await page.route("**/api/changes?*", async (route) => {
+    if (!retireWatch) return route.continue();
+    const response = await route.fetch();
+    const changes = await response.json();
+    await route.fulfill({ response, json: { ...changes, watchingCommentFolder: false } });
+  });
+  await open(page);
+  const found = () => page.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+  await expect.poll(found).toMatchObject({ role: "netlist" });
+  retireWatch = true;
+  writeFileSync(file, readFileSync(file, "utf8").replace("R2 b 0 1k\n", "R2 b 0 1k\nR3 b 0 2k\n"));
+  await expect.poll(() => refusals).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.viewer.doc?.objects.some((o) => o.name.toLowerCase() === "r3")),
+    { timeout: 10000 }).toBe(true);
+  await expect(page.locator("#note")).toHaveText("top.sp changed on disk, and was read again.");
+});
+
 test("Solve runs in the program and shows its preview", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("solve"));

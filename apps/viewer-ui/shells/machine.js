@@ -463,8 +463,12 @@ export async function machineShell(machine) {
       const answer = await api(`api/changes?since=${since}&page=${watchPage}&unsaved=${new Set([...dirtyPaths(), ...unappliedPaths()]).size}`);
       // The host may retire the watch if the tab was suspended. Register again before refreshing the banner.
       if (folder && folder === watchedFolder && answer.watchingCommentFolder === false) {
-        await watchFolder(folder);
-        answer.commentFilesChanged = true;
+        try {
+          await watchFolder(folder);
+          answer.commentFilesChanged = true;
+        } catch {
+          // The folder may no longer be readable. Still report file changes and the version from this poll.
+        }
       }
       if (!answer.changed?.length || !doc) return answer;
       const changed = new Set(answer.changed);

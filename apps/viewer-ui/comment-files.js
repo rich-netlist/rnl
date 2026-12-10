@@ -217,7 +217,7 @@ window.addEventListener("document-shown", () => {
   }
   const shown = doc;
   const entry = shown?.files[0];
-  const path = entry && !entry.path.startsWith("<") && !isCommentFile(entry.name) ? sourcePath(shown, entry) : null;
+  const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
   // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
   watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
   refreshCommentFiles();
