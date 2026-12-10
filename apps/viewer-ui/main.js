@@ -21,6 +21,7 @@ import { dirtyPaths, unappliedPaths } from "./edits.js";
 import { gridState, setGrid } from "./grid.js";
 import { setHoverNames, setHoverRoles } from "./hover.js";
 import { showMenuBar } from "./menubar.js";
+import { setMinimal } from "./minimal.js";
 import { openChosen } from "./open.js";
 import { showManifestLevel } from "./manifest-bar.js";
 import { offerDisplay } from "./display.js";
@@ -71,6 +72,7 @@ async function start() {
   setRnlOnly(load("rnl-only", false));
   // the text is read, not edited, until the user says (editor.js); the native menu starts checked
   setCheck("toggle-edit", false);
+  setCheck("toggle-minimal", false);
   // and Use Outdated Layouts is off at start, as the language reads (outdated-layouts.js)
   setCheck("toggle-outdated-layouts", false);
   // and the comment tools are off until their command puts one on (comment-tools.js)
@@ -103,6 +105,7 @@ async function start() {
   await startPool();
   startPreload();
   if (!shell.nativeMenu) showMenuBar(true);
+  if (new URLSearchParams(location.search).get("minimal") === "1" || await shell.startMinimal?.()) setMinimal(true);
   if (shell.onOpen) await shell.onOpen((source) => openChosen(source));
   if (shell.onCloseRequested) shell.onCloseRequested(closeRequested);
   // a file of the document shown that changes on disk is told of, where the shell looks at files

@@ -50,7 +50,10 @@ pub struct Plan {
 
 /// The items drawn last, whose check marks and enabled state the page sets, and the texts of the file dialogs.
 #[derive(Default)]
-pub struct Drawn(Mutex<DrawnItems>);
+pub struct Drawn {
+    items: Mutex<DrawnItems>,
+    minimal: std::sync::atomic::AtomicBool,
+}
 
 #[derive(Default)]
 struct DrawnItems {
@@ -76,14 +79,36 @@ pub fn set_menu(app: AppHandle, drawn: State<'_, Drawn>, plan: Plan) -> Result<(
         }
     }
     app.set_menu(menu).map_err(|e| e.to_string())?;
-    *drawn.0.lock().map_err(|e| e.to_string())? = items;
+    *drawn.items.lock().map_err(|e| e.to_string())? = items;
+    if drawn.minimal.load(std::sync::atomic::Ordering::Relaxed) {
+        show_menu(&app, false)?;
+    }
     Ok(())
+}
+
+/// The window's menu bar is hidden in minimal mode. macOS keeps its system menu in the desktop bar.
+#[tauri::command]
+pub fn set_minimal_menu(app: AppHandle, drawn: State<'_, Drawn>, on: bool) -> Result<(), String> {
+    drawn.minimal.store(on, std::sync::atomic::Ordering::Relaxed);
+    show_menu(&app, !on)
+}
+
+fn show_menu(app: &AppHandle, shown: bool) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        (if shown { app.show_menu() } else { app.hide_menu() }).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (app, shown);
+        Ok(())
+    }
 }
 
 /// A text of the file dialogs, by its English, as the page translated it; the English before the page sent them.
 pub fn text(app: &AppHandle, source: &str) -> String {
     let drawn = app.state::<Drawn>();
-    let items = drawn.0.lock().unwrap_or_else(|e| e.into_inner());
+    let items = drawn.items.lock().unwrap_or_else(|e| e.into_inner());
     items.texts.get(source).cloned().unwrap_or_else(|| source.to_string())
 }
 
@@ -151,7 +176,7 @@ fn submenu(
 /// Set the check mark of a command, such as "toggle-netlist".
 #[tauri::command]
 pub fn set_view_check(drawn: State<'_, Drawn>, id: String, checked: bool) {
-    if let Some(item) = drawn.0.lock().unwrap_or_else(|e| e.into_inner()).checks.get(&id) {
+    if let Some(item) = drawn.items.lock().unwrap_or_else(|e| e.into_inner()).checks.get(&id) {
         let _ = item.set_checked(checked);
     }
 }
@@ -159,7 +184,7 @@ pub fn set_view_check(drawn: State<'_, Drawn>, id: String, checked: bool) {
 /// Enable or disable a command, at whatever depth of submenus it is.
 #[tauri::command]
 pub fn set_command_enabled(drawn: State<'_, Drawn>, id: String, enabled: bool) {
-    let drawn = drawn.0.lock().unwrap_or_else(|e| e.into_inner());
+    let drawn = drawn.items.lock().unwrap_or_else(|e| e.into_inner());
     match drawn.items.iter().find(|item| item.id().as_ref() == id.as_str()) {
         Some(MenuItemKind::MenuItem(item)) => {
             let _ = item.set_enabled(enabled);

@@ -12,6 +12,7 @@ rnl-viewer-local [OPTIONS] [FILE]...
 | `--no-browser` | Show no browser: print the address, which works once, to open in one. It is the **first line** of the output, alone. |
 | `--browser PATH` | The browser to use: a name on the PATH, or a path (`$RNL_BROWSER` does too). |
 | `--reload-on-change` | Read a file shown again at once when it changes on disk, keeping the view: File › Reload Changed Files Automatically, on for this run and not saved. |
+| `--minimal` | Start with just the drawing and floating controls. Press **M** or choose **Full Viewer** to restore the full interface. |
 | `--allow FOLDER` | Let the page read and write below `FOLDER` too; may be repeated. |
 | `--site DIR` | Serve the web viewer from `DIR` instead of the copy in the program. |
 | `--settings FILE` | Keep the settings in `FILE` (default `~/.config/rnl-viewer-local/settings.json`). |

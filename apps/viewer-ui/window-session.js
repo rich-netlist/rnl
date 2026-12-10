@@ -36,6 +36,7 @@ export async function openWebWindow(serialize) {
   const url = new URL(location.href);
   url.searchParams.delete("url");
   url.searchParams.delete("embed");
+  url.searchParams.delete("minimal");
   url.searchParams.delete("origin");
   url.searchParams.delete("api");
   url.searchParams.delete("token");

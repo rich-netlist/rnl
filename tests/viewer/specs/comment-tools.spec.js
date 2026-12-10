@@ -56,6 +56,24 @@ async function post(page, text) {
   await words(page).press("Control+Enter");
 }
 
+test("a comment mark opens its floating card while minimal mode hides the Comments panel", async ({ page, viewer }) => {
+  await viewer.open("comments-04");
+  await page.keyboard.press("8");
+  const panel = page.locator("#pane-comments");
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("m");
+  await expect(panel).toBeHidden();
+  await page.keyboard.press("p");
+  await viewer.click("R1");
+  await expect(float(page)).toBeVisible();
+  await expect(float(page).locator(".comment-anchor")).toHaveText("#R1");
+  await expect(panel.locator(".comment-card.composer")).toHaveCount(0);
+  await float(page).getByRole("button", { name: "Close" }).click();
+  await expect(draft(page)).toHaveCount(0);
+  await page.keyboard.press("m");
+  await expect(panel).toBeVisible();
+});
+
 for (const platform of ["desktop", "web"]) {
   test.describe(`on the ${platform}`, () => {
     test("R, then a drag around R2: the rectangle is drawn dashed, the card is about #R2, Post writes it in the level's coordinates", async ({ page, viewer }) => {

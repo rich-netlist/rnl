@@ -37,6 +37,7 @@ import { toggleOrigins } from "./origins.js";
 import { toggleFlylines } from "./flylines.js";
 import { toggleNetLabels } from "./net-labels.js";
 import { toggleCommentMarks } from "./comment-marks.js";
+import { isMinimal, setMinimal } from "./minimal.js";
 import { commentOnSelection } from "./comment-actions.js";
 import { toggleCommentTool } from "./comment-tools.js";
 import { toggleLayout } from "./layout-frame.js";
@@ -172,6 +173,7 @@ export function runCommand(id, options = {}) {
     case "find-text": return findInSource();
     case "check-all-files": showPane("netlist"); setProblems(true); return checkAll();
     case "fit": return fit();
+    case "toggle-minimal": return setMinimal(!isMinimal());
     case "zoom-in": return zoomCenter(1.25);
     case "zoom-out": return zoomCenter(0.8);
     case "background-light": return setBackground("light");
@@ -413,7 +415,7 @@ function keyCommand(e, typing, input) {
       if (!offered(item)) continue;
       for (const spec of item.keys || []) {
         // Panel keys work from navigation lists too, but never from editable controls.
-        if ((item.id.startsWith("panel-") ? input : typing) && !/^(Ctrl\+|Control\+|F\d+$)/.test(spec)) continue;
+        if ((item.id.startsWith("panel-") || item.id === "toggle-minimal" ? input : typing) && !/^(Ctrl\+|Control\+|F\d+$)/.test(spec)) continue;
         if (!matches(e, spec)) continue;
         // a bare letter matches with Shift too: a command written with Shift has it, as Shift+R over R
         if (e.shiftKey && spec.includes("Shift")) return item.id;
@@ -471,6 +473,7 @@ document.addEventListener("keydown", (e) => {
   if (e.shiftKey && ctrl && e.key.toLowerCase() === "e") id = "ascend";
   if (id) {
     e.preventDefault();
+    if (id === "toggle-minimal" && e.repeat) return;
     note(e, `ran ${id}`);
     command(id, { newWindow: e.shiftKey });
   } else {

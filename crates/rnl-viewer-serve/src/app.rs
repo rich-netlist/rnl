@@ -80,6 +80,8 @@ pub struct App {
     pub bundled: Option<PathBuf>,
     /// `--reload-on-change`: the page reads a file that changes on disk again at once, in this run (not kept in the settings).
     pub reload_on_change: bool,
+    /// Open the Viewer page in minimal mode for this launch.
+    pub minimal: bool,
     /// `--agent-control`: an agent runs the page's commands through the program, with the token it was given (control.rs).
     pub control: Option<crate::control::Control>,
 }
@@ -274,7 +276,8 @@ fn start(app: &App, request: &Request) -> Response {
         Some(key) => {
             app.remove_address_file();
             // (the key is in the fragment: no server is sent it, and the page moves it into its own storage and takes it from the address)
-            Response::redirect(&format!("/?shell=local#k={key}"))
+            let minimal = if app.minimal { "&minimal=1" } else { "" };
+            Response::redirect(&format!("/?shell=local{minimal}#k={key}"))
         }
         // (a browser panel that goes back to the address it was given lands here: the page's own address is the way)
         None => Response::text(
@@ -813,6 +816,7 @@ pub(crate) mod tests {
             project_root: Mutex::new(None),
             bundled: None,
             reload_on_change: false,
+            minimal: false,
             control: None,
         };
         app.roots.allow_file(&top).unwrap();
@@ -868,6 +872,18 @@ pub(crate) mod tests {
         assert!(!headers.iter().any(|(n, _)| n == "set-cookie"));
         let location = headers.iter().find(|(n, _)| n == "location").unwrap().1.clone();
         location.strip_prefix("/?shell=local#k=").expect(&location).to_string()
+    }
+
+    #[test]
+    fn minimal_launch_adds_the_mode_before_the_session_fragment() {
+        let (mut app, token, _dir) = app(Site::Embedded);
+        app.minimal = true;
+        let (status, headers, _) = ask(&app, &get(&format!("/__start?t={token}"), None), b"");
+        assert_eq!(status, 302);
+        let location = &headers.iter().find(|(name, _)| name == "location").unwrap().1;
+        let key = location.strip_prefix("/?shell=local&minimal=1#k=").expect(location);
+        assert_eq!(key.len(), 64);
+        assert_eq!(ask(&app, &get("/api/session", Some(key)), b"").0, 200);
     }
 
     /// An agent's request of the control: `POST /control`, with the token `token`, and `body`.

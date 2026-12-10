@@ -79,19 +79,29 @@ fn devtools_port(args: impl IntoIterator<Item = OsString>) -> Option<u16> {
     args.into_iter().find_map(|a| a.to_str()?.strip_prefix(DEVTOOLS_SWITCH)?.parse().ok())
 }
 
-/// The file among the command line's arguments: the first that is not the DevTools switch.
-fn file_argument(args: impl IntoIterator<Item = OsString>) -> Option<OsString> {
+const MINIMAL_SWITCH: &str = "--minimal";
+
+/// The window's arguments after removing the one-use session and its filename.
+fn window_arguments(args: impl IntoIterator<Item = OsString>) -> impl Iterator<Item = OsString> {
     let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        if arg == "--session" {
-            args.next();
-            continue;
-        }
-        if arg != agent::FLAG && !arg.to_string_lossy().starts_with(DEVTOOLS_SWITCH) {
+    std::iter::from_fn(move || loop {
+        let arg = args.next()?;
+        if arg != "--session" {
             return Some(arg);
         }
-    }
-    None
+        args.next();
+    })
+}
+
+/// The first file among the window's arguments.
+fn file_argument(args: impl IntoIterator<Item = OsString>) -> Option<OsString> {
+    window_arguments(args)
+        .find(|arg| arg != agent::FLAG && arg != MINIMAL_SWITCH && !arg.to_string_lossy().starts_with(DEVTOOLS_SWITCH))
+}
+
+#[tauri::command]
+fn initial_minimal() -> bool {
+    window_arguments(std::env::args_os().skip(1)).any(|arg| arg == MINIMAL_SWITCH)
 }
 
 /// The extensions offered first in the open and save dialogs: those the core lists
@@ -405,6 +415,7 @@ fn main() {
             open_events_ready,
             pick_file,
             initial_file,
+            initial_minimal,
             open_default_apps,
             session::initial_session,
             session::new_window,
@@ -434,6 +445,7 @@ fn main() {
             menu::set_view_check,
             menu::set_command_enabled,
             menu::set_menu,
+            menu::set_minimal_menu,
             menu::ui_languages,
             menu::ui_catalog,
             solve::solve_preview,
@@ -480,6 +492,8 @@ mod tests {
         assert_eq!(file_argument(args(&["--remote-debugging-port=9222"])), None);
         assert_eq!(file_argument(args(&["--session", "session.json", "--remote-debugging-port=9222"])), None);
         assert_eq!(file_argument(args(&["--session", "session.json", "a.sp"])), Some("a.sp".into()));
+        assert_eq!(file_argument(args(&["--minimal", "a.sp"])), Some("a.sp".into()));
+        assert_eq!(file_argument(args(&["--minimal"])), None);
     }
 
     /// The core's version in `[workspace.package]` of a Cargo manifest.

@@ -480,6 +480,14 @@ The table's `shortcuts` are commands with keys and no menu item (Ctrl+B, Ctrl+Sh
 
 The desktop app's native menu is planned by the page, from the table, as its own menu bar is (`native-menu.js`: the commands the shell offers, by `platforms`, `with` and `unless`, translated), and drawn by the app ([`src/menu.rs`](../desktop/src/menu.rs), `setMenu`), at start and again in another language: on Windows the page handles the keys and the menu shows them after a tab; elsewhere the menu's accelerators handle them; on macOS the first menu is the application's, with About and Quit. A native menu toggles a check item when it is chosen, so the page sets the marks of a command's group again after running it, whether or not they changed. In the page's own menu bar, pointing at a submenu's entry opens the submenu beside it; from the keyboard, ArrowRight, Enter or the entry's letter opens it, and ArrowLeft or Escape closes it. The page runs keys by the same table. A key with Ctrl compares Shift only for a letter, since typing `+` may need Shift; a key without Ctrl that types or deletes does not count while Ctrl or Alt is held. In a text box or list only Ctrl keys and function keys count. E and Enter open a selected subcircuit instance, Escape clears the selection, and F5 reads the document again instead of reloading the page. Ctrl+R toggles usage overlays.
 
+## Minimal mode
+
+**View › Minimal Mode** (**M**) gives the drawing the full Viewer area and leaves its floating controls,
+hierarchy path, command notices and solve cancellation available. **Full Viewer** restores the previous
+panel layout. The mode lasts for the current page. The drawing and other preferences continue to use
+the full viewer's normal controls and settings. Open a Viewer URL with `minimal=1` to start in minimal mode.
+Agents can run `toggle-minimal` and read `state().minimal`.
+
 ## The agent API
 
 `window.rnlViewer` (`agent-api.js`) lets an agent do what a person does with the menus: an agent that runs scripts in the page, or one whose commands a shell passes to the page. It has a version, `version: 1`, and is kept as this section says; `window.viewer` ([Debug handle](#debug-handle)) is for tests, with no promise kept.

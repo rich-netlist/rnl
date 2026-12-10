@@ -15,15 +15,7 @@ pub const FLAG: &str = "--agent-control";
 
 /// Like file_argument, skip the value of --session, which can itself be named anything.
 pub fn asked(args: impl IntoIterator<Item = OsString>) -> bool {
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        if arg == "--session" {
-            args.next();
-        } else if arg == FLAG {
-            return true;
-        }
-    }
-    false
+    crate::window_arguments(args).any(|arg| arg == FLAG)
 }
 
 #[derive(Default)]

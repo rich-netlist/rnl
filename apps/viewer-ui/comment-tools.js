@@ -30,6 +30,7 @@ const POINT_RADIUS = 0.5; // the point's circle, in scene units
 const LEAST = 6; // a rectangle or an arrow shorter than this, in the canvas's pixels, draws nothing
 
 const canvas = $("canvas");
+const canvasControls = "#comment-float, .comment-tool-hint, .canvas-toolbar, .canvas-path";
 const hint = document.createElement("div");
 hint.className = "comment-tool-hint";
 hint.setAttribute("role", "status");
@@ -122,7 +123,7 @@ function anchorAt(p) {
 
 // the tool takes the press before the drawing pans or selects: on the canvas, before its own handlers
 canvas.addEventListener("pointerdown", (e) => {
-  if (!tool || e.target.closest?.("#comment-float, .comment-tool-hint")) return;
+  if (!tool || e.target.closest?.(canvasControls)) return;
   if (e.button === 2) {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -184,7 +185,7 @@ for (const type of ["pointercancel", "lostpointercapture"]) {
 // a click the tool took selects nothing; a double click does not fit the drawing
 for (const type of ["click", "dblclick"]) {
   canvas.addEventListener(type, (e) => {
-    if (tool || press) e.stopImmediatePropagation();
+    if ((tool || press) && !e.target.closest?.(canvasControls)) e.stopImmediatePropagation();
   }, { capture: true });
 }
 
