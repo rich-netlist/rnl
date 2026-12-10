@@ -34,10 +34,10 @@ import { dirtyPaths, unappliedPaths } from "../edits.js";
  * @property {(route: string, request?: { method?: string, body?: unknown, bytes?: Uint8Array }) => Promise<any>} api
  *   The program's API: `route` (such as "api/session", with its query) asked, with `body` sent as JSON or `bytes` as they
  *   are; resolves to the program's answer, as JSON, and rejects with the error it said.
- * @property {(path: string, again: boolean) => Promise<{ bytes: ArrayBuffer } | { status: number, why: string }>} file
+ * @property {(path: string, again: boolean) => Promise<{ bytes: ArrayBuffer, path?: string } | { status: number, why: string }>} file
  *   The bytes of the file of the machine at `path`, read again when `again` (Reload); or, when the program does not serve
  *   it, the status it answered, 404 when the file is not there and 403 when it is not below an allowed folder, and why.
- *   Rejects when the program cannot be reached.
+ *   On success, `path` is the host's canonical path when available. Rejects when the program cannot be reached.
  * @property {(path: string, text: string) => Promise<Uint8Array>} encodeLike `text` as bytes in the encoding of the file
  *   of the machine at `path`, as Save writes it.
  * @property {(options: { kind: "file" | "folder" | "save", start: string, name?: string, title?: string, action?: string, purpose?: string,
@@ -70,8 +70,17 @@ export async function machineShell(machine) {
     return { files, dirs: info.dirs || [] };
   }));
 
-  // the files the page has read from the machine, by their paths: the program can name them again, at the next start too
-  const machineFiles = new Set();
+  // The paths read from the machine and the canonical names its watcher reports, which may differ for a link or by case.
+  const machineFiles = new Map();
+  const watchPage = crypto.randomUUID();
+  let watchedFolder = null;
+  let pendingWatch = Promise.resolve();
+
+  function watchFolder(folder) {
+    const request = pendingWatch.then(() => api("api/watch-folders", { method: "POST", body: { page: watchPage, folder } }));
+    pendingWatch = request.catch(() => {});
+    return request;
+  }
 
   /** A file's bytes, as the program serves it; rejects when it does not (it is not there, or not below an allowed folder). */
   async function fileBytes(path) {
@@ -90,7 +99,7 @@ export async function machineShell(machine) {
     }
     if (got.status === 404 || got.status === 403) return { text: null, why: got.why };
     if (got.bytes === undefined) throw new Error(`${path} could not be read (${got.status}).`);
-    machineFiles.add(path);
+    machineFiles.set(path, got.path ?? path);
     return { text: decodeText(got.bytes) };
   }
 
@@ -479,7 +488,32 @@ export async function machineShell(machine) {
      * page asks once a second, which tells the program that it is still open, and how many files have changes saved
      * nowhere (the program does not stop while there are).
      */
-    fileChanges: (since) => api(`api/changes?since=${since}&unsaved=${new Set([...dirtyPaths(), ...unappliedPaths()]).size}`),
+    async fileChanges(since) {
+      const folder = watchedFolder;
+      const answer = await api(`api/changes?since=${since}&page=${watchPage}&unsaved=${new Set([...dirtyPaths(), ...unappliedPaths()]).size}`);
+      // The host may retire the watch if the tab was suspended. Register again before refreshing the banner.
+      if (folder && folder === watchedFolder && answer.watchingCommentFolder === false) {
+        try {
+          await watchFolder(folder);
+          answer.commentFilesChanged = true;
+        } catch {
+          // The folder may no longer be readable. Still report file changes and the version from this poll.
+        }
+      }
+      if (!answer.changed?.length || !doc) return answer;
+      const changed = new Set(answer.changed);
+      for (const f of doc.files) {
+        const path = sourcePath(doc, f);
+        if (changed.has(machineFiles.get(path))) changed.add(path);
+      }
+      return { ...answer, changed: [...changed] };
+    },
+    async watchCommentFolder(path) {
+      watchedFolder = null;
+      const folder = machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
+      await watchFolder(folder);
+      watchedFolder = folder;
+    },
     /** A format chosen for a file of the machine is kept for the next start, as the desktop keeps it. */
     keepsFormat: (path) => machineFiles.has(path),
     /** A file of a PATH folder, read from the machine as a file opened is. */

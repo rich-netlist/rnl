@@ -202,7 +202,26 @@ async function beside(d, run) {
   return { role: "netlist", netlist: { path, name: entry.name }, files: confirmed, more };
 }
 
-window.addEventListener("document-shown", () => void look(doc));
+let watching = Promise.resolve();
+
+/** Look again when the disk shell reports a folder change. Wait for registration so there is no gap before the listing. */
+export function refreshCommentFiles() {
+  const shown = doc;
+  void watching.then(() => { if (doc === shown) return look(shown); });
+}
+
+window.addEventListener("document-shown", () => {
+  if (!shell.watchCommentFolder) {
+    void look(doc);
+    return;
+  }
+  const shown = doc;
+  const entry = shown?.files[0];
+  const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
+  // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
+  watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
+  refreshCommentFiles();
+});
 
 /**
  * Where a new comment is written in `target`, for the level `k` of `d` shown: in the level itself when the file has it

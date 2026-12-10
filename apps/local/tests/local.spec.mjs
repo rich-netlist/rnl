@@ -5,7 +5,7 @@
 // the page tests' own fixture, which has the page freeze what it keeps (viewer.js `freezeKept`)
 import { test, expect } from "../../../tests/viewer/viewer.js";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -252,6 +252,103 @@ test("the comment files of the netlist shown are those of its folder that includ
   await expect(bar).toContainText("Comments on top.sp.");
   await bar.getByRole("button", { name: "Open top.sp" }).click();
   await expect.poll(() => page.evaluate(() => window.viewer.doc?.files[0].name)).toBe("top.sp");
+});
+
+test("an agent's new comment file is announced and its later reply is read automatically", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const file = join(sim, "top.sp.comment.rnl");
+  server.kill();
+  ({ child: server, base, address } = await start("--reload-on-change", join(sim, "top.sp")));
+  await open(page);
+  const found = () => page.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+  await expect.poll(found).toMatchObject({ role: "netlist", files: [] });
+  const bar = page.locator("#comment-bar");
+  await expect(bar).toBeHidden();
+  await page.evaluate(() => { window.beforeCommentFile = window.viewer.doc; });
+  const original = ['* comments', '.include "top.sp"', '* @RNL(type="comment", id="c1", anchor="#R1", text="Check R1") {}', ''].join('\n');
+  writeFileSync(file, original);
+  await expect(bar.getByRole("button", { name: "Open Comment File" })).toBeVisible({ timeout: 10000 });
+  expect(await page.evaluate(() => window.viewer.doc === window.beforeCommentFile)).toBe(true);
+  if (process.env.RNL_REVIEW_DIR && test.info().project.name === "chromium") {
+    await bar.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "comment-file-arrived.png") });
+  }
+  await bar.getByRole("button", { name: "Open Comment File" }).click();
+  const comments = () => page.evaluate(() => (window.viewer.doc?.levels[0].comments ?? []).map(({ id, reply, text }) => [id, reply, text]));
+  await expect.poll(comments).toEqual([["c1", null, "Check R1"]]);
+  writeFileSync(file, original + '* @RNL(type="comment", id="c2", reply="c1", by="agent", text="R1 is correct") {}\n');
+  await expect.poll(comments, { timeout: 10000 }).toEqual([["c1", null, "Check R1"], ["c2", "c1", "R1 is correct"]]);
+});
+
+test("an agent's reply to a comment file opened by a link is read automatically", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const target = join(sim, "review.sp"), link = join(sim, "top.sp.comment.rnl");
+  const original = '* comments\n.include "top.sp"\n* @RNL(type="comment", id="c1", text="Check R1") {}\n';
+  writeFileSync(target, original);
+  try { symlinkSync(target, link, "file"); }
+  catch (error) {
+    test.skip(["EPERM", "EACCES", "ENOSYS"].includes(error.code), "The test cannot create a file link on this system");
+    throw error;
+  }
+  server.kill();
+  ({ child: server, base, address } = await start("--reload-on-change", join(sim, "top.sp")));
+  await open(page);
+  await page.locator("#comment-bar").getByRole("button", { name: "Open Comment File" }).click();
+  const comments = () => page.evaluate(() => (window.viewer.doc?.levels[0].comments ?? []).map(({ id, reply }) => [id, reply]));
+  await expect.poll(comments).toEqual([["c1", null]]);
+  writeFileSync(target, original + '* @RNL(type="comment", id="c2", reply="c1", text="R1 is correct") {}\n');
+  await expect.poll(comments, { timeout: 10000 }).toEqual([["c1", null], ["c2", "c1"]]);
+});
+
+test("each local viewer tab watches the folder of its own netlist for comment files", async ({ page, context }) => {
+  const models = join(work, "proj", "models");
+  const other = join(models, "other.sp");
+  writeFileSync(other, "* Another netlist\nR1 a 0 1k\n.end\n");
+  await open(page);
+  const opened = context.waitForEvent("page");
+  await page.evaluate(() => { void window.viewer.command("new-window"); });
+  const second = await opened;
+  await second.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  const full = process.platform === "win32" ? `/${other.replaceAll("\\", "/")}` : other;
+  await second.evaluate(async (path) => {
+    const { currentSource, openSource } = await import("./open.js");
+    const { shell } = await import("./shell.js");
+    await openSource(shell.sourceForPath(currentSource(), path), false);
+  }, full);
+  const found = (tab) => tab.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+  await expect.poll(() => found(page)).toMatchObject({ netlist: { name: "top.sp" }, files: [] });
+  await expect.poll(() => found(second)).toMatchObject({ netlist: { name: "other.sp" }, files: [] });
+  writeFileSync(join(work, "proj", "sim", "top.sp.comment.rnl"), '* comments\n.include "top.sp"\n');
+  writeFileSync(join(models, "other.sp.comment.rnl"), '* comments\n.include "other.sp"\n');
+  await expect(page.locator("#comment-bar")).toContainText("top.sp.comment.rnl has comments on this file.", { timeout: 10000 });
+  await expect(second.locator("#comment-bar")).toContainText("other.sp.comment.rnl has comments on this file.", { timeout: 10000 });
+});
+
+test("a refused comment-folder re-registration still lets the local viewer reload a changed file", async ({ page }) => {
+  const file = join(work, "proj", "sim", "top.sp");
+  server.kill();
+  ({ child: server, base, address } = await start("--reload-on-change", file));
+  let retireWatch = false;
+  let refusals = 0;
+  await page.route("**/api/watch-folders", (route) => {
+    if (!retireWatch) return route.continue();
+    refusals++;
+    return route.fulfill({ status: 403, json: { error: "the folder can no longer be watched" } });
+  });
+  await page.route("**/api/changes?*", async (route) => {
+    if (!retireWatch) return route.continue();
+    const response = await route.fetch();
+    const changes = await response.json();
+    await route.fulfill({ response, json: { ...changes, watchingCommentFolder: false } });
+  });
+  await open(page);
+  const found = () => page.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+  await expect.poll(found).toMatchObject({ role: "netlist" });
+  retireWatch = true;
+  writeFileSync(file, readFileSync(file, "utf8").replace("R2 b 0 1k\n", "R2 b 0 1k\nR3 b 0 2k\n"));
+  await expect.poll(() => refusals).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.viewer.doc?.objects.some((o) => o.name.toLowerCase() === "r3")),
+    { timeout: 10000 }).toBe(true);
+  await expect(page.locator("#note")).toHaveText("top.sp changed on disk, and was read again.");
 });
 
 test("Solve runs in the program and shows its preview", async ({ page }) => {
