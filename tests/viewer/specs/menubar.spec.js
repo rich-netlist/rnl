@@ -450,6 +450,7 @@ test.describe("with a native menu", () => {
       ["toggle-skeleton-symbols", false],
       ["toggle-skeleton-wires", false],
       ["toggle-outdated-layouts", false],
+      ["comment-rectangle", false], ["comment-arrow", false], ["comment-point", false],
       ["toggle-reload-changed", false],
       ["toggle-open-comment-files", false],
     ];

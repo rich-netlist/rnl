@@ -73,6 +73,8 @@ async function start() {
   setCheck("toggle-edit", false);
   // and Use Outdated Layouts is off at start, as the language reads (outdated-layouts.js)
   setCheck("toggle-outdated-layouts", false);
+  // and the comment tools are off until their command puts one on (comment-tools.js)
+  for (const id of ["comment-rectangle", "comment-arrow", "comment-point"]) setCheck(id, false);
   // a file that changed on disk is read again at once only when the user said so (the local program's --reload-on-change: for its run)
   setReloadChanged(shell.reloadOnChange === true || load("reload-changed", false), { persist: false });
   // a netlist shows itself, not its comment file, unless the user said so (comment-bar.js)

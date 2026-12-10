@@ -407,17 +407,21 @@ function matches(e, spec) {
 /** The command a key runs, or null. In a text box only keys with Ctrl and function keys count. */
 function keyCommand(e, typing, input) {
   if (!table) return null;
+  let found = null;
   for (const m of [...table.menus, { items: table.shortcuts || [] }]) {
     for (const item of commandsIn(m.items)) {
       if (!offered(item)) continue;
       for (const spec of item.keys || []) {
         // Panel keys work from navigation lists too, but never from editable controls.
         if ((item.id.startsWith("panel-") ? input : typing) && !/^(Ctrl\+|Control\+|F\d+$)/.test(spec)) continue;
-        if (matches(e, spec)) return item.id;
+        if (!matches(e, spec)) continue;
+        // a bare letter matches with Shift too: a command written with Shift has it, as Shift+R over R
+        if (e.shiftKey && spec.includes("Shift")) return item.id;
+        found ??= item.id;
       }
     }
   }
-  return null;
+  return found;
 }
 
 /** Run the most recent available early panel key through the real command table. */
