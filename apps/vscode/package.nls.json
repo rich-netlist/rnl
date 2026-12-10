@@ -1,0 +1,7 @@
+{
+  "description": "Draws the schematic that RNL records keep in a SPICE or Spectre netlist, in an editor beside the netlist's text, and again when the netlist changes on disk.",
+  "viewer.displayName": "RNL Viewer",
+  "command.openInViewer": "Open in Viewer",
+  "command.openInViewerToSide": "Open in Viewer to the Side",
+  "config.reloadOnChange": "Read a netlist shown in the RNL Viewer again at once when it changes on disk, as when an agent writes it. When off, the viewer's own choice applies (File › Reload Changed Files Automatically)."
+}

@@ -328,6 +328,7 @@ async function saveAs(src, file, encoding) {
 }
 
 export default {
+  systemLanguages: window.fakeSystemLanguages,
   async uiLanguages() {
     const languages = await locales("languages.json");
     return params.has("pseudo") ? [...languages, PSEUDO] : languages;

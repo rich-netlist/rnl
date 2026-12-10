@@ -1,0 +1,135 @@
+{
+  "name": "rnl-viewer",
+  "displayName": "RNL Viewer",
+  "description": "%description%",
+  "publisher": "rich-netlist",
+  "version": "0.6.4",
+  "license": "MIT AND OFL-1.1",
+  "homepage": "https://github.com/rich-netlist/rnl",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rich-netlist/rnl"
+  },
+  "bugs": {
+    "url": "https://github.com/rich-netlist/rnl/issues"
+  },
+  "icon": "dist/icon.png",
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "netlist",
+    "schematic",
+    "SPICE",
+    "Spectre",
+    "RNL"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": false
+  },
+  "main": "./dist/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "rnl.viewer",
+        "displayName": "%viewer.displayName%",
+        "selector": [
+          {
+            "filenamePattern": "*.sp"
+          },
+          {
+            "filenamePattern": "*.spi"
+          },
+          {
+            "filenamePattern": "*.spice"
+          },
+          {
+            "filenamePattern": "*.cir"
+          },
+          {
+            "filenamePattern": "*.ckt"
+          },
+          {
+            "filenamePattern": "*.net"
+          },
+          {
+            "filenamePattern": "*.netlist"
+          },
+          {
+            "filenamePattern": "*.inc"
+          },
+          {
+            "filenamePattern": "*.lib"
+          },
+          {
+            "filenamePattern": "*.scs"
+          },
+          {
+            "filenamePattern": "*.rnl"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "commands": [
+      {
+        "command": "rnl.openInViewer",
+        "category": "RNL",
+        "title": "%command.openInViewer%",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "rnl.openInViewerToSide",
+        "category": "RNL",
+        "title": "%command.openInViewerToSide%",
+        "icon": "$(open-preview)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "rnl.openInViewerToSide",
+          "when": "resourceExtname =~ /^\\.(sp|spi|spice|cir|ckt|net|netlist|inc|lib|scs|rnl)$/i && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "rnl.openInViewer",
+          "when": "resourceExtname =~ /^\\.(sp|spi|spice|cir|ckt|net|netlist|inc|lib|scs|rnl)$/i",
+          "group": "navigation@20"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "RNL Viewer",
+      "properties": {
+        "rnl.reloadOnChange": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%config.reloadOnChange%"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"test/unit/*.test.mjs\"",
+    "test:vscode": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2"
+  }
+}
