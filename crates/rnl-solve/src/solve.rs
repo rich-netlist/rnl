@@ -60,7 +60,7 @@
 //! what the command prints of the levels.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -246,9 +246,9 @@ pub struct SolveRun {
     pub not_solved: Vec<NotSolved>,
     /// Every file a level was written back into, in the order it was first written.
     pub files: Vec<SolvedFile>,
-    /// Every file the document was read from, normalized and in the order first read: the file
-    /// solved, the files it includes, the package files named by `path=` (16.2). Not the packages
-    /// of the package directories, which a file reaches by name, nor the bundled ones.
+    /// The inputs to copy with the files written, normalized and in the order first read: the
+    /// entry, its includes and files read directly for the document. Probes and loads for named
+    /// packages from the package directories, and bundled packages, do not add inputs here.
     pub read: Vec<String>,
     /// The errors of the document read as a solver reads it, before anything was written back.
     pub errors: usize,
@@ -336,15 +336,20 @@ impl Stopwatch {
     }
 }
 
-/// The files given by another provider, with the paths of those it gave noted.
+/// The inputs read from a provider, leaving out the paths probed for named packages.
 pub(crate) struct Noting<'a> {
-    pub(crate) files: &'a dyn Provider,
-    pub(crate) read: RefCell<Vec<String>>,
+    files: &'a dyn Provider,
+    read: RefCell<Vec<String>>,
+    package_candidates: RefCell<HashSet<String>>,
 }
 
 impl<'a> Noting<'a> {
     pub(crate) fn new(files: &'a dyn Provider) -> Noting<'a> {
-        Noting { files, read: RefCell::new(Vec::new()) }
+        Noting { files, read: RefCell::new(Vec::new()), package_candidates: RefCell::new(HashSet::new()) }
+    }
+
+    pub(crate) fn into_read(self) -> Vec<String> {
+        self.read.into_inner()
     }
 }
 
@@ -358,9 +363,11 @@ impl Provider for Noting<'_> {
     fn read(&self, path: &str) -> Option<String> {
         let text = self.files.read(path)?;
         let path = normalize(path);
-        let mut read = self.read.borrow_mut();
-        if !read.contains(&path) {
-            read.push(path);
+        if !self.package_candidates.borrow().contains(&path) {
+            let mut read = self.read.borrow_mut();
+            if !read.contains(&path) {
+                read.push(path);
+            }
         }
         Some(text)
     }
@@ -372,7 +379,11 @@ impl Provider for Noting<'_> {
         self.files.package_files()
     }
     fn package_candidates(&self, name: &str) -> Vec<String> {
-        self.files.package_candidates(name)
+        let paths = self.files.package_candidates(name);
+        // The host has read the entry and its includes before the interpreter looks up packages.
+        // A candidate can be one of those inputs too; only disregard reads after it is listed here.
+        self.package_candidates.borrow_mut().extend(paths.iter().map(|path| normalize(path)));
+        paths
     }
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.files.include_candidates(name)
@@ -1152,8 +1163,7 @@ fn pass(
             hints_for_low,
         });
     }
-    let packages: Vec<String> = files.files.package_files().iter().map(|p| normalize(p)).collect();
-    let read: Vec<String> = files.read.take().into_iter().filter(|p| !packages.contains(p)).collect();
+    let read = files.into_read();
     let readings = Readings { before: Some(before), written: last_read_back };
     Ok(SolveRun { entry, levels, not_solved, files: solved_files, read, errors, readings })
 }
@@ -1724,6 +1734,62 @@ fn count(n: usize, noun: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both copy-producing operations look up the named package in the directory that also holds
+    /// the model netlist. Loading the package probes the netlist even when there is no include.
+    fn copies_from_path(include: &str) -> [crate::preview::Copy; 2] {
+        const PACKAGE_PATH: &str = "/w/parts/drawing.rnl";
+        const PACKAGE: &str = r#"@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="drawing", version="1.0") }
+@RNL {
+  $S = @DEFINE-SYMBOL {
+    (-2, 0) @PIN(terminal=1, direction="left");
+    (2, 0) @PIN(terminal=2, direction="right");
+    {(-2, 0) (2, 0)} @LINE
+  }
+}
+"#;
+        const RECORD: &str = r#"@RNL { #R1 @SET-SYMBOL $S; #R1 @PLACE(0, 0) }"#;
+        let netlist = format!(
+            "* main\n\
+             * @RNL(type=\"header\") {{ @VERSION(\"0.4\"); @USE-PACKAGE(name=\"drawing\", version=\"1.0\") }}\n\
+             {include}R1 a 0 1k\n* {RECORD}\n.end\n"
+        );
+        let mut files = MemoryProvider::new()
+            .with("/w/main.sp", &netlist)
+            .with("/w/parts/model.rnl", "* model netlist\n.model dm D\n")
+            .with(PACKAGE_PATH, PACKAGE);
+        files.package_dirs.push("/w/parts".into());
+        let entry = Path::new("/w/main.sp");
+        let options = SolveOptions {
+            std: false,
+            solver: SolverOptions::default().with_config(r#"limit="seed""#).unwrap(),
+            ..SolveOptions::default()
+        };
+        let solved = solve(entry, &files, &options).unwrap();
+        assert_eq!(solved.errors, 0);
+        let packages = &solved.readings.before.as_ref().unwrap().package_files;
+        assert!(packages.iter().any(|(path, _)| path == PACKAGE_PATH));
+
+        let replaced = crate::replace::replace_records(entry, &files, &Default::default(), "main.sp", RECORD).unwrap();
+        [crate::preview::Copy::of(&solved), crate::preview::Copy::of(&replaced.run)]
+    }
+
+    #[test]
+    fn a_copy_keeps_an_included_netlist_in_a_package_directory() {
+        for copy in copies_from_path(".include parts/model.rnl\n") {
+            assert_eq!(copy.read, ["/w/main.sp", "/w/parts/model.rnl"]);
+            assert_eq!(copy.files.len(), 1);
+            assert!(!crate::preview::one_file(&copy));
+        }
+    }
+
+    #[test]
+    fn a_copy_leaves_out_named_packages_and_unused_candidates() {
+        for copy in copies_from_path("") {
+            assert_eq!(copy.read, ["/w/main.sp"]);
+            assert!(crate::preview::one_file(&copy));
+        }
+    }
 
     /// Each record a solve writes has `circuit`, the check of the circuit of its level, after
     /// `hash` in its head (17): read back it takes effect, and once an instance moves to another
