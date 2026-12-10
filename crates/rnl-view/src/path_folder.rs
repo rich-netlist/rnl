@@ -140,7 +140,8 @@ fn parts(path: &str) -> Option<(Vec<&str>, bool)> {
 /// `/`-separated, relative to `dir`, a folder's ending in `/` (`"sub/"`, `"sub/1.0/"`, `"sub/cell.rnl"`). A path a
 /// viewer never lists (hidden, or not below `dir`) is left out. That a folder is entered through no link, and that a
 /// file's link does not lead out of `dir`, is for the host to see to, which knows the links. The folders and the files
-/// are named `dir/path`, and the files are sorted by their parts.
+/// are named by joining `dir` and the relative path with `/`; give `dir` in the form the host wants back.
+/// The files are sorted by their parts.
 pub fn path_listing(dir: &str, paths: &[String], with_subfolders: bool) -> PathListing {
     let mut root = Node::default();
     for path in paths {

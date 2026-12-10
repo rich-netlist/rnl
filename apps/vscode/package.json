@@ -33,7 +33,9 @@
   ],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": true
+      "supported": "limited",
+      "description": "%untrustedWorkspace.description%",
+      "restrictedConfigurations": ["rnl.path"]
     },
     "virtualWorkspaces": false
   },
@@ -114,6 +116,13 @@
     "configuration": {
       "title": "RNL Viewer",
       "properties": {
+        "rnl.path": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "%config.path%"
+        },
         "rnl.reloadOnChange": {
           "type": "boolean",
           "default": true,

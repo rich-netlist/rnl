@@ -8,5 +8,8 @@ export function pagePath(p, platform = process.platform) {
 
 /** The path of the machine of a path as the page names it: the inverse of `pagePath`. */
 export function machinePath(text, platform = process.platform) {
-  return platform === "win32" && text[2] === ":" ? text.slice(1).replace(/\//g, "\\") : text;
+  if (platform !== "win32") return text;
+  if (/^\/[a-z]:$/i.test(text)) return text.slice(1) + "\\";
+  if (/^\/[a-z]:\//i.test(text) || text.startsWith("///")) return text.slice(1).replace(/\//g, "\\");
+  return text;
 }

@@ -252,6 +252,24 @@ ${path}: ${unapplied.includes(path) ? m("changes not applied; ") : ""}${m("not s
     titleDirty(any);
     if (shell && shell.setDirty) shell.setDirty(any);
   }
+  if (shell?.syncEdits) {
+    const opened = currentSource();
+    if (!opened?.path || copyOnly(opened) || builtIn(opened.path)) shell.syncEdits(null, []);
+    else shell.syncEdits(opened.path, any ? edits.dirty().filter((file) => !builtIn(file.path)) : []);
+  }
+}
+
+/** VS Code saved the snapshot it held, possibly while the editor was in the background. */
+export function savedFromHost(entry, files) {
+  if (currentSource()?.path === entry) edits.markSaved(files, true);
+  refreshEditing();
+}
+
+/** VS Code asked the custom editor to discard its changes and read the file again. */
+export async function revertFromHost() {
+  const source = currentSource();
+  if (source) await openSource(source, true, undefined, true);
+  refreshEditing();
 }
 
 /** A line in the status bar that goes after a few seconds: what was done. */
@@ -361,6 +379,7 @@ function filesToSave() {
 
 /** Whether a file of the document is one that Save never overwrites: a built-in one, which no file holds. */
 const builtIn = (path) => path.startsWith("<");
+const copyOnly = (source) => source && (source.text !== undefined || source.readonly);
 
 /**
  * File > Save: write the files with changes not saved where they were read from, or download the
@@ -373,7 +392,7 @@ export async function save(overwrite = false, encoding = "preserve") {
   const opened = currentSource();
   // a read-only file may be edited but its source is not overwritten: the desktop saves it as another file, and the web,
   // which overwrites nothing, downloads it
-  if (shell.saveAs && opened && (opened.text !== undefined || opened.readonly)) return saveAs(encoding);
+  if (shell.saveAs && copyOnly(opened)) return saveAs(encoding);
   const files = filesToSave();
   if (!downloads()) {
     const kept = files.filter((f) => builtIn(f.path));

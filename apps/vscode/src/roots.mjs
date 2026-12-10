@@ -76,10 +76,12 @@ export async function broad(dir, platform = process.platform) {
  * A file the page chose, as the file system resolves it: a regular file, with no hidden part in its path, and not too
  * large to read. Nothing is allowed by it.
  */
-export async function chosenFile(file) {
+export async function chosenFile(file, roots) {
   const real = await canonical(file);
   if (real === null || (await kind(real)) !== "file") throw new Error(`${file} is not a file`);
-  if (hidden(real)) throw new Error("a hidden file, or one in a hidden folder, is not opened");
+  if (hidden(real) && !await roots?.check(real, true).catch(() => null)) {
+    throw new Error("a hidden file, or one in a hidden folder, is not opened");
+  }
   if ((await fs.stat(real)).size > MAX_FILE) throw new Error(`${real} is too large`);
   return real;
 }
@@ -93,10 +95,26 @@ export class Roots {
   async allow(dir) {
     const real = await canonical(dir);
     if (real === null || (await kind(real)) !== "dir") throw new Error(`${dir} is not a folder`);
+    this.#allowDir(real);
+  }
+
+  #allowDir(real) {
     if (!this.#dirs.some((d) => below(real, d))) {
       this.#dirs = this.#dirs.filter((d) => !below(d, real));
       this.#dirs.push(real);
     }
+  }
+
+  /** Grant a manifest's paths only after every path has been checked and its package lists succeeded. */
+  async allowManifest(dirs, files) {
+    for (const dir of dirs) {
+      if (dir !== await canonical(dir) || (await kind(dir)) !== "dir") throw new Error(`${dir} changed while opening the library`);
+    }
+    for (const file of files) {
+      if (file !== await chosenFile(file, this)) throw new Error(`${file} changed while opening the library`);
+    }
+    for (const dir of dirs) this.#allowDir(dir);
+    for (const file of files) this.allowOne(file);
   }
 
   /**
@@ -118,7 +136,10 @@ export class Roots {
    * folder is allowed as for any file opened, unless that folder is too broad, and then the file alone is.
    */
   async openFile(file) {
-    const real = await chosenFile(file);
+    const real = await chosenFile(file, this);
+    // A workspace can itself live below a hidden prefix. Its explicitly opened root already covers
+    // this file and its includes, without granting the workspace's siblings.
+    if (hidden(real)) return real;
     const dir = parent(real);
     if (dir === null) throw new Error(`${real} has no folder`);
     if (await broad(dir)) this.allowOne(real);
@@ -138,7 +159,7 @@ export class Roots {
   async allowChosen(dir) {
     const real = await canonical(dir);
     if (real === null || (await kind(real)) !== "dir") throw new Error(`${dir} is not a folder`);
-    if (hidden(real)) throw new Error("a hidden folder is not given to the page");
+    if (hidden(real) && !await this.check(real, true).catch(() => null)) throw new Error("a hidden folder is not given to the page");
     if (await broad(real)) throw new Error(`${real} is too much to give: choose the folder of a project, or open it in VS Code as a folder of the workspace`);
     await this.allow(real);
   }

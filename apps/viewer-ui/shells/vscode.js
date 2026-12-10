@@ -18,6 +18,7 @@ const vscode = acquireVsCodeApi();
 // the calls the host has not answered, by id: { resolve, reject }
 const waiting = new Map();
 let lastId = 0;
+let documentVersion = 0;
 
 window.addEventListener("message", (event) => {
   const answer = event.data;
@@ -43,12 +44,13 @@ const buffer = (bytes) => (bytes.byteOffset === 0 && bytes.byteLength === bytes.
 
 /** The program's API, as the host answers it (machine.js `Machine.api`). */
 const api = (route, { method = "GET", body, bytes } = {}) =>
-  ask("api", { route, method: bytes !== undefined ? "POST" : method, ...(body !== undefined ? { body } : {}), ...(bytes !== undefined ? { bytes: buffer(bytes) } : {}) });
+  ask("api", { route, documentVersion, method: bytes !== undefined ? "POST" : method,
+    ...(body !== undefined ? { body } : {}), ...(bytes !== undefined ? { bytes: buffer(bytes) } : {}) });
 
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 /** @type {import("../shell.js").Shell} */
-export default await machineShell({
+const machine = await machineShell({
   api,
   file: (path, again) => ask("file", { path, again: again === true }),
   encodeLike: async (path, text) => new Uint8Array(await ask("encode-like", { path, text })),
@@ -56,7 +58,7 @@ export default await machineShell({
   async choose({ kind, start, name, title, action, remember }) {
     // Translate Message objects before postMessage loses their prototype.
     const chosen = await ask("choose", {
-      kind, start, name: name ?? null,
+      dialog: kind, start, name: name ?? null,
       title: title == null ? null : String(title),
       action: action == null ? null : String(action),
     });
@@ -65,3 +67,34 @@ export default await machineShell({
     return chosen;
   },
 });
+
+let sentEdits = null;
+/** @type {import("../shell.js").Shell} */
+export default {
+  ...machine,
+  syncEdits(entry, files) {
+    if (sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
+      && files.every((file, i) => {
+        const old = sentEdits.files[i];
+        return file.path === old.path && file.text === old.text && file.read === old.read;
+      })) return;
+    sentEdits = { entry, files, version: documentVersion };
+    vscode.postMessage({ rnl: 1, kind: "edits", ...sentEdits });
+  },
+  async fileChanges(since) {
+    const result = await machine.fileChanges(since);
+    const updates = result.documentUpdates;
+    if (!updates?.length) return result;
+    const [editor, { modal }, { isLoading }] = await Promise.all([
+      import("../editor.js"), import("../dialog.js"), import("../open.js"),
+    ]);
+    for (const update of updates) {
+      // Check after all imports so opening a file cannot slip between the check and revert.
+      if (update.revert && (modal() || isLoading())) break;
+      documentVersion = update.version;
+      if (update.revert) await editor.revertFromHost();
+      else editor.savedFromHost(update.entry, update.saved);
+    }
+    return result;
+  },
+};

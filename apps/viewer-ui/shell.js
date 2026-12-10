@@ -229,6 +229,8 @@
  *   that very file: on a disk the same file, the links followed; in the web's workspace the same path.
  * @property {(title: string) => void} [setTitle] Name the window `title`, as the page writes it (window-title.js),
  *   where the page's own title does not name it: the desktop's. Without it the page's title is set.
+ * @property {(entry: string | null, files: { path: string, name: string, text: string, read: string }[]) => void} [syncEdits]
+ *   Give the platform the current save snapshot for an editor that can be saved in the background.
  * @property {(dirty: boolean) => void} [setDirty] Tell the platform that files have changes that are not
  *   saved, or have none, for the window's title and for closing it.
  * @property {(paths: string[]) => void} [watchFiles] Look at the files of the Document shown, by the paths the page names

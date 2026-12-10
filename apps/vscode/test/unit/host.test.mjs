@@ -4,7 +4,7 @@
 //   node --test apps/vscode/test/unit/
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -15,6 +15,7 @@ import { Watcher } from "../../src/changes.mjs";
 import { Settings } from "../../src/settings.mjs";
 import { contentPolicy, pageHtml } from "../../src/page.mjs";
 import { Host, bundledInfo } from "../../src/host.mjs";
+import { loadCore } from "../../../../bindings/runtime-wasm/js/core.js";
 
 let work;
 before(() => {
@@ -130,7 +131,7 @@ test("the host answers the routes of the program, and reads only what the page m
   assert.equal((await host.answer({ kind: "file", path: pagePath(join(work, "proj", "nothing.inc")) })).value.status, 403);
   assert.deepEqual((await host.answer({ kind: "api", route: "api/settings", method: "PUT", body: { key: "k", value: 1 } })).value, {});
   assert.deepEqual((await host.answer({ kind: "api", route: "api/settings" })).value.values, { k: 1 });
-  assert.match((await host.answer({ kind: "api", route: "api/save", method: "POST", body: {} })).error, /does not answer \/api\/save/);
+  assert.match((await host.answer({ kind: "api", route: "api/save", method: "POST", body: {} })).error, /requires a list/);
   assert.match((await host.answer({ kind: "nothing" })).error, /does not ask/);
   assert.deepEqual((await host.answer({ kind: "api", route: "api/public-packages" })).value, {});
   // a netlist is no library's manifest: told by its first character, as the program tells it
@@ -159,3 +160,92 @@ test("the public packages bundled are listed by their lock, as the desktop lists
   assert.deepEqual(info.dirs, [pagePath(join(root, "eda-style"))]);
   assert.deepEqual(await bundledInfo(join(work, "none")), {});
 });
+
+test("Save checks the files read and preserves their encoding; Save As needs the chosen destination", async () => {
+  const initial = join(work, "proj", "sim", "encoded.sp");
+  const to = join(work, "copy.sp");
+  const original = Buffer.from("* café\r\n.end\r\n", "latin1");
+  writeFileSync(initial, original);
+  const roots = new Roots();
+  const host = new Host({
+    initial, roots, watcher: new Watcher(), settings: await Settings.open(join(work, "edit-settings.json")),
+    choose: async () => to,
+  });
+  await host.prepareInitial();
+  const entry = pagePath(initial);
+  const changed = { path: "encoded.sp", name: "encoded.sp", read: "* café\n.end\n", text: "* été\r\n.end\r\n" };
+  await assert.rejects(host.save(entry, [changed]), /was not read/);
+  assert.ok((await host.file(entry)).bytes);
+  await assert.rejects(host.save(entry, [{ ...changed, text: "* 雪" }]), /Latin-1/);
+  assert.deepEqual(readFileSync(initial), original);
+  writeFileSync(initial, Buffer.from("* changé\n.end\n", "latin1"));
+  assert.deepEqual(await host.save(entry, [changed]), { changed: ["encoded.sp"], written: [] });
+  assert.deepEqual(await host.save(entry, [changed], true), { changed: [], written: ["encoded.sp"] });
+  assert.deepEqual(readFileSync(initial), Buffer.from(changed.text, "latin1"));
+
+  const copy = { source: entry, to: pagePath(to), text: "* été\n" };
+  await assert.rejects(host.saveAs(copy), /choose the destination/);
+  assert.deepEqual(await host.select({ dialog: "save" }), { path: pagePath(to) });
+  writeFileSync(to, "* existing\n");
+  assert.deepEqual(await host.saveAs(copy), { exists: pagePath(to) });
+  assert.deepEqual(await host.saveAs({ ...copy, overwrite: true }), { path: pagePath(to) });
+  assert.deepEqual(readFileSync(to), Buffer.from(copy.text, "latin1"));
+  await assert.rejects(host.saveAs(copy), /choose the destination/);
+});
+
+test("an explicitly opened workspace below a hidden prefix keeps its files accessible", async () => {
+  const workspace = join(work, ".checkout", "worktree");
+  const initial = join(workspace, "top.sp");
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(initial, "* top\n.end\n");
+  writeFileSync(join(workspace, ".hidden.sp"), "* hidden\n");
+  const roots = new Roots();
+  await roots.allow(workspace);
+  const host = new Host({ initial, roots, watcher: new Watcher(), settings: await Settings.open(join(work, "hidden-workspace-settings.json")) });
+  await host.prepareInitial();
+  assert.ok((await host.file(pagePath(initial))).bytes);
+  assert.equal((await host.file(pagePath(join(workspace, ".hidden.sp")))).status, 403);
+  assert.deepEqual(roots.list(), [workspace]);
+});
+
+const wasm = new URL("../../dist/page/core/rnl_runtime_wasm.wasm", import.meta.url);
+test("folders and PATH use core listings, and only an explicitly opened library grants its named files",
+  { skip: !existsSync(wasm) && "build the extension first" }, async () => {
+    const library = join(work, "library");
+    const manifest = join(library, "lib.json");
+    const pkg = join(library, "packages", "1.2", "cells.rnl");
+    const cell = join(library, "units", "cell.sp");
+    for (const file of [pkg, cell]) {
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, "* fixture\n");
+    }
+    writeFileSync(join(library, "unlisted.sp"), "* not granted\n");
+    writeFileSync(manifest, JSON.stringify({ format: 2, units: { cell: { dir: "units", entry: "cell.sp" } }, packageDirs: ["packages"] }));
+    const roots = new Roots();
+    const initial = join(work, "proj", "sim", "top.sp");
+    const settings = await Settings.open(join(work, "path-settings.json"));
+    let selected = library;
+    const core = await loadCore(readFileSync(wasm));
+    const make = () => new Host({ initial, roots, settings, watcher: new Watcher(), choose: async () => selected, core: () => core });
+    let host = make();
+    await host.prepareInitial();
+    assert.equal((await host.api("api/library", "POST", { path: pagePath(manifest) })).library, null);
+    await assert.rejects(host.keepSetting("search-paths", [pagePath(library)]), /choose a folder/);
+    await host.select({ dialog: "folder" });
+    assert.deepEqual((await host.api("api/library-folder", "POST", { dir: pagePath(library) })).manifests.map((m) => m.path), [pagePath(manifest)]);
+    const opened = await host.api("api/library", "POST", { path: pagePath(manifest) });
+    assert.deepEqual(opened.library.packages, [pagePath(pkg)]);
+    assert.ok((await host.file(pagePath(cell))).bytes);
+    assert.equal((await host.file(pagePath(join(library, "unlisted.sp")))).status, 403);
+    const included = await host.api("api/folder", "POST", { dir: pagePath(library) });
+    assert.ok(included.files.includes(pagePath(cell)));
+    selected = join(library, "packages");
+    const dir = pagePath(selected);
+    await host.select({ dialog: "folder" });
+    await host.keepSetting("search-paths", [dir]);
+    host = make();
+    assert.deepEqual(host.settingsValues()["search-paths"], [dir]);
+    const listed = await host.api(`api/path?${new URLSearchParams({ dir })}`, "GET");
+    assert.deepEqual(listed.files, [pagePath(pkg)]);
+    assert.deepEqual(listed.dirs, [dir]);
+  });
