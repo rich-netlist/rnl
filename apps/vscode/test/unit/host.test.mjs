@@ -4,7 +4,7 @@
 //   node --test apps/vscode/test/unit/
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -249,7 +249,7 @@ test("project extraction checks its folder, members, and previously unseen confl
     post(`api/project-file?${new URLSearchParams({ project, path: name, overwrite: overwrite ? "1" : "0" })}`, null, bytes);
   const first = await start();
   for (const name of ["../escape.sp", ".hidden.sp", "a//b.sp", "x:stream", "link/escape.sp"]) {
-    await assert.rejects(plan(first, ["valid.sp", name]), /relative project path|regular project folder/);
+    await assert.rejects(plan(first, ["valid.sp", name]), /relative output path|regular output folder/);
     assert.equal(existsSync(join(root, "valid.sp")), false);
   }
   await assert.rejects(plan(first, ["x/y.sp", "x"]), /conflicts with another path/);
@@ -269,6 +269,83 @@ test("project extraction checks its folder, members, and previously unseen confl
   await extract(project, "model/m.inc");
   assert.deepEqual((await host.file(pagePath(join(root, "model", "m.inc")))).bytes, bytes);
   await assert.rejects(extract(project, "model/m.inc"), /choose the folder/);
+});
+
+test("a solved copy preserves the source encoding and refuses the original and its hard links", async () => {
+  const root = join(work, "single-solve");
+  mkdirSync(root);
+  const input = join(root, "input.sp");
+  const alias = join(root, "alias.sp");
+  const output = join(root, "solved.sp");
+  const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("* initial\r\n")]);
+  writeFileSync(input, original);
+  linkSync(input, alias);
+  const roots = new Roots();
+  await roots.allow(root);
+  let picked;
+  const host = new Host({ roots, watcher: new Watcher(), choose: async () => picked });
+  await host.file(pagePath(input));
+  const copy = { oneFile: true, entry: pagePath(input), files: [{ path: pagePath(input), written: true, text: "* solved\r\n" }] };
+  const save = (to, encoding) => host.saveSolved({ to: pagePath(to), copy, encoding });
+  await assert.rejects(save(output, "preserve"), /choose the destination/);
+  for (picked of [input, alias]) {
+    await host.select({ dialog: "save", purpose: "save-solved" });
+    await assert.rejects(save(picked, "preserve"), /never saved over a file that was read/);
+    assert.deepEqual(readFileSync(picked), original);
+  }
+  picked = output;
+  await host.select({ dialog: "save" });
+  await assert.rejects(save(output, "preserve"), /choose the destination/);
+  await host.select({ dialog: "save", purpose: "save-solved" });
+  assert.deepEqual(await save(output, "preserve"), { to: pagePath(output), written: 1, copied: 0 });
+  assert.deepEqual(readFileSync(output), Buffer.concat([original.subarray(0, 3), Buffer.from("* solved\r\n")]));
+});
+
+test("a folder copy uses the preview's dependencies and offers to replace the checked destinations together", async () => {
+  const source = join(work, "folder-solve");
+  const target = join(work, "folder-copy");
+  mkdirSync(join(source, "parts"), { recursive: true });
+  mkdirSync(join(target, "parts"), { recursive: true });
+  const entry = join(source, "main.sp");
+  const dependency = join(source, "parts", "model.inc");
+  const destination = join(target, "parts", "model.inc");
+  const contents = Buffer.from("* caf\xe9\r\n", "latin1");
+  writeFileSync(entry, contents);
+  writeFileSync(dependency, contents);
+  writeFileSync(destination, "previous dependency");
+  const roots = new Roots();
+  await roots.allow(source);
+  let picked = source;
+  const host = new Host({ roots, watcher: new Watcher(), choose: async () => picked });
+  await host.file(pagePath(entry));
+  await host.file(pagePath(dependency));
+  const copy = { oneFile: false, entry: pagePath(entry), files: [
+    { path: pagePath(entry), written: true, text: "* solved caf\xe9\r\n" },
+    { path: pagePath(dependency), written: false, text: contents.toString("latin1") },
+    { path: pagePath(join(work, "outside.inc")), written: false, text: "* outside\n" },
+  ] };
+  await host.select({ dialog: "folder", purpose: "save-solved" });
+  await assert.rejects(host.saveSolved({ to: pagePath(source), copy }), /never saved over/);
+  picked = target;
+  await host.select({ dialog: "folder", purpose: "save-solved" });
+  // The preview's text and encoding survive replacement of the input on disk.
+  writeFileSync(dependency, "updated source\n");
+  const plan = await host.saveSolved({ to: pagePath(target), copy, encoding: "utf8" });
+  assert.deepEqual(plan.conflicts, [pagePath(destination)]);
+  assert.equal(existsSync(join(target, "main.sp")), false);
+  assert.equal(readFileSync(destination, "utf8"), "previous dependency");
+  writeFileSync(destination, "changed while the prompt was open");
+  await assert.rejects(host.saveSolved({ to: pagePath(target), confirm: plan.confirm }), /changed while saving/);
+  assert.equal(existsSync(join(target, "main.sp")), false);
+  assert.equal(readFileSync(destination, "utf8"), "changed while the prompt was open");
+  await host.select({ dialog: "folder", purpose: "save-solved" });
+  const reviewed = await host.saveSolved({ to: pagePath(target), copy, encoding: "utf8" });
+  assert.deepEqual(await host.saveSolved({ to: pagePath(target), confirm: reviewed.confirm }), { to: pagePath(target), written: 1, copied: 1 });
+  assert.equal(readFileSync(join(target, "main.sp"), "utf8"), "* solved caf\xe9\r\n");
+  assert.deepEqual(readFileSync(destination), contents);
+  assert.equal(existsSync(join(target, "outside.inc")), false);
+  assert.deepEqual(readFileSync(entry), contents);
+  assert.equal(readFileSync(dependency, "utf8"), "updated source\n");
 });
 
 const wasm = new URL("../../dist/page/core/rnl_runtime_wasm.wasm", import.meta.url);

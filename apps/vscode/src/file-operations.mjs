@@ -1,6 +1,7 @@
 // Reads and writes under the file-system permissions established by the host. The encoding matches
 // rnl_files::codec: UTF-8, possibly with a BOM, or Latin-1. Save prepares all files before publishing any.
 
+import { isUtf8 } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
@@ -43,19 +44,24 @@ export function decode(bytes) {
   }
 }
 
+export function fileEncoding(bytes) {
+  if (!isUtf8(bytes)) return "latin1";
+  return bytes.subarray(0, BOM.length).equals(BOM) ? "utf8-bom" : "utf8";
+}
+
 export function encode(original, text, encoding = "preserve") {
+  return encodeSnapshot(text, encoding, original ? fileEncoding(original) : "utf8");
+}
+
+export function encodeSnapshot(text, encoding = "preserve", sourceEncoding = "utf8") {
   if (typeof text !== "string" || text.length > MAX_FILE) throw new Error("the text is missing or too large to save");
   if (!["preserve", "utf8", "utf-8"].includes(encoding)) throw new Error("use preserve or utf8 for the output encoding");
-  if (encoding === "preserve" && original) {
-    try {
-      utf8.decode(original);
-    } catch {
-      if (/[^\x00-\xff]/u.test(text)) throw new Error("the source is Latin-1; select UTF-8 conversion to save this text");
-      return Buffer.from(text, "latin1");
-    }
+  if (encoding === "preserve" && sourceEncoding === "latin1") {
+    if (/[^\x00-\xff]/u.test(text)) throw new Error("the source is Latin-1; select UTF-8 conversion to save this text");
+    return Buffer.from(text, "latin1");
   }
   const length = Buffer.byteLength(text);
-  const bom = (encoding === "preserve" && original?.subarray(0, BOM.length).equals(BOM)) || text.startsWith("\uFEFF");
+  const bom = (encoding === "preserve" && sourceEncoding === "utf8-bom") || text.startsWith("\uFEFF");
   if (length + (bom ? BOM.length : 0) > MAX_FILE) throw new Error("the encoded file is too large to save");
   return bom ? Buffer.concat([BOM, Buffer.from(text)]) : Buffer.from(text);
 }
@@ -72,6 +78,13 @@ export async function statTarget(file) {
   });
   if (stat && !stat.isFile()) throw new Error(`${file} is not a regular file`);
   return stat;
+}
+
+export async function checkTarget(file, expected) {
+  const current = await statTarget(file);
+  if (expected ? !current || !sameFile(expected, current) : current) {
+    throw new Error(`${file} changed while saving; try again to review the new disk contents`);
+  }
 }
 
 /** The name explicitly chosen for a new file. A link or an alternate data stream is never a destination. */

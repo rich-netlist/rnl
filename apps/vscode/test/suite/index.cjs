@@ -150,6 +150,50 @@ const tests = {
     }
   },
 
+  async "the viewer saves both a solved netlist and a folder with the actual dependencies"() {
+    const all = await probes();
+    const fixture = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8").replace(/^\.include .*\n/gm, "");
+    const single = file("proj/sim/solve-one.sp");
+    const singleOutput = path.join(workspace, "one-solved.sp");
+    const oneSource = Buffer.from(fixture.replace(/^.*\n/, "* caf\xe9\n"), "latin1");
+    fs.writeFileSync(single.fsPath, oneSource);
+    all.choices.set(single.fsPath, [{ dialog: "save", path: singleOutput }]);
+    await vscode.commands.executeCommand("vscode.openWith", single, "rnl.viewer");
+    await all.until(single.fsPath, drawn);
+    await all.command(single.fsPath, "solve");
+    await all.until(single.fsPath, (state) => state.preview, 120000);
+    await all.command(single.fsPath, "solve-save-utf8");
+    const saved = await all.until(single.fsPath, (state) => /Saved the solved copy as|The copy was not saved/.test(state.dialog));
+    assert.match(saved.dialog, /Saved the solved copy as/);
+    assert.match(fs.readFileSync(singleOutput, "utf8"), /caf\xe9/);
+    assert.deepEqual(fs.readFileSync(single.fsPath), oneSource);
+    all.choices.delete(single.fsPath);
+
+    const multiple = file("proj/sim/solve-many.sp");
+    const dependency = file("proj/sim/include/model.inc").fsPath;
+    const folder = path.join(path.dirname(workspace), "solve-copy");
+    const manySource = fixture.replace("R1 a", ".include include/model.inc\nR1 a");
+    const model = Buffer.from("* model caf\xe9\r\n", "latin1");
+    fs.mkdirSync(path.dirname(dependency));
+    fs.mkdirSync(folder);
+    fs.writeFileSync(multiple.fsPath, manySource);
+    fs.writeFileSync(dependency, model);
+    all.choices.set(multiple.fsPath, [{ dialog: "folder", path: folder }]);
+    await vscode.commands.executeCommand("vscode.openWith", multiple, "rnl.viewer");
+    await all.until(multiple.fsPath, drawn);
+    await all.command(multiple.fsPath, "solve");
+    await all.until(multiple.fsPath, (state) => state.preview, 120000);
+    await all.command(multiple.fsPath, "solve-save");
+    const state = await all.until(multiple.fsPath, (state) => /along with 1 other file copied|The copy was not saved/.test(state.dialog));
+    assert.match(state.dialog, /along with 1 other file copied/);
+    assert.match(fs.readFileSync(path.join(folder, "solve-many.sp"), "utf8"), /\.include include\/model\.inc/);
+    assert.deepEqual(fs.readFileSync(path.join(folder, "include", "model.inc")), model);
+    assert.deepEqual(fs.readFileSync(dependency), model);
+    assert.equal(fs.readFileSync(multiple.fsPath, "utf8"), manySource);
+    assert.deepEqual(errors(state), []);
+    all.choices.delete(multiple.fsPath);
+  },
+
   async "editing an in-memory netlist does not dirty the native tab or fail Save All"() {
     const scratch = file("proj/sim/scratch.sp");
     const initial = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");

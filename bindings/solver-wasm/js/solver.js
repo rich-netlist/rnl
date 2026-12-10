@@ -34,7 +34,7 @@
  * The answer: the Document drawn as solved, the report and the texts written by path; or
  * `{ cancelled: true }`; or `{ error }`.
  *
- * @typedef {{ document: object, report: object, files: Record<string, string> } | { cancelled: true } | { error: string }} SolveAnswer
+ * @typedef {{ document: object, report: object, files: Record<string, string>, copy: { entry: string, read: string[] } } | { cancelled: true } | { error: string }} SolveAnswer
  */
 
 /**

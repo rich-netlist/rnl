@@ -34,10 +34,21 @@ const events = [];
 const solved = solver.solve(request, (e) => events.push(e));
 assert.ok(solved.document && solved.report, JSON.stringify(solved).slice(0, 400));
 assert.equal(solved.report.mode, "solve");
+assert.deepEqual(solved.copy, { entry: "/w/main.sp", read: ["/w/main.sp"] });
 const written = solved.files["/w/main.sp"];
 assert.match(written, /@RNL\(type="generated"/);
 assert.equal(events[0].event, "run");
 assert.ok(events.some((e) => e.event === "level-done"), JSON.stringify(events));
+
+const fromFolder = solver.solve({
+  ...request,
+  entry: "/w/./main.sp",
+  files: { "/w/./main.sp": source.replace("R1 in", ".include parts/model.inc\nR1 in"),
+    "/w/parts/model.inc": "* included\n", "/w/other.inc": "* not included\n" },
+});
+assert.equal(fromFolder.copy.entry, "/w/./main.sp");
+assert.deepEqual([...fromFolder.copy.read].sort(), ["/w/./main.sp", "/w/parts/model.inc"]);
+assert.equal(fromFolder.report.one_file, false);
 
 // the record just written, spaced again
 const respaced = solver.solve(

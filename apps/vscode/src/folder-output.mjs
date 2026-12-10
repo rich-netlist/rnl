@@ -1,20 +1,20 @@
-// The planned files of one project extraction. Only the native folder choice grants a destination.
+// The planned files to write into one folder chosen in a native dialog.
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { outputBytes, statTarget, writeChecked } from "./file-operations.mjs";
+import { checkTarget, statTarget, writeChecked } from "./file-operations.mjs";
 import { pagePath } from "./paths.mjs";
 import { canonical, MAX_FILE } from "./roots.mjs";
 
 const MAX_ENTRIES = 5000;
 
 function components(relative) {
-  if (typeof relative !== "string" || relative.length > 4096) throw new Error("invalid project path");
+  if (typeof relative !== "string" || relative.length > 4096) throw new Error("invalid output path");
   const parts = relative.split("/");
   if (parts.some((name) => !name || name.startsWith(".") || /[\\:\u0000]/.test(name)
     || (process.platform === "win32" && (/[<>"|?*\u0001-\u001f]|[. ]$/.test(name)
       || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *?(?:\.|$)/i.test(name))))) {
-    throw new Error(`${relative} is not a visible relative project path`);
+    throw new Error(`${relative} is not a visible relative output path`);
   }
   return parts;
 }
@@ -24,7 +24,7 @@ const stat = (at) => fs.lstat(at).catch((error) => {
   throw error;
 });
 
-export class ProjectOutput {
+export class FolderOutput {
   #plan = null;
   #written = 0;
   #bytes = 0;
@@ -32,8 +32,8 @@ export class ProjectOutput {
 
   static async choose(root) {
     const stamp = await fs.lstat(root);
-    if (!stamp.isDirectory() || await canonical(root) !== root) throw new Error("choose the project folder again");
-    return new ProjectOutput(root, stamp);
+    if (!stamp.isDirectory() || await canonical(root) !== root) throw new Error("choose the output folder again");
+    return new FolderOutput(root, stamp);
   }
 
   constructor(root, stamp) {
@@ -44,7 +44,7 @@ export class ProjectOutput {
   async checkRoot() {
     const now = await fs.lstat(this.root);
     if (!now.isDirectory() || now.dev !== this.stamp.dev || now.ino !== this.stamp.ino || await canonical(this.root) !== this.root) {
-      throw new Error("the project folder changed; choose it again");
+      throw new Error("the output folder changed; choose it again");
     }
   }
 
@@ -59,14 +59,14 @@ export class ProjectOutput {
         await fs.mkdir(dir).catch((error) => { if (error.code !== "EEXIST") throw error; });
         entry = await fs.lstat(dir);
       }
-      if (!entry.isDirectory() || await canonical(dir) !== dir) throw new Error(`${dir} is not a regular project folder`);
+      if (!entry.isDirectory() || await canonical(dir) !== dir) throw new Error(`${dir} is not a regular output folder`);
     }
     return path.join(this.root, ...parts);
   }
 
-  async plan(names) {
+  async plan(names, guard) {
     if (this.#plan || !Array.isArray(names) || names.length === 0 || names.length > MAX_ENTRIES) {
-      throw new Error("opening a project needs a list of up to 5000 files");
+      throw new Error("an output folder needs a list of up to 5000 files");
     }
     const tree = new Map();
     const plan = new Map();
@@ -84,6 +84,7 @@ export class ProjectOutput {
       }
       const to = await this.target(parts);
       const stamp = await statTarget(to);
+      guard?.(to, stamp);
       if (stamp) existing.push(name);
       plan.set(name, { parts, stamp });
     }
@@ -94,18 +95,21 @@ export class ProjectOutput {
   async write(name, bytes, overwrite) {
     try {
       const target = this.#plan?.get(name);
-      if (!target || (target.stamp && !overwrite)) throw new Error("the file was not approved for extraction");
-      const output = outputBytes(bytes);
-      this.#bytes += output.length;
-      if (this.#bytes > MAX_FILE) throw new Error("the project holds more than 256 MiB of files");
+      if (!target || (target.stamp && !overwrite)) throw new Error("the file was not approved for writing");
+      this.#bytes += bytes.length;
+      if (this.#bytes > MAX_FILE) throw new Error("the output holds more than 256 MiB of files");
       const to = await this.target(target.parts, true);
-      await writeChecked(to, output, target.stamp);
+      await writeChecked(to, bytes, target.stamp);
       this.#written++;
       this.#plan.delete(name);
-      return { path: pagePath(to), complete: this.#plan.size === 0 };
+      return { file: to, path: pagePath(to), complete: this.#plan.size === 0 };
     } catch (error) {
-      const prefix = this.#written ? `${this.#written} project file(s) were extracted before the error. ` : "";
+      const prefix = this.#written ? `Files written before the error: ${this.#written}. ` : "";
       throw new Error(`${prefix}${error.message}`);
     }
+  }
+
+  async checkTargets() {
+    for (const { parts, stamp } of this.#plan.values()) await checkTarget(await this.target(parts), stamp);
   }
 }
