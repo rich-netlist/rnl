@@ -23,6 +23,7 @@ import { shell } from "./shell.js";
 import { previewShown, solving } from "./solve.js";
 import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "./solve-settings.js";
 import { current, doc, path, selected } from "./state.js";
+import { isMinimal } from "./minimal.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
 import { commentOnSelection } from "./comment-actions.js";
 import { load } from "./util.js";
@@ -330,6 +331,7 @@ function state() {
     solve: { running: solving(), preview: previewShown() },
     busy: modal() || isLoading(),
     dialog: modal() ? dialogShown() : null,
+    minimal: isMinimal(),
     settings: Object.fromEntries(settingKeys().map((key) => [key, SETTINGS[key].get()])),
   };
 }
@@ -349,7 +351,7 @@ function changed() {
     }
   });
 }
-for (const event of ["document-shown", "viewer-level", "viewer-selection", "viewer-file", "open-finished", "file-checks", "language-changed"]) {
+for (const event of ["document-shown", "viewer-level", "viewer-selection", "viewer-file", "open-finished", "file-checks", "language-changed", "viewer-minimal"]) {
   window.addEventListener(event, changed);
 }
 

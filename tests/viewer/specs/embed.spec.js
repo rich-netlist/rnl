@@ -119,7 +119,7 @@ async function screenshot(page, name, browserName) {
 }
 
 test("URL open fills the iframe, hides all chrome and provides working controls", async ({ page, browserName }) => {
-  const frame = await start(page, { url: hierarchy });
+  const frame = await start(page, { url: hierarchy, minimal: "1" });
   const loaded = await waitMessage(page, "loaded");
   expect(loaded).toMatchObject({ rnl: 1, name: "04-hierarchy.sp", level: "04-hierarchy.sp", errors: 0 });
   expect(loaded.levels).toContain("amp");
@@ -131,6 +131,7 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
   await expect(frame.locator("#embed-path")).toBeHidden();
   expect(await frame.locator("#canvas").boundingBox()).toMatchObject({ width: 900, height: 600 });
   await expect(frame.locator(".embed-toolbar button")).toHaveCount(4);
+  await expect(frame.locator(".minimal-toolbar")).toHaveCount(0);
   const fitted = await width(frame);
   await frame.locator("#embed-zoom-in").click();
   expect(await width(frame)).toBeLessThan(fitted);
@@ -144,12 +145,13 @@ test("URL open fills the iframe, hides all chrome and provides working controls"
   await expect(button).toHaveAttribute("title", "Fit to window");
   const link = new URL(await frame.locator("#embed-open").getAttribute("href"));
   expect(link.searchParams.has("embed")).toBe(false);
+  expect(link.searchParams.has("minimal")).toBe(false);
   expect(link.searchParams.get("url")).toBe(hierarchy);
   await screenshot(page, "embed-light.png", browserName);
 });
 
 test("Shift+E opens an embedded subcircuit in a full viewer and keeps the iframe unchanged", async ({ page }) => {
-  const frame = await start(page, { url: hierarchy });
+  const frame = await start(page, { url: hierarchy, minimal: "1" });
   await waitMessage(page, "loaded");
   await frame.evaluate(async () => {
     const { select } = await import('./selection.js');
@@ -164,6 +166,7 @@ test("Shift+E opens an embedded subcircuit in a full viewer and keeps the iframe
     await expect(child.locator("#level-name")).toHaveText("amp");
     await expect(child.locator("#menubar")).toBeVisible();
     expect(new URL(child.url()).searchParams.has("embed")).toBe(false);
+    expect(new URL(child.url()).searchParams.has("minimal")).toBe(false);
     expect(await frame.evaluate(() => ({ path: window.viewer.path, selected: window.viewer.selected }))).toEqual(before);
   } finally { await child.close(); }
 });

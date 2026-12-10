@@ -30,6 +30,7 @@ usage: rnl-viewer --serve [OPTIONS] [FILE]...
                     program stops when the page has said nothing for three minutes
   --reload-on-change  read a file shown again at once when it changes on disk, keeping the view, in this
                     run (File > Reload Changed Files Automatically, which this does not save)
+  --minimal         open the page in minimal mode for this launch
   --allow FOLDER    let the page read and write below FOLDER too; may be repeated. The folder of each file
                     opened, and the one above it, are allowed already; for a library's manifest, the
                     folders it names

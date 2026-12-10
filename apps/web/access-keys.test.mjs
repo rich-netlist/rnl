@@ -66,7 +66,7 @@ test('what every shell can do is in every menu bar: the files read one by one, t
   // (a command of a capability that all three shells have names no platform: it is shown wherever the shell has it)
   for (const [name, shell] of Object.entries(SHELLS)) {
     const shownHere = ids(table.menus, shell);
-    for (const id of ['check-all-files', 'memory-cache', 'solve', 'solve-save', 'solve-settings', 'check-updates']) {
+    for (const id of ['check-all-files', 'memory-cache', 'toggle-minimal', 'solve', 'solve-save', 'solve-settings', 'check-updates']) {
       assert.ok(shownHere.includes(id), `${id} on the ${name}`);
     }
   }

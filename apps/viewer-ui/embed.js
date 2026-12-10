@@ -1,7 +1,8 @@
 // Canvas-only web viewer. The desktop and the normal web page never start this controller.
-import { isDark, setBackground } from "./background.js";
+import { setBackground } from "./background.js";
+import { canvasPath, canvasToolbar, paintCanvasPath, stopCanvasGestures } from "./canvas-tools.js";
 import { startCommands } from "./commands.js";
-import { clearDrawing, fit, zoomCenter } from "./drawing.js";
+import { clearDrawing, fit } from "./drawing.js";
 import { resetBuffers } from "./edits.js";
 import { setFlylines } from "./flylines.js";
 import { setGrid } from "./grid.js";
@@ -17,12 +18,12 @@ import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js"
 import { startViewerApi } from "./viewer-api.js";
 import { EMBED_DISPLAY_FEATURES } from "./viewer-api-contract.js";
 import { viewerChannel } from "./window-session.js";
-import { current, doc, path, setDoc } from "./state.js";
-import { backTo, enterRow, enterRoot } from "./subcircuits.js";
+import { current, doc, setDoc } from "./state.js";
+import { enterRow, enterRoot } from "./subcircuits.js";
 import { showOverlays } from "./usages.js";
-import { $, span, svgElement } from "./util.js";
+import { $ } from "./util.js";
 import { startLoading, nextPaint } from "./loading.js";
-import { m, setText, setAttr } from "./i18n.js";
+import { m, setText } from "./i18n.js";
 
 const params = new URLSearchParams(location.search);
 let api;
@@ -71,22 +72,8 @@ function level(name, signal) {
 }
 
 function updateLevel() {
-  crumbs.replaceChildren();
-  // Uncalled subcircuits can be roots of their own: still show their level name below the top.
-  crumbs.hidden = !doc || (current === 0 && path.length < 2);
+  paintCanvasPath(crumbs);
   if (!doc) return;
-  path.forEach((step, index) => {
-    if (index) crumbs.append(span("embed-separator", "›"));
-    const name = step.title;
-    const item = document.createElement(index === path.length - 1 ? "span" : "button");
-    item.textContent = name;
-    if (item instanceof HTMLButtonElement) {
-      item.type = "button";
-      setAttr(item, "title", m`Back to ${name}`);
-      item.addEventListener("click", (e) => backTo(index, { newWindow: e.shiftKey }));
-    } else item.setAttribute("aria-current", "location");
-    crumbs.append(item);
-  });
   const name = doc.levels[current]?.title;
   if ((!opening || opening.aborted) && name !== undefined && name !== reportedLevel) {
     reportedLevel = name;
@@ -134,6 +121,7 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     if (url !== null || manifest !== null) {
       const full = new URL(location.href);
       full.searchParams.delete("embed");
+      full.searchParams.delete("minimal");
       full.searchParams.delete(url !== null ? "manifest" : "url");
       full.searchParams.set(url !== null ? "url" : "manifest", url ?? manifest);
       link.href = full.href;
@@ -162,51 +150,15 @@ async function open(source, packages, isCurrent, initial, message, signal) {
 }
 
 function controls() {
-  const toolbar = document.createElement("div");
-  toolbar.className = "embed-toolbar";
-  toolbar.setAttribute("role", "group");
-  setAttr(toolbar, "aria-label", m("Canvas tools"));
-  const buttons = [
-    ["fit", m("Fit to window"), "M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4", fit],
-    ["zoom-in", m("Zoom in"), "M3 8h10M8 3v10", () => zoomCenter(1.25)],
-    ["zoom-out", m("Zoom out"), "M3 8h10", () => zoomCenter(0.8)],
-    // the page's own background setting, flipped (as the `background` parameter and message set it): the contrast
-    // icon, a circle whose left half is solid, in the colour of the text, which is right on either background
-    ["background", m("Switch between white and black background"), "M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z", () => setBackground(isDark() ? "light" : "dark", { persist: false }), "M8 2a6 6 0 0 0 0 12z"],
-  ];
-  for (const [id, label, drawing, action, solid] of buttons) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.id = `embed-${id}`;
-    setAttr(button, "title", label);
-    setAttr(button, "aria-label", label);
-    const icon = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
-    icon.append(svgElement("path", { d: drawing, fill: "none", stroke: "currentColor", "stroke-width": 1.5,
-      "stroke-linecap": "round", "stroke-linejoin": "round" }));
-    if (solid) icon.append(svgElement("path", { d: solid, fill: "currentColor" }));
-    button.append(icon);
-    button.addEventListener("click", action);
-    toolbar.append(button);
-  }
-  // the background button is pressed while the background is black, whoever set it (the button, the URL, a message)
-  const background = toolbar.querySelector("#embed-background");
-  const pressed = () => background.setAttribute("aria-pressed", String(isDark()));
-  globalThis.addEventListener("background-colors", pressed);
-  pressed();
-  crumbs = document.createElement("nav");
-  crumbs.id = "embed-path";
-  crumbs.hidden = true;
-  setAttr(crumbs, "aria-label", m("Hierarchy path"));
+  const toolbar = canvasToolbar("embed", { persistBackground: false });
+  crumbs = canvasPath("embed");
   link = document.createElement("a");
   link.id = "embed-open";
   setText(link, m("Open in RNL Viewer ↗"));
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.hidden = true;
-  // The canvas owns its pointer gestures. Overlay controls must not begin a pan or a selection.
-  for (const element of [toolbar, crumbs, link]) {
-    for (const type of ["pointerdown", "dblclick", "wheel"]) element.addEventListener(type, (event) => event.stopPropagation());
-  }
+  stopCanvasGestures(link);
   $("canvas").append(toolbar, crumbs, link);
 }
 

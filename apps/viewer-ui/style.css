@@ -686,6 +686,35 @@ body[data-background="dark"] .canvas {
   --grid-major: #3c3c48;
   --grid-axis: #77778a;
 }
+
+/* Floating controls shared by the embed and the full viewer. */
+.canvas-toolbar { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 4px; z-index: 5; }
+.canvas-toolbar button, .canvas-path {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+}
+.canvas-toolbar button { width: 28px; height: 28px; padding: 5px; cursor: pointer; }
+.canvas-toolbar svg { width: 16px; height: 16px; display: block; }
+.canvas-toolbar button:hover, .canvas-path button:hover { background: var(--hover); }
+.canvas-path {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 60px);
+  overflow: auto;
+  padding: 3px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+}
+.canvas-toolbar[hidden], .canvas-path[hidden] { display: none; }
+.canvas-path button { padding: 0 2px; cursor: pointer; }
 body[data-background="dark"] .hover-tip { color: var(--drawing-ink); background: #28282e; }
 body[data-background="dark"] .thumb > svg > rect.backdrop { display: none; }
 body[data-background="dark"] .unplaced-row .thumb { background: var(--drawing-background); }
@@ -1879,8 +1908,8 @@ html { -webkit-tap-highlight-color: transparent; }
   body:not(.embed) .page-switch { display: flex; height: 44px; border-top: 1px solid var(--line); background: var(--panel); }
   .page-switch button { flex: 1; min-height: 40px; margin: 2px; color: var(--muted); }
   .page-switch button[aria-selected="true"] { color: var(--accent); background: var(--hover); font-weight: 600; }
-  body:not(.embed) #app[data-page="drawing"] ~ .statusbar #show-in-netlist,
-  body:not(.embed) #app[data-page="panel"] ~ .statusbar #show-in-drawing { display: inline-block; }
+  body:not(.embed, .viewer-minimal) #app[data-page="drawing"] ~ .statusbar #show-in-netlist,
+  body:not(.embed, .viewer-minimal) #app[data-page="panel"] ~ .statusbar #show-in-drawing { display: inline-block; }
   .statusbar { height: auto; min-height: 32px; gap: 10px; }
   .statusbar .pointer { display: none; }
   .page-link { flex: none; margin-left: auto; min-height: 32px; padding: 0 10px; border-color: var(--line); color: var(--accent); }
@@ -1903,4 +1932,51 @@ html { -webkit-tap-highlight-color: transparent; }
   body:not(.embed) > .page-switch { grid-column: 2; grid-row: -2; border-left: 1px solid var(--line); }
   /* buttons of one width, so that the row stays as it is when the page shown, in bold, changes */
   body:not(.embed) > .page-switch button { flex: none; width: 96px; padding: 0 8px; }
+}
+
+/* Minimal mode keeps one full-size canvas even when the phone was showing the side panel. */
+body.viewer-minimal:not(.embed) { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+body.viewer-minimal:not(.embed) > :is(.menubar, .page-switch),
+body.viewer-minimal:not(.embed) #app.minimal > :is(.sidebar, .vsplit),
+#app.minimal .drawing > :not(.canvas) { display: none; }
+body.viewer-minimal:not(.embed) #app.minimal { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+body.viewer-minimal:not(.embed) #app.minimal .drawing {
+  grid-area: 1 / 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  visibility: visible;
+}
+#app.minimal .drawing > .canvas { grid-area: 1 / 1; }
+#app.minimal .solve-progress-host { top: 44px; left: 8px; right: auto; }
+body.viewer-minimal:not(.embed) > .statusbar {
+  position: fixed;
+  inset: auto 8px 8px;
+  z-index: 6;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  gap: 6px;
+  justify-content: flex-end;
+  border: 0;
+  pointer-events: none;
+}
+.viewer-minimal #app.minimal ~ .statusbar > :not(#note, #notice, #solve-status),
+.viewer-minimal #solve-step { display: none; }
+.viewer-minimal .statusbar > :is(#note, #notice, #solve-status):not([hidden]) {
+  padding: 4px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.viewer-minimal #note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+.viewer-minimal #solve-status { order: -1; margin-right: auto; pointer-events: auto; }
+
+@media (max-height: 260px) {
+  #app.minimal .canvas-toolbar { flex-direction: row; }
+  #minimal-path { top: 44px; max-width: calc(100% - 16px); }
+  #app.minimal .solve-progress-host { top: 76px; }
 }

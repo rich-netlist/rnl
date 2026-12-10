@@ -66,6 +66,7 @@
       "english": "View",
       "items": [
         { "id": "fit", "label": "&Fit to Window", "keys": ["F", "0"], "agent": "run" },
+        { "id": "toggle-minimal", "label": "Minimal Mod&e", "keys": ["M"], "check": true, "page": true, "unless": "embed", "agent": "run" },
         { "id": "zoom-in", "label": "Zoom &In", "keys": ["Ctrl+=", "Ctrl++"], "shown": "Ctrl++", "agent": "run" },
         { "id": "zoom-out", "label": "Zoom &Out", "keys": ["Ctrl+-"], "agent": "run" },
         { "id": "netlist-colors", "label": "&Color Scheme...", "agent": "person" },

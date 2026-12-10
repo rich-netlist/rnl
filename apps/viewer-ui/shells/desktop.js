@@ -137,6 +137,8 @@ export default {
   sourceForPath: (source, path) => file(path),
   // the menu bar as the page plans it, in the language shown (native-menu.js): the app only draws it
   setMenu: (plan) => invoke("set_menu", { plan }),
+  startMinimal: () => invoke("initial_minimal"),
+  setMinimal: (on) => { invoke("set_minimal_menu", { on }).catch((error) => console.warn(error)); },
   // the languages the app was built with, from i18n/ (apps/desktop/build.rs)
   uiLanguages: () => invoke("ui_languages"),
   uiCatalog: language => invoke("ui_catalog", { language }),

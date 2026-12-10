@@ -15,6 +15,7 @@
 //!                     are allowed already; for a library's manifest, the folders it names); may be repeated
 //!   --site DIR        serve the web viewer from DIR instead of the copy in the program
 //!   --settings FILE   keep the settings in FILE
+//!   --minimal         open the page in minimal mode for this launch
 //!   --agent-control   let an agent run the page's commands through the program: the address and the token to ask with
 //!                     are printed on a line `control: URL token=TOKEN`, and nowhere else (control.rs)
 //!   --version, --help
@@ -136,6 +137,7 @@ struct Options {
     browser: bool,
     named_browser: Option<String>,
     reload_on_change: bool,
+    minimal: bool,
     agent_control: bool,
     allow: Vec<PathBuf>,
     site: Option<PathBuf>,
@@ -155,6 +157,7 @@ usage: rnl-viewer-local [OPTIONS] [FILE]...
   --browser PATH    the browser to use: a name on the PATH or a path ($RNL_BROWSER does too)
   --reload-on-change  read a file shown again at once when it changes on disk, keeping the view, in this
                     run (File > Reload Changed Files Automatically, which this does not save)
+  --minimal         open the page in minimal mode for this launch
   --allow FOLDER    let the page read and write below FOLDER too; may be repeated. The folder of each file
                     opened, and the one above it, are allowed already; for a library's manifest, the
                     folders it names
@@ -180,6 +183,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
         browser: true,
         named_browser: std::env::var("RNL_BROWSER").ok().filter(|b| finds && !b.is_empty()),
         reload_on_change: false,
+        minimal: false,
         agent_control: false,
         allow: Vec::new(),
         site: None,
@@ -195,6 +199,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
             }
             "--no-browser" => o.browser = false,
             "--reload-on-change" => o.reload_on_change = true,
+            "--minimal" => o.minimal = true,
             "--agent-control" => o.agent_control = true,
             "--browser" if finds => o.named_browser = Some(value("--browser")?),
             "--allow" => o.allow.push(PathBuf::from(value("--allow")?)),
@@ -356,6 +361,7 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
         bundled: rnl_viewer_files::bundled::find(program.bundled.iter().cloned())
             .and_then(|root| files::canonical(&root)),
         reload_on_change: options.reload_on_change,
+        minimal: options.minimal,
         control,
     });
     for file in &app.initial {
@@ -807,6 +813,8 @@ mod tests {
         assert_eq!(o.site, Some(PathBuf::from("/s")));
         assert!(!o.reload_on_change);
         assert!(args(&["--reload-on-change", "a.sp"]).unwrap().reload_on_change);
+        assert!(!o.minimal);
+        assert!(args(&["--minimal", "a.sp"]).unwrap().minimal);
         assert!(args(&["--port"]).is_err());
         assert!(args(&["--port", "x"]).is_err());
         assert!(args(&["--port", "70000"]).is_err());
