@@ -83,9 +83,14 @@ export default {
   },
   async fileChanges(since) {
     const result = await machine.fileChanges(since);
-    for (const update of result.documentUpdates ?? []) {
-      if (update.revert && ((await import("../dialog.js")).modal() || (await import("../open.js")).isLoading())) break;
-      const editor = await import("../editor.js");
+    const updates = result.documentUpdates;
+    if (!updates?.length) return result;
+    const [editor, { modal }, { isLoading }] = await Promise.all([
+      import("../editor.js"), import("../dialog.js"), import("../open.js"),
+    ]);
+    for (const update of updates) {
+      // Check after all imports so opening a file cannot slip between the check and revert.
+      if (update.revert && (modal() || isLoading())) break;
       documentVersion = update.version;
       if (update.revert) await editor.revertFromHost();
       else editor.savedFromHost(update.entry, update.saved);

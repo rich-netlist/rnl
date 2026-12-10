@@ -61,6 +61,10 @@ export const PROBE = `(() => {
   document.addEventListener("securitypolicyviolation", (e) => errors.push("policy: " + e.violatedDirective + " " + e.blockedURI));
   window.addEventListener("message", (e) => {
     if (e.data?.rnl === 1 && e.data.probe === "command") window.viewer?.command(e.data.command);
+    if (e.data?.rnl === 1 && e.data.probe === "open-text") {
+      void import(new URL("open.js", document.baseURI).href).then(({ openSource }) =>
+        openSource({ name: "clipboard.sp", text: e.data.text, temporary: true }));
+    }
     if (e.data?.rnl === 1 && e.data.probe === "edit") {
       const area = document.querySelector("#source .editor:not([hidden]) textarea.area");
       if (!area) return;

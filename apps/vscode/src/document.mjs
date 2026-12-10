@@ -29,9 +29,11 @@ export class ViewerDocument {
   /** The page sends a new snapshot whenever the text to save changes, including a manual undo to clean. */
   sync({ entry, files, version }) {
     if (version !== this.version || !Array.isArray(files) || files.length > 2000) return;
+    if (files.length && (typeof entry !== "string" || !entry || entry.startsWith("<"))) return;
     let total = 0;
     for (const file of files) {
       if (!file || [file.path, file.name, file.text, file.read].some((value) => typeof value !== "string")) return;
+      if (file.path.startsWith("<")) return;
       total += file.text.length + file.read.length;
     }
     const old = this.snapshot;
@@ -81,9 +83,9 @@ export class ViewerDocument {
         }) };
       }
       this.#update({ saved: savedFiles, entry: snapshot.entry });
-      if (current !== snapshot) {
+      if (this.snapshot.files.length > 0) {
         // VS Code clears the dirty state after saveCustomDocument resolves.
-        setTimeout(() => { if (this.host && (this.snapshot.files.length || this.#updates.length)) this.notify(this); }, 0);
+        setTimeout(() => { if (this.host && this.snapshot.files.length > 0) this.notify(this); }, 0);
       }
     } finally {
       this.#busy = false;

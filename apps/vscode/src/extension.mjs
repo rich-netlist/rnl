@@ -89,6 +89,10 @@ class Probes {
   edit(file, text) {
     return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "edit", text });
   }
+
+  openText(file, text) {
+    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "open-text", text });
+  }
 }
 
 class ViewerProvider {
