@@ -10,12 +10,16 @@
   System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_SCRIPT", w "$PLUGINSDIR\rnl-user-path.ps1")'
   System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_BIN", w "$INSTDIR\bin")'
   Push $0
-  nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:RNL_INSTALL_PATH_SCRIPT))) $$env:RNL_INSTALL_PATH_BIN ${ACTION}"'
+  Push $1
+  ; Windows PowerShell can wait for input on the pipe that nsExec gives it.
+  nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -InputFormat None -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:RNL_INSTALL_PATH_SCRIPT))) $$env:RNL_INSTALL_PATH_BIN ${ACTION}"'
   Pop $0
+  Pop $1
   ${If} $0 != 0
-    Abort "Could not update the current user's PATH."
+    Abort "Could not update the current user's PATH ($0). $1"
   ${EndIf}
   System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x1a, p 0, w "Environment", i 2, i 250, *p .r0)'
+  Pop $1
   Pop $0
   System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_SCRIPT", p 0)'
   System::Call 'kernel32::SetEnvironmentVariableW(w "RNL_INSTALL_PATH_BIN", p 0)'
