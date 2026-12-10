@@ -4,7 +4,7 @@
 //   node --test apps/vscode/test/unit/
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -206,6 +206,69 @@ test("an explicitly opened workspace below a hidden prefix keeps its files acces
   assert.ok((await host.file(pagePath(initial))).bytes);
   assert.equal((await host.file(pagePath(join(workspace, ".hidden.sp")))).status, 403);
   assert.deepEqual(roots.list(), [workspace]);
+});
+
+test("binary output needs a chosen file and a current replacement confirmation", async () => {
+  const to = join(work, "export.svg");
+  const at = (p, overwrite = false) => `api/write?${new URLSearchParams({ to: pagePath(p), overwrite: overwrite ? "1" : "0" })}`;
+  const host = new Host({ roots: new Roots(), watcher: new Watcher(), choose: async () => to });
+  const bytes = new TextEncoder().encode("<svg/>").buffer;
+  const write = (route) => host.answer({ kind: "api", method: "POST", route, bytes });
+  assert.match((await write(at(to))).error, /choose the destination/);
+  writeFileSync(to, "previous image");
+  await host.select({ dialog: "save" });
+  assert.match((await write(at(join(work, "elsewhere.svg")))).error, /choose the destination/);
+  assert.match((await write(at(to, true))).error, /review the existing file/);
+  assert.deepEqual(await write(at(to)), { value: { exists: pagePath(to) } });
+  writeFileSync(to, "changed by another editor");
+  assert.match((await write(at(to, true))).error, /changed while saving/);
+  assert.equal(readFileSync(to, "utf8"), "changed by another editor");
+  assert.deepEqual(await write(at(to)), { value: { exists: pagePath(to) } });
+  assert.deepEqual(await write(at(to, true)), { value: { path: pagePath(to) } });
+  assert.equal(readFileSync(to, "utf8"), "<svg/>");
+  assert.match((await write(at(to))).error, /choose the destination/);
+});
+
+test("project extraction checks its folder, members, and previously unseen conflicts", async () => {
+  const root = join(work, "extraction");
+  const outside = join(work, "unrelated");
+  mkdirSync(root);
+  mkdirSync(outside);
+  symlinkSync(outside, join(root, "link"), process.platform === "win32" ? "junction" : "dir");
+  const host = new Host({ roots: new Roots(), watcher: new Watcher(), choose: async () => root });
+  const folder = { dir: pagePath(root) };
+  const post = (route, body, bytes) => host.api(route, "POST", body, bytes);
+  const bytes = new TextEncoder().encode("project payload").buffer;
+  await assert.rejects(post("api/project-folder", folder), /choose the folder/);
+  const start = async () => {
+    await host.select({ dialog: "folder", purpose: "open-project" });
+    return (await post("api/project-folder", folder)).project;
+  };
+  const plan = (project, paths) => post("api/project-existing", { project, paths });
+  const extract = (project, name, overwrite = false) =>
+    post(`api/project-file?${new URLSearchParams({ project, path: name, overwrite: overwrite ? "1" : "0" })}`, null, bytes);
+  const first = await start();
+  for (const name of ["../escape.sp", ".hidden.sp", "a//b.sp", "x:stream", "link/escape.sp"]) {
+    await assert.rejects(plan(first, ["valid.sp", name]), /relative project path|regular project folder/);
+    assert.equal(existsSync(join(root, "valid.sp")), false);
+  }
+  await assert.rejects(plan(first, ["x/y.sp", "x"]), /conflicts with another path/);
+  assert.deepEqual(await plan(first, ["late.sp"]), { existing: [] });
+  writeFileSync(join(root, "late.sp"), "created elsewhere");
+  await assert.rejects(extract(first, "late.sp", true), /EEXIST/);
+  assert.equal(readFileSync(join(root, "late.sp"), "utf8"), "created elsewhere");
+
+  let project = await start();
+  assert.deepEqual(await plan(project, ["late.sp", "model/m.inc"]), { existing: ["late.sp"] });
+  await assert.rejects(extract(project, "late.sp"), /not approved/);
+  project = await start();
+  await plan(project, ["late.sp", "model/m.inc"]);
+  await assert.rejects(extract(first, "late.sp", true), /choose the folder/);
+  await extract(project, "late.sp", true);
+  assert.equal((await host.file(pagePath(join(root, "late.sp")))).status, 403);
+  await extract(project, "model/m.inc");
+  assert.deepEqual((await host.file(pagePath(join(root, "model", "m.inc")))).bytes, bytes);
+  await assert.rejects(extract(project, "model/m.inc"), /choose the folder/);
 });
 
 const wasm = new URL("../../dist/page/core/rnl_runtime_wasm.wasm", import.meta.url);

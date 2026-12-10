@@ -159,8 +159,15 @@ function projectContents() {
 /** The archive of the project shown: rnl-project.json first, then its files. */
 async function projectZip(contents) {
   const files = [];
+  let size = 0;
+  const limit = shell.projectLimits?.projectBytes;
   for (const e of contents.entries) {
-    try { files.push({ path: e.name, member: e.member, bytes: await bytesOf(await e.read()), url: e.url }); }
+    try {
+      const bytes = await bytesOf(await e.read());
+      size += bytes.length;
+      if (limit && size > limit) throw new Error(m("The project is too large to save in this viewer."));
+      files.push({ path: e.name, member: e.member, bytes, url: e.url });
+    }
     catch (error) { throw new Error(`${e.path}: ${error.message || error}`); }
   }
   const manifest = await writeManifest({ archive: true, entry: contents.entry, files, pool: contents.pool, formats: contents.formats,
@@ -220,16 +227,21 @@ export async function openProject() {
     const archive = readZip(picked.bytes);
     const listed = archive.get(PROJECT_MANIFEST);
     if (!listed) throw new Error(m`${picked.name} is not a project: it has no ${PROJECT_MANIFEST}.`);
+    const limits = shell.projectLimits;
+    if (limits?.projectBytes && listed.size > limits.projectBytes) throw new Error(m`${PROJECT_MANIFEST} is too large.`);
     let json;
     try { json = JSON.parse(new TextDecoder().decode(await listed.read())); }
     catch { throw new Error(m`${PROJECT_MANIFEST} is not JSON.`); }
-    const limits = shell.projectLimits;
     const size = Array.isArray(json.files) ? json.files.reduce((sum, file) => sum + (Number(file?.size) || 0), 0) : 0;
     if (limits?.projectBytes && size > limits.projectBytes) {
       const mb = (bytes) => Math.ceil(bytes / (1024 * 1024));
       throw new Error(m`The project holds ${mb(size)} MB, more than this page opens (${mb(limits.projectBytes)} MB). Open it in the desktop viewer.`);
     }
-    checkManifest(json, { archive: true, limits });
+    const manifest = checkManifest(json, { archive: true, limits });
+    for (const file of manifest.files) {
+      const member = file.member ?? file.path;
+      if (archive.get(member)?.size !== file.size) throw new Error(m`${member} is missing or has a different size in the archive.`);
+    }
     if (!(await confirmLeave(m("open a project")))) return;
     const root = await shell.projectRoot(picked, json, archive);
     if (!root) return;

@@ -55,6 +55,7 @@ class Probes {
   states = new Map();
   panels = new Map();
   listeners = new Set();
+  choices = new Map();
 
   told(file, panel, state) {
     this.states.set(file, state);
@@ -92,6 +93,16 @@ class Probes {
 
   openText(file, text) {
     return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "open-text", text });
+  }
+
+  acceptDialog(file) {
+    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "accept-dialog" });
+  }
+
+  choose(file, dialog) {
+    const choice = this.choices.get(file)?.shift();
+    if (!choice || choice.dialog !== dialog) throw new Error(`unexpected ${dialog} dialog`);
+    return choice.path;
   }
 }
 
@@ -164,6 +175,7 @@ class ViewerProvider {
       const initial = await chosenFile(document.uri.fsPath, roots);
       const watcher = new Watcher();
       const bundled = path.join(context.extensionUri.fsPath, PACKAGES);
+      const probeFile = document.uri.fsPath;
       const config = vscode.workspace.getConfiguration("rnl", document.uri);
       const host = new Host({
         initial,
@@ -176,7 +188,7 @@ class ViewerProvider {
         reloadOnChange: config.get("reloadOnChange", true),
         configuredPaths: configuredPaths(config.get("path", []), document.uri),
         core: () => this.core ??= fs.readFile(path.join(pageDir.fsPath, "core", "rnl_runtime_wasm.wasm")).then(loadCore),
-        choose: (options) => chooseFile(options, initial),
+        choose: (options) => this.probes?.choices.has(probeFile) ? this.probes.choose(probeFile, options.dialog) : chooseFile(options, initial),
       });
       await host.prepareInitial();
       document.host = host;
