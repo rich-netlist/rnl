@@ -7,6 +7,7 @@
 mod app;
 mod assets;
 pub mod cli;
+mod control;
 mod files;
 mod http;
 mod launch;

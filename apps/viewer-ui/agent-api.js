@@ -364,3 +364,52 @@ function on(event, fn) {
 }
 
 window.rnlViewer = Object.freeze({ version: 1, commands, run, state, on });
+
+let controlStarted = false;
+
+/**
+ * An agent that controls the page through the program (the local program, or the desktop's serve mode, started with
+ * `--agent-control`; crates/rnl-viewer-serve control.rs): its requests, asked of the program one at a time, each answered
+ * as `run`, `state` or `commands` answers. The page asks again as soon as it is answered, which a browser does at once in a
+ * tab it does not show too. A shell without the program's control has no `controlNext`, and nothing is asked.
+ */
+export function startControl() {
+  if (!shell?.controlNext || controlStarted) return;
+  controlStarted = true;
+  void controlled();
+}
+
+async function controlled() {
+  // the page's id, which the tab keeps: a page read again is the same page, and the program answers what it ran as lost
+  let page = sessionStorage.getItem("rnl-control-page");
+  if (!page) {
+    page = crypto.randomUUID().replaceAll("-", "");
+    sessionStorage.setItem("rnl-control-page", page);
+  }
+  for (;;) {
+    let asked;
+    try {
+      asked = await shell.controlNext(page);
+    } catch {
+      // the program is busy, or gone: asked again in a while
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      continue;
+    }
+    if (!asked) continue;
+    let answer;
+    try {
+      answer = await controlAnswer(asked.request);
+    } catch (error) {
+      answer = failure("failed", error instanceof Error ? error.message : String(error));
+    }
+    await shell.controlDone(asked.id, answer).catch(() =>
+      shell.controlDone(asked.id, failure("failed", "The answer could not be sent: it may be too large.")).catch(() => {}));
+  }
+}
+
+/** The answer to a request of the program's control: `{ command, args }`, `{ state: true }` or `{ list: true }`. */
+async function controlAnswer(request) {
+  if (request?.state) return { ok: true, result: state() };
+  if (request?.list) return { ok: true, result: commands() };
+  return run(request?.command, request?.args ?? {});
+}

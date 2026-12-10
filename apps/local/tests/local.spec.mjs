@@ -4,7 +4,7 @@
 
 // the page tests' own fixture, which has the page freeze what it keeps (viewer.js `freezeKept`)
 import { test, expect } from "../../../tests/viewer/viewer.js";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -781,27 +781,72 @@ test("the format chosen for a file of the machine is kept for the next start", a
 
 test("an agent gives a path in place of the chooser: one below the folders allowed, and a file there is replaced only when it says", async ({ page }) => {
   await open(page);
-  const run = (id, args) => page.evaluate(([id, args]) => window.rnlViewer.run(id, args), [id, args]);
+  // (each answer with its step: one that fails says which, and the whole answer, its reason and message with it)
+  const run = async (step, id, args, want) => {
+    const answer = await page.evaluate(([id, args]) => window.rnlViewer.run(id, args), [id, args]);
+    expect({ step, ...answer }, step).toMatchObject({ step, ...want });
+  };
   const at = (...parts) => pagePath(join(work, ...parts));
   // the folder of the netlist is allowed: a file beside it opens, read from the machine, with no chooser
-  expect(await run("open", { path: at("proj", "sim", "other.sp") })).toMatchObject({ ok: true, used: true });
+  await run("open beside", "open", { path: at("proj", "sim", "other.sp") }, { ok: true, used: true });
   await page.waitForFunction(() => window.viewer.doc?.path.endsWith("other.sp"));
   // a file outside the folders allowed is refused, and asking allows nothing
-  expect(await run("open", { path: at("outside.inc") })).toMatchObject({ ok: false, reason: "refused" });
-  expect(await run("include-folder", { path: at() })).toMatchObject({ ok: false, reason: "refused" });
+  await run("open outside", "open", { path: at("outside.inc") }, { ok: false, reason: "refused" });
+  await run("include the folder above", "include-folder", { path: at() }, { ok: false, reason: "refused" });
   expect(await served(page, join(work, "outside.inc"))).toBe(403);
   // Save As writes a new file where the agent says
-  expect(await run("save-as", { path: at("proj", "sim", "copy.sp") })).toMatchObject({ ok: true, used: true });
+  await run("save as new", "save-as", { path: at("proj", "sim", "copy.sp") }, { ok: true, used: true });
   expect(readFileSync(join(work, "proj", "sim", "copy.sp"), "utf8")).toContain("R9 x 0 9k");
   // a file that is there is kept, and the agent told, until it says to replace it
   writeFileSync(join(work, "proj", "sim", "taken.sp"), "* taken\n");
-  expect(await run("save-as", { path: at("proj", "sim", "taken.sp") })).toMatchObject({ ok: false, reason: "exists" });
+  await run("save as taken", "save-as", { path: at("proj", "sim", "taken.sp") }, { ok: false, reason: "exists" });
   expect(readFileSync(join(work, "proj", "sim", "taken.sp"), "utf8")).toBe("* taken\n");
-  expect(await run("save-as", { path: at("proj", "sim", "taken.sp"), overwrite: true })).toMatchObject({ ok: true });
+  await run("save as taken, replaced", "save-as", { path: at("proj", "sim", "taken.sp"), overwrite: true }, { ok: true });
   expect(readFileSync(join(work, "proj", "sim", "taken.sp"), "utf8")).toContain("R9 x 0 9k");
   // Export Image writes the image there too
-  expect(await run("export-svg", { path: at("proj", "sim", "drawing.svg") })).toMatchObject({ ok: true, used: true });
+  await run("export the image", "export-svg", { path: at("proj", "sim", "drawing.svg") }, { ok: true, used: true });
   expect(readFileSync(join(work, "proj", "sim", "drawing.svg"), "utf8")).toContain("<svg");
   // and no dialog asked the person anything
   await expect(page.locator("dialog.dialog")).toHaveCount(0);
+});
+
+test("--agent-control: an agent with only a shell runs the page's commands through the program, with the token it printed", async ({ page }) => {
+  server.kill();
+  ({ child: server, base, address } = await start("--agent-control", join(work, "proj", "sim", "top.sp")));
+  const printed = /^control: (http:\/\/127\.0\.0\.1:\d+\/control) token=([0-9a-f]{64})$/m.exec(output);
+  expect(printed, output).not.toBeNull();
+  const [, url, token] = printed;
+  const ask = async (body, key = token) => {
+    const response = await fetch(url, { method: "POST", headers: { "X-RNL-Control": key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, answer: await response.json() };
+  };
+  // with no page open, a request is refused at once
+  expect(await ask({ list: true })).toMatchObject({ status: 409, answer: { reason: "no-page" } });
+  await open(page);
+  // (the page asks for requests once it has started)
+  await expect.poll(async () => (await ask({ list: true })).status).toBe(200);
+  // the session's key is not the token, and the page holds no token
+  expect((await ask({ list: true }, "0".repeat(64))).status).toBe(403);
+  expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }) + document.documentElement.outerHTML)).not.toContain(token);
+  // the page's commands, one run with its answer, which the person sees, and the state
+  const { answer: list } = await ask({ list: true });
+  expect(list.result.find((c) => c.id === "toggle-usages")).toMatchObject({ agent: "run" });
+  expect(await ask({ command: "toggle-usages" })).toEqual({ status: 200, answer: { ok: true, result: null } });
+  expect(await page.evaluate(() => window.viewer.checked("toggle-usages"))).toBe(true);
+  await expect(page.locator("#note")).toHaveText("An agent ran Show Usages.");
+  expect((await ask({ state: true })).answer).toMatchObject({ ok: true, result: { file: { name: "top.sp" } } });
+  // a path, by the page's own rules: refused outside the folders allowed
+  expect((await ask({ command: "open", args: { path: pagePath(join(work, "outside.inc")) } })).answer).toMatchObject({ ok: false, reason: "refused" });
+  // the program's own client: the token in the environment, the answer as JSON, and whether it was done in its status
+  const client = (...args) => spawnSync(exe, ["--control", url, ...args], { env: { ...process.env, RNL_VIEWER_CONTROL: token }, encoding: "utf8" });
+  const shown = client("--state");
+  expect(shown.status, shown.stderr).toBe(0);
+  expect(JSON.parse(shown.stdout)).toMatchObject({ ok: true, result: { file: { name: "top.sp" } } });
+  const off = client("toggle-usages");
+  expect(off.status, off.stderr).toBe(0);
+  expect(await page.evaluate(() => window.viewer.checked("toggle-usages"))).toBe(false);
+  const refused = client("open", "--arg", `path=${pagePath(join(work, "outside.inc"))}`);
+  expect(refused.status).toBe(1);
+  expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, reason: "refused" });
+  expect(spawnSync(exe, ["--control", url, "--state"], { env: { ...process.env, RNL_VIEWER_CONTROL: "" }, encoding: "utf8" }).status).toBe(2);
 });

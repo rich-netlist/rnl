@@ -136,6 +136,7 @@ Both show the licence in [`LICENSE.txt`](LICENSE.txt) and install it next to the
 - **`--no-browser`**: the first line printed is the address, which works once. An agent shows it in its browser panel. Nothing stops the program then but Ctrl-C, or the end of its process.
 - **Without it**: the system's default browser opens the page, and the program stops once the page has said nothing for three minutes.
 - **The other options**: `--port`, `--reload-on-change`, `--allow`, `--site`, `--settings`; `--serve --help` lists them.
+- **`--agent-control`**: an agent that has only a shell runs the page's commands through the program. The address and a token of their own are printed on a line `control: URL token=TOKEN`, and `rnl-viewer --control URL COMMAND` asks it, with the token in `$RNL_VIEWER_CONTROL` ([The agent API](../viewer-ui/README.md#the-agent-api)). Off unless asked for.
 - **What it shares with the window**: it keeps the window's settings (`settings.json` in the app's configuration folder, kept per key, so that both can be open), and finds the public packages where the window finds them.
 - **On Windows**: the app is a program of the GUI subsystem. Output to a pipe or a file that started it, an agent's, is written as it is. Started from a console's shell, it writes to that console: the shell does not wait for it, so the prompt and its lines may mix, and its process number is printed.
 
