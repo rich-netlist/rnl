@@ -9,6 +9,7 @@
 // Viewer is a GUI application, including local fast/debug builds. The CLI keeps its console.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod agent;
 mod comments;
 mod core_thread;
 mod export;
@@ -86,7 +87,7 @@ fn file_argument(args: impl IntoIterator<Item = OsString>) -> Option<OsString> {
             args.next();
             continue;
         }
-        if !arg.to_string_lossy().starts_with(DEVTOOLS_SWITCH) {
+        if arg != agent::FLAG && !arg.to_string_lossy().starts_with(DEVTOOLS_SWITCH) {
             return Some(arg);
         }
     }
@@ -196,6 +197,7 @@ async fn save_file_as(
     let to = chosen.into_path().map_err(|e| e.to_string())?;
     files::save_as(entry.as_deref().map(std::path::Path::new), &to, &text, encoding.unwrap_or_default())?;
     window.state::<Watcher>().wrote(&to);
+    agent::allow_file(window.app_handle(), &to);
     Ok(Some(to.to_string_lossy().into_owned()))
 }
 
@@ -237,7 +239,9 @@ async fn pick_file(window: WebviewWindow) -> Option<String> {
         .add_filter(menu::text(window.app_handle(), "Netlists and packages"), &NETLISTS[..])
         .add_filter(menu::text(window.app_handle(), "All files"), &["*"]);
     let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file()).await.ok()??;
-    picked.into_path().ok().map(|p| p.to_string_lossy().into_owned())
+    let path = picked.into_path().ok()?;
+    agent::allow_file(window.app_handle(), &path);
+    Some(path.to_string_lossy().into_owned())
 }
 
 /// The file named on the command line, if any.
@@ -245,12 +249,12 @@ async fn pick_file(window: WebviewWindow) -> Option<String> {
 fn initial_file(app: AppHandle) -> Option<String> {
     #[cfg(target_os = "macos")]
     if let Some(path) = macos::initial(&app) {
+        agent::allow_file(&app, std::path::Path::new(&path));
         return Some(path);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
     let arg = file_argument(std::env::args_os().skip(1))?;
     let path = std::path::absolute(PathBuf::from(arg)).ok()?;
+    agent::allow_file(&app, &path);
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -284,7 +288,7 @@ fn main() {
     if serve::asked(std::env::args_os().skip(1)) {
         return serve::main(context());
     }
-    // and the client that asks a program in serve mode to run a command of its page (serve.rs)
+    // and the client that asks a viewer to run a command of its page (serve.rs)
     if serve::control_asked(std::env::args_os().skip(1)) {
         serve::control();
     }
@@ -322,9 +326,16 @@ fn main() {
         .manage(Watcher::default())
         .manage(menu::Drawn::default())
         .manage(reading::KeptTexts::default())
+        .manage(agent::Scope::default())
         .manage(startup)
         .setup(|app| {
             public_packages::init(app.handle());
+            let control = if agent::asked(std::env::args_os().skip(1)) {
+                agent::start(app.handle())?
+            } else {
+                agent::WindowControl::default()
+            };
+            app.manage(control);
             // the files of the document shown, looked at once a second (rnl_viewer_files::watch)
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -340,8 +351,20 @@ fn main() {
                 let _ = app.emit_to("main", "menu", id);
             }
         })
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(control) = webview.try_state::<agent::WindowControl>() {
+                    agent::page_left(&control);
+                }
+            }
+        })
         // the window that is asked to close with changes not saved stays, and the page asks the user
         .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                if let Some(control) = window.try_state::<agent::WindowControl>() {
+                    agent::page_left(&control);
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<Unsaved>().unsaved() {
                     api.prevent_close();
@@ -351,6 +374,13 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             core_build_info,
+            agent::control_start,
+            agent::control_next,
+            agent::control_done,
+            agent::agent_path,
+            agent::agent_include,
+            agent::agent_save_as,
+            agent::agent_write,
             reading::reading_core,
             reading::read_outline,
             reading::read_file,
@@ -409,6 +439,7 @@ fn main() {
             solve::solver_table,
             solve::check_solver_settings,
             solve::cancel_solve,
+            solve::agent_save_solved,
             solve::save_solved_copy
         ])
         .build(context)

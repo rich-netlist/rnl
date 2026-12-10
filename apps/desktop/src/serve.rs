@@ -42,7 +42,7 @@ usage: rnl-viewer --serve [OPTIONS] [FILE]...
 usage: rnl-viewer --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
        rnl-viewer --control URL --list | --state
 
-  asks the program at URL, started with --serve --agent-control, to run a command of its page (--list
+  asks the viewer at URL, started with --agent-control in window or serve mode, to run a command (--list
   lists them, --state tells the page's state), with the token in $RNL_VIEWER_CONTROL or --token TOKEN,
   and prints the page's answer as JSON. --arg gives an argument as text (true and false as such),
   --json as JSON. The page runs one request at a time; one that shows a dialog answers with what it asks.
@@ -55,12 +55,12 @@ pub fn asked(mut args: impl Iterator<Item = OsString>) -> bool {
     args.next().is_some_and(|first| first == FLAG)
 }
 
-/// Whether the command line asks a program in serve mode to run a command of its page: `--control` first.
+/// Whether the command line asks a viewer to run a command of its page: `--control` first.
 pub fn control_asked(mut args: impl Iterator<Item = OsString>) -> bool {
     args.next().is_some_and(|first| first == rnl_viewer_serve::cli::CONTROL)
 }
 
-/// Ask a program in serve mode, started with `--agent-control`, to run a command of its page, as the command line after
+/// Ask a viewer started with `--agent-control` to run a command of its page, as the command line after
 /// `--control` says, print its answer, and end the process (rnl-viewer-serve `cli::control_client`).
 pub fn control() -> ! {
     #[cfg(windows)]
@@ -117,7 +117,7 @@ pub fn main<R: tauri::Runtime>(context: tauri::Context<R>) {
 
 /// The output of a program of the Windows GUI subsystem, which has no console of its own.
 #[cfg(windows)]
-mod console {
+pub(crate) mod console {
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
     use windows_sys::Win32::System::Console::{

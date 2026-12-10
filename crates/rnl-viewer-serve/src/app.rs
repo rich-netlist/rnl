@@ -46,7 +46,7 @@ use rnl_viewer_files::watch::Watcher;
 pub const MAX_BODY: usize = 512 * 1024 * 1024;
 
 /// The most any other request may carry: a path, a setting.
-const MAX_SMALL_BODY: usize = 1024 * 1024;
+const MAX_SMALL_BODY: usize = crate::control::MAX_BODY;
 
 /// The most that the bodies being read at one moment may add up to, so that a few requests together cannot fill the memory of
 /// a machine that is shared.
@@ -133,12 +133,8 @@ pub fn admit(app: &App, request: &Request) -> Result<usize, Response> {
         return Err(Response::error(405, "GET, HEAD, POST and PUT only"));
     }
     // (an agent's request: with the token of the control, and not the session's key, which the page alone has)
-    if is_control(&request.path) {
-        return match &app.control {
-            None => Err(Response::error(403, "agent control is not on: start the program with --agent-control")),
-            Some(control) if control.token_ok(request.header("x-rnl-control").unwrap_or("")) => Ok(MAX_SMALL_BODY),
-            Some(_) => Err(Response::error(403, "the control token is not this program's")),
-        };
+    if crate::control::is_route(&request.path) {
+        return crate::control::admit(app.control.as_ref(), request);
     }
     if request.path == "/__start" || !is_protected(&request.path) {
         return Ok(0);
@@ -164,11 +160,6 @@ pub fn admit(app: &App, request: &Request) -> Result<usize, Response> {
             MAX_SMALL_BODY
         },
     )
-}
-
-/// Whether a path is of an agent's control (`--agent-control`): what it asks, and its answers.
-fn is_control(path: &str) -> bool {
-    path == "/control" || path == "/control/result"
 }
 
 /// Whether a path is of what reads or writes the user's files, or solves.
@@ -242,11 +233,8 @@ pub fn handle(app: &App, request: &Request, stream: &TcpStream) -> Response {
     if request.path == "/__start" {
         return start(app, request);
     }
-    if let (true, Some(control)) = (is_control(&request.path), &app.control) {
-        return match agent_control(app, control, request) {
-            Ok(response) => response,
-            Err(Failure(status, message)) => Response::error(status, &message),
-        };
+    if let (true, Some(control)) = (crate::control::is_route(&request.path), &app.control) {
+        return crate::control::respond(control, request, app.quiet_for(), || {});
     }
     if !is_protected(&request.path) {
         return page(app, request);
@@ -331,43 +319,6 @@ fn page_query_ok(query: &str) -> bool {
         }
     }
     shell
-}
-
-/// An agent's request (control.rs): what it asks the page, queued and waited for, or the answer of one asked before.
-fn agent_control(app: &App, control: &crate::control::Control, request: &Request) -> Result<Response, Failure> {
-    use crate::control::{Answer, WAIT};
-    let answered = |answer: Answer| match answer {
-        Answer::Done(value) => Response::json(200, &value),
-        Answer::Pending(id) => Response::json(202, &json!({ "id": id, "pending": true })),
-    };
-    match (request.path.as_str(), request.method.as_str()) {
-        ("/control", "POST") => {
-            let body: serde_json::Value = json_body(request)?;
-            let asked = crate::control::request(&body).map_err(bad)?;
-            match control.ask(asked, WAIT, app.quiet_for()) {
-                Ok(answer) => Ok(answered(answer)),
-                Err(refused) => {
-                    let (status, reason, message) = refused.said();
-                    Ok(Response::json(status, &json!({ "error": message, "reason": reason })))
-                }
-            }
-        }
-        ("/control/result", "GET" | "HEAD") => {
-            let id =
-                request.param("id").and_then(|i| i.parse().ok()).ok_or_else(|| bad("id is the number of a request"))?;
-            match control.answer(id, WAIT, app.quiet_for()) {
-                Some(answer) => Ok(answered(answer)),
-                None => Err(Failure(
-                    404,
-                    format!(
-                        "no request {id}: it was never asked, or its answer was kept {} s",
-                        crate::control::KEPT.as_secs()
-                    ),
-                )),
-            }
-        }
-        _ => Err(Failure(405, "POST /control, and GET /control/result?id=".into())),
-    }
 }
 
 fn json_body<T: for<'de> Deserialize<'de>>(request: &Request) -> Result<T, Failure> {

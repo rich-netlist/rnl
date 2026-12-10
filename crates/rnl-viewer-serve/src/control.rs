@@ -15,10 +15,17 @@
 //! command the page runs for it keeps the page's own rules (the folders allowed: a path is the program's to check).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::io;
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+
+use crate::http::{self, Rejected, Request, Response};
+
+pub(crate) const MAX_BODY: usize = 1024 * 1024;
 
 /// How long an agent's request waits for its answer before the agent is told to ask for it again.
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -65,6 +72,7 @@ struct State {
     pages_waiting: usize,
     /// When a page last asked for the next one.
     last_asked: Option<Instant>,
+    window_ready: bool,
 }
 
 struct Running {
@@ -97,9 +105,7 @@ impl Refused {
     /// The status to answer with, the reason as a word, and why, in words.
     pub fn said(&self) -> (u16, &'static str, &'static str) {
         match self {
-            Refused::NoPage => {
-                (409, "no-page", "no page of the viewer is open to run it: open the address the program printed")
-            }
+            Refused::NoPage => (409, "no-page", "no viewer page is ready to run the command"),
             Refused::Full => (429, "full", "16 requests wait already: ask again when one is answered"),
             Refused::TooFast => (429, "too-fast", "10 requests came in the last second: ask again in a moment"),
         }
@@ -129,11 +135,23 @@ impl Control {
 
     /// An agent's request (`request`, as the page takes it): queued for the page, and its answer waited for up to `wait`.
     /// `quiet` is the seconds since the page last said it was open (`App::quiet_for`).
-    pub fn ask(&self, request: Value, wait: Duration, quiet: Option<u64>) -> Result<Answer, Refused> {
+    #[cfg(test)]
+    fn ask(&self, request: Value, wait: Duration, quiet: Option<u64>) -> Result<Answer, Refused> {
+        self.ask_notifying(request, wait, quiet, || {})
+    }
+
+    fn ask_notifying(
+        &self,
+        request: Value,
+        wait: Duration,
+        quiet: Option<u64>,
+        notify: impl FnOnce(),
+    ) -> Result<Answer, Refused> {
         let now = Instant::now();
         let mut state = self.lock();
         tidy(&mut state, now, quiet);
-        let page = state.pages_waiting > 0
+        let page = state.window_ready
+            || state.pages_waiting > 0
             || state.running.is_some()
             || state.last_asked.is_some_and(|t| now.duration_since(t) <= NO_PAGE_AFTER);
         if !page || quiet.is_some_and(|q| q > PAGE_GONE) {
@@ -153,7 +171,33 @@ impl Control {
         state.waiting.push_back((id, request));
         state.taken.push_back(now);
         self.changed.notify_all();
-        Ok(self.wait_for(state, id, wait))
+        drop(state);
+        notify();
+        Ok(self.wait_for(self.lock(), id, wait))
+    }
+
+    /// A native page is available after installing its event listener. A navigation or close drops its requests.
+    pub fn window_ready(&self, ready: bool) {
+        let mut state = self.lock();
+        state.window_ready = ready;
+        if !ready {
+            let running = state.running.take().map(|r| r.id);
+            let lost: Vec<_> = running.into_iter().chain(state.waiting.drain(..).map(|(id, _)| id)).collect();
+            let now = Instant::now();
+            for id in lost {
+                state.answers.insert(id, (now, failure("failed", "the viewer window closed or reloaded")));
+            }
+            self.changed.notify_all();
+        }
+    }
+
+    /// Take the next command after a native event. Redundant notifications leave the running command alone.
+    pub fn window_next(&self) -> Option<(u64, Value)> {
+        let mut state = self.lock();
+        if !state.window_ready {
+            return None;
+        }
+        take_next(&mut state, "window")
     }
 
     /// The answer of the request `id`, waited for up to `wait`; None for a request the program does not have (never asked,
@@ -198,11 +242,8 @@ impl Control {
         let next = loop {
             let now = Instant::now();
             tidy(&mut state, now, quiet);
-            if state.running.is_none() {
-                if let Some((id, request)) = state.waiting.pop_front() {
-                    state.running = Some(Running { id, page: page.to_string() });
-                    break Some((id, request));
-                }
+            if let Some(next) = take_next(&mut state, page) {
+                break Some(next);
             }
             if now >= deadline {
                 break None;
@@ -226,6 +267,130 @@ impl Control {
         self.changed.notify_all();
         true
     }
+}
+
+fn take_next(state: &mut State, page: &str) -> Option<(u64, Value)> {
+    if state.running.is_some() {
+        return None;
+    }
+    let (id, request) = state.waiting.pop_front()?;
+    state.running = Some(Running { id, page: page.to_string() });
+    Some((id, request))
+}
+
+pub(crate) fn is_route(path: &str) -> bool {
+    matches!(path, "/control" | "/control/result")
+}
+
+pub(crate) fn admit(control: Option<&Control>, request: &Request) -> Result<usize, Response> {
+    match control {
+        None => Err(Response::error(403, "agent control is not on: start the program with --agent-control")),
+        Some(control) if control.token_ok(request.header("x-rnl-control").unwrap_or("")) => Ok(MAX_BODY),
+        Some(_) => Err(Response::error(403, "the control token is not this program's")),
+    }
+}
+
+/// The HTTP control protocol shared by the browser and the desktop window.
+pub(crate) fn respond(control: &Control, request: &Request, quiet: Option<u64>, notify: impl FnOnce()) -> Response {
+    let answered = |answer| match answer {
+        Answer::Done(value) => Response::json(200, &value),
+        Answer::Pending(id) => Response::json(202, &json!({ "id": id, "pending": true })),
+    };
+    match (request.path.as_str(), request.method.as_str()) {
+        ("/control", "POST") => {
+            if !request.header("content-type").is_some_and(|c| c.to_ascii_lowercase().starts_with("application/json")) {
+                return Response::error(415, "the body is JSON");
+            }
+            let body = match serde_json::from_slice(&request.body) {
+                Ok(body) => body,
+                Err(e) => return Response::error(400, &format!("the body is not what is asked: {e}")),
+            };
+            let asked = match self::request(&body) {
+                Ok(asked) => asked,
+                Err(e) => return Response::error(400, &e),
+            };
+            match control.ask_notifying(asked, WAIT, quiet, notify) {
+                Ok(answer) => answered(answer),
+                Err(refused) => {
+                    let (status, reason, message) = refused.said();
+                    Response::json(status, &json!({ "error": message, "reason": reason }))
+                }
+            }
+        }
+        ("/control/result", "GET" | "HEAD") => {
+            let Some(id) = request.param("id").and_then(|i| i.parse().ok()) else {
+                return Response::error(400, "id is the number of a request");
+            };
+            match control.answer(id, WAIT, quiet) {
+                Some(answer) => answered(answer),
+                None => Response::error(
+                    404,
+                    &format!("no request {id}: it was never asked, or its answer was kept {} s", KEPT.as_secs()),
+                ),
+            }
+        }
+        _ => Response::error(405, "POST /control, and GET /control/result?id="),
+    }
+}
+
+/// Start a loopback listener for a native window. It serves only the two agent routes; the webview receives a
+/// notification via `notify` and uses the in-process queue. The caller prints the returned address and token.
+pub fn listen_window(control: Arc<Control>, notify: impl Fn() + Send + Sync + 'static) -> io::Result<u16> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = listener.local_addr()?.port();
+    let notify = Arc::new(notify);
+    let active = Arc::new(AtomicUsize::new(0));
+    std::thread::Builder::new().spawn(move || {
+        for stream in listener.incoming().flatten() {
+            // Leave space for clients retrieving a result even when the command queue is full.
+            if active.fetch_add(1, Ordering::Relaxed) >= 2 * QUEUE {
+                active.fetch_sub(1, Ordering::Relaxed);
+                continue;
+            }
+            let (control, notify, running) = (control.clone(), notify.clone(), active.clone());
+            if std::thread::Builder::new()
+                .spawn(move || {
+                    window_request(stream, &control, || notify());
+                    running.fetch_sub(1, Ordering::Relaxed);
+                })
+                .is_err()
+            {
+                active.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    })?;
+    Ok(port)
+}
+
+fn window_request(mut stream: TcpStream, control: &Control, notify: impl FnOnce()) {
+    let mut head_only = false;
+    let response = (|| {
+        let head = http::read_head(&mut stream).map_err(rejected)?;
+        head_only = head.request.method == "HEAD";
+        if !crate::security::host_ok(head.request.header("host").unwrap_or("")) {
+            return Err(Response::error(
+                403,
+                "this address is not the program's own: it is for 127.0.0.1 and localhost",
+            ));
+        }
+        if !is_route(&head.request.path) {
+            return Err(Response::error(404, "this listener serves agent control only"));
+        }
+        if !matches!(head.request.method.as_str(), "GET" | "HEAD" | "POST") {
+            return Err(Response::error(405, "POST /control, and GET /control/result?id="));
+        }
+        if head.length > admit(Some(control), &head.request)? {
+            return Err(Response::error(413, "the body is too large"));
+        }
+        let request = http::read_body(&mut stream, head).map_err(rejected)?;
+        Ok(respond(control, &request, None, notify))
+    })()
+    .unwrap_or_else(|response| response);
+    let _ = http::write_response_within(&mut stream, &response, head_only, Duration::from_secs(5), false);
+}
+
+fn rejected(Rejected(status, why): Rejected) -> Response {
+    Response::error(status, why)
 }
 
 /// Forget the answers kept long enough, and answer the request run by a page that is closed.
@@ -378,6 +543,52 @@ mod tests {
         let control = Arc::new(Control::new().0);
         assert_eq!(control.next("p", NOW, Some(0)), None);
         control
+    }
+
+    #[test]
+    fn a_window_reload_completes_its_running_and_waiting_requests_as_failed() {
+        let control = Control::new().0;
+        control.window_ready(true);
+        assert_eq!(control.ask(json!({ "state": true }), NOW, None), Ok(Answer::Pending(1)));
+        assert_eq!(control.ask(json!({ "list": true }), NOW, None), Ok(Answer::Pending(2)));
+        assert_eq!(control.window_next(), Some((1, json!({ "state": true }))));
+        assert_eq!(control.window_next(), None);
+        control.window_ready(false);
+        for id in [1, 2] {
+            let Some(Answer::Done(answer)) = control.answer(id, NOW, None) else { panic!("request {id} was lost") };
+            assert_eq!(answer["ok"], false);
+        }
+        assert_eq!(control.ask(json!({ "state": true }), NOW, None), Err(Refused::NoPage));
+        assert!(!control.done(1, json!({ "ok": true })));
+        control.window_ready(true);
+        assert_eq!(control.window_next(), None);
+    }
+
+    #[test]
+    fn native_listener_uses_the_control_protocol_and_exposes_no_browser_routes() {
+        let (control, token) = Control::new();
+        let control = Arc::new(control);
+        let page = control.clone();
+        let port = listen_window(control.clone(), move || {
+            let (id, request) = page.window_next().unwrap();
+            assert!(page.done(id, json!({ "ok": true, "result": request })));
+        })
+        .unwrap();
+        let address = format!("127.0.0.1:{port}");
+        let (status, response) = send(&address, "POST", "/control", &token, Some(&json!({ "list": true }))).unwrap();
+        assert_eq!(status, 409);
+        assert_eq!(response["reason"], "no-page");
+        control.window_ready(true);
+        assert_eq!(send(&address, "POST", "/control", "wrong", Some(&json!({ "list": true }))).unwrap().0, 403);
+        assert_eq!(send(&address, "OPTIONS", "/control", &token, None).unwrap().0, 405);
+        assert_eq!(send(&address, "GET", "/api/session", &token, None).unwrap().0, 404);
+        let (status, response) = send(&address, "POST", "/control", &token, Some(&json!({ "list": true }))).unwrap();
+        assert_eq!(status, 200);
+        let answer = json!({ "ok": true, "result": { "list": true } });
+        assert_eq!(response, answer);
+        let (status, response) = send(&address, "GET", "/control/result?id=1", &token, None).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(response, answer);
     }
 
     #[test]

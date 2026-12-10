@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rnl_runtime::host::Binding;
 use rnl_viewer_files::library;
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// What a reading, a solve or an image of a unit takes besides its files, as the page gives it from the manifest
@@ -96,6 +96,7 @@ pub async fn pick_library(window: WebviewWindow) -> Result<Option<LibraryFolder>
     tauri::async_runtime::spawn_blocking(move || {
         let Some(chosen) = dialog.blocking_pick_folder() else { return Ok(None) };
         let dir = chosen.into_path().map_err(|e| e.to_string())?;
+        crate::agent::allow_folder(window.app_handle(), &dir);
         Ok(Some(folder_candidates(&dir)))
     })
     .await

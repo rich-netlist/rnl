@@ -20,6 +20,11 @@ pub fn load_settings(app: AppHandle, state: State<'_, Settings>, legacy: Map<Str
         let dir = std::env::var_os("RNL_VIEWER_TEST_CONFIG_DIR").map(PathBuf::from).unwrap_or(dir);
         let path = dir.join("settings.json");
         let values = settings::load(&path, legacy)?;
+        if let Some(paths) = values.get("search-paths").and_then(Value::as_array) {
+            for dir in paths.iter().filter_map(Value::as_str) {
+                crate::agent::allow_folder(&app, std::path::Path::new(dir));
+            }
+        }
         *state = Some((path, values));
     }
     let (path, values) = state.as_ref().unwrap();

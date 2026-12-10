@@ -90,3 +90,81 @@ test("Open Project writes no file outside the chosen folder, nor any before a fo
   });
   expect(recorded).toEqual([]);
 });
+
+test("the desktop listens for agent requests and keeps a notification received during an empty take", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  const result = await page.evaluate(async () => {
+    let notify, enable = false, took = 0, removed = 0, answer;
+    const calls = [];
+    window.__TAURI__ = {
+      event: { listen: async (name, handler) => {
+        calls.push(name);
+        notify = handler;
+        return () => { removed++; };
+      } },
+      core: { invoke: async (command, args) => {
+        calls.push(command);
+        if (command === "control_start") return enable;
+        if (command === "control_next") {
+          if (took++ === 0) {
+            notify();
+            return null;
+          }
+          return { id: 1, request: { state: true } };
+        }
+        if (command === "control_done") answer = args;
+      } },
+    };
+    const desktop = (await import("../shells/desktop.js")).default;
+    const off = await desktop.controlStart();
+    enable = true;
+    const on = await desktop.controlStart();
+    const next = await desktop.controlNext();
+    await desktop.controlDone(next.id, { ok: true, result: null });
+    return { off, on, removed, calls, next, answer };
+  });
+  expect(result).toEqual({
+    off: false, on: true, removed: 1,
+    calls: ["agent-control-queued", "control_start", "agent-control-queued", "control_start", "control_next", "control_next", "control_done"],
+    next: { id: 1, request: { state: true } },
+    answer: { id: 1, answer: { ok: true, result: null } },
+  });
+});
+
+test("an agent export uses the checked path and replaces a file only when asked", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  const result = await page.evaluate(async () => {
+    const calls = [];
+    const path = "C:/project/diagram 1.svg";
+    window.__TAURI__ = { core: { invoke: async (command, args, options) => {
+      calls.push({ command, args, options });
+      if (command === "agent_path") return path;
+      if (command === "agent_write") return options.headers.overwrite === "1" ? { path } : { exists: path };
+    } } };
+    const desktop = (await import("../shells/desktop.js")).default;
+    const checked = await desktop.agentPath("C:/project/./diagram 1.svg", "write");
+    const image = new Blob(["<svg/>"]);
+    desktop.agentChoose(checked, false);
+    const refused = await desktop.saveImage("diagram.svg", image, "svg");
+    const first = desktop.agentChosen();
+    desktop.agentChoose(checked, true);
+    const written = await desktop.saveImage("diagram.svg", image, "svg");
+    const second = desktop.agentChosen();
+    await desktop.saveImage("diagram.svg", image, "svg");
+    return { refused, first, written, second, calls: calls.map(({ command, args, options }) =>
+      command === "agent_path" ? [command, args] : [command, options.headers]) };
+  });
+  const path = "C:/project/diagram 1.svg";
+  const encoded = encodeURIComponent(path);
+  expect(result).toEqual({
+    refused: null, first: { used: true, exists: path },
+    written: path, second: { used: true, exists: null },
+    calls: [
+      ["agent_path", { path: "C:/project/./diagram 1.svg", kind: "write" }],
+      ["agent_write", { path: encoded, overwrite: "0" }],
+      ["agent_write", { path: encoded, overwrite: "0" }],
+      ["agent_write", { path: encoded, overwrite: "1" }],
+      ["save_image", { name: "diagram.svg", kind: "svg" }],
+    ],
+  });
+});
