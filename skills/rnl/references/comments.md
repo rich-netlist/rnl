@@ -85,5 +85,13 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
 
 - `anchor` is a reference, name or net of the circuit shown, such as `"#R1"`, `"#R1:1"` (a pin), `"&vout"` or `"%dp1"`; `null` for the level; left out, the object selected.
 - `by` is the agent's own name. Left out, the comment has none. The page never signs an agent's comment with the person's name.
+- `marks` draws the comment's marks: a list of statements, as in the body of a comment record, with points in the coordinates of the circuit shown, as `rnl view` gives the objects' places. The core makes them offsets from where the anchor is drawn. A statement that is not a mark, a point that is not two numbers, or an anchor with no position is refused, and nothing is written.
+
+  ```js
+  await window.rnlViewer.run("comment-selection", {
+    text: "R2 is too close to R3", anchor: "#R2", by: "agent",
+    marks: ["@RECTANGLE {(6, -2) (10, 2)}", '@LINE(arrow="end") {(11, -5) (16, 0)}'],
+  });
+  ```
 - The comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Nothing is asked and no card is shown. A refusal comes back as `{ ok: false, reason, message }`; `result` is `null` when nothing was written because the netlist changed meanwhile: run it again.
 - To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page reads it again by itself and shows the change.

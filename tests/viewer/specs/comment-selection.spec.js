@@ -160,7 +160,25 @@ for (const platform of ["desktop", "web"]) {
       await expect(float(page)).toBeHidden();
       const listed = await page.evaluate(() => window.rnlViewer.commands().find((c) => c.id === "comment-selection"));
       expect(listed.agent).toBe("args");
-      expect(listed.args).toEqual({ text: "string", anchor: "any?", by: "string?" });
+      expect(listed.args).toEqual({ text: "string", anchor: "any?", by: "string?", marks: "any?" });
+    });
+
+    test("an agent's marks go with its comment in the coordinates of the level; marks not a list of statements are refused first", async ({ page, viewer }) => {
+      await viewer.open("comments-04", { platform });
+      const run = (args) => page.evaluate((a) => window.rnlViewer.run("comment-selection", a), args);
+      expect((await run({ text: "Too close", anchor: "#R2", by: "agent", marks: [" @RECTANGLE {(6, -2) (10, 2)} ", '@LINE(arrow="end") {(11, -5) (16, 0)}'] })).ok).toBe(true);
+      expect(await ops(viewer)).toEqual([{
+        op: "add-comment", anchor: "#R2", text: "Too close", by: "agent", marks_at: "scene",
+        marks: ["@RECTANGLE {(6, -2) (10, 2)}", '@LINE(arrow="end") {(11, -5) (16, 0)}'],
+      }]);
+      // no marks, or an empty list, write none and no marks_at
+      expect((await run({ text: "plain", anchor: null, marks: [] })).ok).toBe(true);
+      expect((await ops(viewer)).at(-1)).toEqual({ op: "add-comment", text: "plain" });
+      for (const marks of ["@RECTANGLE {(0, 0) (1, 1)}", [1, 2], [""], Array(101).fill("(0, 0) @CIRCLE(radius=1)")]) {
+        const refused = await run({ text: "x", marks });
+        expect(refused).toMatchObject({ ok: false, message: "The marks are a list of at most 100 statements, such as @RECTANGLE {(0, 0) (4, 2)}." });
+      }
+      expect(await ops(viewer)).toHaveLength(2);
     });
 
     test("a pin is named by its own reference, a net by &, a named usage by its name", async ({ page, viewer }) => {

@@ -142,13 +142,19 @@ export async function addComment(card, about, text) {
   return done;
 }
 
+/** The most marks an agent's comment has, and the most characters of one. */
+export const MAX_AGENT_MARKS = 100;
+const MAX_MARK = 2000;
+
 /**
- * Comment on Selection: a new comment about the object selected, or about the level shown when nothing is, with no
- * marks, written in a card (comment-float.js). `text` given, as an agent's command gives it, writes it without a card:
- * `anchor` a reference such as "#R1", or null for the level, the object selected when left out; `by` the agent's own
- * name, none when left out: an agent's comment never takes the person's. Resolves to what `writeComment` gave.
+ * Comment on Selection: a new comment about the object selected, or about the level shown when nothing is, written in
+ * a card (comment-float.js). `text` given, as an agent's command gives it, writes it without a card: `anchor` a
+ * reference such as "#R1", or null for the level, the object selected when left out; `by` the agent's own name, none
+ * when left out: an agent's comment never takes the person's; `marks` its marks, statements such as
+ * `@RECTANGLE {(6, -2) (10, 2)}` in the coordinates of the level, which the core makes offsets from where the anchor is
+ * drawn (`marks_at: "scene"`), and checks. Resolves to what `writeComment` gave.
  */
-export async function commentOnSelection({ text, anchor, by } = {}) {
+export async function commentOnSelection({ text, anchor, by, marks } = {}) {
   if (!doc) return null;
   if (anchor !== undefined && anchor !== null && typeof anchor !== "string") throw new Error("The anchor is a reference such as #R1, or null for the level.");
   // the object selected is one of the level shown, where the comment goes
@@ -158,7 +164,15 @@ export async function commentOnSelection({ text, anchor, by } = {}) {
     if (!words) throw new Error(m("Write the words of the comment first."));
     if (words.length > MAX_WRITE) throw new Error(m`A comment is at most ${MAX_WRITE} characters long.`);
     const signed = typeof by === "string" ? by.trim().slice(0, 80) : "";
-    return writeComment({ op: { op: "add-comment", ...(about ? { anchor: about } : {}), text: words, ...(signed ? { by: signed } : {}) }, level: current });
+    const drawn = marks ?? [];
+    if (!Array.isArray(drawn) || drawn.length > MAX_AGENT_MARKS || drawn.some((s) => typeof s !== "string" || !s.trim() || s.length > MAX_MARK)) {
+      throw new Error(m`The marks are a list of at most ${MAX_AGENT_MARKS} statements, such as @RECTANGLE {(0, 0) (4, 2)}.`);
+    }
+    return writeComment({
+      op: { op: "add-comment", ...(about ? { anchor: about } : {}), text: words, ...(signed ? { by: signed } : {}), ...(drawn.length ? { marks_at: "scene" } : {}) },
+      level: current,
+      ...(drawn.length ? { marks: drawn.map((s) => s.trim()) } : {}),
+    });
   }
   clearDrawnMark(); // a comment with no mark
   window.dispatchEvent(new CustomEvent("comment-compose", { detail: { about, object: anchor === undefined ? selected : null } }));

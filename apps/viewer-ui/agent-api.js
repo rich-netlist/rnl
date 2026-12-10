@@ -141,11 +141,11 @@ const AGENT_ONLY = {
   /**
    * Comment on Selection, with the words given and no card: a new comment about `anchor`, a reference such as "#R1", or
    * the level for null, or the object selected when it is left out; `by` the agent's own name, none when left out (never
-   * the person's). Gives what was written: `{ id, path, replies }`.
+   * the person's); `marks`, statements in the coordinates of the level. Gives what was written: `{ id, path, replies }`.
    */
-  "comment-selection": async ({ text, anchor, by }) => {
+  "comment-selection": async ({ text, anchor, by, marks }) => {
     if (!doc) return failure("not-found", "No netlist is open.");
-    return done(json(await commentOnSelection({ text, anchor, by })));
+    return done(json(await commentOnSelection({ text, anchor, by, marks })));
   },
   /** Change one of the settings of `SETTINGS`. */
   "set-setting": async ({ key, value }) => {
