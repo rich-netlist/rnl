@@ -107,3 +107,33 @@ test("desktop: a comment file the shell cannot make is said, and nothing is open
   expect((await viewer.calls("sourceForPath")).length).toBe(calls);
   expect(await viewer.calls("editComments")).toEqual([]);
 });
+
+test("desktop: a read-only target offers Save As, and cancelling keeps the original", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  const before = await shown(page);
+  await page.evaluate(() => { window.fakeShell.readOnly = true; });
+  const op = { op: "add-comment", anchor: "#X1", text: "Keep the original" };
+  const unattended = await page.evaluate(async (op) => {
+    try { await (await import("./comment-files.js")).writeComment({ op }); }
+    catch (error) { return error.message; }
+  }, op);
+  expect(unattended).toContain("is read only");
+  expect(await page.evaluate(() => window.rnlViewer.run("save-comment-copy"))).toMatchObject({ ok: false, reason: "refused" });
+
+  const dialog = page.getByRole("dialog", { name: "Save Comment Copy" });
+  const cancelled = write(page, { op, person: true });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(await cancelled).toBeNull();
+  expect(await viewer.calls("saveAs")).toEqual([]);
+  expect(await shown(page)).toEqual(before);
+
+  await page.evaluate(() => {
+    window.fakeShell.savedAs = { name: "04-hierarchy-copy.sp", path: "/copies/04-hierarchy-copy.sp", fixture: "04-hierarchy" };
+  });
+  const copied = write(page, { op, person: true });
+  await dialog.getByRole("button", { name: "Save As" }).click();
+  expect((await copied).path).toContain("04-hierarchy-copy.sp");
+  const saved = await page.evaluate(() => ({ writes: window.fakeShell.writes, copies: window.fakeShell.writesAs }));
+  expect(saved.writes).toEqual([]);
+  expect(saved.copies).toEqual([expect.objectContaining({ name: "04-hierarchy-copy.sp", text: expect.stringContaining("* comment: add-comment") })]);
+});

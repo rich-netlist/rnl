@@ -65,7 +65,7 @@ test('the commands that only an agent runs take arguments, have a label, and are
 
 test('the commands that ask a person for settings, or leave the page, are a person\'s', () => {
   const agentOf = new Map(menuCommands.map((item) => [item.id, item.agent]));
-  for (const id of ['exit', 'about', 'check-updates', 'file-associations', 'solve-settings', 'grid-settings', 'new-window']) {
+  for (const id of ['exit', 'about', 'check-updates', 'file-associations', 'solve-settings', 'grid-settings', 'new-window', 'save-comment-copy']) {
     assert.equal(agentOf.get(id), 'person', id);
   }
   for (const id of ['solve', 'toggle-usages', 'fit', 'reload', 'save']) assert.equal(agentOf.get(id), 'run', id);

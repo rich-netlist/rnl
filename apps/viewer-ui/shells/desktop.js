@@ -389,9 +389,10 @@ export default {
   // decision 0011: the files changed, written where they were read, and the netlist saved as another file
   // a file that is not what was read, because another program changed it, is not written: its name comes back
   save: (source, files, overwrite, encoding) =>
-    invoke("save_files", { entry: source.path, files, overwrite: overwrite === true, encoding }).then((saved) =>
-      saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written },
-    ),
+    invoke("save_files", { entry: source.path, files, overwrite: overwrite === true, encoding }).then((saved) => {
+      if (saved.readOnly) return { readOnly: true };
+      return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
+    }),
   // one change to the comment records of a file of the document (comment-files.js writeComment): the core writes it into
   // the file's text, read as the readings read it, with the edits over the files (comments.rs); the page writes it. A
   // refusal is an Error with the kind's code and name, as the WebAssembly core gives it (client.js).
@@ -409,10 +410,10 @@ export default {
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
   confirmCommentFile: (_source, candidate, netlist, format) => invoke("confirm_comment_file", { candidate, source: netlist, format: format ?? null }),
-  async saveAs(source, saved, encoding) {
-    const to = choice.take();
+  async saveAs(source, saved, encoding, { newOnly = false } = {}) {
+    const to = newOnly ? null : choice.take();
     if (to === null) {
-      return file(await invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding }));
+      return file(await invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding, newOnly }));
     }
     return file(await agentWrite((overwrite) =>
       invoke("agent_save_as", { source: source.path || null, to, text: saved.text, encoding, overwrite })));

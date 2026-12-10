@@ -5,7 +5,7 @@
 // the page tests' own fixture, which has the page freeze what it keeps (viewer.js `freezeKept`)
 import { test, expect } from "../../../tests/viewer/viewer.js";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,6 +201,36 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   expect(refused).toEqual({ code: "RNL8412", name: "writeback-comment-not-found" });
   expect(readFileSync(made, "utf8")).toBe(before);
   expect(readFileSync(top, "utf8")).toBe(netlist);
+});
+
+test("a comment in a read-only netlist is saved as a new file without changing the original", async ({ page }) => {
+  const dir = join(work, "proj", "sim");
+  const original = join(dir, "top.sp"), copy = join(dir, "top-copy.sp");
+  const before = readFileSync(original, "utf8"), mode = statSync(original).mode;
+  chmodSync(original, 0o444);
+  try {
+    await open(page);
+    await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget()?.kind)).toBe("comment-file");
+    const target = page.evaluate(async () => (await import("./comment-files.js")).chooseCommentTarget());
+    const choose = page.getByRole("dialog", { name: "Where New Comments Go" });
+    await choose.getByRole("option", { name: "This netlist, top.sp" }).click();
+    await choose.getByRole("button", { name: "Choose" }).click();
+    expect(await target).toMatchObject({ kind: "netlist" });
+    const change = page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+      op: { op: "add-comment", text: "Local read-only copy" }, person: true,
+    }));
+    await page.getByRole("dialog", { name: "Save Comment Copy" }).getByRole("button", { name: "Save As" }).click();
+    const save = page.getByRole("dialog", { name: "Save As" });
+    await save.getByRole("option", { name: "Save in this folder" }).click();
+    await save.getByRole("button", { name: "Save" }).click();
+    await expect(save.getByRole("textbox")).toHaveValue("top-copy.sp");
+    await save.getByRole("button", { name: "Save" }).click();
+    expect((await change).path).toMatch(/\/top-copy\.sp$/);
+    expect(readFileSync(original, "utf8")).toBe(before);
+    expect(readFileSync(copy, "utf8")).toContain('text="Local read-only copy"');
+  } finally {
+    chmodSync(original, mode);
+  }
 });
 
 test("the comment files of the netlist shown are those of its folder that include it, as the program reads them on disk", async ({ page }) => {

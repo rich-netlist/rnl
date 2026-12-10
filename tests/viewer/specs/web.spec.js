@@ -1680,6 +1680,49 @@ test("?manifest= opens the files of a manifest: its pool and packages, its level
   expect(counts.manifest).toBe(before + 1);
 });
 
+test("a comment in a sealed manifest file downloads a changed copy with a seal notice", async ({ page }) => {
+  await manifestRoutes(page, demoManifest());
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);
+  const before = await shown(page);
+  await expect(page.locator("#manifest-bar")).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget()?.kind)).toBe("comment-file");
+  const target = page.evaluate(async () => (await import("./comment-files.js")).chooseCommentTarget());
+  const choose = page.getByRole("dialog", { name: "Where New Comments Go" });
+  await choose.getByRole("option", { name: "This netlist, top.sp" }).click();
+  await choose.getByRole("button", { name: "Choose" }).click();
+  expect(await target).toMatchObject({ kind: "netlist", writable: false, sealed: true });
+  const write = page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Keep the sealed original" }, person: true,
+  }));
+  const copy = page.getByRole("dialog", { name: "Save Comment Copy" });
+  await expect(copy).toContainText("The copy will no longer match the original file's seal.");
+  if (process.env.RNL_REVIEW_DIR && test.info().project.name === "chromium") {
+    await page.screenshot({ path: path.join(process.env.RNL_REVIEW_DIR, "comment-copy-seal.png") });
+  }
+  const downloaded = page.waitForEvent("download");
+  await copy.getByRole("button", { name: "Download Copy" }).click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("top-copy.sp");
+  expect(fs.readFileSync(await file.path(), "utf8")).toContain('text="Keep the sealed original"');
+  expect(await write).toMatchObject({ path: "top-copy.sp" });
+  expect((await shown(page)).files[0].text).toBe(before.files[0].text);
+});
+
+test("a sealed manifest's default comment file is made in the viewer workspace", async ({ page }) => {
+  await manifestRoutes(page, demoManifest({ level: "(top)" }));
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);
+  const original = await shown(page);
+  const target = () => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
+  await expect.poll(target).toMatchObject({ kind: "comment-file", exists: false });
+  await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Review the manifest" }, person: true,
+  }));
+  const commented = await shown(page);
+  expect(commented.files[0].name).toBe("top.sp.comment.rnl");
+  await expect.poll(async () => (await shown(page)).levels[0].comments?.map((comment) => comment.text)).toContain("Review the manifest");
+  expect(commented.files.find((file) => file.name === "top.sp").text).toBe(original.files[0].text);
+});
+
 test("a file of a manifest whose SHA-256 does not match is named and nothing opens; a missing level is told", async ({ page }) => {
   await manifestRoutes(page, demoManifest(), { "cells/amp.sp": "* changed\n" });
   await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);

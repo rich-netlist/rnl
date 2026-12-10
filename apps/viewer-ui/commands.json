@@ -161,7 +161,8 @@
   ],
   "shortcuts": [
     { "id": "toggle-netlist", "label": "Show Side Panel", "keys": ["Ctrl+B"], "agent": "run" },
-    { "id": "toggle-problems", "label": "Show Problems", "keys": ["Ctrl+Shift+M"], "agent": "run" }
+    { "id": "toggle-problems", "label": "Show Problems", "keys": ["Ctrl+Shift+M"], "agent": "run" },
+    { "id": "save-comment-copy", "label": "Save Comment Copy", "with": "editComments", "agent": "person" }
   ],
   "agent": [
     { "id": "go-level", "label": "Show Circuit", "agent": { "args": { "name": "string" } } },

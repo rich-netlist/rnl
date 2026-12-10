@@ -527,6 +527,7 @@ mod tests {
             name: path.rsplit('/').next().unwrap().into(),
             text: text.into(),
             read: read.map(String::from),
+            copy_if_read_only: false,
         }
     }
 
@@ -548,7 +549,7 @@ mod tests {
             OutputEncoding::Preserve,
         )
         .unwrap();
-        assert_eq!(asked, Saved { written: vec![], changed: vec!["top.sp".into()] });
+        assert_eq!(asked, Saved { changed: vec!["top.sp".into()], ..Saved::default() });
         assert_eq!(std::fs::read(&top).unwrap(), b"R1 a b 2k\r\n.end\r\n");
         // the user said to overwrite
         let done = save_all(

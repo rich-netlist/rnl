@@ -306,33 +306,37 @@ export async function machineShell(machine) {
         method: "POST",
         body: {
           entry: source?.path ?? files[0].path,
-          files: files.map(({ path, name, text, read }) => ({ path, name, text, read })),
+          files: files.map(({ path, name, text, read, copy_if_read_only }) => ({ path, name, text, read, copy_if_read_only })),
           overwrite: overwrite === true,
           encoding: encoding ?? "preserve",
         },
       });
+      if (saved.readOnly) return { readOnly: true };
       return saved.changed?.length ? { changed: saved.changed } : { written: saved.written };
     },
     /** Save As: where the user says, on the machine of the program; the file written is the netlist from then on. */
-    async saveAs(source, file, encoding) {
-      const chosen = await choose({
+    async saveAs(source, file, encoding, { newOnly = false } = {}) {
+      const options = {
         kind: "save",
         start: lastDir,
         name: file.name.split("/").pop(),
         title: m("Save As"),
         action: tr("Save"),
-      });
+      };
+      const chosen = await (newOnly ? machine.choose({ ...options, remember }) : choose(options));
       if (!chosen) return null;
+      if (newOnly) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
       const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve" };
       let written = await api("api/save-as", { method: "POST", body });
       if (written.exists) {
+        if (newOnly) throw new Error(m("Choose a new file name for the comment copy."));
         // a file of that name is there: nothing was written, and the user says whether it is to be replaced
         const replace = await replaces(written.exists, () => offer({ title: m("Save As"), paragraphs: [m`${written.exists} exists already. Replace it?`], action: tr("Replace") }));
         if (!replace) return null;
         written = await api("api/save-as", { method: "POST", body: { ...body, overwrite: true } });
       }
       // (an agent writes below a folder allowed already, which the program looks at)
-      if (!choice.active) await api("api/open", { method: "POST", body: { path: written.path } });
+      if (newOnly || !choice.active) await api("api/open", { method: "POST", body: { path: written.path } });
       return machineSource(written.path);
     },
     /** Add PATH: a folder of the machine of the program, chosen as Include Folder's is. */

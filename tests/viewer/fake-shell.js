@@ -573,6 +573,7 @@ export default {
       return { changed };
     }
     fake.changedOnDisk = null;
+    if (fake.readOnly && files.length === 1 && files[0].copy_if_read_only) return { readOnly: true };
     fake.writes.push(files);
     const fail = fake.writeFail;
     fake.writeFail = null;

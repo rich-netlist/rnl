@@ -164,12 +164,13 @@
  * @property {(handler: (event: SolveEvent) => void) => void} [onSolveProgress] Call `handler` with each
  *   event of the solve under way, as it comes (the panel of solve-progress.js and the status bar follow them).
  *   A shell that cannot tell has no events: the solve then shows its status line alone.
- * @property {(source: Source, files: SavedFile[], overwrite?: boolean, encoding?: "preserve" | "utf8") => Promise<{ written?: string[], changed?: string[] }>} [save]
+ * @property {(source: Source, files: SavedFile[], overwrite?: boolean, encoding?: "preserve" | "utf8") => Promise<{ written?: string[], changed?: string[], readOnly?: boolean }>} [save]
  *   Write the text of the files where they were read from, which the user has asked for with File >
  *   Save (decision 0011): `{ written }`, the names of the files written, which the page says. Unless `overwrite`, a file that is no
  *   longer what it was when it was read (`SavedFile.read`), because another program changed it or
  *   took it away, is not written, nor are the others: `{ changed }`, the names of those files, for
- *   the user to say. On the web, which cannot write files, download them. Rejects with a message when
+ *   the user to say. The disk shells can return `{ readOnly: true }` for a single file with `copy_if_read_only`.
+ *   On the web, which cannot write files, download them. Rejects with a message when
  *   it cannot. A shell that offers neither does not save.
  * @property {(name: string, build: () => Promise<Blob>) => Promise<string | false>} [saveProject]
  *   Save Project (desktop, and the local program's page) or Download Project (web), project.js: ask where (the web where the browser
@@ -202,9 +203,9 @@
  *   is true, `doc` is a solve's preview, built from the files the solve wrote, which the shell that solved holds.
  * @property {(name: string, blob: Blob, kind: "svg" | "png") => Promise<string | null>} [saveImage]
  *   Save the image: the web downloads it, the desktop (and the local program's page) asks where; what was written, or null on cancel.
- * @property {(source: Source, file: SavedFile, encoding?: "preserve" | "utf8") => Promise<Source | null>} [saveAs] Ask where to save the
+ * @property {(source: Source, file: SavedFile, encoding?: "preserve" | "utf8", options?: {newOnly?: boolean}) => Promise<Source | null>} [saveAs] Ask where to save the
  *   text of the netlist that was opened, write it there, and give the source of the file written; null
- *   when the user cancels. Rejects with a message when it cannot. Only the desktop offers it.
+ *   when the user cancels. With `newOnly`, the name must be new. Rejects with a message when it cannot. The desktop and local program offer it.
  * @property {(change: { source: Source, doc: object, file: string, op: object, stamp: { seconds: number, seed: number }, edits?: Edits }) => Promise<{ path: string, text: string, id: string, replies: number }>} [editComments]
  *   One change to the comment records (2.10) of `file`, a file of `doc`, the Document shown, as it names it
  *   (`SourceFile.path`), at the user's request (comment-files.js `writeComment`): `op` is one of rnl-edit's comment ops
@@ -258,7 +259,7 @@
  * and its text as it was read, with `\n` line ends, which a shell that can look at the file on disk
  * checks it for.
  *
- * @typedef {{ path: string, name: string, text: string, read?: string }} SavedFile
+ * @typedef {{ path: string, name: string, text: string, read?: string, copy_if_read_only?: boolean }} SavedFile
  */
 
 /**
