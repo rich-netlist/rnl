@@ -72,7 +72,7 @@ export async function write(card, request) {
   card.querySelector(".comment-error")?.remove();
   try {
     // what was written, `{ id, path, replies }`; nothing when the document changed meanwhile
-    return (await writeComment(request)) ?? false;
+    return (await writeComment({ ...request, person: true })) ?? false;
   } catch (e) {
     showError(card, e?.message || String(e));
     return false;

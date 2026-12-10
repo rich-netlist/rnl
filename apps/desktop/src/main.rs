@@ -140,8 +140,10 @@ async fn save_files(
             files::save_all_with_encoding(&entry, &files, overwrite.unwrap_or(false), encoding.unwrap_or_default())?;
         // the app's own writes are not changes on disk to tell of (rnl_viewer_files::watch)
         let watcher = app.state::<Watcher>();
-        for f in &files {
-            watcher.wrote(std::path::Path::new(&files::located(&entry, &f.path)));
+        if !saved.written.is_empty() {
+            for f in &files {
+                watcher.wrote(std::path::Path::new(&files::located(&entry, &f.path)));
+            }
         }
         Ok(saved)
     })
@@ -177,6 +179,7 @@ async fn save_file_as(
     name: String,
     text: String,
     encoding: Option<rnl_files::codec::OutputEncoding>,
+    new_only: Option<bool>,
 ) -> Result<Option<String>, String> {
     let name = name.rsplit(['/', '\\']).next().unwrap_or("netlist.sp").to_string();
     let mut dialog = window
@@ -195,7 +198,13 @@ async fn save_file_as(
         tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file()).await.map_err(|e| e.to_string())?;
     let Some(chosen) = chosen else { return Ok(None) };
     let to = chosen.into_path().map_err(|e| e.to_string())?;
-    files::save_as(entry.as_deref().map(std::path::Path::new), &to, &text, encoding.unwrap_or_default())?;
+    files::save_as(
+        entry.as_deref().map(std::path::Path::new),
+        &to,
+        &text,
+        encoding.unwrap_or_default(),
+        !new_only.unwrap_or_default(),
+    )?;
     window.state::<Watcher>().wrote(&to);
     agent::allow_file(window.app_handle(), &to);
     Ok(Some(to.to_string_lossy().into_owned()))

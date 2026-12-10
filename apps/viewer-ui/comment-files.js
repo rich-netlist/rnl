@@ -16,6 +16,8 @@
 // alone, finds that it includes beside it that very netlist (`shell.confirmCommentFile`). A comment file shown is about
 // the netlist it includes beside it. A comment file is read in its netlist's format, unless the user chose another.
 import { m } from "./i18n.js";
+import { runCommand } from "./commands.js";
+import { note } from "./editor.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, hasBuffer, isDirty, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
@@ -24,7 +26,7 @@ import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { entrySource } from "./visit-source.js";
 import { candidates, commentName, isCommentFile, sourcesOf } from "./comment-names.js";
-import { choose } from "./dialog.js";
+import { choose, offer } from "./dialog.js";
 
 export { isCommentFile };
 
@@ -39,8 +41,9 @@ const baseName = (path) => path.split(/[\\/]/).pop();
 function fileState(file) {
   const opened = currentSource();
   const entry = opened ? entrySource(opened) : null;
-  const sealed = !!(entry?.readonly && (entry.manifest || entry.external || entry.library));
-  return { writable: !file.path.startsWith("<") && !entry?.readonly, sealed };
+  const sealed = Object.hasOwn(entry?.external?.files ?? {}, sourcePath(doc, file))
+    || !!(entry?.readonly && (entry.manifest || entry.library));
+  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed, sealed };
 }
 
 // where the user chose that new comments about a netlist go, by the netlist's path: "netlist", or a comment file's path;
@@ -226,31 +229,31 @@ function seed() {
  * `scope` or a stamp (`{ op: "add-comment", anchor, text, by }`, `reply`, `set-status`, `edit-text`, `delete-comment`);
  * `file`, for a change to a comment there is, the file it is in (`Comment.file`, or its path); `level`, for a new
  * comment, the index in `doc.levels` of the level it is about, the one shown when left out; `marks`, a new comment's
- * marks. A new comment goes into the target's file (`commentTarget`).
+ * marks. A new comment goes into the target's file (`commentTarget`). Only a person's card sets `person`,
+ * so a read-only file can offer them a changed copy without an agent opening a chooser or starting a download.
  *
  * Resolves to `{ id, path, replies }`: the `id` of the comment written or changed, the file as the Document names it,
  * and the replies deleted with it; null when nothing was written, as the document changed meanwhile. Rejects with the
  * core's refusal as it is, an Error with `code` and `diagnosticName`, or with an Error that says why nothing was written.
  */
-export async function writeComment({ op, file, level, marks } = {}) {
+export async function writeComment({ op, file, level, marks, person = false } = {}) {
   if (!doc || !shell.editComments) throw new Error("No document is shown, or its shell writes no comments.");
   if (isLoading()) throw new Error(m("The document is being read. Try again once it is shown."));
   const shown = doc;
   const add = op?.op === "add-comment";
   const aim = add ? commentTarget() : null;
   // a comment file not shown: it is made when it is not there, shown, and the comment written into it
-  if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks);
+  if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks, person);
   const target = add ? shown.files.find((f) => f.path === aim?.path)
     : shown.files.find((f) => f.name === file) ?? shown.files.find((f) => f.path === file);
   if (!target) throw new Error(`${file} is not a file of the document shown.`);
-  if (!fileState(target).writable) throw new Error(m`${baseName(target.name)} is read only, so the comment was not written.`);
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
   const change = { ...op };
   if (add) {
     Object.assign(change, placement(shown, level ?? current, target));
     if (marks?.length) change.marks = marks;
   }
-  return write(shown, target.path, change, false);
+  return write(shown, target.path, change, person);
 }
 
 /**
@@ -260,7 +263,7 @@ export async function writeComment({ op, file, level, marks } = {}) {
  * (changes not saved are asked about), and the comment written into it, at its file level, a subcircuit's with `scope`.
  * Resolves as `writeComment` does; null when the comment file was not shown, as the user stayed.
  */
-async function writeInto(shown, aim, op, k, marks) {
+async function writeInto(shown, aim, op, k, marks, person) {
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
   const level = shown.levels[k];
   const change = { ...op, ...(level?.kind === "subckt" ? { scope: level.title } : {}) };
@@ -273,32 +276,77 @@ async function writeInto(shown, aim, op, k, marks) {
   }
   await openSource(shell.sourceForPath(source, aim.path), false);
   if (!doc || sourcePath(doc, doc.files[0]) !== aim.path) return null;
-  return write(doc, doc.files[0].path, change, false);
+  return write(doc, doc.files[0].path, change, person);
+}
+
+/** A changed copy gets a new name and keeps the file's suffix. */
+function copyName(name) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? `${name.slice(0, dot)}-copy${name.slice(dot)}` : `${name}-copy`;
+}
+
+/** Ask the person to save or download the edited text under a new name. Resolves to that name, or null on cancel. */
+export async function saveCommentCopy({ shown, source, file, sealed }) {
+  if (!file || doc !== shown) return null;
+  const copy = { ...file, name: copyName(baseName(file.name)) };
+  const web = downloads();
+  const accepted = await offer({
+    title: m("Save Comment Copy"),
+    paragraphs: [m`Save a copy of ${baseName(file.name)} with the comment change.`,
+      ...(sealed ? [m("The copy will no longer match the original file's seal.")] : [])],
+    action: web ? m("Download Copy") : m("Save As"),
+  });
+  if (!accepted || doc !== shown) return null;
+  if (web) {
+    await shell.save(source, [copy]);
+    note(m`Downloaded ${copy.name}.`);
+    return copy.name;
+  }
+  const written = await shell.saveAs(source, copy, "utf8", { newOnly: true });
+  if (!written) return null;
+  const path = written.path ?? written.name;
+  if (doc === shown) await openSource(written, false);
+  note(m`Saved as ${path}.`);
+  return path;
 }
 
 /**
  * Write `change` into the file at `path` of `shown`, the document shown, and read it again. A file that another program
  * changed since it was read, as an agent writes its answers, is read again and the change made over it, once.
  */
-async function write(shown, path, change, again) {
-  const target = shown.files.find((f) => f.path === path);
+async function write(shown, path, change, person, again = false) {
+  const index = shown.files.findIndex((f) => f.path === path);
+  const target = shown.files[index];
   const opened = currentSource();
   const source = entrySource(opened);
+  const { writable, sealed } = fileState(target);
+  const canCopy = person && (downloads() ? shell.save : shell.saveAs) && !path.startsWith("<");
+  const readOnly = () => new Error(m`${baseName(target.name)} is read only, so the comment was not written.`);
+  if (!writable && !canCopy) throw readOnly();
   const stamp = { seconds: Math.floor(Date.now() / 1000), seed: seed() };
   const done = await shell.editComments({ source, doc: shown, file: path, op: change, stamp, edits: changes(true) });
   if (doc !== shown) return null;
   const result = { id: done.id, path, replies: done.replies };
+  const file = { path, name: target.name, text: done.text };
+  async function copy() {
+    if (!canCopy) throw readOnly();
+    const from = index === 0 ? source : shell.sourceForFile(source, shown, index);
+    const saved = await runCommand("save-comment-copy", { shown, source: from, file, sealed });
+    return saved ? { ...result, path: saved } : null;
+  }
+  if (!writable) return copy();
   // the web writes no file, and a file with changes not saved keeps them so: the change joins them, not saved
   if (downloads() || source.text !== undefined || isDirty(path)) {
     setText(path, done.text);
     return (await applyEdits()) ? result : null;
   }
   const read = hasBuffer(path) ? textOf(path) : target.text.replace(/\r\n?/g, "\n");
-  const saved = await shell.save(opened, [{ path, name: target.name, text: done.text, read }], false);
+  const saved = await shell.save(opened, [{ ...file, read, copy_if_read_only: true }], false);
+  if (saved?.readOnly) return copy();
   if (saved?.changed?.length) {
     if (again) throw new Error(m`${baseName(target.name)} changed on disk while the comment was written, so it was not written.`);
     if (!(await openSource(opened, true, undefined, true, null, null, false, { oneLine: true })) || !doc?.files.some((f) => f.path === path)) return null;
-    return write(doc, path, change, true);
+    return write(doc, path, change, person, true);
   }
   await openSource(opened, true, undefined, true, null, null, false, { oneLine: true });
   return result;

@@ -70,8 +70,18 @@ pub fn layered<'a>(edits: &'a MemoryProvider, disk: &'a dyn Provider) -> Layered
 /// Save As: the text written as the file `to`, which the user chose in a dialog that asked before replacing a file of
 /// that name, in the encoding of `source` (the netlist it came from) unless the user chose UTF-8. A link is not written
 /// through (rnl-viewer-files).
-pub fn save_as(source: Option<&Path>, to: &Path, text: &str, encoding: OutputEncoding) -> Result<(), String> {
-    rnl_viewer_files::save::save_as(source, to, text, encoding, true).map(|_| ())
+pub fn save_as(
+    source: Option<&Path>,
+    to: &Path,
+    text: &str,
+    encoding: OutputEncoding,
+    overwrite: bool,
+) -> Result<(), String> {
+    use rnl_viewer_files::save::SavedAs;
+    match rnl_viewer_files::save::save_as(source, to, text, encoding, overwrite)? {
+        SavedAs::Written(_) => Ok(()),
+        SavedAs::Exists(path) => Err(format!("{} already exists", path.display())),
+    }
 }
 
 /// Write the files of the netlist `entry` where they were read from, each in its own encoding, and give their names.
@@ -200,6 +210,7 @@ mod tests {
             name: name.into(),
             text: text.into(),
             read: None,
+            copy_if_read_only: false,
         };
         let written = save_all(&entry, &[file("top.sp", "top.sp", "* top\r\nR1 a b 2k\r\n")], false).unwrap().written;
         assert_eq!(written, ["top.sp"]);
@@ -236,18 +247,19 @@ mod tests {
             name: name.into(),
             text: text.into(),
             read: Some(read.into()),
+            copy_if_read_only: false,
         };
         // the text read, as the page keeps it, with `\n` line ends: the files as they are are as read
         let top = file("top.sp", "* top\nR1 a b 1k\n", "* top\r\nR1 a b 2k\r\n");
         let lib = file("lib.inc", "* lib\n", "* lib 2\n");
         let saved = save_all(&entry, &[top, lib], false).unwrap();
-        assert_eq!(saved, Saved { written: vec!["top.sp".into(), "lib.inc".into()], changed: vec![] });
+        assert_eq!(saved, Saved { written: vec!["top.sp".into(), "lib.inc".into()], ..Saved::default() });
         // another program changes the include; what the page read of it is no longer there
         std::fs::write(dir.file("lib.inc"), "* lib, changed elsewhere\n").unwrap();
         let top = file("top.sp", "* top\nR1 a b 2k\n", "* top\r\nR1 a b 3k\r\n");
         let lib = file("lib.inc", "* lib 2\n", "* lib 3\n");
         let saved = save_all(&entry, &[top, lib], false).unwrap();
-        assert_eq!(saved, Saved { written: vec![], changed: vec!["lib.inc".into()] });
+        assert_eq!(saved, Saved { changed: vec!["lib.inc".into()], ..Saved::default() });
         // nothing was written, the netlist's own change included
         assert_eq!(std::fs::read(dir.file("top.sp")).unwrap(), b"* top\r\nR1 a b 2k\r\n");
         assert_eq!(std::fs::read_to_string(dir.file("lib.inc")).unwrap(), "* lib, changed elsewhere\n");
@@ -277,6 +289,7 @@ mod tests {
             name: "top.sp".into(),
             text: "* new\n".into(),
             read: Some(read.into()),
+            copy_if_read_only: false,
         };
         // line ends and the byte order mark are not text
         std::fs::write(dir.file("top.sp"), b"\xef\xbb\xbf* top\r\nR1 a b 1k\r\n").unwrap();
@@ -299,8 +312,20 @@ mod tests {
         std::fs::write(dir.file("lib.inc"), b"* caf\xe9\r\n").unwrap();
         let entry = dir.file("top.sp").to_string_lossy().into_owned();
         let files = vec![
-            SavedFile { path: "top.sp".into(), name: "top.sp".into(), text: "* changed\n".into(), read: None },
-            SavedFile { path: "lib.inc".into(), name: "lib.inc".into(), text: "* café Ω 中\r\n".into(), read: None },
+            SavedFile {
+                path: "top.sp".into(),
+                name: "top.sp".into(),
+                text: "* changed\n".into(),
+                read: None,
+                copy_if_read_only: false,
+            },
+            SavedFile {
+                path: "lib.inc".into(),
+                name: "lib.inc".into(),
+                text: "* café Ω 中\r\n".into(),
+                read: None,
+                copy_if_read_only: false,
+            },
         ];
         assert!(save_all(&entry, &files, false).unwrap_err().contains("Latin-1"));
         assert_eq!(std::fs::read(dir.file("top.sp")).unwrap(), b"* top\n");
@@ -316,17 +341,17 @@ mod tests {
         let destination = dir.file("utf8.sp");
         std::fs::write(&source, b"* caf\xe9\r\n").unwrap();
         std::fs::write(&destination, b"\xef\xbb\xbf* unchanged\n").unwrap();
-        assert!(save_as(Some(&source), &destination, "* Ω\n", OutputEncoding::Preserve)
+        assert!(save_as(Some(&source), &destination, "* Ω\n", OutputEncoding::Preserve, true)
             .unwrap_err()
             .contains("Latin-1"));
         assert_eq!(std::fs::read(&destination).unwrap(), b"\xef\xbb\xbf* unchanged\n");
-        save_as(Some(&source), &destination, "* café\r\n", OutputEncoding::Preserve).unwrap();
+        save_as(Some(&source), &destination, "* café\r\n", OutputEncoding::Preserve, true).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"* caf\xe9\r\n");
-        save_as(Some(&source), &destination, "* café Ω\r\n", OutputEncoding::Utf8).unwrap();
+        save_as(Some(&source), &destination, "* café Ω\r\n", OutputEncoding::Utf8, true).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), "* café Ω\r\n".as_bytes());
         let marked = dir.file("bom.sp");
         std::fs::write(&marked, b"\xef\xbb\xbf* old\n").unwrap();
-        save_as(Some(&marked), &destination, "* new\n", OutputEncoding::Preserve).unwrap();
+        save_as(Some(&marked), &destination, "* new\n", OutputEncoding::Preserve, true).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"\xef\xbb\xbf* new\n");
         assert_eq!(std::fs::read(&source).unwrap(), b"* caf\xe9\r\n");
     }
@@ -337,13 +362,13 @@ mod tests {
         let missing = dir.file("missing.sp");
         let to = dir.file("out.sp");
         std::fs::write(&to, b"unchanged").unwrap();
-        assert!(save_as(Some(&missing), &to, "* café Ω\n", OutputEncoding::Preserve)
+        assert!(save_as(Some(&missing), &to, "* café Ω\n", OutputEncoding::Preserve, true)
             .unwrap_err()
             .contains("preserve its encoding"));
         assert_eq!(std::fs::read(&to).unwrap(), b"unchanged");
-        save_as(Some(&missing), &to, "* café Ω\n", OutputEncoding::Utf8).unwrap();
+        save_as(Some(&missing), &to, "* café Ω\n", OutputEncoding::Utf8, true).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), "* café Ω\n".as_bytes());
-        save_as(None, &to, "* new memory Ω\n", OutputEncoding::Preserve).unwrap();
+        save_as(None, &to, "* new memory Ω\n", OutputEncoding::Preserve, true).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), "* new memory Ω\n".as_bytes());
     }
 }

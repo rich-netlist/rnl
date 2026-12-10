@@ -974,7 +974,11 @@ function sourceAt(source, full, f) {
     return poolSources.get(path) || { ...filesSource(poolFiles, path), fromPool: true };
   }
   if (full.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true };
-  if (source.external) return externalFile(source.external, path);
+  if (source.external) {
+    if (!source.files?.has(path)) return { ...externalFile(source.external, path), files: source.files };
+    // A comment file made beside a manifest's file is part of the viewer's workspace. Keep the sealed files as read.
+    return { ...filesSource(source.files, path), external: source.external, snapshot: source.snapshot, pool: source.pool };
+  }
   // A reader supplies available bytes, never a previously compiled include closure.
   if (source.url) {
     const url = new URL(relative(source.path.split('/').slice(0, -1), path), source.url);
@@ -1580,9 +1584,10 @@ export default {
    * Never over a file there.
    */
   async createFile(source, path, text) {
+    if (source?.external && !source.files) source.files = new Map();
     const files = source?.files;
     if (!(files instanceof Map)) throw new Error(`No file can be made beside ${source?.name ?? "this file"}.`);
-    if (files.has(path) || poolTexts.has(path)) throw new Error(`${path.split('/').pop()} is there already.`);
+    if (files.has(path) || Object.hasOwn(source.snapshot ?? {}, path) || poolTexts.has(path)) throw new Error(`${path.split('/').pop()} is there already.`);
     const file = new File([text], path.split('/').pop(), { type: 'text/plain' });
     files.set(path, () => file);
   },

@@ -1,7 +1,7 @@
 //! Save and Save As (decision 0011: they write where the file is), for every viewer that writes files: the shell finds
 //! where each file is and may refuse a place (the local program writes only below the folders it allows), and this writes.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use rnl_files::codec::{self, OutputEncoding};
@@ -29,14 +29,19 @@ pub struct SavedFile {
     pub text: String,
     #[serde(default)]
     pub read: Option<String>,
+    /// For a single comment write, let the page offer a copy when the original is read only.
+    #[serde(default)]
+    pub copy_if_read_only: bool,
 }
 
-/// What saving came to: the names of the files written, or, with nothing written, the names of the files that are not
-/// what they were when they were read, which the user is to be asked about. The page says it.
+/// What saving came to: the names written, the files that changed since they were read, or a read-only reply for a
+/// single comment write. The page can offer a copy after a read-only reply.
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Saved {
     pub written: Vec<String>,
     pub changed: Vec<String>,
+    #[serde(rename = "readOnly", skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 /// A text with its line ends as `\n`, as the page keeps it.
@@ -55,7 +60,8 @@ pub fn unchanged(at: &Path, read: &str) -> bool {
 /// Write `files`, each at its place on disk (`at`, which the shell found and allowed), in its own encoding unless
 /// `encoding` says UTF-8. Unless `overwrite`, a file that no longer holds what the page read from it is not written, and
 /// nor is any of the others: their names are given back, for the user to say. Every encoding is settled before the first
-/// write; a write that fails stops the others, and the error names the files written before it.
+/// write; a write that fails stops the others, and the error names the files written before it. A single comment
+/// write may ask for a read-only reply when the file or filesystem refuses the write.
 pub fn save_all(files: &[(&SavedFile, PathBuf)], overwrite: bool, encoding: OutputEncoding) -> Result<Saved, String> {
     if !overwrite {
         let changed: Vec<String> = files
@@ -64,23 +70,30 @@ pub fn save_all(files: &[(&SavedFile, PathBuf)], overwrite: bool, encoding: Outp
             .map(|(f, _)| f.name.clone())
             .collect();
         if !changed.is_empty() {
-            return Ok(Saved { written: Vec::new(), changed });
+            return Ok(Saved { changed, ..Saved::default() });
         }
     }
+    let copy_if_read_only = files.len() == 1 && files[0].0.copy_if_read_only;
     let mut prepared = Vec::new();
     for (f, at) in files {
+        if copy_if_read_only && std::fs::metadata(at).is_ok_and(|m| m.permissions().readonly()) {
+            return Ok(Saved { read_only: true, ..Saved::default() });
+        }
         let bytes = codec::encode_file(Some(at), &f.text, encoding).map_err(|e| format!("{}: {e}", f.name))?;
         prepared.push((f, at, bytes));
     }
     let mut written = Vec::new();
     for (f, at, bytes) in prepared {
         if let Err(e) = crate::atomic::write(at, &bytes) {
+            if copy_if_read_only && matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem) {
+                return Ok(Saved { read_only: true, ..Saved::default() });
+            }
             let before = if written.is_empty() { String::new() } else { format!(" ({})", written.join(", ")) };
             return Err(format!("{}: {e}{before}", at.display()));
         }
         written.push(f.name.clone());
     }
-    Ok(Saved { written, changed: Vec::new() })
+    Ok(Saved { written, ..Saved::default() })
 }
 
 /// What a file saved under a name the user chose came to: written, or a file of that name is there already, which is not
@@ -155,7 +168,13 @@ mod tests {
     }
 
     fn file(path: &str, text: &str, read: Option<&str>) -> SavedFile {
-        SavedFile { path: path.into(), name: path.into(), text: text.into(), read: read.map(str::to_string) }
+        SavedFile {
+            path: path.into(),
+            name: path.into(),
+            text: text.into(),
+            read: read.map(str::to_string),
+            copy_if_read_only: false,
+        }
     }
 
     #[test]
@@ -168,18 +187,44 @@ mod tests {
         let fa = file("a.sp", "* a\r\nR1 1 0 2k\r\n", Some("* a\nR1 1 0 1k\n"));
         let fb = file("b.inc", "* b changed\n", Some("* b\n"));
         let saved = save_all(&[(&fa, a.clone()), (&fb, b.clone())], false, OutputEncoding::Preserve).unwrap();
-        assert_eq!(saved, Saved { written: vec!["a.sp".into(), "b.inc".into()], changed: vec![] });
+        assert_eq!(saved, Saved { written: vec!["a.sp".into(), "b.inc".into()], ..Saved::default() });
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "* a\r\nR1 1 0 2k\r\n");
         // another program changes b: nothing is written, and b is named
         std::fs::write(&b, "* someone else\n").unwrap();
         let fa = file("a.sp", "* a\nR1 1 0 3k\n", Some("* a\nR1 1 0 2k\n"));
         let saved = save_all(&[(&fa, a.clone()), (&fb, b.clone())], false, OutputEncoding::Preserve).unwrap();
-        assert_eq!(saved, Saved { written: vec![], changed: vec!["b.inc".into()] });
+        assert_eq!(saved, Saved { changed: vec!["b.inc".into()], ..Saved::default() });
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "* a\r\nR1 1 0 2k\r\n");
         // the user says to overwrite it
         let saved = save_all(&[(&fa, a.clone()), (&fb, b.clone())], true, OutputEncoding::Preserve).unwrap();
         assert_eq!(saved.written.len(), 2);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "* b changed\n");
+    }
+
+    #[test]
+    fn a_read_only_comment_target_offers_a_copy_without_writing() {
+        let dir = Dir::new("read-only-comment");
+        let original = dir.0.join("a.sp");
+        let copy = dir.0.join("a-copy.sp");
+        std::fs::write(&original, "* original\n").unwrap();
+        let permissions = std::fs::metadata(&original).unwrap().permissions();
+        let mut read_only = permissions.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&original, read_only).unwrap();
+        let change = SavedFile { copy_if_read_only: true, ..file("a.sp", "* changed\n", Some("* original\n")) };
+        let saved = save_all(&[(&change, original.clone())], false, OutputEncoding::Preserve);
+        std::fs::set_permissions(&original, permissions).unwrap();
+        assert_eq!(saved.unwrap(), Saved { read_only: true, ..Saved::default() });
+        assert_eq!(
+            save_as(Some(&original), &original, &change.text, OutputEncoding::Utf8, false).unwrap(),
+            SavedAs::Exists(original.clone())
+        );
+        assert_eq!(
+            save_as(Some(&original), &copy, &change.text, OutputEncoding::Utf8, false).unwrap(),
+            SavedAs::Written(copy.clone())
+        );
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "* original\n");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), change.text);
     }
 
     #[test]

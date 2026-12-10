@@ -574,7 +574,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                     }
                 }
             }
-            Ok(Response::json(200, &json!({ "written": saved.written, "changed": saved.changed })))
+            Ok(Response::json(200, &json!(saved)))
         }
         "/api/save-as" if method == "POST" => {
             #[derive(Deserialize)]
