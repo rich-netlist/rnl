@@ -36,6 +36,8 @@
  * @typedef {object} Shell
  * @property {boolean} [embed] The web shell's canvas-only mode, with no persisted preferences.
  * @property {() => boolean|Promise<boolean>} [startMinimal] Whether this launch asks for minimal mode.
+ * @property {() => Promise<string>} [readClipboard] Read the clipboard through the host.
+ * @property {boolean} [updatePageOnly] Check for Updates opens the release list directly.
  * @property {(on: boolean) => void} [setMinimal] Keep a native window's menu visibility in step with minimal mode.
  * @property {"desktop" | "web"} platform The platform, which picks the commands of commands.json it offers.
  * @property {(plan: {menus: object[], texts: Record<string, string>}) => Promise<void>} [setMenu] Draw a native menu bar

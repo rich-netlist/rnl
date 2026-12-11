@@ -18,7 +18,7 @@ import { m, tr } from "../i18n.js";
 // the folder chosen with File › Open Library Folder; the program then allows exactly the folders the manifest names
 // (crates/rnl-viewer-serve/src/library.rs), not the manifest's own.
 
-import web, { solvedCopySnapshot, useBundledPackages } from "./web.js";
+import web, { packWindowSession, solvedCopySnapshot, unpackWindowSession, useBundledPackages } from "./web.js";
 import { agentChoice } from "./agent-choice.js";
 import { decodeText } from "../core/client.js";
 import { offer } from "../dialog.js";
@@ -44,6 +44,9 @@ import { dirtyPaths, unappliedPaths } from "../edits.js";
  *   remember: (dir: string) => void }) => Promise<{ path: string } | null>} choose The chooser of the machine's files: a
  *   file to open, a folder, or a place to save a file (`name` offered), starting in the folder `start`; `remember` is
  *   told the folder the user chose in. Null when the user cancelled.
+ * @property {(session: object, file?: string) => Promise<unknown>} [newWindow] Open another host tab with a transferable session.
+ * @property {() => Promise<object|null>} [initialSession] Consume that tab's startup session.
+ * @property {(open: (path: string) => unknown) => void} [onOpen] Listen for disk paths passed to this tab.
  */
 
 /** Whether a workspace path is a file of the machine: rooted, and not one of the page's own virtual places. */
@@ -111,6 +114,7 @@ export async function machineShell(machine) {
     return {
       name: path,
       path,
+      machineFile: true,
       // read at once, while the Library is indexed and the core loads, not when they are done (the web shell's build)
       prefetch: true,
       async open(again) {
@@ -223,14 +227,20 @@ export async function machineShell(machine) {
     initial() {
       return Promise.resolve(session.initial.length > 0 ? machineSource(session.initial[0]) : null);
     },
-    /** The page opens nothing it is given otherwise: a file comes by File › Open or the command line. */
-    onOpen() {},
+    onOpen(handler) { machine.onOpen?.((path) => handler(machineSource(path))); },
+    ...(machine.newWindow ? {
+      async newWindow(visit) {
+        const packed = await packWindowSession(visit, null, { machine: true, limit: session.windowLimit });
+        return machine.newWindow(packed, visit.entry?.machineFile && !visit.entry.readonly ? visit.entry.path : undefined);
+      },
+    } : {}),
     /**
      * The session of a new window (New Window): its files of the machine are read from the machine again, as the desktop's
      * new window reads them from disk, with the texts applied and not saved over them (`edits`, navigation.js); the web
      * shell's handoff carries the rest.
      */
     async initialSession() {
+      if (machine.initialSession) return unpackWindowSession(await machine.initialSession(), machineSource);
       const session = await web.initialSession();
       if (!session) return null;
       const fromMachine = (source) => {

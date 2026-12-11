@@ -12,6 +12,7 @@ import { machinePath, pagePath } from "./paths.mjs";
 import { destination, encode, fileEncoding, outputBytes, readRegular, saveCopy, saveFiles, statTarget, writeChecked } from "./file-operations.mjs";
 import { FolderOutput } from "./folder-output.mjs";
 import { planSolvedOutput, writeSolvedOutput } from "./solved-output.mjs";
+import { allowedFile, droppedFile, externalPage, MAX_SESSION } from "./entry-points.mjs";
 import { folder, includeFolder, manifestsIn, openManifest, pathListing, readManifest } from "./listings.mjs";
 
 /** A request the page may not make, or one that is wrong: said to the page as the program says it. */
@@ -65,13 +66,15 @@ export class Host {
   #writes = Promise.resolve();
 
   constructor({ initial, roots, watcher, settings, bundled = null, version, language, reloadOnChange = false,
-    choose, core, configuredPaths = [] }) {
-    Object.assign(this, { initial, roots, watcher, settings, bundled, version, language, reloadOnChange, choose, core, configuredPaths });
+    choose, core, configuredPaths = [], platform, startupSession = null, minimal = false, existingGrants = false }) {
+    Object.assign(this, { initial, roots, watcher, settings, bundled, version, language, reloadOnChange, choose, core, configuredPaths,
+      platform, startupSession, minimal, existingGrants });
     this.bundledRoot = bundled ? canonical(bundled) : Promise.resolve(null);
   }
 
   async prepareInitial() {
-    if (await readManifest(this.initial)) this.roots.allowOne(this.initial);
+    if (this.existingGrants) await allowedFile(this.initial, this.roots);
+    else if (await readManifest(this.initial)) this.roots.allowOne(this.initial);
     else await this.roots.openFile(this.initial);
     await this.watcher.watch(this.initial);
   }
@@ -158,7 +161,7 @@ export class Host {
   async manifestAsked(asked) {
     const at = absolute(asked);
     const real = await chosenFile(at, this.roots);
-    return real === this.initial || this.#chosenFiles.has(real) || this.#manifests.get(at) === real ? real : null;
+    return (!this.existingGrants && real === this.initial) || this.#chosenFiles.has(real) || this.#manifests.get(at) === real ? real : null;
   }
 
   // A save from VS Code and a save from the page must check and write in turn.
@@ -295,6 +298,31 @@ export class Host {
           return { value: await this.file(message.path) };
         case "choose":
           return { value: await this.select(message) };
+        case "clipboard": {
+          const text = await this.platform.readClipboard();
+          if (Buffer.byteLength(text) > MAX_SESSION) throw new Refused("The clipboard text exceeds 32 MiB.");
+          return { value: text };
+        }
+        case "browse":
+          await this.platform.browse(externalPage(message.url));
+          return { value: null };
+        case "drop": {
+          const file = droppedFile(message.list);
+          return { value: file ? pagePath(await allowedFile(file, this.roots)) : null };
+        }
+        case "initial-session": {
+          const value = this.startupSession;
+          this.startupSession = null;
+          return { value };
+        }
+        case "new-window": {
+          if (typeof message.session !== "string" || Buffer.byteLength(message.session) > MAX_SESSION) {
+            throw new Refused("The viewer session is too large to open in a new tab.");
+          }
+          const file = await allowedFile(message.file === undefined ? this.initial : absolute(message.file), this.roots);
+          await this.platform.openTab(file, this.roots.copy(), message.session);
+          return { value: null };
+        }
         case "encode-like": {
           const real = await this.readable(absolute(message.path));
           return { value: byteBuffer(encode((await readRegular(real)).bytes, message.text)) };
@@ -322,6 +350,8 @@ export class Host {
           settings: this.settings.path,
           reloadOnChange: this.reloadOnChange,
           language: this.language,
+          minimal: this.minimal,
+          windowLimit: MAX_SESSION,
           outputBytes: MAX_FILE,
           solvedCopy: true,
         };

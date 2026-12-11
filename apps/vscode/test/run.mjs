@@ -20,6 +20,7 @@ if (!existsSync(join(extension, "dist", "extension.js"))) throw new Error("build
 
 const work = realpathSync.native(mkdtempSync(join(tmpdir(), "rnl-vscode-test-")));
 const workspace = join(work, "workspace");
+const packages = join(work, "public-packages");
 const files = {
   "proj/sim/top.sp": [
     "* A top level",
@@ -41,11 +42,15 @@ for (const [path, text] of Object.entries(files)) {
 }
 
 try {
+  mkdirSync(join(packages, "acme", "1.0"), { recursive: true });
+  writeFileSync(join(packages, "public-packages.json"), JSON.stringify({ packages: [{ name: "acme", version: "1.0", kind: "extension" }] }));
+  writeFileSync(join(packages, "acme", "1.0", "acme.rnl"),
+    '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme", version="1.0") }\n@RNL { $acme = @DEFINE-STYLE(linewidth=1) {} }\n');
   await runTests({
     ...(process.env.RNL_VSCODE_EXE ? { vscodeExecutablePath: process.env.RNL_VSCODE_EXE } : { version: process.env.RNL_VSCODE_VERSION || "stable" }),
     extensionDevelopmentPath: extension,
     extensionTestsPath: join(here, "suite", "index.cjs"),
-    extensionTestsEnv: { RNL_TEST_WORKSPACE: workspace },
+    extensionTestsEnv: { RNL_TEST_WORKSPACE: workspace, RNL_TEST_PACKAGES: packages },
     launchArgs: [
       workspace,
       "--disable-extensions",

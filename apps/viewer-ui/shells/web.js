@@ -508,6 +508,84 @@ function sessionSource(files, entry) {
   };
 }
 
+/** The parts of a window that can be sent to another page. A machine host can reread its own files. */
+export async function packWindowSession(session, doc, { machine = false, limit } = {}) {
+  const sources = [], ids = new Map(), snapshots = new Map();
+  let size = 0;
+  const keep = (text) => {
+    size += text.length;
+    if (limit && size > limit) throw new Error(m("The viewer session is too large to open in a new tab."));
+    return text;
+  };
+  for (const text of Object.values(session.edits ?? {})) keep(text);
+  const sourceId = async (source) => {
+    if (!source) return null;
+    if (ids.has(source)) return ids.get(source);
+    const id = sources.length;
+    ids.set(source, id);
+    const { name, url, temporary, readonly, fromPool, view, library } = source;
+    const path = source.path || `/${name}`;
+    if (machine && source.machineFile) {
+      sources.push({ name, path, view, readonly, fromPool, library, machineFile: true });
+      return id;
+    }
+    let files = source.files && snapshots.get(source.files);
+    if (!files) {
+      files = {};
+      for (const [at, read] of source.files || []) files[at] = keep(decodeText(await (await read()).arrayBuffer()));
+      if (source.files) snapshots.set(source.files, files);
+    }
+    if (source.text !== undefined) files[path] = keep(source.text);
+    sources.push({ name, path, url, temporary, readonly, fromPool, view, files, ...(machine && source.text !== undefined ? { inline: true } : {}) });
+    return id;
+  };
+  const entryId = await sourceId(session.entry);
+  const route = [];
+  for (const step of session.path) route.push({ ...step, entry: await sourceId(step.entry) });
+  const files = { ...sources[entryId]?.files };
+  // The document contains applied text. Pending editor text lives in the original tab.
+  if (doc) for (const f of doc.files) files[f.path.startsWith("/") || f.path.startsWith("<bundled>") ? f.path : joined(doc.path.slice(0, doc.path.lastIndexOf("/")), f.path)] = f.text;
+  const pool = await Promise.all(session.pool.map(async (item) => {
+    const { path, name } = item;
+    return machine && item.source.machineFile ? { path, name, machineFile: true } : {
+      path, name, url: item.source.url, text: keep(files[`/<pool>${path}`] ?? files[path] ?? decodeText(await (await item.read()).arrayBuffer())),
+    };
+  }));
+  if (entryId !== null && !sources[entryId].machineFile) sources[entryId].files = files;
+  return { ...session, pool, sources, entry: entryId, path: route };
+}
+
+export function unpackWindowSession(session, diskSource) {
+  if (!session) return null;
+  const heldFiles = (texts) => new Map(Object.entries(texts || {}).map(([path, text]) => [path, () => new File([text], path)]));
+  const pool = session.pool.map(({ path, name, url, text, machineFile }) => {
+    if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name };
+    const read = () => new File([text], name);
+    return { path, name, read, source: sessionSource(new Map([[path, read]]), { path, name, url, fromPool: !url }) };
+  });
+  if (!session.sources) {
+    const entry = session.entry ? { ...sessionSource(heldFiles(session.files), session.entry), snapshot: session.files } : null;
+    return { ...session, pool, entry };
+  }
+  const sources = session.sources.map(({ files, view, machineFile, inline, ...entry }) => {
+    let source;
+    if (machineFile && diskSource) source = { ...diskSource(entry.path), ...entry };
+    else if (inline) source = { ...entry, text: files[entry.path] };
+    else source = { ...sessionSource(heldFiles(files), entry), snapshot: files };
+    return view ? { ...source, entrySource: source, view } : source;
+  });
+  return { ...session, pool, entry: sources[session.entry] || null, path: session.path.map((step) => ({ ...step, entry: sources[step.entry] })) };
+}
+
+function poolItem(source) {
+  const path = source.path;
+  return { path, name: source.name, source, read: async () => {
+    const text = await source.read(path, false);
+    if (text === null) throw new Error(`${source.name} could not be read. Open it again.`);
+    return new File([text], source.name);
+  } };
+}
+
 /**
  * The path in the workspace of a file the Document names `path`: relative to the directory `dir` of
  * the netlist (`""` for the root) unless it is rooted, with `.` and `..` resolved as the core does,
@@ -871,8 +949,12 @@ function chosen(files) {
 // anew from its entry each time, so Reload reads it as it is now.
 
 let over = 0; // how deep the files dragged over the page are, in the elements they entered
+let hostDrop = null;
 
-const carriesFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+/** A webview host can open dropped disk paths through the same grants as the viewer's other files. */
+export function useHostDrop(handler) { hostDrop = handler; }
+
+const carriesFiles = (e) => e.dataTransfer && ([...e.dataTransfer.types].includes("Files") || hostDrop?.hasFiles(e.dataTransfer));
 
 function dragging(on) {
   over = on ? over + 1 : 0;
@@ -899,7 +981,9 @@ document.addEventListener("drop", (e) => {
   e.preventDefault();
   if (embed) return;
   dragging(false);
-  if (modal() || !opened) return;
+  if (modal()) return;
+  if (hostDrop) { void hostDrop.open(e.dataTransfer); return; }
+  if (!opened) return;
   // the items can be read only while the event is dispatched
   const entries = [...e.dataTransfer.items]
     .filter((item) => item.kind === "file")
@@ -996,7 +1080,7 @@ function sourceAt(source, full, f) {
     return urlSource(url, source.files ? filesSource(source.files, path) : null);
   }
   const read = source.read || (async () => null);
-  return { path, name: path.slice(1), files: source.files, fromPool: source.fromPool,
+  return { path, name: path.slice(1), files: source.files, fromPool: source.fromPool, machineFile: source.machineFile,
     read, async open(again) {
       const text = await read(path, again);
       if (text === null) throw new Error(`${path} could not be read. Open it again.`);
@@ -1036,58 +1120,10 @@ export default {
     !full.startsWith('/<pool>/') && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
     { name: full.split('/').pop() }),
   newWindow(session, doc) {
-    return openWebWindow(async () => {
-      // Share descriptors within the handoff, not entire Documents or duplicate folder snapshots.
-      const sources = [], ids = new Map(), snapshots = new Map();
-      const sourceId = async source => {
-        if (!source) return null;
-        if (ids.has(source)) return ids.get(source);
-        const id = sources.length;
-        ids.set(source, id);
-        let files = source.files && snapshots.get(source.files);
-        if (!files) {
-          files = {};
-          for (const [path, read] of source.files || []) files[path] = decodeText(await (await read()).arrayBuffer());
-          if (source.files) snapshots.set(source.files, files);
-        }
-        const descriptor = { name: source.name, path: source.path || `/${source.name}`, url: source.url,
-          temporary: source.temporary, readonly: source.readonly, fromPool: source.fromPool, view: source.view, files };
-        sources.push(descriptor);
-        if (source.text !== undefined) files[descriptor.path] = source.text;
-        return id;
-      };
-      const entryId = await sourceId(session.entry);
-      const route = [];
-      for (const step of session.path) route.push({ ...step, entry: await sourceId(step.entry) });
-      const files = {};
-      if (entryId !== null) Object.assign(files, sources[entryId].files);
-      // The document contains applied text, never the pending editor buffer.
-      if (doc) for (const f of doc.files) files[f.path.startsWith("/") || f.path.startsWith("<bundled>") ? f.path : joined(doc.path.slice(0, doc.path.lastIndexOf("/")), f.path)] = f.text;
-      const pool = await Promise.all(session.pool.map(async (item) => ({ path: item.path, name: item.name, url: item.source.url,
-        text: files[`/<pool>${item.path}`] ?? files[item.path] ?? decodeText(await (await item.read()).arrayBuffer()) })));
-      if (entryId !== null) sources[entryId].files = files;
-      return { ...session, pool, sources, entry: entryId, path: route };
-    });
+    return openWebWindow(() => packWindowSession(session, doc));
   },
   async initialSession() {
-    const session = await receiveWebSession();
-    if (!session) return null;
-    const heldFiles = texts => new Map(Object.entries(texts || {}).map(([path, text]) => [path, () => new File([text], path)]));
-    session.pool = session.pool.map((item) => {
-      const read = () => new File([item.text], item.name);
-      return { path: item.path, name: item.name, read, source: sessionSource(new Map([[item.path, read]]),
-        { path: item.path, name: item.name, url: item.url, fromPool: !item.url }) };
-    });
-    if (session.sources) {
-      // a view of a file of a document (visit-source.js) is the source of its entry with the file to show
-      const sources = session.sources.map(({ files, view, ...entry }) => {
-        const source = { ...sessionSource(heldFiles(files), entry), snapshot: files };
-        return view ? { ...source, entrySource: source, view } : source;
-      });
-      session.entry = sources[session.entry] || null;
-      session.path = session.path.map(step => ({ ...step, entry: sources[step.entry] }));
-    } else if (session.entry) session.entry = { ...sessionSource(heldFiles(session.files), session.entry), snapshot: session.files };
-    return session;
+    return unpackWindowSession(await receiveWebSession());
   },
   embed,
   bundledFiles: async () => {
@@ -1098,14 +1134,7 @@ export default {
   includeLibrary,
   publicPackages,
   includePackage,
-  poolItem(source) {
-    const path = source.path;
-    return { path, name: source.name, source, read: async () => {
-      const text = await source.read(path, false);
-      if (text === null) throw new Error(`${source.name} could not be read. Open it again.`);
-      return new File([text], source.name);
-    } };
-  },
+  poolItem,
   include(kind) {
     if (kind === "library") return includeLibrary();
     return chooseFiles(kind === "folder" ? folderInput : includeInput).then((files) => poolItems(files, kind === "folder"));

@@ -7,11 +7,12 @@
 // writes it (`rnl.reloadOnChange`).
 
 import * as vscode from "vscode";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { Host } from "./host.mjs";
+import { allowedFile, uriFile } from "./entry-points.mjs";
 import { ViewerDocument } from "./document.mjs";
 import { WORKERS, pageHtml } from "./page.mjs";
 import { Roots, chosenFile } from "./roots.mjs";
@@ -27,6 +28,7 @@ export const VIEW_TYPE = "rnl.viewer";
 const PAGE = "dist/page";
 /** The public packages bundled with the extension, when its build has them. */
 const PACKAGES = "dist/public-packages";
+const SESSION_QUERY = "rnl-session=";
 
 let settings = null;
 
@@ -56,6 +58,8 @@ class Probes {
   panels = new Map();
   listeners = new Set();
   choices = new Map();
+  links = [];
+  clipboard = "";
 
   told(file, panel, state) {
     this.states.set(file, state);
@@ -95,8 +99,12 @@ class Probes {
     return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "open-text", text });
   }
 
-  acceptDialog(file) {
-    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "accept-dialog" });
+  acceptDialog(file, label) {
+    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "accept-dialog", label });
+  }
+
+  drop(file, uri) {
+    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "drop", uri });
   }
 
   choose(file, dialog) {
@@ -110,6 +118,8 @@ class ViewerProvider {
   changes = new vscode.EventEmitter();
   onDidChangeCustomDocument = this.changes.event;
   documents = new Map();
+  panels = new Map();
+  launches = new Map();
 
   constructor(context, probes) {
     this.context = context;
@@ -159,24 +169,60 @@ class ViewerProvider {
     return document.backup();
   }
 
+  async openTab(file, roots, session, column) {
+    if (this.launches.size >= 8) throw new Error("Wait for the open viewer tabs to finish starting.");
+    const uri = vscode.Uri.file(file).with({ query: SESSION_QUERY + randomUUID() });
+    const key = uri.toString();
+    const expires = setTimeout(() => this.launches.delete(key), 30000);
+    expires.unref();
+    this.launches.set(key, { roots, session, expires });
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", uri, VIEW_TYPE, column);
+    } catch (error) {
+      clearTimeout(expires);
+      this.launches.delete(key);
+      throw error;
+    }
+    return uri;
+  }
+
+  async openLink(uri) {
+    const file = uriFile(uri, vscode.env.uriScheme, this.context.extension.id);
+    const grants = [await workspaceRoots(), ...[...this.documents.values()].flatMap((doc) => doc.host ? [doc.host.roots] : [])];
+    for (const roots of grants) {
+      const real = await allowedFile(file, roots).catch(() => null);
+      if (real) return this.openTab(real, roots.copy(), null, vscode.ViewColumn.Beside);
+    }
+    throw new Error("The link must name an existing file the RNL Viewer can already read.");
+  }
+
+  toggleMinimal() {
+    const active = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    if (!(active instanceof vscode.TabInputCustom) || active.viewType !== VIEW_TYPE) return;
+    return this.panels.get(active.uri.toString())?.webview.postMessage({ rnl: 1, command: "toggle-minimal" });
+  }
+
   async resolveCustomEditor(document, panel) {
     const { context } = this;
     const pageDir = vscode.Uri.joinPath(context.extensionUri, ...PAGE.split("/"));
     panel.webview.options = { enableScripts: true, localResourceRoots: [pageDir] };
-    const roots = new Roots();
+    const key = document.uri.toString();
+    const launch = this.launches.get(key);
+    if (launch) {
+      clearTimeout(launch.expires);
+      this.launches.delete(key);
+    }
+    const existingGrants = document.uri.query.startsWith(SESSION_QUERY);
+    const probeFile = existingGrants ? key : document.uri.fsPath;
     const disposables = [];
+    this.panels.set(key, panel);
     try {
-      // the workspace's folders, which the user opened: theirs to give, as the local program's --allow
-      for (const folder of vscode.workspace.workspaceFolders ?? []) {
-        if (folder.uri.scheme === "file") await roots.allow(folder.uri.fsPath).catch(() => {});
-      }
-      // the file the user opened in the viewer, as the file named on the local program's command line: its folder, and
-      // the one above it, are allowed
-      const initial = await chosenFile(document.uri.fsPath, roots);
+      const roots = launch?.roots ?? await workspaceRoots();
+      const initial = await (existingGrants ? allowedFile : chosenFile)(document.uri.fsPath, roots);
       const watcher = new Watcher();
-      const bundled = path.join(context.extensionUri.fsPath, PACKAGES);
-      const probeFile = document.uri.fsPath;
-      const config = vscode.workspace.getConfiguration("rnl", document.uri);
+      const bundled = (this.probes && process.env.RNL_TEST_PACKAGES) || path.join(context.extensionUri.fsPath, PACKAGES);
+      const resource = vscode.Uri.file(document.uri.fsPath);
+      const config = vscode.workspace.getConfiguration("rnl", resource);
       const host = new Host({
         initial,
         roots,
@@ -185,16 +231,27 @@ class ViewerProvider {
         bundled: await fs.stat(bundled).then(() => bundled, () => null),
         version: context.extension.packageJSON.version,
         language: vscode.env.language,
+        minimal: config.get("startMinimal", false),
+        startupSession: launch?.session,
+        existingGrants,
         reloadOnChange: config.get("reloadOnChange", true),
-        configuredPaths: configuredPaths(config.get("path", []), document.uri),
+        configuredPaths: configuredPaths(config.get("path", []), resource),
         core: () => this.core ??= fs.readFile(path.join(pageDir.fsPath, "core", "rnl_runtime_wasm.wasm")).then(loadCore),
         choose: (options) => this.probes?.choices.has(probeFile) ? this.probes.choose(probeFile, options.dialog) : chooseFile(options, initial),
+        platform: {
+          readClipboard: () => this.probes ? this.probes.clipboard : vscode.env.clipboard.readText(),
+          browse: async (url) => {
+            if (this.probes) this.probes.links.push(url);
+            else if (!await vscode.env.openExternal(vscode.Uri.parse(url))) throw new Error("VS Code could not open the link.");
+          },
+          openTab: (file, grants, session) => this.openTab(file, grants, session, vscode.ViewColumn.Active),
+        },
       });
       await host.prepareInitial();
       document.host = host;
       const { probes } = this;
       disposables.push(panel.webview.onDidReceiveMessage(async (message) => {
-        if (probes && message?.rnl === 1 && message.probe) return probes.told(document.uri.fsPath, panel, message.probe);
+        if (probes && message?.rnl === 1 && message.probe) return probes.told(probeFile, panel, message.probe);
         if (!message || message.rnl !== 1) return;
         if (message.kind === "edits") { document.sync(message); return; }
         if (typeof message.id !== "number") return;
@@ -217,9 +274,20 @@ class ViewerProvider {
     }
     panel.onDidDispose(() => {
       disposables.forEach((d) => d.dispose());
-      this.documents.delete(document.uri.toString());
+      this.documents.delete(key);
+      this.panels.delete(key);
+      this.probes?.panels.delete(probeFile);
+      this.probes?.states.delete(probeFile);
     });
   }
+}
+
+async function workspaceRoots() {
+  const roots = new Roots();
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    if (folder.uri.scheme === "file") await roots.allow(folder.uri.fsPath).catch(() => {});
+  }
+  return roots;
 }
 
 function configuredPaths(values, uri) {
@@ -280,12 +348,18 @@ export function activate(context) {
     }),
     vscode.commands.registerCommand("rnl.openInViewer", (uri) => openInViewer(uri, vscode.ViewColumn.Active)),
     vscode.commands.registerCommand("rnl.openInViewerToSide", (uri) => openInViewer(uri, vscode.ViewColumn.Beside)),
+    vscode.commands.registerCommand("rnl.toggleMinimal", () => provider.toggleMinimal()),
+    vscode.window.registerUriHandler({ async handleUri(uri) {
+      try { await provider.openLink(uri); }
+      catch (error) { void vscode.window.showWarningMessage(vscode.l10n.t("Could not open the RNL Viewer link: {0}", error.message)); }
+    } }),
   );
   // (the extension's tests see what its pages show; nothing else is given anything)
   return probes ? {
     probes,
     backup: (uri, destination) => provider.backupCustomDocument(provider.documents.get(uri.toString()), { destination }),
     revert: (uri) => provider.revertCustomDocument(provider.documents.get(uri.toString())),
+    openLink: (uri) => provider.openLink(uri),
   } : undefined;
 }
 
