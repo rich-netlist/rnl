@@ -219,12 +219,7 @@ fn spliced_files(doc: &rnl_runtime::host::HostDocument, lv: usize) -> Vec<String
         if k == 0 || level.kind != LevelKind::File || !spliced {
             continue;
         }
-        // the nearest level above with a circuit
-        let mut at = level.parent;
-        while let Some(p) = at.filter(|&p| !doc.levels[p].circuit) {
-            at = doc.levels[p].parent;
-        }
-        if at == Some(lv) && !out.contains(&level.file) {
+        if doc.including_circuit(k) == Some(lv) && !out.contains(&level.file) {
             out.push(level.file.clone());
         }
     }
@@ -301,6 +296,14 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
     for &lv in &given {
         for f in spliced_files(doc, lv) {
             add("context", &f, text_of(&f), Some(crate::outline::records_hash(doc, &f)));
+        }
+    }
+    // A scoped comment can splice into an ancestor from a file outside the ancestor chain.
+    let context: HashSet<usize> = given.iter().flat_map(|&lv| std::iter::once(lv).chain(doc.ancestors(lv))).collect();
+    for (source, circuit) in doc.spliced_comment_levels() {
+        if context.contains(&circuit) {
+            let f = &doc.levels[source].file;
+            add("context", f, text_of(f), Some(crate::outline::records_hash(doc, f)));
         }
     }
     // the files that define the subcircuits instantiated, then the files above each
