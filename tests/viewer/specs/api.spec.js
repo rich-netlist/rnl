@@ -33,7 +33,8 @@ async function launch(page) {
   await page.locator("#open").click();
   const viewer = await opened;
   await expect.poll(() => page.evaluate(() => messages.find(m => m.type === "ready"))).toMatchObject({
-    token, features: expect.arrayContaining(["requestId", "packages", "opener"]), maxOpenBytes: 67108864,
+    token, features: expect.arrayContaining(["requestId", "packages", "opener", "command"]),
+    maxOpenBytes: 67108864, maxCommandBytes: 1048576,
   });
   return viewer;
 }
@@ -57,6 +58,51 @@ test("API backgrounds affect only this page while menu choices keep saving the p
   expect(await viewer.evaluate(() => JSON.parse(localStorage.getItem("background")))).toBe("light");
 });
 
+test("the complete Viewer advertises and runs commands with correlated results", async ({ page }) => {
+  const viewer = await launch(page);
+  const contract = await page.request.get(new URL("/viewer-api.json", base).href);
+  expect(await contract.json()).toMatchObject({
+    rnl: 1, features: expect.arrayContaining(["command"]), maxCommandBytes: 1048576,
+  });
+  await send(page, { type: "open", requestId: "source", name: "source.sp", text: circuit("source") });
+  await result(page, "source", "loaded");
+  await send(page, { type: "command", requestId: "minimal", command: "toggle-minimal" });
+  await send(page, { type: "command", requestId: "background", command: "set-setting",
+    args: { key: "background", value: "dark" } });
+  expect(await result(page, "minimal", "result")).toMatchObject({ rnl: 1, token, ok: true });
+  expect(await result(page, "background", "result")).toMatchObject({ ok: true });
+  await expect(viewer.locator("#app")).toHaveClass(/\bminimal\b/);
+  await expect(viewer.locator("body")).toHaveAttribute("data-background", "dark");
+});
+
+test("posted commands refuse paths, downloads and commands for a person", async ({ page }) => {
+  await launch(page);
+  await send(page, { type: "open", requestId: "source", name: "source.sp", text: circuit("source") });
+  await result(page, "source", "loaded");
+  for (const [command, args] of [["open", { path: "/example/source.sp" }], ["save", {}], ["about", {}]]) {
+    await send(page, { type: "command", requestId: command, command, args });
+    expect(await result(page, command, "result")).toMatchObject({ ok: false, reason: "refused" });
+  }
+  await send(page, { type: "command", requestId: "bad-args", command: "set-setting", args: { key: true } });
+  expect(await result(page, "bad-args", "result")).toMatchObject({ ok: false, reason: "invalid-args" });
+});
+
+test("invalid command envelopes return an error without reflecting an invalid request ID", async ({ page }) => {
+  await launch(page);
+  await send(page, { type: "command", requestId: "x".repeat(129), command: "fit" });
+  const unidentified = await result(page, undefined, "error");
+  expect(unidentified).toMatchObject({ reason: "invalid" });
+  expect(unidentified).not.toHaveProperty("requestId");
+  for (const message of [{ requestId: "bad-command", command: 42 }, { requestId: "bad-args", command: "fit", args: [] }]) {
+    await send(page, { type: "command", ...message });
+    expect(await result(page, message.requestId, "error")).toMatchObject({ reason: "invalid" });
+  }
+  await send(page, { type: "command", requestId: "large-command", command: "find", args: { text: "x".repeat(1048576) } });
+  expect(await result(page, "large-command", "error")).toMatchObject({
+    reason: "invalid", message: expect.stringContaining("1048576 bytes (1 MiB)"),
+  });
+});
+
 test("a complete Viewer imports exact packages and asks before replacing unsaved text", async ({ page, browserName }) => {
   const viewer = await launch(page);
   const text = fs.readFileSync(new URL("../inputs/missing-canvas-package.sp", import.meta.url), "utf8");
@@ -72,6 +118,12 @@ test("a complete Viewer imports exact packages and asks before replacing unsaved
   await editor.fill(text.replace("E1", "E2"));
   const edited = await editor.inputValue();
   expect(edited).toContain("E2 b 0 a 0 2");
+  await send(page, { type: "command", requestId: "discard", command: "discard-edits" });
+  expect(await result(page, "discard", "result")).toMatchObject({
+    ok: true, waiting: true, dialog: { title: "Discard Changes" },
+  });
+  await viewer.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await editor.inputValue()).toBe(edited);
   await send(page, { type: "open", requestId: "decline", name: "new.sp", text: circuit("new") });
   await expect(viewer.getByRole("dialog")).toBeVisible();
   await viewer.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -98,6 +150,10 @@ test("superseded requests finish explicitly and late reads cannot replace the la
   await viewer.route("**/slow.sp", async route => { await blocked; await route.fulfill({ body: circuit("slow") }); });
   await send(page, { type: "open", requestId: "slow", url: "slow.sp" });
   await expect.poll(() => viewer.evaluate(() => !!document.querySelector("#loading:not([hidden])"))).toBe(true);
+  await send(page, { type: "command", requestId: "during-open", command: "fit" });
+  expect(await result(page, "during-open", "result")).toMatchObject({
+    ok: false, reason: "busy", message: "A netlist is being read.",
+  });
   await send(page, { type: "open", requestId: "latest", name: "latest.sp", text: circuit("latest") });
   expect(await result(page, "slow", "error")).toMatchObject({ reason: "superseded" });
   await result(page, "latest", "loaded");
@@ -144,6 +200,7 @@ test("token, origin and window identity reject unrelated opens; package failures
   await send(page, { type: "open", requestId: "valid", name: "valid.sp", text: circuit("valid") });
   await result(page, "valid", "loaded");
   await send(page, { token: "expired-launch-token", type: "open", requestId: "expired", name: "wrong.sp", text: circuit("wrong") });
+  await send(page, { token: "expired-launch-token", type: "command", requestId: "untrusted-command", command: "toggle-minimal" });
   await viewer.evaluate(({ token, origin }) => {
     for (const fields of [{ source: window, origin }, { source: opener, origin: "https://wrong.example" }])
       dispatchEvent(new MessageEvent("message", { ...fields, data: { rnl: 1, token, type: "open", requestId: "unrelated", name: "wrong.sp", text: "wrong" } }));
@@ -151,7 +208,8 @@ test("token, origin and window identity reject unrelated opens; package failures
   await send(page, { type: "open", requestId: "missing", name: "missing.sp", text: circuit("missing"), packages: [{ name: "does-not-exist", version: "0.1" }] });
   expect(await result(page, "missing", "error")).toMatchObject({ message: expect.stringContaining("does-not-exist 0.1") });
   await expect(viewer.locator("#source")).toContainText("* valid");
-  expect(await page.evaluate(() => messages.some(m => ["expired", "unrelated"].includes(m.requestId)))).toBe(false);
+  await expect(viewer.locator("#app")).not.toHaveClass(/\bminimal\b/);
+  expect(await page.evaluate(() => messages.some(m => ["expired", "unrelated", "untrusted-command"].includes(m.requestId)))).toBe(false);
   await viewer.route("**/public-packages/packages/analog-canvas-extensions/0.7/*.rnl", route => route.fulfill({ body: "altered bytes" }));
   await send(page, { type: "open", requestId: "corrupt", name: "corrupt.sp", text: circuit("corrupt"), packages: [{ name: "analog-canvas-extensions", version: "0.7" }] });
   expect(await result(page, "corrupt", "error")).toMatchObject({ message: expect.stringContaining("SHA-256 mismatch for analog-canvas-extensions 0.7") });
