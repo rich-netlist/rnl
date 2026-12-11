@@ -254,8 +254,17 @@ ${path}: ${unapplied.includes(path) ? m("changes not applied; ") : ""}${m("not s
   }
   if (shell?.syncEdits) {
     const opened = currentSource();
-    if (!opened?.path || copyOnly(opened) || builtIn(opened.path)) shell.syncEdits(null, []);
-    else shell.syncEdits(opened.path, any ? edits.dirty().filter((file) => !builtIn(file.path)) : []);
+    const top = doc?.files[0];
+    if (opened?.path && !copyOnly(opened) && !builtIn(opened.path)) {
+      shell.syncEdits(opened.path, any ? edits.dirty().filter((file) => !builtIn(file.path)) : []);
+    } else {
+      // A disk source gives Save As its original encoding. Inline text has no disk source.
+      const source = top && opened?.machineFile && opened.text === undefined ? opened.path : null;
+      shell.syncEdits(source, [], {
+        text: top && edits.hasBuffer(top.path) ? edits.fileText(top.path) : null,
+        editedIncludes: !!top && dirty.some((path) => path !== top.path),
+      });
+    }
   }
 }
 

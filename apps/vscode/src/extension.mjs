@@ -466,6 +466,7 @@ export function activate(context) {
   return probes ? {
     probes,
     backup: (uri, destination) => provider.backupCustomDocument(provider.documents.get(uri.toString()), { destination }),
+    saveAs: (uri, destination) => provider.saveCustomDocumentAs(provider.documents.get(uri.toString()), destination),
     revert: (uri) => provider.revertCustomDocument(provider.documents.get(uri.toString())),
     openLink: (uri) => provider.openLink(uri),
     controlInfo: () => control.info(),
