@@ -418,6 +418,71 @@ or generate a netlist does not require installing an application.
    the repository's installer smoke tests for a normal installation: those tests
    uninstall the application afterward.
 
+## Operating the Viewer for the user
+
+Use the Viewer session showing the user's netlist. If the agent can run JavaScript
+in that page, use `window.rnlViewer`. If the agent has only a shell, start the
+program with the opt-in `--agent-control` switch. Choose the launch for the
+installed program.
+
+| Session | Launch |
+| --- | --- |
+| Desktop window | `rnl-viewer --agent-control FILE` |
+| Desktop Viewer in a browser panel | `rnl-viewer --serve --no-browser --agent-control FILE` |
+| Standalone local Viewer in a browser panel | `rnl-viewer-local --no-browser --agent-control FILE` |
+
+Use the [executable for the installation](#the-local-viewer-in-an-agents-browser-panel)
+and the absolute path of the netlist. Add `--minimal` to start with the drawing and
+floating controls. **M** or **Full Viewer** restores the panels.
+
+For a browser panel, open the one-time address on the first line of stdout and
+wait for the page to open. Read the separate `control: URL token=TOKEN` line
+from stdout. Pass the token to the client in its `RNL_VIEWER_CONTROL`
+environment variable and keep it out of chat and logs. The client also accepts
+`--token TOKEN`. Use the control URL from that line as `$CONTROL_URL` in the
+following examples.
+
+```sh
+rnl-viewer --control "$CONTROL_URL" --list
+rnl-viewer --control "$CONTROL_URL" --state
+```
+
+Use `rnl-viewer-local --control` for the standalone program. The shell client
+prints JSON. For a command with arguments, use `--control URL ID` followed by
+`--arg KEY=VALUE` for text or the booleans `true` and `false`, or
+`--json KEY=JSON` to pass an exact JSON value, such as a number, array or object.
+
+**Discover commands before running them.** Read `window.rnlViewer.commands()`
+or the `result` from `--list`. Use the command ID and its advertised arguments,
+and check `enabled` and `agent`. The list reflects the current shell and language.
+An entry with `agent: "person"` is for the user to choose in the Viewer.
+
+- **“Solve this.”** Find the enabled `solve` command and call
+  `await window.rnlViewer.run("solve")` or `rnl-viewer --control "$CONTROL_URL" solve`.
+  Check `state().solve.preview` or `--state` for the solved preview.
+- **“Show usages.”** Find `toggle-usages` and read its `checked` flag. If it is
+  enabled and unchecked, run its ID, then check the list again to verify the
+  overlay is on.
+
+**Wait for the user when a dialog opens.** Reloading or opening a file can ask
+whether to discard unsaved edits. A reply with `waiting: true` gives the
+dialog's title and text while it is open. Tell the user what the Viewer asks and
+let them answer in the Viewer. Once the dialog closes, check
+`window.rnlViewer.state()` or `--state` for the outcome before reporting success
+or proceeding.
+
+**Use paths within the session's allowed folders.** The desktop window starts
+with the files opened by the user and their surrounding folders, folders the
+user chooses, and the Viewer's configured PATH folders. Serve mode and the
+local Viewer also take explicit startup folders from `--allow`. An agent path
+grants no additional access. The shell refuses hidden paths and paths that
+resolve outside its allowed folders. If access is needed elsewhere, ask the user
+to open the file or choose the specific folder in the Viewer. For output, use an
+allowed destination.
+If the Viewer reports `exists`, pass `overwrite: true` only when the user has
+authorized replacement. See the [agent API](https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md#the-agent-api)
+for the response formats.
+
 ## The local viewer in an agent's browser panel
 
 An agent app with a browser panel can show a netlist's schematic beside the chat.

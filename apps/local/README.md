@@ -16,7 +16,7 @@ rnl-viewer-local [OPTIONS] [FILE]...
 | `--allow FOLDER` | Let the page read and write below `FOLDER` too; may be repeated. |
 | `--site DIR` | Serve the web viewer from `DIR` instead of the copy in the program. |
 | `--settings FILE` | Keep the settings in `FILE` (default `~/.config/rnl-viewer-local/settings.json`). |
-| `--agent-control` | Let an agent run the page's commands through the program: the address and the token to ask with are printed on a line `control: URL token=TOKEN`. `rnl-viewer-local --control URL COMMAND` asks it, with the token in `$RNL_VIEWER_CONTROL` ([The agent API](../viewer-ui/README.md#the-agent-api)). |
+| `--agent-control` | Enable [shell control](#shell-control) for this run. Off by default. |
 
 The files named on the command line are opened; the first is shown. A library's manifest (format 2, apps/web/README.md) opens its library, as on the desktop. Close the browser window, or press Ctrl-C, to stop the program; it also stops when the page has said nothing for three minutes. Those two are of a browser the program started: with `--no-browser`, nothing watches the page, and only Ctrl-C (or the end of the process) stops the program.
 
@@ -33,6 +33,23 @@ An agent that writes or changes a netlist can show its schematic in the browser 
 With `--no-browser` the program keeps running while the panel is hidden or in the background, where a browser slows the page's timers: the three-minute stop is only for a browser the program started itself. Stop it when it is no longer wanted: the text after the first line gives its process id, to end it with. An agent reuses the program it started, with the page's own address, rather than starting another for each look.
 
 The page is not to be framed (`frame-ancestors 'none'`, below), so a panel that shows pages in an `iframe`, such as VS Code's Simple Browser, shows nothing: such a panel is not supported. A VS Code extension is to be the way there.
+
+### Shell control
+
+Start `rnl-viewer-local --no-browser --agent-control FILE` to use a browser panel and control it from a shell.
+Add `--minimal` to start with the drawing and floating controls. Open the one-time page address and wait for
+the page to be ready. Use the address from `control: URL token=TOKEN` on stdout as `$URL` below, with
+the token in the client's `RNL_VIEWER_CONTROL` environment variable.
+
+```sh
+rnl-viewer-local --control "$URL" --list
+rnl-viewer-local --control "$URL" --state
+```
+
+Discover the current command IDs and arguments from `--list`. Use
+[Operating the Viewer for the user](../../skills/rnl/references/tools.md#operating-the-viewer-for-the-user)
+for command examples and dialogs. The [agent API](../viewer-ui/README.md#the-agent-api) documents the client
+options and responses. See [Security](#security) for the folders the program allows.
 
 ## The browser
 
@@ -66,7 +83,7 @@ The program listens on `127.0.0.1` only, but that address is shared by every use
 - **Agent control.** Off unless the program is started with `--agent-control`. Its token is a second one, printed on the program's output alone, with the address it is used at; it lets the one that holds it ask the page's commands and their answers, and nothing else: no file is read or written for it but by a command the page runs, by the page's own rules. A request of the control comes with the token in a header (`X-RNL-Control`), which a page of another origin cannot send without asking first, and the program does not answer that asking ([The agent API](../viewer-ui/README.md#the-agent-api)).
 - A path an **agent** gives a command in place of the chooser (the page's agent API, `apps/viewer-ui/agent-api.js`) is taken only below a folder allowed already (`/api/agent-path`), with nothing hidden on the way, and it allows nothing: a file it opens does not allow its folder and the one above, as a file the user chooses does, and it never opens as a library's manifest. A file there is replaced only when the agent says so.
 - A **library's manifest** (`/api/library`, `crates/rnl-viewer-serve/src/library.rs`), opened from the command line, with File › Open or with File › Open Library Folder, allows exactly the folders it names: each unit's `dir`, `packageDirs` and `searchPaths`, and each unit's `symbol` file alone. Not the manifest's own folder, nor the one above it, as a netlist opened would, nor anything above a folder named. Each path is checked as the file system resolves it, so a link counts where it leads: a path that is not relative or has a hidden part, a folder that is hidden there, and one that is the root of the file system, the user's home folder or one that holds it, are refused, and then nothing of the manifest is allowed and the page says why. A folder named that is not there is passed over. A file is told to be a manifest by its content (JSON of format 2 with `units`, at most 256 MiB, as the desktop tells it: `rnl_viewer_files::library`), and one that is not opens as itself. File › Open Library Folder lists the JSON files of the folder chosen itself (`/api/library-folder`) and reads each (`/api/manifest`) without allowing anything; the one opened is allowed as above. The answer gives the files of the package folders, which the page gives the core of a unit's build, as the web gives those of the folder chosen.
-- The page is not to be framed (`frame-ancestors 'none'`), and its address takes nothing but `shell=local` (and the token of New Window's handoff): `?url=`, `?manifest=`, `?embed=` and `?api=` of the web viewer, with which another site could make the page open what it chose, are taken away by a redirect.
+- The page is not to be framed (`frame-ancestors 'none'`). Its address takes `shell=local`, the initial `minimal=1` option and the token of New Window's handoff. The web viewer's `?url=`, `?manifest=`, `?embed=` and `?api=` options are taken away by a redirect.
 - The program reads and writes nothing else of the user's: its settings, the browser profiles and the file with the address are in `~/.config/rnl-viewer-local` and `~/.cache/rnl-viewer-local` (and `$XDG_RUNTIME_DIR`).
 
 ## Building and testing
