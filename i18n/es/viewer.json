@@ -949,5 +949,7 @@
   "Show Circuit": "Mostrar circuito",
   "Select": "Seleccionar",
   "Find in Netlist": "Buscar en el netlist",
-  "Change Setting": "Cambiar ajuste"
+  "Change Setting": "Cambiar ajuste",
+  "{0} has no top-level circuit": "{0} no tiene circuito de nivel superior",
+  "Open the subcircuit that nothing calls:": "Abre el subcircuito al que nada llama:"
 }

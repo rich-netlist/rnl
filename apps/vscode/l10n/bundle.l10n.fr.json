@@ -3,6 +3,7 @@
   "Could not open the RNL Viewer link: {0}": "Impossible d’ouvrir le lien RNL Viewer : {0}",
   "Enter a visible file name without a folder.": "Saisissez un nom de fichier visible sans dossier.",
   "Name for the comment copy": "Nom pour la copie avec le commentaire",
+  "No netlist is available to save.": "Aucune netlist n’est disponible pour l’enregistrement.",
   "Open a netlist first, or choose one in the Explorer.": "Ouvrez d’abord une netlist ou choisissez-en une dans l’Explorateur.",
   "Open the RNL Viewer tab to synchronize its recent saves.": "Ouvrez l’onglet RNL Viewer pour synchroniser ses enregistrements récents.",
   "Overwrite": "Écraser",

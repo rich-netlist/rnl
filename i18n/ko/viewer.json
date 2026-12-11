@@ -949,5 +949,7 @@
   "Show Circuit": "회로 표시",
   "Select": "선택",
   "Find in Netlist": "넷리스트에서 찾기",
-  "Change Setting": "설정 변경"
+  "Change Setting": "설정 변경",
+  "{0} has no top-level circuit": "{0}에는 최상위 회로가 없습니다",
+  "Open the subcircuit that nothing calls:": "어디에서도 호출되지 않는 서브서킷을 여세요:"
 }

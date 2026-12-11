@@ -949,5 +949,7 @@
   "Show Circuit": "顯示電路",
   "Select": "選取",
   "Find in Netlist": "在網表中尋找",
-  "Change Setting": "變更設定"
+  "Change Setting": "變更設定",
+  "{0} has no top-level circuit": "{0} 沒有頂層電路",
+  "Open the subcircuit that nothing calls:": "開啟沒有被呼叫的子電路："
 }
