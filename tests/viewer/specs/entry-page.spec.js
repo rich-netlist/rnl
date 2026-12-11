@@ -171,6 +171,48 @@ test('an entry with its header and another record on one line is shown, as with 
   expect(await watched(page)).toEqual({ shown: ['top.sp'], read: ['top.sp'] });
 });
 
+test('an entry whose included file splices top-level graphics stays on the top level', async ({ page }) => {
+  const scene = '* scene\n* @RNL { (0, 0) @TEXT("TOP SCENE") }\n';
+  await open(page, {
+    'top.sp': '* top\n.include "scene.inc"\n.include "a.inc"\n.end\n',
+    'scene.inc': scene,
+    'a.inc': A,
+  });
+  await page.waitForTimeout(300);
+  await idle(page);
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#canvas > svg')).toContainText('TOP SCENE');
+
+  // indirect include into the top level also keeps the spliced top drawing
+  await open(page, {
+    'top.sp': '* top\n.include "mid.inc"\n.include "a.inc"\n.end\n',
+    'mid.inc': '* mid\n.include "scene.inc"\n',
+    'scene.inc': scene,
+    'a.inc': A,
+  });
+  await page.waitForTimeout(300);
+  await idle(page);
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#canvas > svg')).toContainText('TOP SCENE');
+});
+
+test('an entry whose included file has records only inside its one subcircuit still opens it under the top level', async ({ page }) => {
+  const defs = '* defs\n.subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n';
+  await open(page, { 'top.sp': '* top\n.include "defs.inc"\n.end\n', 'defs.inc': defs });
+  await expect.poll(() => shown(page)).toEqual({ file: 'defs.inc', level: 'stage' });
+  await idle(page);
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['top.sp', 'stage']);
+  await expect(page.locator('#up')).toBeVisible();
+  await page.keyboard.press('Backspace');
+  await idle(page);
+  await page.waitForTimeout(200);
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeVisible();
+});
+
 test('an entry page left at once for its one root reads no symbols; one that stays reads them', async ({ page }) => {
   await countSymbols(page);
   await open(page, { 'top.sp': '* top\n.include "a.inc"\n.end\n', 'a.inc': A });

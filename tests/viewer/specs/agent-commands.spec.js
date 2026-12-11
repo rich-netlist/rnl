@@ -141,3 +141,35 @@ test("a solve is done when run gives its answer, and the listeners hear of it", 
   expect((await state(page)).solve).toEqual({ running: false, preview: true });
   expect(await page.evaluate(() => window.heard.includes(true))).toBe(true);
 });
+
+test("reload waits for the rebuild or preview solve before the next command runs", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", DESKTOP);
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const build = shell.build.bind(shell);
+    window.fakeShell.next = "04-hierarchy-changed";
+    shell.build = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return build(...args);
+    };
+  });
+  expect(await run(page, "reload")).toMatchObject({ ok: true });
+  expect((await state(page)).busy).toBe(false);
+  expect(await run(page, "go-level", { name: "amp" })).toEqual({ ok: true, result: null });
+  expect((await state(page)).circuit).toBe("amp");
+
+  // while showing a solve preview, reload re-solves and waits until solving finishes
+  await viewer.open("T4-miller-conflicts", DESKTOP);
+  expect(await run(page, "solve")).toMatchObject({ ok: true });
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const solve = shell.solve.bind(shell);
+    shell.solve = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return solve(...args);
+    };
+  });
+  expect(await run(page, "reload")).toMatchObject({ ok: true });
+  expect((await state(page)).solve).toEqual({ running: false, preview: true });
+  expect(await run(page, "solve")).toMatchObject({ ok: true });
+});
