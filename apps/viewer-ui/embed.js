@@ -53,6 +53,7 @@ function error(reason) {
 
 /** A level named by the API; preserve a real hierarchy path when it is reachable from the top. */
 function level(name, signal) {
+  if (name === "(top)") return doc?.levels.length ? enterRoot(0, { newWindow: false, signal, here: true, standalone: true }) : undefined;
   const wanted = doc?.levels.findIndex((item) => item.title === name) ?? -1;
   if (wanted < 0) throw new Error(`Unknown level: ${name}`);
   function find(at, row, visited) {
@@ -105,9 +106,9 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     resetBuffers(built);
     adoptSource(source);
     showBuilt(built, false);
-    // the address's level first; else the manifest's, where "(top)" is the level it opens on
+    // the address's level first; else the manifest's; "(top)" keeps the entry's top level even when empty
     const wanted = (initial && params.get("level")) || source.external?.level;
-    if (wanted && wanted !== "(top)") await level(wanted, signal);
+    if (wanted) await level(wanted, signal);
     if (!isCurrent()) return;
     // A short embed fits visible ink, so its first view needs the drawing's actual font metrics.
     if (getComputedStyle($("canvas")).getPropertyValue("--fit-content").trim() === "1") {

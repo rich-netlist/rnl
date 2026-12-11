@@ -99,7 +99,7 @@ function rootItem(host) {
     span("entry-instances", instances === 1 ? m("1 instance") : m`${instances} instances`), status);
   append(row, thumb, text);
   setAttr(row, "title", m`Open ${node.title}`);
-  row.addEventListener("click", (e) => enterHost(host, { newWindow: e.shiftKey }));
+  row.addEventListener("click", (e) => enterHost(host, { newWindow: e.shiftKey, here: !doc?.outline }));
   return { row, thumb, status };
 }
 
@@ -151,8 +151,8 @@ export function hideEntryPage() {
 /** A file opened on the entry page of one root alone: open that root, as the page did before it read files alone. */
 export function openOnlyRoot() {
   const roots = card.hidden ? [] : entryRoots(current);
-  if (roots.length === 1) enterHost(roots[0]);
-  else summarizeShown();
+  if (roots.length === 1) return enterHost(roots[0], { here: !doc?.outline });
+  summarizeShown();
 }
 
 /**

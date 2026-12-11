@@ -1787,6 +1787,70 @@ test("a sealed manifest's default comment file is made in the viewer workspace",
   expect(commented.files.find((file) => file.name === "top.sp").text).toBe(original.files[0].text);
 });
 
+test("returning from a manifest subcircuit comment file keeps the sidecar in the comment bar", async ({ page }) => {
+  await manifestRoutes(page, demoManifest({ level: "amp" }));
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);
+  await shown(page);
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe("amp");
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({
+    kind: "comment-file", path: "/demo/top.sp.comment.rnl", exists: false,
+  });
+  const writing = page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Check amp gain" }, person: true,
+  }));
+  await page.getByRole("dialog", { name: "Where New Comments Go" }).getByRole("button", { name: "Choose" }).click();
+  await writing;
+  await expect(page.locator("#level-name")).toHaveText("amp");
+  const bar = page.locator("#comment-bar");
+  await expect(bar).toContainText("Comments on top.sp.");
+  await page.evaluate(async () => (await import("./text.js")).showFile(0));
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  expect(download.suggestedFilename()).toBe("top.sp.comment.rnl");
+  expect(fs.readFileSync(await download.path(), "utf8")).toMatch(/scope="amp".*text="Check amp gain"/);
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+
+  await opened(page, () => bar.getByRole("button", { name: "Open top.sp" }).click());
+  await expect(bar).toContainText("top.sp.comment.rnl has comments on this file.");
+  await expect(bar.getByRole("button", { name: "Open Comment File" })).toBeVisible();
+  expect(await page.evaluate(async () => (await import("./comment-files.js")).commentFiles().files)).toEqual([
+    { path: "/demo/top.sp.comment.rnl", name: "top.sp.comment.rnl", label: null },
+  ]);
+  await opened(page, () => bar.getByRole("button", { name: "Open Comment File" }).click());
+  expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("top.sp.comment.rnl");
+});
+
+test("a manifest with level (top) stays on an empty entry that includes one uncalled subcircuit", async ({ page }) => {
+  const topText = '* Top\n.include "cells/stage.sp"\n.end\n';
+  for (const [label, stageText] of [
+    ["without records", ".subckt stage a b\nR1 a b 1k\n.ends\n"],
+    ["with subcircuit records", ".subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n"],
+  ]) {
+    await page.unrouteAll();
+    await page.route("https://rich-netlist.github.io/rnl-packages/**", route => route.abort());
+    const files = { "top.sp": topText, "cells/stage.sp": stageText };
+    const manifest = {
+      format: 1, id: "empty-top", title: { en: `Empty top (${label})` }, base: MANIFEST_BASE,
+      entry: "top.sp", level: "(top)",
+      files: Object.entries(files).map(([file, text]) => {
+        const bytes = Buffer.from(text);
+        return { path: file, sha256: sha256(bytes), size: bytes.length };
+      }),
+      pool: [],
+    };
+    await manifestRoutes(page, manifest, files);
+    await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);
+    await shown(page);
+    await page.waitForFunction(() => !document.body.classList.contains("busy"));
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => ({
+      file: window.viewer.doc.file, level: window.viewer.doc.levels[window.viewer.level]?.title,
+    })), label).toEqual({ file: "top.sp", level: "top.sp" });
+    await expect(page.locator("#entry-card"), label).toBeVisible();
+    await expect(page.locator("#entry-card .entry-title"), label).toHaveText(["stage"]);
+    await expect(page.locator("#up"), label).toBeHidden();
+  }
+});
+
 test("a file of a manifest whose SHA-256 does not match is named and nothing opens; a missing level is told", async ({ page }) => {
   await manifestRoutes(page, demoManifest(), { "cells/amp.sp": "* changed\n" });
   await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);

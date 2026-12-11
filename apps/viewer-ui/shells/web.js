@@ -420,6 +420,19 @@ async function someCore() {
  *   why when the file is there but cannot be read.
  */
 
+/** A file held in a workspace `Map` by its rooted path, or null when absent. */
+async function readFileFrom(files, path) {
+  const file = files.get(path);
+  if (!file) return null;
+  try {
+    return decodeText(await (await file()).arrayBuffer());
+  } catch {
+    // a browser reads a chosen file only as it was when it was chosen
+    const why = "it may have changed or been removed since it was opened. Open it again.";
+    throw new Error(`The browser could not read ${path.slice(1)}: ${why}`);
+  }
+}
+
 /**
  * Files held by the page, each by its rooted path in the workspace and a function that gives its
  * File: chosen, in a folder, or dropped. A file is read only when the core asks for it. The user
@@ -430,17 +443,7 @@ async function someCore() {
  * @returns {WebSource}
  */
 function filesSource(files, entry) {
-  async function read(path) {
-    const file = files.get(path);
-    if (!file) return null;
-    try {
-      return decodeText(await (await file()).arrayBuffer());
-    } catch {
-      // a browser reads a chosen file only as it was when it was chosen
-      const why = "it may have changed or been removed since it was opened. Open it again.";
-      throw new Error(`The browser could not read ${path.slice(1)}: ${why}`);
-    }
-  }
+  const read = (path) => readFileFrom(files, path);
   return {
     files,
     name: entry.slice(1),
@@ -450,6 +453,18 @@ function filesSource(files, entry) {
     },
     read,
   };
+}
+
+// Writable comment files created beside an external manifest's sealed files, shared across every source of that manifest.
+const externalSidecars = new WeakMap();
+function sidecarsOf(external) {
+  if (!external) return null;
+  let files = externalSidecars.get(external);
+  if (!files) {
+    files = new Map();
+    externalSidecars.set(external, files);
+  }
+  return files;
 }
 
 /**
@@ -463,7 +478,9 @@ function filesSource(files, entry) {
  * @param {object | null} json
  */
 function manifestSource(url, json = null, name = null) {
+  const files = new Map();
   const source = {
+    files,
     name: url?.href ?? name,
     path: `/${url ? url.pathname.split("/").pop() || "manifest.json" : name}`,
     readonly: true,
@@ -476,25 +493,29 @@ function manifestSource(url, json = null, name = null) {
       const read = url ? await readManifest(url.href, { onProgress }) : await loadManifest(json, { onProgress });
       // the formats it gives are chosen as the user chooses them, once: a later choice, or Reload, keeps the user's
       if (!source.external) for (const [path, format] of Object.entries(read.formats)) await chooseFormat(path, format, { session: true });
-      Object.assign(source, { external: { ...read, manifest: url?.href ?? null }, snapshot: read.files, pool: read.pool, path: read.entry,
+      const external = { ...read, manifest: url?.href ?? null };
+      externalSidecars.set(external, files);
+      Object.assign(source, { external, snapshot: read.files, pool: read.pool, path: read.entry,
         name: read.entry.slice(read.id.length + 2) });
       return { path: read.entry, text: read.files[read.entry] };
     },
-    read: async (path) => source.snapshot[path] ?? null,
+    read: async (path) => (files.has(path) ? readFileFrom(files, path) : source.snapshot[path] ?? null),
   };
   return source;
 }
 
 /** Another file of an external manifest, as cross-file navigation opens it: read only, from what was read. */
 function externalFile(external, path) {
+  const files = sidecarsOf(external);
   return {
+    files,
     name: path.slice(external.id.length + 2), path, readonly: true, manifest: external.manifest, external,
     snapshot: external.files, pool: external.pool,
     async open() {
       if (external.files[path] === undefined) throw new Error(`${path.slice(1)} is not among the manifest's files.`);
       return { path, text: external.files[path] };
     },
-    read: async (file) => external.files[file] ?? null,
+    read: async (file) => (files.has(file) ? readFileFrom(files, file) : external.files[file] ?? null),
   };
 }
 
@@ -1069,9 +1090,10 @@ function sourceAt(source, full, f) {
   }
   if (full.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true };
   if (source.external) {
-    if (!source.files?.has(path)) return { ...externalFile(source.external, path), files: source.files };
+    const files = source.files ?? sidecarsOf(source.external);
+    if (!files?.has(path)) return externalFile(source.external, path);
     // A comment file made beside a manifest's file is part of the viewer's workspace. Keep the sealed files as read.
-    return { ...filesSource(source.files, path), external: source.external, snapshot: source.snapshot, pool: source.pool };
+    return { ...filesSource(files, path), external: source.external, snapshot: source.snapshot, pool: source.pool };
   }
   // A reader supplies available bytes, never a previously compiled include closure.
   if (source.url) {
@@ -1623,7 +1645,7 @@ export default {
    * Never over a file there.
    */
   async createFile(source, path, text) {
-    if (source?.external && !source.files) source.files = new Map();
+    if (source?.external && !source.files) source.files = sidecarsOf(source.external);
     const files = source?.files;
     if (!(files instanceof Map)) throw new Error(`No file can be made beside ${source?.name ?? "this file"}.`);
     if (files.has(path) || Object.hasOwn(source.snapshot ?? {}, path) || poolTexts.has(path)) throw new Error(`${path.split('/').pop()} is there already.`);
@@ -1637,7 +1659,8 @@ export default {
    */
   async commentNames(source, path) {
     const dir = path.slice(0, path.lastIndexOf("/") + 1);
-    const given = [...(source?.files?.keys?.() ?? []), ...Object.keys(source?.snapshot ?? {}), ...Object.keys(source?.external?.files ?? {}), ...poolTexts.keys()];
+    const sidecars = source?.files ?? sidecarsOf(source?.external);
+    const given = [...(sidecars?.keys?.() ?? []), ...Object.keys(source?.snapshot ?? {}), ...Object.keys(source?.external?.files ?? {}), ...poolTexts.keys()];
     const names = new Set(given.filter((p) => p.startsWith(dir) && !p.slice(dir.length).includes("/")).map((p) => p.slice(dir.length)));
     return { names: [...names].filter(isCommentFile).sort(), caseless: false };
   },
@@ -1646,7 +1669,8 @@ export default {
    * what it includes is what the core asks for and does not get (comment-files.js).
    */
   async confirmCommentFile(source, candidate, netlist, format) {
-    const text = (source?.files?.has?.(candidate) ? await source.read(candidate, false) : null)
+    const sidecars = source?.files ?? sidecarsOf(source?.external);
+    const text = (sidecars?.has?.(candidate) ? await readFileFrom(sidecars, candidate) : null)
       ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate] ?? poolTexts.get(candidate) ?? null;
     if (text === null) return false;
     const outline = await (await someCore()).outline({ entry: candidate, files: { [candidate]: text }, ...(format ? { formats: { [candidate]: format } } : {}) });

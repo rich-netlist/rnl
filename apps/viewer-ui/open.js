@@ -138,8 +138,9 @@ export async function openSource(source, keep, edited, fresh = false, navigation
       document.body.classList.remove("busy");
       if (d === doc) void offerMissingPackages(d, source, operation.signal);
       // an entry that only includes other files, with one subcircuit nothing calls: that subcircuit (entry-page.js)
-      if (d === doc && !keep && !edited && !navigation && !signal) openOnlyRoot();
-      window.dispatchEvent(new Event("open-finished"));
+      const opening = d === doc && !keep && !edited && !navigation && !signal ? openOnlyRoot() : null;
+      if (opening) await opening;
+      else window.dispatchEvent(new Event("open-finished"));
     } else if (d && d === doc) {
       // another open took over before the one root of the entry page shown opened: the page stays, with its symbols
       summarizeShown();
@@ -166,8 +167,8 @@ export async function openChosen(source) {
 }
 
 export async function reload() {
-  if (previewing()) solve();
-  else if (lastSource && (await confirmLeave(m("read the file again")))) openSource(lastSource, true, undefined, true);
+  if (previewing()) return solve();
+  if (lastSource && (await confirmLeave(m("read the file again")))) return openSource(lastSource, true, undefined, true);
 }
 
 /**

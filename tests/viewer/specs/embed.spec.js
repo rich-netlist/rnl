@@ -974,3 +974,76 @@ test("display batch message and individual display messages update overlays live
   expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) === window.storedBefore)).toBe(true);
 });
+
+async function serveManifest(page, { id, files, entry = "top.sp", level }) {
+  const manifestBase = `https://raw.githubusercontent.com/someone/${id}/0123456789abcdef0123456789abcdef01234567/`;
+  const manifestUrl = `https://manifests.test/embed/${id}.json`;
+  const manifest = {
+    format: 1, id, title: { en: id }, base: manifestBase, entry, ...(level ? { level } : {}),
+    files: Object.entries(files).map(([file, body]) => {
+      const bytes = Buffer.from(body);
+      return { path: file, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+    }),
+    pool: [],
+  };
+  await page.route(manifestUrl, (route) => route.fulfill({
+    status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify(manifest),
+  }));
+  await page.route(`${manifestBase}**`, (route) => {
+    const file = new URL(route.request().url()).pathname.split("/").slice(4).join("/");
+    const body = files[file] ?? null;
+    return body === null ? route.fulfill({ status: 404, body: "missing" })
+      : route.fulfill({ status: 200, contentType: "text/plain", headers: { "Access-Control-Allow-Origin": "*" }, body });
+  });
+  return manifestUrl;
+}
+
+test("embed honors explicit level=(top) when the entry only includes one uncalled subcircuit", async ({ page }) => {
+  const files = {
+    "top.sp": '* top\n.include "stage.inc"\n.end\n',
+    "stage.inc": ".subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n",
+  };
+  const manifestUrl = await serveManifest(page, { id: "embed-top", files, level: "(top)" });
+  const frame = await start(page, { manifest: manifestUrl });
+  expect(await waitMessage(page, "loaded")).toMatchObject({ name: "top.sp", level: "top.sp", errors: 0 });
+  await expect(frame.locator("#entry-card")).toBeVisible();
+  await expect(frame.locator("#entry-card .entry-title")).toHaveText(["stage"]);
+  await expect(frame.locator("#embed-path")).toBeHidden();
+
+  // ?level=(top) also overrides a manifest that names the subcircuit
+  const subcktManifest = await serveManifest(page, { id: "embed-top-query", files, level: "stage" });
+  const frame2 = await start(page, { manifest: subcktManifest, level: "(top)" });
+  expect(await waitMessage(page, "loaded")).toMatchObject({ name: "top.sp", level: "top.sp", errors: 0 });
+  await expect(frame2.locator("#entry-card")).toBeVisible();
+  await expect(frame2.locator("#embed-path")).toBeHidden();
+});
+
+test("embed entry page returns to the top level so the user can open another uncalled subcircuit", async ({ page }) => {
+  const manifestUrl = await serveManifest(page, {
+    id: "embed-multi-root",
+    files: {
+      "top.sp": '* top\n.include "a.inc"\n.include "b.inc"\n.end\n',
+      "a.inc": ".subckt alpha p q\nR1 p q 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n",
+      "b.inc": ".subckt beta x y\nR1 x y 2k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n",
+    },
+  });
+  const frame = await start(page, { manifest: manifestUrl });
+  expect(await waitMessage(page, "loaded")).toMatchObject({ name: "top.sp", level: "top.sp", errors: 0 });
+  const roots = frame.locator("#entry-card .entry-root");
+  await expect(roots.locator(".entry-title")).toHaveText(["alpha", "beta"]);
+
+  await roots.nth(0).click();
+  await expect(frame.locator("#entry-card")).toBeHidden();
+  await expect(frame.locator("#canvas > svg")).toBeVisible();
+  await expect(frame.locator("#embed-path button")).toHaveText(["top.sp"]);
+  await expect(frame.locator("#embed-path span[aria-current='location']")).toHaveText("alpha");
+
+  await frame.locator("#embed-path button", { hasText: "top.sp" }).click();
+  await expect(frame.locator("#entry-card")).toBeVisible();
+  await expect(frame.locator("#embed-path")).toBeHidden();
+
+  await roots.nth(1).click();
+  await expect(frame.locator("#entry-card")).toBeHidden();
+  await expect(frame.locator("#embed-path button")).toHaveText(["top.sp"]);
+  await expect(frame.locator("#embed-path span[aria-current='location']")).toHaveText("beta");
+});

@@ -6,7 +6,7 @@ import { notice } from "./drawing.js";
 import { webLink } from "./manifest.js";
 import { sourcePath } from "./source-path.js";
 import { doc } from "./state.js";
-import { enterHost, enterRoot } from "./subcircuits.js";
+import { enterHost } from "./subcircuits.js";
 import { levelTree } from "./level-tree.js";
 import { $ } from "./util.js";
 
@@ -95,9 +95,9 @@ export function showManifestLevel(source) {
  */
 export function showLevel(wanted, file = null) {
   if (!wanted || !doc) return;
-  if (wanted === "(top)") return enterRoot(0, { here: true });
   // by the levels of every file, those a shell that reads the file shown alone has not read too
   const { nodes, top } = levelTree();
+  if (wanted === "(top)") return enterHost(top, { here: true });
   const plain = (path) => path.replace(/^\/?<pool>(?=\/)/, "");
   const inFile = (l) => !file || (l.file !== null && plain(sourcePath(doc, { path: l.file })) === plain(file));
   const named = (l, h) => l && h !== top && l.title === wanted;

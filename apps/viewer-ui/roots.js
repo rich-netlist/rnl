@@ -32,17 +32,36 @@ export function uncalledCircuitRoots() {
   return uncalledRoots().filter((h) => tree.nodes[h] && !tree.nodes[h].module);
 }
 
+/** Whether `index` is an included file level whose statements splice into level 0 (no enclosing circuit below 0). */
+function splicesIntoTop(levels, index) {
+  let at = levels[index]?.parent;
+  const seen = new Set([index]);
+  while (at !== null && at !== undefined) {
+    if (at === 0) return true;
+    if (seen.has(at)) return false;
+    seen.add(at);
+    const lv = levels[at];
+    if (!lv || lv.circuit) return false;
+    at = lv.parent;
+  }
+  return false;
+}
+
 /**
  * The subcircuit an entry read alone opens on, by its outline, when its entry page would list it alone and leave at
- * once for it (entry-page.js `openOnlyRoot`): the entry's own file holds no record besides its header, its level has no
- * instance, and the one subcircuit nothing calls, a module of Verilog-A aside, is written in another file. Its `host`
- * level, `title`, `file` and the entry's `top` title, as the outline names them; null otherwise.
+ * once for it (entry-page.js `openOnlyRoot`): the entry's own file (and any file spliced into its top level) holds no
+ * record besides its header, its level has no instance, and the one subcircuit nothing calls, a module of Verilog-A
+ * aside, is written in another file. Its `host` level, `title`, `file` and the entry's `top` title, as the outline
+ * names them; null otherwise.
  */
 export function onlyRootOf(outline) {
   const top = outline?.levels[0];
   if (!top || top.file !== 0 || top.instances !== 0 || outline.files[0]?.records !== 0) return null;
   // an entry of an earlier version stays, as its page says which viewer reads it
   if (isEarlier(top.version)) return null;
+  // an included file spliced into the top level may add top-level graphics; read the entry to check
+  if (outline.levels.some((lv, k) => k > 0 && lv.kind === "file" && lv.file !== null && lv.file !== undefined
+    && (outline.files[lv.file]?.records ?? 0) > 0 && splicesIntoTop(outline.levels, k))) return null;
   const tree = outlineTree(outline);
   const roots = compute(tree).filter((h) => !tree.nodes[h].module);
   const level = roots.length === 1 ? outline.levels[roots[0]] : null;
