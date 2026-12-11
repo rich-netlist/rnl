@@ -1787,11 +1787,12 @@ test("a sealed manifest's default comment file is made in the viewer workspace",
   expect(commented.files.find((file) => file.name === "top.sp").text).toBe(original.files[0].text);
 });
 
-test("returning from a manifest subcircuit comment file keeps the sidecar in the comment bar", async ({ page }) => {
+test("returning from a manifest subcircuit comment file keeps the sidecar in the comment bar and retains downloaded comments", async ({ page }) => {
   await manifestRoutes(page, demoManifest({ level: "amp" }));
   await page.goto(`${process.env.RNL_WEB_URL}/index.html?manifest=${encodeURIComponent(MANIFEST_URL)}`);
   await shown(page);
   await expect.poll(() => page.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe("amp");
+  const originalTop = await page.evaluate(() => window.viewer.doc.files.find((f) => f.name === "top.sp")?.text);
   await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({
     kind: "comment-file", path: "/demo/top.sp.comment.rnl", exists: false,
   });
@@ -1803,7 +1804,6 @@ test("returning from a manifest subcircuit comment file keeps the sidecar in the
   await expect(page.locator("#level-name")).toHaveText("amp");
   const bar = page.locator("#comment-bar");
   await expect(bar).toContainText("Comments on top.sp.");
-  await page.evaluate(async () => (await import("./text.js")).showFile(0));
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
   expect(download.suggestedFilename()).toBe("top.sp.comment.rnl");
   expect(fs.readFileSync(await download.path(), "utf8")).toMatch(/scope="amp".*text="Check amp gain"/);
@@ -1817,6 +1817,24 @@ test("returning from a manifest subcircuit comment file keeps the sidecar in the
   ]);
   await opened(page, () => bar.getByRole("button", { name: "Open Comment File" }).click());
   expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("top.sp.comment.rnl");
+  expect(await page.evaluate(() => window.viewer.doc.files[0].text)).toMatch(/scope="amp".*text="Check amp gain"/);
+
+  // Adding a second comment after reopening the sidecar keeps the first comment in both UI and download.
+  await page.evaluate(() => window.rnlViewer.run("go-level", { name: "amp" }));
+  await expect(page.locator("#level-name")).toHaveText("amp");
+  await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[window.viewer.level].comments ?? []).map((c) => c.text))).toEqual(["Check amp gain"]);
+  await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Check amp bias" }, person: true,
+  }));
+  await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[window.viewer.level].comments ?? []).map((c) => c.text).sort())).toEqual([
+    "Check amp bias", "Check amp gain",
+  ]);
+  const [secondDownload] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  expect(secondDownload.suggestedFilename()).toBe("top.sp.comment.rnl");
+  const secondText = fs.readFileSync(await secondDownload.path(), "utf8");
+  expect(secondText).toMatch(/scope="amp".*text="Check amp gain"/);
+  expect(secondText).toMatch(/scope="amp".*text="Check amp bias"/);
+  expect(await page.evaluate(() => window.viewer.doc.files.find((f) => f.name === "top.sp")?.text)).toBe(originalTop);
 });
 
 test("a manifest with level (top) stays on an empty entry that includes one uncalled subcircuit", async ({ page }) => {
