@@ -2,6 +2,16 @@
 
 The RNL Viewer in an editor of VS Code: it draws the schematic that RNL records keep in a SPICE or Spectre netlist, beside the netlist's text, and draws it again as soon as the file changes on disk, as when an agent writes it. It is the desktop viewer's page, with the files of the workspace behind it, and it works in VS Code and in the editors built on it, such as Cursor, and where the agents' VS Code extensions run.
 
+## Install
+
+Download `RNL-Viewer-<VERSION>-vscode.vsix` from the assets of a `viewer-v*` release. The release includes one VSIX for all supported platforms, with public packages available offline. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+
+In VS Code, run **Extensions: Install from VSIX…** from the Command Palette and select the downloaded file. From a terminal, substitute the version in the filename and run:
+
+```sh
+code --install-extension "RNL-Viewer-<VERSION>-vscode.vsix"
+```
+
 ## Open a netlist in the viewer
 
 The viewer is offered for the files every RNL viewer lists: `.sp`, `.spi`, `.spice`, `.cir`, `.ckt`, `.net`, `.netlist`, `.inc`, `.lib`, `.scs` and `.rnl` (the core's formats; [`formats.mjs`](formats.mjs) checks that the list is theirs). It never takes the place of the text editor unless you say so:
@@ -55,7 +65,7 @@ Nothing hidden (a name that starts with a dot) below those folders is read, a li
 
 The interface is in the language VS Code is shown in, until you choose another in the viewer. Its settings (the View menu's choices and the others) are kept in a file of the extension's own, in the folder VS Code gives it.
 
-Set **`rnl.path`** to add search folders from VS Code settings. Absolute paths are accepted. Relative paths start in the workspace folder containing the netlist. Workspace values require workspace trust. Configured folders are searched before those added in the viewer.
+Set **`rnl.path`** to add search folders from VS Code settings. Absolute paths are accepted. Relative paths start in the workspace folder containing the netlist. Workspace values require workspace trust. The Viewer searches `rnl.path` first, then the folders added to PATH in the Viewer, then the bundled public packages.
 
 ## Save edits
 
@@ -117,3 +127,14 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 | `formats.mjs` | The files offered the viewer, from the core's formats, in `package.json`. |
 | `test/unit/` | The host's rules and answers, and `package.json`, without VS Code. |
 | `test/run.mjs`, `test/suite/` | The extension in VS Code: started on a workspace of its own, its pages tell what they show (in VS Code's test mode only). |
+
+## Publishing
+
+The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. Use the VSIX from a stable `X.Y.Z` release for direct publication to the Visual Studio Marketplace. The Marketplace and `vsce publish` reject SemVer prerelease suffixes such as `-rc.1`. [Visual Studio Marketplace version rules](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#pre-release-extensions)
+
+Use an access token for your own authorized publisher account. Set `VSCE_PAT` for Visual Studio Marketplace or `OVSX_PAT` for Open VSX in your shell. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX CLI](https://github.com/eclipse-openvsx/openvsx/blob/main/cli/README.md)
+
+```sh
+vsce publish --packagePath "RNL-Viewer-<VERSION>-vscode.vsix"
+ovsx publish "RNL-Viewer-<VERSION>-vscode.vsix"
+```

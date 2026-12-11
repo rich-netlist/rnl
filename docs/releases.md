@@ -3,15 +3,15 @@
 | Line | Tag | Version source | GitHub latest |
 | --- | --- | --- | --- |
 | Core (CLI and `@rich-netlist/runtime`) | `core-vX.Y.Z` | Root `Cargo.toml`, `[workspace.package].version`; every core crate inherits it | Yes |
-| Viewer (desktop and web) | `viewer-vX.Y.Z` | `apps/desktop/Cargo.toml` and `apps/desktop/tauri.conf.json`, which must match | No |
+| Viewer (desktop, web, local and VS Code) | `viewer-vX.Y.Z` | `apps/desktop/Cargo.toml` and `apps/desktop/tauri.conf.json`, which must match | No |
 | Language standard | `spec-X.Y-rN` | The language series and revision in `spec/` and the existing spec tag | No |
 
-The web build reads the Viewer version from `tauri.conf.json`. Both About dialogs also name
-the core version and build commit. A Viewer release updates its two version declarations,
-its own lockfile entry and release notes; a core release updates the workspace version,
-the core entries in both lockfiles and core notes. Neither release changes the other line's
-version. Existing releases and their latest flags are left as they are. The first core
-publication moves latest from the standard to the application.
+The web build reads the Viewer version from `tauri.conf.json`. The About dialogs also name
+the core version and build commit. A Viewer release updates the desktop and local Viewer
+versions, their lockfile entries, the VS Code extension version, and the Viewer release notes.
+Use `npm --prefix apps/vscode version X.Y.Z --no-git-tag-version` to set the extension's
+manifest and npm lockfile to the Viewer version. A core release updates the workspace version,
+the core entries in both lockfiles and core notes.
 
 ## Rehearse before publishing
 
@@ -34,7 +34,9 @@ latest release offers stable links such as
 `https://github.com/rich-netlist/rnl/releases/latest/download/rnl-x86_64-pc-windows-msvc.zip`.
 Archives contain MIT, CC0 and OFL licences and the font copyright notice.
 
-Run **Viewer release** manually on the same branch to test its Windows and Linux packaging.
+Run **Viewer release** manually on the same branch to build the desktop and local downloads
+and the universal VS Code extension. The combined artifact has sixteen downloads and
+`SHA256SUMS.txt`.
 Both workflows accept an optional `candidate_tag` to check a proposed tag without creating
 one. For example, dispatch Core release with `core-v999.0.0` or Viewer release with
 `viewer-v999.0.0`: validation fails and build jobs are skipped. A manual run, even on a real
@@ -119,13 +121,13 @@ select its latest `viewer-v*` release rather than the repository's latest endpoi
 website continues to resolve Viewer downloads from those tags; CLI links use the fixed
 latest endpoints. Until the first core release, those CLI links have no matching assets.
 
-The local viewer for older enterprise Linux (`apps/local`, a static program that serves the web viewer on the
-loopback address, shown by a browser) is released with the Viewer, at the Viewer's version (`scripts/release.py`
-checks `apps/local/Cargo.toml` and its lock): `viewer-release.yml` builds its two packages through `local-linux.yml`,
-tests them in containers of CentOS 7, Rocky 8 and Rocky 9, and attaches them to the `viewer-v*` release, in its
-`SHA256SUMS.txt`. Help > Check for Updates reads the `viewer-v*` tags alone, never the files of a release. One package
-carries Mozilla's official Firefox ESR, unmodified, which is why a Viewer release is made with the newest ESR
-(`apps/local/ci/firefox.lock`; the validation of `viewer-release.yml` checks it against Mozilla's list of versions).
+The static local viewer for older enterprise Linux serves the web viewer on the loopback
+address. `scripts/release.py` checks its Cargo manifest and lockfile against the Viewer version.
+`local-linux.yml` builds three packages (plain, with public packages, and with public packages
+and Mozilla's unmodified Firefox ESR). It tests the Firefox package in containers of CentOS 7,
+Rocky 8 and Rocky 9. The `viewer-v*` release includes all three packages and their checksums.
+Help > Check for Updates reads the `viewer-v*` tags. Release validation checks
+`apps/local/ci/firefox.lock` against Mozilla's current ESR version.
 
 The CLI is unsigned. Windows may show SmartScreen. A macOS browser download may require
 `xattr -d com.apple.quarantine rnl` after verifying and extracting the archive.

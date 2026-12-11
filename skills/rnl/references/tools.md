@@ -545,6 +545,12 @@ the bottom.
 
 ## The VS Code viewer
 
+Download `RNL-Viewer-<VERSION>-vscode.vsix` from the assets of the matching `viewer-v*` release. Run **Extensions: Install from VSIX…** in VS Code, or substitute the version below and run the command. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+
+```sh
+code --install-extension "RNL-Viewer-<VERSION>-vscode.vsix"
+```
+
 If the RNL Viewer extension is installed, an agent or application can open a netlist beside the current editor with the editor's URI handler. Use `vscode://rich-netlist.rnl-viewer/open?file=...` in VS Code, or the corresponding URI scheme of the editor that hosts the extension. Percent-encode the entire absolute path as the `file` value. For example, `/work/circuit/top.sp` becomes `vscode://rich-netlist.rnl-viewer/open?file=%2Fwork%2Fcircuit%2Ftop.sp`.
 
 Use a path on the machine where the workspace extension runs. The file must exist inside the current workspace or be readable under an open viewer's existing grants. The URI only opens the viewer. Later changes saved to the netlist appear in the same tab when automatic reload is enabled.

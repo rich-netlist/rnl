@@ -7,7 +7,8 @@
 # enterprise Linux (apps/local, at the Viewer's version): its three packages, the second with the public packages
 # beside the program, the third with them and Mozilla's official Firefox ESR, unmodified, which local-linux.yml
 # builds and tests in containers of CentOS 7, Rocky 8 and Rocky 9;
-# a release is made with the newest Firefox ESR, which the validation checks. The Tauri command
+# a release is made with the newest Firefox ESR, which the validation checks. The universal VS Code
+# extension is built and tested by vscode.yml. The Tauri command
 # line that apps/desktop/package.json pins builds them on GitHub's Windows runner, whose MSVC
 # toolchain links the WebView2 loader into the executable. The workflow checks that the executable
 # imports no WebView2Loader.dll, smoke-tests it alone in a directory, and installs both installers,
@@ -68,6 +69,10 @@ jobs:
   local:
     needs: validate
     uses: ./.github/workflows/local-linux.yml
+
+  vscode:
+    needs: validate
+    uses: ./.github/workflows/vscode.yml
 
   build:
     needs: validate
@@ -551,7 +556,7 @@ jobs:
           retention-days: 14
 
   assets:
-    needs: [build, build-linux, build-macos, local]
+    needs: [build, build-linux, build-macos, local, vscode]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -562,12 +567,18 @@ jobs:
         with:
           name: local-packages
           path: incoming/local
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rnl-viewer-vscode
+          path: incoming/vscode
       - name: Verify all platforms and combine their checksums
         env:
           VERSION: ${{ needs.build.outputs.version }}
           LOCAL_VERSION: ${{ needs.local.outputs.version }}
+          VSCODE_VERSION: ${{ needs.vscode.outputs.version }}
         run: |
           [ "$LOCAL_VERSION" = "$VERSION" ] || { echo "the local viewer is $LOCAL_VERSION, the Viewer $VERSION"; exit 1; }
+          [ "$VSCODE_VERSION" = "$VERSION" ] || { echo "the VS Code extension is $VSCODE_VERSION, the Viewer $VERSION"; exit 1; }
           mkdir assets
           for platform in windows-x64 linux-x86_64 macos-arm64 macos-x86_64; do
             dir="incoming/rnl-viewer-$VERSION-$platform"
@@ -579,8 +590,15 @@ jobs:
                       "rnl-viewer-local-$VERSION-linux-x86_64-with-firefox.tar.gz"; do
             cp "incoming/local/$name" assets/
           done
+          vsix="RNL-Viewer-$VERSION-vscode.vsix"
+          (
+            cd incoming/vscode
+            checksum=$(sha256sum "$vsix")
+            printf '%s\n' "$checksum" | cmp - SHA256SUMS.txt
+          )
+          cp "incoming/vscode/$vsix" assets/
           cd assets
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 15
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 16
           sha256sum RNL-Viewer-* rnl-viewer-local-* > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
