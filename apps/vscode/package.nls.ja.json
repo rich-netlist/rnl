@@ -1,0 +1,15 @@
+{
+  "description": "SPICE または Spectre ネットリスト内の RNL レコードが記述する回路図を、ネットリストのテキストの横のエディターに描画し、ディスク上でネットリストが変更されたときにも再描画します。",
+  "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
+  "command.openInViewer": "ビューアで開く",
+  "command.openInViewerToSide": "ビューアを横に開く",
+  "command.toggleMinimal": "ミニマルモードの切り替え",
+  "command.startAgentControl": "エージェント制御を開始",
+  "command.copyAgentControlAddress": "エージェント制御のアドレスをコピー",
+  "command.stopAgentControl": "エージェント制御を停止",
+  "config.path": "ネットリストとパッケージを検索するフォルダ。パスは絶対パス、またはネットリストのワークスペースフォルダからの相対パスで指定できます。",
+  "untrustedWorkspace.description": "エージェント制御とワークスペースの PATH 設定には、ワークスペースの信頼が必要です。",
+  "config.reloadOnChange": "エージェントによる書き込みなどでディスク上のネットリストが変更されたとき、RNL Viewer に表示中のネットリストをただちに再読み込みします。オフの場合はビューア自身の設定（［ファイル］›［変更されたファイルを自動で再読み込み］）に従います。",
+  "config.startMinimal": "新しい RNL Viewer タブをミニマルモードで開きます。「ミニマルモードの切り替え」コマンドで現在のタブを切り替えられます。"
+}

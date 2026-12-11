@@ -1,0 +1,15 @@
+{
+  "description": "SPICE 또는 Spectre 넷리스트의 RNL 레코드에 담긴 회로도를 넷리스트 텍스트 옆 편집기에 그리고, 디스크에서 넷리스트가 변경되면 다시 그립니다.",
+  "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
+  "command.openInViewer": "뷰어에서 열기",
+  "command.openInViewerToSide": "측면 뷰어에서 열기",
+  "command.toggleMinimal": "미니멀 모드 전환",
+  "command.startAgentControl": "에이전트 제어 시작",
+  "command.copyAgentControlAddress": "에이전트 제어 주소 복사",
+  "command.stopAgentControl": "에이전트 제어 중지",
+  "config.path": "넷리스트와 패키지를 검색할 폴더입니다. 경로는 절대 경로이거나 넷리스트가 속한 작업 영역 폴더 기준의 상대 경로일 수 있습니다.",
+  "untrustedWorkspace.description": "에이전트 제어 및 작업 영역 PATH 설정에는 작업 영역 신뢰가 필요합니다.",
+  "config.reloadOnChange": "에이전트가 파일을 쓸 때처럼 디스크에서 넷리스트가 변경되면 RNL Viewer에 표시된 넷리스트를 즉시 다시 읽습니다. 꺼져 있으면 뷰어 자체 설정(파일 › 변경된 파일 자동 새로 고침)이 적용됩니다.",
+  "config.startMinimal": "새 RNL Viewer 탭을 미니멀 모드로 엽니다. 미니멀 모드 전환 명령으로 현재 탭을 변경할 수 있습니다."
+}

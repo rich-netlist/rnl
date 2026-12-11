@@ -1,0 +1,15 @@
+{
+  "description": "Zeichnet den Schaltplan aus den RNL-Einträgen einer SPICE- oder Spectre-Netzliste in einem Editor neben dem Netzlistentext und aktualisiert ihn sofort, wenn sich die Netzliste auf dem Datenträger ändert.",
+  "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
+  "command.openInViewer": "Im Viewer öffnen",
+  "command.openInViewerToSide": "Im Viewer an der Seite öffnen",
+  "command.toggleMinimal": "Minimalmodus umschalten",
+  "command.startAgentControl": "Agentensteuerung starten",
+  "command.copyAgentControlAddress": "Adresse der Agentensteuerung kopieren",
+  "command.stopAgentControl": "Agentensteuerung beenden",
+  "config.path": "Ordner für die Suche nach Netzlisten und Paketen. Pfade können absolut oder relativ zum Arbeitsbereichsordner der Netzliste angegeben werden.",
+  "untrustedWorkspace.description": "Die Agentensteuerung und die PATH-Einstellungen des Arbeitsbereichs erfordern Arbeitsbereichsvertrauen.",
+  "config.reloadOnChange": "Eine im RNL Viewer angezeigte Netzliste sofort neu einlesen, wenn sie sich auf dem Datenträger ändert, etwa wenn ein Agent sie schreibt. Wenn deaktiviert, gilt die Einstellung im Viewer selbst (Datei › Geänderte Dateien automatisch neu laden).",
+  "config.startMinimal": "Neue RNL Viewer-Tabs im Minimalmodus öffnen. Der Befehl „Minimalmodus umschalten“ ändert den aktuellen Tab."
+}

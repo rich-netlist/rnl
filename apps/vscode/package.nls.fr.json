@@ -1,0 +1,15 @@
+{
+  "description": "Trace le dessin décrit par les enregistrements RNL d’une netlist SPICE ou Spectre dans un éditeur à côté du texte de la netlist, et le met à jour dès que la netlist change sur le disque.",
+  "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
+  "command.openInViewer": "Ouvrir dans la visionneuse",
+  "command.openInViewerToSide": "Ouvrir dans la visionneuse sur le côté",
+  "command.toggleMinimal": "Basculer le mode minimal",
+  "command.startAgentControl": "Démarrer le contrôle par agent",
+  "command.copyAgentControlAddress": "Copier l’adresse du contrôle par agent",
+  "command.stopAgentControl": "Arrêter le contrôle par agent",
+  "config.path": "Dossiers où rechercher les netlists et les paquets. Les chemins peuvent être absolus ou relatifs au dossier de l’espace de travail de la netlist.",
+  "untrustedWorkspace.description": "Le contrôle par agent et les paramètres PATH de l’espace de travail nécessitent la confiance de l’espace de travail.",
+  "config.reloadOnChange": "Relire aussitôt une netlist affichée dans RNL Viewer lorsqu’elle change sur le disque, par exemple lorsqu’un agent l’écrit. Lorsqu’il est désactivé, le choix de la visionneuse s’applique (Fichier › Recharger automatiquement les fichiers modifiés).",
+  "config.startMinimal": "Ouvrir les nouveaux onglets RNL Viewer en mode minimal. La commande Basculer le mode minimal modifie l’onglet actif."
+}
