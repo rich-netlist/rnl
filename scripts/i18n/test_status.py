@@ -382,7 +382,10 @@ class TheRepository(unittest.TestCase):
         for s in surfaces:
             if s.kind in ("document", "inline", "dictionary", "messages", "vscode", "aliases"):
                 self.assertGreater(s.total, 0, s.id)
-        self.assertEqual(next(s for s in surfaces if s.id == "vscode").total, 42)
+        vscode = status.ROOT / "apps/vscode"
+        total = sum(len(json.loads((vscode / name).read_text(encoding="utf-8")))
+                    for name in ("package.nls.json", "l10n/bundle.l10n.json"))
+        self.assertEqual(next(s for s in surfaces if s.id == "vscode").total, total)
 
     def test_files_of_a_new_language_and_the_cli(self):
         p = status.Project(status.ROOT)
