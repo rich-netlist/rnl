@@ -12,7 +12,7 @@ import { machinePath, pagePath } from "./paths.mjs";
 import { destination, encode, fileEncoding, outputBytes, readRegular, saveCopy, saveFiles, statTarget, writeChecked } from "./file-operations.mjs";
 import { FolderOutput } from "./folder-output.mjs";
 import { planSolvedOutput, writeSolvedOutput } from "./solved-output.mjs";
-import { allowedFile, droppedFile, externalPage, MAX_SESSION } from "./entry-points.mjs";
+import { absoluteFile, allowedFile, droppedFile, externalPage, MAX_SESSION } from "./entry-points.mjs";
 import { folder, includeFolder, manifestsIn, openManifest, pathListing, readManifest } from "./listings.mjs";
 import { caseless, commentEntries, commentFolder, confirmsComment, visibleCommentName } from "./comment-files.mjs";
 
@@ -107,7 +107,7 @@ export class Host {
       }
       case "folder": {
         const real = await folder(picked, this.roots);
-        if (message.purpose === "save-solved") this.#solveDestination = await FolderOutput.choose(real);
+        if (message.purpose === "save-solved") this.#solveDestination = { target: await FolderOutput.choose(real) };
         else {
           if (message.purpose === "open-project") this.#project = await FolderOutput.choose(real);
           this.#chosenFolders.add(real);
@@ -116,18 +116,64 @@ export class Host {
       }
       case "save": {
         const to = await destination(picked, this.roots);
-        if (message.purpose === "save-solved") this.#solveDestination = to;
+        if (message.purpose === "save-solved") this.#solveDestination = { target: to };
         else this.#saveTo = { file: to, newOnly: message.purpose === "comment-copy" };
         return { path: pagePath(to) };
       }
     }
   }
 
+  /** Validate an agent path against the page's existing grants without adding to them. */
+  async agentPath(value, kind) {
+    const asked = absoluteFile(absolute(value));
+    if (!this.roots.covers(asked)) throw new Refused("the agent path must be visible in a folder the viewer can already read");
+    if (kind === "file") return allowedFile(asked, this.roots);
+    if (kind === "folder") return folder(await this.roots.check(asked, true), this.roots);
+    if (kind !== "write") throw new Refused("the kind of path is file, folder or write");
+    const stat = await fs.lstat(asked).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (stat?.isSymbolicLink()) throw new Refused("an agent cannot write through a link");
+    const to = await this.roots.check(asked, stat?.isDirectory() === true);
+    if (process.platform === "win32" ? to.toLowerCase() !== asked.toLowerCase() : to !== asked) {
+      throw new Refused("an agent cannot write through a link");
+    }
+    const bundled = await this.bundledRoot;
+    if (bundled && below(to, bundled)) throw new Refused("the bundled packages are read only");
+    return stat?.isDirectory() ? folder(to, this.roots) : destination(to, this.roots);
+  }
+
+  async selectAgent({ path: asked, dialog, purpose, overwrite }) {
+    const solved = purpose === "save-solved";
+    const grant = { agent: true, overwrite: overwrite === true };
+    if (dialog === "file" && !purpose) return { path: pagePath(await this.agentPath(asked, "file")) };
+    if (dialog === "folder" && !purpose) return { path: pagePath(await this.agentPath(asked, "folder")) };
+    if (dialog === "save" && (!purpose || solved)) {
+      const file = await destination(await this.agentPath(asked, "write"), this.roots);
+      if (solved) {
+        this.#pendingSolve = null;
+        this.#solveDestination = { target: file, ...grant };
+      } else {
+        this.#outputConflict = null;
+        this.#saveTo = { file, newOnly: false, ...grant };
+      }
+      return { path: pagePath(file) };
+    }
+    if (dialog === "folder" && solved) {
+      const dir = await this.agentPath(asked, "write");
+      this.#pendingSolve = null;
+      this.#solveDestination = { target: await FolderOutput.choose(dir), ...grant };
+      return { path: pagePath(dir) };
+    }
+    throw new Refused("the agent cannot use this file dialog");
+  }
+
   settingsValues() {
     const values = this.settings.values();
     const grants = new Set(paths(values[PATH_GRANTS]));
     const configured = this.configuredPaths.map((p) => pagePath(p));
-    const selected = paths(values["search-paths"]).filter((p) => grants.has(p));
+    const selected = paths(values["search-paths"]).filter((p) => grants.has(p) || this.roots.covers(machinePath(p)));
     if (configured.length || Array.isArray(values["search-paths"])) {
       values["search-paths"] = [...new Set([...configured, ...selected])];
     }
@@ -144,13 +190,15 @@ export class Host {
     if (next.length > 500) throw new Refused("there are too many PATH folders");
     const previous = new Set(paths(this.settings.values()[PATH_GRANTS]));
     const selected = [];
+    const stored = [];
     for (const at of next) {
       const dir = absolute(at);
       if (this.configuredPaths.includes(dir)) continue;
-      if (!previous.has(at) && !this.#chosenFolders.has(dir)) throw new Refused("choose a folder with Add Folder to PATH");
-      selected.push(at);
+      if (previous.has(at) || this.#chosenFolders.has(dir)) selected.push(at);
+      else await this.agentPath(at, "folder").catch(() => { throw new Refused("choose a folder with Add Folder to PATH"); });
+      stored.push(at);
     }
-    await this.settings.setMany({ [key]: selected, [PATH_GRANTS]: selected });
+    await this.settings.setMany({ [key]: stored, [PATH_GRANTS]: selected });
   }
 
   async folderAsked(asked) {
@@ -198,13 +246,15 @@ export class Host {
   saveAs(body, nativeDestination) {
     return this.#write(async () => {
       const newOnly = body.newOnly === true;
+      const grant = nativeDestination ? null : this.#saveTo;
       const to = nativeDestination ? await destination(nativeDestination, this.roots) : await this.chosenDestination(body.to, newOnly);
       const preserve = body.text === undefined || !["utf8", "utf-8"].includes(body.encoding);
       const original = body.source && preserve ? (await readRegular(await this.readable(absolute(body.source)))).bytes : null;
       const output = body.text === undefined && nativeDestination && original ? original : encode(original, body.text, body.encoding);
-      if (!await saveCopy(to, output, !newOnly && body.overwrite === true)) return { exists: pagePath(to) };
+      const overwrite = !newOnly && body.overwrite === true && (!grant?.agent || grant.overwrite);
+      if (!await saveCopy(to, output, overwrite)) return { exists: pagePath(to) };
       this.#saveTo = null;
-      this.#chosenFiles.add(to);
+      if (!grant?.agent) this.#chosenFiles.add(to);
       await this.watcher.watch(to);
       await this.watcher.wrote(to);
       return { path: pagePath(to) };
@@ -213,9 +263,10 @@ export class Host {
 
   async chosenDestination(value, newOnly = false) {
     const asked = absolute(value);
-    if (asked !== this.#saveTo?.file || newOnly !== this.#saveTo.newOnly) throw new Refused("choose the destination in the Save As dialog");
-    const to = await destination(asked, this.roots);
-    if (to !== asked) throw new Refused("the chosen folder changed; choose the destination again");
+    const grant = this.#saveTo;
+    if (asked !== grant?.file || newOnly !== grant.newOnly) throw new Refused("choose the destination in the Save As dialog");
+    const to = grant.agent ? await this.agentPath(value, "write") : await destination(asked, this.roots);
+    if (this.#saveTo !== grant || to !== asked) throw new Refused("the chosen folder changed; choose the destination again");
     return to;
   }
 
@@ -245,10 +296,12 @@ export class Host {
 
   writeOutput(asked, bytes, overwrite) {
     return this.#write(async () => {
+      const grant = this.#saveTo;
       const to = await this.chosenDestination(asked);
       const output = outputBytes(bytes);
       let stamp = await statTarget(to);
       if (overwrite) {
+        if (grant.agent && !grant.overwrite) throw new Refused("the agent must explicitly request overwrite");
         if (this.#outputConflict?.to !== to) throw new Refused("review the existing file before replacing it");
         ({ stamp } = this.#outputConflict);
         this.#outputConflict = null;
@@ -277,10 +330,16 @@ export class Host {
         const pending = this.#pendingSolve;
         if (pending?.token !== body.confirm || pending.plan.to !== to) throw new Refused("review the existing files before replacing them");
         this.#pendingSolve = null;
-        return body.cancel === true ? null : writeSolvedOutput(pending.plan, wrote);
+        if (body.cancel === true) return null;
+        if (pending.agent && (!pending.overwrite || await this.agentPath(body.to, "write") !== to)) {
+          throw new Refused("the agent must explicitly request overwrite at its allowed destination");
+        }
+        return writeSolvedOutput(pending.plan, wrote);
       }
       const one = body.copy?.oneFile === true;
-      const chosen = this.#solveDestination;
+      const grant = this.#solveDestination;
+      const chosen = grant?.target;
+      if (grant?.agent && await this.agentPath(body.to, "write") !== to) throw new Refused("the chosen destination changed; choose it again");
       if (one) {
         if (chosen !== to || await destination(to, this.roots) !== to) throw new Refused("choose the destination in the Save Solved Copy As dialog");
       } else if (chosen?.root !== to) throw new Refused("choose the folder to save the solved files in");
@@ -297,11 +356,11 @@ export class Host {
           const record = this.#read.get(asked);
           return record ? { ...record, asked } : null;
         } });
-      if (this.#solveDestination !== chosen) throw new Refused("the chosen destination changed; choose it again");
+      if (this.#solveDestination !== grant) throw new Refused("the chosen destination changed; choose it again");
       this.#solveDestination = null;
       if (!plan.conflicts.length) return writeSolvedOutput(plan, wrote);
       const token = randomUUID();
-      this.#pendingSolve = { token, plan };
+      this.#pendingSolve = { token, plan, agent: grant?.agent, overwrite: grant?.overwrite };
       return { exists: plan.conflicts[0], conflicts: plan.conflicts, confirm: token };
     });
   }
@@ -323,6 +382,8 @@ export class Host {
           return { value: await this.file(message.path) };
         case "choose":
           return { value: await this.select(message) };
+        case "choose-agent":
+          return { value: await this.selectAgent(message) };
         case "clipboard": {
           const text = await this.platform.readClipboard();
           if (Buffer.byteLength(text) > MAX_SESSION) throw new Refused("The clipboard text exceeds 32 MiB.");
@@ -394,6 +455,8 @@ export class Host {
         await this.watcher.watch(real);
         return { path: pagePath(real) };
       }
+      case "POST /api/agent-path":
+        return { path: pagePath(await this.agentPath(body?.path, body?.kind)) };
       case "POST /api/library":
       case "POST /api/manifest": {
         const at = await this.manifestAsked(body?.path);
@@ -413,7 +476,7 @@ export class Host {
       case "POST /api/folder": {
         const dir = await this.folderAsked(body?.dir);
         const listing = await includeFolder(this.core, dir);
-        await this.roots.allowChosen(dir);
+        if (this.#chosenFolders.has(dir)) await this.roots.allowChosen(dir);
         return listing;
       }
       case "GET /api/path": {
@@ -426,8 +489,10 @@ export class Host {
         const asked = absolute(at);
         const dir = await folder(asked, this.roots);
         if (dir !== asked && !this.configuredPaths.includes(asked)) throw new Refused("the PATH folder moved; choose it again");
+        const granted = this.configuredPaths.includes(asked) || paths(this.settings.values()[PATH_GRANTS]).includes(at);
+        if (!granted) await this.agentPath(at, "folder");
         const listing = await pathListing(this.core, dir, deep);
-        await this.roots.allowChosen(dir);
+        if (granted) await this.roots.allowChosen(dir);
         return listing;
       }
       case "POST /api/save":

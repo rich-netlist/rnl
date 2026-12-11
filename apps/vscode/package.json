@@ -40,7 +40,7 @@
     "virtualWorkspaces": false
   },
   "main": "./dist/extension.js",
-  "activationEvents": ["onUri"],
+  "activationEvents": ["onUri", "onCommand:rnl.viewer.run", "onCommand:rnl.viewer.state", "onCommand:rnl.viewer.list"],
   "contributes": {
     "customEditors": [
       {
@@ -102,6 +102,23 @@
         "category": "RNL",
         "title": "%command.toggleMinimal%",
         "enablement": "activeCustomEditorId == 'rnl.viewer'"
+      },
+      {
+        "command": "rnl.startAgentControl",
+        "category": "RNL",
+        "title": "%command.startAgentControl%",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "rnl.copyAgentControlAddress",
+        "category": "RNL",
+        "title": "%command.copyAgentControlAddress%",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "rnl.stopAgentControl",
+        "category": "RNL",
+        "title": "%command.stopAgentControl%"
       }
     ],
     "menus": {

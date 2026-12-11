@@ -376,8 +376,10 @@ let controlStarted = false;
  * tab it does not show too. A shell without the program's control has no `controlNext`, and nothing is asked.
  */
 export function startControl() {
-  if (!shell?.controlNext || controlStarted) return;
+  if (!shell || controlStarted) return;
   controlStarted = true;
+  shell.onAgentControl?.(controlAnswer);
+  if (!shell.controlNext) return;
   void controlled().catch((error) => console.warn("Viewer agent control could not start", error));
 }
 

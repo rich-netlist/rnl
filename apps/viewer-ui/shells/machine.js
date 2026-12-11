@@ -44,6 +44,8 @@ import { dirtyPaths, unappliedPaths } from "../edits.js";
  *   remember: (dir: string) => void }) => Promise<{ path: string } | null>} choose The chooser of the machine's files: a
  *   file to open, a folder, or a place to save a file (`name` offered), starting in the folder `start`; `remember` is
  *   told the folder the user chose in. Null when the user cancelled.
+ * @property {(path: string, options: object, overwrite: boolean) => Promise<{ path: string }>} [chooseAgent]
+ *   Bind a path already checked for an agent command to the host operation that uses it.
  * @property {(session: object, file?: string) => Promise<unknown>} [newWindow] Open another host tab with a transferable session.
  * @property {() => Promise<object|null>} [initialSession] Consume that tab's startup session.
  * @property {(open: (path: string) => unknown) => void} [onOpen] Listen for disk paths passed to this tab.
@@ -149,7 +151,8 @@ export async function machineShell(machine) {
    */
   const choose = (options) => {
     const path = choice.take();
-    return path === null ? machine.choose({ ...options, remember }) : Promise.resolve({ path });
+    if (path === null) return machine.choose({ ...options, remember });
+    return machine.chooseAgent ? machine.chooseAgent(path, options, choice.overwrite) : Promise.resolve({ path });
   };
   /**
    * Whether to replace the file `exists`, which is there: the person says (`ask`); an agent said it with `overwrite`, and a
