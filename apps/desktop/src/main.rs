@@ -169,13 +169,24 @@ fn watch_files(watcher: State<'_, Watcher>, paths: Vec<String>) {
     }
 }
 
-/// What changed on disk since `since`, which the page tells the user of: the version now, and the files, as the page
-/// gave them.
+/// Replace the folder watched for new, removed or changed comment files. No folder while a comment file is shown.
+#[tauri::command]
+async fn watch_comment_folder(app: AppHandle, folder: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = folder.map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir());
+        app.state::<Watcher>().watch_comment_folder("", folder);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// What changed on disk since `since`: the version now, the files as the page gave them, and whether to rediscover
+/// comment files.
 #[tauri::command]
 fn file_changes(watcher: State<'_, Watcher>, since: u64) -> serde_json::Value {
-    let (version, changed) = watcher.since(since);
+    let (version, changed, folder) = watcher.since(since, "");
     let changed: Vec<String> = changed.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-    serde_json::json!({ "version": version, "changed": changed })
+    serde_json::json!({ "version": version, "changed": changed, "commentFilesChanged": folder.unwrap_or(false) })
 }
 
 /// Ask where to save the text of the netlist, write it there, and give its path; None when the
@@ -417,6 +428,7 @@ fn main() {
             save_files,
             save_file_as,
             watch_files,
+            watch_comment_folder,
             file_changes,
             set_dirty,
             quit,

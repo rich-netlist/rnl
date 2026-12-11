@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rnl_edit::replace::{Failure, Reading};
-use rnl_runtime::source::{normalize, Provider};
+use rnl_runtime::source::Provider;
 use rnl_runtime::Options;
 
 use crate::solve::{Noting, SolveRun, SolvedFile};
@@ -61,10 +61,7 @@ pub fn replace_records(
         options: &options.runtime,
     };
     let done = rnl_edit::replace::replace_records(&reading, &noting, level, records)?;
-    // the files the netlist read, but for the packages of the package directories, which it reaches
-    // by name
-    let packages: Vec<String> = files.package_files().iter().map(|p| normalize(p)).collect();
-    let read: Vec<String> = noting.read.take().into_iter().filter(|p| !packages.contains(p)).collect();
+    let read = noting.into_read();
     let replaced = SolvedFile { path: done.path, text: done.text };
     let run = SolveRun {
         entry,

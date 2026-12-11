@@ -351,12 +351,18 @@ test('Open Project refuses an archive without a manifest, and one whose file doe
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialogGone(page);
   const tampered = path.join(test.info().outputDir, 'tampered.zip');
-  execFileSync('python', ['-c', [
+  const writeArchive = (text) => execFileSync('python', ['-c', [
     'import sys,zipfile,json,hashlib',
     'm={"format":1,"entry":"top.sp","files":[{"path":"top.sp","sha256":hashlib.sha256(b"* top\\n").hexdigest(),"size":6}]}',
-    'z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("rnl-project.json",json.dumps(m)); z.writestr("top.sp","* TOP\\n"); z.close()'].join('\n'), tampered]);
+    'z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED); z.writestr("rnl-project.json",json.dumps(m)); z.writestr("top.sp",sys.argv[2]); z.close()'].join('\n'), tampered, text]);
+  writeArchive('* TOP\n');
   await choose(page, 'open-project', 'project-input', tampered);
   await expect(dialog).toContainText('top.sp does not match the SHA-256 the manifest lists.');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialogGone(page);
+  writeArchive('* a different size\n');
+  await choose(page, 'open-project', 'project-input', tampered);
+  await expect(dialog).toContainText('top.sp is missing or has a different size in the archive.');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialogGone(page);
   // a project larger than the web's WebAssembly core holds is for the desktop viewer

@@ -47,6 +47,8 @@ export interface Solved {
   document: Document;
   report: Record<string, unknown>;
   files: Record<string, string>;
+  /** The entry and the paths the solve read, named as in the request. */
+  copy: { entry: string; read: string[] };
 }
 
 export type SolveAnswer = Solved | { cancelled: true } | { error: string };

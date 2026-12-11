@@ -55,10 +55,10 @@ const machine = await machineShell({
   file: (path, again) => ask("file", { path, again: again === true }),
   encodeLike: async (path, text) => new Uint8Array(await ask("encode-like", { path, text })),
   // VS Code's own dialogs, which start in `start` and say where the user chose
-  async choose({ kind, start, name, title, action, remember }) {
+  async choose({ kind, start, name, title, action, purpose, remember }) {
     // Translate Message objects before postMessage loses their prototype.
     const chosen = await ask("choose", {
-      dialog: kind, start, name: name ?? null,
+      dialog: kind, start, purpose, name: name ?? null,
       title: title == null ? null : String(title),
       action: action == null ? null : String(action),
     });

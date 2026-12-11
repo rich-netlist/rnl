@@ -4,7 +4,7 @@
 //   node --test apps/vscode/test/unit/
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -206,6 +206,158 @@ test("an explicitly opened workspace below a hidden prefix keeps its files acces
   assert.ok((await host.file(pagePath(initial))).bytes);
   assert.equal((await host.file(pagePath(join(workspace, ".hidden.sp")))).status, 403);
   assert.deepEqual(roots.list(), [workspace]);
+});
+
+test("binary output needs a chosen file and a current replacement confirmation", async () => {
+  const to = join(work, "export.svg");
+  const at = (p, overwrite = false) => `api/write?${new URLSearchParams({ to: pagePath(p), overwrite: overwrite ? "1" : "0" })}`;
+  const host = new Host({ roots: new Roots(), watcher: new Watcher(), choose: async () => to });
+  const bytes = new TextEncoder().encode("<svg/>").buffer;
+  const write = (route) => host.answer({ kind: "api", method: "POST", route, bytes });
+  assert.match((await write(at(to))).error, /choose the destination/);
+  writeFileSync(to, "previous image");
+  await host.select({ dialog: "save" });
+  assert.match((await write(at(join(work, "elsewhere.svg")))).error, /choose the destination/);
+  assert.match((await write(at(to, true))).error, /review the existing file/);
+  assert.deepEqual(await write(at(to)), { value: { exists: pagePath(to) } });
+  writeFileSync(to, "changed by another editor");
+  assert.match((await write(at(to, true))).error, /changed while saving/);
+  assert.equal(readFileSync(to, "utf8"), "changed by another editor");
+  assert.deepEqual(await write(at(to)), { value: { exists: pagePath(to) } });
+  assert.deepEqual(await write(at(to, true)), { value: { path: pagePath(to) } });
+  assert.equal(readFileSync(to, "utf8"), "<svg/>");
+  assert.match((await write(at(to))).error, /choose the destination/);
+});
+
+test("project extraction checks its folder, members, and previously unseen conflicts", async () => {
+  const root = join(work, "extraction");
+  const outside = join(work, "unrelated");
+  mkdirSync(root);
+  mkdirSync(outside);
+  symlinkSync(outside, join(root, "link"), process.platform === "win32" ? "junction" : "dir");
+  const host = new Host({ roots: new Roots(), watcher: new Watcher(), choose: async () => root });
+  const folder = { dir: pagePath(root) };
+  const post = (route, body, bytes) => host.api(route, "POST", body, bytes);
+  const bytes = new TextEncoder().encode("project payload").buffer;
+  await assert.rejects(post("api/project-folder", folder), /choose the folder/);
+  const start = async () => {
+    await host.select({ dialog: "folder", purpose: "open-project" });
+    return (await post("api/project-folder", folder)).project;
+  };
+  const plan = (project, paths) => post("api/project-existing", { project, paths });
+  const extract = (project, name, overwrite = false) =>
+    post(`api/project-file?${new URLSearchParams({ project, path: name, overwrite: overwrite ? "1" : "0" })}`, null, bytes);
+  const first = await start();
+  for (const name of ["../escape.sp", ".hidden.sp", "a//b.sp", "x:stream", "link/escape.sp"]) {
+    await assert.rejects(plan(first, ["valid.sp", name]), /relative output path|regular output folder/);
+    assert.equal(existsSync(join(root, "valid.sp")), false);
+  }
+  await assert.rejects(plan(first, ["x/y.sp", "x"]), /conflicts with another path/);
+  assert.deepEqual(await plan(first, ["late.sp"]), { existing: [] });
+  writeFileSync(join(root, "late.sp"), "created elsewhere");
+  await assert.rejects(extract(first, "late.sp", true), /EEXIST/);
+  assert.equal(readFileSync(join(root, "late.sp"), "utf8"), "created elsewhere");
+
+  let project = await start();
+  assert.deepEqual(await plan(project, ["late.sp", "model/m.inc"]), { existing: ["late.sp"] });
+  await assert.rejects(extract(project, "late.sp"), /not approved/);
+  project = await start();
+  await plan(project, ["late.sp", "model/m.inc"]);
+  await assert.rejects(extract(first, "late.sp", true), /choose the folder/);
+  await extract(project, "late.sp", true);
+  assert.equal((await host.file(pagePath(join(root, "late.sp")))).status, 403);
+  await extract(project, "model/m.inc");
+  assert.deepEqual((await host.file(pagePath(join(root, "model", "m.inc")))).bytes, bytes);
+  await assert.rejects(extract(project, "model/m.inc"), /choose the folder/);
+});
+
+test("a solved copy preserves the source encoding and refuses the original and its hard links", async () => {
+  const root = join(work, "single-solve");
+  mkdirSync(root);
+  const input = join(root, "input.sp");
+  const alias = join(root, "alias.sp");
+  const output = join(root, "solved.sp");
+  const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("* initial\r\n")]);
+  writeFileSync(input, original);
+  linkSync(input, alias);
+  const roots = new Roots();
+  await roots.allow(root);
+  let picked;
+  const host = new Host({ roots, watcher: new Watcher(), choose: async () => picked });
+  await host.file(pagePath(input));
+  const copy = { oneFile: true, entry: pagePath(input), files: [{ path: pagePath(input), written: true, text: "* solved\r\n" }] };
+  const save = (to, encoding) => host.saveSolved({ to: pagePath(to), copy, encoding });
+  await assert.rejects(save(output, "preserve"), /choose the destination/);
+  for (picked of [input, alias]) {
+    await host.select({ dialog: "save", purpose: "save-solved" });
+    await assert.rejects(save(picked, "preserve"), /never saved over a file that was read/);
+    assert.deepEqual(readFileSync(picked), original);
+  }
+  picked = output;
+  await host.select({ dialog: "save" });
+  await assert.rejects(save(output, "preserve"), /choose the destination/);
+  await host.select({ dialog: "save", purpose: "save-solved" });
+  assert.deepEqual(await save(output, "preserve"), { to: pagePath(output), written: 1, copied: 0 });
+  assert.deepEqual(readFileSync(output), Buffer.concat([original.subarray(0, 3), Buffer.from("* solved\r\n")]));
+});
+
+test("a solved copy of a clipboard netlist saves as UTF-8", async () => {
+  const to = join(work, "clipboard-solved.sp");
+  const entry = "/clipboard.sp";
+  const text = "* solved clipboard netlist \u03a9\n.end\n";
+  const host = new Host({ roots: new Roots(), watcher: new Watcher(), choose: async () => to });
+  await host.select({ dialog: "save", purpose: "save-solved" });
+  const copy = { oneFile: true, entry, files: [{ path: entry, written: true, text }] };
+
+  assert.deepEqual(await host.saveSolved({ to: pagePath(to), copy }), { to: pagePath(to), written: 1, copied: 0 });
+  assert.equal(readFileSync(to, "utf8"), text);
+});
+
+test("a folder copy uses the preview's dependencies and offers to replace the checked destinations together", async () => {
+  const source = join(work, "folder-solve");
+  const target = join(work, "folder-copy");
+  mkdirSync(join(source, "parts"), { recursive: true });
+  mkdirSync(join(target, "parts"), { recursive: true });
+  const entry = join(source, "main.sp");
+  const dependency = join(source, "parts", "model.inc");
+  const destination = join(target, "parts", "model.inc");
+  const contents = Buffer.from("* caf\xe9\r\n", "latin1");
+  writeFileSync(entry, contents);
+  writeFileSync(dependency, contents);
+  writeFileSync(destination, "previous dependency");
+  const roots = new Roots();
+  await roots.allow(source);
+  let picked = source;
+  const host = new Host({ roots, watcher: new Watcher(), choose: async () => picked });
+  await host.file(pagePath(entry));
+  await host.file(pagePath(dependency));
+  const copy = { oneFile: false, entry: pagePath(entry), files: [
+    { path: pagePath(entry), written: true, text: "* solved caf\xe9\r\n" },
+    { path: pagePath(dependency), written: false, text: contents.toString("latin1") },
+    { path: pagePath(join(work, "outside.inc")), written: false, text: "* outside\n" },
+  ] };
+  await host.select({ dialog: "folder", purpose: "save-solved" });
+  await assert.rejects(host.saveSolved({ to: pagePath(source), copy }), /never saved over/);
+  picked = target;
+  await host.select({ dialog: "folder", purpose: "save-solved" });
+  // The preview's text and encoding survive replacement of the input on disk.
+  writeFileSync(dependency, "updated source\n");
+  const plan = await host.saveSolved({ to: pagePath(target), copy, encoding: "utf8" });
+  assert.deepEqual(plan.conflicts, [pagePath(destination)]);
+  assert.equal(existsSync(join(target, "main.sp")), false);
+  assert.equal(readFileSync(destination, "utf8"), "previous dependency");
+  writeFileSync(destination, "changed while the prompt was open");
+  await assert.rejects(host.saveSolved({ to: pagePath(target), confirm: plan.confirm }), /changed while saving/);
+  assert.equal(existsSync(join(target, "main.sp")), false);
+  assert.equal(readFileSync(destination, "utf8"), "changed while the prompt was open");
+  await host.select({ dialog: "folder", purpose: "save-solved" });
+  const reviewed = await host.saveSolved({ to: pagePath(target), copy, encoding: "utf8" });
+  assert.deepEqual(await host.saveSolved({ to: pagePath(target), confirm: reviewed.confirm }), { to: pagePath(target), written: 1, copied: 1 });
+  assert.equal(readFileSync(join(target, "main.sp"), "utf8"), "* solved caf\xe9\r\n");
+  assert.deepEqual(readFileSync(destination), contents);
+  assert.equal(existsSync(join(target, "outside.inc")), false);
+  assert.deepEqual(readFileSync(entry), contents);
+  assert.equal(readFileSync(dependency, "utf8"), "updated source\n");
 });
 
 const wasm = new URL("../../dist/page/core/rnl_runtime_wasm.wasm", import.meta.url);

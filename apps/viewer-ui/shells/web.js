@@ -93,8 +93,18 @@ let lastSolved = null;
  * the local program's service and the development server's (`rnl preview --request`) give alike.
  */
 function solvedBy(request, read, answer) {
-  lastSolved = { request: { ...request, files: read.files }, written: answer.files ?? {} };
+  lastSolved = { request: { ...request, files: read.files }, written: answer.files ?? {}, copy: answer.copy };
   return answer;
+}
+
+/** The preview's written texts and the actual inputs the solver read from the workspace. */
+export function solvedCopySnapshot() {
+  if (!lastSolved?.copy) return null;
+  const { copy, written, request } = lastSolved;
+  const files = [...new Set([...Object.keys(written), ...copy.read])].map((path) => ({
+    path, written: Object.hasOwn(written, path), text: written[path] ?? request.files[path] ?? null,
+  }));
+  return { entry: copy.entry, files };
 }
 let solving = null; // the AbortController of the solve under way
 let solverWorker = null; // the Worker of the solver in the browser, once a call has started it

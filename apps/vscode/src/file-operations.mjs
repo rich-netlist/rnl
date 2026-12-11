@@ -1,6 +1,7 @@
 // Reads and writes under the file-system permissions established by the host. The encoding matches
 // rnl_files::codec: UTF-8, possibly with a BOM, or Latin-1. Save prepares all files before publishing any.
 
+import { isUtf8 } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
@@ -9,6 +10,11 @@ import { MAX_FILE, canonical, hidden } from "./roots.mjs";
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lf = (text) => text.replace(/\r\n?/g, "\n");
+
+export function outputBytes(bytes) {
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > MAX_FILE) throw new Error("the output must contain at most 256 MiB of bytes");
+  return Buffer.from(bytes);
+}
 
 export async function readRegular(file) {
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -38,19 +44,24 @@ export function decode(bytes) {
   }
 }
 
+export function fileEncoding(bytes) {
+  if (!isUtf8(bytes)) return "latin1";
+  return bytes.subarray(0, BOM.length).equals(BOM) ? "utf8-bom" : "utf8";
+}
+
 export function encode(original, text, encoding = "preserve") {
+  return encodeSnapshot(text, encoding, original ? fileEncoding(original) : "utf8");
+}
+
+export function encodeSnapshot(text, encoding = "preserve", sourceEncoding = "utf8") {
   if (typeof text !== "string" || text.length > MAX_FILE) throw new Error("the text is missing or too large to save");
   if (!["preserve", "utf8", "utf-8"].includes(encoding)) throw new Error("use preserve or utf8 for the output encoding");
-  if (encoding === "preserve" && original) {
-    try {
-      utf8.decode(original);
-    } catch {
-      if (/[^\x00-\xff]/u.test(text)) throw new Error("the source is Latin-1; select UTF-8 conversion to save this text");
-      return Buffer.from(text, "latin1");
-    }
+  if (encoding === "preserve" && sourceEncoding === "latin1") {
+    if (/[^\x00-\xff]/u.test(text)) throw new Error("the source is Latin-1; select UTF-8 conversion to save this text");
+    return Buffer.from(text, "latin1");
   }
   const length = Buffer.byteLength(text);
-  const bom = (encoding === "preserve" && original?.subarray(0, BOM.length).equals(BOM)) || text.startsWith("\uFEFF");
+  const bom = (encoding === "preserve" && sourceEncoding === "utf8-bom") || text.startsWith("\uFEFF");
   if (length + (bom ? BOM.length : 0) > MAX_FILE) throw new Error("the encoded file is too large to save");
   return bom ? Buffer.concat([BOM, Buffer.from(text)]) : Buffer.from(text);
 }
@@ -60,13 +71,20 @@ function sameFile(a, b) {
     && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
-async function statTarget(file) {
+export async function statTarget(file) {
   const stat = await fs.lstat(file).catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
   if (stat && !stat.isFile()) throw new Error(`${file} is not a regular file`);
   return stat;
+}
+
+export async function checkTarget(file, expected) {
+  const current = await statTarget(file);
+  if (expected ? !current || !sameFile(expected, current) : current) {
+    throw new Error(`${file} changed while saving; try again to review the new disk contents`);
+  }
 }
 
 /** The name explicitly chosen for a new file. A link or an alternate data stream is never a destination. */
@@ -83,7 +101,7 @@ export async function destination(file, roots) {
 }
 
 /** Replace a regular file through a short-lived staging file, or create a new file without clobbering another entry. */
-async function write(file, bytes, expected) {
+export async function writeChecked(file, bytes, expected) {
   const dir = path.dirname(file);
   if (await canonical(dir) !== dir) throw new Error(`${dir} changed while saving`);
   if (expected === null) {
@@ -123,7 +141,7 @@ async function write(file, bytes, expected) {
 export async function saveCopy(to, bytes, overwrite) {
   const current = await statTarget(to);
   if (current && !overwrite) return false;
-  await write(to, bytes, current);
+  await writeChecked(to, bytes, current);
   return true;
 }
 
@@ -147,7 +165,7 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
   const written = [];
   for (const { file, name, output, stamp } of prepared) {
     try {
-      await write(file, output, stamp);
+      await writeChecked(file, output, stamp);
     } catch (error) {
       const before = written.length ? ` Files saved before the error: ${written.join(", ")}.` : "";
       throw new Error(`${error.message}${before}`);

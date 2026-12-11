@@ -38,6 +38,14 @@ Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. An e
 
 RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's Save, Don't Save, and Cancel prompt. With hot exit enabled, quitting or reloading with unsaved viewer edits can show VS Code's message that those editors “could not be saved to the backup location.” Choose **OK** to return and save, or **Quit Anyway** or **Reload Anyway** to discard the edits.
 
+## Export a schematic or move a project
+
+Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. **File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.
+
+## Save a solved copy
+
+After **Solve** or **Respace**, use **Solve → Save Solved Copy As** to save the preview. Choose a file for a single-file solve. For a folder copy, the viewer writes the solved files and the dependencies it read under the entry's folder, keeping their relative paths. The copy uses the preview's texts and preserves source encodings. **Save Solved Copy As UTF-8** converts the solved files to UTF-8. The files read by the solve are protected from replacement. A solved copy can hold up to 256 MiB.
+
 ## What differs from the desktop viewer
 
 - The core and the solver run in the page as WebAssembly, as on the web.
@@ -66,6 +74,8 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 | `src/host.mjs` | The page bridge and its authorized file operations. |
 | `src/document.mjs` | The custom document's in-memory save snapshot and its changes sent back to the page. |
 | `src/file-operations.mjs` | Bounded file reads, encoding preservation, and checked writes. |
+| `src/folder-output.mjs` | Checked destinations for project extraction and solved folder copies. |
+| `src/solved-output.mjs` | The saved solve's texts, original file identities, and output encodings. |
 | `src/listings.mjs` | Disk inputs for the core's folder and PATH listings, and library manifest access. |
 | `src/roots.mjs` | The folders the page may read, by the local program's rules. |
 | `src/changes.mjs` | The files the page read that changed on disk, looked at each time the page asks, once a second. |

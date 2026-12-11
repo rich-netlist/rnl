@@ -588,6 +588,9 @@ export default {
         watchFiles(paths) {
           fake.watched = paths;
         },
+        async watchCommentFolder(path) {
+          fake.calls.push(["watchCommentFolder", path]);
+        },
         // (as the shells answer: what changed after the version `since` the page has, once)
         fileChanges: async (since) => {
           const changes = fake.changesOnDisk;

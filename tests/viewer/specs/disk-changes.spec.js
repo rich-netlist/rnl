@@ -12,6 +12,28 @@ const shownPaths = (page) => page.evaluate(async () => {
   return window.viewer.doc.files.map((f) => sourcePath(window.viewer.doc, f));
 });
 
+test("desktop: a folder change discovers and removes a comment-file banner without reloading the netlist", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy", { platform: "desktop" });
+  const [entry] = await shownPaths(page);
+  const banner = page.locator("#comment-bar");
+  const found = () => page.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+  await expect.poll(found).toMatchObject({ role: "netlist", files: [] });
+  await expect.poll(() => viewer.calls("watchCommentFolder")).toEqual([[entry]]);
+  await expect(banner).toBeHidden();
+  await page.evaluate((path) => {
+    window.fakeShell.commentNamesGiven = ["04-hierarchy.sp.comment.rnl"];
+    window.fakeShell.confirmed = [`${path}.comment.rnl`];
+    window.fakeShell.changesOnDisk = { version: 1, changed: [], commentFilesChanged: true };
+  }, entry);
+  await expect(banner.getByRole("button", { name: "Open Comment File" })).toBeVisible();
+  await page.evaluate(() => {
+    window.fakeShell.commentNamesGiven = [];
+    window.fakeShell.changesOnDisk = { version: 2, changed: [], commentFilesChanged: true };
+  });
+  await expect(banner).toBeHidden();
+  expect(await viewer.calls("build")).toEqual([["04-hierarchy"]]);
+});
+
 test("desktop: the files of the document shown are looked at, and one that changed on disk is told of, with F5", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy", { platform: "desktop" });
   // the shell is given the files of the document shown, by the paths the page names them by

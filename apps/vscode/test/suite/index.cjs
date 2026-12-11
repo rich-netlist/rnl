@@ -111,6 +111,89 @@ const tests = {
     assert.deepEqual(errors(state), []);
   },
 
+  async "the viewer exports SVG and PNG and opens a saved project using the chosen paths"() {
+    const uri = file("proj/sim/exports.sp");
+    const original = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, original);
+    const svg = path.join(workspace, "schematic.svg");
+    const png = path.join(workspace, "schematic.png");
+    const zip = path.join(workspace, "project.zip");
+    const extracted = path.join(path.dirname(workspace), "extracted");
+    fs.mkdirSync(extracted);
+    const all = await probes();
+    all.choices.set(uri.fsPath, [
+      { dialog: "save", path: svg }, { dialog: "save", path: png }, { dialog: "save", path: zip },
+      { dialog: "file", path: zip }, { dialog: "folder", path: extracted },
+    ]);
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+      await all.until(uri.fsPath, drawn);
+      await all.command(uri.fsPath, "export-svg");
+      await all.until(uri.fsPath, (state) => /Exported .*schematic\.svg/.test(state.note));
+      assert.match(fs.readFileSync(svg, "utf8"), /<svg/);
+      await all.command(uri.fsPath, "export-png");
+      await all.until(uri.fsPath, (state) => /Exported .*schematic\.png/.test(state.note));
+      assert.equal(fs.readFileSync(png).subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      await all.command(uri.fsPath, "save-project");
+      await all.until(uri.fsPath, (state) => /Save Project/.test(state.dialog));
+      await all.acceptDialog(uri.fsPath);
+      await all.until(uri.fsPath, (state) => /Saved project .*project\.zip/.test(state.note));
+      assert.equal(fs.readFileSync(zip).subarray(0, 4).toString("hex"), "504b0304");
+      await all.command(uri.fsPath, "open-project");
+      const state = await all.until(uri.fsPath, (state) => drawn(state) && /\/extracted\/.*exports\.sp$/.test(state.doc.path));
+      assert.equal(fs.readFileSync(path.join(extracted, "sim", "exports.sp"), "utf8"), original);
+      assert.equal(fs.readFileSync(path.join(extracted, "models", "m.inc"), "utf8"), "* a model\n");
+      assert.deepEqual(errors(state), []);
+      assert.deepEqual(all.choices.get(uri.fsPath), []);
+    } finally {
+      all.choices.delete(uri.fsPath);
+    }
+  },
+
+  async "the viewer saves both a solved netlist and a folder with the actual dependencies"() {
+    const all = await probes();
+    const fixture = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8").replace(/^\.include .*\n/gm, "");
+    const single = file("proj/sim/solve-one.sp");
+    const singleOutput = path.join(workspace, "one-solved.sp");
+    const oneSource = Buffer.from(fixture.replace(/^.*\n/, "* caf\xe9\n"), "latin1");
+    fs.writeFileSync(single.fsPath, oneSource);
+    all.choices.set(single.fsPath, [{ dialog: "save", path: singleOutput }]);
+    await vscode.commands.executeCommand("vscode.openWith", single, "rnl.viewer");
+    await all.until(single.fsPath, drawn);
+    await all.command(single.fsPath, "solve");
+    await all.until(single.fsPath, (state) => state.preview, 120000);
+    await all.command(single.fsPath, "solve-save-utf8");
+    const saved = await all.until(single.fsPath, (state) => /Saved the solved copy as|The copy was not saved/.test(state.dialog));
+    assert.match(saved.dialog, /Saved the solved copy as/);
+    assert.match(fs.readFileSync(singleOutput, "utf8"), /caf\xe9/);
+    assert.deepEqual(fs.readFileSync(single.fsPath), oneSource);
+    all.choices.delete(single.fsPath);
+
+    const multiple = file("proj/sim/solve-many.sp");
+    const dependency = file("proj/sim/include/model.inc").fsPath;
+    const folder = path.join(path.dirname(workspace), "solve-copy");
+    const manySource = fixture.replace("R1 a", ".include include/model.inc\nR1 a");
+    const model = Buffer.from("* model caf\xe9\r\n", "latin1");
+    fs.mkdirSync(path.dirname(dependency));
+    fs.mkdirSync(folder);
+    fs.writeFileSync(multiple.fsPath, manySource);
+    fs.writeFileSync(dependency, model);
+    all.choices.set(multiple.fsPath, [{ dialog: "folder", path: folder }]);
+    await vscode.commands.executeCommand("vscode.openWith", multiple, "rnl.viewer");
+    await all.until(multiple.fsPath, drawn);
+    await all.command(multiple.fsPath, "solve");
+    await all.until(multiple.fsPath, (state) => state.preview, 120000);
+    await all.command(multiple.fsPath, "solve-save");
+    const state = await all.until(multiple.fsPath, (state) => /along with 1 other file copied|The copy was not saved/.test(state.dialog));
+    assert.match(state.dialog, /along with 1 other file copied/);
+    assert.match(fs.readFileSync(path.join(folder, "solve-many.sp"), "utf8"), /\.include include\/model\.inc/);
+    assert.deepEqual(fs.readFileSync(path.join(folder, "include", "model.inc")), model);
+    assert.deepEqual(fs.readFileSync(dependency), model);
+    assert.equal(fs.readFileSync(multiple.fsPath, "utf8"), manySource);
+    assert.deepEqual(errors(state), []);
+    all.choices.delete(multiple.fsPath);
+  },
+
   async "editing an in-memory netlist does not dirty the native tab or fail Save All"() {
     const scratch = file("proj/sim/scratch.sp");
     const initial = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");

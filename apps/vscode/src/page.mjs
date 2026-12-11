@@ -43,9 +43,11 @@ export const PROBE = `(() => {
       started: window.viewer !== undefined,
       doc: doc ? { path: doc.path ?? null, levels: doc.levels?.length ?? 0, objects: doc.objects?.length ?? 0 } : null,
       busy: document.body.classList.contains("busy"),
+      preview: document.body.classList.contains("preview") && !document.body.classList.contains("solving"),
       drawn: document.querySelectorAll("#canvas > svg").length,
       dirty: document.getElementById("netlist-file")?.dataset.unsaved === "true",
       empty: document.getElementById("empty")?.textContent ?? "",
+      note: document.getElementById("note")?.textContent ?? "",
       dialog: (document.querySelector("dialog[open]")?.textContent ?? "").slice(0, 400),
       language: document.documentElement.lang,
       errors: errors.slice(),
@@ -61,6 +63,7 @@ export const PROBE = `(() => {
   document.addEventListener("securitypolicyviolation", (e) => errors.push("policy: " + e.violatedDirective + " " + e.blockedURI));
   window.addEventListener("message", (e) => {
     if (e.data?.rnl === 1 && e.data.probe === "command") window.viewer?.command(e.data.command);
+    if (e.data?.rnl === 1 && e.data.probe === "accept-dialog") document.querySelector("dialog[open] .dialog-buttons .default")?.click();
     if (e.data?.rnl === 1 && e.data.probe === "open-text") {
       void import(new URL("open.js", document.baseURI).href).then(({ openSource }) =>
         openSource({ name: "clipboard.sp", text: e.data.text, temporary: true }));

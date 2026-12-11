@@ -59,10 +59,12 @@ Other fields are ignored. That includes the field of the core's build request th
 
 The answer is one of three:
 
-- `{document, report, files}`;
+- `{document, report, files, copy}`;
 - `{cancelled: true}`;
 - `{error}`.
 
 `files` holds the texts the solve wrote, each under the path its file has in the request. Two paths of the request that are one file, such as `a/b.sp` and `a\b.sp`, are an error.
+
+`copy` gives the path of the solved `entry` and the paths the solver actually `read`. It uses the request's spelling of each path when the request supplied it. A frontend can use `read` to copy dependencies alongside the written `files`.
 
 A level's `seconds` in the events, and its time in the report, are measured on the clock the caller gives. The time of the junction dots, `junction_seconds`, is not measured in this module and is 0.

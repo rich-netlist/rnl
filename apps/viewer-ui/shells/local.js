@@ -48,7 +48,10 @@ const address = (path) => new URL(`f${encodePath(path)}`, location.href).href;
  */
 async function file(path, again) {
   const response = await fetch(address(path), { cache: again ? "reload" : "no-store", credentials: "same-origin" });
-  if (response.ok) return { bytes: await response.arrayBuffer() };
+  if (response.ok) {
+    const real = response.headers.get("X-RNL-Path");
+    return { bytes: await response.arrayBuffer(), ...(real ? { path: decodeURIComponent(real) } : {}) };
+  }
   const why = response.status === 404 || response.status === 403 ? await response.json().then((j) => j.error, () => "") : "";
   return { status: response.status, why };
 }

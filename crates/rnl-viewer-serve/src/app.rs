@@ -17,7 +17,8 @@
 //!   POST /api/encode-like        {path, text}: the bytes of the text in the encoding of that file, as Save writes it
 //!   GET  /api/public-packages    the public packages bundled beside the program, as the desktop's Help › Public Packages
 //!                                and the Library list them; their files are read below `/f/` too, and never written
-//!   GET  /api/changes?since=N    the files read that changed on disk since version N
+//!   GET  /api/changes?since=N    the files read that changed on disk since version N, and whether to rediscover comment files
+//!   POST /api/watch-folders     {page, folder}: watch the page's allowed folder for comment files, or clear it with null
 //!   GET  /api/comment-names?dir= the names of the comment files in a folder allowed, and whether names compare without case
 //!   POST /api/comment-file       {candidate, source, format}: whether the candidate includes beside it that very netlist
 //!   POST /api/create             {path, text}: a new comment file in a folder allowed, never over a file there
@@ -706,13 +707,40 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 app.unsaved.store(unsaved, Ordering::Relaxed);
             }
             let since = request.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
-            let (version, changed) = app.watcher.since(since);
+            let page = request.param("page").unwrap_or_default();
+            let (version, changed, folder) = app.watcher.since(since, &page);
             let changed: Vec<String> = changed.iter().map(|p| files::page_path(p)).collect();
-            Ok(Response::json(200, &json!({ "version": version, "changed": changed })))
+            Ok(Response::json(
+                200,
+                &json!({ "version": version, "changed": changed, "commentFilesChanged": folder.unwrap_or(false),
+                    "watchingCommentFolder": folder.is_some() }),
+            ))
         }
         path if path.starts_with("/f/") && get => file(app, &path[2..]),
         path if path.starts_with("/f/") && method == "PUT" => {
             Err(Failure(405, "files are written by /api/save".into()))
+        }
+        "/api/watch-folders" if method == "POST" => {
+            #[derive(Deserialize)]
+            struct Watch {
+                #[serde(default)]
+                page: String,
+                folder: Option<String>,
+            }
+            let asked: Watch = json_body(request)?;
+            if asked.page.len() > 64 {
+                return Err(bad("the page name is too long"));
+            }
+            let folder = asked
+                .folder
+                .map(|path| app.roots.check(&files::machine_path(&path), true))
+                .transpose()
+                .map_err(forbidden)?;
+            if folder.as_ref().is_some_and(|path| !path.is_dir()) {
+                return Err(bad("the path is not a folder"));
+            }
+            app.watcher.watch_comment_folder(&asked.page, folder);
+            Ok(Response::json(200, &json!({})))
         }
         "/api/comment-names" if get => {
             // the names of the comment files beside a netlist, in an allowed folder only (apps/viewer-ui/comment-files.js):
@@ -773,8 +801,8 @@ fn file(app: &App, path: &str) -> Result<Response, Failure> {
     if meta.len() > files::MAX_FILE {
         return Err(Failure(413, format!("{} is too large", real.display())));
     }
-    let bytes = std::fs::read(&real).map_err(|e| Failure(404, format!("{}: {e}", real.display())))?;
     app.watcher.watch(&real);
+    let bytes = std::fs::read(&real).map_err(|e| Failure(404, format!("{}: {e}", real.display())))?;
     Ok(Response::new(200, "application/octet-stream", bytes)
         .header("X-RNL-Path", &encode_path(&files::page_path(&real))))
 }
@@ -993,6 +1021,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_an_allowed_folder_can_be_watched_for_comment_files() {
+        let (app, token, dir) = app(Site::Embedded);
+        let cookie = sign_in(&app, &token);
+        let watch = |page: &str, folder: Option<&Path>| {
+            let (head, body) =
+                post("/api/watch-folders", &cookie, &json!({ "page": page, "folder": folder.map(files::page_path) }));
+            ask(&app, &head, &body).0
+        };
+        let changes = |page, since| {
+            let (status, _, body) =
+                ask(&app, &get(&format!("/api/changes?page={page}&since={since}"), Some(&cookie)), b"");
+            assert_eq!(status, 200);
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        };
+        assert_eq!(watch("left", dir.ancestors().nth(2)), 403);
+        assert_eq!(watch("left", Some(&dir.join("top.sp"))), 400);
+        assert_eq!(watch("left", Some(&dir)), 200);
+        assert_eq!(watch("right", dir.parent()), 200);
+        std::fs::write(dir.join("top.sp.comment.rnl"), "* comments\n.include top.sp\n").unwrap();
+        app.watcher.poll();
+        let current = changes("left", 0);
+        assert_eq!(current["commentFilesChanged"], true);
+        assert_eq!(current["changed"], json!([]));
+        assert_eq!(changes("right", 0)["commentFilesChanged"], false);
+        assert_eq!(changes("left", current["version"].as_u64().unwrap())["commentFilesChanged"], false);
+        assert_eq!(watch("left", None), 200);
+        assert_eq!(changes("left", 0)["watchingCommentFolder"], false);
+        assert_eq!(changes("right", 0)["watchingCommentFolder"], true);
+    }
+
+    #[test]
     fn comment_files_are_listed_and_confirmed_only_in_the_folders_allowed() {
         let (app, token, dir) = app(Site::Embedded);
         let cookie = sign_in(&app, &token);
@@ -1080,7 +1139,7 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(&top).unwrap(), "R1 a b 2k\n.end\n");
         // the program's own write is not a change of the file under the page
         app.watcher.poll();
-        assert_eq!(app.watcher.since(0).1, Vec::<PathBuf>::new());
+        assert_eq!(app.watcher.since(0, "").1, Vec::<PathBuf>::new());
     }
 
     #[test]
