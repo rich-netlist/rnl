@@ -18,7 +18,7 @@ import { m } from "./i18n.js";
 import { runCommand } from "./commands.js";
 import { confirmLeave, note } from "./editor.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
-import { changes, dirtyPaths, hasBuffer, markSaved, setText, textOf, unappliedPaths } from "./edits.js";
+import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
 import { downloads, shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
@@ -224,20 +224,19 @@ let findingTargets = Promise.resolve();
 /** Look again when the disk shell reports a folder change. Wait for registration so there is no gap before the listing. */
 export function refreshCommentFiles() {
   const shown = doc;
-  return watching.then(() => { if (doc === shown) return look(shown); });
+  findingTargets = watching.then(() => { if (doc === shown) return look(shown); });
+  return findingTargets;
 }
 
 window.addEventListener("document-shown", () => {
-  if (!shell.watchCommentFolder) {
-    findingTargets = look(doc);
-    return;
+  if (shell.watchCommentFolder) {
+    const shown = doc;
+    const entry = shown?.files[0];
+    const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
+    // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
+    watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
   }
-  const shown = doc;
-  const entry = shown?.files[0];
-  const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
-  // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
-  watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
-  findingTargets = refreshCommentFiles();
+  refreshCommentFiles();
 });
 
 /**
@@ -279,8 +278,12 @@ export async function writeComment({ op, file, level, marks, person = false } = 
   const add = op?.op === "add-comment";
   let aim = null;
   if (add) {
-    if (!foundForShown()) await findingTargets;
-    if (doc !== shown || isLoading()) return null;
+    while (!foundForShown()) {
+      const wait = findingTargets;
+      await wait;
+      if (doc !== shown || isLoading()) return null;
+      if (findingTargets === wait) break;
+    }
     const here = foundForShown();
     aim = person === true && canChooseCommentTarget() && !chosen.has(here.netlist.path)
       ? await chooseCommentTarget() : commentTarget();
@@ -404,19 +407,13 @@ async function write(shown, path, change, person, again = false) {
   const saved = await shell.save(opened, [{ ...file, read, copy_if_read_only: true }], false);
   if (doc !== shown || isLoading()) return null;
   if (saved?.readOnly) return copy();
-  const reread = (edited) => openSource(opened, true, edited, true, null, null, false, { oneLine: true });
+  const reread = () => openSource(opened, true, undefined, true, null, null, false, { oneLine: true, keepDirty: true });
   if (saved?.changed?.length) {
     // A retry must start from the new disk text. Keep any edits made while the save was in flight.
     if (again || dirtyPaths().length) throw new Error(m`${baseName(target.name)} changed on disk while the comment was written, so it was not written.`);
     if (!(await reread()) || !doc?.files.some((f) => f.path === path)) return null;
     return write(doc, path, change, person, true);
   }
-  const edited = dirtyPaths().length ? changes(true) : undefined;
-  if (edited) {
-    // Use the saved text as the baseline even while the user's newer text remains pending.
-    if (textOf(path) === read) setText(path, done.text);
-    markSaved([file], true);
-  }
-  await reread(edited);
+  await reread();
   return result;
 }

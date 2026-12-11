@@ -12,7 +12,7 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 import { form, inform, modal } from "./dialog.js";
 import { sourceOpened } from "./pool.js";
 import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
-import { adoptBuffers, changes, resetBuffers } from "./edits.js";
+import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
 import { confirmLeave } from "./editor.js";
 import { shell } from "./shell.js";
 import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
@@ -55,7 +55,8 @@ export function beginOpenOperation() {
  * preview closed shows the text applied); without them the files are read as they are, and the
  * text edited is what they hold. `confirmed` when the user was asked already (Open Project). With
  * `options.bind`, the parameters of a subcircuit are built with those values, to show, and `options.bound`
- * is what the page keeps of that for the Document (params.js).
+ * is what the page keeps of that for the Document (params.js). `options.keepDirty` preserves editor drafts when
+ * refreshing a document after a comment write.
  */
 export async function openSource(source, keep, edited, fresh = false, navigation = null, signal = null, confirmed = false, options = {}) {
   if (!source || loading) return;
@@ -100,7 +101,8 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     lastSource = source;
     // a visit from the preview of a solve back to the file solved shows the preview again (solve.js)
     const preview = previewOnOpen(source, d, { navigation, edited, fresh });
-    if (edited) adoptBuffers(d);
+    if (options.keepDirty) refreshBuffers(d);
+    else if (edited) adoptBuffers(d);
     else resetBuffers(d);
     if (preview) shell.commitBuild?.(d);
     // an entry page of one root shown now is left at once (the `finally` below)
@@ -116,7 +118,7 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     if (operation.signal.aborted) return;
     lastSource = source;
     progress.finish();
-    if (keep && edited) {
+    if (keep && (edited || options.keepDirty)) {
       await inform({ title: m("Rebuild"), paragraphs: [m`The document could not be rebuilt: ${e}. Your edits are still kept.`] });
       return;
     }

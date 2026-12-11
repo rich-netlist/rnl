@@ -77,3 +77,20 @@ test('a clipboard source rebased to applied text can subsequently be edited back
   assert.deepEqual(edits.changes(false),{'top.sp':original});
   assert.deepEqual(edits.dirtyPaths(),['top.sp']);
 });
+
+test('refreshing reads the new disk text while keeping a draft and its conflict baseline', () => {
+  edits.resetBuffers({files:[...doc(original).files, {path:'gone.inc',name:'gone.inc',text:'* removed\n'}]});
+  const draft = original.replace('1k','2k');
+  const disk = original.replaceAll('\r\n','\n') + '* saved comment\r\n';
+  edits.setText('top.sp',draft);
+  edits.refreshBuffers(doc(disk));
+  assert.equal(edits.hasBuffer('gone.inc'),false);
+  assert.equal(edits.dirty()[0].read,original.replaceAll('\r\n','\n'));
+  assert.equal(edits.fileText('top.sp'),draft);
+  assert.deepEqual(edits.changes(true),{});
+  edits.discard('top.sp');
+  assert.equal(edits.fileText('top.sp'),disk);
+  assert.deepEqual(edits.dirtyPaths(),[]);
+  assert.deepEqual(edits.unappliedPaths(),[]);
+  assert.deepEqual(edits.changes(true),{});
+});

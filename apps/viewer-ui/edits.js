@@ -8,7 +8,7 @@
 
 /**
  * @type {Map<string, { name: string, original: string, base: string, text: string, applied: string, eol: string,
- *   ends: string[] }>}
+ *   ends: string[], diskLineEnds?: { eol: string, ends: string[] } }>}
  */
 const buffers = new Map(); // by the file's path in the Document
 
@@ -132,6 +132,23 @@ export function resetBuffers(doc) {
   if (doc) for (const file of doc.files) add(file);
 }
 
+/** Refresh a disk reading, retaining drafts and the snapshots they were edited from. */
+export function refreshBuffers(doc) {
+  const paths = new Set();
+  for (const file of doc.files) {
+    paths.add(file.path);
+    const b = buffers.get(file.path);
+    if (!b || b.text === b.original) add(file);
+    else {
+      b.applied = b.base = lf(file.text);
+      b.diskLineEnds = { eol: eolOf(file.text), ends: endsOf(file.text) };
+    }
+  }
+  for (const path of buffers.keys()) {
+    if (!paths.has(path)) buffers.delete(path);
+  }
+}
+
 /**
  * A Document built from the files with the edits applied: its texts are what is applied now. A file
  * that it has and the buffers have not, such as one an edit made the netlist include, is as it was read.
@@ -166,7 +183,13 @@ export function setText(path, text) {
 /** Put a file's text back as the Document has it. */
 export function discard(path) {
   const b = buffers.get(path);
-  if (b) b.text = b.applied;
+  if (!b) return;
+  b.text = b.applied;
+  if (b.diskLineEnds && b.applied === b.base) {
+    b.original = b.base;
+    Object.assign(b, b.diskLineEnds);
+    delete b.diskLineEnds;
+  }
 }
 
 /**
@@ -222,7 +245,10 @@ export function markSaved(files, writtenToSource) {
       // (the text as the file has it now: its line ends are those of the file)
       b.original = lf(file.text);
       b.ends = endsOf(file.text);
-      if (writtenToSource) b.base = b.original;
+      if (writtenToSource) {
+        b.base = b.original;
+        delete b.diskLineEnds;
+      }
     }
   }
 }
