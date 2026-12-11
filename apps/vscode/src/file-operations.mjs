@@ -160,6 +160,8 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
   const prepared = [];
   const changed = [];
   const copyIfReadOnly = targets.length === 1 && targets[0].copyIfReadOnly;
+  const copyOnDenial = (error) => copyIfReadOnly && ["EACCES", "EPERM", "EROFS"].includes(error.code);
+  const readOnly = { written: [], changed: [], readOnly: true };
   let total = 0;
   for (const { file, name, text, read } of targets) {
     const { bytes, stamp } = await readRegular(file);
@@ -167,20 +169,25 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
       changed.push(name);
       continue;
     }
-    if (copyIfReadOnly && (stamp.mode & 0o222) === 0) return { written: [], changed: [], readOnly: true };
+    if (copyIfReadOnly && (stamp.mode & 0o222) === 0) return readOnly;
     const output = encode(bytes, text, encoding);
     total += output.length;
     if (total > MAX_FILE) throw new Error("the edited files are too large to save together");
     prepared.push({ file, name, output, stamp });
   }
   if (changed.length) return { written: [], changed };
+  try {
+    for (const { file, stamp } of prepared) await checkWritable(file, stamp);
+  } catch (error) {
+    if (copyOnDenial(error)) return readOnly;
+    throw error;
+  }
   const written = [];
   for (const { file, name, output, stamp } of prepared) {
     try {
-      await checkWritable(file, stamp);
       await writeChecked(file, output, stamp);
     } catch (error) {
-      if (copyIfReadOnly && ["EACCES", "EPERM", "EROFS"].includes(error.code)) return { written: [], changed: [], readOnly: true };
+      if (copyOnDenial(error)) return readOnly;
       const before = written.length ? ` Files saved before the error: ${written.join(", ")}.` : "";
       throw new Error(`${error.message}${before}`);
     }

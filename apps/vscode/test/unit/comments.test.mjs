@@ -136,6 +136,30 @@ test("a write-open denial offers a comment copy even when the file has write bit
   assert.equal((await fs.stat(initial)).mtimeMs, before.mtimeMs);
 });
 
+test("a denied write permission leaves every file in a multi-file save untouched", async (t) => {
+  const { dir, file, initial, host } = await fixture(t);
+  const include = file("part.inc");
+  const included = "* Original include\n";
+  await fs.writeFile(include, included);
+  await host.file(pagePath(initial));
+  await host.file(pagePath(include));
+  const open = fs.open;
+  t.mock.method(fs, "open", async (at, flags, ...rest) => {
+    if (at === include && typeof flags === "number" && (flags & constants.O_WRONLY)) {
+      throw Object.assign(new Error("access denied to the include"), { code: "EACCES" });
+    }
+    return open(at, flags, ...rest);
+  });
+  const files = [
+    { path: "top.sp", name: "top.sp", read: netlist, text: "* Edited top\n" },
+    { path: "part.inc", name: "part.inc", read: included, text: "* Edited include\n" },
+  ];
+  await assert.rejects(host.save(pagePath(initial), files), /access denied to the include/);
+  assert.equal(await fs.readFile(initial, "utf8"), netlist);
+  assert.equal(await fs.readFile(include, "utf8"), included);
+  assert.deepEqual((await fs.readdir(dir)).sort(), ["part.inc", "top.sp"]);
+});
+
 test("a reply written between the first comment file read and watch registration is reported", async (t) => {
   const watcher = new Watcher();
   const { file, host, get } = await fixture(t, { watcher });
