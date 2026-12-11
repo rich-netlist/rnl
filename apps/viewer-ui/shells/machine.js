@@ -231,7 +231,7 @@ export async function machineShell(machine) {
     ...(machine.newWindow ? {
       async newWindow(visit) {
         const packed = await packWindowSession(visit, null, { machine: true, limit: session.windowLimit });
-        return machine.newWindow(packed, visit.entry?.machineFile ? visit.entry.path : undefined);
+        return machine.newWindow(packed, visit.entry?.machineFile && !visit.entry.readonly ? visit.entry.path : undefined);
       },
     } : {}),
     /**

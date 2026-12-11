@@ -568,8 +568,10 @@ export function unpackWindowSession(session, diskSource) {
     return { ...session, pool, entry };
   }
   const sources = session.sources.map(({ files, view, machineFile, inline, ...entry }) => {
-    const source = machineFile && diskSource ? { ...diskSource(entry.path), ...entry }
-      : { ...sessionSource(heldFiles(files), entry), snapshot: files, ...(inline ? { text: files[entry.path] } : {}) };
+    let source;
+    if (machineFile && diskSource) source = { ...diskSource(entry.path), ...entry };
+    else if (inline) source = { ...entry, text: files[entry.path] };
+    else source = { ...sessionSource(heldFiles(files), entry), snapshot: files };
     return view ? { ...source, entrySource: source, view } : source;
   });
   return { ...session, pool, entry: sources[session.entry] || null, path: session.path.map((step) => ({ ...step, entry: sources[step.entry] })) };

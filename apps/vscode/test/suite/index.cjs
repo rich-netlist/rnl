@@ -48,6 +48,15 @@ async function untilValue(read) {
   assert.fail("The VS Code operation did not finish.");
 }
 
+async function siblingTab(uri, open) {
+  const siblings = () => vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).map(({ input }) => input)
+    .filter((input) => input instanceof vscode.TabInputCustom && input.uri.fsPath === uri.fsPath && input.uri.query);
+  const existing = new Set(siblings().map(({ uri }) => uri.toString()));
+  await open();
+  const sibling = await untilValue(() => siblings().find(({ uri }) => !existing.has(uri.toString())));
+  return sibling.uri.toString();
+}
+
 const tests = {
   async "a netlist opens in the viewer, which draws it with the files it includes, and meets no refusal"() {
     const top = file("proj/sim/top.sp");
@@ -244,6 +253,45 @@ const tests = {
     assert.equal((await all.until(uri.fsPath, (state) => state.dirty)).dirty, true);
     await api.revert(uri);
     await all.until(uri.fsPath, (state) => drawn(state) && !state.dirty);
+  },
+
+  async "a bundled public package opens in a new tab from the Library and from New Window"() {
+    const uri = file("proj/sim/package-tab.sp");
+    fs.copyFileSync(file("proj/sim/top.sp").fsPath, uri.fsPath);
+    const all = await probes();
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    const openPackage = (shiftKey) => all.panels.get(uri.fsPath).webview.postMessage({ rnl: 1, probe: "open-bundled", shiftKey });
+    const packageShown = (state) => !state.busy && state.doc?.path?.endsWith("/acme/1.0/acme.rnl");
+    const shifted = await siblingTab(uri, () => openPackage(true));
+    assert.equal((await all.until(shifted, packageShown)).dirty, false);
+    await openPackage(false);
+    await all.until(uri.fsPath, packageShown);
+    const duplicated = await siblingTab(uri, () => all.command(uri.fsPath, "new-window"));
+    assert.equal((await all.until(duplicated, packageShown)).dirty, false);
+  },
+
+  async "New Window keeps applied clipboard edits through Reload"() {
+    const uri = file("proj/sim/clipboard-tab.sp");
+    const text = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, text);
+    const all = await probes();
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    await all.openText(uri.fsPath, text.replace(/^\.include .*\n/gm, ""));
+    await all.until(uri.fsPath, (state) => drawn(state) && state.doc.path === "/clipboard.sp");
+    const key = await siblingTab(uri, () => all.command(uri.fsPath, "new-window"));
+    const before = await all.until(key, (state) => drawn(state) && state.doc.path === "/clipboard.sp");
+    await all.command(key, "toggle-edit");
+    await all.edit(key, "* edited in the new tab\nR271 a b 1k\n");
+    await all.command(key, "apply-edits");
+    const applied = await all.until(key, (state) => drawn(state) && state.doc.objects > before.doc.objects);
+    await all.command(key, "reload");
+    await all.until(key, (state) => /Changes Not Saved/.test(state.dialog));
+    await all.acceptDialog(key, "Don't Save");
+    const reloaded = await all.until(key, (state) => drawn(state) && state.builds > applied.builds);
+    assert.equal(reloaded.doc.objects, applied.doc.objects);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), text);
   },
 
   async "clipboard, drop, and Check for Updates use the VS Code host"() {

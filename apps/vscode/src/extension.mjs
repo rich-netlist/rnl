@@ -99,8 +99,8 @@ class Probes {
     return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "open-text", text });
   }
 
-  acceptDialog(file) {
-    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "accept-dialog" });
+  acceptDialog(file, label) {
+    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "accept-dialog", label });
   }
 
   drop(file, uri) {
@@ -220,7 +220,7 @@ class ViewerProvider {
       const roots = launch?.roots ?? await workspaceRoots();
       const initial = await (existingGrants ? allowedFile : chosenFile)(document.uri.fsPath, roots);
       const watcher = new Watcher();
-      const bundled = path.join(context.extensionUri.fsPath, PACKAGES);
+      const bundled = (this.probes && process.env.RNL_TEST_PACKAGES) || path.join(context.extensionUri.fsPath, PACKAGES);
       const resource = vscode.Uri.file(document.uri.fsPath);
       const config = vscode.workspace.getConfiguration("rnl", resource);
       const host = new Host({
