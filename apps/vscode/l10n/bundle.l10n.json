@@ -3,6 +3,7 @@
   "Could not open the RNL Viewer link: {0}": "Could not open the RNL Viewer link: {0}",
   "Enter a visible file name without a folder.": "Enter a visible file name without a folder.",
   "Name for the comment copy": "Name for the comment copy",
+  "No netlist is available to save.": "No netlist is available to save.",
   "Open a netlist first, or choose one in the Explorer.": "Open a netlist first, or choose one in the Explorer.",
   "Open the RNL Viewer tab to synchronize its recent saves.": "Open the RNL Viewer tab to synchronize its recent saves.",
   "Overwrite": "Overwrite",

@@ -135,13 +135,14 @@ export default {
     vscode.postMessage({ rnl: 1, kind: "agent-ready", generation });
     window.addEventListener("pagehide", () => vscode.postMessage({ rnl: 1, kind: "agent-closed", generation }), { once: true });
   },
-  syncEdits(entry, files) {
+  syncEdits(entry, files, copy = null) {
     if (sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
+      && sentEdits.copy?.text === copy?.text && sentEdits.copy?.editedIncludes === copy?.editedIncludes
       && files.every((file, i) => {
         const old = sentEdits.files[i];
         return file.path === old.path && file.text === old.text && file.read === old.read;
       })) return;
-    sentEdits = { entry, files, version: documentVersion };
+    sentEdits = { entry, files, copy, version: documentVersion };
     vscode.postMessage({ rnl: 1, kind: "edits", ...sentEdits });
   },
   async fileChanges(since) {

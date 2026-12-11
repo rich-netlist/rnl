@@ -9,7 +9,7 @@ import { MAX_FILE } from "./roots.mjs";
 const lf = (text) => text.replace(/\r\n?/g, "\n");
 
 export class ViewerDocument {
-  snapshot = { entry: null, files: [] };
+  snapshot = { entry: null, files: [], copy: null };
   version = 0;
   #updates = [];
   #busy = false;
@@ -22,23 +22,25 @@ export class ViewerDocument {
   }
 
   dispose() {
-    this.snapshot = { entry: null, files: [] };
+    this.snapshot = { entry: null, files: [], copy: null };
     this.#updates = [];
     this.host = undefined;
   }
 
   /** The page sends a new snapshot whenever the text to save changes, including a manual undo to clean. */
-  sync({ entry, files, version }) {
+  sync({ entry, files, copy = null, version }) {
     if (version !== this.version || !Array.isArray(files) || files.length > 2000) return;
-    if (files.length && (typeof entry !== "string" || !entry || entry.startsWith("<"))) return;
-    let total = 0;
+    if (entry !== null && (typeof entry !== "string" || !entry || entry.startsWith("<"))) return;
+    if (files.length && (entry === null || copy !== null)) return;
+    if (copy !== null && ((copy.text !== null && typeof copy.text !== "string") || typeof copy.editedIncludes !== "boolean")) return;
+    let total = copy?.text?.length ?? 0;
     for (const file of files) {
       if (!file || [file.path, file.name, file.text, file.read].some((value) => typeof value !== "string")) return;
       if (file.path.startsWith("<")) return;
       total += file.text.length + file.read.length;
     }
     const old = this.snapshot;
-    this.snapshot = { entry, files, tooLarge: total > MAX_FILE };
+    this.snapshot = { entry, files, copy, tooLarge: total > MAX_FILE };
     if (files.length) this.notify(this);
     else if (old.files.length && !this.#busy) this.clearDirty(this);
   }
@@ -96,19 +98,22 @@ export class ViewerDocument {
   async saveAs(to, token) {
     if (this.#busy) throw new Error(this.translate("The netlist is already being saved."));
     if (token?.isCancellationRequested) throw new Error(this.translate("Save As was cancelled."));
-    const { entry, files, tooLarge } = this.snapshot;
+    const { entry, files, copy, tooLarge } = this.snapshot;
     if (tooLarge) throw new Error(this.translate("The edited files are too large to save together."));
+    if (copy?.text === null) throw new Error(this.translate("No netlist is available to save."));
     const source = entry ?? pagePath(this.host.initial);
     const at = located(source, source);
     const main = files.find((file) => located(source, file.path) === at);
-    if (files.some((file) => file !== main)) throw new Error(this.translate("Save the changes to included files before using Save As."));
+    if (copy?.editedIncludes || files.some((file) => file !== main)) {
+      throw new Error(this.translate("Save the changes to included files before using Save As."));
+    }
     if (path.normalize(to) === at) throw new Error(this.translate("Use Save to write changes to the same file."));
-    await this.host.saveAs({ source, text: main?.text, overwrite: true }, to);
+    await this.host.saveAs({ source: copy ? entry : source, text: copy ? copy.text : main?.text, overwrite: true }, to);
   }
 
   revert() {
     if (this.#busy) throw new Error(this.translate("Wait for the current save before reverting the netlist."));
-    this.snapshot = { entry: this.snapshot.entry, files: [] };
+    if (this.snapshot.files.length) this.snapshot = { entry: this.snapshot.entry, files: [], copy: null };
     this.#updates = [];
     this.#update({ revert: true });
   }

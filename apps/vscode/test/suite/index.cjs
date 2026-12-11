@@ -283,6 +283,43 @@ const tests = {
     assert.equal(fs.readFileSync(scratch.fsPath, "utf8"), initial);
   },
 
+  async "native Save As copies the clipboard netlist and its unapplied edits"() {
+    const uri = file("proj/sim/clipboard-save-as.sp");
+    const initial = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    const clipboard = [
+      "* clipboard Ω",
+      "R1 left right 2k",
+      '* @RNL(type="header") { @VERSION("0.4") }',
+      "* @RNL { #R1 @PLACE(0, 0) }",
+      ".end",
+      "",
+    ].join("\n");
+    fs.writeFileSync(uri.fsPath, initial);
+    const api = await extensionApi();
+    const all = api.probes;
+    all.clipboard = clipboard;
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    await all.command(uri.fsPath, "load-clipboard");
+    await all.until(uri.fsPath, (state) => /Load from Clipboard/.test(state.dialog));
+    await all.acceptDialog(uri.fsPath);
+    await all.until(uri.fsPath, (state) => drawn(state) && state.doc.path === "/clipboard.sp");
+
+    const copy = file("proj/sim/clipboard-copy.sp");
+    await api.saveAs(uri, copy);
+    assert.equal(fs.readFileSync(copy.fsPath, "utf8"), clipboard);
+
+    const edit = "* unapplied edit\n";
+    await all.command(uri.fsPath, "toggle-edit");
+    await all.edit(uri.fsPath, edit);
+    await all.until(uri.fsPath, (state) => state.dirty);
+    await waitForTabDirty(uri, false);
+    const edited = file("proj/sim/clipboard-edited-copy.sp");
+    await api.saveAs(uri, edited);
+    assert.equal(fs.readFileSync(edited.fsPath, "utf8"), edit + clipboard);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), initial);
+  },
+
   async "the first comment creates a sidecar and a reply writes into it"() {
     const uri = file("proj/sim/review.sp");
     const sidecar = uri.fsPath + ".comment.rnl";
@@ -386,7 +423,8 @@ const tests = {
   async "a bundled public package opens in a new tab from the Library and from New Window"() {
     const uri = file("proj/sim/package-tab.sp");
     fs.copyFileSync(file("proj/sim/top.sp").fsPath, uri.fsPath);
-    const all = await probes();
+    const api = await extensionApi();
+    const all = api.probes;
     await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
     await all.until(uri.fsPath, drawn);
     const openPackage = (shiftKey) => all.panels.get(uri.fsPath).webview.postMessage({ rnl: 1, probe: "open-bundled", shiftKey });
@@ -395,6 +433,10 @@ const tests = {
     assert.equal((await all.until(shifted, packageShown)).dirty, false);
     await openPackage(false);
     await all.until(uri.fsPath, packageShown);
+    const copy = file("proj/sim/package-copy.rnl");
+    const original = path.join(process.env.RNL_TEST_PACKAGES, "acme", "1.0", "acme.rnl");
+    await api.saveAs(uri, copy);
+    assert.deepEqual(fs.readFileSync(copy.fsPath), fs.readFileSync(original));
     const duplicated = await siblingTab(uri, () => all.command(uri.fsPath, "new-window"));
     assert.equal((await all.until(duplicated, packageShown)).dirty, false);
   },
