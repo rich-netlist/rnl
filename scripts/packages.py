@@ -43,8 +43,9 @@ def catalog(url):
             asset['url'] = urllib.parse.urljoin(base, asset['url'])
     return result, digest(data)
 
-def locks():
-    entries = json.loads((ROOT/'packages.lock.json').read_text(encoding='utf-8'))['packages']
+def locks(root=None):
+    root = ROOT if root is None else root
+    entries = json.loads((root / 'packages.lock.json').read_text(encoding='utf-8'))['packages']
     seen = set()
     for p in entries:
         name, version = p['name'], p['version']
@@ -53,6 +54,17 @@ def locks():
             raise ValueError(f'Duplicate lock for {name} {version}')
         seen.add(key)
     return entries
+
+def select_locked(entries):
+    by_version = {(p['name'], p['version']): p for p in entries}
+    selected = []
+    for lock in locks():
+        key = lock['name'], lock['version']
+        p = by_version.get(key)
+        if p is None or p['sha256'] != lock['sha256']:
+            raise ValueError(f"{lock['name']} {lock['version']}: catalog differs from packages.lock.json")
+        selected.append(p)
+    return selected
 
 def locked(name, version=None):
     """The lock entry of a package: the version asked for, or its first entry, which tests that
@@ -96,12 +108,7 @@ def download(url, latest=False):
                 by_name[p['name']] = p
         selected = list(by_name.values())
     else:
-        selected = []
-        for lock in locks():
-            p = next((p for p in data['packages'] if (p['name'],p['version']) == (lock['name'],lock['version'])), None)
-            if p is None or p['sha256'] != lock['sha256']:
-                raise ValueError(f"{lock['name']} {lock['version']}: catalog differs from packages.lock.json")
-            selected.append(p)
+        selected = select_locked(selected)
     for p in selected:
         directory = CACHE / p['name'] / p['version']
         # Verify all bytes before replacing any of this version's cached files.

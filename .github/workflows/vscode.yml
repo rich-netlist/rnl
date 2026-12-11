@@ -1,5 +1,5 @@
 # The VS Code extension (apps/vscode): the host's rules and answers, and the files it offers the viewer for, against the
-# core's formats; the extension built with the web viewer in it, and its .vsix; and the extension driven in VS Code, the
+# core's formats; the extension packed with the web viewer and the locked public packages; and the extension driven in VS Code, the
 # oldest it supports and the newest, on Linux under a virtual display: a netlist opens in the viewer and is drawn with
 # the files it includes, a change on disk is drawn at once, and the page meets no refusal of its policy.
 name: VS Code extension
@@ -17,6 +17,11 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "packages.lock.json"
+      - "scripts/packages.py"
+      - "scripts/bundle_packages.py"
+      - "scripts/release.py"
+      - "scripts/test_release.py"
       - ".github/workflows/vscode.yml"
   # (a pull request of the extension or of the page: the core's pull requests do not wait on it; a break they make shows
   # on main, the same day)
@@ -25,8 +30,18 @@ on:
       - "apps/vscode/**"
       - "apps/viewer-ui/**"
       - "apps/web/**"
+      - "packages.lock.json"
+      - "scripts/packages.py"
+      - "scripts/bundle_packages.py"
+      - "scripts/release.py"
+      - "scripts/test_release.py"
       - ".github/workflows/vscode.yml"
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      version:
+        description: "The Viewer version packaged in the VSIX"
+        value: ${{ jobs.extension.outputs.version }}
 
 # A newer push to the same pull request cancels this run. A run on main or on a tag, and a manual,
 # scheduled or called run, has a group of its own, so it is never cancelled or held back.
@@ -45,6 +60,8 @@ jobs:
   extension:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
@@ -55,6 +72,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
+      - name: The Viewer version
+        id: version
+        run: python scripts/release.py validate viewer
+      - name: Test the release checks
+        run: python -m unittest discover -s scripts -p test_release.py
       - name: Write the web fonts
         run: pip install fonttools==4.58.0 brotli==1.2.0 && python scripts/fonts.py web
       - name: Install the extension's tools
@@ -62,11 +84,18 @@ jobs:
         run: npm ci
       - name: Check the scripts
         run: find apps/vscode/src apps/vscode/test apps/vscode/*.mjs \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0 | xargs -0 -n 1 node --check
-      - name: Build the extension, with the web viewer and its solver, and its .vsix
+      - name: Fetch the locked public packages
+        run: python scripts/bundle_packages.py fetch --locked --out "$RUNNER_TEMP/public-packages"
+      - name: Build and verify the release VSIX
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version=$(node -p 'require("./apps/vscode/package.json").version')
-          node apps/vscode/build.mjs --package "$RUNNER_TEMP/RNL-Viewer-$version-vscode.vsix"
-          ls -l "$RUNNER_TEMP"/*.vsix
+          out="$RUNNER_TEMP/vscode"
+          name="RNL-Viewer-$VERSION-vscode.vsix"
+          mkdir -p "$out"
+          node apps/vscode/build.mjs --packages "$RUNNER_TEMP/public-packages" --package "$out/$name"
+          python scripts/release.py verify-vsix "$out/$name" --packages "$RUNNER_TEMP/public-packages"
+          (cd "$out" && sha256sum "$name" > SHA256SUMS.txt)
       - name: Test the host and the manifest
         working-directory: apps/vscode
         run: npm test
@@ -83,5 +112,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rnl-viewer-vscode
-          path: ${{ runner.temp }}/*.vsix
+          path: ${{ runner.temp }}/vscode/
           if-no-files-found: error
+          retention-days: 14

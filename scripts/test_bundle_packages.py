@@ -98,12 +98,13 @@ class Bundling(unittest.TestCase):
         self.assertTrue(config['fragmentPaths'][1].endswith('public-packages.wxs'))
 
     def test_fetch_takes_the_latest_versions_checks_every_file_and_writes_the_lock(self):
-        data = {'a.rnl': b'package a 0.2', 'README.md': b'readme', 'b.rnl': b'package b'}
+        data = {'a.rnl': b'package a 0.2', 'README.md': b'readme', 'old.rnl': b'package a 0.1'}
         for name, raw in data.items():
             (self.source / name).parent.mkdir(parents=True, exist_ok=True)
             (self.source / name).write_bytes(raw)
         catalog = {'schemaVersion': 1, 'packages': [
-            {'name': 'a', 'version': '0.1', 'sha256': sha(b'old'), 'url': 'a.rnl', 'assets': [{'path': 'a.rnl', 'url': 'a.rnl', 'sha256': sha(b'old')}]},
+            {'name': 'a', 'version': '0.1', 'sha256': sha(data['old.rnl']), 'url': 'old.rnl',
+             'assets': [{'path': 'a.rnl', 'url': 'old.rnl', 'sha256': sha(data['old.rnl'])}]},
             {'name': 'a', 'version': '0.2', 'sha256': sha(data['a.rnl']), 'url': 'a.rnl',
              'assets': [{'path': 'a.rnl', 'url': 'a.rnl', 'sha256': sha(data['a.rnl'])}, {'path': 'README.md', 'url': 'README.md', 'sha256': sha(data['README.md'])}]},
         ]}
@@ -121,6 +122,15 @@ class Bundling(unittest.TestCase):
         self.assertTrue((out / 'LICENSES/MIT.txt').is_file())
         self.assertTrue((out / 'LICENSES/REUSE.toml').is_file())
         bundle.check(out)
+        pins = [{'name': 'a', 'version': '0.1', 'sha256': sha(data['old.rnl'])}]
+        pinned = self.root / 'pinned'
+        with patch.object(packages, 'locks', return_value=pins):
+            bundle.fetch(pinned, str(self.source / 'catalog.json'), licenses.as_uri() + '/', locked=True)
+        self.assertEqual((pinned / 'a/0.1/a.rnl').read_bytes(), data['old.rnl'])
+        self.assertFalse((pinned / 'a/0.2').exists())
+        bundle.check(pinned, pinned=pins)
+        with self.assertRaisesRegex(ValueError, 'differ from packages.lock.json'):
+            bundle.check(out, pinned=pins)
         # a changed file is refused before anything is written
         (self.source / 'README.md').write_bytes(b'tampered')
         with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):

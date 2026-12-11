@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The public packages that the desktop viewer bundles, for the release workflow.
+"""Prepare the public packages bundled in Viewer releases.
 
-  fetch   the latest version of each package of the catalog of rnl-packages, every file checked against
-          the catalog's SHA-256, with the licence files of the repository, into a directory and a lock
-          file beside them, public-packages.json: what the viewer shows as the versions it bundles
+  fetch   the latest catalog versions, or the repo's versions with --locked. Verify each package file
+          against the catalog's SHA-256 and write the files, licences and public-packages.json, the
+          inventory the Viewer uses to show the versions it bundles.
   check   a directory against its lock file
   zip     the zip of the single-file Windows viewer, or of the AppImage, with the packages: the same
           file and the directory as `public-packages/` beside it, which is where the viewer looks
@@ -60,9 +60,9 @@ def safe(path):
     return posix
 
 
-def fetch(out, url, licenses=LICENSE_SOURCE):
+def fetch(out, url, licenses=LICENSE_SOURCE, locked=False):
     data, catalog_hash = packages.catalog(url)
-    chosen = latest(data['packages'])
+    chosen = packages.select_locked(data['packages']) if locked else latest(data['packages'])
     if not chosen:
         raise ValueError('the catalog lists no package')
     written, lock = {}, []
@@ -99,7 +99,7 @@ def fetch(out, url, licenses=LICENSE_SOURCE):
     return index
 
 
-def check(directory):
+def check(directory, *, pinned=None):
     """Every file of the lock is there and as it says, and nothing else is."""
     lock = json.loads((directory / LOCK).read_text(encoding='utf-8'))
     expected = {}
@@ -108,6 +108,17 @@ def check(directory):
             expected[str(PurePosixPath(p['name']) / p['version'] / safe(f['path']))] = f['sha256']
     for f in lock['licenses']:
         expected[str(safe(f['path']))] = f['sha256']
+    if pinned is not None:
+        def pins(entries):
+            return sorted((p['name'], p['version'], p['sha256']) for p in entries)
+        if not pinned or pins(lock['packages']) != pins(pinned):
+            raise ValueError(f'the public packages in {LOCK} differ from packages.lock.json')
+        for name, version, digest in pins(pinned):
+            if expected.get(f'{name}/{version}/{name}.rnl') != digest:
+                raise ValueError(f'{name} {version}: primary file differs from packages.lock.json')
+        required = {'LICENSES/' + PurePosixPath(path).name for path in LICENSE_FILES}
+        if not required.issubset(expected):
+            raise ValueError(f'{LOCK} is missing the public package licences')
     found = {str(path.relative_to(directory).as_posix()) for path in directory.rglob('*') if path.is_file()} - {LOCK}
     if found != set(expected):
         raise ValueError(f'the files differ from {LOCK}: missing {sorted(set(expected) - found)}, extra {sorted(found - set(expected))}')
@@ -222,6 +233,7 @@ def main():
     f = sub.add_parser('fetch')
     f.add_argument('--out', type=Path, required=True)
     f.add_argument('--catalog', default=os.environ.get('RNL_PACKAGE_CATALOG', packages.CATALOG_URL))
+    f.add_argument('--locked', action='store_true', help='bundle the versions and hashes in packages.lock.json')
     c = sub.add_parser('check')
     c.add_argument('directory', type=Path)
     z = sub.add_parser('zip')
@@ -241,7 +253,7 @@ def main():
     elif args.command == 'deb':
         make_deb(args.dir, args.version, args.out)
     elif args.command == 'fetch':
-        fetch(args.out, args.catalog)
+        fetch(args.out, args.catalog, locked=args.locked)
     elif args.command == 'check':
         check(args.directory)
     else:
