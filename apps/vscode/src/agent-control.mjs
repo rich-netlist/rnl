@@ -85,7 +85,7 @@ export class AgentControl {
     if (!this.trusted()) throw new Error("Agent control requires a trusted workspace.");
     if (this.#session) return this.#session.ready;
     const session = { token: randomBytes(32).toString("hex"), address: null, id: 0,
-      taken: [], entries: new Map(), queue: [], running: null, abort: new AbortController() };
+      taken: [], entries: new Map(), queue: [], running: false, abort: new AbortController() };
     this.#session = session;
     const receive = (input, response) => {
       input.on("error", () => {});
@@ -121,9 +121,11 @@ export class AgentControl {
     session.server.closeAllConnections();
     session.abort.abort();
     for (const entry of session.entries.values()) {
-      entry.resolve(agentFailure("failed", "agent control was stopped"));
+      clearTimeout(entry.expiry);
+      entry.resolve?.(agentFailure("failed", "agent control was stopped"));
     }
     session.entries.clear();
+    for (const job of session.queue) job.unsubscribe?.();
     session.queue.length = 0;
   }
 
@@ -144,40 +146,60 @@ export class AgentControl {
     const now = this.now();
     session.taken = session.taken.filter((at) => now - at < 1000);
     if (session.taken.length >= PER_SECOND) return refused(429, "10 requests came in the last second: ask again in a moment", "too-fast");
-    if (session.queue.length + Number(!!session.running) >= QUEUE) return refused(429, "16 requests wait already: ask again when one is answered", "full");
+    if (session.queue.length + Number(session.running) >= QUEUE) return refused(429, "16 requests wait already: ask again when one is answered", "full");
     this.#expire(session);
-    const entry = { id: ++session.id, asked, page, doneAt: null };
+    // The result record can outlive the queued request and its webview.
+    const entry = { id: ++session.id, doneAt: null };
     entry.answer = new Promise((resolve) => { entry.resolve = resolve; });
     session.taken.push(now);
     session.entries.set(entry.id, entry);
-    session.queue.push(entry);
+    const job = { entry, asked, page, generation: page.generation };
+    session.queue.push(job);
+    job.unsubscribe = page.onInvalidate?.((answer) => {
+      const index = session.queue.indexOf(job);
+      if (index < 0 || this.#session !== session) return;
+      session.queue.splice(index, 1);
+      this.#finish(session, entry, answer);
+    });
     void this.#run(session);
     return { entry };
   }
 
   async #run(session) {
     if (session.running || this.#session !== session) return;
+    session.running = true;
     while (session.queue.length && this.#session === session) {
-      const entry = session.running = session.queue.shift();
+      const { entry, asked, page, generation, unsubscribe } = session.queue.shift();
+      unsubscribe?.();
       let answer;
       try {
-        answer = await entry.page.call(entry.asked, session.abort.signal);
+        answer = await page.call(asked, session.abort.signal, generation);
         if (!record(answer) || Buffer.byteLength(JSON.stringify(answer)) > MAX_BODY) {
           answer = agentFailure("failed", "the answer must be an object of at most 1 MiB");
         }
       } catch {
         answer = agentFailure("failed", "the viewer page could not answer the command");
       }
-      entry.doneAt = this.now();
-      entry.resolve(answer);
-      session.running = null;
+      if (this.#session === session) this.#finish(session, entry, answer);
     }
+    session.running = false;
+  }
+
+  #finish(session, entry, answer) {
+    entry.doneAt = this.now();
+    entry.expiry = setTimeout(() => session.entries.delete(entry.id), this.kept);
+    entry.expiry.unref();
+    entry.resolve(answer);
+    entry.resolve = null;
   }
 
   #expire(session) {
     const now = this.now();
     for (const [id, entry] of session.entries) {
-      if (entry.doneAt !== null && now - entry.doneAt >= this.kept) session.entries.delete(id);
+      if (entry.doneAt !== null && now - entry.doneAt >= this.kept) {
+        clearTimeout(entry.expiry);
+        session.entries.delete(id);
+      }
     }
   }
 

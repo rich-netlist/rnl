@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { AgentControl, uriCommand } from "../../src/agent-control.mjs";
 import { AgentPage } from "../../src/agent-page.mjs";
 
@@ -81,6 +82,17 @@ test("the control listener retains finished answers and returns pending requests
   assert.equal((await send("/result?id=1")).status, 404);
 });
 
+test("finished control answers expire even with no further requests", async (t) => {
+  const { send } = await listening(t, {
+    page: () => ({ call: () => ({ ok: true }) }),
+    kept: 20,
+    now: () => 0,
+  });
+  assert.equal((await send("", { body: { state: true } })).status, 200);
+  await setTimeout(40);
+  assert.equal((await send("/result?id=1")).status, 404);
+});
+
 test("extension and HTTP requests share the rate limit and run serially in FIFO order", async (t) => {
   let resume;
   const first = new Promise((resolve) => { resume = resolve; });
@@ -106,6 +118,43 @@ test("extension and HTTP requests share the rate limit and run serially in FIFO 
   assert.deepEqual(ran, Array.from({ length: 16 }, (_, i) => i));
 });
 
+test("reloading a page drops both dispatched and queued commands for its old generation", async (t) => {
+  const sent = [];
+  const page = new AgentPage({ postMessage: async (message) => { sent.push(message); return true; } });
+  page.receive({ kind: "agent-ready", generation: "old" });
+  const { control } = await listening(t, { page: () => page });
+  const running = control.invoke({ command: "fit" });
+  const queued = control.invoke({ command: "zoom-in" });
+  await Promise.resolve();
+  assert.deepEqual(sent.map((message) => message.request.command), ["fit"]);
+  page.receive({ kind: "agent-accepted", generation: "old", agentId: sent[0].agentId });
+  page.receive({ kind: "agent-ready", generation: "new" });
+  assert.deepEqual((await Promise.all([running, queued])).map((answer) => answer.reason), ["failed", "failed"]);
+  assert.equal(sent.length, 1);
+
+  const current = control.invoke({ command: "zoom-out" });
+  await Promise.resolve();
+  const message = sent.at(-1);
+  assert.deepEqual([message.generation, message.request.command], ["new", "zoom-out"]);
+  page.receive({ kind: "agent-answer", generation: "new", agentId: message.agentId, answer: { ok: true } });
+  assert.deepEqual(await current, { ok: true });
+});
+
+test("a reloaded page drops its queued commands while another tab is still running", { timeout: 5000 }, async (t) => {
+  const page = new AgentPage({ postMessage: async () => assert.fail("the stale command was delivered") });
+  page.receive({ kind: "agent-ready", generation: "old" });
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const other = { call: () => pending };
+  const { control } = await listening(t, { page: (target) => target });
+  const running = control.invoke({ command: "solve" }, other);
+  const stale = control.invoke({ command: "fit" }, page);
+  page.receive({ kind: "agent-ready", generation: "new" });
+  assert.equal((await stale).reason, "failed");
+  finish({ ok: true });
+  assert.deepEqual(await running, { ok: true });
+});
+
 test("a URI command verifies its token before parsing arguments and preserves ampersands in JSON", () => {
   const token = "a".repeat(64);
   const uri = { scheme: "vscode", authority: "rich-netlist.rnl-viewer", path: "/run", fragment: "",
@@ -120,11 +169,11 @@ test("a reloaded page invalidates commands outstanding in its old generation", a
   const page = new AgentPage({ postMessage: async () => true });
   page.receive({ kind: "agent-ready", generation: "old" });
   const signal = new AbortController().signal;
-  const first = page.call({ state: true }, signal);
+  const first = page.call({ state: true }, signal, page.generation);
   page.receive({ kind: "agent-accepted", generation: "old", agentId: 1 });
   page.receive({ kind: "agent-ready", generation: "new" });
   assert.equal((await first).reason, "failed");
-  const next = page.call({ state: true }, signal);
+  const next = page.call({ state: true }, signal, page.generation);
   page.receive({ kind: "agent-answer", generation: "old", agentId: 2, answer: { old: true } });
   page.receive({ kind: "agent-answer", generation: "new", agentId: 2, answer: { ok: true } });
   assert.deepEqual(await next, { ok: true });
@@ -135,7 +184,7 @@ test("stopping before delivery leaves a queued page message unsent", async () =>
   const page = new AgentPage({ postMessage: async () => { posted = true; return true; } });
   page.receive({ kind: "agent-ready", generation: "page" });
   const abort = new AbortController();
-  const pending = page.call({ state: true }, abort.signal);
+  const pending = page.call({ state: true }, abort.signal, page.generation);
   abort.abort();
   assert.equal((await pending).reason, "failed");
   assert.equal(posted, false);

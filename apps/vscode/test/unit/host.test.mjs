@@ -205,6 +205,15 @@ test("an explicitly opened workspace below a hidden prefix keeps its files acces
   await host.prepareInitial();
   assert.ok((await host.file(pagePath(initial))).bytes);
   assert.equal((await host.file(pagePath(join(workspace, ".hidden.sp")))).status, 403);
+  const check = (file, kind) => host.api("api/agent-path", "POST", { path: pagePath(file), kind });
+  assert.deepEqual(await check(initial, "file"), { path: pagePath(initial) });
+  assert.deepEqual(await check(workspace, "folder"), { path: pagePath(workspace) });
+  const output = join(workspace, "output.sp");
+  assert.deepEqual(await check(output, "write"), { path: pagePath(output) });
+  await assert.rejects(check(join(workspace, ".hidden.sp"), "file"), /visible/);
+  await assert.rejects(check(join(workspace, ".new.sp"), "write"), /visible/);
+  symlinkSync(work, join(workspace, "outside"), "junction");
+  await assert.rejects(check(join(workspace, "outside", "outside.inc"), "file"), /not in a folder/);
   assert.deepEqual(roots.list(), [workspace]);
 });
 
@@ -247,6 +256,28 @@ test("agent paths use existing grants and agent outputs require explicit overwri
   const newHost = new Host({ roots: new Roots(), settings });
   assert.deepEqual(newHost.settingsValues()["search-paths"], []);
   assert.deepEqual(roots.list(), [dir]);
+});
+
+test("saving PATH keeps workspace configuration out of the global Viewer settings", async () => {
+  const dir = join(work, "path-settings");
+  const configured = join(dir, "configured");
+  const manual = join(dir, "manual");
+  const agent = join(dir, "agent");
+  for (const folder of [configured, manual, agent]) mkdirSync(folder, { recursive: true });
+  const roots = new Roots();
+  await roots.allow(dir);
+  const settingsFile = join(dir, "settings.json");
+  const settings = await Settings.open(settingsFile);
+  const host = new Host({ roots, settings, configuredPaths: [configured], choose: async () => manual });
+  await host.select({ dialog: "folder" });
+  await host.keepSetting("search-paths", [configured, manual, agent].map((folder) => pagePath(folder)));
+  assert.deepEqual(JSON.parse(readFileSync(settingsFile, "utf8")), {
+    "search-paths": [pagePath(manual), pagePath(agent)],
+    "vscode-path-grants": [pagePath(manual)],
+  });
+  assert.deepEqual(host.settingsValues()["search-paths"], [configured, manual, agent].map((folder) => pagePath(folder)));
+  const reopened = new Host({ roots, settings: await Settings.open(settingsFile) });
+  assert.deepEqual(reopened.settingsValues()["search-paths"], [pagePath(manual), pagePath(agent)]);
 });
 
 test("binary output needs a chosen file and a current replacement confirmation", async () => {

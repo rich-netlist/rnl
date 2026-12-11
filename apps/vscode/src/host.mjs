@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { below, canonical, chosenFile, hidden, MAX_FILE } from "./roots.mjs";
+import { below, canonical, chosenFile, MAX_FILE } from "./roots.mjs";
 import { machinePath, pagePath } from "./paths.mjs";
 import { destination, encode, fileEncoding, outputBytes, readRegular, saveCopy, saveFiles, statTarget, writeChecked } from "./file-operations.mjs";
 import { FolderOutput } from "./folder-output.mjs";
@@ -126,17 +126,9 @@ export class Host {
   /** Validate an agent path against the page's existing grants without adding to them. */
   async agentPath(value, kind) {
     const asked = absoluteFile(absolute(value));
-    if (hidden(asked) || !this.roots.covers(asked)) throw new Refused("the agent path must be visible in a folder the viewer can already read");
-    if (kind === "file") {
-      const file = await allowedFile(asked, this.roots);
-      if (hidden(file)) throw new Refused("the agent path must be visible");
-      return file;
-    }
-    if (kind === "folder") {
-      const dir = await folder(await this.roots.check(asked, true), this.roots);
-      if (hidden(dir)) throw new Refused("the agent path must be visible");
-      return dir;
-    }
+    if (!this.roots.covers(asked)) throw new Refused("the agent path must be visible in a folder the viewer can already read");
+    if (kind === "file") return allowedFile(asked, this.roots);
+    if (kind === "folder") return folder(await this.roots.check(asked, true), this.roots);
     if (kind !== "write") throw new Refused("the kind of path is file, folder or write");
     const stat = await fs.lstat(asked).catch((error) => {
       if (error.code !== "ENOENT") throw error;
@@ -144,7 +136,7 @@ export class Host {
     });
     if (stat?.isSymbolicLink()) throw new Refused("an agent cannot write through a link");
     const to = await this.roots.check(asked, stat?.isDirectory() === true);
-    if (hidden(to) || (process.platform === "win32" ? to.toLowerCase() !== asked.toLowerCase() : to !== asked)) {
+    if (process.platform === "win32" ? to.toLowerCase() !== asked.toLowerCase() : to !== asked) {
       throw new Refused("an agent cannot write through a link");
     }
     const bundled = await this.bundledRoot;
@@ -198,13 +190,15 @@ export class Host {
     if (next.length > 500) throw new Refused("there are too many PATH folders");
     const previous = new Set(paths(this.settings.values()[PATH_GRANTS]));
     const selected = [];
+    const stored = [];
     for (const at of next) {
       const dir = absolute(at);
       if (this.configuredPaths.includes(dir)) continue;
       if (previous.has(at) || this.#chosenFolders.has(dir)) selected.push(at);
       else await this.agentPath(at, "folder").catch(() => { throw new Refused("choose a folder with Add Folder to PATH"); });
+      stored.push(at);
     }
-    await this.settings.setMany({ [key]: next, [PATH_GRANTS]: selected });
+    await this.settings.setMany({ [key]: stored, [PATH_GRANTS]: selected });
   }
 
   async folderAsked(asked) {

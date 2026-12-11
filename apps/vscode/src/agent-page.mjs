@@ -5,12 +5,19 @@ export class AgentPage {
   #generation = null;
   #id = 0;
   #pending = null;
+  #invalidated = new Set();
 
   constructor(webview) {
     this.webview = webview;
   }
 
   get ready() { return this.#generation !== null; }
+  get generation() { return this.#generation; }
+
+  onInvalidate(listener) {
+    this.#invalidated.add(listener);
+    return () => this.#invalidated.delete(listener);
+  }
 
   receive(message) {
     if (message.kind === "agent-ready" && typeof message.generation === "string") {
@@ -31,7 +38,10 @@ export class AgentPage {
     return true;
   }
 
-  call(request, signal) {
+  call(request, signal, generation) {
+    if (generation !== this.#generation) {
+      return agentFailure("failed", "the viewer page was closed or reloaded before it could run the command");
+    }
     if (!this.ready || signal.aborted) return agentFailure("no-page", "no viewer page is ready to run the command");
     if (this.#pending) return agentFailure("busy", "the viewer page is still answering a command");
     return new Promise((resolve) => {
@@ -49,7 +59,7 @@ export class AgentPage {
       };
       this.#pending = { id, timer, finish };
       signal.addEventListener("abort", cancelled, { once: true });
-      const message = { rnl: 1, agentId: id, generation: this.#generation, request };
+      const message = { rnl: 1, agentId: id, generation, request };
       void Promise.resolve().then(() => this.#pending?.id === id && this.webview.postMessage(message)).then((sent) => {
         if (!sent) finish(unavailable);
       }, () => finish(unavailable));
@@ -58,6 +68,10 @@ export class AgentPage {
 
   dispose() {
     this.#generation = null;
-    this.#pending?.finish(agentFailure("failed", "the viewer page was closed or reloaded before it answered"));
+    const failure = agentFailure("failed", "the viewer page was closed or reloaded before it answered");
+    this.#pending?.finish(failure);
+    const listeners = [...this.#invalidated];
+    this.#invalidated.clear();
+    for (const listener of listeners) listener(failure);
   }
 }
