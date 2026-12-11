@@ -457,6 +457,8 @@ function filesSource(files, entry) {
 
 // Writable comment files created beside an external manifest's sealed files, shared across every source of that manifest.
 const externalSidecars = new WeakMap();
+// Workspace paths created in memory by createFile, per file Map (never sealed manifest or chosen files).
+const createdFiles = new WeakMap();
 function sidecarsOf(external) {
   if (!external) return null;
   let files = externalSidecars.get(external);
@@ -1651,6 +1653,9 @@ export default {
     if (files.has(path) || Object.hasOwn(source.snapshot ?? {}, path) || poolTexts.has(path)) throw new Error(`${path.split('/').pop()} is there already.`);
     const file = new File([text], path.split('/').pop(), { type: 'text/plain' });
     files.set(path, () => file);
+    let created = createdFiles.get(files);
+    if (!created) createdFiles.set(files, (created = new Set()));
+    created.add(path);
   },
   /**
    * The names of the comment files beside the netlist at `path` of `source` (comment-files.js): among the files the page
@@ -1678,7 +1683,22 @@ export default {
   },
   /** Download the files: the web cannot write them where they were read from (decision 0011). */
   async save(source, files) {
-    for (const f of files) download(f.name.split("/").pop(), f.text);
+    const entry = entrySource(source);
+    const sidecars = entry?.files ?? sidecarsOf(entry?.external);
+    const created = sidecars ? createdFiles.get(sidecars) : null;
+    const dir = entry?.path ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
+    for (const f of files) {
+      const name = f.name.split("/").pop();
+      download(name, f.text);
+      if (created && typeof f.path === "string" && !f.path.startsWith("<")) {
+        const full = joined(dir, f.path);
+        if (created.has(full) && name === full.split("/").pop()) {
+          const updated = new File([f.text], name, { type: "text/plain" });
+          sidecars.set(full, () => updated);
+          if (poolTexts.has(full)) poolTexts.set(full, f.text);
+        }
+      }
+    }
     return files.length === 1 ? `Downloaded ${files[0].name.split("/").pop()}.` : `Downloaded ${files.length} files.`;
   },
   /** Download Project: the archive `build` gives, where the browser lets the user choose, else as a download. */

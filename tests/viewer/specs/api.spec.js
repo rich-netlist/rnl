@@ -1,4 +1,5 @@
 // Real cross-origin opener and real Worker, using only verified local public packages.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import { expect, test } from "../viewer.js";
@@ -287,4 +288,73 @@ for (const first of ["api", "ordinary"]) test(`API and ordinary opens share owne
   await expect(viewer.locator("#loading")).toBeHidden();
   await expect(viewer.locator("#source")).toContainText(first === "api" ? "* manual" : "* latest");
   await expect(viewer).toHaveTitle(`${first === "api" ? "manual" : "latest"}.sp - RNL Viewer`);
+});
+
+async function serveManifest(viewer, { id, files, entry = "top.sp", level }) {
+  const manifestBase = `https://raw.githubusercontent.com/someone/${id}/0123456789abcdef0123456789abcdef01234567/`;
+  const manifestUrl = `https://manifests.test/api/${id}.json`;
+  const manifest = {
+    format: 1, id, title: { en: id }, base: manifestBase, entry, ...(level ? { level } : {}),
+    files: Object.entries(files).map(([file, body]) => {
+      const bytes = Buffer.from(body);
+      return { path: file, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+    }),
+    pool: [],
+  };
+  await viewer.route(manifestUrl, (route) => route.fulfill({
+    status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify(manifest),
+  }));
+  await viewer.route(`${manifestBase}**`, (route) => {
+    const file = new URL(route.request().url()).pathname.split("/").slice(4).join("/");
+    const body = files[file] ?? null;
+    return body === null ? route.fulfill({ status: 404, body: "missing" })
+      : route.fulfill({ status: 200, contentType: "text/plain", headers: { "Access-Control-Allow-Origin": "*" }, body });
+  });
+  return manifestUrl;
+}
+
+test("opening a manifest through the full Viewer API honors named levels, explicit (top), and single-root auto-entry", async ({ page }) => {
+  const viewer = await launch(page);
+  const stage = ".subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n";
+
+  // 1. Non-empty top level with manifest level="stage" opens on stage.
+  const namedUrl = await serveManifest(viewer, {
+    id: "api-named",
+    level: "stage",
+    files: {
+      "top.sp": '* top\n.include "stage.inc"\nX1 in out stage\n* @RNL { #X1 @PLACE(0, 0) }\n.end\n',
+      "stage.inc": stage,
+    },
+  });
+  await send(page, { type: "open", requestId: "named", manifest: namedUrl });
+  expect(await result(page, "named", "loaded")).toMatchObject({ name: "top.sp", level: "stage", errors: 0 });
+  await expect(viewer.locator("#level-name")).toHaveText("stage");
+  await expect(viewer.locator("#level-path .crumb .name, #level-path #level-name")).toHaveText(["top.sp", "stage"]);
+  await expect(viewer.locator("#manifest-bar")).toBeVisible();
+
+  // 2. Empty top with one uncalled subcircuit and explicit level="(top)" stays on top.sp.
+  const emptyFiles = {
+    "top.sp": '* top\n.include "stage.inc"\n.end\n',
+    "stage.inc": stage,
+  };
+  const explicitTopUrl = await serveManifest(viewer, { id: "api-top", level: "(top)", files: emptyFiles });
+  await send(page, { type: "open", requestId: "explicit-top", manifest: explicitTopUrl });
+  expect(await result(page, "explicit-top", "loaded")).toMatchObject({ name: "top.sp", level: "top.sp", errors: 0 });
+  await expect(viewer.locator("#level-name")).toHaveText("top.sp");
+  await expect(viewer.locator("#entry-card")).toBeVisible();
+  await expect(viewer.locator("#entry-card .entry-title")).toHaveText(["stage"]);
+  await expect(viewer.locator("#up")).toBeHidden();
+
+  // 3. Empty top with one uncalled subcircuit and no manifest level auto-enters stage; level "(top)" returns to top.
+  const autoRootUrl = await serveManifest(viewer, { id: "api-auto", files: emptyFiles });
+  await send(page, { type: "open", requestId: "auto-root", manifest: autoRootUrl });
+  expect(await result(page, "auto-root", "loaded")).toMatchObject({ name: "top.sp", level: "stage", errors: 0 });
+  await expect(viewer.locator("#level-name")).toHaveText("stage");
+  await expect(viewer.locator("#entry-card")).toBeHidden();
+  await expect(viewer.locator("#up")).toBeVisible();
+  await expect(viewer.locator("#up-name")).toHaveText("top.sp");
+
+  await send(page, { type: "level", name: "(top)" });
+  await expect(viewer.locator("#level-name")).toHaveText("top.sp");
+  await expect(viewer.locator("#entry-card")).toBeVisible();
 });
