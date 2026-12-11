@@ -1,6 +1,6 @@
 {
   "name": "rnl-viewer",
-  "displayName": "RNL Viewer",
+  "displayName": "%viewer.displayName%",
   "description": "%description%",
   "publisher": "rich-netlist",
   "version": "0.6.4",
@@ -40,6 +40,7 @@
     "virtualWorkspaces": false
   },
   "main": "./dist/extension.js",
+  "l10n": "./l10n",
   "activationEvents": ["onUri", "onCommand:rnl.viewer.run", "onCommand:rnl.viewer.state", "onCommand:rnl.viewer.list"],
   "contributes": {
     "customEditors": [
@@ -87,37 +88,37 @@
     "commands": [
       {
         "command": "rnl.openInViewer",
-        "category": "RNL",
+        "category": "%command.category%",
         "title": "%command.openInViewer%",
         "icon": "$(circuit-board)"
       },
       {
         "command": "rnl.openInViewerToSide",
-        "category": "RNL",
+        "category": "%command.category%",
         "title": "%command.openInViewerToSide%",
         "icon": "$(open-preview)"
       },
       {
         "command": "rnl.toggleMinimal",
-        "category": "RNL",
+        "category": "%command.category%",
         "title": "%command.toggleMinimal%",
         "enablement": "activeCustomEditorId == 'rnl.viewer'"
       },
       {
         "command": "rnl.startAgentControl",
-        "category": "RNL",
+        "category": "%command.category%",
         "title": "%command.startAgentControl%",
         "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "rnl.copyAgentControlAddress",
-        "category": "RNL",
+        "category": "%command.category%",
         "title": "%command.copyAgentControlAddress%",
         "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "rnl.stopAgentControl",
-        "category": "RNL",
+        "category": "%command.category%",
         "title": "%command.stopAgentControl%"
       }
     ],
@@ -138,7 +139,7 @@
       ]
     },
     "configuration": {
-      "title": "RNL Viewer",
+      "title": "%viewer.displayName%",
       "properties": {
         "rnl.path": {
           "type": "array",

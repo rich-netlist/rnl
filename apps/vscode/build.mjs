@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyVsixCatalogs } from "./l10n-catalogs.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
@@ -95,5 +96,6 @@ if (vsix !== null) {
   const to = vsix || join(here, `rnl-viewer-${version}.vsix`);
   const vsce = join(here, "node_modules", "@vscode", "vsce", "vsce");
   execFileSync(process.execPath, [vsce, "package", "--no-dependencies", "--out", to], { cwd: here, stdio: "inherit" });
+  verifyVsixCatalogs(readFileSync(to));
   console.log(`packaged ${to}`);
 }

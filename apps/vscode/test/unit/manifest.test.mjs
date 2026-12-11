@@ -1,5 +1,5 @@
 // package.json: the files it offers the viewer for are those the core lists (formats.mjs), with the core the web viewer's
-// build has (apps/web/dist/core); its strings are in package.nls.json; and the extension's id is written in one place.
+// build has (apps/web/dist/core); the extension's id is written in one place.
 //
 //   node --test apps/vscode/test/unit/
 
@@ -20,13 +20,6 @@ test("the files offered are those the core lists, of the formats of netlists and
   assert.ok(suffixes.includes("sp") && suffixes.includes("scs") && suffixes.includes("rnl"));
   assert.ok(!suffixes.includes("va"), "text is not offered");
   assert.deepEqual(withParts(manifest, manifestParts(suffixes)), manifest, "run node apps/vscode/formats.mjs --write");
-});
-
-test("every string of package.json is in package.nls.json", () => {
-  const nls = JSON.parse(readFileSync(join(here, "package.nls.json"), "utf8"));
-  const keys = [...JSON.stringify(manifest).matchAll(/"%([^%"]+)%"/g)].map((m) => m[1]);
-  assert.ok(keys.length > 0);
-  for (const key of keys) assert.equal(typeof nls[key], "string", key);
 });
 
 test("the extension is a universal one of the workspace, with its id in package.json alone", () => {
