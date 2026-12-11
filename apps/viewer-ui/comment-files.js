@@ -412,9 +412,9 @@ async function write(shown, path, change, person, again = false) {
     return write(doc, path, change, person, true);
   }
   const edited = dirtyPaths().length ? changes(true) : undefined;
-  if (edited && textOf(path) === read) {
-    // The write succeeded. Update the target's baseline while retaining any newer edits elsewhere.
-    setText(path, done.text);
+  if (edited) {
+    // Use the saved text as the baseline even while the user's newer text remains pending.
+    if (textOf(path) === read) setText(path, done.text);
     markSaved([file], true);
   }
   await reread(edited);

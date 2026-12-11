@@ -278,6 +278,41 @@ test("replying to, editing, and deleting a comment keeps applied edits to its in
   expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["stage.inc"], unapplied: ["stage.inc"] });
 });
 
+test("discarding text typed into a comment file during a comment save leaves the saved baseline clean", async ({ page }) => {
+  const name = "top.sp.comment.rnl";
+  const sidecar = join(work, "proj", "sim", name);
+  const before = '* Review\n.include "top.sp"\n';
+  writeFileSync(sidecar, before);
+  await open(page);
+  await page.getByRole("button", { name: "Open Comment File" }).click();
+  await page.waitForFunction((name) => window.viewer.doc?.files[0].name === name && !document.body.classList.contains("busy"), name);
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const area = page.locator("#source .editor:not([hidden]) textarea").first();
+  await expect(area).toHaveValue(before);
+
+  const draft = before + "* Typed while saving\n";
+  await page.route("**/api/save", async (route) => {
+    const response = await route.fetch();
+    await area.fill(draft);
+    await route.fulfill({ response });
+  }, { times: 1 });
+  expect(await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Saved review" },
+  }))).toMatchObject({ path: name });
+  const saved = readFileSync(sidecar, "utf8");
+  expect(saved).toContain('text="Saved review"');
+  await expect(area).toHaveValue(draft);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [name], unapplied: [name] });
+
+  await page.evaluate(() => window.viewer.command("discard-edits"));
+  await page.getByRole("dialog", { name: "Discard Changes" }).getByRole("button", { name: "Discard Changes" }).click();
+  expect(await page.evaluate(async (path) => {
+    const { changes, textOf } = await import("./edits.js");
+    return { ...window.viewer.edits, applied: changes(true), text: textOf(path) };
+  }, name)).toEqual({ unsaved: [], unapplied: [], applied: {}, text: saved });
+  expect(readFileSync(sidecar, "utf8")).toBe(saved);
+});
+
 test("cancelling the unsaved-changes prompt leaves no new comment file on disk", async ({ page }) => {
   await open(page);
   const sidecar = join(work, "proj", "sim", "top.sp.comment.rnl");
