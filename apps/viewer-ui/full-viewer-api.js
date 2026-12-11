@@ -62,7 +62,7 @@ export async function startFullViewerApi() {
     if (message.type === "fit") fit();
     else if (message.type === "background" && ["light", "dark"].includes(message.value)) setBackground(message.value, { persist: false });
     else if (message.type === "level" && typeof message.name === "string") {
-      if (message.name === "(top)") return doc?.levels.length ? enterRoot(0, { newWindow: false, here: true }) : undefined;
+      if (message.name === "(top)") return showLevel("(top)");
       const level = doc?.levels.findIndex(l => l.title === message.name) ?? -1;
       if (level < 0) throw new Error(`Unknown level: ${message.name}`);
       return enterRoot(level, { newWindow: false, here: true });

@@ -358,3 +358,33 @@ test("opening a manifest through the full Viewer API honors named levels, explic
   await expect(viewer.locator("#level-name")).toHaveText("top.sp");
   await expect(viewer.locator("#entry-card")).toBeVisible();
 });
+
+test("level (top) returns to the entry top level from a per-file subcircuit view after reload", async ({ page }) => {
+  const viewer = await launch(page);
+  const manifestUrl = await serveManifest(viewer, {
+    id: "api-per-file-top",
+    files: {
+      "top.sp": '* top\n.include "stage.inc"\nX1 in out stage\n* @RNL { #X1 @PLACE(0, 0) }\n.end\n',
+      "stage.inc": ".subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n",
+    },
+  });
+  await send(page, { type: "open", requestId: "open", manifest: manifestUrl });
+  expect(await result(page, "open", "loaded")).toMatchObject({ name: "top.sp", level: "top.sp", errors: 0 });
+
+  await send(page, { type: "command", requestId: "reload", command: "reload" });
+  expect(await result(page, "reload", "result")).toMatchObject({ ok: true });
+  await send(page, { type: "command", requestId: "go-stage", command: "go-level", args: { name: "stage" } });
+  expect(await result(page, "go-stage", "result")).toMatchObject({ ok: true });
+  await expect(viewer.locator("#level-name")).toHaveText("stage");
+  await expect(viewer.locator("#level-path .crumb .name, #level-path #level-name")).toHaveText(["top.sp", "stage"]);
+  expect(await viewer.evaluate(() => ({ file: window.viewer.doc.file, first: window.viewer.doc.levels[0]?.title }))).toEqual({
+    file: "stage.inc", first: "stage",
+  });
+
+  await send(page, { type: "level", name: "(top)" });
+  await expect(viewer.locator("#level-name")).toHaveText("top.sp");
+  await expect(viewer.locator("#up")).toBeHidden();
+  expect(await viewer.evaluate(() => ({ file: window.viewer.doc.file, level: window.viewer.doc.levels[window.viewer.level]?.title }))).toEqual({
+    file: "top.sp", level: "top.sp",
+  });
+});
