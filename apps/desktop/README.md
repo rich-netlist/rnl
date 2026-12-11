@@ -148,7 +148,7 @@ The Windows installers place the executable in `bin` under the installation fold
 - **`--no-browser`**: the first line printed is the address, which works once. An agent shows it in its browser panel. Nothing stops the program then but Ctrl-C, or the end of its process.
 - **Without it**: the system's default browser opens the page, and the program stops once the page has said nothing for three minutes.
 - **The other options** include `--port`, `--reload-on-change`, `--minimal`, `--allow`, `--site` and `--settings`. Run `--serve --help` for the full list.
-- **`--agent-control`**: an agent that has only a shell runs the page's commands through the program. The address and a token of their own are printed on a line `control: URL token=TOKEN`, and `rnl-viewer --control URL COMMAND` asks it, with the token in `$RNL_VIEWER_CONTROL` ([The agent API](../viewer-ui/README.md#the-agent-api)). Off unless asked for.
+- **`--agent-control`** enables [shell control](#agent-control-in-the-desktop-window) for the served page.
 - **What it shares with the window**: it keeps the window's settings (`settings.json` in the app's configuration folder, kept per key, so that both can be open), and finds the public packages where the window finds them.
 - **On Windows**: the app is a program of the GUI subsystem. Output to a pipe or a file that started it, an agent's, is written as it is. Started from a console's shell, it writes to that console: the shell does not wait for it, so the prompt and its lines may mix, and its process number is printed.
 
@@ -157,20 +157,26 @@ The page is the web viewer's, built with `node apps/web/build.mjs --no-solver` i
 ## Agent control in the desktop window
 
 Start the window with `rnl-viewer --agent-control [FILE]` to let an agent with a shell run Viewer commands.
-The switch is optional and off by default. The program prints one line to stdout with the loopback
-address and token. Pass the token through `RNL_VIEWER_CONTROL` and use the same client as serve mode.
+For a browser panel, start `rnl-viewer --serve --no-browser --agent-control FILE` and open the one-time
+page address first. Either launch can also take `--minimal`. Control is off by default.
+
+Use the loopback address from the separate `control: URL token=TOKEN` line on stdout. Set
+`RNL_VIEWER_CONTROL` in the environment of the client, then query the session before running a command.
 
 ```sh
-rnl-viewer --control "$URL" --state
 rnl-viewer --control "$URL" --list
-rnl-viewer --control "$URL" fit
+rnl-viewer --control "$URL" --state
 ```
+
+Run an enabled command by its returned ID with any arguments it advertises. If the command returns
+`waiting: true`, the person answers the dialog in the Viewer. Check `--state` for the outcome after it closes.
 
 The window displays each command it runs for three seconds. File and folder arguments are scoped to
 the files the user opens and their surrounding project folders, folders the user chooses, and the
 Viewer's configured PATH folders. Hidden paths and paths that resolve outside those roots are
 refused. An agent-supplied path grants no further access. Each new window requires its own explicit
-`--agent-control` launch. See [the agent API](../viewer-ui/README.md#the-agent-api) for commands and replies.
+`--agent-control` launch. See [Operating the Viewer for the user](../../skills/rnl/references/tools.md#operating-the-viewer-for-the-user)
+for the workflow and [the agent API](../viewer-ui/README.md#the-agent-api) for the client arguments and replies.
 
 ## Installing
 
