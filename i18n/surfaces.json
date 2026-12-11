@@ -114,6 +114,21 @@
       "notes": "The scan finds the texts written in m(\"…\"), m`…`, tr(\"…\") (a text that m() translates where it is shown, through a variable), the labels of commands.json, the static text of index.html and the desktop app's menu::text(…, \"…\"). Every text of the interface is written in one of these forms, so a catalog entry the scan does not find is one the interface no longer has."
     },
     {
+      "id": "vscode",
+      "title": "VS Code extension: its manifest and host messages",
+      "kind": "vscode",
+      "source": {
+        "manifest": "apps/vscode/package.nls.json",
+        "bundle": "apps/vscode/l10n/bundle.l10n.json"
+      },
+      "translation": {
+        "manifest": "apps/vscode/package.nls.{vscode}.json",
+        "bundle": "apps/vscode/l10n/bundle.l10n.{vscode}.json"
+      },
+      "owner": "vscode",
+      "notes": "The webview inside the extension uses the viewer's own catalog (viewer). These two catalogs hold the extension's contributions in package.json (keyed by symbolic names) and the host's runtime messages (keyed by the English text), in the file names VS Code expects (codes.vscode in languages.json); an omitted entry falls back to English."
+    },
+    {
       "id": "viewer-other",
       "title": "Other texts of the viewers",
       "kind": "untracked",

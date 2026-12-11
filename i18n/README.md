@@ -36,16 +36,17 @@ python scripts/i18n/status.py files ja
 
 ## Where a language's translations go
 
-Four places, the same for every language:
+Five places, the same for every language:
 
 | What | Where | Example |
 | --- | --- | --- |
 | Catalogs of short texts and of the site's pages, keyed by the English | `i18n/<lang>/` | `i18n/ja/viewer.json`, `i18n/ja/site/index.html.json` |
+| The VS Code extension's manifest and host messages | `apps/vscode/` | `apps/vscode/package.nls.ja.json`, `apps/vscode/l10n/bundle.l10n.ja.json` |
 | Whole documents | beside their source, `<name>.<lang>.<ext>` | `spec/rnl-0.3-guide.ja.md`, `spec/rich-netlist.ja.md` |
 | The standard's chapters | `spec/<version>/<lang>/` | `spec/0.3/ja/ch01.md` |
 | An alias package, so that files can be written with the language's own words | `libraries/standard/<series>/alias-<lang>.rnl` | `libraries/standard/0.4/alias-zh.rnl` |
 
-The catalogs of the site are named after the file of their English, `i18n/<lang>/site/<path under site/src/>.json`, such as `timeline.json.json` for the timeline and the releases' summaries; the shared messages of `languages.json` are in `i18n/<lang>/site/messages.json`, keyed by their names, such as `intro`, rather than by their English.
+The catalogs of the site are named after the file of their English, `i18n/<lang>/site/<path under site/src/>.json`, such as `timeline.json.json` for the timeline and the releases' summaries; the shared messages of `languages.json` are in `i18n/<lang>/site/messages.json`, keyed by their names, such as `intro`, rather than by their English. The VS Code extension's catalogs sit in `apps/vscode/`, named with the locale code VS Code expects (`codes.vscode` in `languages.json`, such as `zh-cn` and `zh-tw`, else `<lang>`); an entry not translated yet is omitted rather than set to `null`, so VS Code shows the English.
 
 An alias package is part of the language (16.5 of the standard), not a translation of an interface; whether a language has one is decided with the standard.
 

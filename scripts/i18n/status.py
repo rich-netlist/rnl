@@ -40,9 +40,9 @@ sys.path.insert(0, str(ROOT / "scripts" / "spec"))
 import site_i18n  # noqa: E402
 import spectools  # noqa: E402
 
-KINDS = ("document", "inline", "dictionary", "messages", "aliases", "external", "glossary", "untracked", "not-translated")
+KINDS = ("document", "inline", "dictionary", "messages", "vscode", "aliases", "external", "glossary", "untracked", "not-translated")
 GLOSSARY_KINDS = ("rnl", "circuit", "command", "general")
-UNITS = {"document": "file", "inline": "text", "dictionary": "text", "messages": "text", "aliases": "word",
+UNITS = {"document": "file", "inline": "text", "dictionary": "text", "messages": "text", "vscode": "text", "aliases": "word",
          "external": "text"}
 # the first line of a translated document: the source it was made from, by the start of its SHA-256
 STAMP = re.compile(r"^<!-- translated from (\S+) sha256:([0-9a-f]{12}) -->\r?\n")
@@ -143,11 +143,15 @@ class Project:
     def langs(self, s: dict) -> list[str]:
         return s.get("languages", self.languages)
 
+    def code_for(self, lang: str, target: str) -> str:
+        """The code another tool knows lang by (codes.<target> in languages.json), else lang itself."""
+        return self.entries.get(lang, {}).get("codes", {}).get(target, lang)
+
     def translation(self, s: dict, lang: str, **values) -> str | None:
         t = s.get("translation")
         if isinstance(t, dict):
             t = t.get(lang, t.get("*"))
-        return t.format(lang=lang, **values) if t else None
+        return t.format(lang=lang, vscode=self.code_for(lang, "vscode"), **values) if t else None
 
     # --- git ---------------------------------------------------------------------------------------------
 
@@ -599,6 +603,87 @@ def messages(p: Project, s: dict) -> Surface:
     return out
 
 
+# --- vscode: the VS Code extension's package.nls.*.json and l10n/bundle.l10n.*.json -----------------------
+
+def vscode_catalog(p: Project, rel: str, errors: list[str], *, must_exist: bool = False) -> dict[str, str]:
+    """A VS Code localization catalog: {key: non-empty text}. Omitted keys fall back to English."""
+    path = p.root / rel
+    if not path.is_file():
+        if must_exist:
+            errors.append(f"{rel}: does not exist")
+        return {}
+    try:
+        data = json.loads(read(path))
+    except json.JSONDecodeError as e:
+        errors.append(f"{rel}: not valid JSON: {e}")
+        return {}
+    if not isinstance(data, dict) or not all(isinstance(v, str) and v.strip() for v in data.values()):
+        errors.append(f"{rel}: a VS Code catalog is an object of non-empty texts; omit a key to fall back to English")
+        return {}
+    return data
+
+
+def vscode_at_base(p: Project, rel: str) -> dict:
+    try:
+        data = json.loads(p.at_base(rel) or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def vscode(p: Project, s: dict) -> Surface:
+    out = Surface(s["id"], s["title"], s["kind"])
+    m_src, b_src = s["source"]["manifest"], s["source"]["bundle"]
+    en_manifest = vscode_catalog(p, m_src, out.errors, must_exist=True)
+    en_bundle = vscode_catalog(p, b_src, out.errors, must_exist=True)
+    out.total = len(en_manifest) + len(en_bundle)
+    old_en_manifest = vscode_at_base(p, m_src)
+    for lang in p.langs(s):
+        st = out.langs[lang] = Lang()
+        vcode = p.code_for(lang, "vscode")
+        m_rel = s["translation"]["manifest"].format(lang=lang, vscode=vcode)
+        b_rel = s["translation"]["bundle"].format(lang=lang, vscode=vcode)
+        m_data = vscode_catalog(p, m_rel, out.errors)
+        b_data = vscode_catalog(p, b_rel, out.errors)
+        old_m_data = vscode_at_base(p, m_rel)
+        for key, val in m_data.items():
+            if key in en_manifest and Counter(NUMBERED.findall(val)) != Counter(NUMBERED.findall(en_manifest[key])):
+                out.errors.append(f"{m_rel}: {key}: the placeholders {{0}}, {{1}}… are not those of the English, "
+                                  "each as many times")
+        for key, en_text in en_manifest.items():
+            if key not in m_data:
+                st.findings.append(Finding("missing", m_src, f"{key}: {short(en_text)}"))
+                continue
+            st.done += 1
+            old_en, old_tr = old_en_manifest.get(key), old_m_data.get(key)
+            if (isinstance(old_en, str) and isinstance(old_tr, str)
+                    and norm(old_en) != norm(en_text) and norm(old_tr) == norm(m_data[key])):
+                st.stale += 1
+                st.findings.append(Finding("changed", m_rel, f"{key}: the English changed from {short(old_en, 50)!r} "
+                                                             f"to {short(en_text, 50)!r}; the {lang} did not"))
+        st.findings += [Finding("unused", m_rel, f"{key!r} is not in {m_src}") for key in m_data if key not in en_manifest]
+        for key, val in b_data.items():
+            en_text = en_bundle.get(key, key)
+            if Counter(NUMBERED.findall(val)) != Counter(NUMBERED.findall(en_text)):
+                out.errors.append(f"{b_rel}: {short(key, 50)!r}: the placeholders {{0}}, {{1}}… are not those of the "
+                                  "English, each as many times")
+        missing = [text for text in en_bundle if text not in b_data]
+        unused = [key for key in b_data if key not in en_bundle]
+        st.done += len(en_bundle) - len(missing)
+        paired = set()
+        for text in missing:
+            old = max(unused, key=lambda k: difflib.SequenceMatcher(None, k, text).ratio(), default=None)
+            if old is not None and old not in paired and similar(old, text):
+                paired.add(old)
+                st.stale += 1
+                st.findings.append(Finding("changed", b_src, f"{short(text, 50)!r} has no {lang}; it may be the "
+                                                             f"English of {short(old, 50)!r}, translated {short(b_data[old], 30)!r}"))
+            else:
+                st.findings.append(Finding("missing", b_src, short(text)))
+        st.findings += [Finding("unused", b_rel, f"{short(key)!r} is not in {b_src}") for key in unused if key not in paired]
+    return out
+
+
 # --- aliases: the alias package of a standard series ------------------------------------------------------
 
 def aliases(p: Project, s: dict) -> Surface:
@@ -712,6 +797,12 @@ def glossary(p: Project, s: dict) -> Surface:
             if t.get("avoid"):
                 words = "|".join(re.escape(w.strip()) for w in t["en"].split(" / "))
                 checks.append((re.compile(rf"(?<![A-Za-z])(?:{words})(?:e?s)?(?![A-Za-z])", re.I), t))
+        def check_text(rel: str, en: str, text: str) -> None:
+            for pattern, t in checks:
+                used = [a for a in t["avoid"] if a in text and t["term"] not in text]
+                if used and pattern.search(en):
+                    st.findings.append(Finding("variant", rel, f"{t['en']}: {'/'.join(used)} for {t['term']}, in {short(en, 50)!r}"))
+
         for f in sorted((p.root / "i18n" / lang).rglob("*.json")):
             if f == path:
                 continue
@@ -724,15 +815,34 @@ def glossary(p: Project, s: dict) -> Surface:
                 if not isinstance(text, str):
                     continue
                 en = english.get(key, "") if f.name == "messages.json" else key.split("|", 1)[-1]
-                for pattern, t in checks:
-                    used = [a for a in t["avoid"] if a in text and t["term"] not in text]
-                    if used and pattern.search(en):
-                        st.findings.append(Finding("variant", rel, f"{t['en']}: {'/'.join(used)} for {t['term']}, in {short(en, 50)!r}"))
+                check_text(rel, en, text)
+        for vs in p.surfaces:
+            if vs.get("kind") != "vscode" or lang not in p.langs(vs):
+                continue
+            vcode = p.code_for(lang, "vscode")
+            for part, symbolic in (("manifest", True), ("bundle", False)):
+                src_path = p.root / vs["source"][part]
+                tr_rel = vs["translation"][part].format(lang=lang, vscode=vcode)
+                tr_path = p.root / tr_rel
+                if not src_path.is_file() or not tr_path.is_file():
+                    continue
+                try:
+                    src_cat, tr_cat = json.loads(read(src_path)), json.loads(read(tr_path))
+                except ValueError:
+                    continue
+                if not isinstance(src_cat, dict) or not isinstance(tr_cat, dict):
+                    continue
+                for key, text in tr_cat.items():
+                    if not isinstance(text, str):
+                        continue
+                    en = src_cat.get(key, "") if symbolic else src_cat.get(key, key)
+                    if isinstance(en, str) and en:
+                        check_text(tr_rel, en, text)
     return out
 
 
 ADAPTERS = {"document": documents, "inline": inline, "dictionary": dictionary, "messages": messages,
-            "aliases": aliases, "external": external, "glossary": glossary}
+            "vscode": vscode, "aliases": aliases, "external": external, "glossary": glossary}
 
 
 def survey(p: Project) -> list[Surface]:
@@ -844,6 +954,9 @@ def files(p: Project, lang: str) -> list[str]:
             continue
         elif s["kind"] in ("messages", "aliases", "glossary"):
             paths = [p.translation(s, lang)]
+        elif s["kind"] == "vscode":
+            vcode = p.code_for(lang, "vscode")
+            paths = [t.format(lang=lang, vscode=vcode) for t in s["translation"].values()]
         elif s["kind"] == "external":
             out.append(f"{s['id']}: in {s['repository']}")
             continue

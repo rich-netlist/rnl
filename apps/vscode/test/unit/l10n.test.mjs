@@ -8,13 +8,25 @@ const here = new URL("../../", import.meta.url);
 const read = (name) => readFileSync(new URL(name, here), "utf8");
 const manifest = JSON.parse(read("package.json"));
 
-function catalog(file) {
-  const entries = JSON.parse(read(file));
+function checkEntries(file, entries) {
   assert.ok(entries && typeof entries === "object" && !Array.isArray(entries), file);
   for (const [key, text] of Object.entries(entries)) {
     assert.ok(typeof text === "string" && text.trim(), `${file} has no text for ${key}`);
   }
   return entries;
+}
+
+const catalog = (file) => checkEntries(file, JSON.parse(read(file)));
+const placeholders = (text) => (text.match(/\{\d+\}/g) ?? []).sort();
+
+/** Check a translated catalog against its English source: missing keys are allowed and fall back to English (decision 0015). */
+function verifyTranslatedCatalog(file, entries, english, base) {
+  checkEntries(file, entries);
+  const unknown = Object.keys(entries).filter((key) => !Object.hasOwn(english, key));
+  assert.deepEqual(unknown, [], `${file} has keys not in ${base}: ${unknown.join(", ")}`);
+  for (const [key, text] of Object.entries(entries)) {
+    assert.deepEqual(placeholders(text), placeholders(english[key]), `${file} changes the placeholders for ${key}`);
+  }
 }
 
 test("the English manifest catalog covers every localized contribution", () => {
@@ -43,20 +55,19 @@ test("the English runtime catalog covers all literal host messages", () => {
   for (const key of messages) assert.equal(english[key], key);
 });
 
-test("all seven translated catalogs match the English keys and placeholders", () => {
-  const placeholders = (text) => (text.match(/\{\d+\}/g) ?? []).sort();
+test("translated catalogs have valid entries and matching placeholders, allowing missing keys to fall back to English", () => {
   for (const base of englishCatalogs) {
     const english = catalog(base);
-    const keys = Object.keys(english).sort();
     for (const locale of translatedLocales) {
       const file = translatedCatalog(base, locale);
-      const translated = catalog(file);
-      assert.deepEqual(Object.keys(translated).sort(), keys, `${file} must have the English keys`);
-      for (const key of keys) {
-        assert.deepEqual(placeholders(translated[key]), placeholders(english[key]), `${file} changes the placeholders for ${key}`);
-      }
+      verifyTranslatedCatalog(file, catalog(file), english, base);
     }
   }
+  const sample = { "Open": "打开", "Cannot show {0}.": "Cannot show {0}." };
+  verifyTranslatedCatalog("partial.json", { "Cannot show {0}.": "无法显示 {0}。" }, sample, "bundle.l10n.json");
+  assert.throws(() => verifyTranslatedCatalog("empty.json", { "Open": "   " }, sample, "bundle.l10n.json"), /has no text for Open/);
+  assert.throws(() => verifyTranslatedCatalog("unknown.json", { "Extra": "多出" }, sample, "bundle.l10n.json"), /keys not in bundle\.l10n\.json: Extra/);
+  assert.throws(() => verifyTranslatedCatalog("bad.json", { "Cannot show {0}.": "无法显示。" }, sample, "bundle.l10n.json"), /changes the placeholders/);
 });
 
 test("the VSIX check requires both kinds of catalog for all eight languages", async () => {
