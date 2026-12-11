@@ -71,6 +71,16 @@ function sameFile(a, b) {
     && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
+/** Opening for write checks the file's permissions even when its directory allows replacement. */
+async function checkWritable(file, expected) {
+  const handle = await fs.open(file, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!sameFile(expected, await handle.stat())) throw new Error(`${file} changed while saving; try again to review the new disk contents`);
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function statTarget(file) {
   const stat = await fs.lstat(file).catch((error) => {
     if (error.code === "ENOENT") return null;
@@ -167,6 +177,7 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
   const written = [];
   for (const { file, name, output, stamp } of prepared) {
     try {
+      await checkWritable(file, stamp);
       await writeChecked(file, output, stamp);
     } catch (error) {
       if (copyIfReadOnly && ["EACCES", "EPERM", "EROFS"].includes(error.code)) return { written: [], changed: [], readOnly: true };

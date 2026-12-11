@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, promises as fs } from "node:fs";
+import { constants, existsSync, promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { loadCore } from "../../../../bindings/runtime-wasm/js/core.js";
 import { Watcher } from "../../src/changes.mjs";
 import { Host } from "../../src/host.mjs";
@@ -114,6 +115,43 @@ test("a read-only comment target offers a new copy without granting overwrite", 
   assert.equal(await fs.readFile(selected, "utf8"), edit.text);
 });
 
+test("a write-open denial offers a comment copy even when the file has write bits", async (t) => {
+  const { dir, initial, host } = await fixture(t);
+  await host.file(pagePath(initial));
+  const edit = { path: "top.sp", name: "top.sp", read: netlist, text: "* changed\n", copy_if_read_only: true };
+  const before = await fs.stat(initial);
+  assert.notEqual(before.mode & 0o222, 0);
+  const open = fs.open;
+  const probe = t.mock.method(fs, "open", async (file, flags, ...rest) => {
+    if (file === initial && typeof flags === "number" && (flags & (constants.O_WRONLY | constants.O_RDWR))) {
+      assert.equal(flags & (constants.O_CREAT | constants.O_TRUNC), 0);
+      throw Object.assign(new Error("access denied to the existing file"), { code: "EACCES" });
+    }
+    return open(file, flags, ...rest);
+  });
+  assert.deepEqual(await host.save(pagePath(initial), [edit]), { written: [], changed: [], readOnly: true });
+  assert.ok(probe.mock.calls.some(({ arguments: [file, flags] }) => file === initial && (flags & constants.O_WRONLY)));
+  assert.deepEqual(await fs.readdir(dir), ["top.sp"]);
+  assert.equal(await fs.readFile(initial, "utf8"), netlist);
+  assert.equal((await fs.stat(initial)).mtimeMs, before.mtimeMs);
+});
+
+test("a reply written between the first comment file read and watch registration is reported", async (t) => {
+  const watcher = new Watcher();
+  const { file, host, get } = await fixture(t, { watcher });
+  const sidecar = file("top.sp.comment.rnl");
+  const original = comment("top.sp");
+  await fs.writeFile(sidecar, original);
+  const watch = watcher.watch.bind(watcher);
+  t.mock.method(watcher, "watch", async (...args) => {
+    await fs.appendFile(sidecar, '* @RNL(type="comment", id="c1", text="A reply on disk") {}\n');
+    await watch(...args);
+  });
+  const firstRead = await host.file(pagePath(sidecar));
+  assert.equal(Buffer.from(firstRead.bytes).toString("utf8"), original);
+  assert.deepEqual((await get("changes", { since: 0, page: "test-page" })).changed, [pagePath(sidecar)]);
+});
+
 test("a comment folder reports changes independently of watched files and can be registered again", async (t) => {
   let notify;
   let disposed = 0;
@@ -125,6 +163,15 @@ test("a comment folder reports changes independently of watched files and can be
   const page = "test-page";
   const watch = (folder) => post("watch-folders", { page, folder: folder && pagePath(folder) });
   const changes = (since, forPage = page) => get("changes", { since, page: forPage });
+  // Directory changes arrive in a later poll when scanning is still in flight.
+  async function afterScan(since, ready) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const result = await changes(since);
+      if (ready(result)) return result;
+      await setTimeout(10);
+    }
+    assert.fail("the comment folder scan did not report its result");
+  }
   await host.file(pagePath(initial));
   await assert.rejects(watch(work), /folder .* already read/);
   await watch(dir);
@@ -134,14 +181,14 @@ test("a comment folder reports changes independently of watched files and can be
   const sidecar = file("top.sp.comment.rnl");
   await fs.writeFile(sidecar, comment("top.sp"));
   notify(sidecar);
-  const seen = await changes(version);
+  const seen = await afterScan(version, (result) => result.commentFilesChanged);
   assert.deepEqual(seen, { version: version + 1, changed: [], commentFilesChanged: true, watchingCommentFolder: true });
   assert.equal((await changes(seen.version)).commentFilesChanged, false);
 
   const moved = path.join(work, "moved");
   await fs.rename(dir, moved);
   notify(dir);
-  const missing = await changes(seen.version);
+  const missing = await afterScan(seen.version, (result) => !result.watchingCommentFolder);
   assert.deepEqual(missing.changed, [pagePath(initial)]);
   assert.equal(missing.watchingCommentFolder, false);
   assert.equal(disposed, 1);
@@ -150,4 +197,34 @@ test("a comment folder reports changes independently of watched files and can be
   assert.equal((await changes(missing.version)).watchingCommentFolder, true);
   await watch(null);
   assert.equal(disposed, 2);
+});
+
+test("file changes are reported while one comment folder scan is in flight", { timeout: 5000 }, async (t) => {
+  let notify;
+  const watcher = new Watcher((_dir, changed) => {
+    notify = changed;
+    return { dispose() {} };
+  });
+  const { dir, initial, host, get } = await fixture(t, { watcher });
+  let finishScan;
+  const pending = new Promise((resolve) => { finishScan = resolve; });
+  t.after(() => finishScan([]));
+  const page = "test-page";
+  let scans = 0;
+  await host.file(pagePath(initial));
+  await watcher.watchCommentFolder(page, dir, () => ++scans === 1 ? [] : pending);
+  const { version } = watcher.since(0, page);
+  const changes = (since) => get("changes", { since, page });
+
+  notify(dir);
+  await fs.appendFile(initial, "* agent change\n");
+  const reported = await changes(version);
+  assert.deepEqual(reported, { version: version + 1, changed: [pagePath(initial)], commentFilesChanged: false, watchingCommentFolder: true });
+  notify(dir);
+  assert.equal((await changes(reported.version)).commentFilesChanged, false);
+  assert.equal(scans, 2);
+
+  finishScan([["top.sp.comment.rnl", "new"]]);
+  const listed = await changes(reported.version);
+  assert.deepEqual(listed, { version: reported.version + 1, changed: [], commentFilesChanged: true, watchingCommentFolder: true });
 });

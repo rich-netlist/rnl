@@ -11,12 +11,12 @@ import { visibleCommentName } from "./comment-files.mjs";
 /** How many changes are remembered for a page that asks late. */
 const LOG = 500;
 const COMMENT_POLL_MS = 4000;
+const revision = (stat) => `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
 
 /** What a file is now, to tell a change by: its time of change and its length; null when it is not there. */
 export async function modified(p) {
   try {
-    const stat = await fs.stat(p);
-    return `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
+    return revision(await fs.stat(p));
   } catch {
     return null;
   }
@@ -65,11 +65,16 @@ export class Watcher {
   }
 
   #clearCommentFolder() {
-    this.#comment?.subscription?.dispose();
+    const subscription = this.#comment?.subscription;
     this.#comment = null;
+    try {
+      subscription?.dispose();
+    } catch {
+      // A failed native watcher still has to be cleared so that the page can register again.
+    }
   }
 
-  async pollCommentFolder() {
+  async #pollCommentFolder() {
     const comment = this.#comment;
     if (!comment || comment.stamp === null || comment.polling || Date.now() < comment.next) return;
     comment.polling = true;
@@ -88,10 +93,10 @@ export class Watcher {
     }
   }
 
-  /** Start looking at a file the page read, from what it is now; a file watched already is left as it is. */
-  async watch(p) {
+  /** Start from the snapshot read by the page, or from disk if no read took place. Keep existing baselines. */
+  async watch(p, snapshot) {
     if (this.#stamps.has(p)) return;
-    const now = await modified(p);
+    const now = snapshot ? revision(snapshot) : await modified(p);
     if (!this.#stamps.has(p)) this.#stamps.set(p, { modified: now, writes: 0 });
   }
 
@@ -114,7 +119,8 @@ export class Watcher {
       this.#log.push([this.#version, p]);
       if (this.#log.length > LOG) this.#log.shift();
     });
-    await this.pollCommentFolder();
+    // The directory can be slow to list. Report changes to open files while the scan is in flight.
+    void this.#pollCommentFolder();
   }
 
   /** The version now, and the files that changed after the version asked for, each once. */

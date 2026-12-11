@@ -520,7 +520,7 @@ export class Host {
       return { status: e.code === "EFBIG" ? 413 : 404, why: `${real}: ${e.message}` };
     }
     this.#read.set(path.normalize(p), { file: real, writable: !bundled, encoding: fileEncoding(bytes), stamp: { dev: stamp.dev, ino: stamp.ino } });
-    await this.watcher.watch(real);
+    await this.watcher.watch(real, stamp);
     return { bytes: byteBuffer(bytes), path: pagePath(real) };
   }
 }
