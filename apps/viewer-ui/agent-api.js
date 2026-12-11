@@ -385,11 +385,14 @@ export function startControl() {
 
 async function controlled() {
   if (shell.controlStart && !(await shell.controlStart())) return;
-  // the page's id, which the tab keeps: a page read again is the same page, and the program answers what it ran as lost
-  let page = sessionStorage.getItem("rnl-control-page");
-  if (!page) {
-    page = crypto.randomUUID().replaceAll("-", "");
-    sessionStorage.setItem("rnl-control-page", page);
+  let page = "";
+  if (!shell.controlStart) {
+    // A reload keeps the tab's id. The New Window handoff clears the copy of the opener's id.
+    page = sessionStorage.getItem("rnl-control-page");
+    if (!page) {
+      page = crypto.randomUUID().replaceAll("-", "");
+      sessionStorage.setItem("rnl-control-page", page);
+    }
   }
   for (;;) {
     let asked;
@@ -401,14 +404,16 @@ async function controlled() {
       continue;
     }
     if (!asked) continue;
-    let answer;
+    // During a slow command there is no regular poll. Renew the browser tab's lease with a separate ping.
+    const heartbeat = page && setInterval(() => { void shell.controlNext(`live${page}`).catch(() => {}); }, 25000);
     try {
-      answer = await controlAnswer(asked.request);
-    } catch (error) {
-      answer = failure("failed", error instanceof Error ? error.message : String(error));
+      const answer = await controlAnswer(asked.request).catch((error) =>
+        failure("failed", error instanceof Error ? error.message : String(error)));
+      await shell.controlDone(asked.id, answer).catch(() =>
+        shell.controlDone(asked.id, failure("failed", "The answer could not be sent: it may be too large.")).catch(() => {}));
+    } finally {
+      clearInterval(heartbeat);
     }
-    await shell.controlDone(asked.id, answer).catch(() =>
-      shell.controlDone(asked.id, failure("failed", "The answer could not be sent: it may be too large.")).catch(() => {}));
   }
 }
 
