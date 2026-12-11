@@ -1,5 +1,5 @@
 // A test of the desktop viewer's installers, on Windows: install one silently, check what it
-// installed, smoke-test the installed app with smoke.mjs, uninstall it silently, and check that
+// installed, smoke-test the window and the command on PATH, uninstall it silently, and check that
 // nothing of it is left: its files, its shortcuts, its entry among the installed apps and, for the
 // NSIS installer, its own registry key. Node 22 or later, with no dependencies.
 //
@@ -10,7 +10,7 @@
 // needs no administrator rights; the test stops when RNL Viewer is installed for the user already,
 // so as to leave that installation be. The MSI installs for the machine, into Program Files, and
 // needs administrator rights, as GitHub's runners have; the test stops when RNL Viewer is installed
-// there already. --no-smoke leaves out the smoke test. --packages says whether the installation
+// there already. --no-smoke leaves out the window smoke test. --packages says whether the installation
 // is made with the public packages, which an installer that carries them offers, as a part of its
 // own (the NSIS installer's /PACKAGES=0, the MSI's PUBLICPACKAGES=0): the test checks that the
 // packages are there or not, that the smoke test finds them or not, and that the uninstaller takes
@@ -236,6 +236,37 @@ function checkPackages(dir) {
   }
 }
 
+/** Read the user's PATH from its source, rather than the environment inherited before install. */
+function userPath(expand = false) {
+  return JSON.parse(powershell(`
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
+    $value = if ($key) { $key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { "" }
+    ConvertTo-Json -Compress -InputObject (${expand ? '[Environment]::ExpandEnvironmentVariables($value)' : '$value'})
+  `));
+}
+
+// Compare the raw entries: MSI may remove an empty segment when it removes its PATH entry.
+const pathEntries = (list) => list.split(";").filter(Boolean);
+
+function checkCommandPath(dir, before) {
+  const bin = path.join(dir, "bin");
+  same(fs.readdirSync(bin), [EXE], "the files in the command directory");
+  check(!fs.existsSync(path.join(dir, EXE)), "The command also exists at the install root.");
+  const key = (entry) => path.normalize(entry).replace(/[\\/]+$/, "").toLowerCase();
+  const after = pathEntries(userPath());
+  same(after.filter((entry) => key(entry) === key(bin)).length, 1, "the number of command directories on the user PATH");
+  same(after.filter((entry) => key(entry) !== key(bin)), before, "the other user PATH entries");
+
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "path"));
+  env.Path = [process.env.Path, userPath(true)].filter(Boolean).join(";");
+  const where = spawnSync("where.exe", [EXE], { env, encoding: "utf8" });
+  check(where.status === 0 && key(where.stdout.trim().split(/\r?\n/)[0]) === key(path.join(bin, EXE)),
+    "The command on the refreshed PATH does not resolve to the installed executable.");
+  const smoke = spawnSync(process.execPath, [path.join(here, "serve-smoke.mjs"), EXE, ...(packages ? [packages] : [])],
+    { env, cwd: root, stdio: "inherit" });
+  check(smoke.status === 0, "The PATH command's serve mode failed.");
+}
+
 /** Smoke-test the installed app, unless --no-smoke. */
 function tryApp(exe) {
   if (process.argv.includes("--no-smoke")) return;
@@ -279,6 +310,8 @@ async function nsis(setup) {
   const own = registry(OWN_KEY);
   check(registry(`HKCU\\Software\\Classes\\${PROGID}`) === null, "RNL Viewer file associations already exist; leave them intact.");
   const defaults = associationDefaults("HKCU");
+  const pathBefore = pathEntries(userPath());
+  const exe = path.join(dir, "bin", EXE);
 
   console.log(`installing ${setup} into ${dir}`);
   // /D= goes last; /PACKAGES=0 leaves the public packages out, and without it they are installed
@@ -286,15 +319,16 @@ async function nsis(setup) {
   await installed(
     () => {
       console.log(`installed: ${fs.readdirSync(dir).join(", ")}`);
-      for (const file of [EXE, "uninstall.exe", "LICENSE.txt"]) check(fs.existsSync(path.join(dir, file)), `${file} was not installed.`);
+      for (const file of ["uninstall.exe", "LICENSE.txt"]) check(fs.existsSync(path.join(dir, file)), `${file} was not installed.`);
       checkPackages(dir);
       const entry = registry(USER_ENTRY);
       check(entry !== null, `There is no ${USER_ENTRY}.`);
       same([entry.DisplayName, entry.DisplayVersion, entry.Publisher], [NAME, VERSION, PUBLISHER], "the entry among the installed apps");
       same(present(shortcuts), shortcuts, "the shortcuts in the Start menu and on the desktop");
-      checkAssociations("HKCU", path.join(dir, EXE), defaults);
-      openAssociatedFile(path.join(dir, EXE));
-      tryApp(path.join(dir, EXE));
+      checkCommandPath(dir, pathBefore);
+      checkAssociations("HKCU", exe, defaults);
+      openAssociatedFile(exe);
+      tryApp(exe);
     },
     async () => {
       same(run(path.join(dir, "uninstall.exe"), "/S"), 0, "the uninstaller's exit code");
@@ -303,6 +337,7 @@ async function nsis(setup) {
   );
   same(present(shortcuts), [], "the shortcuts left");
   same(registry(OWN_KEY), own, `what is left in ${OWN_KEY}`);
+  same(pathEntries(userPath()), pathBefore, "the user PATH after uninstall");
   checkAssociationsRemoved("HKCU", defaults);
   if (base) fs.rmSync(base, { recursive: true, force: true });
   console.log("the NSIS installer installed the app for the user, and its uninstaller left nothing of it");
@@ -318,6 +353,8 @@ async function msi(pkg) {
   const defaults = associationDefaults("HKLM");
   const shortcuts = [path.join(shell.CommonPrograms, NAME, `${NAME}.lnk`), path.join(shell.CommonDesktopDirectory, `${NAME}.lnk`)];
   const log = path.join(os.tmpdir(), "rnl-viewer-msi.log");
+  const pathBefore = pathEntries(userPath());
+  const exe = path.join(dir, "bin", EXE);
 
   console.log(`installing ${pkg}, logging to ${log}`);
   // the feature Public packages is installed unless PUBLICPACKAGES=0 leaves it out
@@ -325,18 +362,20 @@ async function msi(pkg) {
   await installed(
     () => {
       console.log(`installed: ${fs.readdirSync(dir).join(", ")}`);
-      for (const file of [EXE, "LICENSE.txt"]) check(fs.existsSync(path.join(dir, file)), `${file} was not installed.`);
+      check(fs.existsSync(path.join(dir, "LICENSE.txt")), "LICENSE.txt was not installed.");
       checkPackages(dir);
       same(machineEntries(), [{ name: NAME, version: VERSION, publisher: PUBLISHER }], "the entry among the installed apps");
       same(present(shortcuts), shortcuts, "the shortcuts in the Start menu and on the desktop");
-      checkAssociations("HKLM", path.join(dir, EXE), defaults);
-      openAssociatedFile(path.join(dir, EXE));
-      tryApp(path.join(dir, EXE));
+      checkCommandPath(dir, pathBefore);
+      checkAssociations("HKLM", exe, defaults);
+      openAssociatedFile(exe);
+      tryApp(exe);
     },
     () => same(run("msiexec", `/x "${pkg}" /qn /norestart`), 0, "msiexec's exit code when uninstalling"),
   );
   same(present([dir, ...shortcuts]), [], "the files and shortcuts left");
   same(machineEntries(), [], "the entries left among the installed apps");
+  same(pathEntries(userPath()), pathBefore, "the user PATH after uninstall");
   checkAssociationsRemoved("HKLM", defaults);
   console.log("the MSI installed the app for the machine, and uninstalling it left nothing of it");
 }

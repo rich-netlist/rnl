@@ -1,5 +1,6 @@
 // The browser tests of the local program: Playwright from tests/viewer, which has it, on a program started by each test
 // file (tests/local.spec.mjs), in Chromium and WebKit. RNL_LOCAL_BIN names the program; by default the debug build.
+// RNL_LOCAL_ARGS=--serve runs the suite against the desktop executable.
 import { defineConfig } from "../../tests/viewer/node_modules/@playwright/test/index.mjs";
 
 export default defineConfig({

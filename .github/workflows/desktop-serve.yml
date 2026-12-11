@@ -1,0 +1,107 @@
+# Exercise the desktop executable's --serve mode with the same page tests as the standalone local program.
+name: Desktop serve
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "apps/local/**"
+      - "apps/viewer-ui/**"
+      - "apps/web/**"
+      - "bindings/runtime-wasm/**"
+      - "i18n/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tests/viewer/package*.json"
+      - ".github/actions/install-playwright/**"
+      - ".github/workflows/desktop-serve.yml"
+  pull_request:
+    # The local suite and the desktop build also watch the page and core separately.
+    paths:
+      - "apps/desktop/**"
+      - "apps/local/playwright.config.mjs"
+      - "apps/local/tests/**"
+      - "crates/rnl-viewer-serve/**"
+      - ".github/workflows/desktop-serve.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-serve-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  serve:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, platform: windows-x64, exe: rnl-viewer.exe}
+          - {os: ubuntu-24.04, platform: linux-x64, exe: rnl-viewer}
+          - {os: macos-15, platform: macos-arm64, exe: rnl-viewer}
+          - {os: macos-15-intel, platform: macos-x86_64, exe: rnl-viewer}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Linux desktop build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install Playwright
+        working-directory: tests/viewer
+        run: npm ci
+      - uses: ./.github/actions/install-playwright
+        if: runner.os == 'Linux'
+        with:
+          working-directory: tests/viewer
+      - name: Install Chromium and WebKit (Windows and macOS)
+        if: runner.os != 'Linux'
+        working-directory: tests/viewer
+        timeout-minutes: 20
+        run: npx playwright install chromium webkit
+      - name: Write the pinned web fonts
+        run: pip install fonttools==4.58.0 brotli==1.2.0 && python scripts/fonts.py web
+      - name: Build the web viewer for serve mode
+        run: node apps/web/build.mjs --no-solver
+      - name: Build the desktop executable with the page embedded
+        working-directory: apps/desktop
+        run: cargo build --release --locked --features tauri/custom-protocol
+      - name: Test the embedded page through the desktop command
+        env:
+          BIN: ${{ github.workspace }}/apps/desktop/target/release/${{ matrix.exe }}
+        run: node apps/desktop/tests/serve-smoke.mjs "$BIN"
+      - name: Test serve mode in Chromium and WebKit
+        working-directory: apps/local
+        env:
+          RNL_LOCAL_BIN: ${{ github.workspace }}/apps/desktop/target/release/${{ matrix.exe }}
+          RNL_LOCAL_ARGS: "--serve"
+        run: npx --prefix ../../tests/viewer playwright test --config playwright.config.mjs --project chromium --project webkit
+      - name: Keep browser evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-serve-${{ matrix.platform }}-report
+          path: apps/local/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
