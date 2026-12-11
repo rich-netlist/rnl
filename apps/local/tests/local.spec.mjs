@@ -278,7 +278,7 @@ test("replying to, editing, and deleting a comment keeps applied edits to its in
   expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["stage.inc"], unapplied: ["stage.inc"] });
 });
 
-test("discarding text typed into a comment file during a comment save leaves the saved baseline clean", async ({ page }) => {
+async function openCommentEditor(page, file = "top.sp.comment.rnl") {
   const name = "top.sp.comment.rnl";
   const sidecar = join(work, "proj", "sim", name);
   const before = '* Review\n.include "top.sp"\n';
@@ -286,16 +286,69 @@ test("discarding text typed into a comment file during a comment save leaves the
   await open(page);
   await page.getByRole("button", { name: "Open Comment File" }).click();
   await page.waitForFunction((name) => window.viewer.doc?.files[0].name === name && !document.body.classList.contains("busy"), name);
-  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  await page.evaluate(async (file) => {
+    const { showFile } = await import("./text.js");
+    showFile(window.viewer.doc.files.findIndex((f) => f.path === file));
+    window.viewer.command("toggle-edit");
+  }, file);
   const area = page.locator("#source .editor:not([hidden]) textarea").first();
+  return { name, sidecar, before, area };
+}
+
+test("typing into an included file while a comment is reread keeps the visible draft", async ({ page }) => {
+  const top = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(top, "utf8");
+  const { name, sidecar, area } = await openCommentEditor(page, "top.sp");
+  await expect(area).toHaveValue(original);
+  const draft = original.replace("R1 a b 1k", "R1 a b 2k");
+  let wroteComment = false;
+  let typedDuringRead = false;
+  await page.route("**/api/save", async (route) => {
+    const response = await route.fetch();
+    wroteComment = true;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.route((url) => url.pathname.startsWith("/f/") && url.pathname.endsWith("/top.sp"), async (route) => {
+    if (wroteComment && !typedDuringRead) {
+      await expect(page.locator("body")).toHaveClass(/\bbusy\b/);
+      await area.fill(draft);
+      typedDuringRead = true;
+    }
+    await route.continue();
+  });
+  expect(await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Read this review" },
+  }))).toMatchObject({ path: name });
+  expect(typedDuringRead).toBe(true);
+  expect(readFileSync(sidecar, "utf8")).toContain('text="Read this review"');
+  expect(readFileSync(top, "utf8")).toBe(original);
+  await expect(area).toHaveValue(draft);
+  await expect(area).toBeEditable();
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-state", "unapplied");
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["top.sp"], unapplied: ["top.sp"] });
+
+  await page.evaluate(() => window.viewer.command("reload"));
+  await page.getByRole("dialog", { name: "Changes Not Saved" }).getByRole("button", { name: "Don't Save" }).click();
+  await expect(area).toHaveValue(original);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [], unapplied: [] });
+});
+
+test("saving text typed during a comment save requires resolving the conflict and discarding restores the saved comment", async ({ page }) => {
+  const { name, sidecar, before, area } = await openCommentEditor(page);
   await expect(area).toHaveValue(before);
 
   const draft = before + "* Typed while saving\n";
-  await page.route("**/api/save", async (route) => {
-    const response = await route.fetch();
-    await area.fill(draft);
-    await route.fulfill({ response });
-  }, { times: 1 });
+  await page.exposeFunction("typeDuringCommentSave", () => area.fill(draft));
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const save = shell.save.bind(shell);
+    shell.save = async (...args) => {
+      shell.save = save;
+      const response = await save(...args);
+      await window.typeDuringCommentSave();
+      return response;
+    };
+  });
   expect(await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
     op: { op: "add-comment", text: "Saved review" },
   }))).toMatchObject({ path: name });
@@ -304,6 +357,12 @@ test("discarding text typed into a comment file during a comment save leaves the
   await expect(area).toHaveValue(draft);
   expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [name], unapplied: [name] });
 
+  await page.keyboard.press("Control+s");
+  const conflict = page.getByRole("dialog", { name: "File Changed on Disk" });
+  await expect(conflict).toContainText(name);
+  expect(readFileSync(sidecar, "utf8")).toBe(saved);
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
   await page.evaluate(() => window.viewer.command("discard-edits"));
   await page.getByRole("dialog", { name: "Discard Changes" }).getByRole("button", { name: "Discard Changes" }).click();
   expect(await page.evaluate(async (path) => {
@@ -311,6 +370,52 @@ test("discarding text typed into a comment file during a comment save leaves the
     return { ...window.viewer.edits, applied: changes(true), text: textOf(path) };
   }, name)).toEqual({ unsaved: [], unapplied: [], applied: {}, text: saved });
   expect(readFileSync(sidecar, "utf8")).toBe(saved);
+});
+
+test("an agent's first comment waits for a folder refresh that supersedes the first lookup", async ({ page }) => {
+  const top = join(work, "proj", "sim", "top.sp");
+  const sidecar = `${top}.comment.rnl`;
+  const original = readFileSync(top, "utf8");
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  let lookups = 0;
+  let refresh = false;
+  await page.route("**/api/comment-names?*", async (route) => {
+    lookups++;
+    if (lookups === 1) await first.promise;
+    else if (lookups === 2) await second.promise;
+    await route.continue();
+  });
+  await page.route("**/api/changes?*", async (route) => {
+    const response = await route.fetch();
+    const changes = await response.json();
+    const commentFilesChanged = refresh;
+    refresh = false;
+    await route.fulfill({ response, json: { ...changes, commentFilesChanged } });
+  });
+  try {
+    await open(page);
+    await expect.poll(() => lookups).toBe(1);
+    await page.evaluate(() => {
+      window.agentComment = window.rnlViewer.run("comment-selection", { text: "Agent review", anchor: "#R1" });
+    });
+    refresh = true;
+    await expect.poll(() => lookups).toBe(2);
+    const firstListed = page.waitForResponse("**/api/comment-names?*");
+    first.resolve();
+    await (await firstListed).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(readFileSync(top, "utf8")).toBe(original);
+    expect(existsSync(sidecar)).toBe(false);
+
+    second.resolve();
+    expect(await page.evaluate(() => window.agentComment)).toMatchObject({ ok: true, result: { path: "top.sp.comment.rnl" } });
+    expect(readFileSync(top, "utf8")).toBe(original);
+    expect(readFileSync(sidecar, "utf8")).toContain('text="Agent review"');
+  } finally {
+    first.resolve();
+    second.resolve();
+  }
 });
 
 test("cancelling the unsaved-changes prompt leaves no new comment file on disk", async ({ page }) => {
