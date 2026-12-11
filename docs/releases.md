@@ -121,13 +121,13 @@ select its latest `viewer-v*` release rather than the repository's latest endpoi
 website continues to resolve Viewer downloads from those tags; CLI links use the fixed
 latest endpoints. Until the first core release, those CLI links have no matching assets.
 
-The local viewer for older enterprise Linux (`apps/local`, a static program that serves the web viewer on the
-loopback address, shown by a browser) is released with the Viewer, at the Viewer's version (`scripts/release.py`
-checks `apps/local/Cargo.toml` and its lock): `viewer-release.yml` builds its two packages through `local-linux.yml`,
-tests them in containers of CentOS 7, Rocky 8 and Rocky 9, and attaches them to the `viewer-v*` release, in its
-`SHA256SUMS.txt`. Help > Check for Updates reads the `viewer-v*` tags alone, never the files of a release. One package
-carries Mozilla's official Firefox ESR, unmodified, which is why a Viewer release is made with the newest ESR
-(`apps/local/ci/firefox.lock`; the validation of `viewer-release.yml` checks it against Mozilla's list of versions).
+The static local viewer for older enterprise Linux serves the web viewer on the loopback
+address. `scripts/release.py` checks its Cargo manifest and lockfile against the Viewer version.
+`local-linux.yml` builds three packages (plain, with public packages, and with public packages
+and Mozilla's unmodified Firefox ESR). It tests the Firefox package in containers of CentOS 7,
+Rocky 8 and Rocky 9. The `viewer-v*` release includes all three packages and their checksums.
+Help > Check for Updates reads the `viewer-v*` tags. Release validation checks
+`apps/local/ci/firefox.lock` against Mozilla's current ESR version.
 
 The CLI is unsigned. Windows may show SmartScreen. A macOS browser download may require
 `xattr -d com.apple.quarantine rnl` after verifying and extracting the archive.

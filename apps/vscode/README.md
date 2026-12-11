@@ -130,7 +130,9 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 
 ## Publishing
 
-The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. To publish that same file to a registry, use an access token for your own authorized publisher account. Set `VSCE_PAT` for Visual Studio Marketplace or `OVSX_PAT` for Open VSX in your shell. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX CLI](https://github.com/eclipse-openvsx/openvsx/blob/main/cli/README.md)
+The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. Use the VSIX from a stable `X.Y.Z` release for direct publication to the Visual Studio Marketplace. The Marketplace and `vsce publish` reject SemVer prerelease suffixes such as `-rc.1`. [Visual Studio Marketplace version rules](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#pre-release-extensions)
+
+Use an access token for your own authorized publisher account. Set `VSCE_PAT` for Visual Studio Marketplace or `OVSX_PAT` for Open VSX in your shell. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX CLI](https://github.com/eclipse-openvsx/openvsx/blob/main/cli/README.md)
 
 ```sh
 vsce publish --packagePath "RNL-Viewer-<VERSION>-vscode.vsix"
