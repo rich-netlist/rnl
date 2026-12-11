@@ -166,11 +166,34 @@ test("a first comment makes the netlist's comment file among the files given, sh
   await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer: Buffer.from("* amp\nR1 a 0 1k\n.end\n") }));
   const target = () => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
   await expect.poll(target).toMatchObject({ kind: "comment-file", path: "/amp.sp.comment.rnl", exists: false });
-  const done = await page.evaluate(async () => (await import("./comment-files.js")).writeComment({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" } }));
+  const writing = page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" }, person: true,
+  }));
+  const chooser = page.getByRole("dialog", { name: "Where New Comments Go" });
+  await expect(chooser.getByRole("option").first()).toHaveText("New comment file amp.sp.comment.rnl");
+  await chooser.getByRole("button", { name: "Choose" }).click();
+  const done = await writing;
   expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("amp.sp.comment.rnl");
   await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => c.text))).toEqual(["Why 1k?"]);
   // the page's copy holds it, not saved, for File › Download File; the netlist is unchanged
   expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([done.path]);
+});
+
+test("a clipboard comment has one target and posts without a target chooser", async ({ page }) => {
+  await start(page);
+  await pasteText(page, "* Clipboard\nR1 a 0 1k\n.end\n");
+  await page.evaluate(() => {
+    window.viewer.command("panel-hide");
+    window.viewer.command("comment-selection");
+  });
+  const card = page.locator("#comment-float");
+  await expect(card.locator(".comment-target-label")).toHaveText("Into clipboard.sp");
+  await expect(card.getByRole("button", { name: "Change…" })).toHaveCount(0);
+  const words = card.getByRole("textbox", { name: "Add a comment…" });
+  await words.fill("Review the clipboard");
+  await words.press("Control+Enter");
+  await expect(card.locator(".comment-text")).toHaveText("Review the clipboard");
+  await expect(page.getByRole("dialog", { name: "Where New Comments Go" })).toBeHidden();
 });
 
 test("an agent's comment with marks in the level's coordinates: the core makes them offsets from the anchor, and refuses what it cannot move", async ({ page }) => {
@@ -186,6 +209,7 @@ R1 a 0 1k
   const run = (args) => page.evaluate((a) => window.rnlViewer.run("comment-selection", a), args);
   const written = await run({ text: "Too close", anchor: "#R1", by: "agent", marks: ["@RECTANGLE {(2, 0) (6, 4)}", "(4, 5) @TEXT(\"here\")"] });
   expect(written).toMatchObject({ ok: true, result: { path: "amp.sp.comment.rnl" } });
+  await expect(page.getByRole("dialog", { name: "Where New Comments Go" })).toBeHidden();
   const comment = await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].comments.find((c) => c.text === "Too close"));
   expect(comment).toMatchObject({ anchor: "#R1", by: "agent", origin: [4, 2] });
   expect(comment.marks.map((mk) => [mk.kind, mk.points])).toEqual([["RECTANGLE", [[-2, -2], [2, 2]]], ["TEXT", [[0, 3]]]]);
@@ -1714,9 +1738,12 @@ test("a sealed manifest's default comment file is made in the viewer workspace",
   const original = await shown(page);
   const target = () => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
   await expect.poll(target).toMatchObject({ kind: "comment-file", exists: false });
-  await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+  const writing = page.evaluate(async () => (await import("./comment-files.js")).writeComment({
     op: { op: "add-comment", text: "Review the manifest" }, person: true,
   }));
+  const chooser = page.getByRole("dialog", { name: "Where New Comments Go" });
+  await chooser.getByRole("button", { name: "Choose" }).click();
+  await writing;
   const commented = await shown(page);
   expect(commented.files[0].name).toBe("top.sp.comment.rnl");
   await expect.poll(async () => (await shown(page)).levels[0].comments?.map((comment) => comment.text)).toContain("Review the manifest");

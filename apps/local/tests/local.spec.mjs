@@ -173,7 +173,12 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   const comments = () => page.evaluate(() => window.viewer.doc.levels[0].comments ?? []);
   // where it goes, before: the comment file without a label, not there yet
   await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({ kind: "comment-file", label: null, exists: false });
-  const { id, path, replies } = await write({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" } });
+  const first = write({ op: { op: "add-comment", anchor: "#R1", text: "Why 1k?", by: "reviewer" }, person: true });
+  const chooser = page.getByRole("dialog", { name: "Where New Comments Go" });
+  await expect(chooser.getByRole("option").first()).toHaveText("New comment file top.sp.comment.rnl");
+  expect(existsSync(made)).toBe(false);
+  await chooser.getByRole("button", { name: "Choose" }).click();
+  const { id, path, replies } = await first;
   expect([path, replies]).toEqual(["top.sp.comment.rnl", 0]);
   expect(id).toMatch(/^[0-9a-z]{6}$/);
   // made beside the netlist, as the core writes a comment file, with the comment in a record of its own; the netlist as it was
@@ -202,7 +207,53 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   expect(refused).toEqual({ code: "RNL8412", name: "writeback-comment-not-found" });
   expect(readFileSync(made, "utf8")).toBe(before);
   expect(readFileSync(top, "utf8")).toBe(netlist);
+
+  // The explicit choice of the default is remembered when the netlist is reopened.
+  await page.getByRole("button", { name: "Open top.sp" }).click();
+  await page.waitForFunction(() => window.viewer.doc?.files[0].name === "top.sp" && !document.body.classList.contains("busy"));
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({ kind: "comment-file", label: null, exists: true });
+  expect((await write({ op: { op: "add-comment", text: "Another comment" }, person: true })).path).toBe(path);
+  await expect(chooser).toBeHidden();
 });
+
+for (const variant of ["single Spectre subcircuit", "multiple subcircuits", "top and a descended subcircuit"]) {
+  test(`writing a comment file keeps the subcircuit drawing: ${variant}`, async ({ page }) => {
+    const spectre = variant === "single Spectre subcircuit";
+    const name = spectre ? "review.scs" : "review.sp";
+    const file = join(work, "proj", "sim", name);
+    const sidecar = `${file}.comment.rnl`;
+    const block = (child) => `.subckt ${child} a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n`;
+    const text = spectre
+      ? 'simulator lang=spectre\nsubckt stage (a b)\nR1 (a b) resistor r=1k\n// @RNL { #R1 @PLACE(0, 0) }\nends stage\n'
+      : '* review\n' + block("other") + block("stage")
+        + (variant.startsWith("top") ? 'X1 a 0 stage\n* @RNL { #X1 @PLACE(0, 0) }\n' : '') + '.end\n';
+    writeFileSync(file, text);
+    server.kill();
+    ({ child: server, base, address } = await start(file));
+    await open(page);
+    await page.evaluate(async (fromTop) => {
+      const { viewer } = window;
+      const { descend, enterRoot } = await import("./subcircuits.js");
+      if (fromTop) await descend(viewer.doc.objects.findIndex((o) => o.name === "X1"));
+      else await enterRoot(viewer.doc.levels.findIndex((level) => level.title === "stage"));
+    }, variant.startsWith("top"));
+    await expect(page.locator("#level-name")).toHaveText("stage");
+    await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({
+      kind: "comment-file", exists: false,
+    });
+    const result = await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+      op: { op: "add-comment", text: "Review this stage" },
+      person: false,
+    }));
+    expect(result.path).toBe(`${name}.comment.rnl`);
+    await expect(page.locator("#level-name")).toHaveText("stage");
+    await expect(page.locator("#up-name")).toHaveText(`${name}.comment.rnl`);
+    await expect(page.locator("#comment-bar")).toContainText(`Comments on ${name}.`);
+    await expect(page.getByRole("dialog", { name: "Where New Comments Go" })).toBeHidden();
+    expect(readFileSync(sidecar, "utf8")).toMatch(/scope="stage".*text="Review this stage"/);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+}
 
 test("a comment in a read-only netlist is saved as a new file without changing the original", async ({ page }) => {
   const dir = join(work, "proj", "sim");

@@ -291,7 +291,10 @@ const tests = {
     await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
     const all = await probes();
     await all.until(uri.fsPath, (s) => drawn(s) && s.commentTarget?.kind === "comment-file" && !s.commentTarget.exists);
-    await all.comment(uri.fsPath, "write", { op: { op: "add-comment", anchor: "#R1", text: "Review R1" } });
+    await all.comment(uri.fsPath, "write", { op: { op: "add-comment", anchor: "#R1", text: "Review R1" }, person: true });
+    await all.until(uri.fsPath, (s) => s.dialog.includes("Where New Comments Go"));
+    assert.equal(fs.existsSync(sidecar), false);
+    await all.acceptDialog(uri.fsPath, "Choose");
     const added = await all.until(uri.fsPath, (s) => s.commentResult);
     assert.ok(added.commentResult.value?.id, JSON.stringify(added.commentResult));
     const { id, path: commentPath } = added.commentResult.value;

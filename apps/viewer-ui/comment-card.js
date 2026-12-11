@@ -7,8 +7,7 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 
 import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
 import { MAX_TEXT } from "./comments.js";
-import * as commentFiles from "./comment-files.js";
-import { commentTarget } from "./comment-files.js";
+import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
 import { setPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { span } from "./util.js";
@@ -315,6 +314,22 @@ export function threadCard(thread, { open = false, close = null } = {}) {
 /** The last part of a path. */
 const baseName = (path) => path.split(/[\\/]/).pop();
 
+/** Refresh the current destination and the choice offered in an open composer. */
+function showTarget(where) {
+  const target = commentTarget();
+  const label = where.querySelector(".comment-target-label");
+  where.hidden = !target;
+  if (target) {
+    setText(label, m`Into ${baseName(target.path)}`);
+    label.title = target.path;
+  }
+  where.querySelector(".comment-change").hidden = !canChooseCommentTarget();
+}
+
+window.addEventListener("comment-target-changed", () => {
+  for (const where of document.querySelectorAll(".composer .comment-target")) showTarget(where);
+});
+
 /** Who the user is in a card's head: their name, or "Anonymous" when they have none. */
 function me() {
   const el = document.createElement("span");
@@ -388,21 +403,11 @@ export function composerCard({ about, post, close }) {
     placeholder: m("Add a comment…"), action: m("Post"), rows: 3, cancel: close, cancelButton: false,
     submit: (text) => post(text),
   });
-  const target = commentTarget();
-  if (target) {
-    const where = span("comment-target", m`Into ${baseName(target.path)}`);
-    where.title = target.path;
-    // another file is chosen once comment files can be chosen (comment-files.js)
-    if (typeof commentFiles.chooseCommentTarget === "function") {
-      const change = button(m("Change…"), async () => {
-        await commentFiles.chooseCommentTarget();
-        const now = commentTarget();
-        if (now) setText(where.firstChild ?? where, m`Into ${baseName(now.path)}`);
-      }, "comment-change");
-      where.append(" ", change);
-    }
-    foot.prepend(where);
-  }
+  const where = document.createElement("div");
+  where.className = "comment-target";
+  where.append(span("comment-target-label", ""), button(m("Change…"), chooseCommentTarget, "comment-change"));
+  showTarget(where);
+  foot.prepend(where);
   card.append(head, aboutLine, box);
   if (!nameAsked()) head.after(namePrompt());
   card.addEventListener("keydown", (e) => {

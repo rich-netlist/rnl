@@ -2,6 +2,7 @@
 // default, the one without a label, made at the first comment when it is not there, then shown and written into; or one
 // of its other comment files, or the netlist itself, as the user chooses. A shell that makes no file writes into the
 // file shown. The fake shell makes a file only when a test says so (`createFiles`), and records it.
+import { join } from "node:path";
 import { expect, test } from "../viewer.js";
 
 /** The path the page names the netlist shown by, and its folder. */
@@ -15,6 +16,18 @@ const shown = async (page) => {
 
 const target = (page) => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
 const write = (page, request) => page.evaluate(async (request) => (await import("./comment-files.js")).writeComment(request), request);
+const chooser = (page) => page.getByRole("dialog", { name: "Where New Comments Go" });
+const composer = (page) => page.locator("#comment-float .composer");
+
+async function compose(page, text) {
+  await page.evaluate(() => window.viewer.command("panel-hide"));
+  await page.evaluate(() => window.viewer.command("comment-selection"));
+  const skip = composer(page).getByRole("button", { name: "Skip" });
+  if (await skip.isVisible()) await skip.click();
+  const words = composer(page).getByRole("textbox", { name: "Add a comment…" });
+  await words.fill(text);
+  return words;
+}
 
 /** Set what the fake shell lists, confirms and makes, and read the netlist again until its comment files are looked at. */
 async function lookAgain(page, viewer, set) {
@@ -28,7 +41,7 @@ async function lookAgain(page, viewer, set) {
 }
 
 /** The netlist 04-hierarchy shown on the desktop, with the comment file at `dir/04-hierarchy.sp.comment.rnl` openable. */
-async function netlist(page, viewer, set = {}) {
+async function netlist(page, viewer, set = () => ({})) {
   await viewer.open("04-hierarchy", { platform: "desktop" });
   const { path, dir } = await shown(page);
   const comments = `${dir}/04-hierarchy.sp.comment.rnl`;
@@ -65,6 +78,8 @@ test("desktop: a comment about a subcircuit goes into the comment file's file le
   const title = await page.evaluate((k) => window.viewer.doc.levels[k].title, k);
   await write(page, { op: { op: "add-comment", text: "This block?" }, level: k });
   expect((await viewer.calls("editComments")).at(-1)[1]).toEqual({ op: "add-comment", text: "This block?", scope: title });
+  await expect(page.locator("#level-name")).toHaveText(title);
+  await expect(page.locator("#up-name")).toHaveText("04-hierarchy.sp.comment.rnl");
 });
 
 test("desktop: a comment file there is shown and written into, not made again", async ({ page, viewer }) => {
@@ -75,19 +90,55 @@ test("desktop: a comment file there is shown and written into, not made again", 
   expect((await shown(page)).path).toBe(comments);
 });
 
-test("desktop: Change… chooses the netlist itself, which then takes new comments as it did", async ({ page, viewer }) => {
-  const { path } = await netlist(page, viewer, () => ({}));
-  const told = page.evaluate(() => new Promise((resolve) => window.addEventListener("comment-target-changed", resolve, { once: true })));
-  const chosen = page.evaluate(async () => (await import("./comment-files.js")).chooseCommentTarget());
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("option")).toHaveText(["New comment file 04-hierarchy.sp.comment.rnl", "This netlist, 04-hierarchy.sp"]);
+test("desktop: Change… stays clickable beside a long filename and updates the open card", async ({ page, viewer }) => {
+  const label = "review_".repeat(18);
+  const name = `04-hierarchy.sp.${label}.comment.rnl`;
+  const { path } = await netlist(page, viewer, (comments) => ({
+    commentNamesGiven: [name], confirmed: [comments.replace("04-hierarchy.sp.comment.rnl", name)],
+  }));
+  const words = await compose(page, "Here");
+  const change = composer(page).getByRole("button", { name: "Change…" });
+  const dialog = chooser(page);
+  await change.click();
+  await expect(dialog.getByRole("option")).toHaveText([
+    `Comment file ${name}`, "New comment file 04-hierarchy.sp.comment.rnl", "This netlist, 04-hierarchy.sp",
+  ]);
+  await dialog.getByRole("button", { name: "Choose" }).click();
+  await expect(composer(page).locator(".comment-target-label")).toHaveText(`Into ${name}`);
+  if (process.env.RNL_REVIEW_DIR && test.info().project.name === "chromium") {
+    await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "comment-long-destination.png") });
+  }
+  await change.click();
   await dialog.getByRole("option", { name: "This netlist, 04-hierarchy.sp" }).click();
   await dialog.getByRole("button", { name: "Choose" }).click();
-  expect(await chosen).toMatchObject({ kind: "netlist", exists: true });
-  await told;
-  await write(page, { op: { op: "add-comment", anchor: "#X1", text: "Here" } });
+  await expect(composer(page).locator(".comment-target-label")).toHaveText("Into 04-hierarchy.sp");
+  await words.press("Control+Enter");
+  await expect.poll(() => viewer.calls("editComments")).toHaveLength(1);
+  await expect(dialog).toBeHidden();
   expect(await viewer.calls("createFile")).toEqual([]);
   expect((await shown(page)).path).toBe(path);
+});
+
+test("desktop: first Post confirms the target, and Cancel keeps the draft", async ({ page, viewer }) => {
+  await netlist(page, viewer);
+  const words = await compose(page, "Draft kept");
+  const dialog = chooser(page);
+  await words.press("Control+Enter");
+  await expect(dialog.getByRole("option")).toHaveText(["New comment file 04-hierarchy.sp.comment.rnl", "This netlist, 04-hierarchy.sp"]);
+  if (process.env.RNL_REVIEW_DIR && test.info().project.name === "chromium") {
+    await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "comment-first-post-choice.png") });
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(words).toHaveValue("Draft kept");
+  expect(await viewer.calls("createFile")).toEqual([]);
+  expect(await viewer.calls("editComments")).toEqual([]);
+
+  await words.press("Control+Enter");
+  await dialog.getByRole("button", { name: "Choose" }).click();
+  await expect(page.locator("#comment-float .comment-text")).toHaveText("Why here?");
+  await expect.poll(() => viewer.calls("createFile")).toHaveLength(1);
+  await compose(page, "Another comment");
+  await expect(composer(page).getByRole("button", { name: "Change…" })).toHaveCount(0);
 });
 
 test("a shell that makes no file writes a new comment into the file shown", async ({ page, viewer }) => {
