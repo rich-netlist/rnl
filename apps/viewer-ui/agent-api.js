@@ -384,16 +384,39 @@ export function startControl() {
 }
 
 async function controlled() {
-  if (shell.controlStart && !(await shell.controlStart())) return;
-  let page = "";
-  if (!shell.controlStart) {
-    // A reload keeps the tab's id. The New Window handoff clears the copy of the opener's id.
-    page = sessionStorage.getItem("rnl-control-page");
-    if (!page) {
-      page = crypto.randomUUID().replaceAll("-", "");
-      sessionStorage.setItem("rnl-control-page", page);
+  if (shell.controlStart) {
+    if (await shell.controlStart()) return pollControl("");
+    return;
+  }
+  const key = "rnl-control-page";
+  const locks = navigator.locks;
+  let stored = sessionStorage.getItem(key);
+  for (;;) {
+    const page = stored || crypto.randomUUID().replaceAll("-", "");
+    const poll = () => {
+      sessionStorage.setItem(key, page);
+      return pollControl(page);
+    };
+    if (!locks) return poll();
+
+    // F5 releases the old document's lock. A duplicate inherits the id while the original tab still holds its lock.
+    const wait = new AbortController();
+    const timer = setTimeout(() => wait.abort(), 150);
+    try {
+      return await locks.request(`${key}:${page}`, { signal: wait.signal }, () => {
+        clearTimeout(timer);
+        return poll(); // Hold the lock for the lifetime of this document's polling loop.
+      });
+    } catch (error) {
+      if (!wait.signal.aborted || error.name !== "AbortError") throw error;
+      stored = null;
+    } finally {
+      clearTimeout(timer);
     }
   }
+}
+
+async function pollControl(page) {
   for (;;) {
     let asked;
     try {

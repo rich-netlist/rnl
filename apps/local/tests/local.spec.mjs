@@ -1328,26 +1328,31 @@ test("--agent-control: an agent with only a shell runs the page's commands throu
   expect(spawnSync(exe, ["--control", url, "--state"], { env: { ...process.env, RNL_VIEWER_CONTROL: "" }, encoding: "utf8" }).status).toBe(2);
 });
 
-test("--agent-control: New Window gets its own tab id and the primary keeps the command queue", async ({ page, context }) => {
+async function startTabControl() {
   server.kill();
   ({ child: server, base, address } = await start("--agent-control", join(work, "proj", "sim", "top.sp")));
   const printed = /^control: (http:\/\/127\.0\.0\.1:\d+\/control) token=([0-9a-f]{64})$/m.exec(output);
   expect(printed, output).not.toBeNull();
   const [, url, token] = printed;
-  const ask = async (body) => {
+  return async (body) => {
     const response = await fetch(url, { method: "POST", headers: { "X-RNL-Control": token, "Content-Type": "application/json" },
       body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
     return response.json();
   };
-  const tabId = (tab) => tab.evaluate(() => sessionStorage.getItem("rnl-control-page"));
-  const poll = (request) => request.url().startsWith(`${base}/api/control/next?page=`);
+}
+
+const tabId = (tab) => tab.evaluate(() => sessionStorage.getItem("rnl-control-page"));
+const controlPoll = (request) => request.url().startsWith(`${base}/api/control/next?page=`);
+
+test("--agent-control: New Window gets its own tab id and the primary keeps the command queue", async ({ page, context }) => {
+  const ask = await startTabControl();
   await open(page);
   await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
   const primary = await tabId(page);
   expect(primary).toMatch(/^[0-9a-f]{32}$/);
 
   const opened = page.waitForEvent("popup");
-  const secondaryPoll = context.waitForEvent("request", { predicate: (request) => poll(request) && request.frame().page() !== page });
+  const secondaryPoll = context.waitForEvent("request", { predicate: (request) => controlPoll(request) && request.frame().page() !== page });
   await page.evaluate(() => { void window.viewer.command("new-window"); });
   const other = await opened;
   const otherId = new URL((await secondaryPoll).url()).searchParams.get("page");
@@ -1361,7 +1366,46 @@ test("--agent-control: New Window gets its own tab id and the primary keeps the 
   expect(await page.evaluate(() => window.rnlViewer.state().minimal)).toBe(true);
   expect(await other.evaluate(() => window.rnlViewer.state().minimal)).toBe(false);
 
-  const reconnected = page.waitForRequest(poll);
+  const reconnected = page.waitForRequest(controlPoll);
+  await page.reload();
+  expect(new URL((await reconnected).url()).searchParams.get("page")).toBe(primary);
+  await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+});
+
+test("--agent-control: a duplicated tab gets its own control id and the primary keeps its id through F5", async ({ page, context }) => {
+  const ask = await startTabControl();
+  await open(page);
+  test.skip(!(await page.evaluate(() => !!navigator.locks)), "The browser cannot claim a Web Lock");
+  await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+  const primary = await tabId(page);
+  expect(primary).toMatch(/^[0-9a-f]{32}$/);
+
+  const copy = await context.newPage();
+  const errors = [];
+  copy.on("pageerror", (error) => errors.push(error.message));
+  const storage = await page.evaluate(() => Object.entries(sessionStorage));
+  // A browser duplicate copies the session storage and opens the same URL without a Viewer handoff.
+  await copy.addInitScript(({ origin, entries }) => {
+    if (location.origin === origin) for (const [key, value] of entries) sessionStorage.setItem(key, value);
+  }, { origin: base, entries: storage });
+  const copiedPoll = copy.waitForRequest(controlPoll);
+  await copy.goto(page.url());
+  const copiedId = new URL((await copiedPoll).url()).searchParams.get("page");
+  expect(copiedId).toMatch(/^[0-9a-f]{32}$/);
+  expect(copiedId).not.toBe(primary);
+  expect(await tabId(copy)).toBe(copiedId);
+  expect(await copy.evaluate(() => window.rnlViewer.run("toggle-minimal"))).toMatchObject({ ok: true });
+
+  for (let i = 0; i < 3; i++) {
+    expect(await ask({ state: true })).toMatchObject({ ok: true, result: { minimal: false } });
+  }
+  expect(await ask({ command: "toggle-minimal" })).toMatchObject({ ok: true });
+  expect(await page.evaluate(() => window.rnlViewer.state().minimal)).toBe(true);
+  expect(await copy.evaluate(() => window.rnlViewer.state().minimal)).toBe(true);
+  expect(errors).toEqual([]);
+  await copy.close();
+
+  const reconnected = page.waitForRequest(controlPoll);
   await page.reload();
   expect(new URL((await reconnected).url()).searchParams.get("page")).toBe(primary);
   await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
