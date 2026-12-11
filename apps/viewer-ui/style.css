@@ -378,7 +378,11 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 .comment-box textarea { display: block; box-sizing: border-box; width: 100%; min-height: 2.4em; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-size: 13px; line-height: 1.4; resize: vertical; }
 .comment-box textarea:focus { outline: none; border-color: var(--card-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 25%, transparent); }
 .comment-box-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 6px; }
-.comment-target { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment-target { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; }
+.comment-target-label { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment-change { flex: none; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.comment-change:hover:not(:disabled) { background: var(--hover); }
+.comment-target[hidden], .comment-change[hidden] { display: none; }
 .comment-post, .comment-cancel { padding: 3px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
 .comment-post { border-color: var(--card-accent); background: var(--card-accent); color: #fff; font-weight: 600; }
 .comment-post:disabled { border-color: var(--line); background: var(--hover); color: var(--muted); font-weight: 500; cursor: default; }
