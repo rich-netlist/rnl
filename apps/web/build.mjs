@@ -19,7 +19,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { API_FEATURES, MAX_OPEN_BYTES } from "../viewer-ui/viewer-api-contract.js";
+import { API_FEATURES, MAX_COMMAND_BYTES, MAX_OPEN_BYTES } from "../viewer-ui/viewer-api-contract.js";
 import { writeLocales } from "../../scripts/i18n/viewer-locales.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,7 +95,9 @@ try {
   // not a git checkout, or no git: the box names the version only
 }
 writeFileSync(join(out, "about.json"), `${JSON.stringify({ version, coreVersion, commit }, null, 2)}\n`);
-writeFileSync(join(out, "viewer-api.json"), JSON.stringify({ rnl: 1, features: API_FEATURES, maxOpenBytes: MAX_OPEN_BYTES }) + "\n");
+writeFileSync(join(out, "viewer-api.json"), JSON.stringify({
+  rnl: 1, features: API_FEATURES, maxOpenBytes: MAX_OPEN_BYTES, maxCommandBytes: MAX_COMMAND_BYTES,
+}) + "\n");
 
 if (samples) {
   // the cases of 0.4, where the samples' addresses have always had them: samples/cases/04-hierarchy.sp

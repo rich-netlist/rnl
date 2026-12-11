@@ -81,6 +81,28 @@ async function send(page, message) {
 }
 
 const viewBox = (frame) => frame.locator("#canvas > svg").getAttribute("viewBox");
+test("posted commands navigate the embed without adding full Viewer commands or saving settings", async ({ page }) => {
+  const frame = await start(page, { url: hierarchy }, { seed: { background: "dark" } });
+  expect((await messages(page, "ready"))[0]).toMatchObject({
+    features: expect.arrayContaining(["command"]), maxCommandBytes: 1048576,
+  });
+  await waitMessage(page, "loaded");
+  const before = await viewBox(frame);
+  await send(page, { type: "command", requestId: "zoom", command: "zoom-in" });
+  expect(await waitMessage(page, "result")).toMatchObject({ requestId: "zoom", ok: true });
+  expect(await viewBox(frame)).not.toBe(before);
+  await send(page, { type: "command", requestId: "fit", command: "fit" });
+  expect(await waitMessage(page, "result", 2)).toMatchObject({ requestId: "fit", ok: true });
+  expect(await viewBox(frame)).toBe(before);
+  await send(page, { type: "command", requestId: "window", command: "descend-new-window" });
+  expect(await waitMessage(page, "result", 3)).toMatchObject({ requestId: "window", ok: false, reason: "refused" });
+  await send(page, { type: "command", requestId: "setting", command: "set-setting", args: { key: "background", value: "dark" } });
+  expect(await waitMessage(page, "result", 4)).toMatchObject({ requestId: "setting", ok: false, reason: "not-found" });
+  await expect(frame.locator("body")).toHaveAttribute("data-background", "light");
+  expect(await frame.evaluate(() => window.storageCalls)).toEqual([]);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) === window.storedBefore)).toBe(true);
+});
+
 test("the shared API advertises optional fields and correlates explicit package imports", async ({ page }) => {
   await start(page);
   expect((await messages(page, "ready"))[0].features).toEqual(expect.arrayContaining(["requestId", "packages"]));

@@ -483,6 +483,9 @@ If the Viewer reports `exists`, pass `overwrite: true` only when the user has
 authorized replacement. See the [agent API](https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md#the-agent-api)
 for the response formats.
 
+A web app that opens or embeds the Viewer can also use the
+[Viewer's postMessage protocol](https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#running-viewer-commands-over-postmessage).
+
 ## The local viewer in an agent's browser panel
 
 An agent app with a browser panel can show a netlist's schematic beside the chat.

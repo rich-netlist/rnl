@@ -513,6 +513,10 @@ A command of the menus may take arguments from an agent in place of what it asks
 
 **The web viewer takes no path.** A browser passes files picked or dropped by the person to the web page without their machine paths. A command given a path is `refused` there. Agents that need to pass machine paths can use the local program, the desktop window or its serve mode.
 
+**An opener or iframe parent.** The web Viewer also supports
+[version 1 `command` messages](../web/README.md#running-viewer-commands-over-postmessage)
+on its opt-in opener and embed connections. That protocol lists the commands each connection accepts.
+
 **An agent with only a shell.** Start the local program, desktop window or desktop serve mode with `--agent-control` to run commands from a shell. The program prints the loopback address and the token only to stdout, as `control: http://127.0.0.1:PORT/control token=TOKEN`. The token grants access only to the two command and result routes. The desktop window receives a Tauri event when work is queued and returns its answer through native IPC.
 
 - **The agent** asks `POST /control` with the header `X-RNL-Control: TOKEN` and a JSON body: `{ "command": id, "args": {…} }`, `{ "list": true }` (`commands()`) or `{ "state": true }` (`state()`). It is answered with what the page answers, `run`'s answer for a command and `{ ok: true, result }` for the others, within 60 s. A request that takes longer is answered 202 `{ id, pending: true }`, and its answer is at `GET /control/result?id=`, kept 60 s after it came.

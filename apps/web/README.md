@@ -305,8 +305,9 @@ This minimal example switches two netlists without fetching across origins and t
 **Security:** set `origin` to the embedding page's exact origin (scheme, host and port, no path),
 especially when embedding on another website. With it, only matching `event.origin` messages
 are accepted, and replies use that same `targetOrigin`. Without it, any origin is accepted and
-replies use `"*"`. Messages without `rnl: 1` are ignored. Replies contain only the fields above,
-never netlist text. The parent should also check `event.source`, `event.origin` and `rnl`.
+replies use `"*"`. Messages without `rnl: 1` are ignored. Replies contain the fields above
+or the canvas command results described below. The parent should also check
+`event.source`, `event.origin` and `rnl`.
 Use an HTTP(S) server for the parent, rather than a `file:` URL with an opaque origin.
 
 ### Unified API and complete Viewer tabs
@@ -318,7 +319,7 @@ message in both directions. Window identity and exact origin checks are shared w
 same-origin new-window mechanism. API tabs keep their connection for subsequent opens;
 internal File › New Window still uses its existing one-use session handoff.
 
-Both modes accept optional `requestId` (a nonempty string of at most 128 characters) and
+In both modes, `open` accepts optional `requestId` (a nonempty string of at most 128 characters) and
 `packages: [{ name, version }]` (at most 64 exact `major.minor` versions). Packages are resolved
 by exact name/version through the public catalog and verified with SHA-256 **before** building.
 They enter the build's file pool, and successful complete-Viewer imports retain them in Library.
@@ -329,9 +330,9 @@ text and metadata. Larger messages return an error naming the actual and maximum
 they are never truncated. Existing calls without the new fields, including the site's Logo
 easter egg, keep their existing behavior.
 
-`ready.features` advertises `requestId` and `packages`, plus `opener` in complete API mode and `usages` and `currents` for an embedded
+`ready.features` advertises `requestId`, `packages` and `command`, plus `opener` in complete API mode and `usages` and `currents` for an embedded
 canvas, which takes the messages of those names; a page can check for them to know that the viewer it embeds does.
-`viewer-api.json` publishes the supported complete-Viewer features and size limit, using the
+`viewer-api.json` publishes the supported complete-Viewer features and size limits, using the
 same constants as `ready`. Callers can check it to report an old complete Viewer promptly:
 versions predating this API emit no `ready` at all. In a complete Viewer, an incoming `open`
 asks before replacing unsaved or unapplied edits; refusal returns `reason: "declined"` with
@@ -374,6 +375,40 @@ openButton.onclick = () => {
 
 Enable the button only when the current export is complete. Production callers also check
 `viewer-api.json`, track readiness and request IDs, and report timeout/closed-tab failures.
+
+#### Running Viewer commands over postMessage
+
+When `ready.features` includes `"command"`, the connected opener or iframe parent can send a
+`command` using its existing source, origin and token rules. This example runs a command
+in the complete Viewer.
+
+```js
+const requestId = crypto.randomUUID();
+viewer.postMessage({
+  rnl: 1, type: "command", token, requestId, command: "toggle-minimal"
+}, viewerUrl.origin);
+```
+
+Both `requestId` and the command ID in `command` are required strings of 1–128 characters.
+Include `args` as an object when the command takes arguments. An omitted `args` is equivalent
+to `{}`. The message may occupy at most 1 MiB of UTF-8 JSON, the size advertised by
+`maxCommandBytes` in both `ready` and `viewer-api.json`.
+
+A valid message returns `{ rnl: 1, type: "result", requestId, ...answer }` with the
+[agent API's result](../viewer-ui/README.md#the-agent-api). The complete Viewer also
+returns its launch token. A protocol error returns `type: "error"` and `reason: "invalid"`.
+The error includes the request ID only when it is valid. A command sent while an API
+`open` is in progress returns `ok: false, reason: "busy"`. A result with
+`waiting: true` gives the dialog the person needs to answer in the Viewer.
+
+- **Complete Viewer.** Use the current Viewer commands available to an agent that take no
+  local path. **Download File** (`save`) returns `refused` over this channel.
+- **Embedded Viewer.** Use `fit`, `zoom-in`, `zoom-out`, `descend` and `ascend`.
+  `descend-new-window` returns `refused`. Other IDs return `not-found`. Use the
+  existing `display` message for temporary display settings.
+
+Clients can continue sending the version 1 `open`, `fit`, `level` and `display`
+messages documented above.
 
 **CORS:** `open` with `url` uses the same fetch/include behaviour as `?url=` and can read only
 servers that permit the viewer's cross-origin requests. Relative URLs resolve against the
