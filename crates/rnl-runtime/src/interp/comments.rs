@@ -21,12 +21,16 @@ const MARKS: [&str; 7] = ["TEXT", "LINE", "RECTANGLE", "CIRCLE", "ELLIPSE", "ARC
 #[derive(Clone, Debug)]
 pub(crate) struct PendingComment {
     rec: RecId,
-    /// The level whose records it is among: where it is written, or the level an include line
-    /// splices it into (6.1).
-    level: LevelId,
-    scope: Option<String>,
+    targets: CommentTargets,
     head: CommentHead,
     marks: Vec<CommentMark>,
+}
+
+/// The levels a comment is about, or its own level when its scope has no match.
+#[derive(Clone, Debug)]
+enum CommentTargets {
+    Levels(Vec<LevelId>),
+    MissingScope { level: LevelId, scope: String },
 }
 
 /// Why a statement of a comment's body is not a mark.
@@ -54,6 +58,7 @@ impl Interp<'_> {
         head: &CommentHead,
     ) {
         let Some(level) = self.units[u].level.filter(|_| self.units[u].kind == UnitKind::Level) else { return };
+        let Some(targets) = self.comment_targets(level, scope) else { return };
         let tu = self.text_unit(u, Some(rec));
         let pkg = self.units[u].pkg().to_string();
         let mut marks = Vec::new();
@@ -76,7 +81,26 @@ impl Interp<'_> {
                 }
             }
         }
-        self.comments.push(PendingComment { rec, level, scope: scope.map(String::from), head: head.clone(), marks });
+        self.comments.push(PendingComment { rec, targets, head: head.clone(), marks });
+    }
+
+    /// Resolve scope in the full host tree. Only check a comment's body if this reading gives
+    /// one of its targets, or its writing level when there is no matching scope.
+    fn comment_targets(&self, level: LevelId, scope: Option<&str>) -> Option<CommentTargets> {
+        let Some(scope) = scope else {
+            return self.gives(level).then(|| CommentTargets::Levels(vec![level]));
+        };
+        let below: Vec<LevelId> = self
+            .doc
+            .descendants(level)
+            .into_iter()
+            .filter(|&d| self.doc.levels[d].kind == LevelKind::Subckt && self.doc.names_level(d, scope))
+            .collect();
+        if below.is_empty() {
+            self.gives(level).then(|| CommentTargets::MissingScope { level, scope: scope.to_string() })
+        } else {
+            below.iter().any(|&d| self.gives(d)).then_some(CommentTargets::Levels(below))
+        }
     }
 
     /// A statement of a comment's body as a mark: one graphic, at literal points, with literal
@@ -268,39 +292,28 @@ impl Interp<'_> {
     /// no position (2.6, 2.10).
     pub(crate) fn place_comments(&mut self, model: &mut Model) {
         for c in std::mem::take(&mut self.comments) {
-            if !self.gives(c.level) {
-                continue;
-            }
             let ast = self.parse(c.rec);
             let field_off = |name: &str| {
                 ast.header.as_ref().and_then(|h| h.named.iter().find(|n| n.name == name)).map_or(0, |n| n.off)
             };
-            let levels: Vec<LevelId> = match &c.scope {
-                None => vec![c.level],
-                Some(target) => {
-                    let below: Vec<LevelId> = self
-                        .doc
-                        .descendants(c.level)
-                        .into_iter()
-                        .filter(|&d| self.doc.levels[d].kind == LevelKind::Subckt && self.doc.names_level(d, target))
-                        .collect();
-                    if below.is_empty() {
-                        let loc = self.rec_loc(Some(c.rec), field_off("scope"));
-                        let message = format!(
-                            "scope=\"{target}\" finds no subcircuit below this level: the comment is kept, without the level it is about (2.6, 2.10)"
-                        );
-                        self.sink.hint(codes::COMMENT_SCOPE_NOT_FOUND, message, loc);
-                        // listed where it is written, without a target
-                        if let Some(view) = model.levels.iter_mut().find(|v| v.level == c.level) {
-                            let comment = self.comment_view(&c, Located::NotFound);
-                            view.comments.push(comment);
-                        }
-                        continue;
+            let levels = match &c.targets {
+                CommentTargets::Levels(levels) => levels,
+                CommentTargets::MissingScope { level, scope } => {
+                    let loc = self.rec_loc(Some(c.rec), field_off("scope"));
+                    let message = format!(
+                        "scope=\"{scope}\" finds no subcircuit below this level: the comment is kept, without the level it is about (2.6, 2.10)"
+                    );
+                    self.sink.hint(codes::COMMENT_SCOPE_NOT_FOUND, message, loc);
+                    if let Some(view) = model.levels.iter_mut().find(|v| v.level == *level) {
+                        view.comments.push(self.comment_view(&c, Located::NotFound));
                     }
-                    below
+                    continue;
                 }
             };
-            for d in levels {
+            for &d in levels {
+                if !self.gives(d) {
+                    continue;
+                }
                 let Some(k) = model.levels.iter().position(|v| v.level == d) else { continue };
                 let located = match &c.head.anchor {
                     None => Located::Found { target: String::new(), origin: Some((0.0, 0.0)) },

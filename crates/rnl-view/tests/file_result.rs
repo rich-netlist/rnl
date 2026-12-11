@@ -266,3 +266,47 @@ fn a_file_depends_on_the_records_of_the_files_spliced_into_its_levels() {
     let mid = top.inputs.files.iter().find(|i| i.path == "mid.inc").unwrap();
     assert!(mid.narrow.is_some(), "the records of mid.inc, not its whole text");
 }
+
+#[test]
+fn a_sibling_include_that_gains_a_scoped_comment_changes_the_reading_inputs() {
+    let entry = "/w/top.sp";
+    let file = "cells.inc";
+    let options = BuildOptions::default();
+    let mut files = workspace(OTHER);
+    let before = rnl_view::outline(entry, &files, &options).unwrap();
+    let previous = rnl_view::build_file(entry, file, &files, &options).unwrap();
+    assert!(before.spliced_comments.is_empty());
+    assert!(!previous.inputs.files.iter().any(|i| i.path == "other.inc"));
+
+    let note = format!(
+        "{OTHER}* @RNL(type=\"comment\", scope=\"cell\", anchor=\"#R1\", text=\"From a sibling\") {{ @LINE {{(1, 2) (3, 4)}} }}\n"
+    );
+    files.insert("/w/other.inc", &note);
+    let outline = rnl_view::outline(entry, &files, &options).unwrap();
+    assert_eq!(outline.spliced_comments.len(), 1);
+    let source = &outline.levels[outline.spliced_comments[0]];
+    assert_eq!(source.file, Some(4));
+
+    let mut cache = rnl_view::ReadingCache::default();
+    let result = rnl_view::build_file_cached(entry, file, &files, &options, &mut cache).unwrap();
+    let whole = rnl_view::build(entry, &files, &options).unwrap();
+    let comments = &result.document.levels[0].comments;
+    assert_eq!(json(comments), json(&whole.levels.iter().find(|l| l.title == "cell").unwrap().comments));
+    assert_eq!(comments.len(), 1);
+    assert_eq!((comments[0].file.as_str(), comments[0].file_index), ("other.inc", Some(4)));
+    assert_eq!(comments[0].marks[0].points, [[1., 2.], [3., 4.]]);
+    let input = |r: &FileResult| {
+        r.inputs.files.iter().find(|i| i.role == "context" && i.path == "other.inc").unwrap().hash.clone()
+    };
+    assert_eq!(input(&result), outline.files[4].text_hash);
+
+    files.insert("/w/other.inc", &note.replace("From a sibling", "Edited in the sibling"));
+    let edited = rnl_view::build_file_cached(entry, file, &files, &options, &mut cache).unwrap();
+    assert_ne!(input(&edited), input(&result));
+    assert_eq!(edited.document.levels[0].comments[0].text, "Edited in the sibling");
+
+    files.insert("/w/other.inc", OTHER);
+    let removed = rnl_view::build_file_cached(entry, file, &files, &options, &mut cache).unwrap();
+    assert!(removed.document.levels[0].comments.is_empty());
+    assert!(rnl_view::outline(entry, &files, &options).unwrap().spliced_comments.is_empty());
+}

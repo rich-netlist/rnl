@@ -47,7 +47,7 @@ export function requestPath(entry, name) {
  * with what each includes, the levels in their order (their kind, name, file, parent, ports and the levels their
  * instances call), the roots and the global nets; lines, counts of instances, the language versions and packages of
  * the files (RNL records: a reading has the files above it among its inputs), diagnostics and hashes are not in it.
- * To make the rule stricter or looser, change what this gives.
+ * A file gaining or losing its first spliced comment can change the inputs of another file's reading.
  */
 export function outlineShape(outline) {
   return JSON.stringify([
@@ -56,6 +56,7 @@ export function outlineShape(outline) {
     outline.levels.map((l) => [l.kind, l.title, l.file, l.parent, l.circuit, l.ports, l.calls.map((c) => [c.master, c.level])]),
     outline.roots,
     outline.globals,
+    outline.spliced_comments ?? [],
   ]);
 }
 

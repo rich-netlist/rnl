@@ -700,6 +700,36 @@ impl HostDocument {
             .or_else(|| of_file().find(|&l| self.levels[l].section.is_none()))
     }
 
+    /// The nearest level with a circuit above an included file level. Its file-level
+    /// records can be spliced into that circuit (6.1).
+    pub fn including_circuit(&self, lv: LevelId) -> Option<LevelId> {
+        let mut at = self.levels[lv].parent;
+        while let Some(p) = at {
+            if self.levels[p].circuit {
+                return Some(p);
+            }
+            at = self.levels[p].parent;
+        }
+        None
+    }
+
+    /// Included file levels that hold comment records which can be spliced, paired with
+    /// the circuits that take their records. The outline uses this even before interpreting RNL.
+    pub fn spliced_comment_levels(&self) -> impl Iterator<Item = (LevelId, LevelId)> + '_ {
+        self.levels.iter().enumerate().filter_map(|(lv, level)| {
+            if level.kind != LevelKind::File || level.records.is_empty() {
+                return None;
+            }
+            let circuit = self.including_circuit(lv)?;
+            let has_comment = level.records.iter().any(|r| {
+                crate::syntax::parse_record_head(&r.text).is_some_and(
+                    |head| matches!(head.get("type"), Some(crate::syntax::Value::Str(kind)) if kind == "comment"),
+                )
+            });
+            has_comment.then_some((lv, circuit))
+        })
+    }
+
     pub fn ancestors(&self, lv: LevelId) -> Vec<LevelId> {
         let mut out = Vec::new();
         let mut cur = self.levels[lv].parent;

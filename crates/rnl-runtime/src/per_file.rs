@@ -38,14 +38,25 @@ fn reported_files(doc: &HostDocument, file: &str) -> HashSet<String> {
 /// those levels, and the files of the subcircuits they instantiate.
 fn reported_files_of(doc: &HostDocument, file: &str, levels: &[LevelId]) -> HashSet<String> {
     let mut out = HashSet::from([file.to_string()]);
+    let mut context = HashSet::new();
     for &lv in levels {
-        out.extend(doc.ancestors(lv).into_iter().map(|a| doc.levels[a].file.clone()));
+        let above = doc.ancestors(lv);
+        out.extend(above.iter().map(|&a| doc.levels[a].file.clone()));
+        context.insert(lv);
+        context.extend(above);
         for inst in &doc.levels[lv].instances {
             if let Some(child) = doc.subckt_of(inst) {
                 out.insert(doc.levels[child].file.clone());
             }
         }
     }
+    // A comment addressed to one of these levels can be written in a file spliced into
+    // a circuit above it, even when that file is not itself an ancestor.
+    out.extend(
+        doc.spliced_comment_levels()
+            .filter(|(_, circuit)| context.contains(circuit))
+            .map(|(source, _)| doc.levels[source].file.clone()),
+    );
     out
 }
 

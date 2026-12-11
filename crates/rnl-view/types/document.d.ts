@@ -1220,6 +1220,11 @@ export type Outline = {
    */
   levels: Array<OutlineLevel>,
   /**
+   * Included file levels whose comments can splice into an enclosing circuit, each as an
+   * index into the host levels. A newly contributing file can invalidate a cached reading.
+   */
+  spliced_comments?: Array<number>,
+  /**
    * The subcircuits that no instance of the netlist calls, the roots of its tree, as indices
    * into `levels`, in the order of the levels. A Verilog-A module is not one.
    */

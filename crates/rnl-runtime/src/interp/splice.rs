@@ -53,7 +53,7 @@ impl Interp<'_> {
             if level.kind != LevelKind::File || level.parent.is_none() || !self.file_ok(lv) {
                 continue;
             }
-            let Some(target) = self.splice_target(lv) else { continue };
+            let Some(target) = self.doc.including_circuit(lv) else { continue };
             self.splice.included.entry(target).or_default().push(lv);
             if self.doc.is_veriloga(&self.doc.levels[lv].file) {
                 continue;
@@ -111,19 +111,6 @@ impl Interp<'_> {
     /// header records' packages fill in for it (16.3).
     pub(crate) fn included_into(&self, lv: LevelId) -> &[LevelId] {
         self.splice.included.get(&lv).map_or(&[], Vec::as_slice)
-    }
-
-    /// The level that the records of the included file level `lv` are spliced into: the nearest
-    /// level above it with a circuit (6.1).
-    fn splice_target(&self, lv: LevelId) -> Option<LevelId> {
-        let mut at = self.doc.levels[lv].parent?;
-        loop {
-            let level = &self.doc.levels[at];
-            if level.circuit {
-                return Some(at);
-            }
-            at = level.parent?;
-        }
     }
 
     /// Where the included file level `lv` sits in the text of `target`: the place of each include

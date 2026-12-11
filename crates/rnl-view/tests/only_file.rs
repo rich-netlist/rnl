@@ -171,3 +171,38 @@ R1 a b 1k
     let files = MemoryProvider::new().with("/w/top.sp", top).with("/w/twice.inc", twice);
     each_file("/w/top.sp", &files, &Options::default());
 }
+
+#[test]
+fn a_comment_file_addresses_a_subcircuit_in_a_netlist_without_a_top_circuit() {
+    for (file, prefix, title, include, subckt) in [
+        ("cell.sp", "*", "* comments\n", ".include", ".subckt cell p n\nR1 p n 1k\n* @RNL { #R1 @PLACE(6, 8) }\n.ends\n"),
+        (
+            "cell.scs", "//", "// comments\nsimulator lang=spectre\n", "include",
+            "simulator lang=spectre\nsubckt cell (p n)\nR1 (p n) resistor r=1k\n// @RNL { #R1 @PLACE(6, 8) }\nends cell\n",
+        ),
+    ] {
+        let entry = format!("/w/{file}.comment.rnl");
+        let commenting = format!(
+            "{title}{prefix} @RNL(type=\"header\") {{ @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }}\n\
+             {include} \"{file}\"\n\
+             {prefix} @RNL(type=\"comment\", scope=\"cell\", anchor=\"#R1\", text=\"Mark\") {{ @LINE {{(1, 2) (3, 4)}} }}\n"
+        );
+        let netlist = if file.ends_with(".scs") { subckt.to_string() } else { format!("* cell\n{subckt}") };
+        let files = MemoryProvider::new().with(&entry, &commenting).with(&format!("/w/{file}"), &netlist);
+        each_file(&entry, &files, &Options::default());
+        let options = rnl_view::BuildOptions::default();
+        let whole = rnl_view::build(&entry, &files, &options).unwrap();
+        let part = rnl_view::build_file(&entry, file, &files, &options).unwrap();
+        let expected = &whole.levels.iter().find(|l| l.title == "cell").unwrap().comments;
+        let comments = &part.document.levels.iter().find(|l| l.title == "cell").unwrap().comments;
+        assert_eq!(serde_json::to_value(comments).unwrap(), serde_json::to_value(expected).unwrap());
+        assert_eq!(comments.len(), 1);
+        let comment = &comments[0];
+        assert_eq!(comment.file, format!("{file}.comment.rnl"));
+        assert_eq!(comment.file_index, Some(0));
+        assert_eq!(comment.line, title.lines().count() as u32 + 3);
+        assert_eq!(comment.origin, Some([6., 8.]));
+        assert_eq!(comment.marks[0].points, [[1., 2.], [3., 4.]]);
+        assert!(part.inputs.files.iter().any(|i| i.role == "context" && i.path == comment.file));
+    }
+}

@@ -34,6 +34,11 @@ pub struct Outline {
     /// Every level of the netlist, in the order of the host levels: the index of a level here is
     /// the host level that [`crate::Level::host`] and [`crate::Object::level`] name.
     pub levels: Vec<OutlineLevel>,
+    /// Included file levels whose comments can splice into an enclosing circuit, each as an
+    /// index into the host levels. A newly contributing file can invalidate a cached reading.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<usize>>", optional))]
+    pub spliced_comments: Vec<usize>,
     /// The subcircuits that no instance of the netlist calls, the roots of its tree, as indices
     /// into `levels`, in the order of the levels. A Verilog-A module is not one.
     pub roots: Vec<usize>,
@@ -271,6 +276,7 @@ pub(crate) fn outline(
         dialect: doc.dialect.name.clone(),
         files,
         levels,
+        spliced_comments: doc.spliced_comment_levels().map(|(source, _)| source).collect(),
         roots,
         globals: globals.into_iter().collect(),
         diagnostics,
@@ -360,6 +366,7 @@ pub(crate) fn package_outline(entry: &str, path: &str, text: &str, format: &str,
             records: records.iter().filter(|r| !is_header(&r.text)).count(),
         }],
         levels: Vec::new(),
+        spliced_comments: Vec::new(),
         roots: Vec::new(),
         globals: Vec::new(),
         diagnostics: Vec::new(),
