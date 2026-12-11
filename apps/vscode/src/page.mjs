@@ -44,6 +44,7 @@ export const PROBE = `(() => {
       doc: doc ? { path: doc.path ?? null, levels: doc.levels?.length ?? 0, objects: doc.objects?.length ?? 0 } : null,
       busy: document.body.classList.contains("busy"),
       preview: document.body.classList.contains("preview") && !document.body.classList.contains("solving"),
+      minimal: document.getElementById("app")?.classList.contains("minimal") ?? false,
       drawn: document.querySelectorAll("#canvas > svg").length,
       dirty: document.getElementById("netlist-file")?.dataset.unsaved === "true",
       empty: document.getElementById("empty")?.textContent ?? "",
@@ -64,6 +65,12 @@ export const PROBE = `(() => {
   window.addEventListener("message", (e) => {
     if (e.data?.rnl === 1 && e.data.probe === "command") window.viewer?.command(e.data.command);
     if (e.data?.rnl === 1 && e.data.probe === "accept-dialog") document.querySelector("dialog[open] .dialog-buttons .default")?.click();
+    if (e.data?.rnl === 1 && e.data.probe === "drop") {
+      const dataTransfer = new DataTransfer();
+      if (e.data.uri) dataTransfer.setData("application/vnd.code.uri-list", e.data.uri);
+      else dataTransfer.items.add(new File(["* dropped\\n"], "dropped.sp"));
+      document.getElementById("canvas").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    }
     if (e.data?.rnl === 1 && e.data.probe === "open-text") {
       void import(new URL("open.js", document.baseURI).href).then(({ openSource }) =>
         openSource({ name: "clipboard.sp", text: e.data.text, temporary: true }));

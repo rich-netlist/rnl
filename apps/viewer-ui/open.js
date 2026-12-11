@@ -272,12 +272,17 @@ export async function loadClipboard() {
   const title = m("Load from Clipboard");
   let text;
   try {
-    if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error(m("the browser does not allow this page to read the clipboard"));
-    text = await navigator.clipboard.readText();
+    if (shell.readClipboard) text = await shell.readClipboard();
+    else {
+      if (!navigator.clipboard?.readText) throw new Error(m("the browser does not allow this page to read the clipboard"));
+      text = await navigator.clipboard.readText();
+    }
   } catch (e) {
     const why = (e instanceof Error && e.message ? e.message : String(e)).replace(/\.$/, "");
     const again = m("Allow the page to read the clipboard if the browser asks, and choose Load from Clipboard again.");
-    await inform({ title, paragraphs: [m`The clipboard could not be read: ${why}.`, again] });
+    const paragraphs = [m`The clipboard could not be read: ${why}.`];
+    if (!shell.readClipboard) paragraphs.push(again);
+    await inform({ title, paragraphs });
     return;
   }
   if (!text.trim()) {

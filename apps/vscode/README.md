@@ -17,6 +17,14 @@ The viewer is offered for the files every RNL viewer lists: `.sp`, `.spi`, `.spi
 
 A file that changes on disk is read again and drawn at once (**`rnl.reloadOnChange`**, on by default). When it is off, the viewer's own choice applies: **File › Reload Changed Files Automatically**, or else a note that the file changed.
 
+**File › New Window** opens an independent viewer tab in the same editor group. It carries the current level, selection, Library, and applied edits. The tab keeps that session in memory. **File › Load from Clipboard** previews the text from the VS Code clipboard before opening it. You can also drop a file that VS Code supplies as a file address and that the viewer can already read. For drops that supply a name without a path, use **File › Open File**.
+
+Set **`rnl.startMinimal`** to start new viewer tabs in Minimal Mode. **RNL: Toggle Minimal Mode** changes the current viewer tab. **Full Viewer** on the floating toolbar restores the full interface.
+
+### Open from an agent or another application
+
+Use `vscode://rich-netlist.rnl-viewer/open?file=<encoded absolute path>`. Use the editor's URI scheme in place of `vscode` if it differs. Encode the entire path as one query value. The link opens an existing file to the side. The file must already be readable through the workspace or an open viewer's grants. The link performs no writes. See the [tools reference](../../skills/rnl/references/tools.md#the-vs-code-viewer).
+
 ## What it reads
 
 The extension reads the files for the viewer as the local viewer does ([`crates/rnl-viewer-serve`](../../crates/rnl-viewer-serve/src/files.rs)), and nothing else:
@@ -50,6 +58,8 @@ After **Solve** or **Respace**, use **Solve → Save Solved Copy As** to save th
 
 - The core and the solver run in the page as WebAssembly, as on the web.
 - The page supplies the viewer menus. The file and folder choosers use VS Code's native dialogs.
+- Help opens external links in the system browser. **Check for Updates** opens the release list on GitHub.
+- The clipboard and the session handoff for New Window each have a 32 MiB limit.
 - Only a workspace of files on a disk is supported, on this computer or a remote one (Remote SSH, WSL, Dev Containers): not a virtual one, such as vscode.dev's.
 
 ## Build and test

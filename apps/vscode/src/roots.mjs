@@ -91,6 +91,14 @@ export class Roots {
   #dirs = [];
   #files = [];
 
+  /** Give a new viewer the same grants without letting it add grants to this viewer. */
+  copy() {
+    const roots = new Roots();
+    roots.#dirs = this.#dirs.slice();
+    roots.#files = this.#files.slice();
+    return roots;
+  }
+
   /** Allow a folder, and everything below it that is not hidden. A folder already allowed, or below one, adds nothing. */
   async allow(dir) {
     const real = await canonical(dir);
@@ -167,6 +175,13 @@ export class Roots {
   /** The folders allowed, as they are. */
   list() {
     return [...this.#dirs];
+  }
+
+  /** An external entry point must start inside an existing grant before resolving any links. */
+  covers(file) {
+    const key = (name) => process.platform === "win32" ? name.toLowerCase() : name;
+    return this.#files.some((p) => key(p) === key(file))
+      || this.#dirs.some((dir) => below(key(file), key(dir)) && !hidden(path.relative(dir, file)));
   }
 
   /**

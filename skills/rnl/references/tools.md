@@ -468,6 +468,12 @@ nothing: the page may not be framed. The page fits a panel 380 pixels wide and
 more; a narrow one shows the drawing and the side panel as two pages, switched at
 the bottom.
 
+## The VS Code viewer
+
+If the RNL Viewer extension is installed, an agent or application can open a netlist beside the current editor with the editor's URI handler. Use `vscode://rich-netlist.rnl-viewer/open?file=...` in VS Code, or the corresponding URI scheme of the editor that hosts the extension. Percent-encode the entire absolute path as the `file` value. For example, `/work/circuit/top.sp` becomes `vscode://rich-netlist.rnl-viewer/open?file=%2Fwork%2Fcircuit%2Ftop.sp`.
+
+Use a path on the machine where the workspace extension runs. The file must exist inside the current workspace or be readable under an open viewer's existing grants. The URI only opens the viewer. Later changes saved to the netlist appear in the same tab when automatic reload is enabled.
+
 ## Licences
 
 The `rnl` command, the npm package's JavaScript and the viewers are under the MIT licence. The standard packages and the examples are under CC0-1.0, the text of the standard and of the guide under CC-BY-4.0. The npm package holds the metrics of the font Noto Sans SC, copyright 2014-2021 Adobe, and the viewers embed the fonts they draw texts in, Noto Sans SC Regular and Bold: both under the SIL Open Font License 1.1. This package's own terms are in `LICENSE.md`.

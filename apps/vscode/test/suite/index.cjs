@@ -3,6 +3,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { setTimeout } = require("node:timers/promises");
 const vscode = require("vscode");
@@ -37,6 +38,15 @@ async function waitForTabDirty(uri, dirty) {
  * a `data:` address, which the policy refuses, after the check has what it needs (index.html).
  */
 const errors = (state) => state.errors.filter((e) => e !== "policy: worker-src data");
+
+async function untilValue(read) {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const value = read();
+    if (value) return value;
+    await setTimeout(50);
+  }
+  assert.fail("The VS Code operation did not finish.");
+}
 
 const tests = {
   async "a netlist opens in the viewer, which draws it with the files it includes, and meets no refusal"() {
@@ -209,6 +219,91 @@ const tests = {
     assert.equal(await vscode.workspace.saveAll(false), true);
     await waitForTabDirty(scratch, false);
     assert.equal(fs.readFileSync(scratch.fsPath, "utf8"), initial);
+  },
+
+  async "New Window makes an independent tab and carries applied but unsaved edits"() {
+    const uri = file("proj/sim/new-tab.sp");
+    const text = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, text);
+    const api = await extensionApi();
+    const all = api.probes;
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    await all.command(uri.fsPath, "toggle-edit");
+    await all.edit(uri.fsPath, "* applied in the first tab\n");
+    await all.command(uri.fsPath, "apply-edits");
+    await all.until(uri.fsPath, (state) => drawn(state) && state.dirty);
+    await all.command(uri.fsPath, "new-window");
+    const sibling = await untilValue(() => vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)
+      .find(({ input }) => input instanceof vscode.TabInputCustom && input.uri.fsPath === uri.fsPath && input.uri.query));
+    const opened = sibling.input.uri;
+    await all.until(opened.toString(), (state) => drawn(state) && state.dirty);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), text);
+    await api.revert(opened);
+    await all.until(opened.toString(), (state) => drawn(state) && !state.dirty);
+    assert.equal((await all.until(uri.fsPath, (state) => state.dirty)).dirty, true);
+    await api.revert(uri);
+    await all.until(uri.fsPath, (state) => drawn(state) && !state.dirty);
+  },
+
+  async "clipboard, drop, and Check for Updates use the VS Code host"() {
+    const initial = file("proj/sim/host-actions.sp");
+    const dropped = file("proj/sim/host-drop.sp");
+    const text = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8").replace(/^\.include .*\n/gm, "");
+    fs.writeFileSync(initial.fsPath, text);
+    fs.writeFileSync(dropped.fsPath, text);
+    const all = await probes();
+    all.clipboard = text;
+    await vscode.commands.executeCommand("vscode.openWith", initial, "rnl.viewer");
+    await all.until(initial.fsPath, drawn);
+    await all.command(initial.fsPath, "load-clipboard");
+    await all.until(initial.fsPath, (state) => /Load from Clipboard/.test(state.dialog));
+    await all.acceptDialog(initial.fsPath);
+    await all.until(initial.fsPath, (state) => drawn(state) && state.doc.path === "/clipboard.sp");
+    await all.drop(initial.fsPath);
+    await all.until(initial.fsPath, (state) => /did not provide the path/.test(state.dialog));
+    await all.acceptDialog(initial.fsPath);
+    await all.until(initial.fsPath, (state) => !state.dialog);
+    await all.drop(initial.fsPath, dropped.toString());
+    const state = await all.until(initial.fsPath, (state) => drawn(state) && /\/host-drop\.sp$/.test(state.doc.path));
+    await all.command(initial.fsPath, "check-updates");
+    const url = await untilValue(() => all.links.at(-1));
+    assert.equal(url, "https://github.com/rich-netlist/rnl/releases");
+    assert.deepEqual(errors(state), []);
+  },
+
+  async "an open link opens an authorized file beside the current editor and Minimal Mode is per tab"() {
+    const top = file("link # & + %.sp");
+    const text = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8").replace(/^\.include .*\n/gm, "");
+    fs.writeFileSync(top.fsPath, text);
+    const api = await extensionApi();
+    const link = (fsPath) => vscode.Uri.parse(`${vscode.env.uriScheme}://rich-netlist.rnl-viewer/open?file=${encodeURIComponent(fsPath)}`);
+    const outsideRoot = fs.mkdtempSync(path.join(tmpdir(), "rnl-vscode-denied-"));
+    const outside = path.join(outsideRoot, "outside-link.sp");
+    try {
+      fs.writeFileSync(outside, text);
+      await assert.rejects(api.openLink(link(outside)), /an existing file .*already read/);
+    } finally {
+      fs.rmSync(outside, { force: true });
+      fs.rmdirSync(outsideRoot);
+    }
+    const config = vscode.workspace.getConfiguration("rnl", top);
+    const start = vscode.window.tabGroups.activeTabGroup.viewColumn;
+    await config.update("startMinimal", true, vscode.ConfigurationTarget.Workspace);
+    try {
+      const opened = await api.openLink(link(top.fsPath));
+      const key = opened.toString();
+      const state = await api.probes.until(key, (state) => drawn(state) && state.minimal);
+      assert.equal(opened.fsPath, top.fsPath);
+      assert.notEqual(vscode.window.tabGroups.activeTabGroup.viewColumn, start);
+      await vscode.commands.executeCommand("rnl.toggleMinimal");
+      await api.probes.until(key, (state) => drawn(state) && !state.minimal);
+      assert.equal(vscode.workspace.getConfiguration("rnl", top).get("startMinimal"), true);
+      assert.equal(fs.readFileSync(top.fsPath, "utf8"), text);
+      assert.deepEqual(errors(state), []);
+    } finally {
+      await config.update("startMinimal", undefined, vscode.ConfigurationTarget.Workspace);
+    }
   },
 };
 

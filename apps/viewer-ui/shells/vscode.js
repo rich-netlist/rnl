@@ -12,6 +12,7 @@
 // user chooses another.
 
 import { machineShell } from "./machine.js";
+import { useHostDrop } from "./web.js";
 
 const vscode = acquireVsCodeApi();
 
@@ -19,10 +20,13 @@ const vscode = acquireVsCodeApi();
 const waiting = new Map();
 let lastId = 0;
 let documentVersion = 0;
+let command = null;
 
 window.addEventListener("message", (event) => {
   const answer = event.data;
-  if (!answer || answer.rnl !== 1 || typeof answer.id !== "number") return;
+  if (!answer || answer.rnl !== 1) return;
+  if (answer.command === "toggle-minimal") { command?.(answer.command); return; }
+  if (typeof answer.id !== "number") return;
   const call = waiting.get(answer.id);
   if (!call) return;
   waiting.delete(answer.id);
@@ -48,11 +52,46 @@ const api = (route, { method = "GET", body, bytes } = {}) =>
     ...(body !== undefined ? { body } : {}), ...(bytes !== undefined ? { bytes: buffer(bytes) } : {}) });
 
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
+const DROP_TYPES = ["application/vnd.code.uri-list", "text/uri-list"];
+const browse = (url) => ask("browse", { url });
+
+document.addEventListener("click", (event) => {
+  if (event.defaultPrevented) return;
+  const anchor = event.target?.closest?.("a[href]");
+  if (!anchor || !/^https?:/.test(anchor.href) || anchor.origin === new URL(document.baseURI).origin) return;
+  event.preventDefault();
+  void browse(anchor.href).catch(async (error) => {
+    const [{ inform }, { m }] = await Promise.all([import("../dialog.js"), import("../i18n.js")]);
+    await inform({ title: m("Open"), paragraphs: [m`The page could not be opened: ${error.message || error}.`, anchor.href] });
+  });
+});
 
 /** @type {import("../shell.js").Shell} */
 const machine = await machineShell({
   api,
   file: (path, again) => ask("file", { path, again: again === true }),
+  newWindow: (session, file) => ask("new-window", { session: JSON.stringify(session), ...(file === undefined ? {} : { file }) }),
+  async initialSession() {
+    const data = await ask("initial-session");
+    return data ? JSON.parse(data) : null;
+  },
+  onOpen(open) {
+    useHostDrop({
+      hasFiles: (transfer) => DROP_TYPES.some((type) => [...transfer.types].includes(type)),
+      async open(transfer) {
+        // The drag data is available only during this event.
+        const list = DROP_TYPES.map((type) => transfer.getData(type)).find(Boolean);
+        const [{ inform }, { m }] = await Promise.all([import("../dialog.js"), import("../i18n.js")]);
+        try {
+          const path = list ? await ask("drop", { list }) : null;
+          if (path) await open(path);
+          else await inform({ title: m("Open"), paragraphs: [m("VS Code did not provide the path of the dropped file. Use File › Open File instead.")] });
+        } catch (error) {
+          await inform({ title: m("Open"), paragraphs: [m`The dropped files could not be read: ${error.message || error}`] });
+        }
+      },
+    });
+  },
   encodeLike: async (path, text) => new Uint8Array(await ask("encode-like", { path, text })),
   // VS Code's own dialogs, which start in `start` and say where the user chose
   async choose({ kind, start, name, title, action, purpose, remember }) {
@@ -72,6 +111,10 @@ let sentEdits = null;
 /** @type {import("../shell.js").Shell} */
 export default {
   ...machine,
+  readClipboard: () => ask("clipboard"),
+  browse,
+  updatePageOnly: true,
+  onCommand(handler) { command = handler; },
   syncEdits(entry, files) {
     if (sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
       && files.every((file, i) => {

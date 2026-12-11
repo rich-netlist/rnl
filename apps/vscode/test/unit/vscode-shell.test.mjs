@@ -9,6 +9,7 @@ test("revert stays pending if the page becomes busy while loading its handlers",
   };
   const modules = {
     "./machine.js": 'export async function machineShell({ api }) { return { fileChanges: () => api("api/changes") }; }',
+    "./web.js": "export const useHostDrop = () => {};",
     "../dialog.js": "export const modal = () => false;",
     "../open.js": "export const isLoading = () => globalThis.revertTest.loading;",
     "../editor.js": `
@@ -28,6 +29,7 @@ test("revert stays pending if the page becomes busy while loading its handlers",
   });
   globalThis.revertTest = mock;
   globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
   globalThis.acquireVsCodeApi = () => ({
     postMessage({ id, documentVersion }) {
       mock.versions.push(documentVersion);
@@ -55,6 +57,7 @@ test("revert stays pending if the page becomes busy while loading its handlers",
     hooks.deregister();
     delete globalThis.acquireVsCodeApi;
     delete globalThis.window;
+    delete globalThis.document;
     delete globalThis.revertTest;
   }
 });

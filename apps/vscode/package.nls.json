@@ -3,7 +3,9 @@
   "viewer.displayName": "RNL Viewer",
   "command.openInViewer": "Open in Viewer",
   "command.openInViewerToSide": "Open in Viewer to the Side",
+  "command.toggleMinimal": "Toggle Minimal Mode",
   "config.path": "Folders to search for netlists and packages. Paths can be absolute or relative to the workspace folder of the netlist.",
   "untrustedWorkspace.description": "Workspace PATH settings require trust because they can name folders outside the workspace.",
-  "config.reloadOnChange": "Read a netlist shown in the RNL Viewer again at once when it changes on disk, as when an agent writes it. When off, the viewer's own choice applies (File › Reload Changed Files Automatically)."
+  "config.reloadOnChange": "Read a netlist shown in the RNL Viewer again at once when it changes on disk, as when an agent writes it. When off, the viewer's own choice applies (File › Reload Changed Files Automatically).",
+  "config.startMinimal": "Open new RNL Viewer tabs in Minimal Mode. The Toggle Minimal Mode command changes the current tab."
 }

@@ -40,6 +40,7 @@
     "virtualWorkspaces": false
   },
   "main": "./dist/extension.js",
+  "activationEvents": ["onUri"],
   "contributes": {
     "customEditors": [
       {
@@ -95,6 +96,12 @@
         "category": "RNL",
         "title": "%command.openInViewerToSide%",
         "icon": "$(open-preview)"
+      },
+      {
+        "command": "rnl.toggleMinimal",
+        "category": "RNL",
+        "title": "%command.toggleMinimal%",
+        "enablement": "activeCustomEditorId == 'rnl.viewer'"
       }
     ],
     "menus": {
@@ -127,6 +134,12 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "%config.reloadOnChange%"
+        },
+        "rnl.startMinimal": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "%config.startMinimal%"
         }
       }
     }
