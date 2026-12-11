@@ -123,16 +123,18 @@ test('an instance of a module opens its ports and its instances, each with its l
   await expect.poll(() => page.evaluate(() => window.viewer.doc.objects[window.viewer.selected]?.name)).toBe('I1');
 });
 
-test('a module picked in the index opens as the root of the path, and the file of modules opened shows its first', async ({ page }) => {
+test('a module picked in the index opens under the entry\'s top level, and a file of modules opened shows its first', async ({ page }) => {
   await open(page);
   await page.locator('#tab-hierarchy').click();
   await page.locator('#index .index-row:not(.top)', { hasText: 'gain' }).click();
   await idle(page);
-  expect(await shown(page)).toEqual({ file: 'a.va', module: 'gain', kind: 'Verilog-A module', path: ['gain'] });
+  expect(await shown(page)).toEqual({ file: 'a.va', module: 'gain', kind: 'Verilog-A module', path: ['top.scs', 'gain'] });
   await expect(page.locator('#index .index-row.current .name')).toHaveText('gain');
-  // the file of modules opened from the netlist pane: its first module
-  await page.locator('#index .index-row.top').click();
+  // returning via the up button goes back to the netlist's top level
+  await page.locator('#up').click();
   await idle(page);
+  expect(await shown(page)).toMatchObject({ file: 'top.scs', module: null, path: ['top.scs'] });
+  // the file of modules opened from the netlist pane: its first module
   await page.evaluate(() => import('./navigation.js').then(n => n.navigate({ file: window.viewer.doc.files.findIndex(f => f.path === 'b.va') })));
   await idle(page);
   expect(await shown(page)).toEqual({ file: 'b.va', module: 'amp', kind: 'Verilog-A module', path: ['amp'] });

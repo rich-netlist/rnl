@@ -15,7 +15,7 @@ import { clearSelection, select } from "./selection.js";
 import { revealDefinition } from "./text.js";
 import { navigate } from "./navigation.js";
 import { currentSource } from "./open.js";
-import { fileView, sameEntry, sameSource, sourceKey } from "./visit-source.js";
+import { entrySource, fileView, sameEntry, sameSource, sourceKey } from "./visit-source.js";
 import { boundSource, unitLabel } from "./units.js";
 import { levelTree, localLevel, previewModules } from "./level-tree.js";
 import { $, span } from "./util.js";
@@ -110,7 +110,43 @@ function key(p) {
   return JSON.stringify(p.map(s => [sourceKey(s.entry || currentSource()), s.title || doc.levels[s.level]?.title, s.via]));
 }
 
-const same = (a, b) => a.length === b.length && a.every((s, k) => s.level === b[k].level && s.via === b[k].via);
+const same = (a, b) => a.length === b.length && a.every((s, k) =>
+  s.level === b[k].level && s.via === b[k].via && sameSource(s.entry || currentSource(), b[k].entry || currentSource()));
+
+/** The entry's top level as the first step of a path when the document has one; null otherwise. */
+function topStep() {
+  if (!doc) return null;
+  if (doc.outline) {
+    const top = doc.outline.levels[0];
+    if (!top || !top.circuit) return null;
+    const entry = entrySource(currentSource());
+    const local = sameSource(entry, currentSource()) ? localLevel(0) : -1;
+    return { level: local, title: top.title, entry, via: null };
+  }
+  const top = doc.levels[0];
+  if (!top || top.kind !== "file") return null;
+  return { level: 0, title: top.title, entry: currentSource(), via: null };
+}
+
+/** Whether local level `level` of `doc` is a subcircuit (not a file top level). */
+const isSubcircuit = (level) => doc?.levels[level]?.kind === "subckt";
+
+/** The default path for local level `level`: under the entry's top level when `level` is a subcircuit. */
+function defaultPath(level) {
+  const step = { level, title: doc.levels[level].title, entry: currentSource(), via: null };
+  const top = isSubcircuit(level) ? topStep() : null;
+  return top ? [top, step] : [step];
+}
+
+/** Path steps to open local level `level` directly, keeping the entry's top level above a subcircuit. */
+function directRoute(level, options = {}) {
+  const step = options.here ? { level, via: null, entry: currentSource() } : { level, via: null };
+  const file = doc.levels[level]?.lines?.[0] ?? 0;
+  const ownEntry = !!options.here || !!doc.outline || file === 0
+    || sameSource(shell.sourceForFile?.(currentSource(), doc, file), currentSource());
+  const top = !options.standalone && isSubcircuit(level) && ownEntry ? topStep() : null;
+  return top ? [top, step] : [step];
+}
 
 /** Keep the view of the level shown, for the path to it. */
 export function rememberView() {
@@ -139,10 +175,10 @@ export function commitNavigation({ path: next, via, selection, selectionUsage, r
   if (o >= 0) select(o, "ascend");
 }
 
-/** The path cut back to a level on it, or else a path that starts at the level. */
+/** The path cut back to a level on it, or else a path to the level under the entry's top level. */
 function cutTo(level) {
   const k = path.findLastIndex(s => sameSource(s.entry, currentSource()) && s.level === level);
-  return k >= 0 ? path.slice(0, k + 1) : [{ level, via: null }];
+  return k >= 0 ? path.slice(0, k + 1) : defaultPath(level);
 }
 
 /**
@@ -214,7 +250,8 @@ function descendBound(o, bound, options) {
 export function backTo(depth, options) {
   if (depth < 0 || depth >= path.length - 1) return;
   if (!options?.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
-  return navigate({ path: path.slice(0, depth + 1), via: path[depth + 1].via }, options);
+  const via = path[depth + 1].via;
+  return navigate({ path: path.slice(0, depth + 1), ...(via === null ? { selection: null } : { via }) }, options);
 }
 
 /** Go one level up the path; at its root, nothing. */
@@ -224,10 +261,10 @@ export function ascend(options) {
 
 /** Show a level reached otherwise than through an instance, such as by an object of it in the text. */
 export function goTo(level, selection, options) {
-  return navigate({ path: [{ level, via: null }], selection, selectionUsage: options?.usage }, options);
+  return navigate({ path: directRoute(level, options), selection, selectionUsage: options?.usage }, options);
 }
 
-/** A tree pick is a new visit head, not a descent through its displayed ancestors. */
+/** A tree pick opens its level under the entry's top level, not as a descent through its displayed ancestors. */
 export function enterRow(row, options = {}) {
   const { nodes, top } = levelTree();
   const [start, ...rest] = row.split("/");
@@ -241,38 +278,44 @@ export function enterRow(row, options = {}) {
 }
 
 /**
- * Show a level by its host level as the root of the path, as `enterRoot` does: one of the Document shown, or, for a
- * shell that reads the file shown alone, one of another file, in that file's view.
+ * Show a level by its host level under the entry's top level (or at the top level itself), as `enterRoot` does:
+ * one of the Document shown, or, for a shell that reads the file shown alone, one of another file, in that file's view.
  */
 export function enterHost(host, options = {}) {
   const level = localLevel(host);
   if (level >= 0) return enterRoot(level, options);
-  const node = levelTree()?.nodes[host];
+  const tree = levelTree();
+  const node = tree?.nodes[host];
+  const top = !options.standalone && host !== tree?.top ? topStep() : null;
+  const step = { title: node?.title, via: null };
+  const route = top ? [top, step] : [step];
   if (node?.module && previewModules()) {
     if (!options.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
-    return navigate({ path: [{ title: node.title, via: null }], reveal: true }, options);
+    return navigate({ path: route, reveal: true }, options);
   }
   if (!node || node.file === null || !doc.outline) return;
   if (!options.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
-  return navigate({ source: viewOfFile(node.file), path: [{ title: node.title, via: null }], reveal: true }, options);
+  return navigate({ source: viewOfFile(node.file), path: route, reveal: true }, options);
 }
 
 /**
- * Show a level as the root of the path, as the subcircuit index does: a subcircuit defined in an
- * included file opens that file, as a document of its own; with `options.here` it is shown in the
- * document shown, with all it includes, as a level named by a manifest or an embedding page is.
+ * Show a level directly (as the subcircuit index or entry page does), keeping the entry's top level as the first
+ * segment for a subcircuit so the user can return to it: a subcircuit defined in an included file opens that file as
+ * a document of its own unless `options.here` keeps it in the current document, and `options.standalone` leaves out
+ * the top-level prefix (for embedded single-subcircuit views).
  */
 export function enterRoot(level, options = {}) {
   // a phone shows the drawing also for the level it shows already
   if (!options.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
-  if (same([{ level, via: null }], path) && !options.newWindow) return;
-  const step = options.here ? { level, via: null, entry: currentSource() } : { level, via: null };
-  return navigate({ path: [step], reveal: true }, options);
+  const route = directRoute(level, options);
+  if (same(route, path) && !options.newWindow) return;
+  return navigate({ path: route, reveal: true }, options);
 }
 
 /**
  * The tree row of the path shown when it starts at the top level, as "0/1/0", or at a subcircuit
- * that the top level does not call, as "r3/0"; otherwise null.
+ * that the top level does not call (directly or under the top-level anchor with `via: null`), as
+ * "r3/0"; otherwise null.
  */
 export function pathRow() {
   // the visits of this document: of this source, or of any view of its entry when the shell reads the file shown alone
@@ -282,10 +325,16 @@ export function pathRow() {
   const { nodes, top } = levelTree();
   const titled = (s) => nodes.findIndex((n, h) => n && n.title === s.title && (h === top || uncalledRoots().includes(h)));
   const shown = (s) => sameSource(s.entry, currentSource()) && s.level >= 0;
-  let host = shown(local[0]) ? doc.levels[local[0].level]?.host : titled(local[0]);
+  const hostOf = (s) => (shown(s) ? doc.levels[s.level]?.host : titled(s));
+  let start = 0;
+  let host = hostOf(local[0]);
+  if (host === top && local.length > 1 && local[1].via === null) {
+    start = 1;
+    host = hostOf(local[1]);
+  }
   if (host !== top && !uncalledRoots().includes(host)) return null;
   const row = [host === top ? "0" : rootPath(host)];
-  for (let d = 1; d < local.length; d++) {
+  for (let d = start + 1; d < local.length; d++) {
     const s = local[d];
     const k = nodes[host]?.children.findIndex(c => c.instance === s.via && c.host !== null &&
       (shown(s) ? c.host === doc.levels[s.level]?.host : nodes[c.host]?.title === s.title)) ?? -1;
@@ -307,7 +356,7 @@ export function restorePath(named, level) {
     level: !s.entry || sameSource(s.entry, currentSource()) ? levelNamed(s.title) : -1 }));
   const found = next.length && next.at(-1).level === level
     && next.every(s => !sameSource(s.entry, currentSource()) || s.level >= 0);
-  setPath(found ? next : [{ level, title: doc.levels[level].title, entry: currentSource(), via: null }]);
+  setPath(found ? next : defaultPath(level));
 }
 
 // ------------------------------------------------------------------ the bar above the drawing

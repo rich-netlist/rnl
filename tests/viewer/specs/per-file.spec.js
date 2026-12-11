@@ -89,17 +89,20 @@ test('entering a subcircuit of another file reads that file in the context of th
   await expect.poll(() => page.evaluate(() => window.viewer.doc.objects[window.viewer.selected]?.name)).toBe('X1');
 });
 
-test('a level of another file picked in the index is that file\'s reading, as the root of the path', async ({ page }) => {
+test('a level of another file picked in the index is that file\'s reading, under the entry\'s top level', async ({ page }) => {
   await open(page);
   await page.locator('#tab-hierarchy').click();
   await page.locator('#index .index-row:not(.top)', { hasText: 'leaf' }).click();
   await idle(page);
-  expect(await shown(page)).toMatchObject({ file: 'leaf.inc', entry: 'top.sp', levels: ['leaf'], level: 'leaf', path: ['leaf'] });
+  expect(await shown(page)).toMatchObject({ file: 'leaf.inc', entry: 'top.sp', levels: ['leaf'], level: 'leaf', path: ['top.sp', 'leaf'] });
   await expect(page.locator('#index .index-row.current .name')).toHaveText('leaf');
-  // and a level of the entry's own file, from there: the entry's reading
+  // and a level of the entry's own file, from there: the entry's reading, still under the top level
   await page.locator('#index .index-row:not(.top)', { hasText: /^t/ }).click();
   await idle(page);
-  expect(await shown(page)).toMatchObject({ file: 'top.sp', level: 't', path: ['t'] });
+  expect(await shown(page)).toMatchObject({ file: 'top.sp', level: 't', path: ['top.sp', 't'] });
+  await page.locator('#up').click();
+  await idle(page);
+  expect(await shown(page)).toMatchObject({ file: 'top.sp', level: 'top.sp', path: ['top.sp'] });
 });
 
 /** What the readings kept say of themselves (file-reading.js, result-cache.js `stats`). */

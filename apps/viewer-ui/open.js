@@ -73,7 +73,17 @@ export async function openSource(source, keep, edited, fresh = false, navigation
   let toRoot = null;
   const onlyRoot = !keep && !edited && !navigation && !signal ? (root) => {
     source = fileView(opened, root.file);
-    toRoot = { entry: source, path: [{ title: root.title, via: null, entry: source }], level: root.title, select: null, reveal: true, netlist: false };
+    toRoot = {
+      entry: source,
+      path: [
+        { title: root.top, via: null, entry: opened },
+        { title: root.title, via: null, entry: source },
+      ],
+      level: root.title,
+      select: null,
+      reveal: true,
+      netlist: false,
+    };
   } : undefined;
   let d;
   try {
@@ -435,8 +445,8 @@ function showDocument(before, navigation) {
   }
   const wanted = before?.level || navigation?.level;
   const kept = wanted ? levelNamed(wanted) : -1;
-  // the level it was, else the top level, or, when that has no objects, the first subcircuit that
-  // nothing calls, with a line that says so
+  // the level it was, else the top level, or, when that has no objects and there is only one
+  // subcircuit that nothing calls, that subcircuit, with a line that says so
   const start = kept >= 0 ? { level: kept, note: "" } : startLevel();
   // the path by the names of its levels and instances, or else one that starts at the level
   restorePath(before?.path || navigation?.path || [], start.level);

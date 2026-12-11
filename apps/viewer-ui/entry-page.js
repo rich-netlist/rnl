@@ -1,15 +1,15 @@
 import { append, m, setAttr, setText } from "./i18n.js";
-// The entry page: an entry that only includes other files, read alone (a shell with `reader`), has an empty top level,
-// and the subcircuits that nothing calls are in the other files (roots.js). In place of the empty drawing, a card says
-// so and lists those subcircuits, each with its symbol, the file that defines it, its instances, and whether its file's
-// reading is kept, else how long it took the last time (file-reading.js `fileSummaries`); a click opens it, as the index does.
-// With one alone, a file opened opens it at once. When the outline tells so (roots.js `onlyRootOf`), its file is read in
-// place of the entry's and no card shows; otherwise the card shows meanwhile, with no symbols: they are not read for it.
+// The entry page: an entry whose top level has no objects and whose document has subcircuits that nothing calls
+// (roots.js) shows a card in place of the empty drawing listing those subcircuits, each with its symbol, the file that
+// defines it, its instances, and (for files read alone) whether its file's reading is kept, else how long it took the
+// last time (file-reading.js `fileSummaries`); a click opens it under the top level so the user can return. With one
+// alone, a file opened opens it at once. When the outline tells so (roots.js `onlyRootOf`), its file is read in place
+// of the entry's and no card shows; otherwise the card shows meanwhile, with no symbols: they are not read for it.
 
 import { current, doc } from "./state.js";
 import { fileSummaries, readsByFile } from "./file-reading.js";
 import { levelTree, localLevel } from "./level-tree.js";
-import { uncalledRoots } from "./roots.js";
+import { uncalledCircuitRoots } from "./roots.js";
 import { enterHost } from "./subcircuits.js";
 import { portSymbol } from "./module-view.js";
 import { colourDrawing } from "./background.js";
@@ -27,14 +27,14 @@ export function setOpensOnlyRoot(on) {
 }
 
 /**
- * The host levels the entry page lists for the level `level` of the Document shown: the subcircuits nothing calls, of
- * other files, when it is the empty top level of an entry read alone; none otherwise.
+ * The host levels the entry page lists for the level `level` of the Document shown: the subcircuits nothing calls
+ * (excluding Verilog-A modules) when `level` is the empty top level of the entry; none otherwise.
  */
 function entryRoots(level) {
   const top = doc?.levels[level];
-  if (!doc?.outline || level !== 0 || !top || !top.empty || top.unplaced?.length || doc.file !== doc.outline.files[0]?.path) return [];
-  const { nodes } = levelTree();
-  return uncalledRoots().filter((h) => nodes[h] && !nodes[h].module && localLevel(h) < 0);
+  if (!top || level !== 0 || top.kind !== "file" || !top.empty || top.unplaced?.length) return [];
+  if (doc.outline && doc.file !== doc.outline.files[0]?.path) return [];
+  return uncalledCircuitRoots();
 }
 
 /** Show the entry page in place of the empty drawing of the level `level`, when it is one; false otherwise. */
@@ -42,13 +42,20 @@ export function showEntryPage(level) {
   const roots = entryRoots(level);
   if (roots.length === 0) return false;
   const { nodes } = levelTree();
+  const entryPath = doc.outline?.files[0]?.path ?? doc.files[0]?.path ?? doc.file;
+  const entryName = doc.outline?.files[0]?.name ?? doc.files[0]?.name ?? doc.file ?? doc.name;
+  const includedOnly = roots.every((h) => nodes[h].file !== null && nodes[h].file !== entryPath);
   card.replaceChildren();
   const heading = document.createElement("div");
   heading.className = "entry-heading";
-  setText(heading, m`${doc.outline.files[0].name ?? doc.file} only includes other files`);
+  setText(heading, includedOnly ? m`${entryName} only includes other files` : m`${entryName} has no top-level circuit`);
   const note = document.createElement("p");
   note.className = "entry-note";
-  setText(note, roots.length === 1 ? m`Opening ${nodes[roots[0]].title}, which nothing calls.` : m("Open one of the subcircuits that nothing calls:"));
+  setText(note, roots.length === 1 && opensOnlyRoot
+    ? m`Opening ${nodes[roots[0]].title}, which nothing calls.`
+    : roots.length === 1
+      ? m("Open the subcircuit that nothing calls:")
+      : m("Open one of the subcircuits that nothing calls:"));
   const list = document.createElement("div");
   list.className = "entry-roots";
   const items = new Map();
@@ -62,26 +69,34 @@ export function showEntryPage(level) {
   // (a root opened at once needs no symbol, nor the core to read its file for one)
   unsummarized = null;
   if (!(roots.length === 1 && opensOnlyRoot)) void summarize(roots, items);
-  else unsummarized = { shown: doc, roots, items };
+  else unsummarized = { shown: doc, roots, items, note };
   return true;
 }
 
 /** The row of a root: a button with its symbol, its title, its file, its instances, and where its status goes. */
 function rootItem(host) {
   const node = levelTree().nodes[host];
-  const level = doc.outline.levels[host];
+  const outlineLevel = doc.outline?.levels[host];
+  const local = localLevel(host);
+  const docLevel = local >= 0 ? doc.levels[local] : null;
+  const ports = outlineLevel?.ports ?? docLevel?.ports ?? [];
+  const instances = outlineLevel
+    ? outlineLevel.instances
+    : doc.objects.filter((o) => o.level === host && o.kind === "instance").length;
   const row = document.createElement("button");
   row.type = "button";
   row.className = "entry-root";
   row.dataset.level = String(host);
   const thumb = document.createElement("span");
   thumb.className = "entry-symbol";
-  append(thumb, portSymbol(level.ports));
+  const ownSymbol = docLevel?.symbol !== null && docLevel?.symbol !== undefined ? doc.symbols?.[docLevel.symbol] : null;
+  const svg = ownSymbol && !ownSymbol.default && ownSymbol.svg ? drawn(ownSymbol.svg) : null;
+  append(thumb, svg ?? portSymbol(ports));
   const text = document.createElement("span");
   text.className = "entry-text";
   const status = span("entry-status", "");
   append(text, span("entry-title", node.title), span("entry-file", node.file ?? ""),
-    span("entry-instances", level.instances === 1 ? m("1 instance") : m`${level.instances} instances`), status);
+    span("entry-instances", instances === 1 ? m("1 instance") : m`${instances} instances`), status);
   append(row, thumb, text);
   setAttr(row, "title", m`Open ${node.title}`);
   row.addEventListener("click", (e) => enterHost(host, { newWindow: e.shiftKey }));
@@ -91,13 +106,15 @@ function rootItem(host) {
 /** Fill in the symbols the roots give themselves, and the state of their files' readings, when they are known. */
 async function summarize(roots, items) {
   if (!readsByFile()) return;
+  const remote = roots.filter((h) => localLevel(h) < 0);
+  if (remote.length === 0) return;
   const shown = doc;
   const { nodes } = levelTree();
-  const files = [...new Set(roots.map((h) => nodes[h].file).filter((f) => f !== null))];
+  const files = [...new Set(remote.map((h) => nodes[h].file).filter((f) => f !== null))];
   let summaries;
   try { summaries = await fileSummaries(files); } catch { return; }
   if (doc !== shown || card.hidden) return;
-  for (const host of roots) {
+  for (const host of remote) {
     const s = summaries[nodes[host].file];
     const item = items.get(host);
     if (!s || !item) continue;
@@ -145,7 +162,10 @@ export function openOnlyRoot() {
 export function summarizeShown() {
   const left = unsummarized;
   unsummarized = null;
-  if (left && left.shown === doc && !card.hidden) void summarize(left.roots, left.items);
+  if (left && left.shown === doc && !card.hidden) {
+    if (left.note && left.roots.length === 1) setText(left.note, m("Open the subcircuit that nothing calls:"));
+    void summarize(left.roots, left.items);
+  }
 }
 
 // the card is no drawing: the wheel scrolls it, and a press or a double click on it is not one on the drawing
