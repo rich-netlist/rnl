@@ -21,11 +21,24 @@ const waiting = new Map();
 let lastId = 0;
 let documentVersion = 0;
 let command = null;
+let agentAnswer = null;
+let generation = null;
 
 window.addEventListener("message", (event) => {
   const answer = event.data;
   if (!answer || answer.rnl !== 1) return;
   if (answer.command === "toggle-minimal") { command?.(answer.command); return; }
+  if (typeof answer.agentId === "number") {
+    if (!agentAnswer || answer.generation !== generation) return;
+    const reply = { rnl: 1, agentId: answer.agentId, generation };
+    vscode.postMessage({ ...reply, kind: "agent-accepted" });
+    void agentAnswer(answer.request).then((value) => {
+      vscode.postMessage({ ...reply, kind: "agent-answer", answer: value });
+    }).catch(() => {
+      vscode.postMessage({ ...reply, kind: "agent-answer", answer: { ok: false, reason: "failed", message: "The viewer could not answer the command." } });
+    });
+    return;
+  }
   if (typeof answer.id !== "number") return;
   const call = waiting.get(answer.id);
   if (!call) return;
@@ -93,6 +106,7 @@ const machine = await machineShell({
     });
   },
   encodeLike: async (path, text) => new Uint8Array(await ask("encode-like", { path, text })),
+  chooseAgent: (path, { kind, purpose }, overwrite) => ask("choose-agent", { path, dialog: kind, purpose, overwrite }),
   // VS Code's own dialogs, which start in `start` and say where the user chose
   async choose({ kind, start, name, title, action, purpose, remember }) {
     // Translate Message objects before postMessage loses their prototype.
@@ -115,6 +129,12 @@ export default {
   browse,
   updatePageOnly: true,
   onCommand(handler) { command = handler; },
+  onAgentControl(answer) {
+    agentAnswer = answer;
+    generation = crypto.randomUUID();
+    vscode.postMessage({ rnl: 1, kind: "agent-ready", generation });
+    window.addEventListener("pagehide", () => vscode.postMessage({ rnl: 1, kind: "agent-closed", generation }), { once: true });
+  },
   syncEdits(entry, files) {
     if (sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
       && files.every((file, i) => {

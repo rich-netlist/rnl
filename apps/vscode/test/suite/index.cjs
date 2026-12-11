@@ -58,6 +58,59 @@ async function siblingTab(uri, open) {
 }
 
 const tests = {
+  async "agent commands, token links and the loopback client reach the Viewer only after opt-in"() {
+    const uri = file("proj/sim/agent-view.sp");
+    fs.writeFileSync(uri.fsPath, fs.readFileSync(file("proj/sim/top.sp").fsPath));
+    const api = await extensionApi();
+    const state = (target) => vscode.commands.executeCommand("rnl.viewer.state", target);
+    const run = (command, args, target) => vscode.commands.executeCommand("rnl.viewer.run", command, args, target);
+    assert.equal(api.controlInfo(), null);
+    assert.equal((await state()).ok, false);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await api.probes.until(uri.fsPath, drawn);
+    await vscode.commands.executeCommand("rnl.startAgentControl");
+    const info = api.controlInfo();
+    assert.ok(info);
+    assert.deepEqual(api.controlEnvironment(), { token: info.token, address: info.address });
+    const http = async (body, token = info.token) => {
+      const response = await fetch(info.address, { method: "POST", headers: {
+        "Content-Type": "application/json", "X-RNL-Control": token,
+      }, body: JSON.stringify(body) });
+      return { status: response.status, value: await response.json() };
+    };
+    try {
+      const ready = await state(uri);
+      assert.equal(ready.ok, true, JSON.stringify(ready));
+      assert.equal(ready.result.minimal, false);
+      assert.equal((await run("toggle-minimal", {}, uri)).ok, true);
+      const held = await http({ state: true });
+      assert.equal(held.status, 200);
+      assert.equal(held.value.result.minimal, true);
+      assert.equal((await http({ state: true }, "invalid")).status, 403);
+      const list = await http({ list: true });
+      assert.ok(list.value.result.some(({ id }) => id === "toggle-minimal"));
+      const link = (token) => vscode.Uri.parse(`${vscode.env.uriScheme}://rich-netlist.rnl-viewer/run?token=${token}&command=toggle-minimal`);
+      await assert.rejects(api.handleUri(link("invalid")), /control link was refused/);
+      assert.equal((await api.handleUri(link(info.token))).ok, true);
+      assert.equal((await state()).result.minimal, false);
+      assert.equal((await run("load-clipboard", {}, uri)).reason, "refused");
+      const svg = file("proj/sim/agent-output.svg").fsPath;
+      fs.writeFileSync(svg, "existing");
+      const denied = await http({ command: "export-svg", args: { path: svg } });
+      assert.equal(denied.value.reason, "exists", JSON.stringify(denied.value));
+      assert.equal(fs.readFileSync(svg, "utf8"), "existing");
+      const saved = await http({ command: "export-svg", args: { path: svg, overwrite: true } });
+      assert.equal(saved.value.ok, true, JSON.stringify(saved.value));
+      assert.match(fs.readFileSync(svg, "utf8"), /<svg\b/);
+    } finally {
+      await vscode.commands.executeCommand("rnl.stopAgentControl");
+    }
+    assert.equal(api.controlInfo(), null);
+    assert.deepEqual(api.controlEnvironment(), { token: undefined, address: undefined });
+    await assert.rejects(http({ state: true }));
+    assert.equal((await state()).ok, false);
+  },
+
   async "a netlist opens in the viewer, which draws it with the files it includes, and meets no refusal"() {
     const top = file("proj/sim/top.sp");
     await vscode.commands.executeCommand("vscode.openWith", top, "rnl.viewer");

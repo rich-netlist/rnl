@@ -25,6 +25,23 @@ Set **`rnl.startMinimal`** to start new viewer tabs in Minimal Mode. **RNL: Togg
 
 Use `vscode://rich-netlist.rnl-viewer/open?file=<encoded absolute path>`. Use the editor's URI scheme in place of `vscode` if it differs. Encode the entire path as one query value. The link opens an existing file to the side. The file must already be readable through the workspace or an open viewer's grants. The link performs no writes. See the [tools reference](../../skills/rnl/references/tools.md#the-vs-code-viewer).
 
+### Control the Viewer from an agent
+
+In a trusted workspace, run **RNL: Start Agent Control** from the Command Palette. Control is off by default and starts only for the current extension session. Open a Viewer tab, then open a new integrated terminal. The extension provides the control address in `RNL_VIEWER_CONTROL_URL` and its session token in `RNL_VIEWER_CONTROL`.
+
+```sh
+rnl-viewer --control "$RNL_VIEWER_CONTROL_URL" --list
+rnl-viewer --control "$RNL_VIEWER_CONTROL_URL" --state
+```
+
+`rnl-viewer-local --control` accepts the same arguments. **RNL: Copy Agent Control Address** copies the address and token for an external terminal or agent. In Remote SSH, WSL or a container, the address is loopback on the machine running the extension host. **RNL: Stop Agent Control** closes the listener, removes the terminal environment entries, and invalidates the token. A command already delivered to the Viewer can finish there.
+
+- Extensions can call `rnl.viewer.run(id, args, uri?)`, `rnl.viewer.state(uri?)` or `rnl.viewer.list(uri?)`. Omit the Viewer tab's VS Code URI to use the active Viewer or a visible Viewer beside the active editor. Each command returns the Viewer API's result.
+- For a one-way link, use `vscode://rich-netlist.rnl-viewer/run?token=TOKEN&command=ID&args=JSON`. Substitute the editor's URI scheme as needed. Keep `args` last and URI-encode its JSON value. The token is required and the `args` field is optional. The link executes through the same command permissions as other control requests.
+- HTTP clients use the [Viewer control protocol](../viewer-ui/README.md#the-agent-api) on `127.0.0.1`. Requests need the `X-RNL-Control` token. The listener takes at most 10 commands per second, holds up to 16 queued or running requests, and limits request bodies to 1 MiB. A pending request can be queried by ID after 60 seconds. The result is kept for 60 seconds after the command finishes.
+
+Agents use the same permissions as the Viewer command table. Paths must be visible and within existing grants. Supplying a path does not give access to another folder, and replacing a file requires `overwrite: true`.
+
 ## What it reads
 
 The extension reads the files for the viewer as the local viewer does ([`crates/rnl-viewer-serve`](../../crates/rnl-viewer-serve/src/files.rs)), and nothing else:

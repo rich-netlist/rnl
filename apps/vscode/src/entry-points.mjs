@@ -13,7 +13,7 @@ export function uriFile(uri, scheme, authority) {
   return absoluteFile(uri.query.slice("file=".length));
 }
 
-function absoluteFile(file) {
+export function absoluteFile(file) {
   const root = path.parse(file).root;
   if (!path.isAbsolute(file) || file.includes("\0") || (process.platform === "win32"
     && (root.length < 3 || /^[\\/]{2}[.?][\\/]/.test(file) || file.slice(root.length).includes(":")))) {

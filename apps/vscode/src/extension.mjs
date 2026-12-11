@@ -11,6 +11,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
+import { AgentControl, uriCommand } from "./agent-control.mjs";
+import { AgentPage } from "./agent-page.mjs";
 import { Host } from "./host.mjs";
 import { allowedFile, uriFile } from "./entry-points.mjs";
 import { ViewerDocument } from "./document.mjs";
@@ -29,8 +31,11 @@ const PAGE = "dist/page";
 /** The public packages bundled with the extension, when its build has them. */
 const PACKAGES = "dist/public-packages";
 const SESSION_QUERY = "rnl-session=";
+const CONTROL_TOKEN = "RNL_VIEWER_CONTROL";
+const CONTROL_ADDRESS = "RNL_VIEWER_CONTROL_URL";
 
 let settings = null;
+let stopAgentControl = null;
 
 /** The user's settings of the viewer, in the extension's global storage, read once. */
 function viewerSettings(context) {
@@ -123,6 +128,7 @@ class ViewerProvider {
   onDidChangeCustomDocument = this.changes.event;
   documents = new Map();
   panels = new Map();
+  agentPages = new Map();
   launches = new Map();
 
   constructor(context, probes) {
@@ -206,6 +212,19 @@ class ViewerProvider {
     return this.panels.get(active.uri.toString())?.webview.postMessage({ rnl: 1, command: "toggle-minimal" });
   }
 
+  agentPage(uri) {
+    const ready = (key) => {
+      const page = this.agentPages.get(key);
+      return page?.ready ? page : null;
+    };
+    if (uri !== undefined) return uri instanceof vscode.Uri ? ready(uri.toString()) : null;
+    const active = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    if (active instanceof vscode.TabInputCustom && active.viewType === VIEW_TYPE) return ready(active.uri.toString());
+    // The user may be typing in an agent panel or in the text editor beside the Viewer.
+    const visible = [...this.panels].filter(([, panel]) => panel.visible);
+    return visible.map(([key]) => ready(key)).find(Boolean) ?? null;
+  }
+
   async resolveCustomEditor(document, panel) {
     const { context } = this;
     const pageDir = vscode.Uri.joinPath(context.extensionUri, ...PAGE.split("/"));
@@ -220,6 +239,9 @@ class ViewerProvider {
     const probeFile = existingGrants ? key : document.uri.fsPath;
     const disposables = [];
     this.panels.set(key, panel);
+    const agent = new AgentPage(panel.webview);
+    this.agentPages.set(key, agent);
+    disposables.push(agent);
     try {
       const roots = launch?.roots ?? await workspaceRoots();
       const initial = await (existingGrants ? allowedFile : chosenFile)(document.uri.fsPath, roots);
@@ -258,6 +280,7 @@ class ViewerProvider {
       disposables.push(panel.webview.onDidReceiveMessage(async (message) => {
         if (probes && message?.rnl === 1 && message.probe) return probes.told(probeFile, panel, message.probe);
         if (!message || message.rnl !== 1) return;
+        if (agent.receive(message)) return;
         if (message.kind === "edits") { document.sync(message); return; }
         if (typeof message.id !== "number") return;
         const answer = await host.answer(message);
@@ -281,6 +304,7 @@ class ViewerProvider {
       disposables.forEach((d) => d.dispose());
       this.documents.delete(key);
       this.panels.delete(key);
+      this.agentPages.delete(key);
       this.probes?.panels.delete(probeFile);
       this.probes?.states.delete(probeFile);
     });
@@ -369,7 +393,50 @@ async function openInViewer(uri, column) {
 export function activate(context) {
   const probes = context.extensionMode === vscode.ExtensionMode.Test ? new Probes() : null;
   const provider = new ViewerProvider(context, probes);
+  const control = new AgentControl({ page: (uri) => provider.agentPage(uri), trusted: () => vscode.workspace.isTrusted });
+  const terminal = context.environmentVariableCollection;
+  terminal.persistent = false;
+  const stop = () => {
+    control.stop();
+    terminal.delete(CONTROL_TOKEN);
+    terminal.delete(CONTROL_ADDRESS);
+  };
+  stop();
+  stopAgentControl = stop;
+  const start = async () => {
+    if (!vscode.workspace.isTrusted) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("RNL Viewer agent control requires a trusted workspace."));
+      return;
+    }
+    try {
+      await control.start();
+      const info = control.info();
+      if (!info) return;
+      terminal.replace(CONTROL_TOKEN, info.token);
+      terminal.replace(CONTROL_ADDRESS, info.address);
+      void vscode.window.showInformationMessage(vscode.l10n.t("RNL Viewer agent control is on. Open a new integrated terminal to use it."));
+    } catch {
+      void vscode.window.showWarningMessage(vscode.l10n.t("RNL Viewer could not start agent control."));
+    }
+  };
+  const copy = async () => {
+    const info = control.info();
+    if (!info) {
+      void vscode.window.showWarningMessage(vscode.l10n.t("Start RNL Viewer agent control first."));
+      return;
+    }
+    await vscode.env.clipboard.writeText(`control: ${info.address} token=${info.token}`);
+    void vscode.window.showInformationMessage(vscode.l10n.t("Copied the RNL Viewer control address and token."));
+  };
+  const handleUri = async (uri) => {
+    if (uri.path === "/run") {
+      const request = uriCommand(uri, vscode.env.uriScheme, context.extension.id, (token) => control.accepts(token));
+      return control.invoke(request);
+    }
+    return provider.openLink(uri);
+  };
   context.subscriptions.push(
+    { dispose: stop },
     provider.changes,
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, provider, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -378,9 +445,20 @@ export function activate(context) {
     vscode.commands.registerCommand("rnl.openInViewer", (uri) => openInViewer(uri, vscode.ViewColumn.Active)),
     vscode.commands.registerCommand("rnl.openInViewerToSide", (uri) => openInViewer(uri, vscode.ViewColumn.Beside)),
     vscode.commands.registerCommand("rnl.toggleMinimal", () => provider.toggleMinimal()),
+    vscode.commands.registerCommand("rnl.startAgentControl", start),
+    vscode.commands.registerCommand("rnl.copyAgentControlAddress", copy),
+    vscode.commands.registerCommand("rnl.stopAgentControl", stop),
+    vscode.commands.registerCommand("rnl.viewer.run", (command, args = {}, uri) => control.invoke({ command, args }, uri)),
+    vscode.commands.registerCommand("rnl.viewer.state", (uri) => control.invoke({ state: true }, uri)),
+    vscode.commands.registerCommand("rnl.viewer.list", (uri) => control.invoke({ list: true }, uri)),
     vscode.window.registerUriHandler({ async handleUri(uri) {
-      try { await provider.openLink(uri); }
-      catch (error) { void vscode.window.showWarningMessage(vscode.l10n.t("Could not open the RNL Viewer link: {0}", error.message)); }
+      try { await handleUri(uri); }
+      catch (error) {
+        // An invalid command link may contain credentials. Never relay it or its parse error.
+        const message = uri.path === "/run" ? vscode.l10n.t("The RNL Viewer control link was refused.")
+          : vscode.l10n.t("Could not open the RNL Viewer link: {0}", error.message);
+        void vscode.window.showWarningMessage(message);
+      }
     } }),
   );
   // (the extension's tests see what its pages show; nothing else is given anything)
@@ -389,7 +467,13 @@ export function activate(context) {
     backup: (uri, destination) => provider.backupCustomDocument(provider.documents.get(uri.toString()), { destination }),
     revert: (uri) => provider.revertCustomDocument(provider.documents.get(uri.toString())),
     openLink: (uri) => provider.openLink(uri),
+    controlInfo: () => control.info(),
+    controlEnvironment: () => ({ token: terminal.get(CONTROL_TOKEN)?.value, address: terminal.get(CONTROL_ADDRESS)?.value }),
+    handleUri,
   } : undefined;
 }
 
-export function deactivate() {}
+export function deactivate() {
+  stopAgentControl?.();
+  stopAgentControl = null;
+}

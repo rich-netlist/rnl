@@ -3,6 +3,7 @@ export function agentChoice() {
   let choice = null;
   return {
     get active() { return choice !== null; },
+    get overwrite() { return choice?.overwrite === true; },
     begin(path, overwrite) {
       choice = { path, overwrite: overwrite === true, used: false, exists: null };
     },

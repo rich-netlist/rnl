@@ -208,6 +208,47 @@ test("an explicitly opened workspace below a hidden prefix keeps its files acces
   assert.deepEqual(roots.list(), [workspace]);
 });
 
+test("agent paths use existing grants and agent outputs require explicit overwrite", async () => {
+  const dir = join(work, "agent-paths");
+  const sub = join(dir, "sub");
+  const hidden = join(dir, ".hidden.sp");
+  const top = join(dir, "top.sp");
+  const to = join(sub, "out.sp");
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(top, "* top\n.end\n");
+  writeFileSync(hidden, "* hidden\n");
+  writeFileSync(to, "* existing\n");
+  symlinkSync(sub, join(dir, "alias"), "junction");
+  symlinkSync(work, join(dir, "outside"), "junction");
+  const roots = new Roots();
+  await roots.allow(dir);
+  const settings = await Settings.open(join(dir, "settings.json"));
+  const host = new Host({ initial: top, roots, settings, watcher: new Watcher() });
+  const check = (file, kind) => host.api("api/agent-path", "POST", { path: pagePath(file), kind });
+  assert.deepEqual(await check(top, "file"), { path: pagePath(top) });
+  assert.deepEqual(await check(sub, "folder"), { path: pagePath(sub) });
+  assert.deepEqual(await check(to, "write"), { path: pagePath(to) });
+  await assert.rejects(check(hidden, "file"), /visible/);
+  await assert.rejects(check(join(work, "outside.inc"), "file"), /already read/);
+  await assert.rejects(check(join(dir, "outside", "outside.inc"), "file"), /not in a folder/);
+  await assert.rejects(check(join(dir, "alias", "out.sp"), "write"), /cannot write through a link/);
+  await assert.rejects(check(join(dir, "alias"), "write"), /cannot write through a link/);
+
+  const output = { to: pagePath(to), text: "* replaced\n", encoding: "utf8", overwrite: true };
+  await host.selectAgent({ path: output.to, dialog: "save" });
+  assert.deepEqual(await host.saveAs(output), { exists: output.to });
+  assert.equal(readFileSync(to, "utf8"), "* existing\n");
+  await host.selectAgent({ path: output.to, dialog: "save", overwrite: true });
+  assert.deepEqual(await host.saveAs(output), { path: output.to });
+  assert.equal(readFileSync(to, "utf8"), output.text);
+  await host.api("api/open", "POST", { path: output.to });
+  await host.keepSetting("search-paths", [pagePath(sub)]);
+  assert.deepEqual(host.settingsValues()["search-paths"], [pagePath(sub)]);
+  const newHost = new Host({ roots: new Roots(), settings });
+  assert.deepEqual(newHost.settingsValues()["search-paths"], []);
+  assert.deepEqual(roots.list(), [dir]);
+});
+
 test("binary output needs a chosen file and a current replacement confirmation", async () => {
   const to = join(work, "export.svg");
   const at = (p, overwrite = false) => `api/write?${new URLSearchParams({ to: pagePath(p), overwrite: overwrite ? "1" : "0" })}`;

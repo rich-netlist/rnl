@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { request } from "node:http";
+import { test } from "node:test";
+import { AgentControl, uriCommand } from "../../src/agent-control.mjs";
+import { AgentPage } from "../../src/agent-page.mjs";
+
+async function listening(t, options = {}) {
+  const control = new AgentControl({ trusted: () => true, page: () => null, ...options });
+  t.after(() => control.stop());
+  const info = await control.start();
+  const send = (path = "", options = {}) => new Promise((resolve, reject) => {
+    const { body, headers, method = body === undefined ? "GET" : "POST" } = options;
+    const payload = body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body);
+    const req = request(info.address + path, {
+      method, headers: { "X-RNL-Control": info.token, "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(payload), ...headers },
+    }, (res) => {
+      res.setEncoding("utf8");
+      let text = "";
+      res.on("data", (part) => { text += part; });
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: text ? JSON.parse(text) : null }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end(payload);
+  });
+  return { control, info, send };
+}
+
+test("the control listener requires trust and a session token, and only serves loopback control", async (t) => {
+  const untrusted = new AgentControl({ trusted: () => false, page: () => null });
+  await assert.rejects(untrusted.start(), /trusted workspace/);
+  assert.equal(untrusted.info(), null);
+
+  const { control, info, send } = await listening(t);
+  assert.equal(new URL(info.address).hostname, "127.0.0.1");
+  assert.match(info.token, /^[0-9a-f]{64}$/);
+  assert.deepEqual(await control.start(), info);
+  const post = (headers) => send("", { body: { list: true }, headers });
+  for (const headers of [
+    { Host: "example.test" }, { Host: "127.0.0.1.example.test" }, { Origin: "https://example.test" },
+    { "X-RNL-Control": "wrong" }, { "X-RNL-Control": [info.token, info.token] },
+  ]) assert.equal((await post(headers)).status, 403);
+  const options = await send("", { method: "OPTIONS", headers: { Origin: "https://example.test" } });
+  assert.equal(options.status, 405);
+  assert.equal(options.headers["access-control-allow-origin"], undefined);
+  assert.equal((await send("/unrelated")).status, 404);
+  assert.equal((await post()).body.reason, "no-page");
+  assert.equal((await post({ Host: "localhost:1234" })).status, 409);
+  assert.equal((await post({ "Content-Type": "text/plain" })).status, 415);
+  assert.equal((await send("", { body: "{" })).status, 400);
+  assert.equal((await send("", { body: { state: true, list: true } })).status, 400);
+  assert.equal((await send("", { body: { command: "find", args: [] } })).status, 400);
+  assert.equal((await send("", { body: " ".repeat(1024 * 1024 + 1) })).status, 413);
+  control.stop();
+  assert.equal(control.info(), null);
+  assert.equal(control.accepts(info.token), false);
+  const restarted = await control.start();
+  assert.notEqual(restarted.token, info.token);
+  assert.equal(control.accepts(info.token), false);
+  assert.equal(control.accepts(restarted.token), true);
+  assert.equal(control.accepts(restarted.token + "\n"), false);
+});
+
+test("the control listener retains finished answers and returns pending requests by id", async (t) => {
+  let finish;
+  const answer = new Promise((resolve) => { finish = resolve; });
+  let time = 0;
+  const { send } = await listening(t, { page: () => ({ call: () => answer }), wait: 20, now: () => time });
+  const pending = await send("", { body: { command: "solve" } });
+  assert.equal(pending.status, 202);
+  assert.deepEqual(pending.body, { id: 1, pending: true });
+  assert.equal((await send("/result?id=1")).status, 202);
+  assert.equal((await send("/result?id=invalid")).status, 400);
+  finish({ ok: true, result: "solved" });
+  const finished = await send("/result?id=1");
+  assert.equal(finished.status, 200);
+  assert.deepEqual(finished.body, { ok: true, result: "solved" });
+  assert.equal((await send("/result?id=1", { method: "HEAD" })).body, null);
+  time = 60000;
+  assert.equal((await send("/result?id=1")).status, 404);
+});
+
+test("extension and HTTP requests share the rate limit and run serially in FIFO order", async (t) => {
+  let resume;
+  const first = new Promise((resolve) => { resume = resolve; });
+  let time = 0;
+  const ran = [];
+  const page = { async call({ args }) {
+    ran.push(args.index);
+    if (args.index === 0) await first;
+    return { ok: true, result: args.index };
+  } };
+  const { control, send } = await listening(t, { page: () => page, now: () => time });
+  const body = (index) => ({ command: "select", args: { index } });
+  const waiting = Array.from({ length: 10 }, (_, i) => control.invoke(body(i)));
+  assert.deepEqual(ran, [0]);
+  const fast = await send("", { body: body(10) });
+  assert.deepEqual([fast.status, fast.body.reason], [429, "too-fast"]);
+  time = 1000;
+  for (let i = 10; i < 16; i++) waiting.push(control.invoke(body(i)));
+  const full = await send("", { body: body(16) });
+  assert.deepEqual([full.status, full.body.reason], [429, "full"]);
+  resume();
+  await Promise.all(waiting);
+  assert.deepEqual(ran, Array.from({ length: 16 }, (_, i) => i));
+});
+
+test("a URI command verifies its token before parsing arguments and preserves ampersands in JSON", () => {
+  const token = "a".repeat(64);
+  const uri = { scheme: "vscode", authority: "rich-netlist.rnl-viewer", path: "/run", fragment: "",
+    query: `token=${token}&command=find&args={"text":"a&b"}` };
+  const command = (at) => uriCommand(at, uri.scheme, uri.authority, (key) => key === token);
+  assert.deepEqual(command(uri), { command: "find", args: { text: "a&b" } });
+  assert.throws(() => command({ ...uri, query: `token=${"b".repeat(64)}&command=find&args={` }), /control link was refused/);
+  assert.throws(() => command({ ...uri, fragment: "extra" }), /control link was refused/);
+});
+
+test("a reloaded page invalidates commands outstanding in its old generation", async () => {
+  const page = new AgentPage({ postMessage: async () => true });
+  page.receive({ kind: "agent-ready", generation: "old" });
+  const signal = new AbortController().signal;
+  const first = page.call({ state: true }, signal);
+  page.receive({ kind: "agent-accepted", generation: "old", agentId: 1 });
+  page.receive({ kind: "agent-ready", generation: "new" });
+  assert.equal((await first).reason, "failed");
+  const next = page.call({ state: true }, signal);
+  page.receive({ kind: "agent-answer", generation: "old", agentId: 2, answer: { old: true } });
+  page.receive({ kind: "agent-answer", generation: "new", agentId: 2, answer: { ok: true } });
+  assert.deepEqual(await next, { ok: true });
+});
+
+test("stopping before delivery leaves a queued page message unsent", async () => {
+  let posted = false;
+  const page = new AgentPage({ postMessage: async () => { posted = true; return true; } });
+  page.receive({ kind: "agent-ready", generation: "page" });
+  const abort = new AbortController();
+  const pending = page.call({ state: true }, abort.signal);
+  abort.abort();
+  assert.equal((await pending).reason, "failed");
+  assert.equal(posted, false);
+});
