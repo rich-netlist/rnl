@@ -141,60 +141,67 @@ test("the up button that hides at the root leaves the focus on the drawing, so t
   expect(await segments(page)).toEqual([TOP, "bank XK1"]);
 });
 
-test("a subcircuit picked in the index is the root, with no up button; going down from it extends the path", async ({ page, viewer }) => {
+test("a subcircuit picked in the index stays under the top level; going down from it extends the path", async ({ page, viewer }) => {
   await page.locator("#tab-hierarchy").click();
   await page.locator("#index .index-row", { hasText: "block" }).click();
   await expect(page.locator("#level-name")).toHaveText("block");
-  expect(await segments(page)).toEqual(["block"]);
+  expect(await segments(page)).toEqual([TOP, "block"]);
   await expect(page.locator("#level-kind")).toHaveText("subcircuit");
-  await expect(page.locator("#up")).toBeHidden();
-  await page.keyboard.press("Backspace");
-  expect(await segments(page)).toEqual(["block"]);
+  await expect(page.locator("#up")).toBeVisible();
+  await expect(page.locator("#up-name")).toHaveText(TOP);
   // the tree marks the first row that reaches it, and the index the level shown
   await expect(page.locator("#tree .tree-row.active")).toHaveAttribute("data-path", "0/0/0");
   await expect(page.locator("#index .index-row.current")).toHaveText(/^block/);
 
   await down(page, viewer, "XC1");
-  expect(await segments(page)).toEqual(["block", "cell XC1"]);
+  expect(await segments(page)).toEqual([TOP, "block", "cell XC1"]);
   await expect(page.locator("#up-name")).toHaveText("block");
   await page.keyboard.press("Backspace");
-  expect(await segments(page)).toEqual(["block"]);
+  expect(await segments(page)).toEqual([TOP, "block"]);
   await viewer.selected("instance XC1 in block");
+  await page.keyboard.press("Backspace");
+  expect(await segments(page)).toEqual([TOP]);
+  await viewer.selected(null);
+  await expect(page.locator("#up")).toBeHidden();
 
   // the index's top row makes the top level the root
+  await page.locator("#index .index-row", { hasText: "block" }).click();
   await page.locator("#index .index-row.top").click();
   expect(await segments(page)).toEqual([TOP]);
-  // and the level shown, picked in the index, becomes the root, its view as it was
+  // and the level shown, picked in the index, drops its instance descent while keeping the top level and its view
   await down(page, viewer, "XK1");
   await page.keyboard.press("Control+-");
   const view = await viewer.viewBox();
   await page.locator("#index .index-row", { hasText: "bank" }).click();
-  expect(await segments(page)).toEqual(["bank"]);
+  expect(await segments(page)).toEqual([TOP, "bank"]);
   expect(await viewer.viewBox()).toBe(view);
-  await expect(page.locator("#up")).toBeHidden();
+  await expect(page.locator("#up")).toBeVisible();
+  await expect(page.locator("#up-name")).toHaveText(TOP);
 });
 
-test("a tree pick starts a new history head regardless of the structural ancestors", async ({ page }) => {
+test("a tree pick opens under the top level regardless of the structural ancestors", async ({ page }) => {
   await page.locator("#tab-hierarchy").click();
   const row = (p) => page.locator(`#tree .tree-row[data-path="${p}"]`);
   await row("0/0").locator(".twisty").click();
   await row("0/0/1").locator(".twisty").click();
   await row("0/0/1/0").click();
   await expect(page.locator("#level-name")).toHaveText("cell");
-  expect(await segments(page)).toEqual(["cell"]);
+  expect(await segments(page)).toEqual([TOP, "cell"]);
   await expect(row("0/0/0/0")).toHaveClass(/\bactive\b/);
-  await expect(page.locator("#up")).toBeHidden();
+  await expect(page.locator("#up")).toBeVisible();
+  await expect(page.locator("#up-name")).toHaveText(TOP);
 
   // the other way to cell
   await row("0/1").click();
-  expect(await segments(page)).toEqual(["cell"]);
+  expect(await segments(page)).toEqual([TOP, "cell"]);
   await expect(row("0/0/1/0")).toHaveClass(/\bcurrent\b/);
   await expect(row("0/0/1/0")).not.toHaveClass(/\bactive\b/);
   await page.keyboard.press("Backspace");
-  expect(await segments(page)).toEqual(["cell"]);
+  expect(await segments(page)).toEqual([TOP]);
+  await expect(page.locator("#up")).toBeHidden();
 });
 
-test("an object of another level selected in the text starts a new history head", async ({ page, viewer }) => {
+test("an object of another level selected in the text opens under the top level", async ({ page, viewer }) => {
   await down(page, viewer, "XK1");
   await down(page, viewer, "XB2");
   await down(page, viewer, "XC1");
@@ -203,21 +210,23 @@ test("an object of another level selected in the text starts a new history head"
   // XB1's statement, on bank, which is on the path
   await viewer.line(14).locator(".no").click();
   await viewer.selected("instance XB1 in bank");
-  expect(await segments(page)).toEqual(["bank"]);
-  // R1's, on leaf, which is not: leaf is the root
+  expect(await segments(page)).toEqual([TOP, "bank"]);
+  // R1's, on leaf, which is not: leaf sits directly under the top level
   await viewer.line(3).locator(".no").click();
   await viewer.selected("instance R1 in leaf");
-  expect(await segments(page)).toEqual(["leaf"]);
-  await expect(page.locator("#up")).toBeHidden();
-  // R9's, on the top level, which is not either
+  expect(await segments(page)).toEqual([TOP, "leaf"]);
+  await expect(page.locator("#up")).toBeVisible();
+  await expect(page.locator("#up-name")).toHaveText(TOP);
+  // R9's, on the top level
   await viewer.line(19).locator(".no").click();
   await viewer.selected(`instance R9 in ${TOP}`);
   expect(await segments(page)).toEqual([TOP]);
+  await expect(page.locator("#up")).toBeHidden();
 
-  // a double click on an instance's statement opens it below its level, wherever the path was
+  // a double click on an instance's statement opens it below its level, under the top level
   await viewer.line(10).locator(".no").dblclick();
   await expect(page.locator("#level-name")).toHaveText("cell");
-  expect(await segments(page)).toEqual(["block", "cell XC1"]);
+  expect(await segments(page)).toEqual([TOP, "block", "cell XC1"]);
   await viewer.line(17).locator(".no").dblclick();
   expect(await segments(page)).toEqual([TOP, "bank XK1"]);
 });
@@ -382,8 +391,9 @@ test('removing a same-file ancestor cannot leave an invalid history link', async
     d.levels.find(l=>l.title==='bank').title='renamed-bank';
     (await import('./open.js')).showBuilt(d,true);
   });
-  expect(await segments(page)).toEqual(['cell']);
-  await expect(page.locator('#up')).toBeHidden();
+  expect(await segments(page)).toEqual([TOP, 'cell']);
+  await expect(page.locator('#up')).toBeVisible();
+  await expect(page.locator('#up-name')).toHaveText(TOP);
   await page.keyboard.press('Backspace');
-  await expect(page.locator('#level-name')).toHaveText('cell');
+  await expect(page.locator('#level-name')).toHaveText(TOP);
 });

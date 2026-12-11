@@ -67,8 +67,8 @@ function level(name, signal) {
     return null;
   }
   const row = find(0, "0", new Set());
-  if (row) return enterRow(row, { newWindow: false, signal, here: true });
-  return enterRoot(wanted, { newWindow: false, signal, here: true });
+  if (row) return enterRow(row, { newWindow: false, signal, here: true, standalone: true });
+  return enterRoot(wanted, { newWindow: false, signal, here: true, standalone: true });
 }
 
 function updateLevel() {

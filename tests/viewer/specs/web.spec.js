@@ -517,9 +517,16 @@ for (const method of ['descend', 'tree', 'index', 'include']) {
     expect(child.levels.map(l => l.title)).toEqual(['cell']);
     await expect(page.locator('#netlist-file')).toHaveText(/cell\.inc$/);
     await expect(page.locator('#pool-list .pool-row')).toHaveCount(1);
-    expect(await visitTitles(page)).toEqual(method === 'descend' ? ['visit-top.sp','cell'] : ['cell']);
+    expect(await visitTitles(page)).toEqual(['visit-top.sp', 'cell']);
     await expect(page.locator('#auto-include')).not.toBeChecked();
-    if (method !== 'descend') { await expect(page.locator('#up')).toBeHidden(); return; }
+    await expect(page.locator('#up')).toBeVisible();
+    if (method !== 'descend') {
+      await expect(page.locator('#level-path .crumb.current .via')).toHaveCount(0);
+      await opened(page, () => page.locator('#up').click());
+      expect(await visitTitles(page)).toEqual(['visit-top.sp']);
+      expect(await page.evaluate(() => window.viewer.selected)).toBeNull();
+      return;
+    }
     // on down into the third file, and back up the path to the entry, with its view and the instance left through
     await opened(page, () => descendNamed(page, 'Xleaf'));
     expect(await visitTitles(page)).toEqual(['visit-top.sp','cell','leaf']);
@@ -1039,15 +1046,21 @@ test("a netlist of subcircuits alone opens on the one nothing calls, as the core
   const doc = await opened(page, () => page.locator("#file-input").setInputFiles(file));
   sameAsRnl(doc, path.join(folder({ [name]: text }), name));
   expect(doc.levels.map((l) => l.title)).toEqual(["uncalled.sp", "ota_5t", "Testbench"]);
-  // the top level has no objects: the testbench opens, drawn, and the status bar says why
+  // the top level has no objects: the testbench opens under the top level, drawn, and the status bar says why
   await expect(page.locator("#level-name")).toHaveText("Testbench");
   await expect(page.locator("#notice")).toHaveText("The top level is empty; showing Testbench.");
+  expect(await visitTitles(page)).toEqual(["uncalled.sp", "Testbench"]);
+  await expect(page.locator("#up")).toBeVisible();
   await expect(page.locator("#canvas > svg g[data-id]")).not.toHaveCount(0);
   await page.locator("#tab-hierarchy").click();
   await expect(page.locator("#tree .tree-row")).toHaveText(["uncalled.sptop", "Testbenchnot called", "XDUTota_5t"]);
   await page.locator('#tree .tree-row[data-path="r2/0"]').click();
   await expect(page.locator("#level-name")).toHaveText("ota_5t");
+  expect(await visitTitles(page)).toEqual(["uncalled.sp", "ota_5t"]);
   await expect(page.locator("#notice")).toBeHidden();
+  await page.keyboard.press("Backspace");
+  await expect(page.locator("#level-name")).toHaveText("uncalled.sp");
+  await expect(page.locator("#entry-card")).toBeVisible();
 
   // a file with no object at all says so, and has no hierarchy to point to
   const empty = open(...UNCALLED.nothing);

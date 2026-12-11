@@ -115,6 +115,8 @@ test("without a solver, nothing offers to solve", async ({ page, viewer }) => {
   await viewer.open("unplaced");
   await expect(bar(page)).toBeHidden();
   await viewer.open("uncalled-unplaced");
+  await page.locator("#entry-card .entry-root").first().click();
+  await expect(page.locator("#empty")).toBeVisible();
   await expect(page.locator("#empty .solve-link")).toHaveCount(0);
   await expect(page.locator(".unplaced-link")).toHaveCount(0);
 });

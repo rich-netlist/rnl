@@ -22,19 +22,19 @@ test("the tree lists the instances under the top level and opens their levels", 
   await expect(row("0/2")).toHaveClass(/\bactive\b/);
   await expect(row("0/2")).toHaveClass(/\bcurrent\b/);
   await expect(page.locator("#index .index-row.current")).toHaveText("rdiv1 use");
-  // A tree pick starts a new visit chain; Backspace has no parent to return to.
+  // A tree pick places the subcircuit under the top level so Backspace returns to the top level.
+  await expect(page.locator("#up")).toBeVisible();
+  await expect(page.locator("#up-name")).toHaveText(TOP);
   await page.keyboard.press("Backspace");
-  await expect(page.locator("#level-name")).toHaveText("rdiv");
-  await expect(page.locator("#up")).toBeHidden();
-  await row("0").click();
   await expect(page.locator("#level-name")).toHaveText(TOP);
+  await expect(page.locator("#up")).toBeHidden();
 
-  // Picking either instance directly starts at amp; the tree marks its first use.
+  // Picking either instance directly opens amp under the top level; the tree marks its first use.
   await row("0/1").click();
   await expect(page.locator("#level-name")).toHaveText("amp");
   await expect(row("0/0")).toHaveClass(/\bactive\b/);
   await expect(row("0/0")).toHaveClass(/\bcurrent\b/);
-  await expect(page.locator("#up")).toBeHidden();
+  await expect(page.locator("#up")).toBeVisible();
   await row("0").click();
 
   // the top row's twisty folds and unfolds the tree, and opens nothing
@@ -107,8 +107,9 @@ test("the search narrows the index; Enter opens the first match and Escape empti
   await search.press("Enter");
   await expect(page.locator("#level-name")).toHaveText("rdiv");
 
-  // a subcircuit opened from the index is the root of its path: no way up from it
-  await expect(page.locator("#up")).toBeHidden();
+  // a subcircuit opened from the index stays under the top level so the up button returns to it
+  await expect(page.locator("#up")).toBeVisible();
+  await expect(page.locator("#up-name")).toHaveText(TOP);
   // Escape empties the box, and leaves the rest as it is
   await page.locator("#index .index-row.top").click();
   await viewer.click("X3");

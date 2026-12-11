@@ -48,27 +48,40 @@ test('an entry that only includes other files lists the subcircuits nothing call
   // the symbols the subcircuits give themselves, which the core tells
   const summaries = await page.evaluate(() => import('./file-reading.js').then(s => s.fileSummaries(['b.inc'])));
   expect(summaries['b.inc']).toMatchObject({ kept: false, took: null, subckts: [{ title: 'beta', ports: ['x', 'y', 'z'], symbol: null }] });
-  // a click opens one, as the root of the path
+  // a click opens one under the entry's top level so the user can return to pick another
   await roots(page).nth(1).click();
   await idle(page);
   expect(await shown(page)).toEqual({ file: 'b.inc', level: 'beta' });
   await expect(card(page)).toBeHidden();
-  // the entry again: the file read is kept now, and its row says so
-  await page.locator('#tab-hierarchy').click();
-  await page.locator('#index .index-row.top').click();
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['top.sp', 'beta']);
+  await expect(page.locator('#up')).toBeVisible();
+  await expect(page.locator('#up-name')).toHaveText('top.sp');
+  // returning via the up button goes back to the entry card: the file read is kept now, and its row says so
+  await page.locator('#up').click();
   await idle(page);
   expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(page.locator('#up')).toBeHidden();
   await expect(roots(page).locator('.entry-status')).toHaveText(['', 'Kept: opens at once']);
-  // not opened again by itself: the entry was shown, not opened
+  // not opened again by itself: the entry was returned to, not opened fresh
   expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
 });
 
-test('an entry that only includes a subcircuit nothing calls opens it at once', async ({ page }) => {
+test('an entry that only includes a subcircuit nothing calls opens it at once under the top level', async ({ page }) => {
   await open(page, { 'top.sp': '* top\n.include "a.inc"\n.end\n', 'a.inc': A });
   await expect.poll(() => shown(page)).toEqual({ file: 'a.inc', level: 'alpha' });
   await idle(page);
   await expect(card(page)).toBeHidden();
-  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['alpha']);
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['top.sp', 'alpha']);
+  await expect(page.locator('#up')).toBeVisible();
+  await expect(page.locator('#up-name')).toHaveText('top.sp');
+  // Backspace returns to the empty top level and stays on the entry card without bouncing back
+  await page.keyboard.press('Backspace');
+  await idle(page);
+  await page.waitForTimeout(200);
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeVisible();
+  await expect(card(page).locator('.entry-note')).toHaveText('Open the subcircuit that nothing calls:');
+  await expect(page.locator('#up')).toBeHidden();
 });
 
 test('an entry of an earlier version that only includes a subcircuit nothing calls stays, with the notice of its version', async ({ page }) => {
@@ -119,10 +132,11 @@ test('an entry whose file draws nothing is read as the file of its one root, wit
   // the entry's own file is neither read nor shown
   expect(await watched(page)).toEqual({ shown: ['a.inc'], read: ['a.inc'] });
   await expect(card(page)).toBeHidden();
-  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['alpha']);
-  // the entry is there as before: its page lists the root, whose file's reading is kept
-  await page.locator('#tab-hierarchy').click();
-  await page.locator('#index .index-row.top').click();
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['top.sp', 'alpha']);
+  await expect(page.locator('#up')).toBeVisible();
+  await expect(page.locator('#up-name')).toHaveText('top.sp');
+  // the entry is there as before: clicking the top-level crumb returns to it, whose file's reading is kept
+  await page.locator('#level-path button.crumb', { hasText: 'top.sp' }).click();
   await idle(page);
   expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
   await expect(roots(page).locator('.entry-title')).toHaveText(['alpha']);
@@ -136,7 +150,14 @@ test('an entry with a record besides its header is read and shown before its one
   await idle(page);
   expect(await watched(page)).toEqual({ shown: ['top.sp', 'a.inc'], read: ['top.sp', 'a.inc'] });
   await expect(card(page)).toBeHidden();
-  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['alpha']);
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['top.sp', 'alpha']);
+  await expect(page.locator('#up')).toBeVisible();
+  // returning via Ctrl+E stays on the entry page and does not bounce back
+  await page.keyboard.press('Control+e');
+  await idle(page);
+  await page.waitForTimeout(200);
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeVisible();
 });
 
 test('an entry with its header and another record on one line is shown, as with them on two lines', async ({ page }) => {
@@ -200,17 +221,100 @@ R1 a b 1k
   await page.waitForTimeout(500);
   expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
   await expect(card(page)).toBeVisible();
+  await expect(card(page).locator('.entry-note')).toHaveText('Open the subcircuit that nothing calls:');
   // the card shown has the symbol gamma gives itself
   await expect.poll(() => symbolRequests(page)).toBe(1);
   await expect(roots(page).nth(0).locator('.entry-symbol svg')).toHaveCount(1);
   await expect(roots(page).nth(0).locator('.entry-symbol svg.module-symbol')).toHaveCount(0);
 });
 
-test('an entry with something to draw, or a subcircuit of its own nothing calls, has no entry page', async ({ page }) => {
+test('an entry with its own uncalled subcircuit and an included one lists both on the entry page', async ({ page }) => {
   await open(page, { 'top.sp': '* top\n.include "a.inc"\n.subckt own p\nR1 p 0 1k\n.ends\n.end\n', 'a.inc': A });
-  // the subcircuit of its own file opens, as before
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeVisible();
+  await expect(card(page).locator('.entry-heading')).toHaveText('top.sp has no top-level circuit');
+  await expect(roots(page).locator('.entry-title')).toHaveText(['alpha', 'own']);
+  await expect(roots(page).locator('.entry-file')).toHaveText(['a.inc', 'top.sp']);
+  await roots(page).nth(1).click();
+  await idle(page);
   expect(await shown(page)).toEqual({ file: 'top.sp', level: 'own' });
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['top.sp', 'own']);
+  await page.locator('#up').click();
+  await idle(page);
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
+  await expect(card(page)).toBeVisible();
+});
+
+test('an entry with objects on its top level has no entry page', async ({ page }) => {
+  await open(page, { 'top.sp': '* top\n.include "a.inc"\nR1 a 0 1k\n.end\n', 'a.inc': A });
+  expect(await shown(page)).toEqual({ file: 'top.sp', level: 'top.sp' });
   await expect(card(page)).toBeHidden();
+});
+
+test('a comment file wrapping a single subcircuit keeps the comment file at the root and returns without bouncing', async ({ page }) => {
+  const comp = `simulator lang=spectre
+subckt strongarm_comp (clk inp inn outp outn)
+R1 (inp outp) resistor r=1k
+ends strongarm_comp
+`;
+  const comment = `// @RNL(type="header") { @VERSION("0.4") }
+simulator lang=spectre
+include "strongarm_comp.scs"
+// @RNL(type="comment", scope="strongarm_comp", id="c1", by="alice", at="2026-01-01T00:00:00Z", text="check offset") { }
+`;
+  await page.route('https://rich-netlist.github.io/rnl-packages/**', route => route.abort());
+  await page.addInitScript(() => localStorage.setItem('file-preload', 'false'));
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator('#menubar')).toBeVisible();
+  await page.locator('#include-input').setInputFiles({ name: 'strongarm_comp.scs.comment.rnl', mimeType: 'text/plain', buffer: Buffer.from(comment) });
+  await page.locator('#file-input').setInputFiles({ name: 'strongarm_comp.scs', mimeType: 'text/plain', buffer: Buffer.from(comp) });
+  await idle(page);
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['strongarm_comp.scs', 'strongarm_comp']);
+  // Open the comment file from the comment bar: auto-enters strongarm_comp under the comment file top level
+  await page.locator('#comment-bar').getByRole('button', { name: 'Open Comment File' }).click();
+  await expect.poll(() => shown(page)).toEqual({ file: 'strongarm_comp.scs', level: 'strongarm_comp' });
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.files[0]?.name)).toBe('strongarm_comp.scs.comment.rnl');
+  await idle(page);
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['strongarm_comp.scs.comment.rnl', 'strongarm_comp']);
+  await expect(page.locator('#up')).toBeVisible();
+  await expect(page.locator('#up-name')).toHaveText('strongarm_comp.scs.comment.rnl');
+  await page.keyboard.press('Control+e');
+  await idle(page);
+  await page.waitForTimeout(200);
+  expect(await shown(page)).toEqual({ file: 'strongarm_comp.scs.comment.rnl', level: 'strongarm_comp.scs.comment.rnl' });
+  await expect(card(page)).toBeVisible();
+  await expect(page.locator('#up')).toBeHidden();
+});
+
+test('a single file with multiple uncalled subcircuits shows its own symbols without extra symbol requests', async ({ page }) => {
+  const lib = `* lib
+.subckt first a b
+* @RNL { %s = @DEFINE-SYMBOL(box=[-1, -1, 1, 1]) {@LINE {(-1, 0) (1, 0)}; @LINE {(0, -1) (0, 1)}; (-1, 0) @PIN(terminal="a"); (1, 0) @PIN(terminal="b")}; # @SET-SYMBOL %s }
+R1 a b 1k
+.ends
+.subckt second x y
+R1 x y 2k
+.ends
+.end
+`;
+  await countSymbols(page);
+  await open(page, { 'lib.sp': lib });
+  expect(await shown(page)).toEqual({ file: 'lib.sp', level: 'lib.sp' });
+  await expect(card(page)).toBeVisible();
+  await expect(card(page).locator('.entry-heading')).toHaveText('lib.sp has no top-level circuit');
+  await expect(roots(page).locator('.entry-title')).toHaveText(['first', 'second']);
+  await expect(roots(page).nth(0).locator('.entry-symbol svg')).toHaveCount(1);
+  await expect(roots(page).nth(0).locator('.entry-symbol svg.module-symbol')).toHaveCount(0);
+  await expect(roots(page).nth(1).locator('.entry-symbol svg.module-symbol')).toHaveCount(1);
+  expect(await symbolRequests(page)).toBe(0);
+  await roots(page).nth(1).click();
+  await idle(page);
+  expect(await shown(page)).toEqual({ file: 'lib.sp', level: 'second' });
+  await expect(page.locator('#level-path .crumb .name, #level-path #level-name')).toHaveText(['lib.sp', 'second']);
+  await page.keyboard.press('Backspace');
+  await idle(page);
+  expect(await shown(page)).toEqual({ file: 'lib.sp', level: 'lib.sp' });
+  await expect(card(page)).toBeVisible();
 });
 
 test('a subcircuit that gives itself a symbol shows that symbol', async ({ page }) => {
