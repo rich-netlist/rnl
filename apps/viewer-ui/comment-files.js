@@ -2,8 +2,8 @@
 // records, which the comments panel and its tools call (`writeComment`), and the file a new comment goes into
 // (`commentTarget`). The core writes each change into the text of one file (rnl-edit's comment ops, through
 // `shell.editComments`); the page writes that text where File › Save writes, so the change is on disk at once on the
-// desktop and in the local program, where an agent reads it; a file with changes not saved, and every file on the web,
-// which writes no file, takes it as a change not saved, which File › Save writes or downloads. Then the document is read
+// desktop and in the local program, where an agent reads it; a document with changes not saved, and every document on
+// the web, takes it as a change not saved, which File › Save writes or downloads. Then the document is read
 // again, keeping the level, the view and the selection.
 //
 // A comment file, `<source>.comment.rnl` or `<source>.<label>.comment.rnl`, is a netlist that includes the netlist it is
@@ -16,13 +16,14 @@
 // the netlist it includes beside it. A comment file is read in its netlist's format, unless the user chose another.
 import { m } from "./i18n.js";
 import { runCommand } from "./commands.js";
-import { note } from "./editor.js";
+import { confirmLeave, note } from "./editor.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
-import { changes, hasBuffer, isDirty, setText, textOf, unappliedPaths } from "./edits.js";
+import { changes, dirtyPaths, hasBuffer, markSaved, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
 import { downloads, shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
+import { showFile } from "./text.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { candidates, commentName, isCommentFile, sourcesOf } from "./comment-names.js";
 import { choose, offer } from "./dialog.js";
@@ -106,11 +107,15 @@ export async function chooseCommentTarget() {
   if (!canChooseCommentTarget()) return commentTarget();
   const shown = doc;
   const here = foundForShown();
+  const current = commentTarget();
+  const destination = current.kind === "netlist" ? HERE : current.exists ? current.path : NEW;
   const items = here.files.map((f) => ({ label: m`Comment file ${f.name}`, value: f.path }));
   if (canCreateCommentFile() && !here.files.some((f) => f.label === null)) {
     items.push({ label: m`New comment file ${commentName(here.netlist.name, null)}`, value: NEW });
   }
   items.push({ label: m`This netlist, ${here.netlist.name}`, value: HERE });
+  const first = items.findIndex(({ value }) => value === destination);
+  if (first > 0) items.unshift(...items.splice(first, 1));
   const picked = await choose({ title: m("Where New Comments Go"), items, action: m("Choose") });
   if (picked === null || picked === undefined || doc !== shown) return null;
   chosen.set(here.netlist.path, picked);
@@ -272,12 +277,13 @@ export async function writeComment({ op, file, level, marks, person = false } = 
   if (isLoading()) throw new Error(m("The document is being read. Try again once it is shown."));
   const shown = doc;
   const add = op?.op === "add-comment";
-  let aim = add ? commentTarget() : null;
-  if (add && person === true) {
+  let aim = null;
+  if (add) {
     if (!foundForShown()) await findingTargets;
-    if (doc !== shown) return null;
+    if (doc !== shown || isLoading()) return null;
     const here = foundForShown();
-    aim = canChooseCommentTarget() && !chosen.has(here.netlist.path) ? await chooseCommentTarget() : commentTarget();
+    aim = person === true && canChooseCommentTarget() && !chosen.has(here.netlist.path)
+      ? await chooseCommentTarget() : commentTarget();
     if (!aim) return null;
   }
   // a comment file not shown: it is made when it is not there, shown, and the comment written into it
@@ -296,13 +302,13 @@ export async function writeComment({ op, file, level, marks, person = false } = 
 
 /**
  * Write a new comment about the level `k` of `shown`, a netlist, into its comment file `aim` (`commentTarget`), which is
- * not shown: made first when it is not there, with the core's text for it (`shell.commentFile`, in the netlist's
- * dialect), by the shell, which never writes over a file (`shell.createFile`); then shown, as File › Open shows a file
- * (changes not saved are asked about), and the comment written into it, at its file level, a subcircuit's with `scope`.
+ * not shown. After confirmation to leave unsaved changes, the shell makes a comment file when needed and opens it.
+ * The comment is written at its file level, a subcircuit's with `scope`.
  * Resolves as `writeComment` does; null when the comment file was not shown, as the user stayed.
  */
 async function writeInto(shown, aim, op, k, marks, person) {
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
+  if (!(await confirmLeave(m("open another file"))) || doc !== shown || isLoading() || unappliedPaths().length) return null;
   const level = shown.levels[k];
   const subckt = level?.kind === "subckt" ? level : null;
   const change = { ...op, ...(subckt ? { scope: subckt.title } : {}) };
@@ -311,6 +317,7 @@ async function writeInto(shown, aim, op, k, marks, person) {
   if (!aim.exists) {
     const netlist = shown.files[0];
     const text = await shell.commentFile(baseName(netlist.name), netlist.format === "spectre" ? "spectre" : "spice");
+    if (doc !== shown || isLoading() || unappliedPaths().length) return null;
     await shell.createFile(source, aim.path, text);
   }
   const sidecar = shell.sourceForPath(source, aim.path);
@@ -324,8 +331,9 @@ async function writeInto(shown, aim, op, k, marks, person) {
       { title: subckt.title, via: null, entry: view },
     ],
   } : null;
-  await openSource(view, false, undefined, false, navigation);
-  if (!doc || sourcePath(doc, doc.files[0]) !== aim.path) return null;
+  if (doc !== shown || isLoading() || unappliedPaths().length) return null;
+  if (!(await openSource(view, false, undefined, false, navigation, null, true))
+      || !doc || sourcePath(doc, doc.files[0]) !== aim.path) return null;
   return write(doc, doc.files[0].path, change, person);
 }
 
@@ -375,7 +383,8 @@ async function write(shown, path, change, person, again = false) {
   if (!writable && !canCopy) throw readOnly();
   const stamp = { seconds: Math.floor(Date.now() / 1000), seed: seed() };
   const done = await shell.editComments({ source, doc: shown, file: path, op: change, stamp, edits: changes(true) });
-  if (doc !== shown) return null;
+  if (doc !== shown || isLoading()) return null;
+  if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
   const result = { id: done.id, path, replies: done.replies };
   const file = { path, name: target.name, text: done.text };
   async function copy() {
@@ -385,19 +394,29 @@ async function write(shown, path, change, person, again = false) {
     return saved ? { ...result, path: saved } : null;
   }
   if (!writable) return copy();
-  // the web writes no file, and a file with changes not saved keeps them so: the change joins them, not saved
-  if (downloads() || source.text !== undefined || isDirty(path)) {
-    setText(path, done.text);
-    return (await applyEdits()) ? result : null;
+  // Join the document's unsaved edits, so applying the comment keeps the other files' buffers and saved baselines.
+  if (downloads() || source.text !== undefined || dirtyPaths().length) {
+    if (!setText(path, done.text) || !(await applyEdits())) return null;
+    if (downloads() && isCommentFile(file.name)) showFile(doc.files.findIndex((f) => f.path === path));
+    return result;
   }
   const read = hasBuffer(path) ? textOf(path) : target.text.replace(/\r\n?/g, "\n");
   const saved = await shell.save(opened, [{ ...file, read, copy_if_read_only: true }], false);
+  if (doc !== shown || isLoading()) return null;
   if (saved?.readOnly) return copy();
+  const reread = (edited) => openSource(opened, true, edited, true, null, null, false, { oneLine: true });
   if (saved?.changed?.length) {
-    if (again) throw new Error(m`${baseName(target.name)} changed on disk while the comment was written, so it was not written.`);
-    if (!(await openSource(opened, true, undefined, true, null, null, false, { oneLine: true })) || !doc?.files.some((f) => f.path === path)) return null;
+    // A retry must start from the new disk text. Keep any edits made while the save was in flight.
+    if (again || dirtyPaths().length) throw new Error(m`${baseName(target.name)} changed on disk while the comment was written, so it was not written.`);
+    if (!(await reread()) || !doc?.files.some((f) => f.path === path)) return null;
     return write(doc, path, change, person, true);
   }
-  await openSource(opened, true, undefined, true, null, null, false, { oneLine: true });
+  const edited = dirtyPaths().length ? changes(true) : undefined;
+  if (edited && textOf(path) === read) {
+    // The write succeeded. Update the target's baseline while retaining any newer edits elsewhere.
+    setText(path, done.text);
+    markSaved([file], true);
+  }
+  await reread(edited);
   return result;
 }

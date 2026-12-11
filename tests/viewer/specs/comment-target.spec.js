@@ -90,6 +90,34 @@ test("desktop: a comment file there is shown and written into, not made again", 
   expect((await shown(page)).path).toBe(comments);
 });
 
+test("desktop: an agent's first comment waits for the destination lookup without a chooser", async ({ page, viewer }) => {
+  await viewer.open(null, { platform: "desktop" });
+  await viewer.build(() => page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    shell.commentNames = async (_source, path) => {
+      window.fakeShell.createFiles = true;
+      window.fakeShell.fileSources = {
+        [`${path}.comment.rnl`]: { name: "04-hierarchy.sp.comment.rnl", fixture: "04-hierarchy-comments" },
+      };
+      await new Promise((resolve) => { window.finishCommentListing = resolve; });
+      return { names: [], caseless: false };
+    };
+    window.fakeShell.open("04-hierarchy");
+  }));
+  await page.waitForFunction(() => window.finishCommentListing);
+  await page.evaluate(() => {
+    window.agentComment = window.rnlViewer.run("comment-selection", { text: "From the agent", anchor: "#X1" });
+  });
+  expect(await viewer.calls("editComments")).toEqual([]);
+  await expect(chooser(page)).toBeHidden();
+  await page.evaluate(() => window.finishCommentListing());
+  expect(await page.evaluate(() => window.agentComment)).toMatchObject({
+    ok: true, result: { path: expect.stringMatching(/04-hierarchy\.sp\.comment\.rnl$/) },
+  });
+  expect((await viewer.calls("editComments")).map(([path]) => path)).toEqual([expect.stringMatching(/04-hierarchy\.sp\.comment\.rnl$/)]);
+  await expect(chooser(page)).toBeHidden();
+});
+
 test("desktop: Change… stays clickable beside a long filename and updates the open card", async ({ page, viewer }) => {
   const label = "review_".repeat(18);
   const name = `04-hierarchy.sp.${label}.comment.rnl`;
@@ -99,16 +127,22 @@ test("desktop: Change… stays clickable beside a long filename and updates the 
   const words = await compose(page, "Here");
   const change = composer(page).getByRole("button", { name: "Change…" });
   const dialog = chooser(page);
-  await change.click();
+  await words.press("Control+Enter");
+  await expect(composer(page).locator(".comment-target-label")).toHaveText("Into 04-hierarchy.sp.comment.rnl");
   await expect(dialog.getByRole("option")).toHaveText([
-    `Comment file ${name}`, "New comment file 04-hierarchy.sp.comment.rnl", "This netlist, 04-hierarchy.sp",
+    "New comment file 04-hierarchy.sp.comment.rnl", `Comment file ${name}`, "This netlist, 04-hierarchy.sp",
   ]);
+  await expect(dialog.getByRole("option", { selected: true })).toHaveText("New comment file 04-hierarchy.sp.comment.rnl");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await change.click();
+  await dialog.getByRole("option", { name: `Comment file ${name}` }).click();
   await dialog.getByRole("button", { name: "Choose" }).click();
   await expect(composer(page).locator(".comment-target-label")).toHaveText(`Into ${name}`);
   if (process.env.RNL_REVIEW_DIR && test.info().project.name === "chromium") {
     await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "comment-long-destination.png") });
   }
   await change.click();
+  await expect(dialog.getByRole("option", { selected: true })).toHaveText(`Comment file ${name}`);
   await dialog.getByRole("option", { name: "This netlist, 04-hierarchy.sp" }).click();
   await dialog.getByRole("button", { name: "Choose" }).click();
   await expect(composer(page).locator(".comment-target-label")).toHaveText("Into 04-hierarchy.sp");
@@ -117,6 +151,43 @@ test("desktop: Change… stays clickable beside a long filename and updates the 
   await expect(dialog).toBeHidden();
   expect(await viewer.calls("createFile")).toEqual([]);
   expect((await shown(page)).path).toBe(path);
+});
+
+test("desktop: a disk conflict preserves edits made in another file while saving a comment", async ({ page, viewer }) => {
+  await viewer.open("04-hierarchy-comments", { platform: "desktop" });
+  const file = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const sidecar = window.viewer.doc.files[0].path;
+    window.fakeShell.changedOnDisk = [sidecar];
+    const save = shell.save.bind(shell);
+    shell.save = async (...args) => {
+      await new Promise((resolve) => { window.finishCommentSave = resolve; });
+      return save(...args);
+    };
+    return sidecar;
+  });
+  const builds = await viewer.builds();
+  const pending = page.evaluate(async (file) => {
+    try {
+      await (await import("./comment-files.js")).writeComment({ op: { op: "reply", to: "k3f9ab", text: "Reply" }, file });
+    } catch (error) {
+      return error.message;
+    }
+    return null;
+  }, file);
+  await page.waitForFunction(() => window.finishCommentSave);
+  const include = await page.evaluate(async () => {
+    const { setText, textOf } = await import("./edits.js");
+    const path = window.viewer.doc.files.find((f) => f.name === "04-hierarchy.sp").path;
+    const text = textOf(path) + "\n* Edit made during the save\n";
+    setText(path, text);
+    window.finishCommentSave();
+    return { path, text };
+  });
+  expect(await pending).toContain("changed on disk");
+  expect(await viewer.builds()).toBe(builds);
+  expect(await page.evaluate(async (path) => (await import("./edits.js")).textOf(path), include.path)).toBe(include.text);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [include.path], unapplied: [include.path] });
 });
 
 test("desktop: first Post confirms the target, and Cancel keeps the draft", async ({ page, viewer }) => {

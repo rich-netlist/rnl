@@ -190,8 +190,10 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   expect(await page.evaluate(() => window.viewer.doc.files[0].name)).toBe("top.sp.comment.rnl");
   await expect.poll(async () => (await comments()).map((c) => [c.id, c.text, c.anchor, c.resolved])).toEqual([[id, "Why 1k?", "#R1", false]]);
   expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([]);
-  // an agent's answer, resolved, into the file the comment is in
+  // The first save conflicts, so the agent's reply is retried against the new disk text.
+  writeFileSync(made, written + "* An external change\n");
   const reply = await write({ op: { op: "reply", to: id, text: "Made it 2k", by: "agent" }, file: "top.sp.comment.rnl" });
+  expect(readFileSync(made, "utf8")).toContain("* An external change");
   await write({ op: { op: "set-status", id, status: "resolved" }, file: "top.sp.comment.rnl" });
   await expect.poll(async () => (await comments()).map((c) => [c.id, c.reply, c.resolved]).sort()).toEqual([[id, null, true], [reply.id, id, false]].sort());
   // taken out with its thread
@@ -214,6 +216,88 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget())).toMatchObject({ kind: "comment-file", label: null, exists: true });
   expect((await write({ op: { op: "add-comment", text: "Another comment" }, person: true })).path).toBe(path);
   await expect(chooser).toBeHidden();
+});
+
+test("replying to, editing, and deleting a comment keeps applied edits to its included subcircuit", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const netlist = join(sim, "review.sp");
+  const sidecar = `${netlist}.comment.rnl`;
+  const stage = join(sim, "stage.inc");
+  const initialStage = ".subckt stage a b\nR1 a b 1k\n.ends\n";
+  const initialComments = '* Review\n.include "review.sp"\n* @RNL(type="comment", id="c1", scope="stage", text="Check the stage") {}\n';
+  writeFileSync(netlist, '* Circuit\n.include "stage.inc"\n.end\n');
+  writeFileSync(stage, initialStage);
+  writeFileSync(sidecar, initialComments);
+  server.kill();
+  ({ child: server, base, address } = await start(sidecar));
+  await open(page);
+  await expect(page.locator("#level-name")).toHaveText("stage");
+  const edited = initialStage.replace("1k", "2k");
+  expect(await page.evaluate(async (text) => {
+    const { setText } = await import("./edits.js");
+    const { applyEdits } = await import("./open.js");
+    setText("stage.inc", text);
+    return applyEdits();
+  }, edited)).toBe(true);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["stage.inc"], unapplied: [] });
+
+  const write = (op) => page.evaluate(async (op) => (await import("./comment-files.js")).writeComment({
+    op, file: "review.sp.comment.rnl",
+  }), op);
+  const comments = () => page.evaluate(() => (window.viewer.doc.levels[window.viewer.level].comments ?? []).map((comment) => comment.text));
+  await write({ op: "reply", to: "c1", text: "Use 2k" });
+  expect(await comments()).toEqual(["Check the stage", "Use 2k"]);
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toEqual(expect.arrayContaining(["stage.inc", "review.sp.comment.rnl"]));
+  await write({ op: "edit-text", id: "c1", text: "Stage checked" });
+  expect(await comments()).toEqual(["Stage checked", "Use 2k"]);
+  await write({ op: "set-status", id: "c1", status: "resolved" });
+  expect(await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].comments[0].resolved)).toBe(true);
+  expect(await write({ op: "delete-comment", id: "c1" })).toMatchObject({ replies: 1 });
+  expect(await comments()).toEqual([]);
+  expect(await page.evaluate(() => window.viewer.edits.unapplied)).toEqual([]);
+  expect(await page.evaluate(() => window.viewer.doc.files.find((f) => f.path === "stage.inc").text)).toBe(edited);
+  expect(readFileSync(sidecar, "utf8")).toBe(initialComments);
+  expect(readFileSync(stage, "utf8")).toBe(initialStage);
+
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => readFileSync(stage, "utf8")).toBe(edited);
+  await expect.poll(() => readFileSync(sidecar, "utf8")).not.toContain('type="comment"');
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+
+  // Typing after the host writes a comment must survive the page's read-back.
+  const later = edited.replace("2k", "3k");
+  await page.route("**/api/save", async (route) => {
+    const response = await route.fetch();
+    await page.evaluate(async (text) => (await import("./edits.js")).setText("stage.inc", text), later);
+    await route.fulfill({ response });
+  }, { times: 1 });
+  expect(await write({ op: "add-comment", text: "Another review" })).toMatchObject({ path: "review.sp.comment.rnl" });
+  expect(readFileSync(sidecar, "utf8")).toContain('text="Another review"');
+  expect(readFileSync(stage, "utf8")).toBe(edited);
+  expect(await page.evaluate(async () => (await import("./edits.js")).textOf("stage.inc"))).toBe(later);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["stage.inc"], unapplied: ["stage.inc"] });
+});
+
+test("cancelling the unsaved-changes prompt leaves no new comment file on disk", async ({ page }) => {
+  await open(page);
+  const sidecar = join(work, "proj", "sim", "top.sp.comment.rnl");
+  expect(await page.evaluate(async () => {
+    const { setText, textOf } = await import("./edits.js");
+    const { applyEdits } = await import("./open.js");
+    setText("top.sp", textOf("top.sp").replace("R1 a b 1k", "R1 a b 2k"));
+    return applyEdits();
+  })).toBe(true);
+  const pending = page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "About the applied change" }, person: true,
+  }));
+  await page.getByRole("dialog", { name: "Where New Comments Go" }).getByRole("button", { name: "Choose" }).click();
+  const confirm = page.getByRole("dialog", { name: "Changes Not Saved" });
+  await expect(confirm).toBeVisible();
+  expect(existsSync(sidecar)).toBe(false);
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  expect(await pending).toBeNull();
+  expect(existsSync(sidecar)).toBe(false);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["top.sp"], unapplied: [] });
 });
 
 for (const variant of ["single Spectre subcircuit", "multiple subcircuits", "top and a descended subcircuit"]) {
@@ -249,6 +333,7 @@ for (const variant of ["single Spectre subcircuit", "multiple subcircuits", "top
     await expect(page.locator("#level-name")).toHaveText("stage");
     await expect(page.locator("#up-name")).toHaveText(`${name}.comment.rnl`);
     await expect(page.locator("#comment-bar")).toContainText(`Comments on ${name}.`);
+    expect(await page.evaluate(() => window.viewer.doc.levels[window.viewer.level].comments.map((c) => c.text))).toContain("Review this stage");
     await expect(page.getByRole("dialog", { name: "Where New Comments Go" })).toBeHidden();
     expect(readFileSync(sidecar, "utf8")).toMatch(/scope="stage".*text="Review this stage"/);
     expect(readFileSync(file, "utf8")).toBe(text);

@@ -179,6 +179,30 @@ test("a first comment makes the netlist's comment file among the files given, sh
   expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([done.path]);
 });
 
+test("downloading after a subcircuit comment saves the comment file and keeps the subcircuit shown", async ({ page }) => {
+  await start(page);
+  const buffer = Buffer.from('* Review\n.subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n.end\n');
+  await opened(page, () => page.locator("#file-input").setInputFiles({ name: "amp.sp", mimeType: "text/plain", buffer }));
+  await expect(page.locator("#level-name")).toHaveText("stage");
+  await page.evaluate(() => {
+    window.viewer.command("panel-hide");
+    window.viewer.command("comment-selection");
+  });
+  const card = page.locator("#comment-float");
+  const words = card.getByRole("textbox", { name: "Add a comment…" });
+  await words.fill("Check this stage");
+  await words.press("Control+Enter");
+  await page.getByRole("dialog", { name: "Where New Comments Go" }).getByRole("button", { name: "Choose" }).click();
+  await expect(card.locator(".comment-text")).toHaveText("Check this stage");
+  await expect(page.locator("#level-name")).toHaveText("stage");
+  expect(await page.evaluate(async () => window.viewer.doc.files[(await import("./text.js")).fileShown].name)).toBe("amp.sp.comment.rnl");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  expect(download.suggestedFilename()).toBe("amp.sp.comment.rnl");
+  expect(fs.readFileSync(await download.path(), "utf8")).toMatch(/scope="stage".*text="Check this stage"/);
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  await expect(page.locator("#level-name")).toHaveText("stage");
+});
+
 test("a clipboard comment has one target and posts without a target chooser", async ({ page }) => {
   await start(page);
   await pasteText(page, "* Clipboard\nR1 a 0 1k\n.end\n");
