@@ -194,7 +194,8 @@
       "standard": "zh",
       "status": "published",
       "codes": {
-        "viewer": "zh-CN"
+        "viewer": "zh-CN",
+        "vscode": "zh-cn"
       },
       "names": {
         "en": "Simplified Chinese",
@@ -222,7 +223,8 @@
       "standard": "zh-hant",
       "status": "published",
       "codes": {
-        "viewer": "zh-Hant"
+        "viewer": "zh-Hant",
+        "vscode": "zh-tw"
       },
       "names": {
         "en": "Traditional Chinese",

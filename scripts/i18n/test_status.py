@@ -272,6 +272,61 @@ class Messages(Repository):
         self.assertFalse([e for e in s["viewer"].errors if "zh-CN.json" in e])
 
 
+class VsCode(Repository):
+    SURFACE = {"id": "vscode", "title": "VS Code", "kind": "vscode",
+               "source": {"manifest": "apps/vscode/package.nls.json", "bundle": "apps/vscode/l10n/bundle.l10n.json"},
+               "translation": {"manifest": "apps/vscode/package.nls.{vscode}.json",
+                               "bundle": "apps/vscode/l10n/bundle.l10n.{vscode}.json"}}
+
+    def setUp(self):
+        super().setUp()
+        registry = json.loads(json.dumps(REGISTRY))
+        registry["languages"][1]["codes"] = {"vscode": "zh-cn"}
+        self.write("i18n/languages.json", json.dumps(registry))
+
+    def test_manifest_and_bundle_progress_staleness_errors_and_glossary(self):
+        self.surfaces(self.SURFACE, {"id": "glossary", "title": "G", "kind": "glossary", "translation": "i18n/{lang}/glossary.json"})
+        self.write("i18n/zh/glossary.json", json.dumps({"language": "zh", "terms": [
+            {"en": "agent", "term": "Agent", "avoid": ["代理"], "kind": "rnl"},
+            {"en": "package", "term": "包", "avoid": ["套件"], "kind": "rnl"}]}, ensure_ascii=False))
+        self.write("apps/vscode/package.nls.json", json.dumps({
+            "cmd.open": "Open in Viewer", "cfg.path": "Folders for packages", "cmd.agent": "Start Agent Control"}))
+        self.write("apps/vscode/l10n/bundle.l10n.json", json.dumps({
+            "Cannot show {0}.": "Cannot show {0}.",
+            "Start RNL Viewer agent control first.": "Start RNL Viewer agent control first."}))
+        self.write("apps/vscode/package.nls.zh-cn.json", json.dumps({
+            "cmd.open": "在查看器中打开", "cfg.path": "搜索套件的文件夹"}))
+        self.write("apps/vscode/l10n/bundle.l10n.zh-cn.json", json.dumps({
+            "Cannot show {0}.": "无法显示 {0}。",
+            "Start RNL Viewer agent control now.": "请先启动代理控制。",
+            "Unused host text.": "旧文案。"}, ensure_ascii=False))
+        self.commit()
+        p, s = self.survey()
+        self.assertIn("vscode: apps/vscode/package.nls.zh-cn.json", status.files(p, "zh"))
+        self.assertIn("vscode: apps/vscode/l10n/bundle.l10n.ja.json  (not yet)", status.files(p, "ja"))
+        zh = s["vscode"].langs["zh"]
+        self.assertEqual((s["vscode"].total, zh.done, zh.stale), (5, 3, 1))
+        self.assertEqual([f.state for f in zh.findings], ["missing", "changed", "unused"])
+        # Glossary avoid checks cover both symbolic manifest keys (by their English value) and runtime bundle keys.
+        variants = [(f.where, f.text.split(",")[0]) for f in s["glossary"].langs["zh"].findings]
+        self.assertEqual(variants, [
+            ("apps/vscode/package.nls.zh-cn.json", "package: 套件 for 包"),
+            ("apps/vscode/l10n/bundle.l10n.zh-cn.json", "agent: 代理 for Agent"),
+        ])
+        # A changed English value under a symbolic manifest key becomes stale against --base when the translation stays.
+        self.write("apps/vscode/package.nls.json", json.dumps({
+            "cmd.open": "Open Netlist in Viewer", "cfg.path": "Folders for packages", "cmd.agent": "Start Agent Control"}))
+        _, s = self.survey(base="HEAD")
+        self.assertEqual(s["vscode"].langs["zh"].stale, 2)
+        # Format errors: empty/null values (VS Code requires omitted keys instead) and changed placeholders.
+        self.write("apps/vscode/package.nls.ja.json", json.dumps({"cmd.open": ""}))
+        self.write("apps/vscode/l10n/bundle.l10n.ja.json", json.dumps({"Cannot show {0}.": "表示できません。"}))
+        _, s = self.survey()
+        errors = " ".join(s["vscode"].errors)
+        self.assertIn("package.nls.ja.json", errors)
+        self.assertIn("bundle.l10n.ja.json", errors)
+
+
 class Aliases(Repository):
     def test_coverage_of_the_words_and_names_without_the_header_words(self):
         self.surfaces({"id": "alias", "title": "A", "kind": "aliases", "words": "words.json", "packages": "lib/*.rnl",
@@ -325,14 +380,17 @@ class TheRepository(unittest.TestCase):
         surfaces = status.survey(p)
         self.assertEqual(p.errors + [e for s in surfaces for e in s.errors], [])
         for s in surfaces:
-            if s.kind in ("document", "inline", "dictionary", "messages", "aliases"):
+            if s.kind in ("document", "inline", "dictionary", "messages", "vscode", "aliases"):
                 self.assertGreater(s.total, 0, s.id)
+        self.assertEqual(next(s for s in surfaces if s.id == "vscode").total, 42)
 
     def test_files_of_a_new_language_and_the_cli(self):
         p = status.Project(status.ROOT)
         listed = "\n".join(status.files(p, "zh"))
         self.assertIn("spec/rnl-0.3-guide.zh.md", listed)
         self.assertIn("spec/0.3/zh/ch01.md", listed)
+        self.assertIn("vscode: apps/vscode/package.nls.zh-cn.json", listed)
+        self.assertIn("vscode: apps/vscode/l10n/bundle.l10n.zh-tw.json", "\n".join(status.files(p, "zh-hant")))
         r = subprocess.run([sys.executable, str(HERE / "status.py"), "check"], capture_output=True, text=True,
                            encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
