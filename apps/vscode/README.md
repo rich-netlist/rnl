@@ -46,6 +46,12 @@ Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. An e
 
 RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's Save, Don't Save, and Cancel prompt. With hot exit enabled, quitting or reloading with unsaved viewer edits can show VS Code's message that those editors “could not be saved to the backup location.” Choose **OK** to return and save, or **Quit Anyway** or **Reload Anyway** to discard the edits.
 
+## Comments
+
+The viewer finds comment files beside a netlist when they include that netlist. By default, the first comment creates `<netlist>.comment.rnl`. The comment bar lets you open a related file, and **Change…** in the comments panel lets you choose where new comments go. Comment files added on disk appear in the bar. When **Reload Changed Files Automatically** is enabled, the viewer rereads a comment file on disk while you have it open.
+
+For a comment on a read-only or sealed file, **Save Comment Copy** offers a folder picker and a name for a new file. The original stays intact.
+
 ## Export a schematic or move a project
 
 Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. **File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.

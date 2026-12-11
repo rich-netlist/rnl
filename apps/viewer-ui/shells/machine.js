@@ -345,10 +345,11 @@ export async function machineShell(machine) {
         title: m("Save As"),
         action: tr("Save"),
       };
-      const chosen = await (newOnly ? machine.choose({ ...options, remember }) : choose(options));
+      const chosen = await (newOnly ? machine.choose({ ...options, remember, purpose: "comment-copy" }) : choose(options));
       if (!chosen) return null;
-      if (newOnly) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
-      const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve" };
+      if (newOnly && !session.nativeSaveTarget) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
+      const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
+        ...(newOnly ? { newOnly: true } : {}) };
       let written = await api("api/save-as", { method: "POST", body });
       if (written.exists) {
         if (newOnly) throw new Error(m("Choose a new file name for the comment copy."));
@@ -519,10 +520,8 @@ export async function machineShell(machine) {
       return { ...answer, changed: [...changed] };
     },
     async watchCommentFolder(path) {
-      watchedFolder = null;
-      const folder = machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
-      await watchFolder(folder);
-      watchedFolder = folder;
+      watchedFolder = machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
+      await watchFolder(watchedFolder);
     },
     /** A format chosen for a file of the machine is kept for the next start, as the desktop keeps it. */
     keepsFormat: (path) => machineFiles.has(path),

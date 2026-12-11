@@ -103,13 +103,17 @@ class Probes {
     return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "accept-dialog", label });
   }
 
+  comment(file, action, request) {
+    return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "comment", action, request });
+  }
+
   drop(file, uri) {
     return this.panels.get(file)?.webview.postMessage({ rnl: 1, probe: "drop", uri });
   }
 
-  choose(file, dialog) {
+  choose(file, { dialog, purpose }) {
     const choice = this.choices.get(file)?.shift();
-    if (!choice || choice.dialog !== dialog) throw new Error(`unexpected ${dialog} dialog`);
+    if (!choice || choice.dialog !== dialog || (choice.purpose && choice.purpose !== purpose)) throw new Error(`unexpected ${dialog} dialog`);
     return choice.path;
   }
 }
@@ -219,7 +223,8 @@ class ViewerProvider {
     try {
       const roots = launch?.roots ?? await workspaceRoots();
       const initial = await (existingGrants ? allowedFile : chosenFile)(document.uri.fsPath, roots);
-      const watcher = new Watcher();
+      const watcher = new Watcher(watchCommentDirectory);
+      disposables.push(watcher);
       const bundled = (this.probes && process.env.RNL_TEST_PACKAGES) || path.join(context.extensionUri.fsPath, PACKAGES);
       const resource = vscode.Uri.file(document.uri.fsPath);
       const config = vscode.workspace.getConfiguration("rnl", resource);
@@ -237,7 +242,7 @@ class ViewerProvider {
         reloadOnChange: config.get("reloadOnChange", true),
         configuredPaths: configuredPaths(config.get("path", []), resource),
         core: () => this.core ??= fs.readFile(path.join(pageDir.fsPath, "core", "rnl_runtime_wasm.wasm")).then(loadCore),
-        choose: (options) => this.probes?.choices.has(probeFile) ? this.probes.choose(probeFile, options.dialog) : chooseFile(options, initial),
+        choose: (options) => this.probes?.choices.has(probeFile) ? this.probes.choose(probeFile, options) : chooseFile(options, initial),
         platform: {
           readClipboard: () => this.probes ? this.probes.clipboard : vscode.env.clipboard.readText(),
           browse: async (url) => {
@@ -298,10 +303,34 @@ function configuredPaths(values, uri) {
     .flatMap((p) => path.isAbsolute(p) ? [path.normalize(p)] : root ? [path.resolve(root, p)] : []);
 }
 
+/** A nonrecursive watcher also covers folders the viewer opened outside a VS Code workspace. */
+function watchCommentDirectory(dir, changed) {
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "*"));
+  const notify = (uri) => changed(uri.fsPath);
+  watcher.onDidCreate(notify);
+  watcher.onDidChange(notify);
+  watcher.onDidDelete(notify);
+  return watcher;
+}
+
 /** Only a file or folder returned by a native chooser can grant access outside the current document's roots. */
-async function chooseFile({ dialog, start, name, title, action }, initial) {
+async function chooseFile({ dialog, start, name, title, action, purpose }, initial) {
   const asked = typeof start === "string" ? machinePath(start) : null;
   const dir = asked && path.isAbsolute(asked) ? asked : path.dirname(initial);
+  if (dialog === "save" && purpose === "comment-copy") {
+    // A save dialog can offer to overwrite an existing file. A comment copy must always be new.
+    const folder = (await vscode.window.showOpenDialog({ defaultUri: vscode.Uri.file(dir), title,
+      canSelectFolders: true, canSelectFiles: false, canSelectMany: false }))?.[0];
+    if (!folder) return;
+    if (folder.scheme !== "file") throw new Error("RNL Viewer needs a file or folder on disk.");
+    const nameOfCopy = await vscode.window.showInputBox({
+      value: path.basename(name ?? ""),
+      prompt: vscode.l10n.t("Name for the comment copy"),
+      validateInput: (value) => !value.trim() || /^[.]|[/\\:\x00-\x1f]|[. ]$/.test(value)
+        ? vscode.l10n.t("Enter a visible file name without a folder.") : undefined,
+    });
+    return nameOfCopy === undefined ? undefined : path.join(folder.fsPath, nameOfCopy);
+  }
   const defaultUri = vscode.Uri.file(dialog === "save" && typeof name === "string" ? path.join(dir, path.basename(name)) : dir);
   const options = { defaultUri, title: typeof title === "string" ? title : undefined };
   const label = typeof action === "string" ? action : undefined;

@@ -149,6 +149,7 @@ export async function saveCopy(to, bytes, overwrite) {
 export async function saveFiles(targets, overwrite, encoding, wrote) {
   const prepared = [];
   const changed = [];
+  const copyIfReadOnly = targets.length === 1 && targets[0].copyIfReadOnly;
   let total = 0;
   for (const { file, name, text, read } of targets) {
     const { bytes, stamp } = await readRegular(file);
@@ -156,6 +157,7 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
       changed.push(name);
       continue;
     }
+    if (copyIfReadOnly && (stamp.mode & 0o222) === 0) return { written: [], changed: [], readOnly: true };
     const output = encode(bytes, text, encoding);
     total += output.length;
     if (total > MAX_FILE) throw new Error("the edited files are too large to save together");
@@ -167,6 +169,7 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
     try {
       await writeChecked(file, output, stamp);
     } catch (error) {
+      if (copyIfReadOnly && ["EACCES", "EPERM", "EROFS"].includes(error.code)) return { written: [], changed: [], readOnly: true };
       const before = written.length ? ` Files saved before the error: ${written.join(", ")}.` : "";
       throw new Error(`${error.message}${before}`);
     }

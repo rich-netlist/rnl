@@ -14,6 +14,7 @@ import { FolderOutput } from "./folder-output.mjs";
 import { planSolvedOutput, writeSolvedOutput } from "./solved-output.mjs";
 import { allowedFile, droppedFile, externalPage, MAX_SESSION } from "./entry-points.mjs";
 import { folder, includeFolder, manifestsIn, openManifest, pathListing, readManifest } from "./listings.mjs";
+import { caseless, commentEntries, commentFolder, confirmsComment, visibleCommentName } from "./comment-files.mjs";
 
 /** A request the page may not make, or one that is wrong: said to the page as the program says it. */
 class Refused extends Error {}
@@ -116,7 +117,7 @@ export class Host {
       case "save": {
         const to = await destination(picked, this.roots);
         if (message.purpose === "save-solved") this.#solveDestination = to;
-        else this.#saveTo = to;
+        else this.#saveTo = { file: to, newOnly: message.purpose === "comment-copy" };
         return { path: pagePath(to) };
       }
     }
@@ -177,7 +178,7 @@ export class Host {
       const targets = [];
       const changed = [];
       const seen = new Set();
-      for (const { path: asked, name, text, read } of files) {
+      for (const { path: asked, name, text, read, copy_if_read_only } of files) {
         if ([asked, name, text, read].some((value) => typeof value !== "string")) throw new Refused("invalid edited file");
         const at = located(entry, asked);
         const readFile = this.#read.get(at);
@@ -187,7 +188,7 @@ export class Host {
         if (!now && !overwrite) { changed.push(name); continue; }
         if (now !== prior || await this.roots.check(at, true) !== prior) throw new Refused(`${name} moved or was removed; use Save As to keep the edits`);
         seen.add(prior);
-        targets.push({ file: prior, name, text, read });
+        targets.push({ file: prior, name, text, read, copyIfReadOnly: copy_if_read_only === true });
       }
       if (changed.length) return { changed, written: [] };
       return saveFiles(targets, overwrite === true, encoding, (file) => this.watcher.wrote(file));
@@ -196,12 +197,12 @@ export class Host {
 
   saveAs(body, nativeDestination) {
     return this.#write(async () => {
-      const to = nativeDestination ? await destination(nativeDestination, this.roots) : await this.chosenDestination(body.to);
-      const source = body.source ? await this.readable(absolute(body.source)) : null;
-      const original = source && (body.text === undefined || !["utf8", "utf-8"].includes(body.encoding))
-        ? (await readRegular(source)).bytes : null;
+      const newOnly = body.newOnly === true;
+      const to = nativeDestination ? await destination(nativeDestination, this.roots) : await this.chosenDestination(body.to, newOnly);
+      const preserve = body.text === undefined || !["utf8", "utf-8"].includes(body.encoding);
+      const original = body.source && preserve ? (await readRegular(await this.readable(absolute(body.source)))).bytes : null;
       const output = body.text === undefined && nativeDestination && original ? original : encode(original, body.text, body.encoding);
-      if (!await saveCopy(to, output, body.overwrite === true)) return { exists: pagePath(to) };
+      if (!await saveCopy(to, output, !newOnly && body.overwrite === true)) return { exists: pagePath(to) };
       this.#saveTo = null;
       this.#chosenFiles.add(to);
       await this.watcher.watch(to);
@@ -210,12 +211,36 @@ export class Host {
     });
   }
 
-  async chosenDestination(value) {
+  async chosenDestination(value, newOnly = false) {
     const asked = absolute(value);
-    if (asked !== this.#saveTo) throw new Refused("choose the destination in the Save As dialog");
+    if (asked !== this.#saveTo?.file || newOnly !== this.#saveTo.newOnly) throw new Refused("choose the destination in the Save As dialog");
     const to = await destination(asked, this.roots);
     if (to !== asked) throw new Refused("the chosen folder changed; choose the destination again");
     return to;
+  }
+
+  createCommentFile(body) {
+    return this.#write(async () => {
+      const asked = absolute(body?.path);
+      if (!visibleCommentName(path.basename(asked))) throw new Refused("choose a visible name ending in .comment.rnl");
+      const dir = await commentFolder(path.dirname(asked), this.roots);
+      const file = await destination(path.join(dir, path.basename(asked)), this.roots);
+      const bundled = await this.bundledRoot;
+      if (path.dirname(file) !== dir || (bundled && below(file, bundled))) {
+        throw new Refused("choose a writable folder the viewer can already read");
+      }
+      if (typeof body.text !== "string" || Buffer.byteLength(body.text) > MAX_FILE) throw new Refused("the comment text is missing or too large");
+      await writeChecked(file, Buffer.from(body.text), null);
+      return { path: pagePath(file) };
+    });
+  }
+
+  async watchCommentFolder(body) {
+    const page = body?.page;
+    if (typeof page !== "string" || page.length > 64) throw new Refused("invalid page name");
+    const dir = body.folder == null ? null : await commentFolder(absolute(body.folder), this.roots);
+    await this.watcher.watchCommentFolder(page, dir, () => commentEntries(dir, this.roots));
+    return {};
   }
 
   writeOutput(asked, bytes, overwrite) {
@@ -354,6 +379,7 @@ export class Host {
           windowLimit: MAX_SESSION,
           outputBytes: MAX_FILE,
           solvedCopy: true,
+          nativeSaveTarget: true,
         };
       case "GET /api/settings":
         return { path: this.settings.path, values: this.settingsValues() };
@@ -406,6 +432,18 @@ export class Host {
       }
       case "POST /api/save":
         return this.save(body?.entry, body?.files, body?.overwrite, body?.encoding);
+      case "GET /api/comment-names": {
+        const entries = await commentEntries(absolute(param("dir")), this.roots);
+        return { names: entries.map(([name]) => name), caseless };
+      }
+      case "POST /api/comment-file": {
+        const format = body?.format;
+        if (format != null && typeof format !== "string") throw new Refused("which netlist format?");
+        const confirmed = await confirmsComment(absolute(body?.candidate), absolute(body?.source), format, this.roots, this.core);
+        return { confirmed };
+      }
+      case "POST /api/create":
+        return this.createCommentFile(body);
       case "POST /api/save-as":
         if (typeof body?.text !== "string") throw new Refused("Save As needs the text of the netlist");
         return this.saveAs(body);
@@ -440,11 +478,13 @@ export class Host {
         });
       case "GET /api/public-packages":
         return bundledInfo(await this.bundledRoot);
+      case "POST /api/watch-folders":
+        return this.watchCommentFolder(body);
       case "GET /api/changes": {
         await this.watcher.poll();
         const since = Number.parseInt(param("since") ?? "0", 10);
-        const { version, changed } = this.watcher.since(Number.isFinite(since) ? since : 0);
-        return { version, changed: changed.map((p) => pagePath(p)) };
+        const changes = this.watcher.since(Number.isFinite(since) ? since : 0, param("page") ?? undefined);
+        return { ...changes, changed: changes.changed.map((p) => pagePath(p)) };
       }
       default:
         throw new Refused(get || method === "POST" ? `the viewer in VS Code does not answer ${url.pathname} yet` : "no such address");
@@ -481,7 +521,7 @@ export class Host {
     }
     this.#read.set(path.normalize(p), { file: real, writable: !bundled, encoding: fileEncoding(bytes), stamp: { dev: stamp.dev, ino: stamp.ino } });
     await this.watcher.watch(real);
-    return { bytes: byteBuffer(bytes) };
+    return { bytes: byteBuffer(bytes), path: pagePath(real) };
   }
 }
 

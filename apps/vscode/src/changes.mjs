@@ -1,19 +1,22 @@
 // What changed on disk under the page, as the desktop app and the local program tell it (crates/rnl-viewer-files/src/
 // watch.rs): the files the page read are looked at each time the page asks, once a second, which of them changed since
-// the last time it asked, to read again the document shown or tell the user (apps/viewer-ui/disk-changes.js). A look,
-// not the system's notifications: it also works on the network file systems that servers mount, where those say nothing
-// of what another machine wrote. The viewer's own writes are not changes.
+// the last time it asked, to read again the document shown or tell the user (apps/viewer-ui/disk-changes.js).
+// Polling also works on mounted file systems. A comment directory uses VS Code's notifications and checks its file list
+// again periodically, so a missed notification or a changing link target can still be seen.
 
 import { promises as fs } from "node:fs";
+import path from "node:path";
+import { visibleCommentName } from "./comment-files.mjs";
 
 /** How many changes are remembered for a page that asks late. */
 const LOG = 500;
+const COMMENT_POLL_MS = 4000;
 
 /** What a file is now, to tell a change by: its time of change and its length; null when it is not there. */
 export async function modified(p) {
   try {
     const stat = await fs.stat(p);
-    return `${stat.mtimeMs}:${stat.size}`;
+    return `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
   } catch {
     return null;
   }
@@ -25,6 +28,65 @@ export class Watcher {
   #stamps = new Map();
   #version = 0;
   #log = [];
+  #comment = null;
+  #closed = false;
+
+  constructor(watchDirectory) {
+    this.watchDirectory = watchDirectory;
+  }
+
+  async watchCommentFolder(page, dir, scan) {
+    if (this.#closed) return;
+    if (dir && this.#comment?.page === page && this.#comment.dir === dir) return;
+    this.#clearCommentFolder();
+    if (!dir) return;
+    const comment = { page, dir, scan, stamp: null, version: 0, next: Date.now() + COMMENT_POLL_MS };
+    this.#comment = comment;
+    try {
+      comment.subscription = this.watchDirectory?.(dir, (file) => {
+        if (visibleCommentName(path.basename(file)) || file === dir) comment.next = 0;
+      });
+    } catch {
+      // An unavailable native watcher can still be polled.
+    }
+    try {
+      comment.stamp = JSON.stringify(await scan());
+      // Include changes that might have landed between the page's first listing and this snapshot.
+      if (this.#comment === comment) comment.version = ++this.#version;
+    } catch (error) {
+      if (this.#comment === comment) this.#clearCommentFolder();
+      throw error;
+    }
+  }
+
+  dispose() {
+    this.#closed = true;
+    this.#clearCommentFolder();
+  }
+
+  #clearCommentFolder() {
+    this.#comment?.subscription?.dispose();
+    this.#comment = null;
+  }
+
+  async pollCommentFolder() {
+    const comment = this.#comment;
+    if (!comment || comment.stamp === null || comment.polling || Date.now() < comment.next) return;
+    comment.polling = true;
+    comment.next = Date.now() + COMMENT_POLL_MS;
+    try {
+      const stamp = JSON.stringify(await comment.scan());
+      if (this.#comment === comment && stamp !== comment.stamp) {
+        comment.stamp = stamp;
+        comment.version = ++this.#version;
+      }
+    } catch {
+      // The page can register again once the folder returns. Its file changes still go through.
+      if (this.#comment === comment) this.#clearCommentFolder();
+    } finally {
+      comment.polling = false;
+    }
+  }
 
   /** Start looking at a file the page read, from what it is now; a file watched already is left as it is. */
   async watch(p) {
@@ -52,12 +114,15 @@ export class Watcher {
       this.#log.push([this.#version, p]);
       if (this.#log.length > LOG) this.#log.shift();
     });
+    await this.pollCommentFolder();
   }
 
   /** The version now, and the files that changed after the version asked for, each once. */
-  since(version) {
+  since(version, page) {
     const changed = [];
     for (const [v, p] of this.#log) if (v > version && !changed.includes(p)) changed.push(p);
-    return { version: this.#version, changed };
+    if (page === undefined) return { version: this.#version, changed };
+    const watch = this.#comment?.page === page ? this.#comment : null;
+    return { version: this.#version, changed, commentFilesChanged: Boolean(watch && watch.version > version), watchingCommentFolder: Boolean(watch) };
   }
 }

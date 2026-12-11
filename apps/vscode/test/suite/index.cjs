@@ -230,6 +230,78 @@ const tests = {
     assert.equal(fs.readFileSync(scratch.fsPath, "utf8"), initial);
   },
 
+  async "the first comment creates a sidecar and a reply writes into it"() {
+    const uri = file("proj/sim/review.sp");
+    const sidecar = uri.fsPath + ".comment.rnl";
+    const before = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, before);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    const all = await probes();
+    await all.until(uri.fsPath, (s) => drawn(s) && s.commentTarget?.kind === "comment-file" && !s.commentTarget.exists);
+    await all.comment(uri.fsPath, "write", { op: { op: "add-comment", anchor: "#R1", text: "Review R1" } });
+    const added = await all.until(uri.fsPath, (s) => s.commentResult);
+    assert.ok(added.commentResult.value?.id, JSON.stringify(added.commentResult));
+    const { id, path: commentPath } = added.commentResult.value;
+    assert.match(fs.readFileSync(sidecar, "utf8"), /\.include "review\.sp"\n/);
+    await all.comment(uri.fsPath, "write", { op: { op: "reply", to: id, text: "Checked R1" }, file: commentPath });
+    const replied = await all.until(uri.fsPath, (s) => s.comments.some((c) => c.text === "Checked R1"));
+    assert.ok(replied.doc.path.endsWith("/review.sp.comment.rnl"));
+    assert.match(fs.readFileSync(sidecar, "utf8"), /text="Checked R1"/);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), before);
+    assert.deepEqual(errors(replied), []);
+  },
+
+  async "an agent's new comment file appears and its edited comment reloads from disk"() {
+    const uri = file("proj/sim/observed.sp");
+    const sidecar = uri.fsPath + ".COMMENT.RNL";
+    fs.writeFileSync(uri.fsPath, fs.readFileSync(file("proj/sim/top.sp").fsPath));
+    fs.writeFileSync(uri.fsPath + ".other.comment.rnl", '* comments\n.include "review.sp"\n');
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    const all = await probes();
+    await all.until(uri.fsPath, (s) => drawn(s) && s.commentTarget?.kind === "comment-file" && !s.commentTarget.exists);
+    const before = '* comments\n.include "observed.sp"\n* @RNL(type="comment", id="c1", anchor="#R1", text="Review from disk") {}\n';
+    fs.writeFileSync(sidecar, before);
+    const found = await all.until(uri.fsPath, (s) => s.commentBar.includes("observed.sp.COMMENT.RNL"));
+    assert.ok(found.doc.path.endsWith("/observed.sp"));
+    assert.doesNotMatch(found.commentBar, /other\.comment\.rnl/);
+    await all.comment(uri.fsPath, "open");
+    await all.until(uri.fsPath, (s) => s.comments.some((c) => c.id === "c1" && c.text === "Review from disk"));
+    fs.writeFileSync(sidecar, before.replace("Review from disk", "Updated from disk"));
+    const updated = await all.until(uri.fsPath, (s) => s.comments.some((c) => c.id === "c1" && c.text === "Updated from disk"));
+    assert.ok(updated.doc.path.endsWith("/observed.sp.COMMENT.RNL"));
+    assert.deepEqual(errors(updated), []);
+  },
+
+  async "a comment in a read-only netlist is saved under a new name"() {
+    const uri = file("proj/sim/read-only.sp");
+    const copy = file("proj/sim/read-only-copy.sp");
+    const before = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, before);
+    const mode = fs.statSync(uri.fsPath).mode;
+    fs.chmodSync(uri.fsPath, 0o444);
+    const all = await probes();
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+      await all.until(uri.fsPath, (s) => drawn(s) && s.commentTarget?.kind === "comment-file" && !s.commentTarget.exists);
+      await all.comment(uri.fsPath, "choose-target");
+      await all.until(uri.fsPath, (s) => s.dialog.includes("Where New Comments Go"));
+      await all.comment(uri.fsPath, "use-netlist");
+      await all.until(uri.fsPath, (s) => s.commentTarget?.kind === "netlist");
+      all.choices.set(uri.fsPath, [{ dialog: "save", purpose: "comment-copy", path: copy.fsPath }]);
+      await all.comment(uri.fsPath, "write", { op: { op: "add-comment", text: "Comment in a copy" }, person: true });
+      await all.until(uri.fsPath, (s) => s.dialog.includes("Save Comment Copy") || s.commentResult);
+      await all.acceptDialog(uri.fsPath, "Save As");
+      const saved = await all.until(uri.fsPath, (s) => s.commentResult);
+      assert.match(saved.commentResult.value?.path ?? "", /\/read-only-copy\.sp$/, JSON.stringify(saved.commentResult));
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), before);
+      assert.match(fs.readFileSync(copy.fsPath, "utf8"), /text="Comment in a copy"/);
+      assert.deepEqual(errors(saved), []);
+    } finally {
+      all.choices.delete(uri.fsPath);
+      fs.chmodSync(uri.fsPath, mode);
+    }
+  },
+
   async "New Window makes an independent tab and carries applied but unsaved edits"() {
     const uri = file("proj/sim/new-tab.sp");
     const text = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");

@@ -352,6 +352,26 @@ test("a refused comment-folder re-registration still lets the local viewer reloa
   await expect(page.locator("#note")).toHaveText("top.sp changed on disk, and was read again.");
 });
 
+test("the local viewer retries a comment watch that failed when the netlist opened", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  let refused = false;
+  let registered = false;
+  await page.route("**/api/watch-folders", async (route) => {
+    if (!refused && route.request().postDataJSON().folder) {
+      refused = true;
+      return route.fulfill({ status: 403, json: { error: "the folder cannot be watched yet" } });
+    }
+    const response = await route.fetch();
+    if (route.request().postDataJSON().folder) registered = response.ok();
+    await route.fulfill({ response });
+  });
+  await open(page);
+  await expect.poll(() => refused).toBe(true);
+  await expect.poll(() => registered).toBe(true);
+  writeFileSync(join(sim, "top.sp.comment.rnl"), '* comments\n.include "top.sp"\n');
+  await expect(page.getByRole("button", { name: "Open Comment File" })).toBeVisible({ timeout: 10000 });
+});
+
 test("Solve runs in the program and shows its preview", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("solve"));
