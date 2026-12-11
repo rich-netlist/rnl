@@ -71,6 +71,16 @@ function sameFile(a, b) {
     && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
+/** Opening for write checks the file's permissions even when its directory allows replacement. */
+async function checkWritable(file, expected) {
+  const handle = await fs.open(file, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!sameFile(expected, await handle.stat())) throw new Error(`${file} changed while saving; try again to review the new disk contents`);
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function statTarget(file) {
   const stat = await fs.lstat(file).catch((error) => {
     if (error.code === "ENOENT") return null;
@@ -149,6 +159,9 @@ export async function saveCopy(to, bytes, overwrite) {
 export async function saveFiles(targets, overwrite, encoding, wrote) {
   const prepared = [];
   const changed = [];
+  const copyIfReadOnly = targets.length === 1 && targets[0].copyIfReadOnly;
+  const copyOnDenial = (error) => copyIfReadOnly && ["EACCES", "EPERM", "EROFS"].includes(error.code);
+  const readOnly = { written: [], changed: [], readOnly: true };
   let total = 0;
   for (const { file, name, text, read } of targets) {
     const { bytes, stamp } = await readRegular(file);
@@ -156,17 +169,25 @@ export async function saveFiles(targets, overwrite, encoding, wrote) {
       changed.push(name);
       continue;
     }
+    if (copyIfReadOnly && (stamp.mode & 0o222) === 0) return readOnly;
     const output = encode(bytes, text, encoding);
     total += output.length;
     if (total > MAX_FILE) throw new Error("the edited files are too large to save together");
     prepared.push({ file, name, output, stamp });
   }
   if (changed.length) return { written: [], changed };
+  try {
+    for (const { file, stamp } of prepared) await checkWritable(file, stamp);
+  } catch (error) {
+    if (copyOnDenial(error)) return readOnly;
+    throw error;
+  }
   const written = [];
   for (const { file, name, output, stamp } of prepared) {
     try {
       await writeChecked(file, output, stamp);
     } catch (error) {
+      if (copyOnDenial(error)) return readOnly;
       const before = written.length ? ` Files saved before the error: ${written.join(", ")}.` : "";
       throw new Error(`${error.message}${before}`);
     }

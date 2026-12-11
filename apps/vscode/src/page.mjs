@@ -37,7 +37,13 @@ export const PROBE = `(() => {
   window.acquireVsCodeApi = () => vscode;
   const errors = [];
   let builds = 0;
+  let commentResult = null;
+  let commentTarget = null;
   window.addEventListener("open-finished", () => builds++);
+  const commentModule = () => import(new URL("comment-files.js", document.baseURI).href);
+  window.addEventListener("comment-target-changed", () => {
+    void commentModule().then((module) => { commentTarget = module.commentTarget(); });
+  });
   let last = "";
   const tell = () => {
     const doc = window.viewer?.doc;
@@ -52,6 +58,10 @@ export const PROBE = `(() => {
       dirty: document.getElementById("netlist-file")?.dataset.unsaved === "true",
       empty: document.getElementById("empty")?.textContent ?? "",
       note: document.getElementById("note")?.textContent ?? "",
+      commentBar: document.getElementById("comment-bar")?.textContent ?? "",
+      comments: (doc?.levels ?? []).flatMap((level) => (level.comments ?? []).map((c) => ({ id: c.id, text: c.text }))),
+      commentResult,
+      commentTarget,
       dialog: (document.querySelector("dialog[open]")?.textContent ?? "").slice(0, 400),
       language: document.documentElement.lang,
       errors: errors.slice(),
@@ -73,6 +83,20 @@ export const PROBE = `(() => {
     if (e.data?.rnl === 1 && e.data.probe === "accept-dialog") {
       const buttons = [...document.querySelectorAll("dialog[open] .dialog-buttons button")];
       buttons.find((button) => e.data.label ? button.textContent === e.data.label : button.classList.contains("default"))?.click();
+    }
+    if (e.data?.rnl === 1 && e.data.probe === "comment") {
+      const { action, request } = e.data;
+      void commentModule().then(async ({ chooseCommentTarget, writeComment }) => {
+        if (action === "open") document.querySelector("#comment-bar button")?.click();
+        if (action === "choose-target") await chooseCommentTarget();
+        if (action === "use-netlist") {
+          [...document.querySelectorAll('dialog[open] [role="option"]')]
+            .find((option) => option.textContent.startsWith("This netlist,"))?.click();
+          [...document.querySelectorAll("dialog[open] .dialog-buttons button")]
+            .find((button) => button.textContent === "Choose")?.click();
+        }
+        if (action === "write") commentResult = { value: await writeComment(request) };
+      }).catch((error) => { commentResult = { error: error.message }; });
     }
     if (e.data?.rnl === 1 && e.data.probe === "drop") {
       const dataTransfer = new DataTransfer();

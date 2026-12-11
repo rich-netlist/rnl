@@ -352,6 +352,70 @@ test("a refused comment-folder re-registration still lets the local viewer reloa
   await expect(page.locator("#note")).toHaveText("top.sp changed on disk, and was read again.");
 });
 
+test("a stalled comment-folder re-registration lets the local viewer reload and keeps one request in flight", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const file = join(sim, "top.sp");
+  server.kill();
+  ({ child: server, base, address } = await start("--reload-on-change", file));
+  let retired = false;
+  let registrations = 0;
+  let pollsWhilePending = 0;
+  let resume;
+  const pending = new Promise((resolve) => { resume = resolve; });
+  await page.route("**/api/watch-folders", async (route) => {
+    if (retired && route.request().postDataJSON().folder) {
+      registrations++;
+      await pending;
+    }
+    await route.continue();
+  });
+  await page.route("**/api/changes?*", async (route) => {
+    if (!retired) return route.continue();
+    if (registrations) pollsWhilePending++;
+    const response = await route.fetch();
+    const changes = await response.json();
+    await route.fulfill({ response, json: { ...changes, watchingCommentFolder: false, commentFilesChanged: false } });
+  });
+  try {
+    await open(page);
+    const found = () => page.evaluate(async () => (await import("./comment-files.js")).commentFiles());
+    await expect.poll(found).toMatchObject({ role: "netlist", files: [] });
+    retired = true;
+    writeFileSync(file, readFileSync(file, "utf8").replace("R2 b 0 1k\n", "R2 b 0 1k\nR3 b 0 2k\n"));
+    await expect.poll(() => registrations).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.viewer.doc?.objects.some((o) => o.name.toLowerCase() === "r3")),
+      { timeout: 10000 }).toBe(true);
+    await expect.poll(() => pollsWhilePending).toBeGreaterThanOrEqual(2);
+    expect(registrations).toBe(1);
+    writeFileSync(join(sim, "top.sp.comment.rnl"), '* comments\n.include "top.sp"\n');
+    retired = false;
+    resume();
+    await expect(page.getByRole("button", { name: "Open Comment File" })).toBeVisible({ timeout: 10000 });
+  } finally {
+    resume();
+  }
+});
+
+test("the local viewer retries a comment watch that failed when the netlist opened", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  let refused = false;
+  let registered = false;
+  await page.route("**/api/watch-folders", async (route) => {
+    if (!refused && route.request().postDataJSON().folder) {
+      refused = true;
+      return route.fulfill({ status: 403, json: { error: "the folder cannot be watched yet" } });
+    }
+    const response = await route.fetch();
+    if (route.request().postDataJSON().folder) registered = response.ok();
+    await route.fulfill({ response });
+  });
+  await open(page);
+  await expect.poll(() => refused).toBe(true);
+  await expect.poll(() => registered).toBe(true);
+  writeFileSync(join(sim, "top.sp.comment.rnl"), '* comments\n.include "top.sp"\n');
+  await expect(page.getByRole("button", { name: "Open Comment File" })).toBeVisible({ timeout: 10000 });
+});
+
 test("Solve runs in the program and shows its preview", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("solve"));

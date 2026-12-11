@@ -76,12 +76,15 @@ export async function machineShell(machine) {
   // The paths read from the machine and the canonical names its watcher reports, which may differ for a link or by case.
   const machineFiles = new Map();
   const watchPage = crypto.randomUUID();
-  let watchedFolder = null;
+  let commentWatch = { folder: null, pending: null, refresh: false };
   let pendingWatch = Promise.resolve();
 
-  function watchFolder(folder) {
-    const request = pendingWatch.then(() => api("api/watch-folders", { method: "POST", body: { page: watchPage, folder } }));
-    pendingWatch = request.catch(() => {});
+  function watchFolder(watch) {
+    if (watch.pending) return watch.pending;
+    const request = pendingWatch.then(() => api("api/watch-folders", { method: "POST", body: { page: watchPage, folder: watch.folder } }));
+    watch.pending = request;
+    const finished = () => { watch.pending = null; };
+    pendingWatch = request.then(finished, finished);
     return request;
   }
 
@@ -345,10 +348,11 @@ export async function machineShell(machine) {
         title: m("Save As"),
         action: tr("Save"),
       };
-      const chosen = await (newOnly ? machine.choose({ ...options, remember }) : choose(options));
+      const chosen = await (newOnly ? machine.choose({ ...options, remember, purpose: "comment-copy" }) : choose(options));
       if (!chosen) return null;
-      if (newOnly) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
-      const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve" };
+      if (newOnly && !session.nativeSaveTarget) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
+      const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
+        ...(newOnly ? { newOnly: true } : {}) };
       let written = await api("api/save-as", { method: "POST", body });
       if (written.exists) {
         if (newOnly) throw new Error(m("Choose a new file name for the comment copy."));
@@ -499,15 +503,16 @@ export async function machineShell(machine) {
      * nowhere (the program does not stop while there are).
      */
     async fileChanges(since) {
-      const folder = watchedFolder;
+      const watch = commentWatch;
       const answer = await api(`api/changes?since=${since}&page=${watchPage}&unsaved=${new Set([...dirtyPaths(), ...unappliedPaths()]).size}`);
-      // The host may retire the watch if the tab was suspended. Register again before refreshing the banner.
-      if (folder && folder === watchedFolder && answer.watchingCommentFolder === false) {
-        try {
-          await watchFolder(folder);
+      if (watch === commentWatch) {
+        if (watch.refresh) {
+          watch.refresh = false;
           answer.commentFilesChanged = true;
-        } catch {
-          // The folder may no longer be readable. Still report file changes and the version from this poll.
+        }
+        // Restore a retired watch in the background so this poll can deliver its file changes immediately.
+        if (watch.folder && !watch.pending && answer.watchingCommentFolder === false) {
+          void watchFolder(watch).then(() => { watch.refresh = true; }, () => {});
         }
       }
       if (!answer.changed?.length || !doc) return answer;
@@ -519,10 +524,9 @@ export async function machineShell(machine) {
       return { ...answer, changed: [...changed] };
     },
     async watchCommentFolder(path) {
-      watchedFolder = null;
       const folder = machineFiles.has(path) ? path.slice(0, path.lastIndexOf("/") + 1) : null;
-      await watchFolder(folder);
-      watchedFolder = folder;
+      if (folder !== commentWatch.folder) commentWatch = { folder, pending: null, refresh: false };
+      await watchFolder(commentWatch);
     },
     /** A format chosen for a file of the machine is kept for the next start, as the desktop keeps it. */
     keepsFormat: (path) => machineFiles.has(path),
