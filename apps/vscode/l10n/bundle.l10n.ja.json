@@ -3,6 +3,7 @@
   "Could not open the RNL Viewer link: {0}": "RNL Viewer のリンクを開けませんでした：{0}",
   "Enter a visible file name without a folder.": "フォルダを含まない、隠しファイルではないファイル名を入力してください。",
   "Name for the comment copy": "コメント付きコピーの名前",
+  "No netlist is available to save.": "保存できるネットリストがありません。",
   "Open a netlist first, or choose one in the Explorer.": "先にネットリストを開くか、エクスプローラーで選択してください。",
   "Open the RNL Viewer tab to synchronize its recent saves.": "RNL Viewer タブを開いて最近の保存内容を同期してください。",
   "Overwrite": "上書き",

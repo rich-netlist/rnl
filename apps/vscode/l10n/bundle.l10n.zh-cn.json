@@ -3,6 +3,7 @@
   "Could not open the RNL Viewer link: {0}": "无法打开 RNL Viewer 链接：{0}",
   "Enter a visible file name without a folder.": "请输入不含文件夹路径的非隐藏文件名。",
   "Name for the comment copy": "评论副本的文件名",
+  "No netlist is available to save.": "没有可保存的网表。",
   "Open a netlist first, or choose one in the Explorer.": "请先打开一个网表，或在资源管理器中选择一个网表。",
   "Open the RNL Viewer tab to synchronize its recent saves.": "请打开 RNL Viewer 标签页以同步最近的保存内容。",
   "Overwrite": "覆盖",

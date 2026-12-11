@@ -949,5 +949,7 @@
   "Show Circuit": "Schaltung anzeigen",
   "Select": "Auswählen",
   "Find in Netlist": "In Netzliste suchen",
-  "Change Setting": "Einstellung ändern"
+  "Change Setting": "Einstellung ändern",
+  "{0} has no top-level circuit": "{0} hat keine oberste Schaltung",
+  "Open the subcircuit that nothing calls:": "Öffnen Sie die Teilschaltung, die von nichts aufgerufen wird:"
 }
