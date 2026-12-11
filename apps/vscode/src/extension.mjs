@@ -137,8 +137,8 @@ class ViewerProvider {
   }
 
   openCustomDocument(uri) {
-    if (uri.scheme !== "file") throw new Error("RNL Viewer needs a file on disk.");
-    const document = new ViewerDocument(uri, (doc) => this.changes.fire({ document: doc }), (doc) => this.clearDirty(doc));
+    if (uri.scheme !== "file") throw new Error(vscode.l10n.t("RNL Viewer needs a file on disk."));
+    const document = new ViewerDocument(uri, (doc) => this.changes.fire({ document: doc }), (doc) => this.clearDirty(doc), vscode.l10n.t);
     this.documents.set(uri.toString(), document);
     return document;
   }
@@ -167,7 +167,7 @@ class ViewerProvider {
   }
 
   saveCustomDocumentAs(document, destination, token) {
-    if (destination.scheme !== "file") throw new Error("RNL Viewer needs a file on disk.");
+    if (destination.scheme !== "file") throw new Error(vscode.l10n.t("RNL Viewer needs a file on disk."));
     return document.saveAs(destination.fsPath, token);
   }
 
@@ -180,7 +180,7 @@ class ViewerProvider {
   }
 
   async openTab(file, roots, session, column) {
-    if (this.launches.size >= 8) throw new Error("Wait for the open viewer tabs to finish starting.");
+    if (this.launches.size >= 8) throw new Error(vscode.l10n.t("Wait for the open viewer tabs to finish starting."));
     const uri = vscode.Uri.file(file).with({ query: SESSION_QUERY + randomUUID() });
     const key = uri.toString();
     const expires = setTimeout(() => this.launches.delete(key), 30000);
@@ -197,13 +197,13 @@ class ViewerProvider {
   }
 
   async openLink(uri) {
-    const file = uriFile(uri, vscode.env.uriScheme, this.context.extension.id);
+    const file = uriFile(uri, vscode.env.uriScheme, this.context.extension.id, vscode.l10n.t);
     const grants = [await workspaceRoots(), ...[...this.documents.values()].flatMap((doc) => doc.host ? [doc.host.roots] : [])];
     for (const roots of grants) {
       const real = await allowedFile(file, roots).catch(() => null);
       if (real) return this.openTab(real, roots.copy(), null, vscode.ViewColumn.Beside);
     }
-    throw new Error("The link must name an existing file the RNL Viewer can already read.");
+    throw new Error(vscode.l10n.t("The link must name an existing file the RNL Viewer can already read."));
   }
 
   toggleMinimal() {
@@ -269,7 +269,7 @@ class ViewerProvider {
           readClipboard: () => this.probes ? this.probes.clipboard : vscode.env.clipboard.readText(),
           browse: async (url) => {
             if (this.probes) this.probes.links.push(url);
-            else if (!await vscode.env.openExternal(vscode.Uri.parse(url))) throw new Error("VS Code could not open the link.");
+            else if (!await vscode.env.openExternal(vscode.Uri.parse(url))) throw new Error(vscode.l10n.t("VS Code could not open the link."));
           },
           openTab: (file, grants, session) => this.openTab(file, grants, session, vscode.ViewColumn.Active),
         },
@@ -346,7 +346,7 @@ async function chooseFile({ dialog, start, name, title, action, purpose }, initi
     const folder = (await vscode.window.showOpenDialog({ defaultUri: vscode.Uri.file(dir), title,
       canSelectFolders: true, canSelectFiles: false, canSelectMany: false }))?.[0];
     if (!folder) return;
-    if (folder.scheme !== "file") throw new Error("RNL Viewer needs a file or folder on disk.");
+    if (folder.scheme !== "file") throw new Error(vscode.l10n.t("RNL Viewer needs a file or folder on disk."));
     const nameOfCopy = await vscode.window.showInputBox({
       value: path.basename(name ?? ""),
       prompt: vscode.l10n.t("Name for the comment copy"),
@@ -362,7 +362,7 @@ async function chooseFile({ dialog, start, name, title, action, purpose }, initi
     ? await vscode.window.showSaveDialog({ ...options, saveLabel: label })
     : (await vscode.window.showOpenDialog({ ...options, openLabel: label, canSelectMany: false,
       canSelectFolders: dialog === "folder", canSelectFiles: dialog === "file" }))?.[0];
-  if (selected && selected.scheme !== "file") throw new Error("RNL Viewer needs a file or folder on disk.");
+  if (selected && selected.scheme !== "file") throw new Error(vscode.l10n.t("RNL Viewer needs a file or folder on disk."));
   return selected?.fsPath;
 }
 
@@ -370,8 +370,9 @@ const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").repla
 
 /** A page that says why the viewer cannot show the file, and nothing else. */
 function failedPage(uri, why) {
+  const message = vscode.l10n.t("RNL Viewer cannot show {0}.", uri.fsPath);
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head>
-<body><p>RNL Viewer cannot show ${escape(uri.fsPath)}: ${escape(why)}</p></body></html>`;
+<body><p>${escape(message)}</p><p>${escape(why)}</p></body></html>`;
 }
 
 /** The file of a command: the one chosen in the Explorer, else that of the editor shown. */

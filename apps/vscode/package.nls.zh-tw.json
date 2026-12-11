@@ -1,0 +1,15 @@
+{
+  "description": "在網表文字旁的編輯器中繪製 SPICE 或 Spectre 網表內 RNL 記錄所描述的原理圖，並在磁碟上的網表變更時重新繪製。",
+  "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
+  "command.openInViewer": "在檢視器中開啟",
+  "command.openInViewerToSide": "在側邊檢視器中開啟",
+  "command.toggleMinimal": "切換極簡模式",
+  "command.startAgentControl": "啟動 Agent 控制",
+  "command.copyAgentControlAddress": "複製 Agent 控制位址",
+  "command.stopAgentControl": "停止 Agent 控制",
+  "config.path": "用於搜尋網表與套件的資料夾。路徑可以是絕對路徑，或相對於網表所在的工作區資料夾。",
+  "untrustedWorkspace.description": "Agent 控制與工作區 PATH 設定需要工作區信任。",
+  "config.reloadOnChange": "當磁碟上的網表變更時（例如由 Agent 寫入時），立即重新讀取 RNL Viewer 中顯示的網表。關閉時，會依照檢視器本身的設定（檔案 › 自動重新載入已變更的檔案）。",
+  "config.startMinimal": "以極簡模式開啟新的 RNL Viewer 分頁。「切換極簡模式」命令可變更目前的分頁。"
+}

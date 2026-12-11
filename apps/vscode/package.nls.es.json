@@ -1,0 +1,15 @@
+{
+  "description": "Dibuja el esquema descrito por los registros RNL de un netlist SPICE o Spectre en un editor junto al texto del netlist, y vuelve a dibujarlo cuando el netlist cambia en disco.",
+  "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
+  "command.openInViewer": "Abrir en el visor",
+  "command.openInViewerToSide": "Abrir en el visor en el lateral",
+  "command.toggleMinimal": "Alternar modo minimalista",
+  "command.startAgentControl": "Iniciar control por agente",
+  "command.copyAgentControlAddress": "Copiar dirección de control por agente",
+  "command.stopAgentControl": "Detener control por agente",
+  "config.path": "Carpetas en las que buscar netlists y paquetes. Las rutas pueden ser absolutas o relativas a la carpeta del área de trabajo del netlist.",
+  "untrustedWorkspace.description": "El control por agente y los ajustes de PATH del área de trabajo requieren la confianza del área de trabajo.",
+  "config.reloadOnChange": "Volver a leer enseguida un netlist mostrado en RNL Viewer cuando cambia en disco, como cuando un agente lo escribe. Cuando está desactivado, se aplica la opción del propio visor (Archivo › Recargar automáticamente los archivos cambiados).",
+  "config.startMinimal": "Abrir las nuevas pestañas de RNL Viewer en modo minimalista. El comando Alternar modo minimalista cambia la pestaña actual."
+}

@@ -1,6 +1,7 @@
 {
   "description": "Draws the schematic that RNL records keep in a SPICE or Spectre netlist, in an editor beside the netlist's text, and again when the netlist changes on disk.",
   "viewer.displayName": "RNL Viewer",
+  "command.category": "RNL",
   "command.openInViewer": "Open in Viewer",
   "command.openInViewerToSide": "Open in Viewer to the Side",
   "command.toggleMinimal": "Toggle Minimal Mode",

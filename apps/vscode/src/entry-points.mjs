@@ -6,18 +6,18 @@ import { chosenFile } from "./roots.mjs";
 export const MAX_SESSION = 32 * 1024 * 1024;
 
 /** VS Code has decoded the query. The single file value occupies everything after `file=`. */
-export function uriFile(uri, scheme, authority) {
+export function uriFile(uri, scheme, authority, translate = (message) => message) {
   if (uri.scheme !== scheme || uri.authority !== authority || uri.path !== "/open" || uri.fragment || !uri.query.startsWith("file=")) {
-    throw new Error("Use the RNL Viewer open link with one absolute file path.");
+    throw new Error(translate("Use the RNL Viewer open link with one absolute file path."));
   }
-  return absoluteFile(uri.query.slice("file=".length));
+  return absoluteFile(uri.query.slice("file=".length), translate);
 }
 
-export function absoluteFile(file) {
+export function absoluteFile(file, translate = (message) => message) {
   const root = path.parse(file).root;
   if (!path.isAbsolute(file) || file.includes("\0") || (process.platform === "win32"
     && (root.length < 3 || /^[\\/]{2}[.?][\\/]/.test(file) || file.slice(root.length).includes(":")))) {
-    throw new Error("RNL Viewer needs an absolute file-system path.");
+    throw new Error(translate("RNL Viewer needs an absolute file-system path."));
   }
   return path.normalize(file);
 }
