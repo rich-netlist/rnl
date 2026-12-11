@@ -8,8 +8,9 @@
 //! - The page asks for the next request, `GET /api/control/next` (with the session's key), and waits up to `POLL` for one;
 //!   it runs it, and gives its answer at `POST /api/control/done`. A page asks again as soon as it is answered, which a
 //!   browser does at once for a tab it does not show, whose timers it slows to one a minute.
-//! - One request runs at a time, in the order they came. At most `QUEUE` wait or run, and at most `PER_SECOND` are taken a
-//!   second; an answer is kept `KEPT` after it came. With no page to run it, a request is refused at once.
+//! - One page owns the queue. If another tab takes over, the agent must read its state before running a command there.
+//!   One request runs at a time, in order. At most `QUEUE` wait or run, and at most `PER_SECOND` are taken a second;
+//!   an answer is kept `KEPT` after it came. With no page to run it, a request is refused at once.
 //!
 //! The token lets the agent ask the page's commands, and their answers, and nothing else: it reads and writes no file, and a
 //! command the page runs for it keeps the page's own rules (the folders allowed: a path is the program's to check).
@@ -46,8 +47,7 @@ pub const KEPT: Duration = Duration::from_secs(60);
 /// (a page asks again as soon as it is answered: at least every `POLL`)
 const NO_PAGE_AFTER: Duration = Duration::from_secs(35);
 
-/// A page that has said nothing for this many seconds (it asks what changed every second, or a minute in a tab not shown)
-/// is closed: the request it ran gets no answer from it.
+/// A running browser page sends a heartbeat. Give background tabs time for their throttled timers.
 const PAGE_GONE: u64 = 180;
 
 /// The control of one run of the program: its token, and the requests.
@@ -68,17 +68,21 @@ struct State {
     answers: HashMap<u64, (Instant, Value)>,
     /// When the requests of the last second came.
     taken: VecDeque<Instant>,
-    /// How many requests of a page for the next one are waiting now.
-    pages_waiting: usize,
-    /// When a page last asked for the next one.
-    last_asked: Option<Instant>,
+    browser: Option<BrowserPage>,
     window_ready: bool,
+}
+
+struct BrowserPage {
+    id: String,
+    seen: Instant,
+    poll: u64,
+    active: bool,
+    needs_state: bool,
 }
 
 struct Running {
     id: u64,
-    /// The page that runs it, by the id it gives (the same in a tab read again: the page keeps it in the tab's storage).
-    page: String,
+    browser_state: bool,
 }
 
 /// What an agent is told of its request.
@@ -95,6 +99,8 @@ pub enum Answer {
 pub enum Refused {
     /// No page is open to run it.
     NoPage,
+    /// Another browser tab took over and the agent has yet to read its state.
+    PageChanged,
     /// `QUEUE` requests wait already.
     Full,
     /// `PER_SECOND` came in the last second.
@@ -106,6 +112,7 @@ impl Refused {
     pub fn said(&self) -> (u16, &'static str, &'static str) {
         match self {
             Refused::NoPage => (409, "no-page", "no viewer page is ready to run the command"),
+            Refused::PageChanged => (409, "no-page", "the viewer tab changed: ask for state before running a command"),
             Refused::Full => (429, "full", "16 requests wait already: ask again when one is answered"),
             Refused::TooFast => (429, "too-fast", "10 requests came in the last second: ask again in a moment"),
         }
@@ -149,13 +156,13 @@ impl Control {
     ) -> Result<Answer, Refused> {
         let now = Instant::now();
         let mut state = self.lock();
-        tidy(&mut state, now, quiet);
-        let page = state.window_ready
-            || state.pages_waiting > 0
-            || state.running.is_some()
-            || state.last_asked.is_some_and(|t| now.duration_since(t) <= NO_PAGE_AFTER);
-        if !page || quiet.is_some_and(|q| q > PAGE_GONE) {
+        self.tidy(&mut state, now, quiet);
+        let browser = state.browser.as_ref().filter(|page| page.active);
+        if !state.window_ready && browser.is_none() {
             return Err(Refused::NoPage);
+        }
+        if browser.is_some_and(|page| page.needs_state) && request.get("command").is_some() {
+            return Err(Refused::PageChanged);
         }
         while state.taken.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1)) {
             state.taken.pop_front();
@@ -181,12 +188,7 @@ impl Control {
         let mut state = self.lock();
         state.window_ready = ready;
         if !ready {
-            let running = state.running.take().map(|r| r.id);
-            let lost: Vec<_> = running.into_iter().chain(state.waiting.drain(..).map(|(id, _)| id)).collect();
-            let now = Instant::now();
-            for id in lost {
-                state.answers.insert(id, (now, failure("failed", "the viewer window closed or reloaded")));
-            }
+            fail_requests(&mut state, Instant::now(), "the viewer window closed or reloaded");
             self.changed.notify_all();
         }
     }
@@ -197,14 +199,14 @@ impl Control {
         if !state.window_ready {
             return None;
         }
-        take_next(&mut state, "window")
+        take_next(&mut state, false)
     }
 
     /// The answer of the request `id`, waited for up to `wait`; None for a request the program does not have (never asked,
     /// or its answer was given more than `KEPT` ago).
     pub fn answer(&self, id: u64, wait: Duration, quiet: Option<u64>) -> Option<Answer> {
         let mut state = self.lock();
-        tidy(&mut state, Instant::now(), quiet);
+        self.tidy(&mut state, Instant::now(), quiet);
         let known = state.answers.contains_key(&id)
             || state.running.as_ref().is_some_and(|r| r.id == id)
             || state.waiting.iter().any(|(i, _)| *i == id);
@@ -226,55 +228,86 @@ impl Control {
         }
     }
 
-    /// The page `page` asks for the next request, and waits up to `wait` for one: its id and what it asks, or None. A page
-    /// that asks while it runs one has lost it (it was read again): that one is answered as failed.
+    /// The first tab to poll owns the queue. Only a fresh poll can take over after the owner times out.
+    /// A running page can poll with the `live` prefix to renew its lease without asking for another command.
     pub fn next(&self, page: &str, wait: Duration, quiet: Option<u64>) -> Option<(u64, Value)> {
-        let deadline = Instant::now() + wait;
+        let now = Instant::now();
+        let deadline = now + wait;
         let mut state = self.lock();
-        if state.running.as_ref().is_some_and(|r| r.page == page) {
-            let lost = state.running.take().map(|r| r.id).unwrap_or_default();
-            state
-                .answers
-                .insert(lost, (Instant::now(), failure("failed", "the page was read again before it answered")));
+        self.tidy(&mut state, now, quiet);
+        if let Some(id) = page.strip_prefix("live") {
+            if let Some(owner) = state.browser.as_mut().filter(|owner| owner.active && owner.id == id) {
+                owner.seen = now;
+            }
+            return None;
+        }
+        if state.browser.as_ref().is_some_and(|owner| owner.active && owner.id != page) {
+            let _waited = self.changed.wait_timeout_while(state, wait, |state| {
+                state.browser.as_ref().is_some_and(|owner| owner.active && owner.id != page)
+            });
+            return None;
+        }
+        // A new poll from the owner while a command runs means the tab reloaded before it could answer.
+        if let Some(lost) = state.running.take() {
+            state.answers.insert(lost.id, (now, failure("failed", "the page was read again before it answered")));
             self.changed.notify_all();
         }
-        state.pages_waiting += 1;
-        let next = loop {
+        let previous = state.browser.take();
+        let poll = previous.as_ref().map_or(1, |owner| owner.poll + 1);
+        let needs_state = previous.is_some_and(|owner| owner.id != page || owner.needs_state);
+        state.browser = Some(BrowserPage { id: page.to_string(), seen: now, poll, active: true, needs_state });
+        self.changed.notify_all(); // A pre-reload poll from this tab must stop waiting.
+        loop {
             let now = Instant::now();
-            tidy(&mut state, now, quiet);
-            if let Some(next) = take_next(&mut state, page) {
-                break Some(next);
-            }
-            if now >= deadline {
-                break None;
+            let ready = !state.waiting.is_empty() || now >= deadline;
+            let owner = state.browser.as_mut().filter(|owner| owner.active && owner.poll == poll)?;
+            if ready {
+                owner.seen = now;
+                return take_next(&mut state, true);
             }
             state =
                 self.changed.wait_timeout(state, deadline - now).map(|(s, _)| s).unwrap_or_else(|e| e.into_inner().0);
-        };
-        state.pages_waiting -= 1;
-        state.last_asked = Some(Instant::now());
-        next
+        }
     }
 
     /// The page gives the answer of the request `id`, which it ran: false for one it was not given, or no longer runs.
     pub fn done(&self, id: u64, answer: Value) -> bool {
         let mut state = self.lock();
-        if !state.running.as_ref().is_some_and(|r| r.id == id) {
+        let Some(running) = state.running.as_ref().filter(|r| r.id == id) else {
             return false;
+        };
+        let browser_state = running.browser_state;
+        let now = Instant::now();
+        if let Some(owner) = state.browser.as_mut().filter(|owner| owner.active) {
+            owner.seen = now;
+            if browser_state && answer.get("ok") == Some(&Value::Bool(true)) {
+                owner.needs_state = false;
+            }
         }
         state.running = None;
-        state.answers.insert(id, (Instant::now(), answer));
+        state.answers.insert(id, (now, answer));
         self.changed.notify_all();
         true
     }
+
+    fn tidy(&self, state: &mut State, now: Instant, quiet: Option<u64>) {
+        state.answers.retain(|_, (at, _)| now.duration_since(*at) < KEPT);
+        let Some(owner) = state.browser.as_mut().filter(|owner| owner.active) else { return };
+        let lease = if state.running.is_some() { Duration::from_secs(PAGE_GONE) } else { NO_PAGE_AFTER };
+        if now.duration_since(owner.seen) > lease || quiet.is_some_and(|q| q > PAGE_GONE) {
+            owner.active = false;
+            fail_requests(state, now, "the page was closed before it answered");
+            self.changed.notify_all();
+        }
+    }
 }
 
-fn take_next(state: &mut State, page: &str) -> Option<(u64, Value)> {
+fn take_next(state: &mut State, browser: bool) -> Option<(u64, Value)> {
     if state.running.is_some() {
         return None;
     }
     let (id, request) = state.waiting.pop_front()?;
-    state.running = Some(Running { id, page: page.to_string() });
+    state.running = Some(Running { id, browser_state: browser && request.get("state") == Some(&Value::Bool(true)) });
     Some((id, request))
 }
 
@@ -399,13 +432,11 @@ fn rejected(Rejected(status, why): Rejected) -> Response {
     Response::error(status, why)
 }
 
-/// Forget the answers kept long enough, and answer the request run by a page that is closed.
-fn tidy(state: &mut State, now: Instant, quiet: Option<u64>) {
-    state.answers.retain(|_, (at, _)| now.duration_since(*at) < KEPT);
-    if quiet.is_some_and(|q| q > PAGE_GONE) {
-        if let Some(gone) = state.running.take() {
-            state.answers.insert(gone.id, (now, failure("failed", "the page was closed before it answered")));
-        }
+/// Finish the running request and drain the queue before another page can receive work.
+fn fail_requests(state: &mut State, now: Instant, message: &str) {
+    let running = state.running.take().map(|r| r.id);
+    for id in running.into_iter().chain(state.waiting.drain(..).map(|(id, _)| id)) {
+        state.answers.insert(id, (now, failure("failed", message)));
     }
 }
 
@@ -681,10 +712,89 @@ mod tests {
         }
         let (first, _) = control.next("p", NOW, Some(0)).unwrap();
         assert_eq!(first, 1);
-        // another page waits while the first runs one
+        // The second tab cannot take a request, even between commands.
         assert_eq!(control.next("q", NOW, Some(0)), None);
         assert!(control.done(first, json!({ "ok": true })));
-        assert_eq!(control.next("q", NOW, Some(0)).map(|(id, _)| id), Some(2));
+        assert_eq!(control.next("q", NOW, Some(0)), None);
+        assert_eq!(control.next("p", NOW, Some(0)).map(|(id, _)| id), Some(2));
+    }
+
+    #[test]
+    fn a_waiting_secondary_tab_cannot_take_a_command_from_the_primary() {
+        let control = with_page();
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| control.next("q", Duration::from_millis(100), None));
+            assert_eq!(control.ask(json!({ "state": true }), NOW, None), Ok(Answer::Pending(1)));
+            assert_eq!(control.next("p", NOW, None), Some((1, json!({ "state": true }))));
+            assert!(control.done(1, json!({ "ok": true })));
+            assert_eq!(control.ask(json!({ "command": "fit" }), NOW, None), Ok(Answer::Pending(2)));
+            assert_eq!(other.join().unwrap(), None);
+            assert_eq!(control.next("p", NOW, None), Some((2, json!({ "command": "fit" }))));
+        });
+    }
+
+    #[test]
+    fn takeover_drops_old_work_and_requires_a_successful_state_before_commands() {
+        let control = with_page();
+        let command = json!({ "command": "fit" });
+        assert_eq!(control.ask(json!({ "state": true }), NOW, None), Ok(Answer::Pending(1)));
+        assert_eq!(control.next("p", NOW, None).map(|(id, _)| id), Some(1));
+        assert_eq!(control.ask(command.clone(), NOW, None), Ok(Answer::Pending(2)));
+        // Other tabs may still be asking, so the application-wide heartbeat can look fresh.
+        control.lock().browser.as_mut().unwrap().seen -= Duration::from_secs(PAGE_GONE + 1);
+        assert_eq!(control.next("q", NOW, Some(0)), None);
+        for id in [1, 2] {
+            assert!(
+                matches!(control.answer(id, NOW, None), Some(Answer::Done(answer)) if answer["reason"] == "failed")
+            );
+        }
+        assert!(!control.done(1, json!({ "ok": true })));
+        assert_eq!(control.ask(command.clone(), NOW, None), Err(Refused::PageChanged));
+        for (id, ok) in [(3, false), (4, true)] {
+            assert_eq!(control.ask(json!({ "state": true }), NOW, None), Ok(Answer::Pending(id)));
+            assert_eq!(control.next("q", NOW, None).map(|(id, _)| id), Some(id));
+            assert_eq!(control.ask(command.clone(), NOW, None), Err(Refused::PageChanged));
+            assert!(control.done(id, json!({ "ok": ok })));
+        }
+        assert_eq!(control.ask(command, NOW, None), Ok(Answer::Pending(5)));
+        assert_eq!(control.next("p", NOW, None), None);
+        assert_eq!(control.next("q", NOW, None).map(|(id, _)| id), Some(5));
+    }
+
+    #[test]
+    fn the_running_tabs_heartbeat_renews_only_its_own_lease() {
+        let control = with_page();
+        control.ask(json!({ "command": "fit" }), NOW, None).unwrap();
+        assert_eq!(control.next("p", NOW, None).map(|(id, _)| id), Some(1));
+        let before = Instant::now() - Duration::from_secs(60);
+        control.lock().browser.as_mut().unwrap().seen = before;
+        assert_eq!(control.next("liveq", NOW, None), None);
+        assert_eq!(control.lock().browser.as_ref().unwrap().seen, before);
+        assert_eq!(control.next("livep", NOW, None), None);
+        assert!(control.lock().browser.as_ref().unwrap().seen > before);
+        assert_eq!(control.next("q", NOW, None), None);
+        assert_eq!(control.answer(1, NOW, None), Some(Answer::Pending(1)));
+        assert!(control.done(1, json!({ "ok": true })));
+    }
+
+    #[test]
+    fn a_reloaded_tab_replaces_its_own_waiting_poll() {
+        let control = with_page();
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| control.next("p", Duration::from_secs(5), None));
+            let (state, _) = control
+                .changed
+                .wait_timeout_while(control.lock(), Duration::from_secs(2), |state| {
+                    state.browser.as_ref().unwrap().poll < 2
+                })
+                .unwrap();
+            assert_eq!(state.browser.as_ref().unwrap().poll, 2);
+            drop(state);
+            assert_eq!(control.next("p", NOW, None), None);
+            assert_eq!(old.join().unwrap(), None);
+            assert_eq!(control.ask(json!({ "command": "fit" }), NOW, None), Ok(Answer::Pending(1)));
+            assert_eq!(control.next("p", NOW, None).map(|(id, _)| id), Some(1));
+        });
     }
 
     #[test]
