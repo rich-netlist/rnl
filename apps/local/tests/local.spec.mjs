@@ -218,6 +218,22 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   await expect(chooser).toBeHidden();
 });
 
+// Type after the real save completes but before writeComment starts its read-back. Removing a one-shot
+// network route at this point can leave Chromium's next file request stalled as interception shuts down.
+async function typeDuringCommentSave(page, type) {
+  await page.exposeFunction("typeDuringCommentSave", type);
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const save = shell.save.bind(shell);
+    shell.save = async (...args) => {
+      shell.save = save;
+      const response = await save(...args);
+      await window.typeDuringCommentSave();
+      return response;
+    };
+  });
+}
+
 test("replying to, editing, and deleting a comment keeps applied edits to its included subcircuit", async ({ page }) => {
   const sim = join(work, "proj", "sim");
   const netlist = join(sim, "review.sp");
@@ -266,11 +282,8 @@ test("replying to, editing, and deleting a comment keeps applied edits to its in
 
   // Typing after the host writes a comment must survive the page's read-back.
   const later = edited.replace("2k", "3k");
-  await page.route("**/api/save", async (route) => {
-    const response = await route.fetch();
-    await page.evaluate(async (text) => (await import("./edits.js")).setText("stage.inc", text), later);
-    await route.fulfill({ response });
-  }, { times: 1 });
+  await typeDuringCommentSave(page, () =>
+    page.evaluate(async (text) => (await import("./edits.js")).setText("stage.inc", text), later));
   expect(await write({ op: "add-comment", text: "Another review" })).toMatchObject({ path: "review.sp.comment.rnl" });
   expect(readFileSync(sidecar, "utf8")).toContain('text="Another review"');
   expect(readFileSync(stage, "utf8")).toBe(edited);
@@ -338,17 +351,7 @@ test("saving text typed during a comment save requires resolving the conflict an
   await expect(area).toHaveValue(before);
 
   const draft = before + "* Typed while saving\n";
-  await page.exposeFunction("typeDuringCommentSave", () => area.fill(draft));
-  await page.evaluate(async () => {
-    const { shell } = await import("./shell.js");
-    const save = shell.save.bind(shell);
-    shell.save = async (...args) => {
-      shell.save = save;
-      const response = await save(...args);
-      await window.typeDuringCommentSave();
-      return response;
-    };
-  });
+  await typeDuringCommentSave(page, () => area.fill(draft));
   expect(await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
     op: { op: "add-comment", text: "Saved review" },
   }))).toMatchObject({ path: name });
