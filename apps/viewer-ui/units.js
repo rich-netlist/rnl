@@ -70,9 +70,9 @@ export function libraryOf(json, root, sourceFor, name = "") {
   };
 }
 
-/** The source of the unit `id` of `library`: its entry, as the shell reads it, marked as the unit's. */
-export function unitSource(library, id) {
-  const source = library.sourceFor(library.entryPath(id));
+/** The source of a unit's entry or its comment file, as the shell reads it, marked as the unit's. */
+export function unitSource(library, id, path = library.entryPath(id)) {
+  const source = library.sourceFor(path);
   source.unit = { library, id };
   return source;
 }

@@ -218,6 +218,22 @@ test("a first comment makes the netlist's comment file beside it, shows it, and 
   await expect(chooser).toBeHidden();
 });
 
+// Type after the real save completes but before writeComment starts its read-back. Removing a one-shot
+// network route at this point can leave Chromium's next file request stalled as interception shuts down.
+async function typeDuringCommentSave(page, type) {
+  await page.exposeFunction("typeDuringCommentSave", type);
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const save = shell.save.bind(shell);
+    shell.save = async (...args) => {
+      shell.save = save;
+      const response = await save(...args);
+      await window.typeDuringCommentSave();
+      return response;
+    };
+  });
+}
+
 test("replying to, editing, and deleting a comment keeps applied edits to its included subcircuit", async ({ page }) => {
   const sim = join(work, "proj", "sim");
   const netlist = join(sim, "review.sp");
@@ -266,11 +282,8 @@ test("replying to, editing, and deleting a comment keeps applied edits to its in
 
   // Typing after the host writes a comment must survive the page's read-back.
   const later = edited.replace("2k", "3k");
-  await page.route("**/api/save", async (route) => {
-    const response = await route.fetch();
-    await page.evaluate(async (text) => (await import("./edits.js")).setText("stage.inc", text), later);
-    await route.fulfill({ response });
-  }, { times: 1 });
+  await typeDuringCommentSave(page, () =>
+    page.evaluate(async (text) => (await import("./edits.js")).setText("stage.inc", text), later));
   expect(await write({ op: "add-comment", text: "Another review" })).toMatchObject({ path: "review.sp.comment.rnl" });
   expect(readFileSync(sidecar, "utf8")).toContain('text="Another review"');
   expect(readFileSync(stage, "utf8")).toBe(edited);
@@ -338,17 +351,7 @@ test("saving text typed during a comment save requires resolving the conflict an
   await expect(area).toHaveValue(before);
 
   const draft = before + "* Typed while saving\n";
-  await page.exposeFunction("typeDuringCommentSave", () => area.fill(draft));
-  await page.evaluate(async () => {
-    const { shell } = await import("./shell.js");
-    const save = shell.save.bind(shell);
-    shell.save = async (...args) => {
-      shell.save = save;
-      const response = await save(...args);
-      await window.typeDuringCommentSave();
-      return response;
-    };
-  });
+  await typeDuringCommentSave(page, () => area.fill(draft));
   expect(await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
     op: { op: "add-comment", text: "Saved review" },
   }))).toMatchObject({ path: name });
@@ -907,6 +910,36 @@ test("a library's manifest named on the command line opens its entry unit, bound
   await shows(page, "units/cmp/cmp.sp");
 });
 
+test("a unit keeps its bindings and package folders through a first comment and the comment bar", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  const manifest = join(lib, "library.json");
+  const top = join(lib, "benches/tb/tb.sp");
+  const original = '* Bench\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="bench-style", version="1.0") }\nX1 in out dut\n.end\n';
+  writeFileSync(top, original);
+  mkdirSync(join(lib, "styles"));
+  writeFileSync(join(lib, "styles/bench.rnl"), '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="bench-style", version="1.0") }\n@RNL { $bench = @DEFINE-STYLE(linewidth=1) {} }\n');
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), packageDirs: ["styles"] }));
+  server.kill();
+  ({ child: server, base, address } = await start(manifest));
+  await open(page);
+  const check = async (file) => {
+    await shows(page, file);
+    expect((await document(page)).diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(await boundOf(page)).toEqual([["X1", "comp", expect.stringMatching(/units\/cmp\/cmp\.sp$/)]]);
+  };
+  await check("tb.sp");
+  await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", anchor: "#X1", text: "Check the comparator" },
+  }));
+  expect(readFileSync(top, "utf8")).toBe(original);
+  expect(readFileSync(top + ".comment.rnl", "utf8")).toContain("Check the comparator");
+  await check("tb.sp.comment.rnl");
+  await page.locator("#comment-bar .comment-bar-open").click();
+  await check("tb.sp");
+  await page.evaluate(() => window.viewer.command("toggle-open-comment-files"));
+  await check("tb.sp.comment.rnl");
+});
+
 test("File > Open and Open Library Folder open a library chosen on the machine; a manifest naming a hidden folder is refused, and says why", async ({ page }) => {
   const lib = writeLibrary("lib");
   const other = writeLibrary("lib2");
@@ -1343,6 +1376,27 @@ async function startTabControl() {
 
 const tabId = (tab) => tab.evaluate(() => sessionStorage.getItem("rnl-control-page"));
 const controlPoll = (request) => request.url().startsWith(`${base}/api/control/next?page=`);
+
+test("--agent-control: a slow Web Lock request on reload does not change the primary id", async ({ page }) => {
+  const ask = await startTabControl();
+  await open(page);
+  test.skip(!(await page.evaluate(() => !!navigator.locks)), "The browser cannot claim a Web Lock");
+  await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+  const primary = await tabId(page);
+  // Delay the first request past the old 150 ms deadline, without another tab holding the lock.
+  await page.addInitScript(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request = async (...args) => {
+      navigator.locks.request = request;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return request(...args);
+    };
+  });
+  const reconnected = page.waitForRequest(controlPoll);
+  await page.reload();
+  expect(new URL((await reconnected).url()).searchParams.get("page")).toBe(primary);
+  await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+});
 
 test("--agent-control: New Window gets its own tab id and the primary keeps the command queue", async ({ page, context }) => {
   const ask = await startTabControl();

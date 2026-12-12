@@ -112,6 +112,36 @@ test('a library opens on its entry, its bound instances enter their units, and t
   }
 });
 
+test('a comment on a subcircuit keeps its unit label and the alias it binds after downloading and reopening', async ({ page }) => {
+  const folder = fixtureFolder(FILES);
+  try {
+    await openLibrary(page, folder);
+    const root = `/${path.basename(folder)}`;
+    const entry = `${root}/units/cmp-b/cmp.sp`;
+    await enter(page, 'X2');
+    await shows(page, entry);
+    await page.evaluate(async () => (await import('./comment-files.js')).writeComment({
+      op: { op: 'add-comment', anchor: '#XL', text: 'Check this latch' },
+    }));
+    const check = async (file) => {
+      await shows(page, file);
+      expect((await crumbs(page)).at(-1)).toContain('comparator, low power');
+      expect(await page.evaluate(() => window.viewer.doc.levels.flatMap((l) => l.children).filter((c) => c.bound).map((c) => c.bound.definition))).toEqual(['latch_v2']);
+    };
+    await check(entry + '.comment.rnl');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    expect(fs.readFileSync(await download.path(), 'utf8')).toContain('Check this latch');
+    await page.locator('#comment-bar .comment-bar-open').click();
+    await check(entry);
+    await page.locator('#comment-bar .comment-bar-open').click();
+    await check(entry + '.comment.rnl');
+    await enter(page, 'XL');
+    await shows(page, `${root}/units/latch/latch.sp`);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('a folder without a library manifest says so, and opens nothing', async ({ page }) => {
   const folder = fixtureFolder({ 'top.sp': '* top\n.end\n', 'notes.json': '{"format": 1}' });
   try {

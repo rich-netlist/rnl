@@ -390,30 +390,25 @@ async function controlled() {
   }
   const key = "rnl-control-page";
   const locks = navigator.locks;
-  let stored = sessionStorage.getItem(key);
-  for (;;) {
-    const page = stored || crypto.randomUUID().replaceAll("-", "");
-    const poll = () => {
-      sessionStorage.setItem(key, page);
-      return pollControl(page);
-    };
-    if (!locks) return poll();
+  const stored = sessionStorage.getItem(key);
+  const newId = () => crypto.randomUUID().replaceAll("-", "");
+  const poll = (page) => {
+    sessionStorage.setItem(key, page);
+    return pollControl(page);
+  };
+  if (!locks) return poll(stored || newId());
 
-    // F5 releases the old document's lock. A duplicate inherits the id while the original tab still holds its lock.
-    const wait = new AbortController();
-    const timer = setTimeout(() => wait.abort(), 150);
-    try {
-      return await locks.request(`${key}:${page}`, { signal: wait.signal }, () => {
-        clearTimeout(timer);
-        return poll(); // Hold the lock for the lifetime of this document's polling loop.
-      });
-    } catch (error) {
-      if (!wait.signal.aborted || error.name !== "AbortError") throw error;
-      stored = null;
-    } finally {
-      clearTimeout(timer);
-    }
+  if (stored) {
+    // A successful claim holds the lock for the lifetime of the polling loop. Only a busy lock returns here.
+    // On reload give the previous document a chance to release it, even when the lock service itself is slow.
+    const claim = () => locks.request(`${key}:${stored}`, { ifAvailable: true }, (lock) => lock && poll(stored));
+    await claim();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await claim();
   }
+  // A duplicate inherited another tab's id, or this is a new tab.
+  const page = newId();
+  return locks.request(`${key}:${page}`, () => poll(page));
 }
 
 async function pollControl(page) {
