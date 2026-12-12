@@ -5,7 +5,7 @@
 // the page tests' own fixture, which has the page freeze what it keeps (viewer.js `freezeKept`)
 import { test, expect } from "../../../tests/viewer/viewer.js";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1213,6 +1213,146 @@ test("New Window keeps the original conflict baseline and Shift-open never trans
   await unrelated.evaluate(() => window.viewer.command("save"));
   expect((await document(unrelated)).files[0].text).toBe(second);
   expect(readFileSync(other, "utf8")).toBe(second);
+});
+
+test("New Window restores newly added include drafts and their conflict baselines", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const one = join(sim, "one.sp");
+  const extra = join(sim, "extra.inc");
+  const modelsOne = join(work, "proj", "models", "one.sp");
+  const modelsExtra = join(work, "proj", "models", "extra.inc");
+  const originalOne = "* top\nR1 x 0 1k\n.end\n";
+  const draftedOne = "* top\n.include extra.inc\nR1 x 0 1k\n.end\n";
+  const draftedExtra = "* inc draft\nR21 y 0 21k\n";
+  const externalExtra = "* externally changed\nR31 y 0 31k\n";
+  const otherOne = "* models top\n.include extra.inc\nR8 x 0 8k\n.end\n";
+  const otherExtra = "* models extra\nR88 y 0 88k\n";
+  writeFileSync(one, originalOne);
+  writeFileSync(modelsOne, otherOne);
+  writeFileSync(modelsExtra, otherExtra);
+  server.kill();
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+  expect(await page.evaluate((path) => window.rnlViewer.run("include-file", { path }), pagePath(modelsOne))).toMatchObject({ ok: true });
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  const apply = (target, name, text) => target.evaluate(async ([file, value]) => {
+    if (!(await import("./edits.js")).setText(file, value)) throw new Error(`missing buffer: ${file}`);
+    return (await import("./open.js")).applyEdits();
+  }, [name, text]);
+  expect(await apply(page, "one.sp", draftedOne)).toBe(true);
+  expect(await apply(page, "extra.inc", draftedExtra)).toBe(true);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "extra.inc"], unapplied: [] });
+
+  // Case A: external edit on the newly included file must trigger conflict and keep both drafts + disk intact on Cancel.
+  writeFileSync(extra, externalExtra);
+  const conflictTab = await newTab(page);
+  expect(await conflictTab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "extra.inc"], unapplied: [] });
+  expect((await document(conflictTab)).files.find((f) => f.path === "extra.inc")?.text).toBe(draftedExtra);
+  await conflictTab.evaluate(() => { void window.viewer.command("save"); });
+  const conflict = conflictTab.getByRole("dialog", { name: "File Changed on Disk" });
+  await expect(conflict).toContainText("extra.inc");
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  expect(readFileSync(one, "utf8")).toBe(originalOne);
+  expect(readFileSync(extra, "utf8")).toBe(externalExtra);
+  expect(await conflictTab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "extra.inc"], unapplied: [] });
+  expect((await document(conflictTab)).files.find((f) => f.path === "extra.inc")?.text).toBe(draftedExtra);
+  await conflictTab.close();
+
+  // Shift-open a different directory's same-named entry and include: neither draft may leak across directories.
+  await page.locator("#tab-files").click();
+  const shiftPopup = page.waitForEvent("popup");
+  await page.locator(`.pool-row[data-path="${pagePath(modelsOne)}"] .pool-open`).click({ modifiers: ["Shift"] });
+  const unrelated = await shiftPopup;
+  await unrelated.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  expect(await unrelated.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [], unapplied: [] });
+  expect((await document(unrelated)).files.find((f) => f.path === "one.sp")?.text).toBe(otherOne);
+  expect((await document(unrelated)).files.find((f) => f.path === "extra.inc")?.text).toBe(otherExtra);
+  await unrelated.close();
+
+  // Case B: without an external edit, New Window saves both the parent and newly added include draft.
+  writeFileSync(extra, "* beside\n");
+  const cleanTab = await newTab(page);
+  expect(await cleanTab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "extra.inc"], unapplied: [] });
+  expect((await document(cleanTab)).files.find((f) => f.path === "extra.inc")?.text).toBe(draftedExtra);
+  expect(await cleanTab.evaluate(() => window.rnlViewer.run("save"))).toMatchObject({ ok: true });
+  expect(readFileSync(one, "utf8")).toBe(draftedOne);
+  expect(readFileSync(extra, "utf8")).toBe(draftedExtra);
+  expect(await cleanTab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [], unapplied: [] });
+});
+
+test("New Window restores multi-level newly added include chains and subcircuit views inside them", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const one = join(sim, "one.sp");
+  const aInc = join(sim, "a.inc");
+  const bInc = join(sim, "b.inc");
+  const originalOne = "* top\nR1 x 0 1k\n.end\n";
+  const originalA = "* a original\n";
+  const originalB = ".subckt leaf p n\nR2 p n 2k\n.ends\n";
+  const draftedOne = "* top\n.include a.inc\nX1 x 0 leaf\nR1 x 0 1k\n.end\n";
+  const draftedA = "* a draft\n.include b.inc\n";
+  const draftedB = ".subckt leaf p n\nR2 p n 22k\n.ends\n";
+  const externalB = ".subckt leaf p n\nR2 p n 33k\n.ends\n";
+  writeFileSync(one, originalOne);
+  writeFileSync(aInc, originalA);
+  writeFileSync(bInc, originalB);
+  server.kill();
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+  const apply = (name, text) => page.evaluate(async ([file, value]) => {
+    if (!(await import("./edits.js")).setText(file, value)) throw new Error(`missing buffer: ${file}`);
+    return (await import("./open.js")).applyEdits();
+  }, [name, text]);
+  expect(await apply("one.sp", draftedOne)).toBe(true);
+  expect(await apply("a.inc", draftedA)).toBe(true);
+  expect(await apply("b.inc", draftedB)).toBe(true);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "a.inc", "b.inc"], unapplied: [] });
+
+  // Open the subcircuit defined inside the newly added multi-level include in a New Window (per-file view = b.inc).
+  writeFileSync(bInc, externalB);
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(async () => {
+    const inst = window.viewer.doc.objects.findIndex((o) => o.kind === "instance" && o.name === "X1");
+    if (inst < 0) throw new Error("missing X1 instance");
+    const { descend } = await import("./subcircuits.js");
+    void descend(inst, { newWindow: true });
+  });
+  const tab = await popup;
+  await tab.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  expect((await document(tab)).file).toBe("b.inc");
+  expect(await tab.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe("leaf");
+  expect(await tab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "a.inc", "b.inc"], unapplied: [] });
+  expect((await document(tab)).files.find((f) => f.path === "b.inc")?.text).toBe(draftedB);
+  await tab.evaluate(() => { void window.viewer.command("save"); });
+  const conflict = tab.getByRole("dialog", { name: "File Changed on Disk" });
+  await expect(conflict).toContainText("b.inc");
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  expect(readFileSync(one, "utf8")).toBe(originalOne);
+  expect(readFileSync(aInc, "utf8")).toBe(originalA);
+  expect(readFileSync(bInc, "utf8")).toBe(externalB);
+  expect(await tab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "a.inc", "b.inc"], unapplied: [] });
+});
+
+test("New Window warns when a transferred include draft cannot be restored", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const one = join(sim, "one.sp");
+  const gone = join(sim, "gone.inc");
+  writeFileSync(one, "* top\nR1 x 0 1k\n.end\n");
+  writeFileSync(gone, "* gone original\n");
+  server.kill();
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+  const apply = (name, text) => page.evaluate(async ([file, value]) => {
+    if (!(await import("./edits.js")).setText(file, value)) throw new Error(`missing buffer: ${file}`);
+    return (await import("./open.js")).applyEdits();
+  }, [name, text]);
+  expect(await apply("one.sp", "* top\n.include gone.inc\nR1 x 0 1k\n.end\n")).toBe(true);
+  expect(await apply("gone.inc", "* gone draft\nR7 y 0 7k\n")).toBe(true);
+  rmSync(gone);
+  const tab = await newTab(page);
+  const warning = tab.getByRole("dialog", { name: "New Window" });
+  await expect(warning).toContainText("gone.inc");
+  await warning.getByRole("button", { name: "Close" }).click();
+  expect(await tab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp"], unapplied: [] });
 });
 
 test("New Window opens the file of the machine in a new tab, with the changes applied and not saved", async ({ page, context }) => {

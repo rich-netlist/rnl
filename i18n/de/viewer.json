@@ -951,5 +951,8 @@
   "Find in Netlist": "In Netzliste suchen",
   "Change Setting": "Einstellung ändern",
   "{0} has no top-level circuit": "{0} hat keine oberste Schaltung",
-  "Open the subcircuit that nothing calls:": "Öffnen Sie die Teilschaltung, die von nichts aufgerufen wird:"
+  "Open the subcircuit that nothing calls:": "Öffnen Sie die Teilschaltung, die von nichts aufgerufen wird:",
+  "This file's unsaved changes could not be restored in the new window: {0}.": "Die ungespeicherten Änderungen dieser Datei konnten im neuen Fenster nicht wiederhergestellt werden: {0}.",
+  "These files' unsaved changes could not be restored in the new window: {0}.": "Die ungespeicherten Änderungen dieser Dateien konnten im neuen Fenster nicht wiederhergestellt werden: {0}.",
+  "Those changes remain in the original window.": "Diese Änderungen bleiben im ursprünglichen Fenster erhalten."
 }

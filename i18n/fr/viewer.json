@@ -951,5 +951,8 @@
   "Find in Netlist": "Rechercher dans la netlist",
   "Change Setting": "Modifier un paramètre",
   "{0} has no top-level circuit": "{0} n’a pas de circuit de premier niveau",
-  "Open the subcircuit that nothing calls:": "Ouvrez le sous-circuit que rien n’appelle :"
+  "Open the subcircuit that nothing calls:": "Ouvrez le sous-circuit que rien n’appelle :",
+  "This file's unsaved changes could not be restored in the new window: {0}.": "Impossible de restaurer dans la nouvelle fenêtre les modifications non enregistrées de ce fichier : {0}.",
+  "These files' unsaved changes could not be restored in the new window: {0}.": "Impossible de restaurer dans la nouvelle fenêtre les modifications non enregistrées de ces fichiers : {0}.",
+  "Those changes remain in the original window.": "Ces modifications restent dans la fenêtre d’origine."
 }

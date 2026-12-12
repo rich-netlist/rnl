@@ -24,3 +24,20 @@ export function sourcePath(document, file) {
   }
   return out.join('/');
 }
+
+/** Canonical identity for matching a source file across windows without relying on bare filenames. */
+export function fileIdentity(path) {
+  if (typeof path !== 'string' || !path) return '';
+  let normalized = path.replaceAll('\\', '/').replace(/^\/?<pool>(?=\/)/, '');
+  if (!normalized.startsWith('<')) {
+    const lead = normalized.startsWith('//') ? '//' : normalized.startsWith('/') ? '/' : '';
+    const out = [];
+    for (const part of normalized.slice(lead.length).split('/')) {
+      if (part === '' || part === '.') continue;
+      if (part === '..' && out.length && out.at(-1) !== '..' && !(out.length === 1 && /^[A-Za-z]:$/.test(out[0]))) out.pop();
+      else out.push(part);
+    }
+    normalized = lead + out.join('/');
+  }
+  return /^\/?[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;
+}

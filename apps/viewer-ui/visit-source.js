@@ -6,7 +6,7 @@
 // shown by the entry's source itself.
 export function sourceKey(source) {
   const path = (source?.url || source?.path || source?.name || '').replaceAll('\\', '/');
-  const key = /^[A-Za-z]:\//.test(path) ? path.toLowerCase() : path;
+  const key = /^\/?[A-Za-z]:\//.test(path) ? path.toLowerCase() : path;
   return source?.view ? `${key}#${source.view}` : key;
 }
 

@@ -3,17 +3,19 @@ import { m, tr } from "./i18n.js";
 // Rendering/rebuilding a document is not navigation. Targets carry a source, a hierarchy path,
 // and optionally an object to select; Shift sends that same target to another viewer.
 import { decide, inform, modal } from "./dialog.js";
-import { changes, hasBuffer, restoreDraft, unappliedPaths, windowBaselines } from "./edits.js";
+import { refreshEditing } from "./editor.js";
+import { changes, pendingWindowDrafts, restoreReadyDrafts, unappliedPaths, windowBaselines, windowEditSources } from "./edits.js";
 import { packUnits, restoreUnits } from "./units.js";
-import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
+import { applyEdits, currentSource, holdLoading, isLoading, openSource } from "./open.js";
 import { poolSnapshot, restorePool } from "./pool.js";
 import { shell } from "./shell.js";
+import { fileIdentity } from "./source-path.js";
 import { doc, expanded, path, selected, selectedAsUsage, viewCache } from "./state.js";
 import { commitNavigation, namedPath, rememberView, viewOfFile } from "./subcircuits.js";
 import { showModuleOf } from "./module-view.js";
 import { showFile } from "./text.js";
 import { setPane } from "./panels.js";
-import { sameEntry, sameSource } from "./visit-source.js";
+import { entrySource, sameEntry, sameSource } from "./visit-source.js";
 
 let shift = false;
 window.addEventListener("keydown", (e) => { shift = e.shiftKey; }, true);
@@ -83,12 +85,17 @@ async function newWindow(visit) {
       await decide({ title: m("New Window"), paragraphs: [m("The new window shows the changes applied here, but not those not applied yet.")],
         action: tr("Open Anyway"), cancel: tr("Cancel") }) !== "Open Anyway") return;
   // Buffer keys are relative to the opened entry. A different entry can have identical file names.
-  const edited = desktop && sameEntry(source, currentSource()) ? changes(true) : {};
+  const edited = desktop && doc && sameEntry(source, currentSource()) ? changes(true) : {};
   const session = {
     ...visit,
     pool: poolSnapshot(),
     ...packUnits(visit),
-    ...(Object.keys(edited).length ? { edits: edited, baselines: windowBaselines(edited) } : {}),
+    ...(Object.keys(edited).length ? {
+      edits: edited,
+      baselines: windowBaselines(edited),
+      editSources: windowEditSources(doc, edited),
+      ...(doc.path ? { editEntry: fileIdentity(doc.path) } : {}),
+    } : {}),
   };
   try {
     // Web shells reserve a tab synchronously, before serializing local files loses user activation.
@@ -102,16 +109,63 @@ async function newWindow(visit) {
 export async function restoreSession(session) {
   await restorePool(session.pool || []);
   restoreUnits(session, shell.sourceForPath);
-  if (!session.entry || !await openSource(session.entry, false, undefined, false, session, null, false, { bind: session.bind, bound: session.bound })) return;
-  // the texts applied in the window this one came from and not saved there: applied here too, and not saved
-  const edited = Object.entries(session.edits || {}).filter(([path]) => hasBuffer(path));
-  if (edited.length) {
-    for (const [path, text] of edited) restoreDraft(path, text, session.baselines?.[path]);
-    await applyEdits();
-  }
-  if (session.netlist) setPane('netlist');
-  if (session.sourceFile) {
-    const file = doc.files.findIndex(f => f.path === session.sourceFile);
-    if (file >= 0) { setPane('netlist'); showFile(file); }
+  if (!session.entry) return;
+  const pending = pendingWindowDrafts(session);
+  const entry = entrySource(session.entry);
+  const stagedView = Boolean(session.entry.view && pending.length > 0);
+  let opened = false;
+  let unrestored = [];
+  const openAndRestore = async () => {
+    const initial = stagedView
+      ? await openSource(entry, false, undefined, false, { path: [] }, null, false)
+      : await openSource(session.entry, false, undefined, false, session, null, false, { bind: session.bind, bound: session.bound });
+    if (!initial) return;
+    opened = true;
+    // the texts applied in the window this one came from and not saved there: applied here too, and not saved.
+    // Newly added includes appear only after their parent draft is applied, so restore in passes by actual source identity.
+    if (pending.length) {
+      let applyFailed = false;
+      while (pending.length) {
+        const { restored, blocked } = restoreReadyDrafts(doc, pending, session.editEntry ?? null);
+        if (blocked) {
+          pending.length = 0;
+          break;
+        }
+        if (!restored.length) break;
+        if (unappliedPaths().length > 0) {
+          const finalNavigation = !stagedView && pending.length === 0 ? session : null;
+          if (!(await applyEdits(finalNavigation))) {
+            applyFailed = true;
+            refreshEditing();
+            break;
+          }
+        }
+      }
+      unrestored = pending.map((draft) => draft.path);
+      if (stagedView && !applyFailed && doc.files.some((f) => f.path === session.entry.view)) {
+        const applied = changes(true);
+        await openSource(session.entry, false, Object.keys(applied).length ? applied : undefined, false,
+          session, null, true, { bind: session.bind, bound: session.bound, keepDirty: true });
+      }
+    }
+    if (session.netlist) setPane('netlist');
+    if (session.sourceFile) {
+      const file = doc.files.findIndex(f => f.path === session.sourceFile);
+      if (file >= 0) { setPane('netlist'); showFile(file); }
+    }
+  };
+  if (pending.length) await holdLoading(openAndRestore);
+  else await openAndRestore();
+  if (opened && unrestored.length) {
+    const names = unrestored.map((p) => p.split(/[\\/]/).pop() || p).join(", ");
+    void inform({
+      title: m("New Window"),
+      paragraphs: [
+        unrestored.length === 1
+          ? m`This file's unsaved changes could not be restored in the new window: ${names}.`
+          : m`These files' unsaved changes could not be restored in the new window: ${names}.`,
+        m("Those changes remain in the original window."),
+      ],
+    });
   }
 }

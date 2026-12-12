@@ -951,5 +951,8 @@
   "Find in Netlist": "ネットリスト内を検索",
   "Change Setting": "設定を変更",
   "{0} has no top-level circuit": "{0} にはトップレベルの回路がありません",
-  "Open the subcircuit that nothing calls:": "どこからも呼び出されていないサブサーキットを開いてください："
+  "Open the subcircuit that nothing calls:": "どこからも呼び出されていないサブサーキットを開いてください：",
+  "This file's unsaved changes could not be restored in the new window: {0}.": "このファイルの未保存の変更を新しいウィンドウで復元できませんでした：{0}。",
+  "These files' unsaved changes could not be restored in the new window: {0}.": "次のファイルの未保存の変更を新しいウィンドウで復元できませんでした：{0}。",
+  "Those changes remain in the original window.": "これらの変更は元のウィンドウに残っています。"
 }

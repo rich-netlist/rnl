@@ -951,5 +951,8 @@
   "Find in Netlist": "在网表中查找",
   "Change Setting": "更改设置",
   "{0} has no top-level circuit": "{0} 没有顶层电路",
-  "Open the subcircuit that nothing calls:": "打开没有被调用的子电路："
+  "Open the subcircuit that nothing calls:": "打开没有被调用的子电路：",
+  "This file's unsaved changes could not be restored in the new window: {0}.": "此文件的未保存更改无法在新窗口中恢复：{0}。",
+  "These files' unsaved changes could not be restored in the new window: {0}.": "这些文件的未保存更改无法在新窗口中恢复：{0}。",
+  "Those changes remain in the original window.": "这些更改仍保留在原窗口中。"
 }
