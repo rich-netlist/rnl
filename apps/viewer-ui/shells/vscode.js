@@ -140,11 +140,14 @@ export default {
     // An undo can look clean to the page while a native save has already changed the disk baseline.
     // Keep the current text (including its original line endings) until the page catches up.
     const restored = [];
-    if (entry && !copy && sentEdits?.entry === entry && sentEdits.version === documentVersion) {
+    if (entry && !copy && sentEdits?.entry === entry) {
       const dirty = new Set(files.map((file) => file.path));
-      for (const { path, name, read } of sentEdits.files) {
-        if (!dirty.has(path) && hasBuffer(path) && textOf(path) === read) {
-          restored.push({ path, name, text: fileText(path) });
+      for (const { path, name, read, text } of sentEdits.files) {
+        if (dirty.has(path) || !hasBuffer(path)) continue;
+        // One acknowledgement may make the draft clean while a later save is still pending.
+        const current = fileText(path);
+        if (textOf(path) === read || (sentEdits.version < documentVersion && current === text)) {
+          restored.push({ path, name, text: current });
         }
       }
       for (const file of sentEdits.restored) {
@@ -173,11 +176,14 @@ export default {
       import("../editor.js"), import("../dialog.js"), import("../open.js"),
     ]);
     for (const update of updates) {
+      if (update.version <= documentVersion) continue;
       // Check after all imports so opening a file cannot slip between the check and revert.
       if (update.revert && (modal() || isLoading())) break;
       documentVersion = update.version;
-      if (update.revert) await editor.revertFromHost();
-      else editor.savedFromHost(update.entry, update.saved);
+      if (update.revert) {
+        sentEdits = null;
+        await editor.revertFromHost();
+      } else editor.savedFromHost(update.entry, update.saved);
     }
     return result;
   },

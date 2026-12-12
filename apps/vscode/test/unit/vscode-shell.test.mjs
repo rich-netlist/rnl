@@ -45,7 +45,7 @@ function reply(id, documentUpdates, documentIdle) {
   })));
 }
 
-test("native Save As sees an undo before the page receives the save acknowledgement", async (t) => {
+async function saveBridge(t, id, include = false) {
   const work = realpathSync.native(mkdtempSync(join(tmpdir(), "rnl-save-ack-")));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const initial = join(work, "same.sp");
@@ -62,11 +62,19 @@ test("native Save As sees an undo before the page receives the save acknowledgem
   const doc = new ViewerDocument(null, () => {}, () => {});
   doc.host = host;
   const name = "same.sp";
-  edits.resetBuffers({ files: [{ path: name, name, text: original }] });
+  const files = [{ path: name, name, text: original }];
+  if (include) {
+    const part = join(work, "part.inc");
+    writeFileSync(part, "* C1\n");
+    assert.ok((await host.file(pagePath(part))).bytes);
+    files.push({ path: "part.inc", name: "part.inc", text: "* C1\n" });
+  }
+  edits.resetBuffers({ files });
 
   // Keep the actual page bridge and host, but choose precisely when the page polls for saves.
   let lastEdits;
-  const shell = await loadShell(t, "save", {
+  const delivery = {};
+  const shell = await loadShell(t, id, {
     "../open.js": "export const isLoading = () => false;",
     "../editor.js": "export const savedFromHost = (...args) => globalThis.receiveSave(...args);",
   }, (message) => {
@@ -74,7 +82,7 @@ test("native Save As sees an undo before the page receives the save acknowledgem
       lastEdits = structuredClone(message);
       return doc.sync(lastEdits);
     }
-    reply(message.id, doc.updates(message.documentVersion), doc.idle);
+    reply(message.id, delivery.batch ?? doc.updates(message.documentVersion), doc.idle);
   });
   t.after(() => {
     edits.resetBuffers(null);
@@ -91,12 +99,17 @@ test("native Save As sees an undo before the page receives the save acknowledgem
     sync();
   };
   sync();
+  return { work, initial, copy, entry, original, saved, host, doc, name, shell, sync, type, delivery, last: () => lastEdits };
+}
+
+test("native Save As sees an undo before the page receives the save acknowledgement", async (t) => {
+  const { work, initial, copy, entry, original, saved, host, doc, name, shell, type, last } = await saveBridge(t, "save");
   type(saved);
   type(original);
   assert.deepEqual(doc.snapshot.files, [], "an undo before saving is clean");
   await shell.fileChanges(0);
   shell.syncEdits(entry, [{ name: "part.inc", path: "part.inc", text: "* edit", read: "" }]);
-  assert.deepEqual(lastEdits.restored, [], "an idle poll releases clean text");
+  assert.deepEqual(last().restored, [], "an idle poll releases clean text");
   type(saved);
   await doc.save();
   assert.equal(readFileSync(initial, "utf8"), saved);
@@ -167,6 +180,52 @@ test("native Save As sees an undo before the page receives the save acknowledgem
   assert.equal(readFileSync(copy, "utf8"), "* clipboard\n");
   assert.deepEqual(doc.snapshot.files, []);
 });
+
+for (const first of ["entry", "include"]) {
+  test(`Save As and Save keep an undo between acknowledgements (${first} saved first)`, async (t) => {
+    const { work, initial, copy, saved, doc, shell, sync, type, delivery } =
+      await saveBridge(t, first, first === "include");
+    if (first === "include") {
+      edits.setText("part.inc", "* C2\n");
+      sync();
+    } else type("* first\r\n.end\r\n");
+    await doc.save();
+    const early = structuredClone(doc.updates(0));
+    const undo = readFileSync(initial, "utf8");
+    type(saved);
+    await doc.save();
+    type(undo);
+    await doc.saveAs(copy);
+    assert.equal(readFileSync(copy, "utf8"), undo);
+
+    delivery.batch = early;
+    await shell.fileChanges(0);
+    assert.deepEqual(edits.dirty(), []);
+    await doc.saveAs(copy);
+    const copied = readFileSync(copy, "utf8");
+    assert.equal(readFileSync(initial, "utf8"), saved);
+    await doc.save();
+    assert.deepEqual([copied, readFileSync(initial, "utf8")], [undo, undo]);
+    if (first === "include") assert.equal(readFileSync(join(work, "part.inc"), "utf8"), "* C2\n");
+
+    const late = doc.updates(1).slice(0, 1);
+    delivery.batch = late;
+    await shell.fileChanges(0);
+    await doc.saveAs(copy);
+    assert.equal(readFileSync(copy, "utf8"), undo);
+    delivery.batch = undefined;
+    await shell.fileChanges(0);
+    assert.deepEqual(edits.dirty(), []);
+    assert.deepEqual(doc.snapshot.files, []);
+    type("* next\r\n.end\r\n");
+    const draft = structuredClone(edits.dirty());
+    delivery.batch = late;
+    await shell.fileChanges(0);
+    assert.deepEqual(edits.dirty(), draft);
+    await doc.save();
+    assert.equal(readFileSync(initial, "utf8"), draft[0].text);
+  });
+}
 
 test("revert stays pending if the page becomes busy while loading its handlers", { timeout: 5000 }, async (t) => {
   const mock = {

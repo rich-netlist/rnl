@@ -59,7 +59,7 @@ async function pageFiles(dir) {
  * the path of its file, and a way to send one a command.
  */
 class Probes {
-  holdSaveUpdates = new Set();
+  deliverThrough = new Map();
   states = new Map();
   panels = new Map();
   listeners = new Set();
@@ -286,10 +286,10 @@ class ViewerProvider {
         if (typeof message.id !== "number") return;
         const answer = await host.answer(message);
         if (answer.value && message.kind === "api" && message.route?.startsWith("api/changes?")) {
-          if (!probes?.holdSaveUpdates.has(probeFile)) {
-            answer.value.documentUpdates = document.updates(message.documentVersion);
-            answer.value.documentIdle = document.idle;
-          }
+          const updates = document.updates(message.documentVersion);
+          const through = probes?.deliverThrough.get(probeFile);
+          answer.value.documentUpdates = through === undefined ? updates : updates.filter((u) => u.version <= through);
+          answer.value.documentIdle = document.idle;
         }
         void panel.webview.postMessage({ rnl: 1, id: message.id, ...answer });
       }));
