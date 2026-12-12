@@ -951,5 +951,8 @@
   "Find in Netlist": "Buscar en el netlist",
   "Change Setting": "Cambiar ajuste",
   "{0} has no top-level circuit": "{0} no tiene circuito de nivel superior",
-  "Open the subcircuit that nothing calls:": "Abre el subcircuito al que nada llama:"
+  "Open the subcircuit that nothing calls:": "Abre el subcircuito al que nada llama:",
+  "This file's unsaved changes could not be restored in the new window: {0}.": "No se pudieron restaurar en la ventana nueva los cambios sin guardar de este archivo: {0}.",
+  "These files' unsaved changes could not be restored in the new window: {0}.": "No se pudieron restaurar en la ventana nueva los cambios sin guardar de estos archivos: {0}.",
+  "Those changes remain in the original window.": "Esos cambios permanecen en la ventana original."
 }
