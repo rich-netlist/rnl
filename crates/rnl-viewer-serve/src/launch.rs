@@ -501,13 +501,6 @@ mod tests {
         assert_eq!(kind_of(Path::new("/usr/bin/surf")), Kind::Other);
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rnl-local-launch-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
@@ -516,7 +509,12 @@ mod tests {
 
     #[test]
     fn a_folder_of_a_run_is_new_private_and_never_the_same_twice() {
-        let parent = scratch("fresh");
+        let (_guard, parent) = crate::test_dir("launch-fresh");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let one = fresh_dir(&parent, "run").unwrap();
         let two = fresh_dir(&parent, "run").unwrap();
         assert_ne!(one, two);
@@ -526,14 +524,14 @@ mod tests {
         {
             assert_eq!(mode(&one), 0o700);
             // the folder it is made in is left as it was
-            assert_ne!(mode(&parent), 0o700);
+            assert_eq!(mode(&parent), 0o755);
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn the_file_with_the_address_is_private_in_a_folder_of_its_own_and_does_not_change_the_one_above() {
-        let runtime = scratch("runtime");
+        let (_guard, runtime) = crate::test_dir("launch-runtime");
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -558,7 +556,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_private_folder_is_made_private_each_time_and_a_link_in_its_place_is_not_followed_into() {
-        let parent = scratch("private");
+        let (_guard, parent) = crate::test_dir("launch-private");
         let cache = parent.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
         {
@@ -577,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_profiles_of_runs_that_ended_are_removed_and_those_of_a_live_one_are_not() {
-        let parent = scratch("stale");
+        let (_guard, parent) = crate::test_dir("launch-stale");
         let host = host_name();
         let live = parent.join(format!("run-{host}-{}-aaaa", std::process::id()));
         // (a process number no system has: above the largest it gives)
@@ -602,7 +600,7 @@ mod tests {
     #[test]
     fn a_browser_that_ends_at_once_is_told_with_what_it_said() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("ended");
+        let (_guard, dir) = crate::test_dir("launch-ended");
         let script = dir.join("firefox-that-lacks-a-library");
         std::fs::write(&script, "#!/bin/sh\necho 'XPCOMGlueLoad error for file libxul.so: libX11-xcb.so.1: cannot open shared object file' >&2\nexit 127\n").unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();

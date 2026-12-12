@@ -55,9 +55,8 @@ mod tests {
 
     #[test]
     fn settings_are_kept_between_runs_and_a_bad_file_is_not_overwritten() {
-        let dir = std::env::temp_dir().join(format!("rnl-local-settings-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("settings.json");
+        let (_guard, dir) = crate::test_dir("settings");
+        let path = dir.join("missing/settings.json");
         let settings = Settings::open(path.clone()).unwrap();
         assert!(settings.values().is_empty());
         settings.set("usages-shown".into(), Value::Bool(false)).unwrap();

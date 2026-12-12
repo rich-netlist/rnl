@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn a_folder_copy_checks_all_destinations_before_replacing_any() {
-        let dir = temp("solve-copy-existing");
+        let (_guard, dir) = crate::test_dir("solve-copy-existing");
         let input = dir.join("input");
         let output = dir.join("output");
         std::fs::create_dir_all(input.join("sub")).unwrap();
@@ -419,19 +419,11 @@ mod tests {
             SavedSolve::Saved { written: 1, copied: 1, .. }
         ));
         assert_eq!(std::fs::read_to_string(conflict).unwrap(), "cell");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rnl-local-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        canonical(&dir).unwrap()
     }
 
     #[test]
     fn only_what_is_below_an_allowed_folder_is_served() {
-        let dir = temp("roots");
+        let (_guard, dir) = crate::test_dir("roots");
         std::fs::create_dir_all(dir.join("proj/sim")).unwrap();
         std::fs::write(dir.join("proj/sim/top.sp"), "R1 a b 1k\n").unwrap();
         std::fs::write(dir.join("proj/models.inc"), "* m\n").unwrap();
@@ -450,7 +442,7 @@ mod tests {
 
     #[test]
     fn nothing_hidden_below_an_allowed_folder_is_served() {
-        let dir = temp("hidden");
+        let (_guard, dir) = crate::test_dir("hidden");
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         std::fs::write(dir.join(".git/config"), "x").unwrap();
         std::fs::write(dir.join(".env"), "x").unwrap();
@@ -465,7 +457,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_that_leaves_an_allowed_folder_is_not_followed() {
-        let dir = temp("link");
+        let (_guard, dir) = crate::test_dir("link");
         std::fs::create_dir_all(dir.join("in")).unwrap();
         std::fs::create_dir_all(dir.join("out")).unwrap();
         std::fs::write(dir.join("out/x.sp"), "x").unwrap();
@@ -477,7 +469,7 @@ mod tests {
 
     #[test]
     fn the_folder_above_a_file_is_allowed_unless_it_is_too_broad() {
-        let dir = temp("broad");
+        let (_guard, dir) = crate::test_dir("broad");
         std::fs::write(dir.join("top.sp"), "x").unwrap();
         let roots = Roots::default();
         roots.allow_file(&dir.join("top.sp")).unwrap();
@@ -490,7 +482,7 @@ mod tests {
 
     #[test]
     fn a_folder_lists_folders_first_and_hides_dot_names() {
-        let dir = temp("list");
+        let (_guard, dir) = crate::test_dir("list");
         std::fs::create_dir_all(dir.join("b")).unwrap();
         std::fs::write(dir.join("a.sp"), "x").unwrap();
         std::fs::write(dir.join(".hidden"), "x").unwrap();
@@ -505,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_folder_of_very_many_files_is_listed_up_to_a_limit_and_says_so() {
-        let dir = temp("many");
+        let (_guard, dir) = crate::test_dir("many");
         for i in 0..MAX_ENTRIES + 5 {
             std::fs::write(dir.join(format!("f{i}.sp")), "").unwrap();
         }
@@ -533,7 +525,7 @@ mod tests {
 
     #[test]
     fn save_writes_each_file_as_it_was_and_asks_about_one_that_changed() {
-        let dir = temp("save");
+        let (_guard, dir) = crate::test_dir("save");
         let top = dir.join("top.sp");
         std::fs::write(&top, "R1 a b 1k\r\n.end\r\n").unwrap();
         let roots = Roots::default();
@@ -577,7 +569,7 @@ mod tests {
 
     #[test]
     fn a_latin1_file_stays_latin1_and_a_text_it_cannot_hold_is_refused_before_any_write() {
-        let dir = temp("latin");
+        let (_guard, dir) = crate::test_dir("latin");
         let top = dir.join("top.sp");
         std::fs::write(&top, b"* caf\xe9\n").unwrap();
         let other = dir.join("other.sp");
@@ -600,7 +592,7 @@ mod tests {
 
     #[test]
     fn a_file_outside_the_allowed_folders_is_not_written() {
-        let dir = temp("outside");
+        let (_guard, dir) = crate::test_dir("outside");
         let inside = dir.join("in");
         let outside = dir.join("out");
         std::fs::create_dir_all(&inside).unwrap();
@@ -622,7 +614,7 @@ mod tests {
 
     #[test]
     fn save_as_writes_a_new_file_in_the_encoding_of_its_source() {
-        let dir = temp("saveas");
+        let (_guard, dir) = crate::test_dir("saveas");
         let from = dir.join("from.sp");
         std::fs::write(&from, b"* caf\xe9\n").unwrap();
         let roots = Roots::default();
@@ -643,7 +635,7 @@ mod tests {
 
     #[test]
     fn save_as_does_not_replace_a_file_unasked_and_does_not_write_through_a_link() {
-        let dir = temp("saveas-exists");
+        let (_guard, dir) = crate::test_dir("saveas-exists");
         let roots = Roots::default();
         roots.allow(&dir).unwrap();
         let there = dir.join("there.sp");
@@ -682,7 +674,7 @@ mod tests {
 
     #[test]
     fn a_save_replaces_the_file_whole_keeps_its_mode_and_leaves_nothing_beside_it() {
-        let dir = temp("atomic");
+        let (_guard, dir) = crate::test_dir("atomic");
         let top = dir.join("top.sp");
         std::fs::write(&top, "old\n").unwrap();
         #[cfg(unix)]
@@ -719,7 +711,7 @@ mod tests {
     #[test]
     fn a_save_keeps_the_owner_group_and_other_names_of_the_file() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = temp("shared");
+        let (_guard, dir) = crate::test_dir("shared");
         let top = dir.join("top.sp");
         std::fs::write(&top, "old\n").unwrap();
         std::fs::set_permissions(&top, std::fs::Permissions::from_mode(0o660)).unwrap();
@@ -755,7 +747,7 @@ mod tests {
     #[test]
     fn a_file_in_a_folder_the_user_cannot_write_in_is_written_in_place() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = temp("readonly-folder");
+        let (_guard, dir) = crate::test_dir("readonly-folder");
         let top = dir.join("top.sp");
         std::fs::write(&top, "old\n").unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -777,18 +769,19 @@ mod tests {
 
     #[test]
     fn a_file_too_large_for_the_page_to_have_read_is_not_what_it_read() {
-        let dir = temp("large");
+        let (_guard, dir) = crate::test_dir("large");
         let top = dir.join("top.sp");
         std::fs::write(&top, "R1 a b 1k\n").unwrap();
         assert!(rnl_viewer_files::save::unchanged(&top, "R1 a b 1k\n"));
         let big = std::fs::File::create(dir.join("big.sp")).unwrap();
         big.set_len(MAX_FILE + 1).unwrap();
+        drop(big);
         assert!(!rnl_viewer_files::save::unchanged(&dir.join("big.sp"), ""));
     }
 
     #[test]
     fn a_save_only_writes_regular_files() {
-        let dir = temp("regular");
+        let (_guard, dir) = crate::test_dir("regular");
         std::fs::create_dir_all(dir.join("folder")).unwrap();
         let roots = Roots::default();
         roots.allow(&dir).unwrap();
@@ -806,7 +799,7 @@ mod tests {
 
     #[test]
     fn a_file_the_page_chose_is_not_hidden_and_a_folder_too_broad_gives_only_that_file() {
-        let dir = temp("chosen");
+        let (_guard, dir) = crate::test_dir("chosen");
         std::fs::create_dir_all(dir.join(".ssh")).unwrap();
         std::fs::write(dir.join(".ssh/id_rsa"), "secret").unwrap();
         std::fs::write(dir.join("a.sp"), "x").unwrap();
