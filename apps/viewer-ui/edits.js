@@ -133,11 +133,13 @@ export function resetBuffers(doc) {
 }
 
 /** Refresh a disk reading, retaining drafts and the snapshots they were edited from. */
-export function refreshBuffers(doc) {
+export function refreshBuffers(doc, applied = {}) {
   const paths = new Set();
   for (const file of doc.files) {
     paths.add(file.path);
     const b = buffers.get(file.path);
+    // A preview reload read this buffer's applied text over disk. It is not a new save baseline.
+    if (b && Object.hasOwn(applied, file.path)) continue;
     if (!b || b.text === b.original) add(file);
     else {
       b.applied = b.base = lf(file.text);
@@ -145,7 +147,7 @@ export function refreshBuffers(doc) {
     }
   }
   for (const path of buffers.keys()) {
-    if (!paths.has(path)) buffers.delete(path);
+    if (!paths.has(path) && !isDirty(path) && !Object.hasOwn(applied, path)) buffers.delete(path);
   }
 }
 
@@ -178,6 +180,25 @@ export function setText(path, text) {
   const b = buffers.get(path);
   if (b) b.text = lf(text);
   return b !== undefined;
+}
+
+/** Preserve the disk comparison and line endings of applied drafts sent to another window. */
+export function windowBaselines(edits) {
+  return Object.fromEntries(Object.keys(edits).map((path) => {
+    const b = buffers.get(path);
+    return [path, written(b, b.original)];
+  }));
+}
+
+export function restoreDraft(path, text, baseline) {
+  const b = buffers.get(path);
+  if (!b) return;
+  if (typeof baseline === "string" && lf(baseline) !== b.original && lf(text) !== b.original) {
+    b.original = lf(baseline);
+    b.eol = eolOf(baseline);
+    b.ends = endsOf(baseline);
+  }
+  b.text = lf(text);
 }
 
 /** Put a file's text back as the Document has it. */

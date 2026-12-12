@@ -42,6 +42,35 @@ test("a save with newer edits keeps them dirty against the saved disk text", asy
   assert.equal(dirtyNotices, before + 1);
 });
 
+test("edits and a new entry before the save acknowledgement reach native Save and Save As", async () => {
+  const document = new ViewerDocument(null, () => {}, () => {});
+  const writes = [];
+  document.host = {
+    save: async (_entry, files) => { writes.push(files); return { changed: [] }; },
+    saveAs: async (body) => writes.push(body),
+  };
+  document.sync({ entry, files: [edit], version: 0 });
+  await document.save();
+  const later = { ...edit, text: "* third\n" };
+  document.sync({ entry, files: [later], version: 0 });
+  await document.save();
+  assert.deepEqual(writes[1], [{ ...later, read: "* edit\n" }]);
+  document.sync({ entry, files: [later], version: 0 });
+  assert.deepEqual(document.snapshot.files, []);
+  document.sync({ entry, files: [edit], version: 0 });
+  assert.deepEqual(document.snapshot.files, [{ ...edit, read: later.text }]);
+  const other = pagePath(path.resolve("other.sp"));
+  document.sync({ entry: other, files: [], version: 0 });
+  await document.saveAs(path.resolve("other-copy.sp"));
+  assert.equal(writes[2].source, other);
+  document.sync({ entry: other, files: [], version: 2 });
+  document.sync({ entry, files: [edit], version: 0 });
+  assert.equal(document.snapshot.entry, other);
+  document.revert();
+  document.sync({ entry, files: [edit], version: 2 });
+  assert.deepEqual(document.snapshot.files, []);
+});
+
 test("memory and built-in edits cannot enter the native save snapshot", async () => {
   const document = new ViewerDocument(null, () => assert.fail("a transient edit marked the tab dirty"), () => {});
   document.host = { save: () => assert.fail("native Save tried to write a transient edit") };

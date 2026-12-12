@@ -38,6 +38,7 @@ export function libraryOf(json, root, sourceFor, name = "") {
   const definers = new Map();
   for (const u of checked.units) for (const d of u.definitions) definers.set(d, (definers.get(d) ?? 0) + 1);
   return {
+    json,
     name,
     root,
     title: checked.title ?? null,
@@ -79,6 +80,40 @@ export function unitSource(library, id, path = library.entryPath(id)) {
 
 /** The unit of `source`, when it is one: `{ library, id }`. */
 export const unitOf = (source) => source?.entrySource?.unit ?? source?.unit ?? null;
+
+/** Transfer each manifest once, without serializing the shell's file readers. */
+export function packUnits(visit) {
+  const libraries = new Map();
+  const units = [visit.entry, ...visit.path.map((step) => step.entry)].map((source) => {
+    const unit = unitOf(source);
+    if (!unit) return null;
+    const { library, id } = unit;
+    if (!libraries.has(library)) {
+      const { json, root, name } = library;
+      libraries.set(library, { index: libraries.size, json, root, name, files: source.libraryFiles });
+    }
+    return { index: libraries.get(library).index, id };
+  });
+  return libraries.size ? { libraries: [...libraries.values()], units } : {};
+}
+
+/** Rebind the entry and its breadcrumbs to the receiving window's own file readers. */
+export function restoreUnits(session, sourceForPath) {
+  if (!session.libraries) return;
+  const restored = new Map();
+  const sources = [session.entry, ...session.path.map((step) => step.entry)];
+  session.units.forEach((unit, i) => {
+    if (!unit) return;
+    const source = sources[i]?.entrySource ?? sources[i];
+    const { json, root, name, files } = session.libraries[unit.index];
+    if (!restored.has(unit.index)) {
+      const read = (path) => ({ ...sourceForPath(source, path), libraryFiles: files });
+      restored.set(unit.index, libraryOf(json, root, read, name));
+    }
+    source.unit = { library: restored.get(unit.index), id: unit.id };
+    source.libraryFiles = files;
+  });
+}
 
 /**
  * What a request of a reading or a solve of `source` gains when it is a unit's: the bindings and leaves, and the

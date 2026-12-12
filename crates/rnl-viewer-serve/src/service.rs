@@ -6,7 +6,7 @@
 //!   POST /rnl-solver/check  {"config"}  ->  what `rnl solve --check --json` prints of those settings, with no file
 //!   POST /rnl-solver/solve  {"entry", "files", "pool", "package_dirs", "search_paths", "auto_include", "library_prefix",
 //!                            "library_edits", "formats", "config", "timeall", "level", "file", "respace", "stream"}
-//!                           ->  {"document", "report", "files"}
+//!                           ->  {"solve_id", "document", "report", "files"}
 //!
 //! `config` is the settings that differ from the defaults, as RNL named parameters, as `--solver-config` takes them.
 //! The files are those of the page's build request, read as the core reads them for every frontend
@@ -190,19 +190,26 @@ fn gone(peer: &TcpStream) -> bool {
     closed
 }
 
-/// The JSON text of `{document, report, files}` of a solve that is done: `files` the texts it wrote, by the request's paths.
+/// The result and the ID used to save this exact preview. Publish only after serialization succeeds.
 fn solved_json(
-    shown: &rnl_solve::preview::Preview,
+    shown: rnl_solve::preview::Preview,
+    last: &LastSolve,
     asked: &std::collections::BTreeMap<String, String>,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
     struct Solved<'a> {
+        solve_id: &'a str,
         document: rnl_solve::preview::Shown<'a>,
         report: &'a rnl_solve::preview::Report,
         files: std::collections::BTreeMap<String, String>,
     }
     let files = shown.copy.written_by(asked);
-    serde_json::to_string(&Solved { document: shown.shown(), report: &shown.report, files }).map_err(|e| e.to_string())
+    let id = crate::security::random_hex();
+    let answer =
+        serde_json::to_string(&Solved { solve_id: &id, document: shown.shown(), report: &shown.report, files })
+            .map_err(|e| e.to_string())?;
+    last.keep(id, shown.copy);
+    Ok(answer)
 }
 
 /// Solve a request: the JSON text of `{document, report, files}`. `peer` is the connection of the page, which is watched for the
@@ -229,16 +236,37 @@ pub fn solve(request: &Request, peer: &TcpStream, last: &LastSolve) -> Result<St
     } else {
         preview(&entry, &files, &options, &clock, &watch)?
     };
-    keep(last, &shown.copy);
-    solved_json(&shown, &asked)
+    solved_json(shown, last, &asked)
 }
 
-/// The last solve shown, as the desktop keeps it for Solve › Save Solved Copy As: the file solved, the texts the solve
-/// wrote and the files it read, by the paths the page gave them.
-pub type LastSolve = Arc<Mutex<Option<Copy>>>;
+/// Several tabs can have previews at once. Never substitute another preview for an expired one.
+#[derive(Clone, Default)]
+pub struct LastSolve(Arc<Mutex<std::collections::VecDeque<SavedPreview>>>);
 
-fn keep(last: &LastSolve, copy: &Copy) {
-    *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(copy.clone());
+struct SavedPreview {
+    id: String,
+    copy: Arc<Copy>,
+    bytes: usize,
+}
+
+impl LastSolve {
+    pub(crate) fn keep(&self, id: String, copy: Copy) {
+        let bytes = copy.files.iter().map(|f| f.path.len() + f.text.len()).sum::<usize>()
+            + copy.read.iter().map(String::len).sum::<usize>();
+        let mut copies = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        copies.push_back(SavedPreview { id, copy: Arc::new(copy), bytes });
+        // Bound memory across tabs, keeping at least the newest result even for a very large solve.
+        while copies.len() > 8
+            || (copies.len() > 1 && copies.iter().map(|c| c.bytes).sum::<usize>() > crate::app::MAX_BODY)
+        {
+            copies.pop_front();
+        }
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<Arc<Copy>> {
+        let copies = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        copies.iter().find(|c| c.id == id).map(|c| c.copy.clone())
+    }
 }
 
 /// Solve a prepared request and tell the page, on its connection, a line of JSON for each event of the solve as it
@@ -270,10 +298,7 @@ pub fn stream(prepared: Prepared, out: &mut TcpStream, last: &LastSolve) -> io::
     } else {
         preview_progress(&entry, &files, &options, &clock, &sink)
     };
-    let end = match shown.and_then(|shown| {
-        keep(last, &shown.copy);
-        solved_json(&shown, &asked)
-    }) {
+    let end = match shown.and_then(|shown| solved_json(shown, last, &asked)) {
         // (the document is already JSON: it is put in the line as it is)
         Ok(result) => format!("{{\"result\":{result}}}"),
         Err(message) => serde_json::json!({ "error": message }).to_string(),
@@ -379,7 +404,7 @@ mod tests {
         assert!(json["document"]["levels"].as_array().is_some_and(|l| !l.is_empty()));
         assert!(json["report"]["levels"].as_array().is_some());
         // kept for Save Solved Copy As, as the desktop keeps it
-        assert_eq!(last.lock().unwrap().as_ref().map(|c| c.entry.as_str()), Some("/top.sp"));
+        assert_eq!(last.get(json["solve_id"].as_str().unwrap()).unwrap().entry, "/top.sp");
     }
 
     #[test]

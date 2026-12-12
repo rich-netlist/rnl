@@ -142,6 +142,8 @@ export async function solve({ all = false, respace = false } = {}) {
   }
   hookProgress();
   if (editing && !await stopEditing()) return; // do not solve stale text if applying failed
+  if (isLoading() || !sameSource(source, currentSource())) return;
+  const before = doc;
   running = true;
   document.body.classList.add("solving");
   solvingLine = respace ? m`Respacing ${source.name}…` : m`Solving ${source.name}…`;
@@ -161,10 +163,11 @@ export async function solve({ all = false, respace = false } = {}) {
     cancelAsked = false;
     const taken = await solverSettings();
     if (cancelAsked) throw new Error(CANCELLED);
+    if (doc !== before || isLoading()) return;
     const one = file === null ? {} : { file };
     const asked = respace ? { ...taken, timeall: null, respace: true, level, ...one } : { ...taken, level, ...one };
     const solved = await shell.solve(given, asked, changes(true));
-    const before = doc;
+    if (doc !== before || isLoading() || !sameSource(source, currentSource())) return;
     keepOutline(solved.document, before);
     shown = { source, report: solved.report, all, respace, doc: solved.document, files: solved.document.outline ? filesOf(before) : null };
     noteReport(solved.report);

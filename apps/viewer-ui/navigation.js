@@ -3,7 +3,8 @@ import { m, tr } from "./i18n.js";
 // Rendering/rebuilding a document is not navigation. Targets carry a source, a hierarchy path,
 // and optionally an object to select; Shift sends that same target to another viewer.
 import { decide, inform, modal } from "./dialog.js";
-import { changes, hasBuffer, setText, unappliedPaths } from "./edits.js";
+import { changes, hasBuffer, restoreDraft, unappliedPaths, windowBaselines } from "./edits.js";
+import { packUnits, restoreUnits } from "./units.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { poolSnapshot, restorePool } from "./pool.js";
 import { shell } from "./shell.js";
@@ -81,11 +82,13 @@ async function newWindow(visit) {
   if (desktop && unappliedPaths().length &&
       await decide({ title: m("New Window"), paragraphs: [m("The new window shows the changes applied here, but not those not applied yet.")],
         action: tr("Open Anyway"), cancel: tr("Cancel") }) !== "Open Anyway") return;
-  const edited = desktop ? changes(true) : {};
+  // Buffer keys are relative to the opened entry. A different entry can have identical file names.
+  const edited = desktop && sameEntry(source, currentSource()) ? changes(true) : {};
   const session = {
     ...visit,
     pool: poolSnapshot(),
-    ...(Object.keys(edited).length ? { edits: edited } : {}),
+    ...packUnits(visit),
+    ...(Object.keys(edited).length ? { edits: edited, baselines: windowBaselines(edited) } : {}),
   };
   try {
     // Web shells reserve a tab synchronously, before serializing local files loses user activation.
@@ -98,11 +101,12 @@ async function newWindow(visit) {
 /** Restore only after settings, the shell and the Library are ready. */
 export async function restoreSession(session) {
   await restorePool(session.pool || []);
+  restoreUnits(session, shell.sourceForPath);
   if (!session.entry || !await openSource(session.entry, false, undefined, false, session, null, false, { bind: session.bind, bound: session.bound })) return;
   // the texts applied in the window this one came from and not saved there: applied here too, and not saved
   const edited = Object.entries(session.edits || {}).filter(([path]) => hasBuffer(path));
   if (edited.length) {
-    for (const [path, text] of edited) setText(path, text);
+    for (const [path, text] of edited) restoreDraft(path, text, session.baselines?.[path]);
     await applyEdits();
   }
   if (session.netlist) setPane('netlist');

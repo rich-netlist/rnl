@@ -78,6 +78,23 @@ test('a clipboard source rebased to applied text can subsequently be edited back
   assert.deepEqual(edits.dirtyPaths(),['top.sp']);
 });
 
+test('reloading a preview keeps applied changes and the original disk baseline across windows', () => {
+  const applied = original.replace('1k', '7k');
+  const external = original.replace('1k', '4k');
+  edits.resetBuffers(doc(original));
+  edits.setText('top.sp', applied);
+  edits.adoptBuffers(doc(applied));
+  const overlay = edits.changes(true);
+  const baselines = edits.windowBaselines(overlay);
+  edits.resetBuffers(doc(external));
+  edits.restoreDraft('top.sp', overlay['top.sp'], baselines['top.sp']);
+  edits.adoptBuffers(doc(applied));
+  edits.refreshBuffers(doc(applied), overlay);
+  assert.deepEqual(edits.changes(true), overlay);
+  assert.equal(edits.dirty()[0].read, original.replaceAll('\r\n', '\n'));
+  assert.equal(edits.fileText('top.sp'), applied);
+});
+
 test('refreshing reads the new disk text while keeping a draft and its conflict baseline', () => {
   edits.resetBuffers({files:[...doc(original).files, {path:'gone.inc',name:'gone.inc',text:'* removed\n'}]});
   const draft = original.replace('1k','2k');

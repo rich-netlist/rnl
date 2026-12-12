@@ -541,6 +541,7 @@ export async function packWindowSession(session, doc, { machine = false, limit }
     return text;
   };
   for (const text of Object.values(session.edits ?? {})) keep(text);
+  for (const text of Object.values(session.baselines ?? {})) keep(text);
   const sourceId = async (source) => {
     if (!source) return null;
     if (ids.has(source)) return ids.get(source);

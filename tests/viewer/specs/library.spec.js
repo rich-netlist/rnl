@@ -142,6 +142,31 @@ test('a comment on a subcircuit keeps its unit label and the alias it binds afte
   }
 });
 
+test('New Window restores library aliases, labels and the route back to the parent', async ({ page }) => {
+  const folder = fixtureFolder(FILES);
+  try {
+    const root = `/${path.basename(folder)}`;
+    await openLibrary(page, folder);
+    await enter(page, 'X2');
+    await shows(page, `${root}/units/cmp-b/cmp.sp`);
+    const popup = page.waitForEvent('popup');
+    await page.evaluate(() => { void window.viewer.command('new-window'); });
+    const child = await popup;
+    await child.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains('busy'));
+    await expect.poll(async () => (await crumbs(child)).at(-1)).toContain('comparator, low power');
+    await enter(child, 'XL');
+    await shows(child, `${root}/units/latch/latch.sp`);
+    await child.evaluate(() => window.viewer.command('ascend'));
+    await shows(child, `${root}/units/cmp-b/cmp.sp`);
+    await child.evaluate(() => window.viewer.command('ascend'));
+    await shows(child, `${root}/benches/tb/tb.sp`);
+    await enter(child, 'X1');
+    await shows(child, `${root}/units/cmp-a/cmp.sp`);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('a folder without a library manifest says so, and opens nothing', async ({ page }) => {
   const folder = fixtureFolder({ 'top.sp': '* top\n.end\n', 'notes.json': '{"format": 1}' });
   try {

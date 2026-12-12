@@ -468,7 +468,10 @@ export async function saveAs(encoding = "preserve") {
   if (!doc || !shell.saveAs || modal()) return false;
   const entry = doc.files[0];
   const title = m("Save As");
-  if (!entry) return false;
+  if (!entry || !edits.hasBuffer(entry.path)) {
+    await inform({ title, paragraphs: [m("Open a netlist first: File › Open File (Ctrl+O).")] });
+    return false;
+  }
   if (fileShown !== 0) {
     await inform({
       title,

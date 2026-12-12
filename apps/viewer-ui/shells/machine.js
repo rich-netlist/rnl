@@ -439,17 +439,19 @@ export async function machineShell(machine) {
     async solve(source, settings, edits) {
       const answer = await web.solve(source, settings, edits);
       const snapshot = session.solvedCopy ? solvedCopySnapshot() : null;
-      solved = { oneFile: answer.report?.one_file === true, entry: snapshot?.entry ?? answer.document?.path ?? doc?.path ?? "", snapshot };
+      solved = { solveId: answer.solve_id, oneFile: answer.report?.one_file === true,
+        entry: snapshot?.entry ?? answer.document?.path ?? doc?.path ?? "", snapshot };
       return answer;
     },
     /**
-     * Save Solved Copy As, as the desktop's: the program saves the copy of the last solve it kept, as one file where the
+     * Save Solved Copy As: the program saves the copy associated with this tab's preview, as one file where the
      * user says, or into a folder the user chooses, with the files it read beside it; never over a file it read.
      */
     async saveSolved(encoding) {
       if (!solved) throw "solve the netlist first: there is no solve to save";
-      const { entry, oneFile, snapshot } = solved;
+      const { entry, oneFile, snapshot, solveId } = solved;
       if (session.solvedCopy && !snapshot) throw new Error("the solver did not return the files of the copy");
+      if (!session.solvedCopy && !solveId) throw new Error("the solver did not identify this preview; update the local viewer");
       const name = entry.split("/").pop() || "netlist";
       const dot = name.lastIndexOf(".");
       const copy = dot > 0 ? `${name.slice(0, dot)}-solved${name.slice(dot)}` : `${name}-solved`;
@@ -462,6 +464,7 @@ export async function machineShell(machine) {
       // (a folder chosen is allowed as one included is: the copy is written into it)
       if (!oneFile && !snapshot) await api("api/allow", { method: "POST", body: { dir: chosen.path } });
       const body = { to: chosen.path, encoding: encoding ?? "preserve" };
+      if (solveId) body.solve_id = solveId;
       if (snapshot) {
         const size = snapshot.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
         if (session.outputBytes && size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
