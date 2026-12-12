@@ -20,6 +20,8 @@ rnl-viewer-local [OPTIONS] [FILE]...
 
 The files named on the command line are opened; the first is shown. A library's manifest (format 2, apps/web/README.md) opens its library, as on the desktop. Close the browser window, or press Ctrl-C, to stop the program; it also stops when the page has said nothing for three minutes. Those two are of a browser the program started: with `--no-browser`, nothing watches the page, and only Ctrl-C (or the end of the process) stops the program.
 
+Each solved preview has its own ID. **Save Solved Copy As** uses the ID of the preview in that tab, including when confirming an overwrite. The server keeps up to eight recent results within a 512 MiB text budget, always retaining the newest result. If a preview expires, solve again before saving. Use a matching build of the page and program with `--site`.
+
 ## In an agent's browser panel
 
 The standalone package is for Linux, including older machines and headless servers. On Windows, macOS and Linux desktops, use [RNL Viewer in serve mode](../desktop/README.md#serve-mode).

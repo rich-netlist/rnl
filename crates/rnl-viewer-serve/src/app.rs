@@ -13,7 +13,7 @@
 //!   POST /api/project-folder     {dir}: the folder the user chose to open a project in, allowed; its files are written there alone
 //!   POST /api/project-existing   {paths}: which of those files, by their names in that folder, are there already
 //!   POST /api/project-file?path= the bytes of the body, as the project's file of that name in that folder
-//!   POST /api/save-solved        {to, encoding, overwrite}: the desktop's Save Solved Copy As, of the last solve shown
+//!   POST /api/save-solved        {solve_id, to, encoding, overwrite}: the desktop's Save Solved Copy As, of the last solve shown
 //!   POST /api/encode-like        {path, text}: the bytes of the text in the encoding of that file, as Save writes it
 //!   GET  /api/public-packages    the public packages bundled beside the program, as the desktop's Help › Public Packages
 //!                                and the Library list them; their files are read below `/f/` too, and never written
@@ -73,7 +73,7 @@ pub struct App {
     pub run_dirs: Mutex<Vec<PathBuf>>,
     /// The bytes of the bodies being read now.
     pub bodies: AtomicUsize,
-    /// The last solve shown, for Save Solved Copy As (service.rs).
+    /// Recent previews, indexed by solve ID for Save Solved Copy As (service.rs).
     pub last_solve: crate::service::LastSolve,
     /// The folder the user chose to open a project in: the only place a project's files are written.
     pub project_root: Mutex<Option<PathBuf>>,
@@ -679,6 +679,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
         "/api/save-solved" if method == "POST" => {
             #[derive(Deserialize)]
             struct SaveSolved {
+                solve_id: String,
                 to: String,
                 #[serde(default)]
                 encoding: Option<String>,
@@ -686,8 +687,10 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 overwrite: bool,
             }
             let save: SaveSolved = json_body(request)?;
-            let copy = app.last_solve.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let copy = copy.ok_or_else(|| bad("solve the netlist first: there is no solve to save"))?;
+            let copy = app
+                .last_solve
+                .get(&save.solve_id)
+                .ok_or_else(|| bad("this preview has expired; solve the netlist again before saving"))?;
             let to = files::machine_path(&save.to);
             match files::save_solved(&app.roots, &copy, &to, encoding(&save.encoding)?, save.overwrite)
                 .map_err(|e| Failure(500, e))?
@@ -1573,12 +1576,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn save_solved_copy_saves_the_last_solve_as_the_desktop_does() {
+    fn save_solved_copy_uses_the_requested_preview_and_refuses_expired_results() {
         let (app, token, dir) = app(Site::Embedded);
         let key = sign_in(&app, &token);
         let call = |to: &Path, overwrite: bool| {
-            let (head, body) =
-                post("/api/save-solved", &key, &json!({ "to": files::page_path(to), "overwrite": overwrite }));
+            let (head, body) = post(
+                "/api/save-solved",
+                &key,
+                &json!({ "solve_id": "first", "to": files::page_path(to), "overwrite": overwrite }),
+            );
             let (status, _, answer) = ask(&app, &head, &body);
             (status, serde_json::from_slice::<serde_json::Value>(&answer).unwrap())
         };
@@ -1586,14 +1592,20 @@ pub(crate) mod tests {
         // no solve yet: nothing to save
         assert_eq!(call(&copy, false).0, 400);
         let entry = files::page_path(&dir.join("top.sp"));
-        *app.last_solve.lock().unwrap() = Some(rnl_solve::preview::Copy {
-            entry: entry.clone(),
-            files: vec![rnl_solve::solve::SolvedFile {
-                path: entry.clone(),
-                text: "R1 a b 1k\n* solved\n.end\n".into(),
-            }],
-            read: vec![entry],
-        });
+        app.last_solve.keep(
+            "first".into(),
+            rnl_solve::preview::Copy {
+                entry: entry.clone(),
+                files: vec![rnl_solve::solve::SolvedFile {
+                    path: entry.clone(),
+                    text: "R1 a b 1k\n* solved\n.end\n".into(),
+                }],
+                read: vec![entry],
+            },
+        );
+        // A later solve in another window must never be saved in place of the first.
+        app.last_solve
+            .keep("second".into(), rnl_solve::preview::Copy { entry: "/other.sp".into(), files: vec![], read: vec![] });
         let (status, said) = call(&copy, false);
         assert_eq!(status, 200);
         assert_eq!((said["written"].as_u64(), said["copied"].as_u64()), (Some(1), Some(0)));
@@ -1602,6 +1614,13 @@ pub(crate) mod tests {
         // the name is taken: the user is asked; and never over the file solved
         assert_eq!(call(&copy, false).1["exists"].as_str(), Some(files::page_path(&copy).as_str()));
         assert_eq!(call(&dir.join("top.sp"), true).0, 500);
+        for i in 0..8 {
+            app.last_solve.keep(
+                i.to_string(),
+                rnl_solve::preview::Copy { entry: "/other.sp".into(), files: vec![], read: vec![] },
+            );
+        }
+        assert_eq!(call(&copy, true).0, 400);
         assert_eq!(std::fs::read_to_string(dir.join("top.sp")).unwrap(), "R1 a b 1k\n.end\n");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }

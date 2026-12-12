@@ -8,10 +8,21 @@ import { MAX_FILE } from "./roots.mjs";
 
 const lf = (text) => text.replace(/\r\n?/g, "\n");
 
+// The page may still be typing against the previous disk version until it receives the save acknowledgement.
+function afterSave(files, savedFiles) {
+  const saved = new Map(savedFiles.map((file) => [file.path, file.text]));
+  return files.flatMap((file) => {
+    const text = saved.get(file.path);
+    if (text === undefined) return [file];
+    return text === file.text ? [] : [{ ...file, read: lf(text) }];
+  });
+}
+
 export class ViewerDocument {
   snapshot = { entry: null, files: [], copy: null };
   version = 0;
   #updates = [];
+  #pageVersion = 0;
   #busy = false;
 
   constructor(uri, notify, clearDirty, translate = (message) => message) {
@@ -29,16 +40,23 @@ export class ViewerDocument {
 
   /** The page sends a new snapshot whenever the text to save changes, including a manual undo to clean. */
   sync({ entry, files, copy = null, version }) {
-    if (version !== this.version || !Array.isArray(files) || files.length > 2000) return;
+    if (!Number.isSafeInteger(version) || version < this.#pageVersion || version > this.version
+      || !Array.isArray(files) || files.length > 2000) return;
     if (entry !== null && (typeof entry !== "string" || !entry || entry.startsWith("<"))) return;
     if (files.length && (entry === null || copy !== null)) return;
     if (copy !== null && ((copy.text !== null && typeof copy.text !== "string") || typeof copy.editedIncludes !== "boolean")) return;
-    let total = copy?.text?.length ?? 0;
     for (const file of files) {
       if (!file || [file.path, file.name, file.text, file.read].some((value) => typeof value !== "string")) return;
       if (file.path.startsWith("<")) return;
-      total += file.text.length + file.read.length;
     }
+    if (version < this.version) {
+      const pending = this.#updates.filter((event) => event.version > version);
+      if (pending.length !== this.version - version || pending.some((event) => event.revert)) return;
+      // Compare only to the most recent save of each path, even if the new edit undoes a later save.
+      files = afterSave(files, pending.flatMap((event) => event.entry === entry ? event.saved : []));
+    }
+    this.#pageVersion = version;
+    const total = files.reduce((size, file) => size + file.text.length + file.read.length, copy?.text?.length ?? 0);
     const old = this.snapshot;
     this.snapshot = { entry, files, copy, tooLarge: total > MAX_FILE };
     if (files.length) this.notify(this);
@@ -76,14 +94,9 @@ export class ViewerDocument {
         await this.host.save(snapshot.entry, snapshot.files, true);
       }
       // Typing may have continued while the save ran. Bring the later edits' disk baseline forward, too.
-      const saved = new Map(snapshot.files.map((file) => [file.path, file.text]));
       const current = this.snapshot;
       if (current.entry === snapshot.entry) {
-        this.snapshot = { ...current, files: current.files.flatMap((file) => {
-          const text = saved.get(file.path);
-          if (text === undefined) return [file];
-          return text === file.text ? [] : [{ ...file, read: lf(text) }];
-        }) };
+        this.snapshot = { ...current, files: afterSave(current.files, savedFiles) };
       }
       this.#update({ saved: savedFiles, entry: snapshot.entry });
       if (this.snapshot.files.length > 0) {

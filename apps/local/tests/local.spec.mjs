@@ -695,6 +695,61 @@ test("the local viewer retries a comment watch that failed when the netlist open
   await expect(page.getByRole("button", { name: "Open Comment File" })).toBeVisible({ timeout: 10000 });
 });
 
+async function newTab(page) {
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => { void window.viewer.command("new-window"); });
+  const tab = await popup;
+  await tab.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  return tab;
+}
+
+test("two windows save their own solved previews even after a later solve in the other window", async ({ page }) => {
+  const sim = join(work, "proj", "sim");
+  const input = join(sim, "one.sp");
+  writeFileSync(input, "* First circuit\nR1 x 0 1k\n.end\n");
+  server.kill();
+  ({ child: server, base, address } = await start(input));
+  await open(page);
+  const other = await newTab(page);
+  await page.evaluate(() => window.viewer.command("solve"));
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  expect(await other.evaluate((path) => window.rnlViewer.run("open", { path }), pagePath(join(sim, "other.sp"))))
+    .toMatchObject({ ok: true, used: true });
+  await other.evaluate(() => window.viewer.command("solve"));
+  await expect(other.locator("#preview-badge")).toBeVisible();
+  const out = join(sim, "copy.sp");
+  await page.evaluate((path) => window.rnlViewer.run("solve-save", { path }), pagePath(out));
+  await expect.poll(() => existsSync(out)).toBe(true);
+  expect(readFileSync(out, "utf8")).toContain("R1 x 0 1k");
+  expect(readFileSync(out, "utf8")).not.toContain("R9 x 0 9k");
+});
+
+test("a solve blocks an agent open and preview reload solves the current disk files", async ({ page }) => {
+  await open(page);
+  const sim = join(work, "proj", "sim");
+  const top = join(sim, "top.sp");
+  const original = readFileSync(top, "utf8");
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const solve = shell.solve.bind(shell);
+    shell.solve = async (...args) => {
+      shell.solve = solve;
+      await new Promise((resolve) => { window.resumeSolve = resolve; });
+      return solve(...args);
+    };
+  });
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => !!window.resumeSolve);
+  expect(await page.evaluate((path) => window.rnlViewer.run("open", { path }), pagePath(join(sim, "other.sp"))))
+    .toMatchObject({ ok: false, reason: "busy" });
+  await page.evaluate(() => window.resumeSolve());
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  writeFileSync(top, original.replace("R1 a b 1k", "R1 a b 9k"));
+  await page.keyboard.press("F5");
+  await page.waitForFunction(() => window.rnlViewer.state().solve.preview && window.viewer.doc.files[0].text.includes("R1 a b 9k"));
+  expect((await document(page)).path).toMatch(/top\.sp$/);
+});
+
 test("Solve runs in the program and shows its preview", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.viewer.command("solve"));
@@ -1117,6 +1172,47 @@ test("the page is the desktop viewer: none of the web's own commands, and a file
   await page.dispatchEvent("body", "drop", { dataTransfer: files });
   await expect(page.locator("dialog.dialog")).toContainText("A browser does not tell the page where a dropped file is.");
   expect((await document(page)).path).toBe(before);
+});
+
+test("New Window retains the bindings of a library entry", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  server.kill();
+  ({ child: server, base, address } = await start(join(lib, "library.json")));
+  await open(page);
+  const tab = await newTab(page);
+  expect(await boundOf(tab)).toHaveLength(1);
+  expect(await boundOf(tab)).toEqual(await boundOf(page));
+});
+
+test("New Window keeps the original conflict baseline and Shift-open never transfers an unrelated draft", async ({ page }) => {
+  const top = join(work, "proj", "sim", "top.sp");
+  const other = join(work, "proj", "models", "top.sp");
+  const original = readFileSync(top, "utf8");
+  const second = "* Second circuit\nR2 a 0 2k\n.end\n";
+  writeFileSync(other, second);
+  await open(page);
+  expect(await page.evaluate((path) => window.rnlViewer.run("include-file", { path }), pagePath(other))).toMatchObject({ ok: true });
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  await page.evaluate(async (text) => {
+    (await import("./edits.js")).setText("top.sp", text);
+    await (await import("./open.js")).applyEdits();
+  }, original.replace("1k", "7k"));
+  const changed = original.replace("1k", "4k");
+  writeFileSync(top, changed);
+  const tab = await newTab(page);
+  await expect.poll(() => tab.evaluate(() => window.viewer.edits.unsaved)).toEqual(["top.sp"]);
+  await tab.evaluate(() => { void window.viewer.command("save"); });
+  const conflict = tab.getByRole("dialog", { name: "File Changed on Disk" });
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  expect(readFileSync(top, "utf8")).toBe(changed);
+  await page.locator("#tab-files").click();
+  const popup = page.waitForEvent("popup");
+  await page.locator(`.pool-row[data-path="${pagePath(other)}"] .pool-open`).click({ modifiers: ["Shift"] });
+  const unrelated = await popup;
+  await unrelated.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  await unrelated.evaluate(() => window.viewer.command("save"));
+  expect((await document(unrelated)).files[0].text).toBe(second);
+  expect(readFileSync(other, "utf8")).toBe(second);
 });
 
 test("New Window opens the file of the machine in a new tab, with the changes applied and not saved", async ({ page, context }) => {

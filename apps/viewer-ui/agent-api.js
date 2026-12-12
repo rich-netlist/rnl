@@ -249,7 +249,7 @@ async function runNow(id, args) {
   if (pathArg !== undefined && (!PATH_KINDS[id] || !shell?.agentPath)) {
     return failure("refused", `${plain(item.label)} takes no path from an agent in this viewer.`);
   }
-  if (modal() || isLoading() || (solving() && id.startsWith("solve"))) {
+  if (modal() || isLoading() || solving()) {
     return failure("busy", modal() ? "A dialog is open for the person." : isLoading() ? "A netlist is being read." : "A solve is running.");
   }
   const own = AGENT_ONLY[id];
@@ -258,6 +258,7 @@ async function runNow(id, args) {
   if (pathArg !== undefined) {
     try {
       checked = await shell.agentPath(args[pathArg], PATH_KINDS[id]);
+      if (solving()) return failure("busy", "A solve is running.");
     } catch (error) {
       return failure("refused", error instanceof Error ? error.message : String(error));
     }
@@ -329,7 +330,7 @@ function state() {
     problems: doc ? problemCounts() : {},
     edits: { unsaved: dirtyPaths(), unapplied: unappliedPaths() },
     solve: { running: solving(), preview: previewShown() },
-    busy: modal() || isLoading(),
+    busy: modal() || isLoading() || solving(),
     dialog: modal() ? dialogShown() : null,
     minimal: isMinimal(),
     settings: Object.fromEntries(settingKeys().map((key) => [key, SETTINGS[key].get()])),

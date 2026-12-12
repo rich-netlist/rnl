@@ -23,7 +23,7 @@ import { problemsToCome, renderDiagnostics } from "./problems.js";
 import { noteShown, shownUnchecked } from "./file-checks.js";
 import { startLevel, uncalledRoots } from "./roots.js";
 import { clearSelection, select } from "./selection.js";
-import { endPreview, previewOnOpen, previewing, solve } from "./solve.js";
+import { endPreview, previewKind, previewOnOpen, previewing, solve, solving } from "./solve.js";
 import { levelNamed, namedPath, restorePath, visitView } from "./subcircuits.js";
 import { showModule } from "./module-view.js";
 import { openOnlyRoot, setOpensOnlyRoot, summarizeShown } from "./entry-page.js";
@@ -101,7 +101,7 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     lastSource = source;
     // a visit from the preview of a solve back to the file solved shows the preview again (solve.js)
     const preview = previewOnOpen(source, d, { navigation, edited, fresh });
-    if (options.keepDirty) refreshBuffers(d);
+    if (options.keepDirty) refreshBuffers(d, edited);
     else if (edited) adoptBuffers(d);
     else resetBuffers(d);
     if (preview) shell.commitBuild?.(d);
@@ -169,7 +169,14 @@ export async function openChosen(source) {
 }
 
 export async function reload() {
-  if (previewing()) return solve();
+  if (previewing()) {
+    if (!lastSource || solving()) return;
+    const kind = previewKind();
+    const source = lastSource;
+    if (await openSource(source, true, changes(true), true, null, null, false, { keepDirty: true })
+        && source === lastSource) return solve(kind);
+    return;
+  }
   if (lastSource && (await confirmLeave(m("read the file again")))) return openSource(lastSource, true, undefined, true);
 }
 
