@@ -817,16 +817,32 @@ pub(crate) mod tests {
     use std::net::TcpListener;
     use std::path::Path;
 
+    // The server can move to another thread. Keep its directory until the app itself has dropped.
+    pub(crate) struct TestApp {
+        app: App,
+        _dir: tempfile::TempDir,
+    }
+
+    impl std::ops::Deref for TestApp {
+        type Target = App;
+
+        fn deref(&self) -> &App {
+            &self.app
+        }
+    }
+
+    impl std::ops::DerefMut for TestApp {
+        fn deref_mut(&mut self) -> &mut App {
+            &mut self.app
+        }
+    }
+
     /// An app on a temporary folder, with a netlist in it, and a session.
-    pub(crate) fn app(site: Site) -> (App, String, PathBuf) {
+    pub(crate) fn app(site: Site) -> (TestApp, String, PathBuf) {
         // (a folder in a folder: the folder above the file's is then the app's own, not the temporary folder of the machine)
-        let dir = std::env::temp_dir()
-            .join(format!("rnl-local-app-{}-{}", std::process::id(), &crate::security::random_hex()[..8]))
-            .join("work");
-        std::fs::create_dir_all(&dir).unwrap();
-        // (as the file system resolves it, as the program gives the paths it writes: the temporary folder may be named
-        // through a link, /var for /private/var on macOS, or by a short name, RUNNER~1 on a Windows runner)
-        let dir = files::canonical(&dir).unwrap();
+        let (guard, root) = crate::test_dir("app");
+        let dir = root.join("work");
+        std::fs::create_dir(&dir).unwrap();
         let top = dir.join("top.sp");
         std::fs::write(&top, "R1 a b 1k\n.end\n").unwrap();
         let (auth, token) = Auth::new();
@@ -851,7 +867,7 @@ pub(crate) mod tests {
             control: None,
         };
         app.roots.allow_file(&top).unwrap();
-        (app, token, dir)
+        (TestApp { app, _dir: guard }, token, dir)
     }
 
     /// Send raw request text through the real reading and answering, and give the response's status, headers and body.
@@ -1005,7 +1021,8 @@ pub(crate) mod tests {
     #[test]
     fn a_file_is_served_only_below_the_folders_allowed_and_a_change_needs_the_page() {
         let (app, token, dir) = app(Site::Embedded);
-        let outside = std::env::temp_dir().join(format!("rnl-local-outside-{}.txt", std::process::id()));
+        let (_outside, other) = crate::test_dir("outside");
+        let outside = other.join("outside.txt");
         std::fs::write(&outside, "x").unwrap();
         let cookie = sign_in(&app, &token);
         let inside = furl(&dir.join("top.sp"));
@@ -1087,12 +1104,7 @@ pub(crate) mod tests {
         assert_eq!(confirm(&mine, &dir.join("top.sp")), (200, json!(true)));
         assert_eq!(confirm(&dir.join("top.sp.x.comment.rnl"), &dir.join("top.sp")), (200, json!(false)));
         // a folder the program was not told to allow is neither listed nor read, though a comment file is there
-        let outside = std::env::temp_dir().join(format!(
-            "rnl-local-comments-{}-{}",
-            std::process::id(),
-            &crate::security::random_hex()[..8]
-        ));
-        std::fs::create_dir_all(&outside).unwrap();
+        let (_comments, outside) = crate::test_dir("comments");
         std::fs::write(outside.join("a.sp"), "R1 a b 1k\n").unwrap();
         std::fs::write(outside.join("a.sp.comment.rnl"), "* comments\n.include a.sp\n").unwrap();
         assert_eq!(names(&outside).0, 403);
@@ -1111,7 +1123,6 @@ pub(crate) mod tests {
         assert_eq!(create(&dir.join("new.sp"), "x"), 400);
         assert_eq!(create(&outside.join("b.sp.comment.rnl"), "x"), 403);
         assert!(!outside.join("b.sp.comment.rnl").exists());
-        std::fs::remove_dir_all(&outside).unwrap();
     }
 
     #[test]
@@ -1147,7 +1158,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_page_is_served_with_its_types_and_the_way_in_is_the_local_shell() {
-        let dir = std::env::temp_dir().join(format!("rnl-local-site-{}", std::process::id()));
+        let (_site, dir) = crate::test_dir("site");
         std::fs::create_dir_all(dir.join("core")).unwrap();
         std::fs::write(dir.join("index.html"), "<html></html>").unwrap();
         std::fs::write(dir.join("core/a.wasm"), [0, 97, 115, 109]).unwrap();
@@ -1238,8 +1249,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(dir.join(".hidden")).unwrap();
         std::fs::write(dir.join(".hidden/b.inc"), "* b\n").unwrap();
         // (the folder of top.sp and the one above it are allowed; the one above that is not)
-        let outside = dir.parent().unwrap().parent().unwrap().join(format!("rnl-agent-outside-{}", std::process::id()));
-        std::fs::create_dir_all(&outside).unwrap();
+        let (_outside, outside) = crate::test_dir("agent-outside");
         std::fs::write(outside.join("c.inc"), "* c\n").unwrap();
         let call = |path: &Path, kind: &str| {
             let (head, body) = post("/api/agent-path", &key, &json!({ "path": files::page_path(path), "kind": kind }));
@@ -1264,7 +1274,6 @@ pub(crate) mod tests {
         assert_eq!(call(&dir.join("sub/none.inc"), "file").0, 403);
         // and asking allows nothing: the file outside is still not served
         assert_eq!(ask(&app, &get(&furl(&outside.join("c.inc")), Some(&key)), b"").0, 403);
-        std::fs::remove_dir_all(&outside).unwrap();
     }
 
     #[test]
@@ -1318,11 +1327,7 @@ pub(crate) mod tests {
     fn only_a_path_folder_of_the_settings_is_listed_and_nothing_outside_it() {
         let (app, token, _) = app(Site::Embedded);
         let key = sign_in(&app, &token);
-        let base = std::env::temp_dir().join(format!(
-            "rnl-local-path-{}-{}",
-            std::process::id(),
-            &crate::security::random_hex()[..8]
-        ));
+        let (_path, base) = crate::test_dir("path");
         let (lib, outside) = (base.join("lib"), base.join("outside"));
         for dir in ["lib/0.4", "lib/sub/deeper", "lib/.hid", "outside"] {
             std::fs::create_dir_all(base.join(dir)).unwrap();
@@ -1409,7 +1414,6 @@ pub(crate) mod tests {
         assert_eq!(list(&page(&home), false).0, 403);
         assert_eq!(list(&page(&root), false).0, 403);
         assert_eq!(list(&page(&lib.join(".hid")), false).0, 403);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1478,10 +1482,10 @@ pub(crate) mod tests {
         assert_eq!(write(&zip, true, b"PK second").0, 200);
         assert_eq!(std::fs::read(&zip).unwrap(), b"PK second");
         // a folder the program was not told of is not written to
-        let elsewhere = std::env::temp_dir().join(format!("rnl-local-elsewhere-{}.png", std::process::id()));
+        let (_outside, other) = crate::test_dir("elsewhere");
+        let elsewhere = other.join("outside.png");
         assert_eq!(write(&elsewhere, true, b"png").0, 500);
         assert!(!elsewhere.exists());
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
@@ -1511,7 +1515,6 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(root.join("cells/top.sp")).unwrap(), "* top\n");
         assert_eq!(file("../out.sp", b"x"), 500);
         assert!(!dir.join("out.sp").exists());
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
@@ -1526,18 +1529,17 @@ pub(crate) mod tests {
         assert_eq!(status, 200);
         assert_eq!(bytes, b"\xEF\xBB\xBFR1 a b 2k\n");
         // a file the page may not read is not looked at
-        let elsewhere = std::env::temp_dir().join(format!("rnl-local-encode-{}.sp", std::process::id()));
+        let (_outside, other) = crate::test_dir("encode");
+        let elsewhere = other.join("outside.sp");
         std::fs::write(&elsewhere, "x").unwrap();
         let (head, body) =
             post("/api/encode-like", &key, &json!({ "path": files::page_path(&elsewhere), "text": "y" }));
         assert_eq!(ask(&app, &head, &body).0, 403);
-        let _ = std::fs::remove_file(&elsewhere);
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
     fn the_public_packages_bundled_beside_the_program_are_listed_and_read_and_never_written() {
-        let (mut app, token, dir) = app(Site::Embedded);
+        let (mut app, token, _dir) = app(Site::Embedded);
         let key = sign_in(&app, &token);
         let listed = |app: &App| {
             let (status, _, body) = ask(app, &get("/api/public-packages", Some(&key)), b"");
@@ -1547,9 +1549,8 @@ pub(crate) mod tests {
         // the program alone bundles none
         assert_eq!(listed(&app)["bundled"], json!(false));
         // (beside no folder the page was given: what makes it readable is that it is the program's)
-        let root = std::env::temp_dir()
-            .join(format!("rnl-local-bundled-{}-{}", std::process::id(), &crate::security::random_hex()[..8]))
-            .join("public-packages");
+        let (_bundled, parent) = crate::test_dir("bundled");
+        let root = parent.join("public-packages");
         let package = root.join("eda-style/0.1/eda-style.rnl");
         std::fs::create_dir_all(package.parent().unwrap()).unwrap();
         std::fs::write(&package, "* @RNL(type=\"package\")\n").unwrap();
@@ -1571,8 +1572,6 @@ pub(crate) mod tests {
         let query = format!("/api/write?to={}&overwrite=1", encode_path(&files::page_path(&package)));
         assert_eq!(ask(&app, &post_bytes(&query, &key, b"x"), b"x").0, 500);
         assert_eq!(std::fs::read_to_string(&package).unwrap(), "* @RNL(type=\"package\")\n");
-        let _ = std::fs::remove_dir_all(root.parent().unwrap());
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
@@ -1622,6 +1621,5 @@ pub(crate) mod tests {
         }
         assert_eq!(call(&copy, true).0, 400);
         assert_eq!(std::fs::read_to_string(dir.join("top.sp")).unwrap(), "R1 a b 1k\n.end\n");
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

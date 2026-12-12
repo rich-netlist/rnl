@@ -80,7 +80,9 @@ jobs:
         env:
           RNL_SITE_DIR: ${{ github.workspace }}/apps/web/dist
         run: |
-          cargo test -p rnl-viewer-serve -p rnl-viewer-local
+          # Run the server tests in their own workspace so Cargo includes their dev-dependencies.
+          cargo test --manifest-path ../../Cargo.toml -p rnl-viewer-serve
+          cargo test -p rnl-viewer-local
           cargo build
       - name: Test the page against the program, in Chromium and WebKit
         working-directory: apps/local

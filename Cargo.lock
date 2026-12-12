@@ -550,6 +550,7 @@ dependencies = [
  "rnl-viewer-files",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

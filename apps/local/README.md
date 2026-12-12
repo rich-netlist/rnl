@@ -95,7 +95,8 @@ The web viewer is embedded when the program is built: `node apps/web/build.mjs -
 ```
 cd apps/local
 RNL_SITE_DIR=../web/dist cargo build --release                       # or --target x86_64-unknown-linux-musl, static
-cargo test -p rnl-viewer-serve                                       # the unit tests: HTTP, security, files, saving, the solver
+cargo test --manifest-path ../../Cargo.toml -p rnl-viewer-serve       # server tests in the repository workspace
+cargo test -p rnl-viewer-local                                       # the program in its own workspace
 npx --prefix ../../tests/viewer playwright test --config playwright.config.mjs   # the page against the program (RNL_LOCAL_BIN names it)
 ```
 
