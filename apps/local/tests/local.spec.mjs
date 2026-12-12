@@ -1374,6 +1374,27 @@ async function startTabControl() {
 const tabId = (tab) => tab.evaluate(() => sessionStorage.getItem("rnl-control-page"));
 const controlPoll = (request) => request.url().startsWith(`${base}/api/control/next?page=`);
 
+test("--agent-control: a slow Web Lock request on reload does not change the primary id", async ({ page }) => {
+  const ask = await startTabControl();
+  await open(page);
+  test.skip(!(await page.evaluate(() => !!navigator.locks)), "The browser cannot claim a Web Lock");
+  await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+  const primary = await tabId(page);
+  // Delay the first request past the old 150 ms deadline, without another tab holding the lock.
+  await page.addInitScript(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request = async (...args) => {
+      navigator.locks.request = request;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return request(...args);
+    };
+  });
+  const reconnected = page.waitForRequest(controlPoll);
+  await page.reload();
+  expect(new URL((await reconnected).url()).searchParams.get("page")).toBe(primary);
+  await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+});
+
 test("--agent-control: New Window gets its own tab id and the primary keeps the command queue", async ({ page, context }) => {
   const ask = await startTabControl();
   await open(page);
