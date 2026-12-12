@@ -24,11 +24,18 @@ import { downloads, shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { showFile } from "./text.js";
+import { unitOf, unitSource } from "./units.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { candidates, commentName, isCommentFile, sourcesOf } from "./comment-names.js";
 import { choose, offer } from "./dialog.js";
 
 export { isCommentFile };
+
+/** The netlist and its comment files need the same unit bindings and the shell's list of library packages. */
+export function commentSource(source, path) {
+  const unit = unitOf(source);
+  return unit ? unitSource(unit.library, unit.id, path) : shell.sourceForPath(entrySource(source), path);
+}
 
 /** The name of a path, its last part. */
 const baseName = (path) => path.split(/[\\/]/).pop();
@@ -323,7 +330,7 @@ async function writeInto(shown, aim, op, k, marks, person) {
     if (doc !== shown || isLoading() || unappliedPaths().length) return null;
     await shell.createFile(source, aim.path, text);
   }
-  const sidecar = shell.sourceForPath(source, aim.path);
+  const sidecar = commentSource(source, aim.path);
   const definition = subckt?.lines && shown.files[subckt.lines[0]];
   // The files are named relative to the same folder. Read the definition's file in the comment file's context.
   const view = definition && shell.reader ? fileView(sidecar, definition.path) : sidecar;

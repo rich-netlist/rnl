@@ -5,13 +5,12 @@ import { append, m, setAttr, setText } from "./i18n.js";
 // comment file at once, the one without a label or else the only one; going back to the netlist from the bar stays there.
 // The bar never covers the drawing: it is a row of its own, hidden when there is nothing to say.
 import { setCheck } from "./commands.js";
-import { commentFiles } from "./comment-files.js";
+import { commentFiles, commentSource } from "./comment-files.js";
 import { currentSource, isLoading, openChosen } from "./open.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { doc } from "./state.js";
 import { $, save } from "./util.js";
-import { entrySource } from "./visit-source.js";
 
 const ID = "toggle-open-comment-files";
 // the most candidates looked at (comment-names.js MOST), said when there were more
@@ -38,7 +37,7 @@ function openPath(path) {
   }
   const source = currentSource();
   if (!source || !shell.sourceForPath) return;
-  void openChosen(shell.sourceForPath(entrySource(source), path));
+  void openChosen(commentSource(source, path));
 }
 
 function button(text, title, click) {

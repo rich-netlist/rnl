@@ -907,6 +907,36 @@ test("a library's manifest named on the command line opens its entry unit, bound
   await shows(page, "units/cmp/cmp.sp");
 });
 
+test("a unit keeps its bindings and package folders through a first comment and the comment bar", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  const manifest = join(lib, "library.json");
+  const top = join(lib, "benches/tb/tb.sp");
+  const original = '* Bench\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="bench-style", version="1.0") }\nX1 in out dut\n.end\n';
+  writeFileSync(top, original);
+  mkdirSync(join(lib, "styles"));
+  writeFileSync(join(lib, "styles/bench.rnl"), '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="bench-style", version="1.0") }\n@RNL { $bench = @DEFINE-STYLE(linewidth=1) {} }\n');
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), packageDirs: ["styles"] }));
+  server.kill();
+  ({ child: server, base, address } = await start(manifest));
+  await open(page);
+  const check = async (file) => {
+    await shows(page, file);
+    expect((await document(page)).diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(await boundOf(page)).toEqual([["X1", "comp", expect.stringMatching(/units\/cmp\/cmp\.sp$/)]]);
+  };
+  await check("tb.sp");
+  await page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", anchor: "#X1", text: "Check the comparator" },
+  }));
+  expect(readFileSync(top, "utf8")).toBe(original);
+  expect(readFileSync(top + ".comment.rnl", "utf8")).toContain("Check the comparator");
+  await check("tb.sp.comment.rnl");
+  await page.locator("#comment-bar .comment-bar-open").click();
+  await check("tb.sp");
+  await page.evaluate(() => window.viewer.command("toggle-open-comment-files"));
+  await check("tb.sp.comment.rnl");
+});
+
 test("File > Open and Open Library Folder open a library chosen on the machine; a manifest naming a hidden folder is refused, and says why", async ({ page }) => {
   const lib = writeLibrary("lib");
   const other = writeLibrary("lib2");
