@@ -13,6 +13,7 @@
 
 import { machineShell } from "./machine.js";
 import { useHostDrop } from "./web.js";
+import { fileText, hasBuffer, textOf } from "../edits.js";
 
 const vscode = acquireVsCodeApi();
 
@@ -136,28 +137,53 @@ export default {
     window.addEventListener("pagehide", () => vscode.postMessage({ rnl: 1, kind: "agent-closed", generation }), { once: true });
   },
   syncEdits(entry, files, copy = null) {
+    // An undo can look clean to the page while a native save has already changed the disk baseline.
+    // Keep the current text (including its original line endings) until the page catches up.
+    const restored = [];
+    if (entry && !copy && sentEdits?.entry === entry) {
+      const dirty = new Set(files.map((file) => file.path));
+      for (const { path, name, read, text } of sentEdits.files) {
+        if (dirty.has(path) || !hasBuffer(path)) continue;
+        // One acknowledgement may make the draft clean while a later save is still pending.
+        const current = fileText(path);
+        if (textOf(path) === read || (sentEdits.version < documentVersion && current === text)) {
+          restored.push({ path, name, text: current });
+        }
+      }
+      for (const file of sentEdits.restored) {
+        if (!dirty.has(file.path) && hasBuffer(file.path) && fileText(file.path) === file.text) restored.push(file);
+      }
+    }
     if (sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
       && sentEdits.copy?.text === copy?.text && sentEdits.copy?.editedIncludes === copy?.editedIncludes
+      && sentEdits.restored.length === restored.length
+      && restored.every((file, i) => file.path === sentEdits.restored[i].path && file.text === sentEdits.restored[i].text)
       && files.every((file, i) => {
         const old = sentEdits.files[i];
         return file.path === old.path && file.text === old.text && file.read === old.read;
       })) return;
-    sentEdits = { entry, files, copy, version: documentVersion };
+    sentEdits = { entry, files, copy, restored, version: documentVersion };
     vscode.postMessage({ rnl: 1, kind: "edits", ...sentEdits });
   },
   async fileChanges(since) {
+    const before = sentEdits;
     const result = await machine.fileChanges(since);
     const updates = result.documentUpdates;
+    // An undo without a native save needs no further copies in later edit messages.
+    if (before?.restored.length && before === sentEdits && result.documentIdle) before.restored = [];
     if (!updates?.length) return result;
     const [editor, { modal }, { isLoading }] = await Promise.all([
       import("../editor.js"), import("../dialog.js"), import("../open.js"),
     ]);
     for (const update of updates) {
+      if (update.version <= documentVersion) continue;
       // Check after all imports so opening a file cannot slip between the check and revert.
       if (update.revert && (modal() || isLoading())) break;
       documentVersion = update.version;
-      if (update.revert) await editor.revertFromHost();
-      else editor.savedFromHost(update.entry, update.saved);
+      if (update.revert) {
+        sentEdits = null;
+        await editor.revertFromHost();
+      } else editor.savedFromHost(update.entry, update.saved);
     }
     return result;
   },

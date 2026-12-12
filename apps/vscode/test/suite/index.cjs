@@ -320,6 +320,82 @@ const tests = {
     assert.equal(fs.readFileSync(uri.fsPath, "utf8"), initial);
   },
 
+  async "Save As copies the visible undo while a native save acknowledgement is held"() {
+    const uri = file("proj/sim/undo-before-ack.sp");
+    const copy = file("proj/sim/undo-copy.sp");
+    const original = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    fs.writeFileSync(uri.fsPath, original);
+    const api = await extensionApi();
+    const all = api.probes;
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    await all.command(uri.fsPath, "toggle-edit");
+    await all.edit(uri.fsPath, "* saved edit\n");
+    await waitForTabDirty(uri, true);
+    await all.until(uri.fsPath, (state) => state.dirty);
+    all.deliverThrough.set(uri.fsPath, 0);
+    try {
+      await vscode.workspace.save(uri);
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), "* saved edit\n" + original);
+      await all.panels.get(uri.fsPath).webview.postMessage({ rnl: 1, probe: "edit", replace: true, text: original });
+      await all.until(uri.fsPath, (state) => !state.dirty);
+      await api.saveAs(uri, copy);
+      assert.equal(fs.readFileSync(copy.fsPath, "utf8"), original);
+    } finally {
+      all.deliverThrough.delete(uri.fsPath);
+    }
+    await all.until(uri.fsPath, (state) => state.dirty);
+    await waitForTabDirty(uri, true);
+    await vscode.workspace.save(uri);
+    await all.until(uri.fsPath, (state) => !state.dirty);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), original);
+  },
+
+  async "Save As and Save use the visible undo between two save acknowledgements"() {
+    const uri = file("proj/sim/split.sp");
+    const copy = file("proj/sim/split-copy.sp");
+    const original = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    const first = "* B1\n" + original;
+    const second = "* B2\n" + original;
+    fs.writeFileSync(uri.fsPath, original);
+    const api = await extensionApi();
+    const all = api.probes;
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    await all.command(uri.fsPath, "toggle-edit");
+    const type = async (text) => {
+      await all.panels.get(uri.fsPath).webview.postMessage({ rnl: 1, probe: "edit", replace: true, text });
+      await waitForTabDirty(uri, true);
+    };
+    all.deliverThrough.set(uri.fsPath, 0);
+    try {
+      for (const text of [first, second]) {
+        await type(text);
+        await vscode.workspace.save(uri);
+        await waitForTabDirty(uri, false);
+        assert.equal(fs.readFileSync(uri.fsPath, "utf8"), text);
+      }
+      await type(first);
+      await all.until(uri.fsPath, (state) => state.dirty);
+      await api.saveAs(uri, copy);
+      assert.equal(fs.readFileSync(copy.fsPath, "utf8"), first);
+      all.deliverThrough.set(uri.fsPath, 1);
+      await all.until(uri.fsPath, (state) => !state.dirty);
+      await api.saveAs(uri, copy);
+      const copied = fs.readFileSync(copy.fsPath, "utf8");
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), second);
+      await vscode.workspace.save(uri);
+      assert.deepEqual([copied, fs.readFileSync(uri.fsPath, "utf8")], [first, first]);
+      all.deliverThrough.set(uri.fsPath, 2);
+      await all.until(uri.fsPath, (state) => state.dirty);
+    } finally {
+      all.deliverThrough.delete(uri.fsPath);
+    }
+    await all.until(uri.fsPath, (state) => !state.dirty);
+    await waitForTabDirty(uri, false);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), first);
+  },
+
   async "the first comment creates a sidecar and a reply writes into it"() {
     const uri = file("proj/sim/review.sp");
     const sidecar = uri.fsPath + ".comment.rnl";
