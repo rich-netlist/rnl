@@ -6,6 +6,8 @@
 // a diff of the lines), a line written in the place of one with that one's, and a line added with the one the file has
 // most of.
 
+import { fileIdentity, sourcePath } from "./source-path.js";
+
 /**
  * @type {Map<string, { name: string, original: string, base: string, text: string, applied: string, eol: string,
  *   ends: string[], diskLineEnds?: { eol: string, ends: string[] } }>}
@@ -188,6 +190,72 @@ export function windowBaselines(edits) {
     const b = buffers.get(path);
     return [path, written(b, b.original)];
   }));
+}
+
+/** Actual source identities of transferred drafts, so another window never matches by bare filename. */
+export function windowEditSources(document, edits) {
+  if (!document?.path) return {};
+  return Object.fromEntries(Object.keys(edits).map((path) => [path, fileIdentity(sourcePath(document, { path }))]));
+}
+
+/** Extract pending transferred drafts with their baselines and actual source identities. */
+export function pendingWindowDrafts(session) {
+  const edits = session?.edits;
+  if (!edits || typeof edits !== "object") return [];
+  const baselines = session.baselines && typeof session.baselines === "object" ? session.baselines : {};
+  const sources = session.editSources && typeof session.editSources === "object" ? session.editSources : null;
+  return Object.entries(edits)
+    .filter(([, text]) => typeof text === "string")
+    .map(([path, text]) => ({
+      path,
+      text,
+      baseline: typeof baselines[path] === "string" ? baselines[path] : undefined,
+      sourceId: typeof sources?.[path] === "string" && sources[path] ? fileIdentity(sources[path]) : null,
+    }));
+}
+
+/**
+ * Restore any pending window drafts whose actual source files now have buffers in `document`.
+ * Removes restored entries from `pending`. Refuses all drafts when `entryId` disagrees with `document.path`.
+ */
+export function restoreReadyDrafts(document, pending, entryId = null) {
+  if (!document || !pending.length) return { restored: [], blocked: false };
+  if (entryId && fileIdentity(document.path) !== fileIdentity(entryId)) {
+    return { restored: [], blocked: true };
+  }
+  const byIdentity = new Map();
+  const byPath = new Set();
+  for (const file of document.files || []) {
+    if (!buffers.has(file.path)) continue;
+    byPath.add(file.path);
+    if (document.path) {
+      const id = fileIdentity(sourcePath(document, file));
+      if (id) {
+        const list = byIdentity.get(id);
+        if (list) list.push(file.path);
+        else byIdentity.set(id, [file.path]);
+      }
+    }
+  }
+  const restored = [];
+  const remaining = [];
+  for (const draft of pending) {
+    let target = null;
+    if (draft.sourceId) {
+      const matches = byIdentity.get(draft.sourceId);
+      if (matches) target = matches.includes(draft.path) ? draft.path : matches[0];
+    } else if (byPath.has(draft.path)) {
+      target = draft.path;
+    }
+    if (target !== null) {
+      restoreDraft(target, draft.text, draft.baseline);
+      restored.push(target);
+    } else {
+      remaining.push(draft);
+    }
+  }
+  pending.splice(0, pending.length, ...remaining);
+  return { restored, blocked: false };
 }
 
 export function restoreDraft(path, text, baseline) {

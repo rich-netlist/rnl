@@ -38,6 +38,7 @@ import { watchShown } from "./disk-changes.js";
 
 let lastSource = null; // what was last opened, also when it failed to open, for reloading
 let loading = false;
+let restoring = 0;
 let operation = null;
 
 /** API imports and ordinary opens/rebuilds share ownership of the displayed document. */
@@ -45,8 +46,24 @@ export function beginOpenOperation() {
   operation?.abort();
   operation = new AbortController();
   loading = false;
-  document.body.classList.remove("busy");
+  if (!restoring) document.body.classList.remove("busy");
   return operation;
+}
+
+/** Keep the page busy across a multi-step session restore until its final document is ready. */
+export async function holdLoading(task) {
+  restoring += 1;
+  document.body.classList.add("busy");
+  try {
+    return await task();
+  } finally {
+    restoring -= 1;
+    if (restoring === 0 && !loading) {
+      document.body.classList.remove("busy");
+      if (doc && lastSource) void offerMissingPackages(doc, lastSource, operation?.signal);
+      window.dispatchEvent(new Event("open-finished"));
+    }
+  }
 }
 
 /**
@@ -137,12 +154,14 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     progress.finish();
     if (!operation.signal.aborted) {
       loading = false;
-      document.body.classList.remove("busy");
-      if (d === doc) void offerMissingPackages(d, source, operation.signal);
-      // an entry that only includes other files, with one subcircuit nothing calls: that subcircuit (entry-page.js)
-      const opening = d === doc && !keep && !edited && !navigation && !signal ? openOnlyRoot() : null;
-      if (opening) await opening;
-      else window.dispatchEvent(new Event("open-finished"));
+      if (!restoring) {
+        document.body.classList.remove("busy");
+        if (d === doc) void offerMissingPackages(d, source, operation.signal);
+        // an entry that only includes other files, with one subcircuit nothing calls: that subcircuit (entry-page.js)
+        const opening = d === doc && !keep && !edited && !navigation && !signal ? openOnlyRoot() : null;
+        if (opening) await opening;
+        else window.dispatchEvent(new Event("open-finished"));
+      }
     } else if (d && d === doc) {
       // another open took over before the one root of the entry page shown opened: the page stays, with its symbols
       summarizeShown();
@@ -186,7 +205,7 @@ export async function reload() {
  * selection kept; a solve shown as a preview ends, as it does not hold the changes. True when it was shown;
  * a message tells why not.
  */
-export async function applyEdits() {
+export async function applyEdits(navigation = null) {
   if (!lastSource || !doc || loading) return false;
   const operation = beginOpenOperation();
   loading = true;
@@ -204,7 +223,7 @@ export async function applyEdits() {
     const ended = previewing();
     endPreview();
     adoptBuffers(d);
-    showBuilt(d, true);
+    showBuilt(d, !navigation, navigation);
     if (ended) fit();
     await sourceOpened(entrySource(lastSource), d, false, true);
     await nextPaint();
@@ -217,9 +236,11 @@ export async function applyEdits() {
     progress.finish();
     if (!operation.signal.aborted) {
       loading = false;
-      document.body.classList.remove("busy");
-      if (d === doc) void offerMissingPackages(d, lastSource, operation.signal);
-      window.dispatchEvent(new Event("open-finished"));
+      if (!restoring) {
+        document.body.classList.remove("busy");
+        if (d === doc) void offerMissingPackages(d, lastSource, operation.signal);
+        window.dispatchEvent(new Event("open-finished"));
+      }
     }
   }
   if (failed !== null) {
@@ -241,7 +262,7 @@ export function adoptSource(source) {
 
 /** Whether a source is being read. */
 export function isLoading() {
-  return loading;
+  return loading || restoring > 0;
 }
 
 /**
