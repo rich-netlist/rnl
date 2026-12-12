@@ -111,7 +111,7 @@ export const PROBE = `(() => {
     if (e.data?.rnl === 1 && e.data.probe === "edit") {
       const area = document.querySelector("#source .editor:not([hidden]) textarea.area");
       if (!area) return;
-      area.value = e.data.text + area.value;
+      area.value = e.data.replace ? e.data.text : e.data.text + area.value;
       area.dispatchEvent(new Event("input", { bubbles: true }));
     }
   });
