@@ -23,7 +23,7 @@ import { problemsToCome, renderDiagnostics } from "./problems.js";
 import { noteShown, shownUnchecked } from "./file-checks.js";
 import { startLevel, uncalledRoots } from "./roots.js";
 import { clearSelection, select } from "./selection.js";
-import { endPreview, previewKind, previewOnOpen, previewing, solve, solving } from "./solve.js";
+import { endPreview, previewKind, previewOnOpen, previewing, rebuildingConstraints, solve, solving } from "./solve.js";
 import { levelNamed, namedPath, restorePath, visitView } from "./subcircuits.js";
 import { showModule } from "./module-view.js";
 import { openOnlyRoot, setOpensOnlyRoot, summarizeShown } from "./entry-page.js";
@@ -220,7 +220,7 @@ export async function applyEdits(navigation = null) {
   let d;
   try {
     await progress.stage("reading");
-    d = await readDocument(lastSource, changes(false), progress.setStage, operation.signal);
+    d = await readDocument(lastSource, changes(false), progress.setStage, operation.signal, { constraints: constraintsWanted });
     if (operation.signal.aborted) return false;
     await progress.stage("displaying");
     if (operation.signal.aborted) return false;
@@ -248,6 +248,9 @@ export async function applyEdits(navigation = null) {
       }
     }
   }
+  // Opening Solve mid-read can start a follow-up at open-finished. Keep
+  // that work inside the save so queued commands see the settled document.
+  if (rebuildingConstraints) await rebuildingConstraints;
   if (failed !== null) {
     renderDiagnostics([...doc.diagnostics, { severity: "error", message: m`The changes could not be applied: ${failed}`, file: "", line: 0, col: 0, origin: "" }]);
     setProblems(true);

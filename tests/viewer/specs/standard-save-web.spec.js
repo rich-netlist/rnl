@@ -256,9 +256,13 @@ test("a top-level include can supply or disable the package without changing eit
 
 // Hold the actual rebuild after the browser has received the download. A second
 // command must not prepare against the old document or lose the user's open.
-for (const next of ["save", "open"]) {
+for (const next of ["save", "open", "open with Solve visible", "open with Solve requested mid-read", "library manifest"]) {
   test("post-save rebuild finishes before another " + next, async ({ page }) => {
     await open(page);
+    if (next === "open with Solve visible") {
+      await command(page, "panel-solve");
+      await page.waitForFunction(() => window.viewer.doc.levels.some(l => l.constraints) && !document.body.classList.contains("busy"));
+    }
     await page.evaluate(async () => {
       const { shell } = await import("./shell.js");
       const { isLoading } = await import("./open.js");
@@ -268,6 +272,7 @@ for (const next of ["save", "open"]) {
         const hold = new Promise(release => { window.release = release; });
         shell.reader = async (...args) => {
           if (!args[2]?.background) {
+            window.requestedConstraints = !!args[2]?.constraints;
             shell.reader = reader;
             resolve();
             await hold;
@@ -284,12 +289,32 @@ for (const next of ["save", "open"]) {
     const saved = await download(page);
     expect(saved).toContain(pin);
     await page.evaluate(() => window.started);
+    if (next === "open with Solve requested mid-read") await command(page, "panel-solve");
     if (next === "save") {
       const second = page.waitForEvent("download");
       await page.keyboard.press("Control+s");
       await page.evaluate(() => window.release());
       expect(fs.readFileSync(await (await second).path(), "utf8")).toBe(saved);
       expect(await page.evaluate(() => window.preparing)).toEqual([false, false]);
+    } else if (next === "library manifest") {
+      await page.evaluate(() => {
+        const read = File.prototype.text;
+        File.prototype.text = async function () {
+          const value = await read.call(this);
+          if (this.name === "rnl.lib.json") window.manifestRead = true;
+          return value;
+        };
+      });
+      const picker = page.waitForEvent("filechooser");
+      await page.keyboard.press("Control+o");
+      const manifest = { format: 2, entries: ["top"], units: { top: { entry: "top.sp", dir: "top" } } };
+      await (await picker).setFiles({ name: "rnl.lib.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)) });
+      await page.waitForFunction(() => window.manifestRead);
+      await page.evaluate(() => window.release());
+      const dialog = page.getByRole("dialog", { name: "Open Library Folder" });
+      await expect(dialog).toContainText("rnl.lib.json");
+      await expect(dialog.getByRole("button", { name: "Choose Folder" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
     } else {
       const opened = await page.evaluate(async () => {
         const { openSource } = await import("./open.js");
@@ -299,7 +324,95 @@ for (const next of ["save", "open"]) {
         return window.viewer.doc.files[0].text;
       });
       expect(opened).toContain("R2 b 0 99k");
+      if (next === "open with Solve visible") expect(await page.evaluate(() => window.requestedConstraints)).toBe(true);
     }
     await expect(page.locator("dialog[open]")).toHaveCount(0);
   });
 }
+
+for (const distinct of [false, true]) {
+  test("queued native save keeps the " + (distinct ? "next" : "same") + " draft and excludes later typing", async ({ page }) => {
+    const top = '* top\n.include "part.inc"\nR1 a 0 1k\n.end\n';
+    const child = "* part\nR2 b 0 1k\n";
+    await open(page, top, [["part.inc", child]]);
+    const { writes, dirty } = await page.evaluate(async distinct => {
+      const { save } = await import("./editor.js");
+      const { shell } = await import("./shell.js");
+      const edits = await import("./edits.js");
+      const [a, b] = window.viewer.doc.files;
+      const writes = [];
+      let release, started;
+      const hold = new Promise(r => { release = r; });
+      const writing = new Promise(r => { started = r; });
+      shell.platform = "desktop";
+      shell.save = async (_, files) => {
+        writes.push(files);
+        started();
+        await hold;
+        return { written: files.map(f => f.path) };
+      };
+      edits.setText(a.path, a.text.replace("1k", "2k"));
+      const first = save();
+      await writing;
+      if (distinct) edits.setText(a.path, a.text.replace("1k", "3k"));
+      const second = save();
+      edits.setText(a.path, a.text.replace("1k", "4k"));
+      edits.setText(b.path, b.text.replace("1k", "5k"));
+      release();
+      await Promise.all([first, second]);
+      return { writes, dirty: edits.dirty() };
+    }, distinct);
+    expect(writes).toHaveLength(distinct ? 2 : 1);
+    for (const batch of writes) {
+      expect(batch).toHaveLength(1);
+      expect(batch[0].text).toContain(pin);
+    }
+    expect(writes[0][0].text).toContain("R1 a 0 2k");
+    if (distinct) {
+      expect(writes[1][0].text).toContain("R1 a 0 3k");
+      expect(writes[1][0].read).toBe(writes[0][0].text);
+    }
+    expect(dirty).toMatchObject([
+      { text: top.replace("1k", "4k"), read: writes.at(-1)[0].text },
+      { text: child.replace("1k", "5k"), read: child },
+    ]);
+  });
+}
+
+test("a queued download stays on the selected file and leaves newer edits dirty", async ({ page }) => {
+  const top = '* top\n.include "part.inc"\nR1 a 0 1k\n.end\n';
+  await open(page, top, [["part.inc", "* part\nR2 b 0 1k\n"]]);
+  const downloads = [];
+  page.on("download", file => downloads.push(file));
+  const dirty = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { save } = await import("./editor.js");
+    const { showFile } = await import("./text.js");
+    const edits = await import("./edits.js");
+    const [a] = window.viewer.doc.files;
+    let release, started;
+    const hold = new Promise(r => { release = r; });
+    const writing = new Promise(r => { started = r; });
+    const write = shell.save;
+    shell.save = async (...args) => {
+      started();
+      await hold;
+      return write.apply(shell, args);
+    };
+    edits.setText(a.path, a.text.replace("1k", "2k"));
+    const first = save();
+    await writing;
+    const second = save();
+    showFile(1);
+    edits.setText(a.path, a.text.replace("1k", "3k"));
+    release();
+    await Promise.all([first, second]);
+    return edits.dirty();
+  });
+  await expect.poll(() => downloads.map(d => d.suggestedFilename())).toEqual(["top.sp", "top.sp"]);
+  const first = fs.readFileSync(await downloads[0].path(), "utf8");
+  expect(first).toContain(pin);
+  expect(first).toContain("R1 a 0 2k");
+  expect(fs.readFileSync(await downloads[1].path(), "utf8")).toBe(first);
+  expect(dirty).toMatchObject([{ text: top.replace("1k", "3k"), read: first }]);
+});

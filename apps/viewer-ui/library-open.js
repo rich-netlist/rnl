@@ -5,6 +5,7 @@ import { m } from "./i18n.js";
 import { choose, inform, modal, offer } from "./dialog.js";
 import { checkLibrary } from "./manifest.js";
 import { showLevel } from "./manifest-bar.js";
+import { pendingSave } from "./editor.js";
 import { isLoading, openSource } from "./open.js";
 import { shell } from "./shell.js";
 import { libraryOf, unitSource } from "./units.js";
@@ -29,6 +30,7 @@ export async function openBrowserManifest(file) {
     json = JSON.parse(text);
   } catch { return false; }
   if (json?.format !== 2 || !json.units || typeof json.units !== "object" || Array.isArray(json.units)) return false;
+  while (pendingSave) await pendingSave;
   if (busy || modal() || isLoading()) return true;
   busy = true;
   try {

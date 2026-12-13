@@ -112,15 +112,14 @@ function emptyReport() {
 // and not applied, which a build would drop).
 // A Document that still has none after that, as a package file's has none, is not built again.
 const asked = new WeakSet();
-let rebuilding = false;
+export let rebuildingConstraints = null;
 function ensureConstraints() {
   const source = currentSource();
-  if (rebuilding || !doc || !source || hasConstraints(doc) || asked.has(doc) || isLoading() || shown !== null || editing || unappliedPaths().length > 0) return;
-  rebuilding = true;
+  if (rebuildingConstraints || !doc || !source || hasConstraints(doc) || asked.has(doc) || isLoading() || shown !== null || editing || unappliedPaths().length > 0) return;
   asked.add(doc);
-  openSource(source, true, changes(true)).finally(() => {
+  rebuildingConstraints = openSource(source, true, changes(true)).finally(() => {
     if (doc) asked.add(doc);
-    rebuilding = false;
+    rebuildingConstraints = null;
   });
 }
 window.addEventListener("solve-shown", () => {
