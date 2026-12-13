@@ -179,6 +179,105 @@ test("a first comment makes the netlist's comment file among the files given, sh
   expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual([done.path]);
 });
 
+const upload = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+
+async function openMain(page, value, sidecar) {
+  const files = [upload("main.sp", `* Title\nR1 a 0 ${value}\n.end\n`)];
+  if (sidecar) files.push(upload("main.sp.comment.rnl", sidecar));
+  await opened(page, () => page.locator("#file-input").setInputFiles(files));
+  await page.evaluate(async () => (await import("./comment-files.js")).refreshCommentFiles());
+}
+
+const targetForMain = (page) => page.evaluate(async () => (await import("./comment-files.js")).commentTarget());
+
+async function postAndDownload(page, text, direct = false) {
+  const writing = page.evaluate(async (text) => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", anchor: "#R1", text }, person: true,
+  }), text);
+  const chooser = page.getByRole("dialog", { name: "Where New Comments Go" });
+  await expect(chooser.getByRole("option").first()).toHaveText("New comment file main.sp.comment.rnl");
+  if (direct) await chooser.getByRole("option", { name: "This netlist, main.sp" }).click();
+  await chooser.getByRole("button", { name: "Choose" }).click();
+  expect(await writing).toBeTruthy();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  expect(download.suggestedFilename()).toBe(direct ? "main.sp" : "main.sp.comment.rnl");
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  return fs.readFileSync(await download.path(), "utf8");
+}
+
+test("same-name uploads keep sidecars and downloads with their own netlist on A to B to A", async ({ page }) => {
+  await start(page);
+  await openMain(page, "1k");
+  await page.evaluate(async () => { window.firstNetlist = (await import("./open.js")).currentSource(); });
+  const a = await postAndDownload(page, "A-only");
+  expect(a).toContain("A-only");
+  await openMain(page, "99k");
+  expect(await targetForMain(page)).toMatchObject({ kind: "comment-file", exists: false });
+  const b = await postAndDownload(page, "B-only");
+  expect(b).toContain("B-only");
+  expect(b).not.toContain("A-only");
+  const texts = () => page.evaluate(() => window.viewer.doc.files.map((f) => f.text));
+  expect((await texts())[1]).toContain("99k");
+  const bar = page.locator("#comment-bar");
+  await opened(page, () => bar.getByRole("button", { name: "Open main.sp" }).click());
+  expect((await texts())[0]).toContain("99k");
+  await opened(page, () => bar.getByRole("button", { name: "Open Comment File" }).click());
+  expect((await texts())[0]).toBe(b);
+  await opened(page, () => page.evaluate(async () => (await import("./open.js")).openChosen(window.firstNetlist)));
+  expect((await texts())[0]).toContain("1k");
+  await opened(page, () => bar.getByRole("button", { name: "Open Comment File" }).click());
+  expect((await texts())[0]).toBe(a);
+  expect((await texts())[1]).toContain("1k");
+  await openMain(page, "99k", b);
+  await opened(page, () => bar.getByRole("button", { name: "Open Comment File" }).click());
+  expect((await texts())[0]).toBe(b);
+  expect((await texts())[1]).toContain("99k");
+});
+
+test("same-name uploads ask again after choosing to comment directly in a netlist", async ({ page }) => {
+  await start(page);
+  await openMain(page, "1k");
+  expect(await postAndDownload(page, "A-only", true)).toContain("A-only");
+  await openMain(page, "99k");
+  expect(await targetForMain(page)).toMatchObject({ kind: "comment-file", exists: false });
+  expect(await postAndDownload(page, "B-only")).not.toContain("A-only");
+});
+
+test("same-name uploads do not inherit sidecar formats or a separately included review", async ({ page }) => {
+  await start(page);
+  const path = "/main.sp.comment.rnl";
+  await page.locator("#include-input").setInputFiles(upload(path.slice(1), '* Review\n.include "main.sp"\n'));
+  await expect(page.getByRole("button", { name: "Exclude main.sp.comment.rnl", exact: true })).toBeVisible();
+  await openMain(page, "1k");
+  expect(await targetForMain(page)).toMatchObject({ kind: "comment-file", exists: true });
+  const format = () => page.evaluate(async (path) => {
+    const { currentSource } = await import("./open.js");
+    return (await import("./formats.js")).fileFormats(currentSource())[path];
+  }, path);
+  expect(await format()).toBe("spice");
+  await page.evaluate(async (path) => (await import("./formats.js")).chooseFormat(path, "spectre"), path);
+  expect(await format()).toBe("spectre");
+  await openMain(page, "99k");
+  expect(await targetForMain(page)).toMatchObject({ kind: "comment-file", exists: false });
+  expect(await format()).toBeUndefined();
+});
+
+test("a sidecar that no longer includes the selected netlist receives no comment", async ({ page }) => {
+  await start(page);
+  await openMain(page, "1k", '* Review\n.include "main.sp"\n');
+  expect(await targetForMain(page)).toMatchObject({ kind: "comment-file", exists: true });
+  const result = await page.evaluate(async () => {
+    const { currentSource } = await import("./open.js");
+    const files = currentSource().files;
+    files.set("/main.sp.comment.rnl", () => new File(['* Changed\n.include "other.sp"\n'], "main.sp.comment.rnl"));
+    files.set("/other.sp", () => new File(["* Other\nR1 a 0 99k\n.end\n"], "other.sp"));
+    return (await import("./comment-files.js")).writeComment({ op: { op: "add-comment", text: "Wrong target" } });
+  });
+  expect(result).toBeNull();
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  expect(await page.evaluate(() => window.viewer.doc.files[0].text)).not.toContain("Wrong target");
+});
+
 test("downloading after a subcircuit comment saves the comment file and keeps the subcircuit shown", async ({ page }) => {
   await start(page);
   const buffer = Buffer.from('* Review\n.subckt stage a b\nR1 a b 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.ends\n.end\n');

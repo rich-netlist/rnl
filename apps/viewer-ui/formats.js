@@ -4,6 +4,9 @@
 // themselves are the core's list (Document.formats), which the page never writes out itself. Nor
 // does the page tell a format by a suffix: the core detects it from the file's text too
 // (`shell.detectFormat`), so that a `.rnl` file holding a netlist is a netlist.
+import { isCommentFile } from "./comment-names.js";
+import { currentSource } from "./open.js";
+import { entrySource } from "./visit-source.js";
 import { shell } from "./shell.js";
 import { m } from "./i18n.js";
 import { load, save } from "./util.js";
@@ -13,6 +16,14 @@ const KEY = "file-formats";
 let list = [];
 // choices kept only while the page is open: files a web page reads without a stable address
 const session = new Map();
+// A format picked for an uploaded sidecar follows its collection, like the inferred default.
+const sidecarChoices = new WeakMap();
+function choices(path, source = currentSource()) {
+  const files = entrySource(source)?.files;
+  if (!isCommentFile(path) || !files?.has?.(path)) return session;
+  if (!sidecarChoices.has(files)) sidecarChoices.set(files, new Map());
+  return sidecarChoices.get(files);
+}
 
 /** The key a file's choice is kept by: the shell's (case folded on a desktop that ignores case), or the path. */
 const key = (path) => shell.formatKey?.(path) ?? path;
@@ -55,8 +66,9 @@ export function formatTitle(name) {
  * address when it has one, finds a choice kept by it while the file is not in the document shown.
  */
 export function chosenFormat(path, url = null) {
+  const selected = choices(path);
   for (const k of url ? [key(path), url] : [key(path)]) {
-    const name = session.has(k) ? session.get(k) : stored()[k];
+    const name = selected.has(k) ? selected.get(k) : stored()[k];
     if (typeof name === "string") return name;
   }
   return undefined;
@@ -76,11 +88,12 @@ export function setDefaultFormats(give) {
  * list does not have, such as one kept by a newer viewer, are left out, so that a stale choice reads by default instead
  * of failing the build; before any list is known every choice goes, as the core checks them itself.
  */
-export function fileFormats() {
+export function fileFormats(source = currentSource()) {
   const all = {};
-  for (const [path, name] of Object.entries(defaults())) all[key(path)] = name;
+  for (const [path, name] of Object.entries(defaults(source))) all[key(path)] = name;
   Object.assign(all, stored());
   for (const [k, name] of session) all[k] = name;
+  for (const [k, name] of sidecarChoices.get(entrySource(source)?.files) ?? []) all[k] = name;
   const known = new Set(list.map((f) => f.name));
   return Object.fromEntries(Object.entries(all).filter(([, name]) => typeof name === "string" && (!known.size || known.has(name))));
 }
@@ -92,7 +105,8 @@ export function fileFormats() {
  */
 export async function chooseFormat(path, name, { session: only = false } = {}) {
   const k = key(path);
-  session.delete(k);
+  const selected = only ? session : choices(path);
+  selected.delete(k);
   if (only) {
     if (name) session.set(k, name);
     return;
@@ -101,6 +115,6 @@ export async function chooseFormat(path, name, { session: only = false } = {}) {
   const next = stored();
   if (name && kept) next[k] = name;
   else delete next[k];
-  if (name && !kept) session.set(k, name);
+  if (name && !kept) selected.set(k, name);
   await save(KEY, next);
 }

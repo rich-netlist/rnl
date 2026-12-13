@@ -17,6 +17,19 @@ export function sameSource(a, b) {
 /** The source of the entry a source reads: itself, or the entry of a view of one of its files. */
 export const entrySource = (source) => source?.entrySource ?? source;
 
+// File picks have no stable disk path. Views and siblings share the same collection.
+const workspaces = new WeakMap();
+let nextWorkspace = 0;
+
+/** A page-local positive ID for an in-memory workspace, or null for sources identified by address. */
+export function workspaceId(source) {
+  const entry = entrySource(source);
+  const workspace = entry?.files ?? entry?.external ?? (entry?.text !== undefined ? entry : null);
+  if (!workspace || typeof workspace !== "object") return null;
+  if (!workspaces.has(workspace)) workspaces.set(workspace, ++nextWorkspace);
+  return workspaces.get(workspace);
+}
+
 /** Whether two sources read the same entry, whichever of its files they show. */
 export const sameEntry = (a, b) => sameSource(entrySource(a), entrySource(b));
 

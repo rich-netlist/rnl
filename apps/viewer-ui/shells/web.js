@@ -25,11 +25,11 @@ import { openWebWindow, receiveWebSession } from "../window-session.js";
 import { includeStd } from "../standard-package.js";
 import { load } from "../util.js";
 import { restorePreviewTexts, sourcePath } from "../source-path.js";
-import { entrySource } from "../visit-source.js";
+import { entrySource, workspaceId } from "../visit-source.js";
 import { unitOf, withUnit } from "../units.js";
 import { outdatedLayouts } from "../state.js";
 import { chooseFormat, fileFormats } from "../formats.js";
-import { isCommentFile } from "../comment-names.js";
+import { isCommentFile, sourcesOf } from "../comment-names.js";
 import { DEFAULT_CATALOG, readCatalog, readPublicPackage, latestPackages } from "../public-packages.js";
 
 /** How long a server may send nothing, before or during its answer, until a fetch is given up (ms). */
@@ -271,9 +271,9 @@ let servedFiles = { origin: null, paths: new Set() };
  * `origin` become its path on that server, and each also goes under the name of the pool, as
  * `poolPath` gives it, since a Library file is read under either.
  */
-function requestFormats(origin, poolPath = (path) => path) {
+function requestFormats(origin, poolPath = (path) => path, source = null) {
   const out = {};
-  for (const [key, name] of Object.entries(fileFormats())) {
+  for (const [key, name] of Object.entries(fileFormats(source))) {
     let path = key;
     if (/^https?:/i.test(key)) {
       const url = new URL(key);
@@ -338,7 +338,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const request = { entry: entry.path, files, pool, package_dirs: [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
     include_std: includeStd(),
     auto_include: load("auto-include", true) === true, library_prefix: source.fromPool ? "" : "/<pool>",
-    formats: requestFormats(source.url ? new URL(source.url).origin : null, poolPath),
+    formats: requestFormats(source.url ? new URL(source.url).origin : null, poolPath, source),
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
       const full = joined(dir, path);
       return [full.replace(/^\/<pool>(?=\/)/, ""), text];
@@ -477,6 +477,15 @@ function filesSource(files, entry) {
 const externalSidecars = new WeakMap();
 // Workspace paths created in memory by createFile, per file Map (never sealed manifest or chosen files).
 const createdFiles = new WeakMap();
+// Only an explicit Include can supply a loose sidecar. Once matched, it belongs to
+// that selection. Files merely opened in another workspace are never candidates.
+const includedComments = new WeakMap();
+function includedComment(source, path) {
+  const read = poolFiles.get(path);
+  if (!source?.files || !includedComments.has(read)) return null;
+  const owner = includedComments.get(read);
+  return owner === null || owner === workspaceId(source) ? read : null;
+}
 function sidecarsOf(external) {
   if (!external) return null;
   let files = externalSidecars.get(external);
@@ -849,13 +858,23 @@ async function chosenSource(all, entry) {
   return entry && filesSource(all, entry);
 }
 
-/** Pool files retain their directory structure, but only the current pool supplies siblings; a folder's, those the viewer lists. */
+/** Only a sidecar explicitly included without its own netlist can join a separate selection. */
+function includedItems(entries) {
+  const items = entries.map(([path, read]) => ({
+    path, name: path.slice(1), read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true },
+  }));
+  const sources = new Map(items.map(({ path, source }) => [path, source]));
+  for (const { path, read } of items) {
+    if (!isCommentFile(path)) continue;
+    const owner = sourcesOf(path).find((s) => sources.has(s.source));
+    includedComments.set(read, owner ? workspaceId(sources.get(owner.source)) : null);
+  }
+  return items;
+}
+
 async function poolItems(files, folder = false) {
-  return (folder ? await listedFolders(files, (f) => f.webkitRelativePath || f.name) : files).map((f) => {
-    const path = `/${f.webkitRelativePath || f.name}`;
-    const read = () => f;
-    return { path, name: path.slice(1), read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true } };
-  });
+  const listed = folder ? await listedFolders(files, (f) => f.webkitRelativePath || f.name) : files;
+  return includedItems(listed.map((f) => [`/${f.webkitRelativePath || f.name}`, () => f]));
 }
 
 /**
@@ -1060,8 +1079,7 @@ async function dropped(entries, files) {
   if (all.size === 0) return null;
   const folders = entries.filter((entry) => entry.isDirectory);
   if (folders.length > 0 && included) {
-    included((await listedFolders([...all], ([path]) => path)).map(([path, read]) =>
-      ({ path, name: path.slice(1), read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true } })));
+    included(includedItems(await listedFolders([...all], ([path]) => path)));
     return null;
   }
   const folder = folders.length === 0 ? null : entries.length === 1 ? folders[0].name : "";
@@ -1116,6 +1134,11 @@ async function buildInfo() {
  */
 function sourceAt(source, full, f) {
   const path = full.replace(/^\/<pool>(?=\/)/, '');
+  // A sidecar and the netlist that owns it must use the same readers, even if
+  // another file with that name has since replaced the Library row.
+  if (source.fromPool && full === path && source.files?.has(path) && (isCommentFile(path) || isCommentFile(source.path))) {
+    return filesSource(source.files, path);
+  }
   if (full !== path || source.fromPool && poolSources.has(path)) {
     return poolSources.get(path) || { ...filesSource(poolFiles, path), fromPool: true };
   }
@@ -1702,7 +1725,7 @@ export default {
     if (source?.external && !source.files) source.files = sidecarsOf(source.external);
     const files = source?.files;
     if (!(files instanceof Map)) throw new Error(`No file can be made beside ${source?.name ?? "this file"}.`);
-    if (files.has(path) || Object.hasOwn(source.snapshot ?? {}, path) || poolTexts.has(path)) throw new Error(`${path.split('/').pop()} is there already.`);
+    if (files.has(path) || Object.hasOwn(source.snapshot ?? {}, path) || includedComment(source, path)) throw new Error(`${path.split('/').pop()} is there already.`);
     const file = new File([text], path.split('/').pop(), { type: 'text/plain' });
     files.set(path, () => file);
     let created = createdFiles.get(files);
@@ -1717,7 +1740,8 @@ export default {
   async commentNames(source, path) {
     const dir = path.slice(0, path.lastIndexOf("/") + 1);
     const sidecars = source?.files ?? sidecarsOf(source?.external);
-    const given = [...(sidecars?.keys?.() ?? []), ...Object.keys(source?.snapshot ?? {}), ...Object.keys(source?.external?.files ?? {}), ...poolTexts.keys()];
+    const given = [...(sidecars?.keys?.() ?? []), ...Object.keys(source?.snapshot ?? {}), ...Object.keys(source?.external?.files ?? {})];
+    for (const p of poolFiles.keys()) if (includedComment(source, p)) given.push(p);
     const names = new Set(given.filter((p) => p.startsWith(dir) && !p.slice(dir.length).includes("/")).map((p) => p.slice(dir.length)));
     return { names: [...names].filter(isCommentFile).sort(), caseless: false };
   },
@@ -1727,11 +1751,19 @@ export default {
    */
   async confirmCommentFile(source, candidate, netlist, format) {
     const sidecars = source?.files ?? sidecarsOf(source?.external);
+    const included = sidecars?.has(candidate) || Object.hasOwn(source?.snapshot ?? {}, candidate)
+      ? null : includedComment(source, candidate);
     const text = (sidecars?.has?.(candidate) ? await readFileFrom(sidecars, candidate) : null)
-      ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate] ?? poolTexts.get(candidate) ?? null;
+      ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate] ?? (included ? poolTexts.get(candidate) : null);
     if (text === null) return false;
     const outline = await (await someCore()).outline({ entry: candidate, files: { [candidate]: text }, ...(format ? { formats: { [candidate]: format } } : {}) });
-    return outline.missing.includes(netlist);
+    if (!outline.missing.includes(netlist)) return false;
+    if (included) {
+      if (includedComment(source, candidate) !== included) return false;
+      includedComments.set(included, workspaceId(source));
+      sidecars.set(candidate, included);
+    }
+    return true;
   },
   /** Download the files: the web cannot write them where they were read from (decision 0011). */
   async save(source, files) {
@@ -1747,7 +1779,7 @@ export default {
         if (created.has(full) && name === full.split("/").pop()) {
           const updated = new File([f.text], name, { type: "text/plain" });
           sidecars.set(full, () => updated);
-          if (poolTexts.has(full)) poolTexts.set(full, f.text);
+          if (poolSources.get(full)?.files === sidecars && poolTexts.has(full)) poolTexts.set(full, f.text);
         }
       }
     }

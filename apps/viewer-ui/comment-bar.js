@@ -5,7 +5,7 @@ import { append, m, setAttr, setText } from "./i18n.js";
 // comment file at once, the one without a label or else the only one; going back to the netlist from the bar stays there.
 // The bar never covers the drawing: it is a row of its own, hidden when there is nothing to say.
 import { setCheck } from "./commands.js";
-import { commentFiles, commentSource } from "./comment-files.js";
+import { commentFiles, commentSource, commentKey } from "./comment-files.js";
 import { currentSource, isLoading, openChosen } from "./open.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
@@ -29,15 +29,16 @@ const stay = new Set();
 function openPath(path) {
   // (a look may end while the document it looked at is still being opened: the open goes on once that one is done)
   if (isLoading()) {
-    const from = shownPath();
+    const from = commentKey(shownPath());
     window.addEventListener("open-finished", () => {
-      if (shownPath() === from) openPath(path);
+      if (commentKey(shownPath()) === from) openPath(path);
     }, { once: true });
     return;
   }
   const source = currentSource();
   if (!source || !shell.sourceForPath) return;
-  void openChosen(commentSource(source, path));
+  const target = commentSource(source, path);
+  if (target) void openChosen(target);
 }
 
 function button(text, title, click) {
@@ -62,7 +63,7 @@ function showBar(found) {
     setText(line, m`Comments on ${netlist.name}.`);
     append(bar, line);
     append(bar, button(m`Open ${netlist.name}`, netlist.path, () => {
-      stay.add(netlist.path);
+      stay.add(commentKey(netlist.path));
       openPath(netlist.path);
     }));
   } else if (role === "netlist" && files.length === 1) {
@@ -88,8 +89,8 @@ const direct = (files) => files.find((f) => f.label === null) ?? (files.length =
 
 /** Open the comment file of the netlist shown, when the setting says so and the user did not come back from it. */
 function maybeSwitch(found, again) {
-  if (!directly || found.role !== "netlist" || stay.has(found.netlist.path)) return;
-  if (!again && found.netlist.path === previous) return;
+  if (!directly || found.role !== "netlist" || stay.has(commentKey(found.netlist.path))) return;
+  if (!again && commentKey(found.netlist.path) === previous) return;
   const target = direct(found.files);
   if (target) openPath(target.path);
 }
@@ -99,7 +100,7 @@ function looked() {
   showBar(found);
   const shown = shownPath();
   maybeSwitch(found, false);
-  previous = shown;
+  previous = commentKey(shown);
 }
 
 /** Whether a netlist opens its comment file at once (File › Open Comment Files Directly). */
