@@ -1282,16 +1282,17 @@ impl Interp<'_> {
         ctx: &Ctx,
         root_scopes: &[&SetExpr],
     ) {
-        let mut stack: Vec<(&Member, Vec<&SetExpr>)> = vec![(root_member, root_scopes.to_vec())];
-        while let Some((member, scopes)) = stack.pop() {
-            let mut references = Vec::new();
-            self.definition_refs(member, ctx, &[], &mut references);
-            let invalid_parameter = references.iter().any(|(reference, _)| match reference {
-                crate::syntax::RefOrHole::Hole(name) => !definition.params.iter().any(|(param, _)| param == *name),
-                _ => false,
+        let mut stack = vec![(root_member, root_scopes.to_vec(), 0, None)];
+        while let Some((member, scopes, seg_idx, cached_invalid)) = stack.pop() {
+            let invalid_parameter = cached_invalid.unwrap_or_else(|| {
+                let mut references = Vec::new();
+                self.definition_refs(member, ctx, &[], &mut references);
+                references.iter().any(|(reference, _)| match reference {
+                    crate::syntax::RefOrHole::Hole(name) => !definition.params.iter().any(|(param, _)| param == *name),
+                    _ => false,
+                })
             });
-            let mut children: Vec<(&Member, Vec<&SetExpr>)> = Vec::new();
-            for (index, segment) in member.segments.iter().enumerate() {
+            for (index, segment) in member.segments.iter().enumerate().skip(seg_idx) {
                 if let Some(call) = &segment.call {
                     let keyword = self.kw(&call.kw, ctx.text);
                     if !self.body_errors.contains_key(&super::eval::ptr(call)) {
@@ -1423,17 +1424,25 @@ impl Interp<'_> {
                         continue;
                     }
                 }
+                let mut children = Vec::new();
                 for argument in &segment.args {
                     if let ObjExpr::Set(set) = &argument.obj {
                         let mut nested = scopes.clone();
                         nested.push(set);
                         for child in &set.members {
-                            children.push((child, nested.clone()));
+                            children.push((child.as_ref(), nested.clone(), 0, None));
                         }
                     }
                 }
+                if !children.is_empty() {
+                    // Diagnose this segment's arguments in order before resuming the pipeline.
+                    if index + 1 < member.segments.len() {
+                        stack.push((member, scopes, index + 1, Some(invalid_parameter)));
+                    }
+                    stack.extend(children.into_iter().rev());
+                    break;
+                }
             }
-            stack.extend(children.into_iter().rev());
         }
     }
 
@@ -4816,4 +4825,16 @@ pub(crate) fn merge_symbol(sym: &mut SymbolDef, other: &SymbolDef) {
     if sym.bbox.is_none() && other.bbox.is_some() {
         sym.bbox = other.bbox;
     }
+}
+
+#[test]
+fn definition_checks_nested_parameters_before_the_next_segment() {
+    let text = r#"@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="order", version="1.0") }
+@RNL { $D = @DEFINE(roles=["x"]) { { ?x @PLACE(innerbad=1) } => @PLACE(outerbad=1) } }"#;
+    let files = crate::source::MemoryProvider::new().with("order.rnl", text);
+    let read = crate::check_package("order.rnl", &files, &crate::Options { std: false, ..Default::default() });
+    let errors: Vec<_> = read.diagnostics().into_iter().filter(|d| d.code == codes::PARAM_UNKNOWN).collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].message.contains("innerbad"), "{errors:?}");
+    assert!(errors[1].message.contains("outerbad"), "{errors:?}");
 }
