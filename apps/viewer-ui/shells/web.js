@@ -561,6 +561,14 @@ function sessionSource(files, entry) {
 /** The parts of a window that can be sent to another page. A machine host can reread its own files. */
 export async function packWindowSession(session, doc, { machine = false, limit } = {}) {
   const sources = [], ids = new Map(), snapshots = new Map();
+  // Group readers only within this handoff. Page-local IDs cannot be compared across windows.
+  const groups = new Map();
+  const groupOf = (source) => {
+    const entry = entrySource(source);
+    const key = workspaceId(entry) ?? entry;
+    if (!groups.has(key)) groups.set(key, groups.size);
+    return groups.get(key);
+  };
   let size = 0;
   const keep = (text) => {
     size += text.length;
@@ -589,7 +597,7 @@ export async function packWindowSession(session, doc, { machine = false, limit }
       if (source.files) snapshots.set(source.files, files);
     }
     if (source.text !== undefined) files[path] = keep(source.text);
-    sources.push({ name, path, url, temporary, readonly, fromPool, view, files, ...(machine && source.text !== undefined ? { inline: true } : {}) });
+    sources.push({ name, path, url, temporary, readonly, fromPool, view, group: groupOf(source), files, ...(machine && source.text !== undefined ? { inline: true } : {}) });
     return id;
   };
   const entryId = await sourceId(session.entry);
@@ -600,9 +608,12 @@ export async function packWindowSession(session, doc, { machine = false, limit }
   if (doc) for (const f of doc.files) files[f.path.startsWith("/") || f.path.startsWith("<bundled>") ? f.path : joined(doc.path.slice(0, doc.path.lastIndexOf("/")), f.path)] = f.text;
   const pool = await Promise.all(session.pool.map(async (item) => {
     const { path, name } = item;
-    return machine && item.source.machineFile ? { path, name, machineFile: true } : {
-      path, name, url: item.source.url, text: keep(files[`/<pool>${path}`] ?? files[path] ?? decodeText(await (await item.read()).arrayBuffer())),
-    };
+    if (machine && item.source.machineFile) return { path, name, machineFile: true };
+    const group = groupOf(item.source);
+    // Only the owning row can take an applied edit, even when multiple libraries list this path.
+    const applied = group === sources[entryId]?.group ? files[path]
+      : poolSources.get(path) === item.source ? files[`/<pool>${path}`] : undefined;
+    return { path, name, group, url: item.source.url, text: keep(applied ?? decodeText(await (await item.read()).arrayBuffer())) };
   }));
   if (entryId !== null && !sources[entryId].machineFile) sources[entryId].files = files;
   return { ...session, pool, sources, entry: entryId, path: route };
@@ -611,22 +622,31 @@ export async function packWindowSession(session, doc, { machine = false, limit }
 export function unpackWindowSession(session, diskSource) {
   if (!session) return null;
   const heldFiles = (texts) => new Map(Object.entries(texts || {}).map(([path, text]) => [path, () => new File([text], path)]));
-  const pool = session.pool.map(({ path, name, url, text, machineFile }) => {
-    if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name };
-    const read = () => new File([text], name);
-    return { path, name, read, source: sessionSource(new Map([[path, read]]), { path, name, url, fromPool: !url }) };
-  });
-  if (!session.sources) {
-    const entry = session.entry ? { ...sessionSource(heldFiles(session.files), session.entry), snapshot: session.files } : null;
-    return { ...session, pool, entry };
-  }
-  const sources = session.sources.map(({ files, view, machineFile, inline, ...entry }) => {
+  // Recreate each collection once, including across a JSON handoff that lost object sharing.
+  const groups = new Map();
+  const sources = session.sources?.map(({ files, view, machineFile, inline, group, ...entry }) => {
     let source;
     if (machineFile && diskSource) source = { ...diskSource(entry.path), ...entry };
     else if (inline) source = { ...entry, text: files[entry.path] };
-    else source = { ...sessionSource(heldFiles(files), entry), snapshot: files };
+    else {
+      const collection = groups.get(group) ?? { readers: heldFiles(files), snapshot: files };
+      if (group !== undefined) groups.set(group, collection);
+      source = { ...sessionSource(collection.readers, entry), snapshot: collection.snapshot };
+    }
     return view ? { ...source, entrySource: source, view } : source;
   });
+  const pool = session.pool.map(({ path, name, url, text, machineFile, group }) => {
+    if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name };
+    const read = () => new File([text], name);
+    const files = groups.get(group)?.readers ?? new Map();
+    if (group !== undefined && !groups.has(group)) groups.set(group, { readers: files });
+    if (!files.has(path)) files.set(path, read);
+    return { path, name, read, source: sessionSource(files, { path, name, url, fromPool: !url }) };
+  });
+  if (!sources) {
+    const entry = session.entry ? { ...sessionSource(heldFiles(session.files), session.entry), snapshot: session.files } : null;
+    return { ...session, pool, entry };
+  }
   return { ...session, pool, entry: sources[session.entry] || null, path: session.path.map((step) => ({ ...step, entry: sources[step.entry] })) };
 }
 

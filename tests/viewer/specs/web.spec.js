@@ -536,6 +536,52 @@ test("Auto Include imports the actual nested definition without pulling its test
   }
 });
 
+test("visit keys separate same-path collections and unit bindings without changing disk identity", async ({ page }) => {
+  await start(page);
+  const checks = await page.evaluate(async () => {
+    const { fileView, sameSource, sameEntry } = await import("./visit-source.js");
+    const library = { root: "/lib", name: "rnl.lib.json" };
+    const a = { path: "/lib/main.sp", files: new Map(), unit: { library, id: "a" } };
+    const view = fileView(a, "extra.inc");
+    return {
+      disk: sameSource({ path: "D:\\Lib\\Top.sp" }, { path: "d:/lib/top.sp" }),
+      copied: sameSource(a, { ...a, files: new Map() }),
+      otherUnit: sameEntry(view, { ...a, unit: { library, id: "b" } }),
+      otherManifest: sameSource(a, { ...a, unit: { library: { ...library, name: "other.rnl.lib.json" }, id: "a" } }),
+      sameView: sameSource(view, fileView({ ...a }, "extra.inc")),
+      sameEntry: sameEntry(view, a),
+      otherView: sameSource(view, a),
+    };
+  });
+  expect(checks).toEqual({ disk: true, copied: false, otherUnit: false, otherManifest: false,
+    sameView: true, sameEntry: true, otherView: false });
+});
+
+test("New Window groups readers within the visit and keeps same-path Library rows separate", async ({ page }) => {
+  await start(page);
+  const result = await page.evaluate(async () => {
+    const { packWindowSession, unpackWindowSession } = await import("./shells/web.js");
+    const { fileView, sameEntry, workspaceId } = await import("./visit-source.js");
+    const path = "/main.sp";
+    const item = (text) => {
+      const read = () => new File([text], "main.sp");
+      return { path, name: "main.sp", read, source: { path, files: new Map([[path, read]]) } };
+    };
+    const a = item("A"), b = item("B");
+    const entry = fileView(b.source, "part.inc");
+    const packed = await packWindowSession({ entry, pool: [a, b], path: [{ entry: a.source }, { entry: b.source }] },
+      { path, files: [{ path, text: "B applied" }] });
+    const child = unpackWindowSession(JSON.parse(JSON.stringify(packed)));
+    return {
+      texts: await Promise.all(child.pool.map(async (row) => (await row.read()).text())),
+      route: await Promise.all(child.path.map(({ entry }) => entry.read(path))),
+      entries: child.path.map((step) => sameEntry(child.entry, step.entry)),
+      owners: child.pool.map(({ source }) => workspaceId(source) === workspaceId(child.entry)),
+    };
+  });
+  expect(result).toEqual({ texts: ["A", "B applied"], route: ["A", "B applied"], entries: [false, true], owners: [false, true] });
+});
+
 test("New Window hands local files, applied text, visit history and Library to a new tab", async ({ page }, info) => {
   await start(page);
   await page.evaluate(async () => {
