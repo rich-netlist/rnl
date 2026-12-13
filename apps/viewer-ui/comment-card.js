@@ -6,6 +6,7 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 // comment-actions.js, one at a time; a refusal of the core is shown in the card as the core words it.
 
 import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
+import { clearDrawnMark, drawnMark } from "./comment-tools.js";
 import { levelKey, MAX_TEXT } from "./comments.js";
 import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
@@ -30,9 +31,8 @@ window.addEventListener("viewer-level", () => {
   if (!drafts) return;
   const ids = new Set(doc.levels[current]?.comments?.map(draftId));
   for (const key of drafts.keys()) {
-    if (key !== "new" && !ids.has(key.slice(key.indexOf(":") + 1))) drafts.delete(key);
+    if (!key.startsWith("new:") && !ids.has(key.slice(key.indexOf(":") + 1))) drafts.delete(key);
   }
-  if (!drafts.size) draftsByLevel.delete(levelKey());
 });
 
 /** A comment's time as written, `2026-12-07T10:02Z`, in full: "2026-12-07 10:02 UTC"; other text as it is. */
@@ -214,7 +214,7 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
     } else if (e.key === "Escape" && cancel) {
       e.preventDefault();
       clear();
-      if (key === "new") cancel();
+      if (key.startsWith("new:")) cancel();
     }
   });
   if (cancel && cancelButton) foot.append(button(m("Cancel"), clear, "comment-cancel"));
@@ -226,7 +226,7 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
 }
 
 /** Whether a box of words of this key has words kept, to open it again when the cards are made again. */
-export const hasDraft = (key) => currentDrafts().has(key);
+export const hasDraft = (key) => draftsByLevel.get(levelKey())?.has(key) ?? false;
 
 /** One comment of a card: who and when, a "…" menu, its words. */
 function commentEntry(c, thread, card, { reply }) {
@@ -436,7 +436,7 @@ function namePrompt() {
  * box, and Post; `post(text)` writes it and resolves to whether it was written; `close` takes the card away. The first
  * time, it asks for the user's name.
  */
-export function composerCard({ about, post, close }) {
+export function composerCard({ draft: { about, key }, post, close }) {
   const card = document.createElement("div");
   card.className = "comment-card composer open";
   const head = document.createElement("div");
@@ -447,7 +447,7 @@ export function composerCard({ about, post, close }) {
   const aboutLine = document.createElement("div");
   aboutLine.className = "comment-about";
   append(aboutLine, span(about === null ? "comment-anchor level" : "comment-anchor", about ?? m("This level")));
-  const { box, area, foot } = wordsBox(card, "new", {
+  const { box, area, foot } = wordsBox(card, key, {
     placeholder: m("Add a comment…"), action: m("Post"), rows: 3, cancel: close, cancelButton: false,
     submit: (text) => post(text),
   });
@@ -467,6 +467,19 @@ export function composerCard({ about, post, close }) {
   return { card, focus: () => area.focus() };
 }
 
-/** Forget the words of the new comment, once it is written or given up. */
-export const dropNewDraft = () => draftsByLevel.get(levelKey())?.delete("new");
+// New comments have no thread ID. Keep the two composers independent, and
+// remember a displaced draft only for the same anchor and drawn geometry.
+export function newDraft(about, surface) {
+  const drawn = drawnMark();
+  const key = "new:" + JSON.stringify([surface, about, drawn?.statement]);
+  const drafts = currentDrafts();
+  return {
+    level: levelKey(), about, drawn, key,
+    discard() {
+      drafts.delete(key);
+      if (drawn && drawnMark() === drawn) clearDrawnMark();
+    },
+  };
+}
+
 export { repliesTo };

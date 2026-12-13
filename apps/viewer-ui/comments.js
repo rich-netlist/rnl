@@ -4,7 +4,7 @@
 // comments by time, then by their text; a thread keeps that order.
 
 import { currentSource } from "./open.js";
-import { entrySource } from "./visit-source.js";
+import { entrySource, workspaceId } from "./visit-source.js";
 import { current, doc } from "./state.js";
 import { load, save } from "./util.js";
 
@@ -40,25 +40,14 @@ export function setThreadStatus(value, { persist = true } = {}) {
 /** The thread picked, by its first comment's id; null for none. */
 export const activeThread = () => active !== null && activeLevel === levelKey() ? active : null;
 
-// Different drops and clipboard documents can have exactly the same name and thread IDs.
-// A file view, on the other hand, shares its entry's workspace across rebuilds.
-const workspaces = new WeakMap();
-let nextWorkspace = 0;
-
+// A solve may read the entire entry while the regular view reads just one file.
+// Identify the definition on the level itself, independent of the reading mode.
 export function levelKey() {
   if (!doc) return null;
-  const source = currentSource();
-  const entry = entrySource(source);
-  const workspace = entry?.files ?? entry?.external ?? (entry?.text !== undefined ? entry : null);
-  let identity = null;
-  if (workspace && typeof workspace === "object") {
-    if (!workspaces.has(workspace)) workspaces.set(workspace, ++nextWorkspace);
-    identity = workspaces.get(workspace);
-  }
+  const entry = entrySource(currentSource());
   const level = doc.levels[current];
-  // The Library can fill in source.path after the first viewer-level event.
-  // Use the compiled paths, which are already stable when that event fires.
-  return JSON.stringify([identity, entry?.url, doc.path, doc.files[0]?.path, doc.file, level?.kind, level?.title ?? current]);
+  const definition = doc.files[level?.lines?.[0]]?.path ?? doc.file ?? doc.files[0]?.path;
+  return JSON.stringify([workspaceId(entry), entry?.url, doc.path, definition, level?.kind, level?.title ?? current]);
 }
 
 /** Pick a thread, by its first comment's id, or none: its card opens and its marks stand out. */
