@@ -150,3 +150,20 @@ test("the draft keeps the pool reader that supplied its outline even after the p
   });
   expect(result).toEqual({ text: expect.stringContaining("13k"), document: true, outline: true, unknown: null });
 });
+
+test("JSON and binary handoffs retain empty, Unicode, BOM and Latin-1 pool files", async ({ page }) => {
+  const bytes = [[], [...Buffer.from("电路")], [...Buffer.from("\ufeffA\r\n")], [0x80, 0xff, 10]];
+  for (const binary of [false, true]) {
+    expect(await page.evaluate(async ({ bytes, binary }) => {
+      const { packWindowSession, unpackWindowSession } = await import("./shells/web.js");
+      const pool = bytes.map((data, i) => {
+        const path = "/" + i + ".inc";
+        const read = () => new File([new Uint8Array(data)], path);
+        return { path, name: path.slice(1), read, source: { path, files: new Map([[path, read]]) } };
+      });
+      const packed = await packWindowSession({ entry: null, path: [], pool }, null, { binary });
+      const session = unpackWindowSession(binary ? structuredClone(packed) : JSON.parse(JSON.stringify(packed)));
+      return Promise.all(session.pool.map(async row => [...new Uint8Array(await (await row.read()).arrayBuffer())]));
+    }, { bytes, binary })).toEqual(bytes);
+  }
+});

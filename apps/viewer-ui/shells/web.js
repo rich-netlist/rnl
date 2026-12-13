@@ -619,7 +619,7 @@ function sessionSource(files, entry) {
 }
 
 /** The parts of a window that can be sent to another page. A machine host can reread its own files. */
-export async function packWindowSession(session, doc, { machine = false, limit } = {}) {
+export async function packWindowSession(session, doc, { machine = false, binary = false, limit } = {}) {
   const sources = [], ids = new Map(), snapshots = new Map();
   // Group readers only within this handoff. Page-local IDs cannot be compared across windows.
   const groups = new Map();
@@ -711,13 +711,16 @@ export async function packWindowSession(session, doc, { machine = false, limit }
     // Only the owning row can take an applied edit, even when multiple libraries list this path.
     const applied = pooled.get(item.source) ?? (group === sources[entryId]?.group ? files[path] : undefined);
     const row = { path, name, opened, fromPool, format, group, owner: ids.get(owner), url: item.source.url };
-    // Browser handoffs can clone bytes. Preserve the original encoding when
-    // the displayed text is unchanged. Machine sessions remain JSON only.
-    if (!machine && (applied === undefined || pooled.has(item.source))) {
-      const bytes = await (await item.read()).arrayBuffer();
-      if (applied === undefined || decodeText(bytes) === applied) return { ...row, bytes };
-    }
-    return { ...row, text: keep(applied ?? decodeText(await (await item.read()).arrayBuffer())) };
+    // Keep the handoff JSON-safe. Preserve the original BOM or Latin-1
+    // bytes unless an applied edit replaced the displayed text.
+    if (applied !== undefined && !pooled.has(item.source)) return { ...row, text: keep(applied) };
+    const bytes = await (await item.read()).arrayBuffer();
+    if (applied !== undefined && decodeText(bytes) !== applied) return { ...row, text: keep(applied) };
+    if (binary) return { ...row, bytes };
+    let text;
+    try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+    catch { return { ...row, latin1: true, text: keep(decodeText(bytes)) }; }
+    return { ...row, text: keep(text) };
   }));
   if (entryId !== null && !sources[entryId].machineFile) sources[entryId].files = files;
   return { ...session, pool, sources, entry: entryId, path: route };
@@ -749,9 +752,9 @@ export function unpackWindowSession(session, diskSource) {
     }
     return view ? { ...source, entrySource: source, view } : source;
   });
-  const pool = session.pool.map(({ path, name, url, text, bytes, machineFile, group, owner, opened, fromPool, format }) => {
+  const pool = session.pool.map(({ path, name, url, text, bytes, latin1, machineFile, group, owner, opened, fromPool, format }) => {
     if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name, opened };
-    const read = () => new File([bytes ?? text], name);
+    const read = () => new File([bytes ?? (latin1 ? Uint8Array.from(text, c => c.charCodeAt(0)) : text)], name);
     if (sources?.[owner]) {
       const row = { path, name, opened, format, read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true } };
       restoreCommentOwner(row, sources[owner]);
@@ -1354,7 +1357,7 @@ export default {
     !full.startsWith('/<pool>/') && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
     { name: full.split('/').pop() }),
   newWindow(session, doc) {
-    return openWebWindow(() => packWindowSession(session, doc));
+    return openWebWindow(() => packWindowSession(session, doc, { binary: true }));
   },
   async initialSession() {
     return unpackWindowSession(await receiveWebSession());
