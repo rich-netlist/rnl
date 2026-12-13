@@ -249,6 +249,30 @@ for (const name of ['rnl.lib.json', 'devices.rnl.lib.json', 'rnl-library.json'])
   });
 }
 
+test('Open File already advertises netlist and library suffixes before the WebAssembly core finishes loading', async ({ page }) => {
+  let releaseWasm;
+  const wasmBlocked = new Promise((resolve) => { releaseWasm = resolve; });
+  await page.route('**/core/rnl_runtime_wasm.wasm', async (route) => {
+    await wasmBlocked;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await page.goto(`${process.env.RNL_WEB_URL}/index.html`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#menubar')).toBeVisible();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+    await page.locator('[data-id="open"]').click();
+    const files = await chooser;
+    expect(files.isMultiple()).toBe(true);
+    const accepted = await page.locator('#file-input').evaluate((el) => el.accept.split(','));
+    expect(accepted).toEqual(expect.arrayContaining(['.sp', '.scs', '.rnl', '.inc', '.rnl.lib.json']));
+    expect(accepted.filter((type) => type.endsWith('json'))).toEqual(['.rnl.lib.json']);
+  } finally {
+    releaseWasm();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});
+
 test('dropping a manifest rejects a different library with the same file name', async ({ page }) => {
   const folder = fixtureFolder(FILES);
   try {

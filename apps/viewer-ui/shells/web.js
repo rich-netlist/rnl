@@ -1161,7 +1161,13 @@ async function openUrl() {
 // They have ids for the tests: files set on one while no chooser is shown, as a test sets them
 // (DOM.setFileInputFiles, or Playwright's setInputFiles), open as if they were chosen.
 
+// Initial file-picker filter matching rnl_view::formats::listed_suffixes() plus library manifests,
+// populated synchronously so opening File > Open File before WASM formats() settles keeps the filter
+// without breaking the browser's user-gesture activation; formats() refreshes it from the core.
+const DEFAULT_OPEN_ACCEPT = ".sp,.spi,.spice,.cir,.ckt,.net,.netlist,.inc,.lib,.scs,.rnl,.va,.vams,.rnl.lib.json";
+
 const fileInput = embed ? null : input("file-input", false);
+if (fileInput) fileInput.accept = DEFAULT_OPEN_ACCEPT;
 const folderInput = embed ? null : input("folder-input", true);
 const includeInput = embed ? null : input("include-input", false);
 // a project's archive, and a manifest of links: one file each, opened only through their commands
@@ -1272,8 +1278,9 @@ document.addEventListener("drop", (e) => {
  */
 async function dropped(entries, files) {
   if (entries.length === 0 || !entries.every(Boolean)) return openFiles(files);
+  const byPath = new Map(files.map((f) => [`/${f.name}`, f]));
   const all = new Map();
-  for (const entry of entries) await walk(entry, all);
+  for (const entry of entries) await walk(entry, all, byPath);
   if (all.size === 0) return null;
   const folders = entries.filter((entry) => entry.isDirectory);
   if (folders.length > 0 && included) {
@@ -1287,9 +1294,15 @@ async function dropped(entries, files) {
 }
 
 /** Add the files of a dropped entry, a file or a folder, by their paths (`fullPath`). */
-async function walk(entry, files) {
+async function walk(entry, files, fallback = null) {
   if (entry.isFile) {
-    files.set(entry.fullPath, () => new Promise((resolve, reject) => entry.file(resolve, reject)));
+    const path = (entry.fullPath || `/${entry.name}`).replace(/^\/?/, "/");
+    const direct = fallback?.get(path) ?? (entry.name ? fallback?.get(`/${entry.name}`) : undefined);
+    let readable = false;
+    files.set(path, () => new Promise((resolve, reject) => entry.file(
+      (file) => { readable = true; resolve(file); },
+      (err) => (!readable && direct ? resolve(direct) : reject(err)),
+    )));
     return;
   }
   const reader = entry.createReader();

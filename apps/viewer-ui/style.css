@@ -307,7 +307,7 @@ body[data-background="dark"] :is(.comment-marks, .comment-link) { --comment-colo
 .comment-marks .comment-point .point-hit { stroke: none; fill: none; }
 .comment-marks .comment .point-hit { pointer-events: all; cursor: pointer; }
 .comment-marks .comment-badge { pointer-events: all; cursor: pointer; }
-.comment-marks .comment-badge path { fill: var(--comment-color); stroke: #fff; stroke-width: 1.2px; vector-effect: none; }
+.comment-marks .comment-badge path { fill: var(--comment-color); stroke: #fff; stroke-width: 1.2px; stroke-linejoin: round; vector-effect: none; }
 .comment-marks .comment-badge text { fill: #fff; font-size: 10px; font-weight: 700; font-family: system-ui, sans-serif; }
 .comment-marks .comment-badge.resolved { opacity: 0.45; }
 .comment-marks .comment-badge:hover path, .comment-marks .comment-badge.focus path, .comment-marks .comment-badge.active path { stroke: var(--comment-color); stroke-width: 2px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
