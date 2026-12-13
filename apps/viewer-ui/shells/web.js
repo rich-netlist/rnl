@@ -511,6 +511,7 @@ export function restoreCommentOwner(row, owner) {
   row.source.files.set(row.path, read);
   entry.files.set(row.path, read);
   includedComments.set(read, { row: row.source, owner: entry, restored: true });
+  if (row.format) borrowedFormat(row.path, entry.files, row.source.files, row.format);
 }
 
 function includedComment(source, path) {

@@ -18,8 +18,19 @@ let list = [];
 const session = new Map();
 // A format picked for an uploaded sidecar follows its collection, like the inferred default.
 const sidecarChoices = new WeakMap();
+
+// A loose Include has its own Files row. Once confirmed, it and the
+// netlist's comment bar must consult the same live choice, in both directions.
+// A proposed pair alone is not enough: the owner must hold this exact reader.
+export function formatSource(source) {
+  const entry = entrySource(source);
+  const owner = shell?.commentOwner?.(entry);
+  const reader = entry?.files?.get?.(entry.path);
+  return reader && owner?.files?.get(entry.path) === reader ? owner : entry;
+}
+
 function choices(path, source = currentSource()) {
-  const files = entrySource(source)?.files;
+  const files = formatSource(source)?.files;
   if (!isCommentFile(path) || !files?.has?.(path)) return session;
   if (!sidecarChoices.has(files)) sidecarChoices.set(files, new Map());
   return sidecarChoices.get(files);
@@ -27,9 +38,13 @@ function choices(path, source = currentSource()) {
 
 // A loose Include can have a choice before discovery associates it with a netlist.
 // Its choice travels with that reader and expires when the loan ends.
-export function borrowedFormat(path, files, row) {
+export function borrowedFormat(path, files, row, restored) {
   const k = key(path);
-  const name = sidecarChoices.get(row)?.get(k);
+  const previous = sidecarChoices.get(row);
+  const name = restored ?? previous?.get(k);
+  // Move a pre-association choice. Leaving it in the row would resurrect
+  // it when Exclude detaches the owner from an open comment file.
+  previous?.delete(k);
   if (!name) sidecarChoices.get(files)?.delete(k);
   else choices(path, { files }).set(k, name);
 }
@@ -98,11 +113,12 @@ export function setDefaultFormats(give) {
  * of failing the build; before any list is known every choice goes, as the core checks them itself.
  */
 export function fileFormats(source = currentSource()) {
+  source = formatSource(source);
   const all = {};
   for (const [path, name] of Object.entries(defaults(source))) all[key(path)] = name;
   Object.assign(all, stored());
   for (const [k, name] of session) all[k] = name;
-  for (const [k, name] of sidecarChoices.get(entrySource(source)?.files) ?? []) all[k] = name;
+  for (const [k, name] of sidecarChoices.get(source?.files) ?? []) all[k] = name;
   const known = new Set(list.map((f) => f.name));
   return Object.fromEntries(Object.entries(all).filter(([, name]) => typeof name === "string" && (!known.size || known.has(name))));
 }

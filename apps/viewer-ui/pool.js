@@ -12,7 +12,7 @@ import { navigate } from "./navigation.js";
 import { $, load, save, settingsPath } from "./util.js";
 import { showManifestBar } from "./manifest-bar.js";
 import { displayFollows } from "./display.js";
-import { chooseFormat, chosenFormat, formatInfo, formatList, formatTitle, setFormatList } from "./formats.js";
+import { chooseFormat, chosenFormat, formatInfo, formatList, formatSource, formatTitle, setFormatList } from "./formats.js";
 import { sourcePath } from "./source-path.js";
 import { workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
@@ -336,9 +336,8 @@ function span(className, text) {
  * shown does not read shows its detected default, once the shell has detected it.
  */
 function formatChip(path, name, source = currentSource()) {
-  const owner = shell.commentOwner?.(source);
-  if (owner?.files?.has(path)) source = owner;
-  const shown = workspaceId(source) === workspaceId(currentSource()) ? shownFormats.get(path) : null;
+  const sameWorkspace = workspaceId(formatSource(source)) === workspaceId(formatSource(currentSource()));
+  const shown = sameWorkspace ? shownFormats.get(path) : null;
   const chosen = chosenFormat(path, null, source);
   const auto = shown ? shown.auto : detected.get(path);
   const current = chosen && formatInfo(chosen) ? chosen : shown ? shown.format : auto;
