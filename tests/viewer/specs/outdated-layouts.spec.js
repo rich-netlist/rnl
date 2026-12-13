@@ -91,26 +91,29 @@ test.describe("with the real core of the web viewer", () => {
     await page.route("https://rich-netlist.github.io/rnl-packages/**", (route) => route.abort());
     await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
     await expect(page.locator("#menubar")).toBeVisible();
+    // The standard package adds one ground and three net labels independently of R1's layout.
+    const usages = ["$GROUND_SYMBOL", "$NET_LABEL_SYMBOL", "$NET_LABEL_SYMBOL", "$NET_LABEL_SYMBOL"];
     const read = async (action) => {
       await page.evaluate(() => { window.seen = new WeakSet(window.viewer.doc ? [window.viewer.doc] : []); });
       await action();
       await page.waitForFunction(() => window.viewer.doc && !window.seen.has(window.viewer.doc) && !document.body.classList.contains("busy"));
       return page.evaluate(() => ({
-        unplaced: window.viewer.doc.levels[0].unplaced.map((u) => u.name.toLowerCase()),
+        unplaced: window.viewer.doc.levels[0].unplaced.filter(u => u.kind === "instance").map(u => u.name.toLowerCase()),
+        usages: window.viewer.doc.levels[0].unplaced.filter(u => u.kind === "usage").map(u => u.symbol).sort(),
         outdated: window.viewer.doc.diagnostics.filter((d) => d.name === "generated-circuit-changed").length,
       }));
     };
     const opened = await read(() => page.locator("#file-input").setInputFiles({ name: "outdated.sp", mimeType: "text/plain", buffer: Buffer.from(OUTDATED) }));
-    expect(opened).toEqual({ unplaced: ["r1", "r2"], outdated: 1 });
+    expect(opened).toEqual({ unplaced: ["r1", "r2"], usages, outdated: 1 });
     await expect(page.locator("#diags > li.diag.hint .code", { hasText: "RNL2606" })).toHaveCount(1);
     const used = await read(() => page.locator("#diags > li.outdated-hint").getByRole("button", { name: "Use Outdated Layouts" }).click());
-    expect(used).toEqual({ unplaced: ["r2"], outdated: 0 });
+    expect(used).toEqual({ unplaced: ["r2"], usages, outdated: 0 });
     expect(await page.evaluate((id) => window.viewer.checked(id), ID)).toBe(true);
     await expect(page.locator("#diags > li.outdated-hint")).toHaveCount(0);
     // off again, from the Solve menu
     await page.getByRole("menuitem", { name: "Solve", exact: true }).click();
     const again = await read(() => page.locator(`[data-id="${ID}"]`).click());
-    expect(again).toEqual({ unplaced: ["r1", "r2"], outdated: 1 });
+    expect(again).toEqual({ unplaced: ["r1", "r2"], usages, outdated: 1 });
     expect(await page.evaluate((id) => window.viewer.checked(id), ID)).toBe(false);
   });
 });
