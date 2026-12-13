@@ -282,6 +282,11 @@ export async function prepareSaveFiles(files) {
   const file = files.find(f => f.path === shown?.files[0]?.path);
   if (!file || !file.text || !shell.prepareSave || !includeStd() || isPlainFile(shown.files[0])) return files;
   const snapshot = edits.changes(true);
+  // A browser downloads just the visible file. Its other drafts still determine
+  // the package choice, even when a draft undoes an applied edit.
+  if (downloads()) {
+    for (const path of edits.unappliedPaths()) snapshot[path] = edits.fileText(path);
+  }
   for (const f of files) snapshot[f.path] = f.text;
   let text = await shell.prepareSave({ source, doc: shown, file, edits: snapshot });
   if (typeof text !== "string" || shown !== doc || source !== entrySource(currentSource()) || !includeStd()) {

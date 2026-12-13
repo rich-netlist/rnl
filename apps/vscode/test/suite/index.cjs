@@ -170,6 +170,33 @@ const tests = {
     assert.equal(fs.readFileSync(part.fsPath, "utf8"), originalPart);
   },
 
+  async "native Save As and Save follow an unapplied replacement include through its children"() {
+    const api = await extensionApi();
+    const all = api.probes;
+    const uri = file("proj/sim/draft.sp");
+    const copy = file("proj/sim/draft-copy.sp");
+    const original = '* top\n.include "extra.inc"\nR1 a 0 1k\n.end\n';
+    const draft = original.replace("extra.inc", "branch.inc");
+    const off = '* off\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all") {} }\n';
+    fs.writeFileSync(uri.fsPath, original);
+    fs.writeFileSync(file("proj/sim/branch.inc").fsPath, '* branch\n.include "off.inc"\n');
+    fs.writeFileSync(file("proj/sim/off.inc").fsPath, off);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    // The unplaced netlist has no SVG until solved.
+    await all.until(uri.fsPath, (s) => s.doc?.path.endsWith("/draft.sp") && !s.busy && s.includeStd);
+    await all.command(uri.fsPath, "toggle-edit");
+    await all.panels.get(uri.fsPath).webview.postMessage({ rnl: 1, probe: "edit", replace: true, text: draft });
+    await waitForTabDirty(uri, true);
+    await api.saveAs(uri, copy);
+    assert.equal(fs.readFileSync(copy.fsPath, "utf8"), draft);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), original);
+    await vscode.workspace.save(uri);
+    await waitForTabDirty(uri, false);
+    await all.until(uri.fsPath, (s) => !s.dirty);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), draft);
+    assert.equal(fs.readFileSync(file("proj/sim/off.inc").fsPath, "utf8"), off);
+  },
+
   async "a dirty custom editor refuses backup without writing a file, and Save All works in the background"() {
     const top = file("proj/sim/top.sp");
     const api = await extensionApi();

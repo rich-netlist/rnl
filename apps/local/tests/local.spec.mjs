@@ -136,6 +136,38 @@ test("the page opens the netlist named on the command line, and the files it inc
   expect(JSON.stringify(doc.diagnostics) + JSON.stringify(doc.missing)).toContain("outside.inc");
 });
 
+test("Save follows only the draft's new nested includes and still checks the disk baseline", async ({ page }) => {
+  const dir = join(work, "proj", "sim");
+  const top = join(dir, "top.sp");
+  const original = "* original\nR1 a 0 1k\n.end\n";
+  const draft = original.replace("R1", '.include "branch.inc"\nR1');
+  const off = '* off\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all") {} }\n';
+  writeFileSync(top, original);
+  writeFileSync(join(dir, "branch.inc"), '* branch\n.include "off.inc"\n');
+  writeFileSync(join(dir, "off.inc"), off);
+  const reads = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/f/") && path.endsWith(".inc")) reads.push(path.split("/").pop());
+  });
+  await open(page);
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const area = page.locator("#source .editor:not([hidden]) textarea").first();
+  await area.fill(draft);
+  expect(reads).toEqual([]);
+  await page.evaluate(() => window.viewer.command("save"));
+  await expect(page.locator("#note")).toContainText("Saved");
+  expect(reads).toEqual(["branch.inc", "off.inc"]);
+  expect(readFileSync(top, "utf8")).toBe(draft);
+  expect(readFileSync(join(dir, "off.inc"), "utf8")).toBe(off);
+  await area.fill(draft.replace("1k", "2k"));
+  writeFileSync(top, original);
+  await page.evaluate(() => window.viewer.command("save"));
+  await expect(page.getByRole("dialog", { name: "File Changed on Disk" })).toBeVisible();
+  expect(readFileSync(top, "utf8")).toBe(original);
+  await expect(area).toHaveValue(draft.replace("1k", "2k"));
+});
+
 test("File > Save writes the file where it is, and a change on disk is told and asked about", async ({ page }) => {
   await open(page);
   const top = join(work, "proj", "sim", "top.sp");

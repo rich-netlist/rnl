@@ -165,6 +165,46 @@ test("saving a plain text entry never writes a netlist header", async ({ page })
   expect(await download(page)).toBe(text);
 });
 
+test("a draft's new and replaced includes decide the package before and after Apply", async ({ page }) => {
+  const original = "* top\nR1 a 0 1k\n.end\n";
+  const draft = original.replace("R1", '.include "next.inc"\nR1');
+  const child = ref => '* part\n* @RNL(type="header") { @VERSION("0.4"); ' + ref + ' }\n';
+  const off = child('@USE-PACKAGE(name="rnl-std-all") {}');
+  for (const [before, next] of [[original, off], [draft.replace("next", "old"), child(pin)], [original, '.include "off.inc"\n']]) {
+    const extra = [["old.inc", "* old\n"], ["next.inc", next], ["off.inc", off]];
+    await open(page, before, extra);
+    await command(page, "toggle-edit");
+    await area(page).fill(draft);
+    const copy = await page.evaluate(async () => {
+      const { prepareSaveFromHost } = await import("./editor.js");
+      const { currentSource } = await import("./open.js");
+      return prepareSaveFromHost(currentSource().path, [], { saveAs: true });
+    });
+    const direct = await download(page);
+    await open(page, before, extra);
+    await command(page, "toggle-edit");
+    await area(page).fill(draft);
+    await command(page, "toggle-edit");
+    await expect(area(page)).toBeHidden();
+    await page.waitForFunction(() => !document.body.classList.contains("busy"));
+    const applied = await download(page);
+    expect([copy[0].text, direct, applied]).toEqual([draft, draft, draft]);
+  }
+});
+
+test("a download uses the unapplied child draft without saving that child", async ({ page }) => {
+  const top = '* top\n.include "part.inc"\n.end\n';
+  await open(page, top, [["part.inc", "* old\n"], ["off.inc", '* off\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all") {} }\n']]);
+  const child = await page.evaluate(async () => {
+    const { setText } = await import("./edits.js");
+    const path = window.viewer.doc.files[1].path;
+    setText(path, '* draft\n.include "off.inc"\n');
+    return path;
+  });
+  expect(await download(page)).toBe(top);
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toEqual([child]);
+});
+
 test("a top-level include can supply or disable the package without changing either file", async ({ page }) => {
   const top = '* top\n.include "part.inc"\n.end\n';
   for (const ref of [pin, '@USE-PACKAGE(name="rnl-std-all") {}']) {
