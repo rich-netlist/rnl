@@ -21,9 +21,9 @@ function afterSave(files, savedFiles, restored = []) {
   });
 }
 
-function snapshotOf(entry, files, copy) {
+function snapshotOf(entry, files, copy, revision) {
   const total = files.reduce((size, file) => size + file.text.length + file.read.length, copy?.text?.length ?? 0);
-  return { entry, files, copy, tooLarge: total > MAX_FILE };
+  return { entry, files, copy, revision, tooLarge: total > MAX_FILE };
 }
 
 export class ViewerDocument {
@@ -47,7 +47,7 @@ export class ViewerDocument {
   }
 
   /** The page sends a new snapshot whenever the text to save changes, including a manual undo to clean. */
-  sync({ entry, files, copy = null, restored = [], version }) {
+  sync({ entry, files, copy = null, restored = [], version, revision }) {
     if (!Number.isSafeInteger(version) || version < this.#pageVersion || version > this.version
       || !Array.isArray(files) || !Array.isArray(restored) || files.length + restored.length > 2000) return;
     if (entry !== null && (typeof entry !== "string" || !entry || entry.startsWith("<"))) return;
@@ -77,7 +77,7 @@ export class ViewerDocument {
     }
     this.#pageVersion = version;
     const old = this.snapshot;
-    this.snapshot = snapshotOf(entry, files, copy);
+    this.snapshot = snapshotOf(entry, files, copy, revision);
     if (files.length) this.notify(this);
     else if (old.files.length && !this.#saving) this.clearDirty(this);
   }
@@ -100,7 +100,7 @@ export class ViewerDocument {
 
   async #prepared(snapshot, saveAs, token) {
     const { entry, files, copy } = snapshot;
-    const result = await this.prepareSave(entry, files, saveAs, token);
+    const result = await this.prepareSave(entry, files, saveAs, token, snapshot.revision);
     if (token?.isCancellationRequested) throw new Error(this.translate("Save was cancelled."));
     const invalid = () => {
       throw new Error(this.translate("The viewer could not prepare the netlist. Open its tab and try saving again."));
@@ -142,7 +142,7 @@ export class ViewerDocument {
       // Typing may have continued while the save ran. Bring the later edits' disk baseline forward, too.
       const current = this.snapshot;
       if (current.entry === snapshot.entry && !current.copy) {
-        this.snapshot = snapshotOf(current.entry, afterSave(current.files, files, this.#saving.clean), null);
+        this.snapshot = snapshotOf(current.entry, afterSave(current.files, files, this.#saving.clean), null, current.revision);
       }
       this.#update({ saved: files, entry: snapshot.entry });
       if (this.snapshot.files.length > 0) {

@@ -14,6 +14,7 @@
 import { machineShell } from "./machine.js";
 import { useHostDrop } from "./web.js";
 import { fileText, hasBuffer, textOf } from "../edits.js";
+import { doc } from "../state.js";
 
 const vscode = acquireVsCodeApi();
 
@@ -31,9 +32,12 @@ window.addEventListener("message", (event) => {
   if (answer.command === "toggle-minimal") { command?.(answer.command); return; }
   if (answer.kind === "prepare-save" && answer.generation === generation) {
     const reply = { rnl: 1, kind: "save-prepared", saveId: answer.saveId, generation };
-    void import("../editor.js").then(({ prepareSaveFromHost }) =>
-      prepareSaveFromHost(answer.entry, answer.files, { saveAs: answer.saveAs })
-    ).then((files) => vscode.postMessage({ ...reply, files }))
+    void import("../editor.js").then(({ prepareSaveFromHost }) => {
+      // Check after the import, immediately before the editor captures dependencies.
+      // A reply without files asks the host to report its localized retry message.
+      if (!sentEdits || answer.revision !== sentEdits.revision || sentDocument !== doc) return;
+      return prepareSaveFromHost(answer.entry, answer.files, { saveAs: answer.saveAs });
+    }).then((files) => vscode.postMessage({ ...reply, files }))
       .catch((error) => vscode.postMessage({ ...reply, error: String(error?.message ?? error) }));
     return;
   }
@@ -131,6 +135,7 @@ const machine = await machineShell({
 });
 
 let sentEdits = null;
+let sentDocument = null;
 /** @type {import("../shell.js").Shell} */
 export default {
   ...machine,
@@ -162,7 +167,7 @@ export default {
         if (!dirty.has(file.path) && hasBuffer(file.path) && fileText(file.path) === file.text) restored.push(file);
       }
     }
-    if (sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
+    if (sentDocument === doc && sentEdits?.version === documentVersion && sentEdits.entry === entry && sentEdits.files.length === files.length
       && sentEdits.copy?.text === copy?.text && sentEdits.copy?.editedIncludes === copy?.editedIncludes
       && sentEdits.restored.length === restored.length
       && restored.every((file, i) => file.path === sentEdits.restored[i].path && file.text === sentEdits.restored[i].text)
@@ -170,7 +175,10 @@ export default {
         const old = sentEdits.files[i];
         return file.path === old.path && file.text === old.text && file.read === old.read;
       })) return;
-    sentEdits = { entry, files, copy, restored, version: documentVersion };
+    // documentVersion counts acknowledgements. Edits (including an undo) can
+    // change the dependency texts many times between two acknowledgements.
+    sentDocument = doc;
+    sentEdits = { entry, files, copy, restored, version: documentVersion, revision: crypto.randomUUID() };
     vscode.postMessage({ rnl: 1, kind: "edits", ...sentEdits });
   },
   async fileChanges(since) {

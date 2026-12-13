@@ -279,7 +279,7 @@ class ViewerProvider {
       await host.prepareInitial();
       document.host = host;
       const saves = new SavePreparation(agent, vscode.l10n.t);
-      document.prepareSave = (entry, files, saveAs, token) => saves.prepare(entry, files, saveAs, token);
+      document.prepareSave = saves.prepare.bind(saves);
       const { probes } = this;
       disposables.push(panel.webview.onDidReceiveMessage(async (message) => {
         if (probes && message?.rnl === 1 && message.probe) return probes.told(probeFile, panel, message.probe);

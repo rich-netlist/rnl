@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as edits from "../../../viewer-ui/edits.js";
+import { setDoc } from "../../../viewer-ui/state.js";
 import { ViewerDocument } from "../../src/document.mjs";
 import { AgentPage } from "../../src/agent-page.mjs";
 import { SavePreparation } from "../../src/save-preparation.mjs";
@@ -112,6 +113,10 @@ async function saveBridge(t, id, include = false) {
 function prepareThroughPage(t, { shell, doc, delivery }, prepare) {
   globalThis.prepareFiles = prepare;
   delivery.page = new AgentPage({ postMessage(message) {
+    if (delivery.hold && message.kind === "prepare-save") {
+      delivery.hold.resolve(message);
+      return true;
+    }
     window.dispatchEvent(new MessageEvent("message", { data: structuredClone(message) }));
     return true;
   } });
@@ -119,6 +124,53 @@ function prepareThroughPage(t, { shell, doc, delivery }, prepare) {
   delivery.saves = new SavePreparation(delivery.page, (text) => text);
   doc.prepareSave = delivery.saves.prepare.bind(delivery.saves);
   shell.onAgentControl(() => {});
+}
+
+for (const saveAs of [false, true]) {
+  test(`native ${saveAs ? "Save As" : "Save"} rejects dependency edits between posting and receiving preparation`, async (t) => {
+    const bridge = await saveBridge(t, "delayed-" + saveAs, true);
+    const { initial, work, copy, original, saved, doc, delivery, type, sync, name } = bridge;
+    const part = join(work, "part.inc");
+    const later = "* later\n";
+    const calls = [];
+    prepareThroughPage(t, bridge, (_entry, files) => {
+      calls.push(edits.fileText("part.inc"));
+      return files;
+    });
+    type(saved);
+    const save = () => saveAs ? doc.saveAs(copy) : doc.save();
+    t.after(() => setDoc(null));
+    for (const action of ["input", "undo", "apply", "rebuild"]) {
+      delivery.hold = Promise.withResolvers();
+      const writing = save();
+      const message = await delivery.hold.promise;
+      assert.deepEqual(message.files.map(f => f.path), [name]);
+      if (action === "rebuild") setDoc({}); // Same entry and dirty text, new dependency reading.
+      else edits.setText("part.inc", later);
+      sync();
+      if (action === "apply") edits.adoptBuffers({ files: [{ path: "part.inc", text: later }] });
+      if (action === "undo") {
+        edits.setText("part.inc", "* C1\n");
+        sync();
+      }
+      window.dispatchEvent(new MessageEvent("message", { data: structuredClone(message) }));
+      await assert.rejects(writing, /try saving again/);
+      assert.deepEqual(calls, []);
+      assert.equal(doc.version, 0);
+      assert.equal(readFileSync(initial, "utf8"), original);
+      assert.equal(readFileSync(part, "utf8"), "* C1\n");
+      assert.throws(() => readFileSync(copy), { code: "ENOENT" });
+      assert.deepEqual(doc.snapshot.files, edits.dirty());
+      assert.equal(edits.fileText(name), saved);
+      assert.equal(edits.fileText("part.inc"), action === "input" || action === "apply" ? later : "* C1\n");
+      edits.setText("part.inc", "* C1\n");
+      sync();
+    }
+    delivery.hold = null;
+    await save();
+    assert.deepEqual(calls, ["* C1\n"]);
+    assert.equal(readFileSync(saveAs ? copy : initial, "utf8"), saved);
+  });
 }
 
 test("native saves prepare only at write time and acknowledge the exact input and output", async (t) => {

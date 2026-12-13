@@ -9,7 +9,7 @@ export class SavePreparation {
     this.translate = translate;
   }
 
-  prepare(entry, files, saveAs, token) {
+  prepare(entry, files, saveAs, token, revision) {
     const { page } = this;
     const generation = page.generation;
     const failed = this.translate("The viewer could not prepare the netlist. Open its tab and try saving again.");
@@ -34,7 +34,7 @@ export class SavePreparation {
       const cancel = () => finish({ error: this.translate("Save was cancelled.") });
       cancellation = token?.onCancellationRequested?.(cancel);
       if (token?.isCancellationRequested) return cancel();
-      const message = { rnl: 1, kind: "prepare-save", saveId, generation, entry, files, saveAs };
+      const message = { rnl: 1, kind: "prepare-save", saveId, generation, entry, files, saveAs, revision };
       void Promise.resolve().then(() => this.#pending?.saveId === saveId && page.webview.postMessage(message)).then((sent) => {
         if (!sent) unavailable();
       }, unavailable);
