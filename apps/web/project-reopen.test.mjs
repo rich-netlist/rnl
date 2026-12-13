@@ -39,13 +39,40 @@ function libraryCase() {
     return { files, levels };
   }
   const before = read(graph(0, 1));
-  const check = async data => {
+  const check = async (data, pool) => {
     const after = read(data);
-    const expanded = await expandBindings(before, after, unit, async path => read(graph(paths.indexOf(path), 1)));
+    const expanded = await expandBindings(before, after, unit, async path => read(graph(paths.indexOf(path), 1)), pool);
     verifyReading(expanded, after);
   };
-  return { before, check, graph };
+  return { before, check, graph, unit };
 }
+
+test("a selected extra can make a visited binding ambiguous at any depth", async () => {
+  for (const depth of [1, 2]) {
+    const { check, graph } = libraryCase();
+    const pool = {
+      names: new Set(["b/cell.sp", "c/leaf.sp"]),
+      extras: ["spare.inc", "wrong.inc", "other.inc"],
+      read: async count => read(graph(0, count < 2 ? 3 : depth)),
+    };
+    await assert.rejects(check(graph(0, depth), pool), depth === 1
+      ? /cannot resolve cell from b\/cell.sp\. Check wrong.inc/
+      : /cannot resolve leaf from c\/leaf.sp\. Check wrong.inc/);
+    await check(graph(0, 3), pool);
+  }
+});
+
+test("no ambiguity is inferred for missing, unvisited, aliased or disabled bindings", async () => {
+  const { check, graph, unit } = libraryCase();
+  const missing = graph(0, 1);
+  await check(missing);
+  const pool = { names: new Set(), extras: ["extra.inc"], read: () => assert.fail("unexpected lookup") };
+  await check(missing, pool);
+  pool.names.add("b/cell.sp");
+  await check(missing, { ...pool, read: async () => read(missing) });
+  unit.library.units.get("tb").uses[0].definition = "other";
+  await check(missing, pool);
+});
 
 test("visited bindings can reopen as local definitions without mutating the graph on retry", async () => {
   const { before, check, graph } = libraryCase();

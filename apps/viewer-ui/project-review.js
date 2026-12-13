@@ -43,11 +43,32 @@ function named(items, name, format) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+// An unresolved call may have been ambiguous only after the optional pool
+// files joined it. Ask the same reader, without parsing diagnostic prose.
+// Find a transition from resolved to unresolved in the original pool order.
+async function checkMissing(pool, path, key, master, expected, definition) {
+  if (!pool || !pool.names.has(expected) || !pool.extras.length) return;
+  const resolves = async count => {
+    const file = (await pool.read(count)).get(path);
+    const target = file?.calls.get(key)?.target;
+    return file?.links.get(key) === expected && target?.kind === "subckt" && target.title === definition;
+  };
+  if (!await resolves(0)) return;
+  let lo = 0, hi = pool.extras.length;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (await resolves(mid)) lo = mid;
+    else hi = mid;
+  }
+  const conflict = pool.extras[lo];
+  throw new Error(m`Reopening this project cannot resolve ${master} from ${expected}. Check ${conflict} and try again.`);
+}
+
 // A format-2 unit reads its bindings as interfaces, not local levels. A
 // format-1 project can instead find a visited unit through Auto Include.
 // Expand only those calls, from independent readings of the selected bytes.
 // Keep the original graph intact for a retry with a different selection.
-export async function expandBindings(before, after, unit, readUnit) {
+export async function expandBindings(before, after, unit, readUnit, pool = null) {
   const expanded = new Map();
   const pending = new Map([[unit.id, before]]);
   for (const [id, reading] of pending) {
@@ -57,10 +78,15 @@ export async function expandBindings(before, after, unit, readUnit) {
       const reopened = after.get(path);
       for (const [key, { master }] of file.calls) {
         const actual = reopened?.links.get(key);
-        if (!actual) continue;
         const use = named(uses, master, file.format);
         if (!use) continue;
         const expected = unit.names.get(unit.library.entryPath(use.unit));
+        if (!actual) {
+          if (reopened?.calls.has(key) && use.name === use.definition) {
+            await checkMissing(pool, path, key, master, expected, use.definition);
+          }
+          continue;
+        }
         if (!expected) changed(actual);
         if (actual !== expected) redirected(actual, expected);
         if (!pending.has(use.unit)) pending.set(use.unit, await readUnit(expected));

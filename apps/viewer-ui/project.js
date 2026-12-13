@@ -13,7 +13,7 @@ import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
-import { expandBindings, projectReading, reviewProject, verifyReading } from "./project-review.js";
+import { expandBindings, projectReading, projectSelection, reviewProject, verifyReading } from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
@@ -300,10 +300,26 @@ async function prepareArchive(contents, writeDisplay) {
       });
     }
     const after = await reading(read, read.settings.autoInclude);
+    let pool;
+    if (contents.unit && read.settings.autoInclude) {
+      const { required } = projectSelection(contents);
+      const extras = contents.pool.filter(name => !required.has(name));
+      let requiredOnly;
+      pool = {
+        names: new Set(contents.pool), extras,
+        read(count) {
+          if (!count && requiredOnly) return requiredOnly;
+          const omitted = new Set(extras.slice(count).map(name => root + name));
+          const result = reading({ ...read, pool: read.pool.filter(path => !omitted.has(path)) }, true);
+          if (!count) requiredOnly = result;
+          return result;
+        },
+      };
+    }
     // Do not let the flattened pool supply a namesake as proof of its own
     // identity. Read a bound unit as an entry, with explicit includes only.
     const expected = contents.unit ? await expandBindings(contents.expected, after, contents.unit,
-      name => reading({ ...read, entry: root + name }, false)) : contents.expected;
+      name => reading({ ...read, entry: root + name }, false), pool) : contents.expected;
     verifyReading(expected, after);
   }
   return { name: contents.name, files, manifest };
