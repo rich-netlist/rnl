@@ -206,6 +206,45 @@ pub async fn prepare_save(
     .await
 }
 
+/// Check only the proposed archive, without the displayed reading, PATH or library.
+/// A single comment candidate is read without even the public packages.
+#[tauri::command]
+pub async fn project_outline(
+    entry: String,
+    mut workspace: rnl_view::RequestFiles,
+    formats: std::collections::BTreeMap<String, String>,
+    include_std: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    let json = tauri::async_runtime::spawn_blocking(move || {
+        if include_std.is_some() {
+            let packages = crate::public_packages::public_packages();
+            workspace.package_dirs.extend(packages.dirs);
+            for package in packages.packages {
+                if let Ok(text) = rnl_files::read_text_bounded(&package.path) {
+                    workspace.files.entry(package.path).or_insert(text);
+                }
+            }
+        }
+        let outline = archive_outline(&entry, workspace, formats, include_std.unwrap_or(false))?;
+        serde_json::to_string(&outline).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(json))
+}
+
+fn archive_outline(
+    entry: &str,
+    workspace: rnl_view::RequestFiles,
+    formats: std::collections::BTreeMap<String, String>,
+    include_std: bool,
+) -> Result<rnl_view::Outline, String> {
+    let mut options = BuildOptions { formats, ..Default::default() };
+    options.runtime.include_std = include_std;
+    let files = workspace.open(&options.formats);
+    rnl_view::outline(entry, &files, &options)
+}
+
 /// The outline of the document of `source` (`rnl_view::Outline`). With `cache`, the outline of the document the page is
 /// to show: it runs on the core thread, through the reading cache, for the reading that keeps the drawings to take.
 #[tauri::command]
@@ -390,6 +429,24 @@ mod tests {
 
     const FIRST: &str = "* first\n.include 'cell.inc'\nR1 a 0 1k\nX1 a 0 cell\n.end\n";
     const CELL: &str = "* cell\n.subckt cell p q\nR1 p q 1k\n.ends\n";
+
+    #[test]
+    fn archive_outline_resolves_only_members_of_the_selected_project() {
+        let mut request = rnl_view::RequestFiles::default();
+        let entry = "/project/top.sp";
+        let part = "/project/models/cell.inc";
+        request.files.insert(entry.into(), FIRST.into());
+        let read = |files| archive_outline(entry, files, Default::default(), true).unwrap();
+        assert!(read(request.clone()).missing.contains(&"/project/cell.inc".to_owned()));
+        request.files.insert(part.into(), CELL.into());
+        request.pool.push(part.into());
+        let pooled = read(request.clone());
+        assert!(pooled.files.iter().any(|file| file.path == "models/cell.inc"));
+        request.files.insert("/project/cell.inc".into(), CELL.replace("1k", "2k"));
+        let beside = read(request);
+        assert!(beside.files.iter().any(|file| file.path == "cell.inc"));
+        assert!(!beside.files.iter().any(|file| file.path == "models/cell.inc"));
+    }
 
     /// The answer of the reading to show, with the texts it leaves out kept for the open `id`, as `read_file` makes it.
     fn read(kept: &KeptTexts, id: &str, files: &MemoryProvider) -> FileResult {

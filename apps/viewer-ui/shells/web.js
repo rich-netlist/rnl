@@ -227,6 +227,17 @@ let librarySnapshot = { texts: poolTexts, sources: poolSources, epoch: 0 };
 // Documents and draft outlines must resolve against the same rows as their worker,
 // even after another selection has replaced a Library row at the same path.
 const readingSources = new WeakMap();
+function recordPoolSources(doc, { request, library, source }) {
+  const supplied = new Map();
+  for (const file of (doc.outline ?? doc).files) {
+    const full = sourcePath({ path: request.entry }, file);
+    const path = full.replace(/^\/?<pool>(?=\/)/, "");
+    if (full === path && (request.library_prefix || path === request.entry || source.files?.has(path)
+        || Object.hasOwn(source.snapshot ?? {}, path))) continue;
+    if (library.texts.has(path)) supplied.set(path, library.sources.get(path));
+  }
+  readingSources.set(doc, supplied);
+}
 function poolSourceFor(doc, path) {
   const sources = readingSources.get(doc) ?? readingSources.get(doc?.outline);
   return sources?.get(path) ?? null;
@@ -304,7 +315,7 @@ const served = (source, doc) => source.url
  * packages; `read(path)`, which reads a file the core asks for; the Library snapshot the request has. A file at an
  * address is asked for before the Library is ready, which takes longer than it does on a slow network.
  */
-async function prepare(source, edits, suppliedPackages, progress, { bind, constraints } = {}) {
+async function prepare(source, edits, suppliedPackages, progress, { bind, constraints, project } = {}) {
   source = entrySource(source);
   // An explicitly included review can have a different Files row for its owner.
   // Resolve relative includes there before looking at the shared Library.
@@ -316,8 +327,8 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   // an error of the file asked for early is told where it is awaited
   const reading = source.prefetch && source.text === undefined ? source.open(again, progress) : null;
   reading?.catch(() => {});
-  await poolReady;
-  const library = librarySnapshot;
+  if (!project) await poolReady;
+  const library = project?.library ?? librarySnapshot;
   await bundledReady;
   progress?.("reading");
   const held = source.text !== undefined;
@@ -352,16 +363,16 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   }
   // flylines and the layout hints are asked for, not left to the core's default: View > Show Flylines hides the flylines (flylines.js), and the problems list has the hints (problems.js)
   const request = { entry: entry.path, files, pool, package_dirs: [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
-    include_std: includeStd(),
-    auto_include: load("auto-include", true) === true, library_prefix: fromPool ? "" : "/<pool>",
-    formats: requestFormats(source.url ? new URL(source.url).origin : null, library.sources, poolPath, source),
+    include_std: project ? project.includeStd : includeStd(),
+    auto_include: project ? project.autoInclude : load("auto-include", true) === true, library_prefix: fromPool ? "" : "/<pool>",
+    formats: project?.formats ?? requestFormats(source.url ? new URL(source.url).origin : null, library.sources, poolPath, source),
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
       const full = joined(dir, path);
       return [full.replace(/^\/<pool>(?=\/)/, ""), text];
     })) };
   // Solve > Use Outdated Layouts: the records of the solver made for a circuit that has changed take effect all the same
   // (outdated-layouts.js); not given otherwise, as the language reads them
-  if (outdatedLayouts) request.ignore_circuit = true;
+  if (!project && outdatedLayouts) request.ignore_circuit = true;
   // the parameters of a subcircuit to build with, for showing (params-dialog.js)
   if (bind) request.bind = bind;
   // the constraints of each level, for the Solve view (constraints.js)
@@ -1008,14 +1019,51 @@ async function chosenSource(all, entry) {
 }
 
 /** Only a sidecar explicitly included without its own netlist can join a separate selection. */
-function includedItems(entries) {
+// Only the candidate itself is supplied. The core reports its direct references
+// as missing absolute paths, without reading or borrowing any Library rows.
+async function commentTargets(path, text, format) {
+  const request = { entry: path, files: { [path]: text }, formats: format ? { [path]: format } : {} };
+  return (await (await someCore()).outline(request)).missing;
+}
+
+// Preflight the same in-memory folder as Open Project, in an isolated worker.
+// No displayed document, cached reader, Library, user PATH or settings are adopted.
+async function projectOutline(read, { autoInclude, includeStd }) {
+  const { source } = projectSource(read);
+  const texts = new Map(read.pool.map(path => [path, read.files[path]]));
+  const formats = { ...read.formats };
+  for (const path of read.pool) {
+    if (formats[path]) formats[`/<pool>${path}`] = formats[path];
+  }
+  const project = { autoInclude, includeStd, formats, library: { texts } };
+  const prepared = await prepare(source, {}, [], null, { project });
+  const worker = startCore(coreOptions);
+  try {
+    await worker.library({ library: { reload: true }, pool: read.pool, files: Object.fromEntries(texts), formats: read.formats });
+    return (await collectOutline(worker, prepared.request, prepared.read)).outline;
+  } finally { worker.terminate(); }
+}
+
+function projectSource(read) {
+  const all = new Map(Object.entries(read.bytes).map(([path, bytes]) => [path, () => new File([bytes], path.split("/").pop())]));
+  const items = read.pool.map((path) => ({ path, name: path.slice(1), read: all.get(path), source: { ...filesSource(all, path), fromPool: true } }));
+  return { source: filesSource(all, read.entry), items };
+}
+
+async function includedItems(entries) {
   const items = entries.map(([path, read]) => ({
     path, name: path.slice(1), read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true },
   }));
   const sources = new Map(items.map(({ path, source }) => [path, source]));
   for (const { path, read } of items) {
     if (!isCommentFile(path)) continue;
-    const owner = sourcesOf(path).find((s) => sources.has(s.source));
+    const candidates = sourcesOf(path);
+    let owner = candidates.find(s => sources.has(s.source));
+    if (owner && candidates.length > 1) {
+      const targets = await commentTargets(path, decodeText(await (await read()).arrayBuffer()), chosenFormat(path, null, sources.get(path)));
+      const matches = candidates.filter(s => targets.includes(s.source));
+      owner = matches.length === 1 ? matches[0] : null;
+    }
     includedComments.set(read, { row: sources.get(path), owner: owner ? sources.get(owner.source) : null });
   }
   return items;
@@ -1228,7 +1276,7 @@ async function dropped(entries, files) {
   if (all.size === 0) return null;
   const folders = entries.filter((entry) => entry.isDirectory);
   if (folders.length > 0 && included) {
-    included(includedItems(await listedFolders([...all], ([path]) => path)));
+    included(await includedItems(await listedFolders([...all], ([path]) => path)));
     return null;
   }
   const folder = folders.length === 0 ? null : entries.length === 1 ? folders[0].name : "";
@@ -1487,7 +1535,7 @@ export default {
         }
       }
       candidates.set(doc, buildingCore);
-      readingSources.set(doc, library.sources);
+      recordPoolSources(doc, prepared);
       builtRequests.set(doc, { ...request, files: collected });
       servedFiles = served(source, doc);
       return doc;
@@ -1607,7 +1655,7 @@ export default {
           await readBefore();
           const got = await collectOutline({ outline: asking("outline") }, { ...request, files: texts }, readAsked);
           Object.assign(texts, got.files);
-          readingSources.set(got.outline, library.sources);
+          recordPoolSources(got.outline, prepared);
           return got.outline;
         }),
         // with `later`, the reading is made through the core's reading cache and its answer is the smaller one: without the
@@ -1635,7 +1683,7 @@ export default {
         },
         // the texts of the other files, which the reading of one leaves out, for the netlist pane
         async texts(doc) {
-          readingSources.set(doc, library.sources);
+          recordPoolSources(doc, prepared);
           for (const f of doc.files) {
             if (f.text) continue;
             const full = sourcePath(doc, f);
@@ -1663,7 +1711,7 @@ export default {
           const named = new Set([...(doc.outline ? outlinePaths(doc.outline) : []), ...(doc.inputs?.files ?? []).map((i) => i.path)]
             .map((path) => requestPath(entry.path, path)));
           const files = Object.fromEntries(Object.entries(texts).filter(([path]) => given.has(path) || askedHere.has(path) || named.has(path)));
-          readingSources.set(doc, library.sources);
+          recordPoolSources(doc, prepared);
           builtRequests.set(doc, { ...request, file: doc.file, files });
           servedFiles = served(prepared.source, doc);
         },
@@ -1917,8 +1965,7 @@ export default {
     const text = (sidecars?.has?.(candidate) ? await readFileFrom(sidecars, candidate) : null)
       ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate] ?? (included ? poolTexts.get(candidate) : null);
     if (text === null) return false;
-    const outline = await (await someCore()).outline({ entry: candidate, files: { [candidate]: text }, ...(format ? { formats: { [candidate]: format } } : {}) });
-    if (!outline.missing.includes(netlist)) return false;
+    if (!(await commentTargets(candidate, text, format)).includes(netlist)) return false;
     if (included) {
       if (includedComment(source, candidate) !== included) return false;
       const binding = includedComments.get(included);
@@ -2006,11 +2053,9 @@ export default {
   /** A project's files go in the workspace under its archive's name, as a folder's do. */
   projectRoot: (picked) => `/${picked.name.replace(/\.zip$/i, "").replace(/[\\/]/g, "_") || "project"}/`,
   /** The entry of a project read (project.js), and its pool as Library files; each sees all its files, as a folder's do. */
-  projectSource(read) {
-    const all = new Map(Object.entries(read.bytes).map(([path, bytes]) => [path, () => new File([bytes], path.split("/").pop())]));
-    const items = read.pool.map((path) => ({ path, name: path.slice(1), read: all.get(path), source: { ...filesSource(all, path), fromPool: true } }));
-    return { source: filesSource(all, read.entry), items };
-  },
+  projectSource,
+  projectOutline,
+  commentTargets,
   /**
    * The SVG of `levels[level]` of `doc`, the Document shown, with `overlays` (File > Export Image):
    * the core builds its request again, with the files it was built from, on the core that holds it.

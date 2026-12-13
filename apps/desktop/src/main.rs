@@ -425,6 +425,7 @@ fn main() {
             agent::agent_write,
             reading::reading_core,
             reading::read_outline,
+            reading::project_outline,
             reading::read_file,
             reading::read_rest,
             reading::file_hashes,

@@ -420,6 +420,18 @@ export default {
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
+  async commentTargets(path, text, format) {
+    const outline = await invoke("project_outline", {
+      entry: path, workspace: { files: { [path]: text } }, formats: format ? { [path]: format } : {}, includeStd: null,
+    });
+    return outline.missing;
+  },
+  projectOutline(read, { autoInclude, includeStd }) {
+    return invoke("project_outline", {
+      entry: read.entry, workspace: { files: read.files, pool: read.pool, auto_include: autoInclude },
+      formats: read.formats, includeStd,
+    });
+  },
   confirmCommentFile: (_source, candidate, netlist, format) => invoke("confirm_comment_file", { candidate, source: netlist, format: format ?? null }),
   async saveAs(source, saved, encoding, { newOnly = false } = {}) {
     const to = newOnly ? null : choice.take();
