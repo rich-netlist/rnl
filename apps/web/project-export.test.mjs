@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { libraryFiles, prepareProjectFiles, selectProjectItems } from "../viewer-ui/library-files.js";
+import { projectSelection } from "../viewer-ui/project-review.js";
 import { libraryOf, unitSource } from "../viewer-ui/units.js";
 import { fileView } from "../viewer-ui/visit-source.js";
 import { libraryZip } from "../viewer-ui/zip.js";
@@ -870,4 +871,580 @@ test("fromPool unprefixed dependencies keep raw bytes, original pool order, nest
   );
   assert.deepEqual(projRes.pool, ["/proj/pkg/shared.inc", "/proj/main.sp"]);
   assert.deepEqual(rawBytes(await unzip(await libraryZip(projRes.files)), "proj/pkg/shared.inc"), bomShared);
+});
+
+test("bound unit readings lock pool, relative, searchPaths, and multi-hop dependencies with raw bytes and reopen-safe pool order", async () => {
+  const bom13k = Buffer.from("\ufeff* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n");
+  const bom97k = Buffer.from("\ufeff* leaf 97k\r\n.subckt leaf a b\r\nR2 a b 97k\r\n.ends\r\n");
+  const latinTip = Buffer.from("* caf\xe9 tip\r\n.subckt tip a b\r\nRT a b 13k\r\n.ends\r\n", "latin1");
+  const bom11k = Buffer.from("\ufeff* local 11k\r\n.subckt local_s a b\r\nR1 a b 11k\r\n.ends\r\n");
+  const mainText = "* Top\nX2 b 0 cell\n.end\n";
+  const cellText = "* Cell\n.include \"shared.inc\"\n.subckt cell a b\nX3 a b leaf\nRB a b 2k\n.ends\n";
+
+  // 1. Dual: visited bound unit reads /<pool>/a/shared.inc while /z/shared.inc is an extra.
+  //    a/shared.inc must be locked (required + requires), keep exact raw bytes and original pool order; z stays optional.
+  const dualLibFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob([mainText])],
+    ["/lib/b/cell.sp", () => new Blob([cellText])],
+  ]);
+  const dualManifest = {
+    format: 2,
+    entries: ["tb"],
+    units: {
+      tb: { dir: "tb", entry: "main.sp", uses: { cell: "b" } },
+      b: { dir: "b", entry: "cell.sp", definitions: ["cell"] },
+    },
+  };
+  const dualLib = libraryOf(dualManifest, "/lib", (p) => ({ path: p, name: p.slice(1), files: dualLibFiles }), "rnl-library.json");
+  const dualTb = unitSource(dualLib, "tb");
+  const dualB = unitSource(dualLib, "b");
+  const aSharedSrc = { path: "/a/shared.inc", name: "a/shared.inc", files: new Map([["/a/shared.inc", () => new Blob([bom13k])]]), fromPool: true };
+  const zSharedSrc = { path: "/z/shared.inc", name: "z/shared.inc", files: new Map([["/z/shared.inc", () => new Blob([bom97k])]]), fromPool: true };
+  const aItem = makePoolItem(aSharedSrc, false);
+  const zItem = makePoolItem(zSharedSrc, false);
+  const dualDoc = { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: mainText }] };
+  const dualBDoc = {
+    path: "/lib/b/cell.sp",
+    files: [
+      { path: "cell.sp", text: cellText },
+      { path: "/<pool>/a/shared.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const dualRes = prepareProjectFiles(
+    {
+      items: [aItem, zItem, makePoolItem(dualTb), makePoolItem(dualB)],
+      temporary: null,
+      unitReadings: [{
+        id: "b",
+        source: dualB,
+        document: dualBDoc,
+        poolSourceFor: (p) => (p === "/a/shared.inc" ? aSharedSrc : null),
+        edits: new Map(),
+      }],
+    },
+    dualTb,
+    dualDoc,
+    () => null,
+  );
+  assert.deepEqual(dualRes.pool, ["/a/shared.inc", "/z/shared.inc", "/lib/tb/main.sp", "/lib/b/cell.sp"]);
+  const dualMap = new Map(dualRes.files.map((f) => [f.path, f]));
+  assert.equal(dualMap.get("/a/shared.inc").required, true);
+  assert.equal(dualMap.get("/a/shared.inc").source, aSharedSrc);
+  assert.equal(dualMap.get("/z/shared.inc").required, false);
+  assert.deepEqual(dualMap.get("/lib/b/cell.sp").requires, ["/a/shared.inc"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(dualRes.files)), "a/shared.inc"), bom13k);
+
+  // Ambiguous pool providers at /a/shared.inc without poolSourceFor must throw instead of guessing.
+  const aDupSrc = { path: "/a/shared.inc", name: "a/shared.inc", files: new Map([["/a/shared.inc", () => new Blob([bom97k])]]), fromPool: true };
+  assert.throws(
+    () => prepareProjectFiles(
+      {
+        items: [aItem, makePoolItem(aDupSrc, false), makePoolItem(dualTb), makePoolItem(dualB)],
+        temporary: null,
+        unitReadings: [{ id: "b", source: dualB, document: dualBDoc, poolSourceFor: () => null, edits: new Map() }],
+      },
+      dualTb,
+      dualDoc,
+      () => null,
+    ),
+    /Conflicting library files at \/a\/shared\.inc\./,
+  );
+
+  // 2. Branch & BranchSwap: bound unit's own relative /lib/b/shared.inc is locked, keeps raw bytes,
+  //    and is promoted into `pool` after existing items (leaving extra /shared.inc optional).
+  const branchFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob([mainText])],
+    ["/lib/b/cell.sp", () => new Blob([cellText])],
+    ["/lib/b/shared.inc", () => new Blob([bom13k])],
+  ]);
+  const branchLib = libraryOf(dualManifest, "/lib", (p) => ({ path: p, name: p.slice(1), files: branchFiles }), "rnl-library.json");
+  const branchTb = unitSource(branchLib, "tb");
+  const branchB = unitSource(branchLib, "b");
+  const rootSwapSrc = { path: "/shared.inc", name: "shared.inc", files: new Map([["/shared.inc", () => new Blob([bom97k])]]), fromPool: true };
+  const branchBDoc = {
+    path: "/lib/b/cell.sp",
+    files: [
+      { path: "cell.sp", text: cellText },
+      { path: "shared.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const branchRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(rootSwapSrc, false), makePoolItem(branchTb), makePoolItem(branchB)],
+      temporary: null,
+      unitReadings: [{ id: "b", source: branchB, document: branchBDoc, poolSourceFor: () => null, edits: new Map() }],
+    },
+    branchTb,
+    dualDoc,
+    () => null,
+  );
+  assert.deepEqual(branchRes.pool, ["/shared.inc", "/lib/tb/main.sp", "/lib/b/cell.sp", "/lib/b/shared.inc"]);
+  const branchMap = new Map(branchRes.files.map((f) => [f.path, f]));
+  assert.equal(branchMap.get("/lib/b/shared.inc").required, true);
+  assert.equal(branchMap.get("/lib/b/shared.inc").source, branchB);
+  assert.equal(branchMap.get("/shared.inc").required, false);
+  assert.deepEqual(branchMap.get("/lib/b/cell.sp").requires, ["/lib/b/shared.inc"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(branchRes.files)), "lib/b/shared.inc"), bom13k);
+
+  // 3. BranchSearch, BranchSearchSwap, and multi-unit searchPaths priority ordering:
+  //    searchPaths hits precede unit-relative siblings (and follow manifest searchPaths order),
+  //    while a pool hit in BranchSearchSwap locks the pool item and leaves models/shared.inc optional & out of pool.
+  const searchManifest = {
+    format: 2,
+    entries: ["tb"],
+    searchPaths: ["models1", "models2"],
+    units: {
+      tb: { dir: "tb", entry: "main.sp", uses: { u1: "u1", u2: "u2", unvisited: "unvisited" } },
+      u1: { dir: "u1", entry: "u1.sp", definitions: ["u1"] },
+      u2: { dir: "u2", entry: "u2.sp", definitions: ["u2"] },
+      unvisited: { dir: "unvisited", entry: "u3.sp", definitions: ["u3"] },
+    },
+  };
+  const searchFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob(["* Top\nX1 a 0 u1\nX2 b 0 u2\n.end\n"])],
+    ["/lib/u1/u1.sp", () => new Blob(["* u1\n.include \"shared.inc\"\n.include \"m2.inc\"\n.subckt u1 a b\n.ends\n"])],
+    ["/lib/u1/shared.inc", () => new Blob([bom11k])],
+    ["/lib/u2/u2.sp", () => new Blob(["* u2\n.include \"shared.inc\"\n.subckt u2 a b\n.ends\n"])],
+    ["/lib/models1/shared.inc", () => new Blob([bom13k])],
+    ["/lib/models2/m2.inc", () => new Blob(["* models2\n"])],
+    ["/lib/unvisited/u3.sp", () => new Blob(["* unvisited\n.subckt u3 a b\n.ends\n"])],
+  ]);
+  const searchLib = libraryOf(searchManifest, "/lib", (p) => ({ path: p, name: p.slice(1), files: searchFiles }), "rnl-library.json");
+  const sTb = unitSource(searchLib, "tb");
+  const sU1 = unitSource(searchLib, "u1");
+  const sU2 = unitSource(searchLib, "u2");
+  const searchRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(sTb), makePoolItem(sU1), makePoolItem(sU2)],
+      temporary: null,
+      unitReadings: [
+        {
+          id: "u1",
+          source: sU1,
+          document: {
+            path: "/lib/u1/u1.sp",
+            files: [
+              { path: "u1.sp", text: "* u1\n.include \"shared.inc\"\n.include \"m2.inc\"\n.subckt u1 a b\n.ends\n" },
+              { path: "shared.inc", text: "* local 11k\r\n.subckt local_s a b\r\nR1 a b 11k\r\n.ends\r\n" },
+              { path: "../models2/m2.inc", text: "* models2\n" },
+            ],
+          },
+          poolSourceFor: () => null,
+          edits: new Map(),
+        },
+        {
+          id: "u2",
+          source: sU2,
+          document: {
+            path: "/lib/u2/u2.sp",
+            files: [
+              { path: "u2.sp", text: "* u2\n.include \"shared.inc\"\n.subckt u2 a b\n.ends\n" },
+              { path: "../models1/shared.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+            ],
+          },
+          poolSourceFor: () => null,
+          edits: new Map(),
+        },
+      ],
+    },
+    sTb,
+    { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: "* Top\nX1 a 0 u1\nX2 b 0 u2\n.end\n" }] },
+    () => null,
+  );
+  // Existing visited units stay first, then models1 (searchPaths[0]), models2 (searchPaths[1]),
+  // then u1's private relative sibling LAST; unvisited unit u3 is NEVER added to pool.
+  assert.deepEqual(searchRes.pool, [
+    "/lib/tb/main.sp",
+    "/lib/u1/u1.sp",
+    "/lib/u2/u2.sp",
+    "/lib/models1/shared.inc",
+    "/lib/models2/m2.inc",
+    "/lib/u1/shared.inc",
+  ]);
+  const searchMap = new Map(searchRes.files.map((f) => [f.path, f]));
+  assert.equal(searchMap.get("/lib/models1/shared.inc").required, true);
+  assert.equal(searchMap.get("/lib/models2/m2.inc").required, true);
+  assert.equal(searchMap.get("/lib/u1/shared.inc").required, true);
+  assert.equal(searchRes.pool.includes("/lib/unvisited/u3.sp"), false);
+  const searchZip = await unzip(await libraryZip(searchRes.files));
+  assert.deepEqual(rawBytes(searchZip, "lib/models1/shared.inc"), bom13k);
+  assert.deepEqual(rawBytes(searchZip, "lib/u1/shared.inc"), bom11k);
+
+  // BranchSearchSwap: when pool /shared.inc won over models1/shared.inc, pool /shared.inc is locked
+  // and unused models1/shared.inc stays optional and out of pool.
+  const searchSwapRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(rootSwapSrc, false), makePoolItem(sTb), makePoolItem(sU2)],
+      temporary: null,
+      unitReadings: [{
+        id: "u2",
+        source: sU2,
+        document: {
+          path: "/lib/u2/u2.sp",
+          files: [
+            { path: "u2.sp", text: "* u2\n.include \"shared.inc\"\n.subckt u2 a b\n.ends\n" },
+            { path: "/<pool>/shared.inc", text: "* leaf 97k\r\n.subckt leaf a b\r\nR2 a b 97k\r\n.ends\r\n" },
+          ],
+        },
+        poolSourceFor: (p) => (p === "/shared.inc" ? rootSwapSrc : null),
+        edits: new Map(),
+      }],
+    },
+    sTb,
+    { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: "* Top\nX2 b 0 u2\n.end\n" }] },
+    () => null,
+  );
+  assert.deepEqual(searchSwapRes.pool, ["/shared.inc", "/lib/tb/main.sp", "/lib/u2/u2.sp"]);
+  const swapMap = new Map(searchSwapRes.files.map((f) => [f.path, f]));
+  assert.equal(swapMap.get("/shared.inc").required, true);
+  assert.equal(swapMap.get("/lib/models1/shared.inc").required, false);
+
+  // 4. Multi-hop chain (X2 -> X3 -> X4): tb -> b -> c -> lib/c/tip.inc + ../common/helper.inc.
+  const chainManifest = {
+    format: 2,
+    entries: ["tb"],
+    units: {
+      tb: { dir: "tb", entry: "main.sp", uses: { cell: "b" } },
+      b: { dir: "b", entry: "cell.sp", definitions: ["cell"], uses: { leaf: "c" } },
+      c: { dir: "c", entry: "leaf.sp", definitions: ["leaf"] },
+    },
+  };
+  const chainFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob([mainText])],
+    ["/lib/b/cell.sp", () => new Blob(["* b\n.subckt cell a b\nX3 a b leaf\n.ends\n"])],
+    ["/lib/c/leaf.sp", () => new Blob(["* c\n.include \"tip.inc\"\n.include \"../common/helper.inc\"\n.subckt leaf a b\nX4 a b tip\n.ends\n"])],
+    ["/lib/c/tip.inc", () => new Blob([latinTip])],
+    ["/lib/common/helper.inc", () => new Blob(["* helper\n"])],
+  ]);
+  const chainLib = libraryOf(chainManifest, "/lib", (p) => ({ path: p, name: p.slice(1), files: chainFiles }), "rnl-library.json");
+  const cTb = unitSource(chainLib, "tb");
+  const cB = unitSource(chainLib, "b");
+  const cC = unitSource(chainLib, "c");
+  const chainRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(cTb), makePoolItem(cB), makePoolItem(cC)],
+      temporary: null,
+      unitReadings: [
+        { id: "b", source: cB, document: { path: "/lib/b/cell.sp", files: [{ path: "cell.sp", text: "* b\n.subckt cell a b\nX3 a b leaf\n.ends\n" }] }, poolSourceFor: () => null, edits: new Map() },
+        {
+          id: "c",
+          source: cC,
+          document: {
+            path: "/lib/c/leaf.sp",
+            files: [
+              { path: "leaf.sp", text: "* c\n.include \"tip.inc\"\n.include \"../common/helper.inc\"\n.subckt leaf a b\nX4 a b tip\n.ends\n" },
+              { path: "tip.inc", text: latinTip.toString("latin1") },
+              { path: "../common/helper.inc", text: "* helper\n" },
+            ],
+          },
+          poolSourceFor: () => null,
+          edits: new Map(),
+        },
+      ],
+    },
+    cTb,
+    dualDoc,
+    () => null,
+  );
+  assert.deepEqual(chainRes.pool, ["/lib/tb/main.sp", "/lib/b/cell.sp", "/lib/c/leaf.sp", "/lib/c/tip.inc", "/lib/common/helper.inc"]);
+  const chainMap = new Map(chainRes.files.map((f) => [f.path, f]));
+  assert.equal(chainMap.get("/lib/c/tip.inc").required, true);
+  assert.equal(chainMap.get("/lib/common/helper.inc").required, true);
+  assert.deepEqual(chainMap.get("/lib/c/leaf.sp").requires.sort(), ["/lib/c/tip.inc", "/lib/common/helper.inc"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(chainRes.files)), "lib/c/tip.inc"), latinTip);
+
+  // 5. Main entry using searchPaths promotes the searchPaths file AND its transitive relative include to pool.
+  const mainSearchFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob(["* Top\n.include \"top.inc\"\n.end\n"])],
+    ["/lib/models1/top.inc", () => new Blob(["* top\n.include \"sub/deep.inc\"\n"])],
+    ["/lib/models1/sub/deep.inc", () => new Blob([bom13k])],
+  ]);
+  const mainSearchLib = libraryOf({
+    format: 2,
+    entries: ["tb"],
+    searchPaths: ["models1"],
+    units: { tb: { dir: "tb", entry: "main.sp" } },
+  }, "/lib", (p) => ({ path: p, name: p.slice(1), files: mainSearchFiles }), "rnl-library.json");
+  const msTb = unitSource(mainSearchLib, "tb");
+  const msDoc = {
+    path: "/lib/tb/main.sp",
+    files: [
+      { path: "main.sp", text: "* Top\n.include \"top.inc\"\n.end\n", includes: [{ line: 2, file: 1 }] },
+      { path: "../models1/top.inc", text: "* top\n.include \"sub/deep.inc\"\n", includes: [{ line: 2, file: 2 }] },
+      { path: "../models1/sub/deep.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n", includes: [] },
+    ],
+  };
+  const msRes = prepareProjectFiles({ items: [makePoolItem(msTb)], temporary: null }, msTb, msDoc, () => null);
+  assert.deepEqual(msRes.pool, ["/lib/tb/main.sp", "/lib/models1/top.inc", "/lib/models1/sub/deep.inc"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(msRes.files)), "lib/models1/sub/deep.inc"), bom13k);
+});
+
+test("bound unit drafts, detached pool edit isolation, cross-reading conflicts, and desktop raw disk bytes", async () => {
+  const bom13k = Buffer.from("\ufeff* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n");
+  const latinDisk = Buffer.from("* caf\xe9 disk\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n", "latin1");
+  const draft15k = "* leaf 15k draft\n.subckt leaf a b\nR2 a b 15k\n.ends\n";
+  const manifest = {
+    format: 2,
+    entries: ["tb"],
+    searchPaths: ["models"],
+    units: {
+      tb: { dir: "tb", entry: "main.sp", uses: { cell: "b" } },
+      b: { dir: "b", entry: "cell.sp", definitions: ["cell"] },
+    },
+  };
+  const mainText = "* Top\nX2 b 0 cell\n.end\n";
+  const cellText = "* Cell\n.include \"shared.inc\"\n.subckt cell a b\nX3 a b leaf\n.ends\n";
+
+  // 1. Draft in reading.edits overrides raw bytes, while detached pool otherEdits cannot clobber verified own file.
+  const webFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob([mainText])],
+    ["/lib/b/cell.sp", () => new Blob([cellText])],
+    ["/lib/b/shared.inc", () => new Blob([bom13k])],
+  ]);
+  const webLib = libraryOf(manifest, "/lib", (p) => ({ path: p, name: p.slice(1), files: webFiles }), "rnl-library.json");
+  const wTb = unitSource(webLib, "tb");
+  const wB = unitSource(webLib, "b");
+  const draftRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(wTb), makePoolItem(wB)],
+      temporary: null,
+      unitReadings: [{
+        id: "b",
+        source: wB,
+        document: { path: "/lib/b/cell.sp", files: [{ path: "cell.sp", text: cellText }, { path: "shared.inc", text: draft15k }] },
+        poolSourceFor: () => null,
+        edits: new Map([["/lib/b/shared.inc", draft15k]]),
+      }],
+    },
+    wTb,
+    { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: mainText }] },
+    () => null,
+    { "<pool>/lib/b/shared.inc": "* stale detached pool edit\n" },
+  );
+  const draftZip = await unzip(await libraryZip(draftRes.files));
+  assert.equal(text(draftZip, "lib/b/shared.inc"), draft15k);
+
+  // Detached pool edit in otherEdits must also NOT clobber an unedited bound-unit own file!
+  const uneditedRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(wTb), makePoolItem(wB)],
+      temporary: null,
+      unitReadings: [{
+        id: "b",
+        source: wB,
+        document: {
+          path: "/lib/b/cell.sp",
+          files: [
+            { path: "cell.sp", text: cellText },
+            { path: "shared.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+          ],
+        },
+        poolSourceFor: () => null,
+        edits: new Map(),
+      }],
+    },
+    wTb,
+    { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: mainText }] },
+    () => null,
+    { "<pool>/lib/b/shared.inc": "* stale detached pool edit\n" },
+  );
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(uneditedRes.files)), "lib/b/shared.inc"), bom13k);
+
+  // 2. Conflicting document text at same canonical path between main document and a bound unit reading throws.
+  assert.throws(
+    () => prepareProjectFiles(
+      {
+        items: [makePoolItem(wTb), makePoolItem(wB)],
+        temporary: null,
+        unitReadings: [{
+          id: "b",
+          source: wB,
+          document: { path: "/lib/b/cell.sp", files: [{ path: "cell.sp", text: cellText }, { path: "shared.inc", text: "* 13k\n" }] },
+          poolSourceFor: () => null,
+          edits: new Map(),
+        }],
+      },
+      wTb,
+      { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: mainText }, { path: "<pool>/lib/b/shared.inc", text: "* 97k\n" }] },
+      () => null,
+    ),
+    /Conflicting document files at \/lib\/b\/shared\.inc\./,
+  );
+
+  // 3. Desktop/Machine host (no source.files): unprefixed disk pool dep, searchPaths hit, and unit-relative file
+  //    all preserve raw disk bytes via readPath/machineFile and maintain exact pool order.
+  const disk = {
+    "D:/a/pool.inc": bom13k,
+    "D:/z/extra.inc": Buffer.from("* extra\n"),
+    "D:/lib/rnl-library.json": Buffer.from(JSON.stringify(manifest)),
+    "D:/lib/tb/main.sp": Buffer.from(mainText),
+    "D:/lib/b/cell.sp": Buffer.from(cellText),
+    "D:/lib/b/local.inc": latinDisk,
+    "D:/lib/models/shared.inc": bom13k,
+  };
+  const diskSrc = (path, machineFile = false) => ({ path, name: path, ...(machineFile ? { machineFile: true } : {}) });
+  const diskLib = libraryOf(manifest, "D:/lib", (p) => diskSrc(p), "rnl-library.json");
+  const dTb = unitSource(diskLib, "tb");
+  const dB = unitSource(diskLib, "b");
+  const dPoolA = { path: "D:/a/pool.inc", name: "D:/a/pool.inc", source: diskSrc("D:/a/pool.inc", true), read: () => new Blob([bom13k]) };
+  const dPoolZ = { path: "D:/z/extra.inc", name: "D:/z/extra.inc", source: diskSrc("D:/z/extra.inc", true), read: () => new Blob([disk["D:/z/extra.inc"]]) };
+  const dRes = prepareProjectFiles(
+    {
+      items: [
+        dPoolA,
+        dPoolZ,
+        { path: dTb.path, name: dTb.name, source: dTb, opened: true },
+        { path: dB.path, name: dB.name, source: dB, opened: true },
+      ],
+      temporary: null,
+      unitReadings: [{
+        id: "b",
+        source: dB,
+        document: {
+          path: "D:/lib/b/cell.sp",
+          files: [
+            { path: "cell.sp", text: cellText },
+            { path: "local.inc", text: latinDisk.toString("latin1") },
+            { path: "../models/shared.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+            { path: "D:/a/pool.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+          ],
+        },
+        poolSourceFor: () => null,
+        edits: new Map(),
+      }],
+    },
+    dTb,
+    { path: "D:/lib/tb/main.sp", files: [{ path: "main.sp", text: mainText }] },
+    () => null,
+    {},
+    (p) => new Uint8Array(disk[p]),
+  );
+  assert.deepEqual(dRes.pool, [
+    "D:/a/pool.inc",
+    "D:/z/extra.inc",
+    "D:/lib/tb/main.sp",
+    "D:/lib/b/cell.sp",
+    "D:/lib/models/shared.inc",
+    "D:/lib/b/local.inc",
+  ]);
+  const dMap = new Map(dRes.files.map((f) => [f.path, f]));
+  assert.equal(dMap.get("D:/a/pool.inc").required, true);
+  assert.equal(dMap.get("D:/z/extra.inc").required, false);
+  assert.equal(dMap.get("D:/lib/models/shared.inc").required, true);
+  assert.equal(dMap.get("D:/lib/b/local.inc").required, true);
+  assert.deepEqual(Buffer.from(await (await dMap.get("D:/a/pool.inc").read()).arrayBuffer()), bom13k);
+  assert.deepEqual(Buffer.from(await dMap.get("D:/lib/models/shared.inc").read()), bom13k);
+  assert.deepEqual(Buffer.from(await dMap.get("D:/lib/b/local.inc").read()), latinDisk);
+});
+
+test("bound unit cross-library single-file pool dep, sidecar ownership, and projectSelection lock enforcement", async () => {
+  const bom13k = Buffer.from("\ufeff* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n");
+  const bom97k = Buffer.from("\ufeff* leaf 97k\r\n.subckt leaf a b\r\nR2 a b 97k\r\n.ends\r\n");
+  const mainText = "* Top\nX2 b 0 cell\n.end\n";
+  const cellText = "* Cell\n.include \"shared.inc\"\n.subckt cell a b\nX3 a b leaf\n.ends\n";
+
+  // 1. Bound unit reading a file from ANOTHER format-2 library pulls ONLY that file (not the other library's files),
+  //    and mismatched sidecar owned by a third provider is excluded while valid library sidecar stays linked.
+  const otherLibFiles = new Map([
+    ["/other/rnl-library.json", () => new Blob(["{}"])],
+    ["/other/m/shared.inc", () => new Blob([bom13k])],
+    ["/other/m/secret.sp", () => new Blob(["* unrelated other library\n"])],
+  ]);
+  const otherLib = libraryOf({
+    format: 2,
+    entries: ["m"],
+    units: { m: { dir: "m", entry: "shared.inc", definitions: ["leaf"] } },
+  }, "/other", (p) => ({ path: p, name: p.slice(1), files: otherLibFiles }), "rnl-library.json");
+  const otherM = unitSource(otherLib, "m");
+
+  const curFiles = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/tb/main.sp", () => new Blob([mainText])],
+    ["/lib/b/cell.sp", () => new Blob([cellText])],
+    ["/lib/b/cell.sp.comment.rnl", () => new Blob(["* lib review\n.include \"cell.sp\"\n"])],
+  ]);
+  const curLib = libraryOf({
+    format: 2,
+    entries: ["tb"],
+    units: {
+      tb: { dir: "tb", entry: "main.sp", uses: { cell: "b" } },
+      b: { dir: "b", entry: "cell.sp", definitions: ["cell"] },
+    },
+  }, "/lib", (p) => ({ path: p, name: p.slice(1), files: curFiles }), "rnl-library.json");
+  const curTb = unitSource(curLib, "tb");
+  const curB = unitSource(curLib, "b");
+  const foreignOwner = { path: "/other/m/shared.inc", name: "other/m/shared.inc", files: new Map([["/other/m/shared.inc", () => new Blob([bom97k])]]) };
+  const badSideItem = {
+    path: "/other/m/shared.inc.comment.rnl",
+    name: "other/m/shared.inc.comment.rnl",
+    owner: foreignOwner,
+    read: () => new Blob(["* foreign sidecar\n.include \"shared.inc\"\n"]),
+    source: { path: "/other/m/shared.inc.comment.rnl", name: "other/m/shared.inc.comment.rnl", files: new Map([["/other/m/shared.inc.comment.rnl", () => new Blob(["* foreign sidecar\n.include \"shared.inc\"\n"])]]), fromPool: true },
+  };
+  const extraZ = { path: "/z/shared.inc", name: "z/shared.inc", files: new Map([["/z/shared.inc", () => new Blob([bom97k])]]), fromPool: true };
+
+  const res = prepareProjectFiles(
+    {
+      items: [makePoolItem(otherM), badSideItem, makePoolItem(extraZ, false), makePoolItem(curTb), makePoolItem(curB)],
+      temporary: null,
+      unitReadings: [{
+        id: "b",
+        source: curB,
+        document: {
+          path: "/lib/b/cell.sp",
+          files: [
+            { path: "cell.sp", text: cellText },
+            { path: "/<pool>/other/m/shared.inc", text: "* leaf 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+          ],
+        },
+        poolSourceFor: (p) => (p === "/other/m/shared.inc" ? otherM : null),
+        edits: new Map(),
+      }],
+    },
+    curTb,
+    { path: "/lib/tb/main.sp", files: [{ path: "main.sp", text: mainText }] },
+    () => null,
+  );
+  const paths = res.files.map((f) => f.path).sort();
+  assert.equal(paths.includes("/other/m/shared.inc"), true);
+  assert.equal(paths.includes("/other/m/secret.sp"), false);
+  assert.equal(paths.includes("/other/rnl-library.json"), false);
+  assert.equal(paths.includes("/other/m/shared.inc.comment.rnl"), false);
+  assert.equal(paths.includes("/lib/b/cell.sp.comment.rnl"), true);
+  assert.deepEqual(res.files.find((f) => f.path === "/lib/b/cell.sp.comment.rnl").requires, ["/lib/b/cell.sp"]);
+  assert.deepEqual(res.pool, ["/other/m/shared.inc", "/z/shared.inc", "/lib/tb/main.sp", "/lib/b/cell.sp"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(res.files)), "other/m/shared.inc"), bom13k);
+
+  // 2. Wire prepared metadata into projectSelection: locked bound-unit deps cannot be unchecked,
+  //    while optional extra /z/shared.inc and optional sidecar can be excluded cleanly.
+  const toName = (p) => p.replace(/^\/+/, "");
+  const contents = {
+    entry: toName("/lib/tb/main.sp"),
+    file: null,
+    entries: res.files.map((f) => ({
+      name: toName(f.path),
+      path: f.path,
+      required: f.required,
+      ...(f.requires ? { requires: f.requires.map(toName) } : {}),
+    })),
+    pool: res.pool.map(toName),
+    formats: {},
+    paths: [],
+  };
+  const sel = projectSelection(contents);
+  assert.equal(sel.required.has("other/m/shared.inc"), true);
+  assert.equal(sel.required.has("z/shared.inc"), false);
+  assert.equal(sel.required.has("lib/b/cell.sp.comment.rnl"), false);
+  sel.choose(["other/m/shared.inc", "z/shared.inc", "lib/b/cell.sp.comment.rnl"], false);
+  const snap = sel.snapshot();
+  assert.deepEqual(snap.pool, ["other/m/shared.inc", "lib/tb/main.sp", "lib/b/cell.sp"]);
+  assert.equal(snap.entries.some((e) => e.name === "other/m/shared.inc"), true);
+  assert.equal(snap.entries.some((e) => e.name === "z/shared.inc"), false);
+  assert.equal(snap.entries.some((e) => e.name === "lib/b/cell.sp.comment.rnl"), false);
 });

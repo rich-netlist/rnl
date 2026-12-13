@@ -9,6 +9,36 @@ const canonical = (path) => path.replace(/^\/?<pool>(?=\/)/, "");
 const temporaryPath = (source) => `<temporary>/${source.name || "clipboard.sp"}`;
 const ownerSource = (item) => entrySource(item?.owner ?? item?.source);
 const isFromPoolEntry = (entry) => Boolean(entry?.fromPool && !(entry.files && entry.path && isCommentFile(entry.path)));
+const normalizeDir = (dir) => {
+  const clean = canonical(dir).replaceAll("\\", "/").replace(/\/+$/, "");
+  return /^\/?[A-Za-z]:\//.test(clean) ? clean.toLowerCase() : clean;
+};
+const dirOf = (path) => {
+  const clean = canonical(path).replaceAll("\\", "/");
+  const slash = clean.lastIndexOf("/");
+  return slash >= 0 ? normalizeDir(clean.slice(0, slash)) : "";
+};
+const hasReadingEdit = (edits, path) => (edits instanceof Map ? edits.has(path) : Boolean(edits && Object.hasOwn(edits, path)));
+const getReadingEdit = (edits, path) => (edits instanceof Map ? edits.get(path) : edits?.[path]);
+
+function libraryDirs(unit) {
+  const req = unit?.library?.request?.(unit.id);
+  const searchPaths = (req?.search_paths ?? [])
+    .map(canonical)
+    .filter((d) => !d.startsWith("/<") && !d.startsWith("<"))
+    .map(normalizeDir);
+  const packageDirs = (req?.package_dirs ?? [])
+    .map(canonical)
+    .filter((d) => !d.startsWith("/<") && !d.startsWith("<"))
+    .map(normalizeDir);
+  return { searchPaths, packageDirs };
+}
+
+function inPackageDirs(canon, packageDirs) {
+  if (!packageDirs.length || !/\.rnl$/i.test(canon)) return false;
+  const norm = normalizeDir(canon);
+  return packageDirs.some((d) => norm.startsWith(`${d}/`) && norm.slice(d.length + 1).split("/").length <= 2);
+}
 
 function entryHasOwnFile(entry, ownerEntry, canon) {
   return Boolean(
@@ -56,6 +86,7 @@ export async function resolveCommentTargets(saved, lookup) {
   }
   collect(source);
   collect(sourceOwner);
+  for (const reading of snapshot.unitReadings ?? []) collect(reading?.source);
   for (const item of snapshot.items) {
     if (item.builtin) continue;
     collect(item.source);
@@ -67,6 +98,11 @@ export async function resolveCommentTargets(saved, lookup) {
   }
   const edited = new Map();
   for (const [name, text] of texts) edited.set(canonical(sourcePath(doc, { path: name })), text);
+  for (const reading of snapshot.unitReadings ?? []) {
+    if (reading?.edits instanceof Map) {
+      for (const [path, text] of reading.edits) edited.set(canonical(path), text);
+    }
+  }
   const resolved = new Map();
   for (const [read, { path, entry }] of pending) {
     const owner = confirmed.get(read);
@@ -106,8 +142,8 @@ function sameCommentOwner(ownerOrOwn, targetSource, hasExplicitOwner) {
   return workspaceId(ea) === null && workspaceId(eb) === null && ea.text === undefined && eb.text === undefined;
 }
 
-/** Collect every canonical path owned by the current source's workspace, document, or external manifest. */
-function currentOwnedPaths(items, source, document, sourceOwner = null, usedPool = null) {
+/** Collect every canonical path owned by the current source's workspace, document, bound unit readings, or external manifest. */
+function currentOwnedPaths(items, source, document, sourceOwner = null, usedPool = null, unitReadings = []) {
   const owned = new Set();
   for (const root of [entrySource(source), entrySource(sourceOwner)]) {
     if (!root || root.temporary) continue;
@@ -123,6 +159,21 @@ function currentOwnedPaths(items, source, document, sourceOwner = null, usedPool
     const full = sourcePath(document, file);
     const canon = canonical(full);
     if (!isPoolPath(full) && !usedPool?.has(canon)) owned.add(canon);
+  }
+  for (const reading of unitReadings ?? []) {
+    const unitRoot = entrySource(reading?.source);
+    if (unitRoot && !unitRoot.temporary) {
+      for (const [path] of ownFolderEntries(unitRoot.files)) {
+        const canon = canonical(path);
+        if (!usedPool?.has(canon)) owned.add(canon);
+      }
+      if (unitRoot.path) owned.add(canonical(unitRoot.path));
+    }
+    for (const file of reading?.document?.files ?? []) {
+      const full = sourcePath(reading.document, file);
+      const canon = canonical(full);
+      if (!isPoolPath(full) && !canon.startsWith("<bundled>") && !usedPool?.has(canon)) owned.add(canon);
+    }
   }
   for (const item of items) {
     owned.add(canonical(item.path));
@@ -160,15 +211,15 @@ function isCurrentItem(item, currentUnit, currentWorkspaces, currentEntries) {
 }
 
 /**
- * Resolve every pool dependency actually read by `document` — both `/<pool>/...` prefixed paths
- * and unprefixed pool dependencies of a `fromPool` entry (opened via Files after Include Files) —
- * preserving its exact provider source and pool item when unambiguous. Ordinary non-`fromPool`
- * entries keep unprefixed paths owned by their own collection. Throws when multiple distinct pool
- * providers exist and `poolSourceFor` cannot disambiguate which one built `document`.
+ * Resolve every pool dependency actually read by `document` or any reachable visited bound unit
+ * in `unitReadings` — both `/<pool>/...` prefixed paths and unprefixed pool dependencies of a
+ * `fromPool` entry or disk-backed bound unit — preserving its exact provider source and pool item
+ * when unambiguous. Ordinary non-`fromPool` entries keep unprefixed paths owned by their own
+ * collection. Throws when multiple distinct pool providers exist and `poolSourceFor` cannot
+ * disambiguate which one built the reading, or when two readings disagree on provider at one path.
  */
-function resolveUsedPool(items, source, document, poolSourceFor, sourceOwner = null) {
+function resolveUsedPool(items, source, document, poolSourceFor, sourceOwner = null, unitReadings = []) {
   const used = new Map(); // canonical path -> { source, item, singleFile }
-  if (!document) return used;
   const entry = entrySource(source);
   const ownerEntry = entrySource(sourceOwner);
   const allowUnprefixed = isFromPoolEntry(entry);
@@ -176,60 +227,33 @@ function resolveUsedPool(items, source, document, poolSourceFor, sourceOwner = n
     candidate && (sameProvider(candidate, entry) || (ownerEntry && sameProvider(candidate, ownerEntry)))
   );
 
-  for (const [index, file] of document.files.entries()) {
-    const full = index === 0 && source?.temporary ? temporaryPath(source) : sourcePath(document, file);
-    const prefixed = isPoolPath(full);
-    if (!prefixed && (index === 0 || !allowUnprefixed)) continue;
-    const canon = canonical(full);
-    if (canon.startsWith("<bundled>") || used.has(canon)) continue;
-    const resolved = poolSourceFor?.(canon) ?? null;
-    const matches = items.filter((item) => canonical(item.path) === canon);
-
-    if (!prefixed) {
-      const ownFile = entryHasOwnFile(entry, ownerEntry, canon);
-      if (resolved) {
-        if (ownedByCurrent(resolved)) continue;
-        if (ownFile && Object.hasOwn(entry?.snapshot ?? {}, canon)) continue;
-        const target = entrySource(resolved);
-        const item = matches.find((i) => i.source === resolved)
-          ?? matches.find((i) => entrySource(i.source) === target)
-          ?? null;
-        used.set(canon, {
-          source: item?.source ?? resolved,
-          item,
-          singleFile: Boolean(unitOf(resolved) || unitOf(item?.source)),
-        });
-        continue;
-      }
-      if (ownFile || !matches.length) continue;
-      const unique = [];
-      for (const m of matches) {
-        if (!unique.some((u) => sameProvider(ownerSource(u), ownerSource(m)))) unique.push(m);
-      }
-      if (unique.length > 1) {
+  const recordHit = (canon, next) => {
+    const prev = used.get(canon);
+    if (prev) {
+      if (prev.source && next.source && !sameProvider(prev.source, next.source)) {
         throw new Error(`Conflicting library files at ${canon}.`);
       }
-      const item = unique[0];
-      if (ownedByCurrent(ownerSource(item))) continue;
       used.set(canon, {
-        source: item.source,
-        item,
-        singleFile: Boolean(unitOf(ownerSource(item)) || unitOf(item.source)),
+        source: prev.source ?? next.source,
+        item: prev.item ?? next.item,
+        singleFile: prev.singleFile && next.singleFile,
       });
-      continue;
+      return;
     }
+    used.set(canon, next);
+  };
 
+  const resolveMatch = (canon, resolved, matches) => {
     if (resolved) {
       const target = entrySource(resolved);
       const item = matches.find((i) => i.source === resolved)
         ?? matches.find((i) => entrySource(i.source) === target)
         ?? null;
-      used.set(canon, {
+      return {
         source: item?.source ?? resolved,
         item,
         singleFile: Boolean(unitOf(resolved) || unitOf(item?.source)),
-      });
-      continue;
+      };
     }
     const unique = [];
     for (const m of matches) {
@@ -239,12 +263,75 @@ function resolveUsedPool(items, source, document, poolSourceFor, sourceOwner = n
       throw new Error(`Conflicting library files at ${canon}.`);
     }
     const item = unique[0] ?? null;
-    used.set(canon, {
+    return {
       source: item?.source ?? null,
       item,
       singleFile: Boolean(item && (unitOf(ownerSource(item)) || unitOf(item.source))),
-    });
+    };
+  };
+
+  if (document) {
+    for (const [index, file] of document.files.entries()) {
+      const full = index === 0 && source?.temporary ? temporaryPath(source) : sourcePath(document, file);
+      const prefixed = isPoolPath(full);
+      if (!prefixed && (index === 0 || !allowUnprefixed)) continue;
+      const canon = canonical(full);
+      if (canon.startsWith("<bundled>")) continue;
+      const resolved = poolSourceFor?.(canon) ?? null;
+      const matches = items.filter((item) => canonical(item.path) === canon);
+
+      if (!prefixed) {
+        const ownFile = entryHasOwnFile(entry, ownerEntry, canon);
+        if (resolved) {
+          if (ownedByCurrent(resolved)) continue;
+          if (ownFile && Object.hasOwn(entry?.snapshot ?? {}, canon)) continue;
+          recordHit(canon, resolveMatch(canon, resolved, matches));
+          continue;
+        }
+        if (ownFile || !matches.length) continue;
+        const next = resolveMatch(canon, null, matches);
+        if (next.item && ownedByCurrent(ownerSource(next.item))) continue;
+        if (next.item) recordHit(canon, next);
+        continue;
+      }
+
+      recordHit(canon, resolveMatch(canon, resolved, matches));
+    }
   }
+
+  for (const reading of unitReadings ?? []) {
+    const unitDoc = reading?.document;
+    if (!unitDoc?.files?.length) continue;
+    const unitEntry = entrySource(reading.source);
+    const ownedByUnit = (candidate) => Boolean(
+      candidate && (sameProvider(candidate, unitEntry) || ownedByCurrent(candidate))
+    );
+    for (const [index, file] of unitDoc.files.entries()) {
+      const full = sourcePath(unitDoc, file);
+      const prefixed = isPoolPath(full);
+      const canon = canonical(full);
+      if (canon.startsWith("<bundled>")) continue;
+      const resolved = reading.poolSourceFor?.(canon) ?? null;
+      const matches = items.filter((item) => canonical(item.path) === canon);
+
+      if (prefixed) {
+        recordHit(canon, resolveMatch(canon, resolved, matches));
+        continue;
+      }
+      if (index === 0) continue;
+      if (resolved) {
+        if (!ownedByUnit(resolved)) recordHit(canon, resolveMatch(canon, resolved, matches));
+        continue;
+      }
+      const unitOwnsFile = Boolean(unitEntry?.files && !unitEntry.temporary && unitEntry.files.has(canon));
+      if (unitOwnsFile || !matches.length) continue;
+      const next = resolveMatch(canon, null, matches);
+      if (next.item && !ownedByUnit(ownerSource(next.item))) {
+        recordHit(canon, next);
+      }
+    }
+  }
+
   return used;
 }
 
@@ -312,7 +399,7 @@ function temporaryReader(temporary) {
  *   re-bind to a same-named B; valid non-conflicting pairs stay complete with `requires`.
  */
 function planProjectFiles(
-  { items = [], temporary = null, sourceOwner = null, poolSourceFor = null, resolvedComments = null } = {},
+  { items = [], temporary = null, sourceOwner = null, poolSourceFor = null, resolvedComments = null, unitReadings = [] } = {},
   source,
   document,
   editedText = () => null,
@@ -325,7 +412,7 @@ function planProjectFiles(
   const currentWorkspaces = new Set([workspaceId(entry), workspaceId(ownerEntry)].filter((id) => id !== null));
   const currentEntries = new Set([entry, ownerEntry].filter(Boolean));
 
-  const usedPool = resolveUsedPool(items, source, document, poolSourceFor, sourceOwner);
+  const usedPool = resolveUsedPool(items, source, document, poolSourceFor, sourceOwner, unitReadings);
   const usedItems = new Set([...usedPool.values()].map((u) => u.item).filter(Boolean));
 
   const current = [];
@@ -350,7 +437,7 @@ function planProjectFiles(
     }
   }
 
-  const ownedPaths = source ? currentOwnedPaths(current, source, document, ownerEntry, usedPool) : new Set();
+  const ownedPaths = source ? currentOwnedPaths(current, source, document, ownerEntry, usedPool, unitReadings) : new Set();
   const nonCommentCandidates = candidates.filter((item) => !isCommentFile(canonical(item.path)));
   const commentCandidates = candidates.filter((item) => isCommentFile(canonical(item.path)));
 
@@ -432,7 +519,8 @@ function planProjectFiles(
     } else {
       const original = !rowSource?.temporary ? rowSource?.files?.get(item.path) : null;
       const fromDisk = !original && !item.read && readPath ? () => readPath(item.path) : null;
-      add(path, original || item.read || fromDisk, { original: Boolean(original || fromDisk), owned, required, source: rowSource });
+      const rawReader = Boolean(original || fromDisk || (rowSource?.machineFile && item.read));
+      add(path, original || item.read || fromDisk, { original: rawReader, owned, required, source: rowSource });
     }
   };
 
@@ -465,6 +553,9 @@ function planProjectFiles(
   for (const root of [ownerEntry, entry]) {
     if (root && !root.temporary) addNonCommentFolder(root.files, root, true);
   }
+  for (const reading of unitReadings ?? []) {
+    if (reading?.source && !reading.source.temporary) addNonCommentFolder(reading.source.files, reading.source, true);
+  }
   for (const item of currentNonComment) {
     if (!item.source?.temporary) addNonCommentFolder(item.source?.files, item.source, true);
   }
@@ -482,40 +573,198 @@ function planProjectFiles(
     });
   }
 
-  // 4. Overlay non-comment document files first so every target netlist source is settled before
-  // validating comment ownership across the entire archive.
+  // 4. Overlay non-comment document files (main entry and reachable visited bound units) first so
+  // every target netlist source is settled before validating comment ownership across the archive.
   const entryCanon = document?.files?.[0]
     ? (source?.temporary ? temporaryPath(source) : canonical(sourcePath(document, document.files[0])))
     : (source?.temporary ? temporaryPath(source) : (entry?.path ? canonical(entry.path) : (entry?.name ? canonical(`/${entry.name}`) : null)));
+  const docPaths = new Map();
   const docReferenced = [];
+  const unitReferenced = new Map(); // unit entry canon -> Set<dep canon>
+  const unitEntries = new Set();
   const docCommentFiles = [];
   const docRequiredComments = new Set();
+  const promotedSearchPaths = new Map(); // canon -> lowest search_paths index
+  const promotedUnitPool = new Set();
   if (entryCanon && isCommentFile(entryCanon)) docRequiredComments.add(entryCanon);
   if (source?.view && isCommentFile(canonical(source.view))) docRequiredComments.add(canonical(source.view));
 
+  const unitOwnReader = (unitSrc, canon) => {
+    if (unitSrc?.files && !unitSrc.temporary) return unitSrc.files.get(canon) ?? null;
+    if (!unitSrc?.files && readPath && !canon.startsWith("<")) return () => readPath(canon);
+    return null;
+  };
+
   if (document) {
-    const docPaths = new Map();
+    const mainCanons = [];
     for (const [index, file] of document.files.entries()) {
       const path = index === 0 && source?.temporary ? temporaryPath(source) : sourcePath(document, file);
       const canon = canonical(path);
+      mainCanons.push({ path, canon });
       const text = editedText(file.path) ?? file.text;
       if (docPaths.has(canon) && docPaths.get(canon) !== text) {
         throw new Error(`Conflicting document files at ${canon}.`);
       }
       docPaths.set(canon, text);
       if (index > 0 && !canon.startsWith("<bundled>")) docReferenced.push(canon);
+      const fromUsedPool = isPoolPath(path) || usedPool.has(canon);
+      const edited = text !== file.text || Object.hasOwn(otherEdits, file.path);
       if (isCommentFile(canon)) {
         docRequiredComments.add(canon);
-        docCommentFiles.push({ file, path, canon, text });
+        const poolSrc = isPoolPath(path) ? usedPool.get(canon)?.source : null;
+        const explicit = canon === entryCanon && ownerEntry && ownerEntry !== entry ? ownerEntry : null;
+        docCommentFiles.push({
+          file,
+          path,
+          canon,
+          text,
+          edited,
+          fromUsedPool: isPoolPath(path),
+          ownerSource: poolSrc ?? entry,
+          explicitOwner: explicit,
+        });
         continue;
       }
-      const fromUsedPool = isPoolPath(path) || usedPool.has(canon);
       const hasOwnRaw = fromUsedPool ? raw.has(canon) : currentRaw.has(canon);
       const fileSource = files.get(canon)?.source ?? (fromUsedPool ? usedPool.get(canon)?.source : null) ?? entry;
-      if (!hasOwnRaw || text !== file.text || Object.hasOwn(otherEdits, file.path)) {
+      if (!hasOwnRaw || edited) {
         add(path, () => text, { original: false, owned: true, required: true, source: fileSource });
       } else {
         markRequired(canon);
+      }
+    }
+
+    // If the current entry belongs to a format-2 library with searchPaths/packageDirs, promote any
+    // non-pool files resolved from those directories (and their transitive includes) into `pool`
+    // so format-1 reopen can still find them without format-2 searchPaths.
+    if (currentUnit && document.files.length > 1) {
+      const { searchPaths, packageDirs } = libraryDirs(currentUnit);
+      const entryDir = entryCanon ? dirOf(entryCanon) : null;
+      const seenIdx = new Set();
+      const queue = [];
+      for (let i = 1; i < mainCanons.length; i++) {
+        const { path, canon } = mainCanons[i];
+        if (canon.startsWith("<bundled>") || isCommentFile(canon) || isPoolPath(path) || usedPool.has(canon)) continue;
+        const searchIdx = entryDir !== null && dirOf(canon) === entryDir ? -1 : searchPaths.indexOf(dirOf(canon));
+        if (searchIdx >= 0) {
+          const prevIdx = promotedSearchPaths.get(canon);
+          if (prevIdx === undefined || searchIdx < prevIdx) promotedSearchPaths.set(canon, searchIdx);
+          seenIdx.add(i);
+          queue.push(i);
+        } else if (inPackageDirs(canon, packageDirs)) {
+          promotedUnitPool.add(canon);
+          seenIdx.add(i);
+          queue.push(i);
+        }
+      }
+      const outlineFiles = document.outline?.files ?? document.files;
+      for (let head = 0; head < queue.length; head++) {
+        const u = queue[head];
+        for (const link of outlineFiles[u]?.includes ?? []) {
+          const v = link?.file;
+          if (typeof v !== "number" || v <= 0 || v >= mainCanons.length || seenIdx.has(v)) continue;
+          seenIdx.add(v);
+          const { path, canon } = mainCanons[v];
+          if (canon.startsWith("<bundled>") || isPoolPath(path) || usedPool.has(canon)) continue;
+          if (!promotedSearchPaths.has(canon)) promotedUnitPool.add(canon);
+          queue.push(v);
+        }
+      }
+    }
+  }
+
+  for (const reading of unitReadings ?? []) {
+    const unitDoc = reading?.document;
+    if (!unitDoc?.files?.length) continue;
+    const unitSrc = reading.source ?? entry;
+    const readingUnit = unitOf(unitSrc) ?? currentUnit;
+    const { searchPaths } = libraryDirs(readingUnit);
+    const unitEdits = reading.edits;
+    const unitEntryCanon = canonical(sourcePath(unitDoc, unitDoc.files[0]));
+    unitEntries.add(unitEntryCanon);
+    if (!unitReferenced.has(unitEntryCanon)) unitReferenced.set(unitEntryCanon, new Set());
+    const unitDeps = unitReferenced.get(unitEntryCanon);
+
+    for (const [index, file] of unitDoc.files.entries()) {
+      const path = sourcePath(unitDoc, file);
+      const canon = canonical(path);
+      if (canon.startsWith("<bundled>")) continue;
+      const edited = hasReadingEdit(unitEdits, canon);
+      const text = edited ? getReadingEdit(unitEdits, canon) : file.text;
+      if (docPaths.has(canon) && docPaths.get(canon) !== text) {
+        throw new Error(`Conflicting document files at ${canon}.`);
+      }
+      docPaths.set(canon, text);
+      if (index > 0 && canon !== unitEntryCanon) unitDeps.add(canon);
+
+      const prefixed = isPoolPath(path);
+      const poolResolved = reading.poolSourceFor?.(canon) ?? null;
+      const poolInfo = usedPool.get(canon) ?? null;
+      const unitOwnsFile = Boolean(unitSrc?.files && !unitSrc.temporary && unitSrc.files.has(canon));
+      const fromUsedPool = prefixed
+        || Boolean(poolResolved && !sameProvider(poolResolved, unitSrc))
+        || Boolean(!unitOwnsFile && poolInfo && !sameProvider(poolInfo.source, unitSrc));
+
+      if (!fromUsedPool && poolInfo?.source && !sameProvider(poolInfo.source, unitSrc)) {
+        throw new Error(`Conflicting library files at ${canon}.`);
+      }
+
+      if (isCommentFile(canon)) {
+        docRequiredComments.add(canon);
+        const commentSrc = fromUsedPool ? (poolResolved ?? poolInfo?.source ?? files.get(canon)?.source) : unitSrc;
+        docCommentFiles.push({
+          file,
+          path,
+          canon,
+          text,
+          edited,
+          fromUsedPool,
+          ownerSource: commentSrc,
+          explicitOwner: null,
+        });
+        if (!fromUsedPool && index > 0) promotedUnitPool.add(canon);
+        continue;
+      }
+
+      if (fromUsedPool) {
+        const fileSource = files.get(canon)?.source ?? poolResolved ?? poolInfo?.source ?? unitSrc;
+        const hasRaw = raw.has(canon);
+        if (!hasRaw || edited) {
+          add(canon, () => text, { original: false, owned: false, required: true, source: fileSource });
+        } else {
+          markRequired(canon);
+          const existing = files.get(canon);
+          if (existing && !existing.source && fileSource) existing.source = fileSource;
+        }
+      } else {
+        let hasRaw = currentRaw.has(canon);
+        if (!hasRaw && !edited) {
+          const ownRead = unitOwnReader(unitSrc, canon);
+          if (ownRead) {
+            add(canon, ownRead, { original: true, owned: true, required: true, source: unitSrc });
+            hasRaw = true;
+          }
+        }
+        if (edited || !hasRaw) {
+          add(canon, () => text, { original: false, owned: true, required: true, source: unitSrc });
+        } else {
+          markRequired(canon);
+          const existing = files.get(canon);
+          if (existing && (!existing.source || sameProvider(existing.source, unitSrc))) {
+            existing.source = unitSrc;
+          }
+        }
+        // Reopening loads a visited bound unit from /<pool>/..., so its relative and searchPaths
+        // dependencies must also be in `pool`: searchPaths hits before unit-relative siblings.
+        if (index > 0) {
+          const searchIdx = searchPaths.indexOf(dirOf(canon));
+          if (searchIdx >= 0) {
+            const prevIdx = promotedSearchPaths.get(canon);
+            if (prevIdx === undefined || searchIdx < prevIdx) promotedSearchPaths.set(canon, searchIdx);
+          } else {
+            promotedUnitPool.add(canon);
+          }
+        }
       }
     }
   }
@@ -599,18 +848,16 @@ function planProjectFiles(
     if (resolved) file.read = resolved.read;
   }
 
-  // Validate and overlay any comment files present directly in `document.files` or as `source` itself.
-  for (const { file, path, canon, text } of docCommentFiles) {
+  // Validate and overlay any comment files present directly in `document.files`, `unitReadings`, or as `source` itself.
+  for (const { path, canon, text, edited, fromUsedPool, ownerSource: commentSrc, explicitOwner } of docCommentFiles) {
     if (!files.has(canon)) {
-      const poolSrc = isPoolPath(path) ? usedPool.get(canon)?.source : null;
-      const explicit = canon === entryCanon && ownerEntry && ownerEntry !== entry ? ownerEntry : null;
-      const verdict = validateComment(canon, poolSrc ?? entry, explicit, true);
+      const verdict = validateComment(canon, commentSrc, explicitOwner, true);
       if (verdict.target) commentTargets.set(canon, verdict.target);
     }
-    const hasOwnRaw = isPoolPath(path) ? raw.has(canon) : currentRaw.has(canon);
-    const fileSource = files.get(canon)?.source ?? (isPoolPath(path) ? usedPool.get(canon)?.source : null) ?? entry;
-    if (!hasOwnRaw || text !== file.text || Object.hasOwn(otherEdits, file.path)) {
-      add(path, () => text, { original: false, owned: true, required: true, source: fileSource });
+    const hasOwnRaw = fromUsedPool ? raw.has(canon) : currentRaw.has(canon);
+    const fileSource = files.get(canon)?.source ?? commentSrc ?? entry;
+    if (!hasOwnRaw || edited) {
+      add(path, () => text, { original: false, owned: !fromUsedPool, required: true, source: fileSource });
     } else {
       markRequired(canon);
     }
@@ -622,20 +869,27 @@ function planProjectFiles(
   }
 
   // 6. Apply can remove an include without discarding its unsaved buffer. Export its edits too,
-  // provided that the file still belongs to this Library snapshot.
+  // provided that the file still belongs to this Library snapshot and was not already read under
+  // its verified reading (avoiding detached pool drafts shadowing a same-path owned file).
   const present = new Set(document?.files.map((file) => file.path));
   if (document) for (const [path, text] of Object.entries(otherEdits)) {
     if (present.has(path)) continue;
     const full = sourcePath(document, { path });
     const canon = canonical(full);
+    if (docPaths.has(canon)) continue;
     if (files.has(canon)) add(full, () => text, { original: false, owned: true, required: false, source: files.get(canon).source });
   }
 
-  // 7. Mark entry, active view, paired comment owner (when viewing a comment file), and format-2 library integrity files required.
+  // 7. Mark entry, active view, paired comment owner (when viewing a comment file), reachable
+  // visited bound units, and format-2 library integrity files required.
   markRequired(entryCanon);
   if (source?.view) markRequired(source.view);
   if (ownerEntry && ownerEntry !== entry && ownerEntry.path) {
     markRequired(ownerEntry.path);
+  }
+  for (const unitEntryCanon of unitEntries) markRequired(unitEntryCanon);
+  for (const deps of unitReferenced.values()) {
+    for (const dep of deps) markRequired(dep);
   }
   const libInfo = libraryRequiredPaths(currentUnit, files);
   for (const path of libInfo.required) markRequired(path);
@@ -654,6 +908,19 @@ function planProjectFiles(
         if (!files.has(dep)) throw new Error(`Missing project dependency ${dep}.`);
         deps.add(dep);
       }
+      for (const dep of unitEntries) {
+        if (dep === file.path) continue;
+        if (!files.has(dep)) throw new Error(`Missing project dependency ${dep}.`);
+        deps.add(dep);
+      }
+    }
+    const unitDeps = unitReferenced.get(file.path);
+    if (unitDeps) {
+      for (const dep of unitDeps) {
+        if (dep === file.path) continue;
+        if (!files.has(dep)) throw new Error(`Missing project dependency ${dep}.`);
+        deps.add(dep);
+      }
     }
     if (isCommentFile(file.path)) {
       const target = commentTargets.get(file.path);
@@ -665,8 +932,10 @@ function planProjectFiles(
     if (deps.size) file.requires = [...deps];
   }
 
-  // 9. Preserve exact original pool order for all selected items, and ensure every actively-used
-  // `<pool>/...` dependency is present in both `items` and `pool` even if its row was absent/evicted.
+  // 9. Preserve exact original pool order for all selected items, ensure every actively-used
+  // `<pool>/...` dependency is present in both `items` and `pool`, and append promoted library
+  // `searchPaths` dependencies (in manifest search order) ahead of unit-relative dependencies so
+  // reopened bound units resolve both relative and searchPaths includes faithfully.
   const keptSet = new Set([...currentNonComment, ...usedPoolNonComment, ...otherNonComment, ...keptCommentItems]);
   const selected = items.filter((item) => keptSet.has(item));
   const selectedPaths = new Set(selected.map((item) => canonical(item.path)));
@@ -682,10 +951,15 @@ function planProjectFiles(
     else selected.push(...extraPoolItems);
   }
   const pool = [];
-  for (const item of selected) {
-    const canon = canonical(item.path);
+  const addPool = (canon) => {
     if (files.has(canon) && !pool.includes(canon)) pool.push(canon);
-  }
+  };
+  for (const item of selected) addPool(canonical(item.path));
+  const orderedSearchPaths = [...promotedSearchPaths.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .map(([canon]) => canon);
+  for (const canon of orderedSearchPaths) addPool(canon);
+  for (const canon of promotedUnitPool) addPool(canon);
 
   return {
     items: selected,
@@ -709,9 +983,9 @@ export function prepareProjectFiles(snapshot, source, document, editedText = () 
  * Partition Library items for exporting `source`, sharing the same unified ownership and pool
  * resolution as `prepareProjectFiles`.
  */
-export function selectProjectItems(items, source, document = null, sourceOwner = null, poolSourceFor = null) {
+export function selectProjectItems(items, source, document = null, sourceOwner = null, poolSourceFor = null, unitReadings = []) {
   if (!source) return { current: [], other: items.slice(), selected: items.slice() };
-  const { items: selected, partition } = planProjectFiles({ items, temporary: null, sourceOwner, poolSourceFor }, source, document, () => null);
+  const { items: selected, partition } = planProjectFiles({ items, temporary: null, sourceOwner, poolSourceFor, unitReadings }, source, document, () => null);
   return { current: partition.current, other: partition.other, selected };
 }
 
