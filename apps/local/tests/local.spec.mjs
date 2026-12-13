@@ -456,6 +456,7 @@ test("saving text typed during a comment save requires resolving the conflict an
   await expect(page.locator("dialog.dialog")).toHaveCount(0);
   await page.evaluate(() => window.viewer.command("discard-edits"));
   await page.getByRole("dialog", { name: "Discard Changes" }).getByRole("button", { name: "Discard Changes" }).click();
+  await expect(page.locator("#source .editor")).toHaveCount(0);
   expect(await page.evaluate(async (path) => {
     const { changes, textOf } = await import("./edits.js");
     return { ...window.viewer.edits, applied: changes(true), text: textOf(path) };
