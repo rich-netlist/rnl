@@ -6,8 +6,9 @@
 //   GET  /rnl-solver/table  what `rnl solver-defaults --json` prints: the table of the solver's settings
 //                           (docs/solver-settings-table.md), which the page's settings dialog is drawn from
 //   POST /rnl-solver/check  {"config"}  ->  what `rnl solve --check --json` prints of those settings, with no file
-//   POST /rnl-solver/solve  {"entry", "files", "pool", "package_dirs", "search_paths", "auto_include", "library_prefix",
-//                            "library_edits", "formats", "config", "timeall", "level", "file", "respace"}  ->  {"document", "report", "files"}
+//   POST /rnl-solver/solve  {"entry", "files", "pool", "package_dirs", "search_paths", "auto_include", "include_std", "library_prefix",
+//                            "library_edits", "formats", "bindings", "leaves", "config", "timeall", "level", "file", "respace"}
+//                           -> {"document", "report", "files"}
 //     The files and how they are searched are those of the page's build request: `rnl preview --request` reads them
 //     as the core reads them for every viewer (the pool first, then the PATH folders, and Auto Include), so the solve
 //     finds what the build found. "formats": the format set for each file by its path, such as "spectre", as the page
@@ -137,11 +138,15 @@ export async function solve({ rnl, prefix = [], work, request, defaults, signal,
     const solveRequest = { entry, files: sent, pool: paths(pool), package_dirs: paths(package_dirs), search_paths: paths(search_paths),
       auto_include: auto_include === true, library_prefix: typeof library_prefix === "string" ? library_prefix : "",
       library_edits: texts(library_edits), formats: Object.fromEntries(named),
+      // Keep the unit's bindings and its intentionally external subcircuits in the same in-memory workspace.
+      ...(Array.isArray(request.bindings) ? { bindings: request.bindings, leaves: paths(request.leaves) } : {}),
       // (the file the level is written in, as the document names it: read by `--request` with `--level`)
       ...(typeof file === "string" && file !== "" ? { file } : {}) };
     await writeFile(join(dir, "request.json"), JSON.stringify(solveRequest));
     const solverConfig = joinConfig(defaults, config);
     const common = ["request.json", "--request"];
+    // preview takes this option on the command line. Omission keeps its default and explicit references.
+    if (request.include_std === true) common.push("--include-std");
     if (solverConfig) common.push("--solver-config", solverConfig);
     if (typeof level === "string" && level !== "") common.push("--level", level);
     if (timeall !== null) common.push("--timeall", String(timeall));

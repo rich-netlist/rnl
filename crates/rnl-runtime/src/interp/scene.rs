@@ -435,6 +435,91 @@ pub(crate) fn added_terminals(letter: char) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Borrowed or shared context carried across an iterative set/selection evaluation stack.
+#[derive(Clone)]
+enum InputCtx<'a> {
+    None,
+    Borrowed(&'a Ctx),
+    Owned(Rc<Ctx>),
+}
+
+impl<'a> InputCtx<'a> {
+    fn from_opt(ctx: Option<&'a Ctx>) -> Self {
+        match ctx {
+            Some(c) => InputCtx::Borrowed(c),
+            None => InputCtx::None,
+        }
+    }
+
+    fn as_deref(&self) -> Option<&Ctx> {
+        match self {
+            InputCtx::None => None,
+            InputCtx::Borrowed(c) => Some(c),
+            InputCtx::Owned(c) => Some(c),
+        }
+    }
+}
+
+enum InputGoal<'a> {
+    Items(ObjId, InputCtx<'a>),
+    Flatten(ObjId, InputCtx<'a>, bool),
+    Select(ObjId, InputCtx<'a>),
+}
+
+type SelectCacheEntry = ((ObjId, usize), Vec<(bool, ObjId, Rc<Ctx>)>);
+
+enum InputFrame<'a> {
+    RoleView {
+        obj: ObjId,
+        view: Box<super::conversions::RoleInput>,
+    },
+    Plain {
+        key: (ObjId, usize),
+        ctx: InputCtx<'a>,
+        mods: Vec<(bool, ObjId, Rc<Ctx>)>,
+        items: Vec<(ObjId, bool)>,
+        item_deps: Vec<Vec<ObjId>>,
+        idx: usize,
+        cur_deps: Vec<ObjId>,
+        out: Vec<InputMember>,
+    },
+    UnionSource {
+        key: (ObjId, usize),
+        ctx: InputCtx<'a>,
+        mods: Vec<(bool, ObjId, Rc<Ctx>)>,
+    },
+    UnionExpand {
+        key: (ObjId, usize),
+        ctx: InputCtx<'a>,
+        mods: Vec<(bool, ObjId, Rc<Ctx>)>,
+        members: Vec<InputMember>,
+        cur_deps: Vec<ObjId>,
+        seen: HashSet<ObjId>,
+        out: Vec<InputMember>,
+    },
+    SelectPool {
+        obj: ObjId,
+        cache_entry: Option<SelectCacheEntry>,
+        ctx: InputCtx<'a>,
+        filter_failed: bool,
+    },
+    Mods {
+        key: (ObjId, usize),
+        ctx: InputCtx<'a>,
+        mods: Vec<(bool, ObjId, Rc<Ctx>)>,
+        idx: usize,
+        base: Vec<InputMember>,
+    },
+    Flatten {
+        ctx: InputCtx<'a>,
+        expand_scene_value: bool,
+        initialized: bool,
+        pending: Vec<InputMember>,
+        cur_deps: Vec<ObjId>,
+        out: Vec<InputMember>,
+    },
+}
+
 impl Interp<'_> {
     // ------------------------------------------------------------------ the scene of a level
 
@@ -1380,21 +1465,17 @@ impl Interp<'_> {
         phase: usize,
         ctx: Option<&Ctx>,
     ) -> Vec<InputMember> {
-        let mut out = Vec::new();
-        for member in self.input_items(s, obj, phase, ctx) {
-            if self.is_empty_node(member.object) {
-                continue;
-            }
-            if self.is_set(member.object) {
-                for mut child in self.flatten_inputs(s, member.object, phase, ctx) {
-                    child.depend_on(&member.dependencies);
-                    out.push(child);
-                }
-            } else {
-                out.push(member);
-            }
-        }
-        out
+        self.eval_input_stack(s, phase, InputGoal::Flatten(obj, InputCtx::from_opt(ctx), false))
+    }
+
+    pub(crate) fn scene_input_members_iter(
+        &mut self,
+        s: SceneId,
+        obj: ObjId,
+        phase: usize,
+        ctx: Option<&Ctx>,
+    ) -> Vec<InputMember> {
+        self.eval_input_stack(s, phase, InputGoal::Flatten(obj, InputCtx::from_opt(ctx), true))
     }
 
     /// Members of a set one level deep: references to sets are spread, written `{…}` stay.
@@ -1403,133 +1484,448 @@ impl Interp<'_> {
     }
 
     pub(super) fn input_items(&mut self, s: SceneId, obj: ObjId, phase: usize, ctx: Option<&Ctx>) -> Vec<InputMember> {
-        if self.is_empty_node(obj) {
-            return Vec::new();
-        }
-        if let Some(view) =
-            self.role_inputs.get(&obj).cloned().filter(|view| view.collection && view.resolved.is_none())
-        {
-            if let Some(cached) = self.scenes[s].items_cache.get(&(obj, phase)) {
-                return cached.clone();
-            }
-            let mut members = self.input_items(s, view.source, phase, ctx);
-            for member in &mut members {
-                let collection = self.is_set(member.object);
-                member.object = self
-                    .role_input(member.object, &Some(view.kinds.clone()), &view.role, collection, &view.site, view.off)
-                    .expect("pre-symbol input view");
-                if let Some(child) = self.role_inputs.get_mut(&member.object) {
-                    child.allow_set = true;
-                }
-            }
-            self.scenes[s].items_cache.insert((obj, phase), members.clone());
-            return members;
-        }
-        self.materialize_constraint(obj);
-        if obj == LEVEL {
-            return vec![InputMember::plain(self.scenes[s].levelobj)];
-        }
-        if !self.is_set(obj) {
-            if ctx.is_some_and(|ctx| self.foreign_body_object(obj, ctx)) {
-                return Vec::new();
-            }
-            return vec![InputMember::plain(obj)];
-        }
-        if self.set(obj).reach_site.is_some() {
-            let reach = self.set_reach(s, obj, &mut HashSet::new());
-            if reach.selected && !reach.reaches {
-                return Vec::new();
-            }
-        }
-        let key = (obj, phase);
-        if let Some(v) = self.scenes[s].items_cache.get(&key) {
-            return v
-                .iter()
-                .filter(|member| !ctx.is_some_and(|ctx| self.foreign_body_object(member.object, ctx)))
-                .cloned()
-                .collect();
-        }
-        if self.scenes[s].busy.contains(&key) {
-            // the statement that would close a cycle of sets in a level fails (5.2.2), so a set
-            // never comes back to itself; this only guards against it
-            return Vec::new();
-        }
-        self.scenes[s].busy.insert(key);
-        // this scene's edits as they are now, in the order of writing, where of the segments of
-        // one pipe the later is later (5.5); the edits of the other scenes are not looked at
-        let mods: Vec<(bool, ObjId, Rc<Ctx>)> = {
-            let sd = self.set(obj);
-            let mut ks = sd.mods_by_scene.get(&Some(s)).cloned().unwrap_or_default();
-            ks.sort_by_cached_key(|&k| order_pos(&sd.mods[k].pos, &sd.mods[k].ctx.segments));
-            ks.into_iter().map(|k| (sd.mods[k].add, sd.mods[k].source, sd.mods[k].ctx.clone())).collect()
-        };
-        let mut base: Vec<InputMember> = match &self.set(obj).kind {
-            SetKind::Constraints { members, .. } => members.iter().copied().map(InputMember::plain).collect(),
-            SetKind::Select { .. } => self.select(s, obj, phase, ctx).into_iter().map(InputMember::plain).collect(),
-            SetKind::Gen { by_scene } => {
-                if phase >= 5 {
-                    by_scene.get(&s).into_iter().flatten().copied().map(InputMember::plain).collect()
-                } else {
-                    Vec::new()
-                }
-            }
-            &SetKind::Union { source } => {
-                let mut seen = HashSet::new();
-                let mut out = Vec::new();
-                for m in self.input_items(s, source, phase, ctx) {
-                    let xs = if self.is_set(m.object) && !self.set(m.object).explicit {
-                        self.input_items(s, m.object, phase, ctx)
-                            .into_iter()
-                            .map(|mut child| {
-                                child.depend_on(&m.dependencies);
-                                child
-                            })
-                            .collect()
-                    } else {
-                        vec![m]
-                    };
-                    for x in xs {
-                        if seen.insert(self.written_input(x.object)) {
-                            out.push(x);
+        self.eval_input_stack(s, phase, InputGoal::Items(obj, InputCtx::from_opt(ctx)))
+    }
+
+    fn eval_input_stack(&mut self, s: SceneId, phase: usize, initial: InputGoal<'_>) -> Vec<InputMember> {
+        let mut frames: Vec<InputFrame<'_>> = Vec::new();
+        let mut next: Option<InputGoal<'_>> = Some(initial);
+        let mut result: Option<Vec<InputMember>> = None;
+
+        'outer: loop {
+            if let Some(goal) = next.take() {
+                match goal {
+                    InputGoal::Flatten(obj, ctx, expand_scene_value) => {
+                        if expand_scene_value {
+                            if self.is_empty_node(obj) {
+                                result = Some(Vec::new());
+                                continue;
+                            }
+                            if !self.is_set(obj) && !self.is_set(self.scene_value(obj)) {
+                                result = Some(vec![InputMember::plain(obj)]);
+                                continue;
+                            }
                         }
-                    }
-                }
-                out
-            }
-            SetKind::Plain => {
-                let mut out = Vec::new();
-                for (index, (o, spread)) in self.set(obj).items.clone().into_iter().enumerate() {
-                    if self.is_empty_node(o) || (self.is_failed(o) && !self.late_input(o)) {
+                        frames.push(InputFrame::Flatten {
+                            ctx: ctx.clone(),
+                            expand_scene_value,
+                            initialized: false,
+                            pending: Vec::new(),
+                            cur_deps: Vec::new(),
+                            out: Vec::new(),
+                        });
+                        next = Some(InputGoal::Items(obj, ctx));
                         continue;
                     }
-                    let dependencies = self.set(obj).item_dependencies.get(index).cloned().unwrap_or_default();
-                    if self.is_set(o) && (spread || !self.set(o).explicit) {
-                        for mut child in self.input_items(s, o, phase, ctx) {
-                            child.depend_on(&dependencies);
+                    InputGoal::Select(sel, ctx) => {
+                        if !self.selection_reaches(s, sel) {
+                            result = Some(Vec::new());
+                            continue;
+                        }
+                        let SetKind::Select { scope, .. } = self.set(sel).kind else { unreachable!() };
+                        if scope == LEVEL || matches!(self.o(scope), ObjData::LevelObj { .. }) {
+                            result = Some(self.finish_select(s, sel, None, phase, ctx.as_deref()));
+                        } else if phase >= 5 {
+                            frames.push(InputFrame::SelectPool {
+                                obj: sel,
+                                cache_entry: None,
+                                ctx: ctx.clone(),
+                                filter_failed: true,
+                            });
+                            next = Some(InputGoal::Flatten(scope, ctx, true));
+                        } else if self.is_set(scope) {
+                            frames.push(InputFrame::SelectPool {
+                                obj: sel,
+                                cache_entry: None,
+                                ctx: ctx.clone(),
+                                filter_failed: false,
+                            });
+                            next = Some(InputGoal::Flatten(scope, ctx, false));
+                        } else {
+                            result = Some(self.finish_select(s, sel, Some(vec![scope]), phase, ctx.as_deref()));
+                        }
+                        continue;
+                    }
+                    InputGoal::Items(obj, ctx) => {
+                        if self.is_empty_node(obj) {
+                            result = Some(Vec::new());
+                            continue;
+                        }
+                        if let Some(view) = self
+                            .role_inputs
+                            .get(&obj)
+                            .filter(|view| view.collection && view.resolved.is_none())
+                            .cloned()
+                        {
+                            if let Some(cached) = self.scenes[s].items_cache.get(&(obj, phase)) {
+                                result = Some(cached.clone());
+                                continue;
+                            }
+                            let source = view.source;
+                            frames.push(InputFrame::RoleView { obj, view: Box::new(view) });
+                            next = Some(InputGoal::Items(source, ctx));
+                            continue;
+                        }
+                        self.materialize_constraint(obj);
+                        if obj == LEVEL {
+                            result = Some(vec![InputMember::plain(self.scenes[s].levelobj)]);
+                            continue;
+                        }
+                        if !self.is_set(obj) {
+                            result = Some(if ctx.as_deref().is_some_and(|c| self.foreign_body_object(obj, c)) {
+                                Vec::new()
+                            } else {
+                                vec![InputMember::plain(obj)]
+                            });
+                            continue;
+                        }
+                        if self.set(obj).reach_site.is_some() {
+                            let reach = self.set_reach(s, obj, &mut HashSet::new());
+                            if reach.selected && !reach.reaches {
+                                result = Some(Vec::new());
+                                continue;
+                            }
+                        }
+                        let key = (obj, phase);
+                        if let Some(v) = self.scenes[s].items_cache.get(&key) {
+                            result = Some(
+                                v.iter()
+                                    .filter(|member| {
+                                        !ctx.as_deref().is_some_and(|c| self.foreign_body_object(member.object, c))
+                                    })
+                                    .cloned()
+                                    .collect(),
+                            );
+                            continue;
+                        }
+                        if self.scenes[s].busy.contains(&key) {
+                            // the statement that would close a cycle of sets in a level fails (5.2.2), so a set
+                            // never comes back to itself; this only guards against it
+                            result = Some(Vec::new());
+                            continue;
+                        }
+                        self.scenes[s].busy.insert(key);
+                        // this scene's edits as they are now, in the order of writing, where of the segments of
+                        // one pipe the later is later (5.5); the edits of the other scenes are not looked at
+                        let mods = self.scene_set_mods(s, obj);
+                        let immediate_base: Option<Vec<InputMember>> = match &self.set(obj).kind {
+                            SetKind::Constraints { members, .. } => {
+                                Some(members.iter().copied().map(InputMember::plain).collect())
+                            }
+                            SetKind::Gen { by_scene } => Some(if phase >= 5 {
+                                by_scene.get(&s).into_iter().flatten().copied().map(InputMember::plain).collect()
+                            } else {
+                                Vec::new()
+                            }),
+                            &SetKind::Union { source } => {
+                                frames.push(InputFrame::UnionSource { key, ctx: ctx.clone(), mods });
+                                next = Some(InputGoal::Items(source, ctx));
+                                continue;
+                            }
+                            SetKind::Plain => {
+                                let (items, item_deps) = {
+                                    let sd = self.set(obj);
+                                    (sd.items.clone(), sd.item_dependencies.clone())
+                                };
+                                frames.push(InputFrame::Plain {
+                                    key,
+                                    ctx,
+                                    mods,
+                                    items,
+                                    item_deps,
+                                    idx: 0,
+                                    cur_deps: Vec::new(),
+                                    out: Vec::new(),
+                                });
+                                continue;
+                            }
+                            &SetKind::Select { scope, .. } => {
+                                if !self.selection_reaches(s, obj) {
+                                    Some(Vec::new())
+                                } else if scope == LEVEL || matches!(self.o(scope), ObjData::LevelObj { .. }) {
+                                    Some(self.finish_select(s, obj, None, phase, ctx.as_deref()))
+                                } else if phase >= 5 {
+                                    frames.push(InputFrame::SelectPool {
+                                        obj,
+                                        cache_entry: Some((key, mods)),
+                                        ctx: ctx.clone(),
+                                        filter_failed: true,
+                                    });
+                                    next = Some(InputGoal::Flatten(scope, ctx, true));
+                                    continue;
+                                } else if self.is_set(scope) {
+                                    frames.push(InputFrame::SelectPool {
+                                        obj,
+                                        cache_entry: Some((key, mods)),
+                                        ctx: ctx.clone(),
+                                        filter_failed: false,
+                                    });
+                                    next = Some(InputGoal::Flatten(scope, ctx, false));
+                                    continue;
+                                } else {
+                                    Some(self.finish_select(s, obj, Some(vec![scope]), phase, ctx.as_deref()))
+                                }
+                            }
+                        };
+                        if let Some(base) = immediate_base {
+                            if mods.is_empty() {
+                                result = Some(self.finish_input_set(s, key, base, ctx.as_deref()));
+                            } else {
+                                let source = mods[0].1;
+                                let mctx = mods[0].2.clone();
+                                frames.push(InputFrame::Mods { key, ctx, mods, idx: 0, base });
+                                next = Some(InputGoal::Items(source, InputCtx::Owned(mctx)));
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            let Some(frame) = frames.pop() else {
+                return result.unwrap_or_default();
+            };
+            match frame {
+                InputFrame::RoleView { obj, view } => {
+                    let members = result.take().unwrap_or_default();
+                    result = Some(self.finish_role_view(s, obj, phase, &view, members));
+                }
+                InputFrame::Plain { key, ctx, mods, items, item_deps, mut idx, mut cur_deps, mut out } => {
+                    if let Some(children) = result.take() {
+                        for mut child in children {
+                            child.depend_on(&cur_deps);
                             out.push(child);
                         }
-                    } else {
+                        cur_deps.clear();
+                    }
+                    while idx < items.len() {
+                        let (o, spread) = items[idx];
+                        let index = idx;
+                        idx += 1;
+                        if self.is_empty_node(o) || (self.is_failed(o) && !self.late_input(o)) {
+                            continue;
+                        }
+                        let dependencies = item_deps.get(index).cloned().unwrap_or_default();
+                        if self.is_set(o) && (spread || !self.set(o).explicit) {
+                            let child_ctx = ctx.clone();
+                            frames.push(InputFrame::Plain {
+                                key,
+                                ctx,
+                                mods,
+                                items,
+                                item_deps,
+                                idx,
+                                cur_deps: dependencies,
+                                out,
+                            });
+                            next = Some(InputGoal::Items(o, child_ctx));
+                            continue 'outer;
+                        }
                         out.push(InputMember {
                             object: if o == LEVEL { self.scenes[s].levelobj } else { o },
                             dependencies,
                         });
                     }
+                    if mods.is_empty() {
+                        result = Some(self.finish_input_set(s, key, out, ctx.as_deref()));
+                    } else {
+                        let source = mods[0].1;
+                        let mctx = mods[0].2.clone();
+                        frames.push(InputFrame::Mods { key, ctx, mods, idx: 0, base: out });
+                        next = Some(InputGoal::Items(source, InputCtx::Owned(mctx)));
+                    }
                 }
-                out
-            }
-        };
-        for (add, source, mctx) in mods {
-            let mut srcm = self.input_items(s, source, phase, Some(&mctx));
-            for member in &mut srcm {
-                member.depend_on(&mctx.reference_dependencies.borrow());
-            }
-            if add {
-                base.extend(srcm);
-            } else {
-                let ids: HashSet<ObjId> = srcm.into_iter().map(|member| self.written_input(member.object)).collect();
-                base.retain(|x| !ids.contains(&self.written_input(x.object)));
+                InputFrame::UnionSource { key, ctx, mods } => {
+                    let mut members = result.take().unwrap_or_default();
+                    members.reverse();
+                    frames.push(InputFrame::UnionExpand {
+                        key,
+                        ctx,
+                        mods,
+                        members,
+                        cur_deps: Vec::new(),
+                        seen: HashSet::new(),
+                        out: Vec::new(),
+                    });
+                }
+                InputFrame::UnionExpand { key, ctx, mods, mut members, mut cur_deps, mut seen, mut out } => {
+                    if let Some(children) = result.take() {
+                        for mut child in children {
+                            child.depend_on(&cur_deps);
+                            if seen.insert(self.written_input(child.object)) {
+                                out.push(child);
+                            }
+                        }
+                        cur_deps.clear();
+                    }
+                    while let Some(m) = members.pop() {
+                        if self.is_set(m.object) && !self.set(m.object).explicit {
+                            let child_ctx = ctx.clone();
+                            frames.push(InputFrame::UnionExpand {
+                                key,
+                                ctx,
+                                mods,
+                                members,
+                                cur_deps: m.dependencies,
+                                seen,
+                                out,
+                            });
+                            next = Some(InputGoal::Items(m.object, child_ctx));
+                            continue 'outer;
+                        }
+                        if seen.insert(self.written_input(m.object)) {
+                            out.push(m);
+                        }
+                    }
+                    if mods.is_empty() {
+                        result = Some(self.finish_input_set(s, key, out, ctx.as_deref()));
+                    } else {
+                        let source = mods[0].1;
+                        let mctx = mods[0].2.clone();
+                        frames.push(InputFrame::Mods { key, ctx, mods, idx: 0, base: out });
+                        next = Some(InputGoal::Items(source, InputCtx::Owned(mctx)));
+                    }
+                }
+                InputFrame::SelectPool { obj, cache_entry, ctx, filter_failed } => {
+                    let pool_members = result.take().unwrap_or_default();
+                    let pool: Vec<ObjId> = if filter_failed {
+                        pool_members
+                            .into_iter()
+                            .filter(|member| {
+                                !self.is_failed(member.object)
+                                    && !member.dependencies.iter().any(|dependency| self.is_failed(*dependency))
+                            })
+                            .map(|member| member.object)
+                            .collect()
+                    } else {
+                        pool_members.into_iter().map(|member| member.object).collect()
+                    };
+                    let base = self.finish_select(s, obj, Some(pool), phase, ctx.as_deref());
+                    match cache_entry {
+                        None => result = Some(base),
+                        Some((key, mods)) => {
+                            if mods.is_empty() {
+                                result = Some(self.finish_input_set(s, key, base, ctx.as_deref()));
+                            } else {
+                                let source = mods[0].1;
+                                let mctx = mods[0].2.clone();
+                                frames.push(InputFrame::Mods { key, ctx, mods, idx: 0, base });
+                                next = Some(InputGoal::Items(source, InputCtx::Owned(mctx)));
+                            }
+                        }
+                    }
+                }
+                InputFrame::Mods { key, ctx, mods, idx, mut base } => {
+                    let srcm = result.take().unwrap_or_default();
+                    let (add, _, ref mctx) = mods[idx];
+                    self.apply_one_scene_mod(add, mctx, srcm, &mut base);
+                    let next_idx = idx + 1;
+                    if next_idx < mods.len() {
+                        let source = mods[next_idx].1;
+                        let mctx = mods[next_idx].2.clone();
+                        frames.push(InputFrame::Mods { key, ctx, mods, idx: next_idx, base });
+                        next = Some(InputGoal::Items(source, InputCtx::Owned(mctx)));
+                    } else {
+                        result = Some(self.finish_input_set(s, key, base, ctx.as_deref()));
+                    }
+                }
+                InputFrame::Flatten {
+                    ctx,
+                    expand_scene_value,
+                    mut initialized,
+                    mut pending,
+                    mut cur_deps,
+                    mut out,
+                } => {
+                    if let Some(children) = result.take() {
+                        if !initialized {
+                            initialized = true;
+                            pending = children;
+                            pending.reverse();
+                        } else {
+                            for mut child in children.into_iter().rev() {
+                                child.depend_on(&cur_deps);
+                                pending.push(child);
+                            }
+                            cur_deps.clear();
+                        }
+                    }
+                    while let Some(member) = pending.pop() {
+                        if self.is_empty_node(member.object) {
+                            continue;
+                        }
+                        if self.is_set(member.object) {
+                            let child_ctx = ctx.clone();
+                            frames.push(InputFrame::Flatten {
+                                ctx,
+                                expand_scene_value,
+                                initialized,
+                                pending,
+                                cur_deps: member.dependencies,
+                                out,
+                            });
+                            next = Some(InputGoal::Items(member.object, child_ctx));
+                            continue 'outer;
+                        }
+                        if expand_scene_value {
+                            let value = self.scene_value(member.object);
+                            if value != member.object && self.is_set(value) {
+                                if !self.is_empty_node(value) {
+                                    let mut deps = member.dependencies;
+                                    deps.push(member.object);
+                                    let child_ctx = ctx.clone();
+                                    frames.push(InputFrame::Flatten {
+                                        ctx,
+                                        expand_scene_value,
+                                        initialized,
+                                        pending,
+                                        cur_deps: deps,
+                                        out,
+                                    });
+                                    next = Some(InputGoal::Items(value, child_ctx));
+                                    continue 'outer;
+                                }
+                                continue;
+                            }
+                        }
+                        out.push(member);
+                    }
+                    result = Some(out);
+                }
             }
         }
+    }
+
+    #[inline(never)]
+    fn finish_role_view(
+        &mut self,
+        s: SceneId,
+        obj: ObjId,
+        phase: usize,
+        view: &super::conversions::RoleInput,
+        mut members: Vec<InputMember>,
+    ) -> Vec<InputMember> {
+        for member in &mut members {
+            let collection = self.is_set(member.object);
+            member.object = self
+                .role_input(member.object, &Some(view.kinds.clone()), &view.role, collection, &view.site, view.off)
+                .expect("pre-symbol input view");
+            if let Some(child) = self.role_inputs.get_mut(&member.object) {
+                child.allow_set = true;
+            }
+        }
+        self.scenes[s].items_cache.insert((obj, phase), members.clone());
+        members
+    }
+
+    #[inline(never)]
+    fn finish_input_set(
+        &mut self,
+        s: SceneId,
+        key: (ObjId, usize),
+        base: Vec<InputMember>,
+        ctx: Option<&Ctx>,
+    ) -> Vec<InputMember> {
         let base: Vec<InputMember> = base
             .into_iter()
             .filter(|x| self.belongs(s, x.object) && !ctx.is_some_and(|ctx| self.foreign_body_object(x.object, ctx)))
@@ -1537,6 +1933,47 @@ impl Interp<'_> {
         self.scenes[s].busy.remove(&key);
         self.scenes[s].items_cache.insert(key, base.clone());
         base
+    }
+
+    #[inline(never)]
+    fn apply_one_scene_mod(&self, add: bool, mctx: &Ctx, mut srcm: Vec<InputMember>, base: &mut Vec<InputMember>) {
+        let deps = mctx.reference_dependencies.borrow();
+        for member in &mut srcm {
+            member.depend_on(&deps);
+        }
+        if add {
+            base.extend(srcm);
+        } else {
+            let ids: HashSet<ObjId> = srcm.into_iter().map(|member| self.written_input(member.object)).collect();
+            base.retain(|x| !ids.contains(&self.written_input(x.object)));
+        }
+    }
+
+    #[inline(never)]
+    fn finish_select(
+        &mut self,
+        s: SceneId,
+        sel: ObjId,
+        pool: Option<Vec<ObjId>>,
+        phase: usize,
+        ctx: Option<&Ctx>,
+    ) -> Vec<InputMember> {
+        let mut selected = self.select_from_pool(s, sel, pool, phase, ctx);
+        if matches!(&self.set(sel).kind, SetKind::Select { site: Some(_), .. }) {
+            self.filter_selection_language(s, sel, &mut selected);
+        }
+        selected.into_iter().map(InputMember::plain).collect()
+    }
+
+    #[inline(never)]
+    fn scene_set_mods(&self, s: SceneId, obj: ObjId) -> Vec<(bool, ObjId, Rc<Ctx>)> {
+        let sd = self.set(obj);
+        let Some(ks) = sd.mods_by_scene.get(&Some(s)).filter(|ks| !ks.is_empty()) else {
+            return Vec::new();
+        };
+        let mut ks = ks.clone();
+        ks.sort_by_cached_key(|&k| order_pos(&sd.mods[k].pos, &sd.mods[k].ctx.segments));
+        ks.into_iter().map(|k| (sd.mods[k].add, sd.mods[k].source, sd.mods[k].ctx.clone())).collect()
     }
 
     pub(super) fn belongs(&self, s: SceneId, x: ObjId) -> bool {
@@ -1561,42 +1998,34 @@ impl Interp<'_> {
     // ------------------------------------------------------------------ selections (10.1)
 
     pub(super) fn select(&mut self, s: SceneId, sel: ObjId, phase: usize, ctx: Option<&Ctx>) -> Vec<ObjId> {
-        let mut selected = self.select_unfiltered(s, sel, phase, ctx);
+        self.eval_input_stack(s, phase, InputGoal::Select(sel, InputCtx::from_opt(ctx)))
+            .into_iter()
+            .map(|member| member.object)
+            .collect()
+    }
+
+    #[inline(never)]
+    fn filter_selection_language(&mut self, s: SceneId, sel: ObjId, selected: &mut Vec<ObjId>) {
         if let SetKind::Select { site: Some(site), .. } = &self.set(sel).kind {
-            let mut site = (**site).clone();
+            let mut site = Box::new((**site).clone());
             site.scene = Some(s);
             selected.retain(|object| self.language_reaches_object(*object, &site));
         }
-        selected
     }
 
-    fn select_unfiltered(&mut self, s: SceneId, sel: ObjId, phase: usize, ctx: Option<&Ctx>) -> Vec<ObjId> {
-        let SetKind::Select { keyword, scope, params, writer, definition, site, off } = self.set(sel).kind.clone()
-        else {
+    #[inline(never)]
+    fn select_from_pool(
+        &mut self,
+        s: SceneId,
+        sel: ObjId,
+        pool: Option<Vec<ObjId>>,
+        phase: usize,
+        ctx: Option<&Ctx>,
+    ) -> Vec<ObjId> {
+        let SetKind::Select { keyword, params, writer, definition, site, off, .. } = self.set(sel).kind.clone() else {
             unreachable!()
         };
-        if !self.selection_reaches(s, sel) {
-            return Vec::new();
-        }
         let snapshot = phase <= 5; // generated objects are not seen before step 6 (10.5)
-        let pool: Option<Vec<ObjId>> = if scope == LEVEL || matches!(self.o(scope), ObjData::LevelObj { .. }) {
-            None
-        } else if phase >= 5 {
-            Some(
-                self.scene_input_members_at(s, scope, phase, ctx)
-                    .into_iter()
-                    .filter(|member| {
-                        !self.is_failed(member.object)
-                            && !member.dependencies.iter().any(|dependency| self.is_failed(*dependency))
-                    })
-                    .map(|member| member.object)
-                    .collect(),
-            )
-        } else if self.is_set(scope) {
-            Some(self.flatten(s, scope, phase, ctx))
-        } else {
-            Some(vec![scope])
-        };
         if keyword == "SELECT-USAGE" || keyword == "SELECT-ANCESTOR-USAGE" {
             let pool =
                 pool.map(|members| members.into_iter().map(|member| self.selection_value(member, phase)).collect());
@@ -1607,317 +2036,12 @@ impl Interp<'_> {
         let pool = pool.map(|p| self.walk_selection_usages(s, &p, role.as_ref(), writer, phase, ctx, &keyword));
         let mut selected = match keyword.as_str() {
             "SELECT-PIN" => self.select_pins(s, pool, &params, snapshot),
-            "SELECT-INSTANCE" => {
-                let cands = match &pool {
-                    None => self.inst_like(s),
-                    Some(pool) => {
-                        // A terminal gives its device, a net the devices with a terminal on it,
-                        // drawn or not (10.1).
-                        let mut cands = Vec::new();
-                        // the terminals on each net, found once for a pool of several nets
-                        let several = pool.iter().filter(|&&o| matches!(self.o(o), ObjData::Net { .. })).count() > 1;
-                        let mut on_nets = None;
-                        for &o in pool {
-                            match self.o(o).clone() {
-                                ObjData::Inst { .. } | ObjData::Bundle { .. } => cands.push(self.bundle_of(o)),
-                                ObjData::Term { owner, .. }
-                                    if matches!(self.o(owner), ObjData::Inst { .. } | ObjData::Bundle { .. }) =>
-                                {
-                                    cands.push(self.bundle_of(owner));
-                                }
-                                ObjData::Net { .. } if several => {
-                                    let on_nets = on_nets.get_or_insert_with(|| self.terminals_by_net(s));
-                                    let mut last = None;
-                                    for &(ow, _) in on_nets.get(&o).into_iter().flatten() {
-                                        if last != Some(ow) {
-                                            cands.push(ow);
-                                            last = Some(ow);
-                                        }
-                                    }
-                                }
-                                ObjData::Net { .. } => {
-                                    for ow in self.inst_like(s) {
-                                        let mut hit = false;
-                                        for t in self.terms_of(s, ow) {
-                                            if self.tnets(s, t).contains(&o) {
-                                                hit = true;
-                                                break;
-                                            }
-                                        }
-                                        if hit {
-                                            cands.push(ow);
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        cands
-                    }
-                };
-                let out: Vec<ObjId> = cands
-                    .into_iter()
-                    .filter(|o| self.inst_match(*o, &params, false) && self.selection_symbol_matches(s, *o, &params))
-                    .collect();
-                // the instances of the scene are each there once already
-                if pool.is_none() {
-                    out
-                } else {
-                    dedup(out)
-                }
-            }
-            "SELECT-TERMINAL" => {
-                let terms: Vec<ObjId> = match &pool {
-                    None => {
-                        let mut out = Vec::new();
-                        for o in self.inst_like(s) {
-                            out.extend(self.terms_of(s, o));
-                        }
-                        out
-                    }
-                    Some(pool) => {
-                        let mut out = Vec::new();
-                        // the terminals on each net, found once for a pool of several nets
-                        let several = pool.iter().filter(|&&o| matches!(self.o(o), ObjData::Net { .. })).count() > 1;
-                        let mut on_nets = None;
-                        for &o in pool {
-                            match self.o(o).clone() {
-                                ObjData::Net { .. } if several => {
-                                    let on_nets = on_nets.get_or_insert_with(|| self.terminals_by_net(s));
-                                    out.extend(on_nets.get(&o).into_iter().flatten().map(|&(_, t)| t));
-                                }
-                                ObjData::Net { .. } => {
-                                    for ow in self.inst_like(s) {
-                                        for t in self.terms_of(s, ow) {
-                                            if self.tnets(s, t).contains(&o) {
-                                                out.push(t);
-                                            }
-                                        }
-                                    }
-                                }
-                                ObjData::Inst { .. } | ObjData::Bundle { .. } => {
-                                    let b = self.bundle_of(o);
-                                    out.extend(self.terms_of(s, b));
-                                }
-                                ObjData::Term { .. } => out.push(o),
-                                ObjData::ScenePin { owner, index } => {
-                                    out.extend(self.selected_pin_terminals(s, owner, index));
-                                }
-                                _ => {}
-                            }
-                        }
-                        out
-                    }
-                };
-                let ends = if params.contains_key("wired") { self.wire_ends(s) } else { HashMap::new() };
-                let mut out = Vec::new();
-                for t in terms {
-                    let ObjData::Term { owner, index, name } = self.o(t).clone() else { continue };
-                    if !self.inst_match(owner, &params, true) {
-                        continue;
-                    }
-                    if let Some(pv) = params.get("terminal") {
-                        // a string of digits is the terminal number (6.4)
-                        let pv = &super::terminal_maps::terminal_value(pv);
-                        let ok = match pv {
-                            Lit::Num(n) => index == *n as u32,
-                            Lit::Str(w) => name.as_ref().is_some_and(|n| {
-                                if self.host_case(owner) {
-                                    n == w.as_str()
-                                } else {
-                                    n.eq_ignore_ascii_case(w.as_str())
-                                }
-                            }),
-                            _ => false,
-                        };
-                        if !ok {
-                            continue;
-                        }
-                    }
-                    if let Some(net) = params.get("net").and_then(Lit::str) {
-                        let net = net.to_string();
-                        let nets = self.tnets(s, t);
-                        let ok = nets.iter().any(|n| match self.o(*n) {
-                            ObjData::Net { key, .. } => name_match(self, self.scenes[s].level, &net, key),
-                            _ => false,
-                        });
-                        if !ok {
-                            continue;
-                        }
-                    }
-                    if let Some(w) = params.get("wired").and_then(Lit::boolean) {
-                        if self.wired(s, t, &ends) != w {
-                            continue;
-                        }
-                    }
-                    if let Some(c) = params.get("current").and_then(Lit::str) {
-                        if self.current_of_at(s, t, phase) != c {
-                            continue;
-                        }
-                    }
-                    out.push(t);
-                }
-                dedup(out)
-            }
-            "SELECT-NET" => {
-                let cands = match &pool {
-                    None => self.scenes[s].nets.clone(),
-                    Some(pool) => {
-                        // a device, terminal or wire in the scope gives the nets it is on (TR11)
-                        let mut cands = Vec::new();
-                        for &o in pool {
-                            match self.o(o).clone() {
-                                ObjData::Net { .. } => cands.push(o),
-                                ObjData::Inst { .. } | ObjData::Bundle { .. } => {
-                                    let b = self.bundle_of(o);
-                                    for t in self.terms_of(s, b) {
-                                        cands.extend(self.tnets(s, t));
-                                    }
-                                }
-                                ObjData::Term { .. } => cands.extend(self.tnets(s, o)),
-                                ObjData::Wire { nets, .. } => cands.extend(nets),
-                                ObjData::ScenePin { owner, index } => {
-                                    cands.extend(self.scene_pin_nets(s, owner, index))
-                                }
-                                _ => {}
-                            }
-                        }
-                        dedup(cands)
-                    }
-                };
-                let lv = self.scenes[s].level;
-                let file = &self.doc.levels[lv].file;
-                let ports: Vec<String> =
-                    self.doc.levels[lv].ports.iter().map(|p| self.doc.net_key_in(lv, p, file)).collect();
-                let ends = if params.contains_key("wired") { self.wire_ends(s) } else { HashMap::new() };
-                let mut terminals = super::routes::NetTerminals::default();
-                let mut out = Vec::new();
-                for n in cands {
-                    let key = match self.o(n) {
-                        ObjData::Net { key, .. } => key.clone(),
-                        _ => continue,
-                    };
-                    if let Some(name) = params.get("name").and_then(Lit::str) {
-                        if !name_match(self, lv, name, &key) {
-                            continue;
-                        }
-                    }
-                    if let Some(port) = params.get("port").and_then(Lit::boolean) {
-                        if ports.contains(&key) != port {
-                            continue;
-                        }
-                    }
-                    if let Some(g) = params.get("global").and_then(Lit::boolean) {
-                        if self.doc.is_global(lv, &key) != g {
-                            continue;
-                        }
-                    }
-                    if let Some(w) = params.get("wired").and_then(Lit::boolean) {
-                        if self.routing_net_wired(s, n, &ends, &mut terminals) != w {
-                            continue;
-                        }
-                    }
-                    out.push(n);
-                }
-                out
-            }
-            "SELECT-WIRE" => {
-                let wires: Vec<ObjId> = self
-                    .selection_drawables(s, snapshot)
-                    .into_iter()
-                    .filter(|o| matches!(self.o(*o), ObjData::Wire { .. }))
-                    .collect();
-                let cands: Vec<ObjId> = match &pool {
-                    None => wires,
-                    Some(pool) => {
-                        let ids: HashSet<_> = wires.iter().copied().collect();
-                        let mut by_net: HashMap<ObjId, Vec<ObjId>> = HashMap::new();
-                        for wire in wires {
-                            if let ObjData::Wire { nets, .. } = self.o(wire) {
-                                for net in nets {
-                                    by_net.entry(*net).or_default().push(wire);
-                                }
-                            }
-                        }
-                        let mut out = Vec::new();
-                        for object in pool {
-                            if ids.contains(object) {
-                                out.push(*object);
-                            } else if let Some(wires) = by_net.get(object) {
-                                out.extend(wires);
-                            }
-                        }
-                        dedup(out)
-                    }
-                };
-                let mut out = Vec::new();
-                for w in cands {
-                    let ObjData::Wire { nets, bus, .. } = self.o(w).clone() else { continue };
-                    if let Some(net) = params.get("net").and_then(Lit::str) {
-                        let ok = nets
-                            .iter()
-                            .any(|n| matches!(self.o(*n), ObjData::Net { key, .. } if name_match(self, self.scenes[s].level, net, key)));
-                        if !ok {
-                            continue;
-                        }
-                    }
-                    if let Some(b) = params.get("bus").and_then(Lit::boolean) {
-                        if bus != b {
-                            continue;
-                        }
-                    }
-                    out.push(w);
-                }
-                out
-            }
-            "SELECT-LABEL" => {
-                let labels: Vec<ObjId> = self
-                    .selection_drawables(s, snapshot)
-                    .into_iter()
-                    .filter(|o| self.obj_kind(*o) == Some("label"))
-                    .collect();
-                let cands: Vec<ObjId> = match &pool {
-                    None => labels,
-                    Some(pool) => {
-                        let ids: HashSet<_> = labels.iter().copied().collect();
-                        let mut by_owner: HashMap<ObjId, Vec<ObjId>> = HashMap::new();
-                        for label in labels {
-                            by_owner.entry(self.text_attach(label)).or_default().push(label);
-                        }
-                        let mut out = Vec::new();
-                        for object in pool {
-                            if ids.contains(object) {
-                                out.push(*object);
-                            } else if let Some(labels) = by_owner.get(object) {
-                                out.extend(labels);
-                            }
-                        }
-                        dedup(out)
-                    }
-                };
-                let mut out = Vec::new();
-                for x in cands {
-                    if let Some(k) = params.get("key").and_then(Lit::str) {
-                        let ok = match self.o(x) {
-                            ObjData::KeyText { key, .. } => glob(k, key, true),
-                            _ => false,
-                        };
-                        if !ok {
-                            continue;
-                        }
-                    }
-                    out.push(x);
-                }
-                out
-            }
-            "SELECT-ANNOTATION" => {
-                // the graphics written in the scene, and texts attached to points (13.4, TR3)
-                let objs = match pool {
-                    None => self.selection_drawables(s, snapshot),
-                    Some(p) => p,
-                };
-                dedup(objs.into_iter().filter(|o| self.obj_kind(*o) == Some("annotation")).collect())
-            }
+            "SELECT-INSTANCE" => self.select_instances(s, pool, &params),
+            "SELECT-TERMINAL" => self.select_terminals(s, pool, &params, phase),
+            "SELECT-NET" => self.select_nets(s, pool, &params),
+            "SELECT-WIRE" => self.select_wires(s, pool, &params, snapshot),
+            "SELECT-LABEL" => self.select_labels(s, pool, &params, snapshot),
+            "SELECT-ANNOTATION" => self.select_annotations(s, pool, snapshot),
             _ => Vec::new(),
         };
         if snapshot {
@@ -1928,6 +2052,341 @@ impl Interp<'_> {
         selected
     }
 
+    #[inline(never)]
+    fn select_instances(&mut self, s: SceneId, pool: Option<Vec<ObjId>>, params: &BTreeMap<String, Lit>) -> Vec<ObjId> {
+        let cands = match &pool {
+            None => self.inst_like(s),
+            Some(pool) => {
+                // A terminal gives its device, a net the devices with a terminal on it,
+                // drawn or not (10.1).
+                let mut cands = Vec::new();
+                // the terminals on each net, found once for a pool of several nets
+                let several = pool.iter().filter(|&&o| matches!(self.o(o), ObjData::Net { .. })).count() > 1;
+                let mut on_nets = None;
+                for &o in pool {
+                    match self.o(o).clone() {
+                        ObjData::Inst { .. } | ObjData::Bundle { .. } => cands.push(self.bundle_of(o)),
+                        ObjData::Term { owner, .. }
+                            if matches!(self.o(owner), ObjData::Inst { .. } | ObjData::Bundle { .. }) =>
+                        {
+                            cands.push(self.bundle_of(owner));
+                        }
+                        ObjData::Net { .. } if several => {
+                            let on_nets = on_nets.get_or_insert_with(|| self.terminals_by_net(s));
+                            let mut last = None;
+                            for &(ow, _) in on_nets.get(&o).into_iter().flatten() {
+                                if last != Some(ow) {
+                                    cands.push(ow);
+                                    last = Some(ow);
+                                }
+                            }
+                        }
+                        ObjData::Net { .. } => {
+                            for ow in self.inst_like(s) {
+                                let mut hit = false;
+                                for t in self.terms_of(s, ow) {
+                                    if self.tnets(s, t).contains(&o) {
+                                        hit = true;
+                                        break;
+                                    }
+                                }
+                                if hit {
+                                    cands.push(ow);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                cands
+            }
+        };
+        let out: Vec<ObjId> = cands
+            .into_iter()
+            .filter(|o| self.inst_match(*o, params, false) && self.selection_symbol_matches(s, *o, params))
+            .collect();
+        // the instances of the scene are each there once already
+        if pool.is_none() {
+            out
+        } else {
+            dedup(out)
+        }
+    }
+
+    #[inline(never)]
+    fn select_terminals(
+        &mut self,
+        s: SceneId,
+        pool: Option<Vec<ObjId>>,
+        params: &BTreeMap<String, Lit>,
+        phase: usize,
+    ) -> Vec<ObjId> {
+        let terms: Vec<ObjId> = match &pool {
+            None => {
+                let mut out = Vec::new();
+                for o in self.inst_like(s) {
+                    out.extend(self.terms_of(s, o));
+                }
+                out
+            }
+            Some(pool) => {
+                let mut out = Vec::new();
+                // the terminals on each net, found once for a pool of several nets
+                let several = pool.iter().filter(|&&o| matches!(self.o(o), ObjData::Net { .. })).count() > 1;
+                let mut on_nets = None;
+                for &o in pool {
+                    match self.o(o).clone() {
+                        ObjData::Net { .. } if several => {
+                            let on_nets = on_nets.get_or_insert_with(|| self.terminals_by_net(s));
+                            out.extend(on_nets.get(&o).into_iter().flatten().map(|&(_, t)| t));
+                        }
+                        ObjData::Net { .. } => {
+                            for ow in self.inst_like(s) {
+                                for t in self.terms_of(s, ow) {
+                                    if self.tnets(s, t).contains(&o) {
+                                        out.push(t);
+                                    }
+                                }
+                            }
+                        }
+                        ObjData::Inst { .. } | ObjData::Bundle { .. } => {
+                            let b = self.bundle_of(o);
+                            out.extend(self.terms_of(s, b));
+                        }
+                        ObjData::Term { .. } => out.push(o),
+                        ObjData::ScenePin { owner, index } => {
+                            out.extend(self.selected_pin_terminals(s, owner, index));
+                        }
+                        _ => {}
+                    }
+                }
+                out
+            }
+        };
+        let ends = if params.contains_key("wired") { self.wire_ends(s) } else { HashMap::new() };
+        let mut out = Vec::new();
+        for t in terms {
+            let ObjData::Term { owner, index, name } = self.o(t).clone() else { continue };
+            if !self.inst_match(owner, params, true) {
+                continue;
+            }
+            if let Some(pv) = params.get("terminal") {
+                // a string of digits is the terminal number (6.4)
+                let pv = &super::terminal_maps::terminal_value(pv);
+                let ok = match pv {
+                    Lit::Num(n) => index == *n as u32,
+                    Lit::Str(w) => name.as_ref().is_some_and(|n| {
+                        if self.host_case(owner) {
+                            n == w.as_str()
+                        } else {
+                            n.eq_ignore_ascii_case(w.as_str())
+                        }
+                    }),
+                    _ => false,
+                };
+                if !ok {
+                    continue;
+                }
+            }
+            if let Some(net) = params.get("net").and_then(Lit::str) {
+                let net = net.to_string();
+                let nets = self.tnets(s, t);
+                let ok = nets.iter().any(|n| match self.o(*n) {
+                    ObjData::Net { key, .. } => name_match(self, self.scenes[s].level, &net, key),
+                    _ => false,
+                });
+                if !ok {
+                    continue;
+                }
+            }
+            if let Some(w) = params.get("wired").and_then(Lit::boolean) {
+                if self.wired(s, t, &ends) != w {
+                    continue;
+                }
+            }
+            if let Some(c) = params.get("current").and_then(Lit::str) {
+                if self.current_of_at(s, t, phase) != c {
+                    continue;
+                }
+            }
+            out.push(t);
+        }
+        dedup(out)
+    }
+
+    #[inline(never)]
+    fn select_nets(&mut self, s: SceneId, pool: Option<Vec<ObjId>>, params: &BTreeMap<String, Lit>) -> Vec<ObjId> {
+        let cands = match &pool {
+            None => self.scenes[s].nets.clone(),
+            Some(pool) => {
+                // a device, terminal or wire in the scope gives the nets it is on (TR11)
+                let mut cands = Vec::new();
+                for &o in pool {
+                    match self.o(o).clone() {
+                        ObjData::Net { .. } => cands.push(o),
+                        ObjData::Inst { .. } | ObjData::Bundle { .. } => {
+                            let b = self.bundle_of(o);
+                            for t in self.terms_of(s, b) {
+                                cands.extend(self.tnets(s, t));
+                            }
+                        }
+                        ObjData::Term { .. } => cands.extend(self.tnets(s, o)),
+                        ObjData::Wire { nets, .. } => cands.extend(nets),
+                        ObjData::ScenePin { owner, index } => cands.extend(self.scene_pin_nets(s, owner, index)),
+                        _ => {}
+                    }
+                }
+                dedup(cands)
+            }
+        };
+        let lv = self.scenes[s].level;
+        let file = &self.doc.levels[lv].file;
+        let ports: Vec<String> = self.doc.levels[lv].ports.iter().map(|p| self.doc.net_key_in(lv, p, file)).collect();
+        let ends = if params.contains_key("wired") { self.wire_ends(s) } else { HashMap::new() };
+        let mut terminals = super::routes::NetTerminals::default();
+        let mut out = Vec::new();
+        for n in cands {
+            let key = match self.o(n) {
+                ObjData::Net { key, .. } => key.clone(),
+                _ => continue,
+            };
+            if let Some(name) = params.get("name").and_then(Lit::str) {
+                if !name_match(self, lv, name, &key) {
+                    continue;
+                }
+            }
+            if let Some(port) = params.get("port").and_then(Lit::boolean) {
+                if ports.contains(&key) != port {
+                    continue;
+                }
+            }
+            if let Some(g) = params.get("global").and_then(Lit::boolean) {
+                if self.doc.is_global(lv, &key) != g {
+                    continue;
+                }
+            }
+            if let Some(w) = params.get("wired").and_then(Lit::boolean) {
+                if self.routing_net_wired(s, n, &ends, &mut terminals) != w {
+                    continue;
+                }
+            }
+            out.push(n);
+        }
+        out
+    }
+
+    #[inline(never)]
+    fn select_wires(
+        &mut self,
+        s: SceneId,
+        pool: Option<Vec<ObjId>>,
+        params: &BTreeMap<String, Lit>,
+        snapshot: bool,
+    ) -> Vec<ObjId> {
+        let wires: Vec<ObjId> = self
+            .selection_drawables(s, snapshot)
+            .into_iter()
+            .filter(|o| matches!(self.o(*o), ObjData::Wire { .. }))
+            .collect();
+        let cands: Vec<ObjId> = match &pool {
+            None => wires,
+            Some(pool) => {
+                let ids: HashSet<_> = wires.iter().copied().collect();
+                let mut by_net: HashMap<ObjId, Vec<ObjId>> = HashMap::new();
+                for wire in wires {
+                    if let ObjData::Wire { nets, .. } = self.o(wire) {
+                        for net in nets {
+                            by_net.entry(*net).or_default().push(wire);
+                        }
+                    }
+                }
+                let mut out = Vec::new();
+                for object in pool {
+                    if ids.contains(object) {
+                        out.push(*object);
+                    } else if let Some(wires) = by_net.get(object) {
+                        out.extend(wires);
+                    }
+                }
+                dedup(out)
+            }
+        };
+        let mut out = Vec::new();
+        for w in cands {
+            let ObjData::Wire { nets, bus, .. } = self.o(w).clone() else { continue };
+            if let Some(net) = params.get("net").and_then(Lit::str) {
+                let ok = nets
+                    .iter()
+                    .any(|n| matches!(self.o(*n), ObjData::Net { key, .. } if name_match(self, self.scenes[s].level, net, key)));
+                if !ok {
+                    continue;
+                }
+            }
+            if let Some(b) = params.get("bus").and_then(Lit::boolean) {
+                if bus != b {
+                    continue;
+                }
+            }
+            out.push(w);
+        }
+        out
+    }
+
+    #[inline(never)]
+    fn select_labels(
+        &mut self,
+        s: SceneId,
+        pool: Option<Vec<ObjId>>,
+        params: &BTreeMap<String, Lit>,
+        snapshot: bool,
+    ) -> Vec<ObjId> {
+        let labels: Vec<ObjId> =
+            self.selection_drawables(s, snapshot).into_iter().filter(|o| self.obj_kind(*o) == Some("label")).collect();
+        let cands: Vec<ObjId> = match &pool {
+            None => labels,
+            Some(pool) => {
+                let ids: HashSet<_> = labels.iter().copied().collect();
+                let mut by_owner: HashMap<ObjId, Vec<ObjId>> = HashMap::new();
+                for label in labels {
+                    by_owner.entry(self.text_attach(label)).or_default().push(label);
+                }
+                let mut out = Vec::new();
+                for object in pool {
+                    if ids.contains(object) {
+                        out.push(*object);
+                    } else if let Some(labels) = by_owner.get(object) {
+                        out.extend(labels);
+                    }
+                }
+                dedup(out)
+            }
+        };
+        let mut out = Vec::new();
+        for x in cands {
+            if let Some(k) = params.get("key").and_then(Lit::str) {
+                let ok = match self.o(x) {
+                    ObjData::KeyText { key, .. } => glob(k, key, true),
+                    _ => false,
+                };
+                if !ok {
+                    continue;
+                }
+            }
+            out.push(x);
+        }
+        out
+    }
+
+    #[inline(never)]
+    fn select_annotations(&mut self, s: SceneId, pool: Option<Vec<ObjId>>, snapshot: bool) -> Vec<ObjId> {
+        // the graphics written in the scene, and texts attached to points (13.4, TR3)
+        let objs = match pool {
+            None => self.selection_drawables(s, snapshot),
+            Some(p) => p,
+        };
+        dedup(objs.into_iter().filter(|o| self.obj_kind(*o) == Some("annotation")).collect())
+    }
+
     pub(crate) fn text_attach(&self, t: ObjId) -> ObjId {
         match self.o(t) {
             ObjData::Text { attach, .. } | ObjData::KeyText { attach, .. } => *attach,
@@ -1936,6 +2395,7 @@ impl Interp<'_> {
     }
 
     /// SELECT-USAGE looks inward, SELECT-ANCESTOR-USAGE outward (10.1).
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn select_usages(
         &mut self,
@@ -1971,28 +2431,16 @@ impl Interp<'_> {
             let mut stack: Vec<ObjId> =
                 pool.iter().filter(|o| matches!(self.o(**o), ObjData::Usage(_))).copied().rev().collect();
             // depth-first, in order
-            fn inward(
-                it: &mut Interp,
-                s: SceneId,
-                u: ObjId,
-                phase: usize,
-                ctx: Option<&Ctx>,
-                seen: &mut HashSet<ObjId>,
-                found: &mut Vec<ObjId>,
-            ) {
+            while let Some(u) = stack.pop() {
                 if !seen.insert(u) {
-                    return;
+                    continue;
                 }
                 found.push(u);
-                for m in it.usage_members(s, u, phase, ctx) {
-                    if matches!(it.o(m), ObjData::Usage(_)) {
-                        inward(it, s, m, phase, ctx, seen, found);
+                for m in self.usage_members(s, u, phase, ctx).into_iter().rev() {
+                    if matches!(self.o(m), ObjData::Usage(_)) {
+                        stack.push(m);
                     }
                 }
-            }
-            stack.reverse();
-            for u in stack {
-                inward(self, s, u, phase, ctx, &mut seen, &mut found);
             }
             if let (Some(first), Some(site)) = (others.first(), site) {
                 if self.scenes[s].hinted.insert(sel) {

@@ -168,6 +168,8 @@
  * @property {(handler: (event: SolveEvent) => void) => void} [onSolveProgress] Call `handler` with each
  *   event of the solve under way, as it comes (the panel of solve-progress.js and the status bar follow them).
  *   A shell that cannot tell has no events: the solve then shows its status line alone.
+ * @property {(request: { source: Source, doc: object, file: SavedFile, edits: Edits }) => Promise<string>} [prepareSave]
+ *   Return the entry text for a save with the standard package enabled (16.3). No disk write.
  * @property {(source: Source, files: SavedFile[], overwrite?: boolean, encoding?: "preserve" | "utf8") => Promise<{ written?: string[], changed?: string[], readOnly?: boolean }>} [save]
  *   Write the text of the files where they were read from, which the user has asked for with File >
  *   Save (decision 0011): `{ written }`, the names of the files written, which the page says. Unless `overwrite`, a file that is no
@@ -267,7 +269,7 @@
  * and its text as it was read, with `\n` line ends, which a shell that can look at the file on disk
  * checks it for.
  *
- * @typedef {{ path: string, name: string, text: string, read?: string, copy_if_read_only?: boolean }} SavedFile
+ * @typedef {{ path: string, name: string, text: string, read?: string, before?: string, copy_if_read_only?: boolean }} SavedFile
  */
 
 /**
@@ -277,6 +279,7 @@
  * @typedef {object} Solved
  * @property {import("../../crates/rnl-view/types/document.js").Document} document
  * @property {object} report
+ * @property {Record<string, string>} [files] Exact texts written by the solver, by request path.
  */
 
 /**

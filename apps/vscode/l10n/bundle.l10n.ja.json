@@ -1,8 +1,10 @@
 {
+  "All files": "すべてのファイル",
   "Copied the RNL Viewer control address and token.": "RNL Viewer の制御アドレスとトークンをコピーしました。",
   "Could not open the RNL Viewer link: {0}": "RNL Viewer のリンクを開けませんでした：{0}",
   "Enter a visible file name without a folder.": "フォルダを含まない、隠しファイルではないファイル名を入力してください。",
   "Name for the comment copy": "コメント付きコピーの名前",
+  "Netlists, packages and library manifests": "ネットリスト、パッケージ、ライブラリマニフェスト",
   "No netlist is available to save.": "保存できるネットリストがありません。",
   "Open a netlist first, or choose one in the Explorer.": "先にネットリストを開くか、エクスプローラーで選択してください。",
   "Open the RNL Viewer tab to synchronize its recent saves.": "RNL Viewer タブを開いて最近の保存内容を同期してください。",
@@ -23,6 +25,7 @@
   "The edited files are too large to save together.": "編集されたファイルが大きすぎるため、まとめて保存できません。",
   "The link must name an existing file the RNL Viewer can already read.": "リンクには RNL Viewer がすでに読み取り可能な既存のファイルを指定する必要があります。",
   "The netlist is already being saved.": "ネットリストはすでに保存中です。",
+  "The viewer could not prepare the netlist. Open its tab and try saving again.": "ビューアでネットリストを準備できませんでした。タブを開いてもう一度保存してみてください。",
   "These files changed on disk: {0}": "次のファイルがディスク上で変更されています：{0}",
   "Use Save to write changes to the same file.": "同じファイルに変更を書き込むには「保存」を使用してください。",
   "Use the RNL Viewer open link with one absolute file path.": "RNL Viewer の開くリンクには絶対ファイルパスを 1 つ指定してください。",

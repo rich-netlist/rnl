@@ -13,6 +13,7 @@ import { fileFormats } from "../formats.js";
 import { libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
 import { unitOf } from "../units.js";
+import { includeStd } from "../standard-package.js";
 import { outdatedLayouts } from "../state.js";
 import { agentChoice } from "./agent-choice.js";
 
@@ -116,6 +117,11 @@ const sessionSource = source => source ? { path: source.path, name: source.name,
 const circuitArgs = () => (outdatedLayouts ? { ignoreCircuit: true } : {});
 /** What the app reads a source from: the file at its path, or the text it holds as the file of its name. */
 const reading = (source) => source.text === undefined ? { path: source.path } : { name: source.name, text: source.text };
+// The cache key, native reads, export and edits must agree on the same package policy.
+function readingArgs(source, edits, standard = includeStd()) {
+  return { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true,
+    includeStd: standard, formats: fileFormats(), unit: unitArgs(source), ...circuitArgs() };
+}
 let openingDrop = false;
 // the project archive this window opened or saved last, where Save Project offers to save again
 let lastProject = null;
@@ -257,8 +263,7 @@ export default {
   async reader(source, edits, { progress, bind = null, constraints = false, background = false } = {}) {
     await flushSettings();
     await poolReady;
-    const args = { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
-      unit: unitArgs(source), ...circuitArgs() };
+    const args = readingArgs(source, edits);
     const core = await (readingCore ??= invoke("reading_core"));
     const requestId = progress ? crypto.randomUUID() : null;
     let unlisten = null;
@@ -271,7 +276,7 @@ export default {
     return {
       core,
       entry: source.text === undefined ? source.path.replaceAll("\\", "/") : `/${source.name}`,
-      options: { autoInclude: args.autoInclude, formats: args.formats, ...(args.unit ? { unit: args.unit } : {}), ...circuitArgs() },
+      options: { autoInclude: args.autoInclude, includeStd: args.includeStd, formats: args.formats, ...(args.unit ? { unit: args.unit } : {}), ...circuitArgs() },
       async hashes(paths) {
         const wanted = [...new Set(paths.filter((p) => !hashes.has(p)))];
         if (wanted.length) {
@@ -358,12 +363,12 @@ export default {
   solve: async (source, settings, edits) => {
     await flushSettings();
     await poolReady;
-    const autoInclude = load("auto-include", true) === true;
+    const flags = { autoInclude: load("auto-include", true) === true, includeStd: includeStd() };
     return invoke(
       "solve_preview",
       source.text === undefined
-        ? { path: source.path, settings, edits: edits || null, pool, autoInclude, formats: fileFormats(), unit: unitArgs(source) }
-        : { name: source.name, text: source.text, settings, edits: edits || null, pool, autoInclude, formats: fileFormats() },
+        ? { path: source.path, settings, edits: edits || null, pool, ...flags, formats: fileFormats(), unit: unitArgs(source) }
+        : { name: source.name, text: source.text, settings, edits: edits || null, pool, ...flags, formats: fileFormats() },
     );
   },
   // the solver's table of settings, which Solve > Settings draws its dialog from, and what it says of settings given
@@ -393,14 +398,20 @@ export default {
       if (saved.readOnly) return { readOnly: true };
       return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
     }),
+  // Called only for a save that needs the implicit dependency. Use its entry snapshot,
+  // not the currently viewed include or the preference at the end of the asynchronous save.
+  async prepareSave({ source, file, edits }) {
+    await flushSettings();
+    await poolReady;
+    return invoke("prepare_save", { source: readingArgs(source, { ...edits, [file.path]: file.text }, true) });
+  },
   // one change to the comment records of a file of the document (comment-files.js writeComment): the core writes it into
   // the file's text, read as the readings read it, with the edits over the files (comments.rs); the page writes it. A
   // refusal is an Error with the kind's code and name, as the WebAssembly core gives it (client.js).
   async editComments({ source, file, op, stamp, edits }) {
     await flushSettings();
     await poolReady;
-    const args = { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
-      unit: unitArgs(source), ...circuitArgs() };
+    const args = readingArgs(source, edits);
     return invoke("edit_comments", { source: args, file, op, stamp }).catch((e) => { throw editError(e); });
   },
   commentFile: (source, dialect) => invoke("comment_file", { source, dialect }).catch((e) => { throw editError(e); }),
@@ -409,6 +420,18 @@ export default {
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
+  async commentTargets(path, text, format) {
+    const outline = await invoke("project_outline", {
+      entry: path, workspace: { files: { [path]: text } }, formats: format ? { [path]: format } : {}, includeStd: null,
+    });
+    return outline.missing;
+  },
+  projectOutline(read, { autoInclude, includeStd }) {
+    return invoke("project_outline", {
+      entry: read.entry, workspace: { files: read.files, pool: read.pool, auto_include: autoInclude },
+      formats: read.formats, includeStd,
+    });
+  },
   confirmCommentFile: (_source, candidate, netlist, format) => invoke("confirm_comment_file", { candidate, source: netlist, format: format ?? null }),
   async saveAs(source, saved, encoding, { newOnly = false } = {}) {
     const to = newOnly ? null : choice.take();
@@ -432,9 +455,8 @@ export default {
   exportSvg: async ({ level, title, overlays, source, edits, preview }) => {
     await flushSettings();
     await poolReady;
-    const args = { level, title, overlays, preview: preview === true, file: source.view ?? null, edits: edits || null, pool, autoInclude: load("auto-include", true) === true, formats: fileFormats(),
-      unit: unitArgs(source), ...circuitArgs() };
-    return invoke("export_svg", source.text === undefined ? { ...args, path: source.path } : { ...args, name: source.name, text: source.text });
+    return invoke("export_svg", { ...readingArgs(source, edits), level, title, overlays, preview: preview === true,
+      file: source.view ?? null });
   },
   async saveImage(name, blob, kind) {
     const to = choice.take();

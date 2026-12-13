@@ -208,6 +208,7 @@
  *   ops of a request into its netlist, and build what was written. Throws an Error with the core's
  *   message when an op cannot be written, with code, diagnosticName and diagnostics added
  *   to that Error; respond keeps the error string and adds code, name and diagnostics.
+ * @property {(request: Request) => string} prepareSave The entry text for an explicit save (16.3).
  * @property {(request: ReplaceRecordsRequest | string) => Replaced} replaceRecords Replace the records
  *   of a level of a netlist that has records already, in the file that holds the level, and give that
  *   file's new text. Throws an Error when it refuses, with a message that begins with the kind of
@@ -256,6 +257,7 @@ const ASKS = {
   file: "a request for one file",
   symbols: "a symbols request",
   written: "a write",
+  prepared: "a prepare-save request",
   replaced: "a replace-records request",
   commented: "a comment change",
   comment_file: "a comment-file request",
@@ -378,6 +380,7 @@ export async function loadCore(wasm) {
     buildFile: (request) => part(request, "file"),
     symbols: (request) => part(request, "symbols"),
     write: (request) => part(request, "written"),
+    prepareSave: (request) => part({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => part(request, "replaced"),
     editComments: (request) => part(request, "commented"),
     commentFile: (source, dialect) => part({ comment_file: { source, dialect } }, "comment_file"),

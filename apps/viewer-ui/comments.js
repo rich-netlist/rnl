@@ -3,6 +3,8 @@
 // its own (comment-marks.js) and lists the threads in the Comments panel (comments-panel.js). The core orders a level's
 // comments by time, then by their text; a thread keeps that order.
 
+import { currentSource } from "./open.js";
+import { entrySource, workspaceId } from "./visit-source.js";
 import { current, doc } from "./state.js";
 import { load, save } from "./util.js";
 
@@ -15,6 +17,11 @@ export const MAX_TEXT = 2000; // characters of a comment's text shown before "Sh
 const STATUSES = ["open", "resolved", "all"];
 let status = "open"; // the threads listed and drawn: the open ones, the resolved ones, or all
 let active = null; // the first comment's id of the thread picked, in the panel or on the drawing
+
+let activeLevel = null;
+window.addEventListener("viewer-level", () => {
+  if (active !== null && activeLevel !== levelKey()) setActiveThread(null);
+});
 
 /** Which threads are listed and drawn: "open", "resolved" or "all". */
 export const threadStatus = () => status;
@@ -31,14 +38,22 @@ export function setThreadStatus(value, { persist = true } = {}) {
 }
 
 /** The thread picked, by its first comment's id; null for none. */
-export const activeThread = () => active;
+export const activeThread = () => active !== null && activeLevel === levelKey() ? active : null;
 
-/** The level shown, as a key that stays the same while its netlist is read again: its entry file and its title. */
-export const levelKey = () => (doc ? JSON.stringify([doc.files[0]?.path ?? "", doc.levels[current]?.title ?? current]) : null);
+// A solve may read the entire entry while the regular view reads just one file.
+// Identify the definition on the level itself, independent of the reading mode.
+export function levelKey() {
+  if (!doc) return null;
+  const entry = entrySource(currentSource());
+  const level = doc.levels[current];
+  const definition = doc.files[level?.lines?.[0]]?.path ?? doc.file ?? doc.files[0]?.path;
+  return JSON.stringify([workspaceId(entry), entry?.url, doc.path, definition, level?.kind, level?.title ?? current]);
+}
 
 /** Pick a thread, by its first comment's id, or none: its card opens and its marks stand out. */
 export function setActiveThread(id) {
-  if (id === active) return;
+  if (id === active && activeLevel === levelKey()) return;
+  activeLevel = levelKey();
   active = id ?? null;
   window.dispatchEvent(new Event("comment-thread-active"));
 }
@@ -47,10 +62,10 @@ export function setActiveThread(id) {
  * The comments whose marks are drawn on a level, with their threads, in order, up to `MAX_MARKS` marks: a comment whose
  * marks would go past it is left out whole, and `skipped` counts the marks left out.
  */
-export function drawnComments(level) {
+export function drawnComments(level, pinned) {
   const drawn = [];
   let count = 0, skipped = 0;
-  for (const thread of shownThreads(level)) {
+  for (const thread of shownThreads(level, pinned)) {
     for (const comment of thread.comments) {
       if (!comment.origin || !comment.marks.length) continue;
       if (count + comment.marks.length > MAX_MARKS) {
@@ -87,11 +102,14 @@ export function threadsOf(level) {
     rootOf.set(c, at);
     return at;
   };
+  // A named group can have a frame even when it has no single origin for relative marks.
+  const groups = new Set(level?.usages?.filter((u) => u.kind === "group" && u.frame?.bounds).map((u) => u.id));
   const threads = new Map();
   for (const c of comments) {
     const first = root(c);
     if (!threads.has(first)) {
-      threads.set(first, { root: first, comments: [], resolved: false, orphan: first.reply !== null && !byId.has(first.reply) });
+      const target = first.target ?? (groups.has(first.anchor) ? first.anchor : null);
+      threads.set(first, { root: first, target, comments: [], resolved: false, orphan: first.reply !== null && !byId.has(first.reply) });
     }
     const thread = threads.get(first);
     thread.comments.push(c);
@@ -103,9 +121,9 @@ export function threadsOf(level) {
 }
 
 /** The threads shown, as the status filter says: the open ones, the resolved ones, or all. */
-export function shownThreads(level) {
+export function shownThreads(level, pinned) {
   const all = threadsOf(level);
-  return status === "all" ? all : all.filter((t) => t.resolved === (status === "resolved"));
+  return status === "all" ? all : all.filter((t) => t.resolved === (status === "resolved") || pinned?.has(t.root.id));
 }
 
 /**

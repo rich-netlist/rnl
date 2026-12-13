@@ -20,7 +20,8 @@ import { m } from "./i18n.js";
 /** The texts the desktop app shows itself, in its file dialogs, by their English: translated when the menu is drawn. */
 const DIALOG_TEXTS = () => Object.fromEntries([
   m("Open Netlist"), m("Save As"), m("Export Image"), m("Open Project"), m("Netlists and packages"), m("Project archives"),
-  m("All files"), m("Save Project"), m("Choose the folder to open the project in"), m("Save Solved Copy As"),
+  m("Open"), m("Netlists, packages and library manifests"), m("All files"), m("Save Project"),
+  m("Choose the folder to open the project in"), m("Save Solved Copy As"),
   m("Save the Solved Files Into a Folder"),
 ].map((text) => [text.key, String(text)]));
 

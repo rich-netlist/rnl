@@ -629,6 +629,7 @@ fn build_in<T>(
 /// the records of the solver, `with`, and, when the document has records of the solver, without
 /// them, `without`, which is made first, its objects of the authored records taken by the other
 /// ([`rnl_runtime::interpret_taking`]). The host document is read once for both.
+#[inline(never)]
 fn read_both(
     entry: &str,
     reading: Formats,
@@ -675,6 +676,7 @@ impl std::ops::Deref for Readed {
 /// The solve status of each drawing level, by host level ([`solve_status`]): its problem and model
 /// read without the records of the solver, `without`, against its record of the solver read with
 /// them, `with`.
+#[inline(never)]
 fn solve_statuses(with: &Interpretation, without: &Interpretation) -> HashMap<usize, SolveStatus> {
     let views: HashMap<usize, &LevelView> = without.model.levels.iter().map(|lv| (lv.level, lv)).collect();
     let mut out = HashMap::new();
@@ -725,6 +727,7 @@ pub fn outline_cached(
     with_cache(cache, |cache| outline_in(entry, files, options, Some(cache)))
 }
 
+#[inline(never)]
 fn outline_in(
     entry: &str,
     files: &dyn Provider,
@@ -829,6 +832,7 @@ fn host_key(entry: &str, (dialect, formats): Formats, bindings: &[Binding]) -> r
 
 /// [`read_host_in`] from `files`, a workspace or what notes the questions a reading asks of one;
 /// the files bound to read through `cache` when there is one ([`interfaces`]).
+#[inline(never)]
 fn read_host_from(
     entry: &str,
     (dialect, set): Formats,

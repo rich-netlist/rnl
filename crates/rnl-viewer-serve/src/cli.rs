@@ -309,6 +309,33 @@ fn bundled_folders() -> Vec<PathBuf> {
     beside.into_iter().chain([PathBuf::from("/usr/share/rnl-viewer").join(DIR)]).collect()
 }
 
+// HTTP(S) bad ports from https://fetch.spec.whatwg.org/#port-blocking.
+// Some systems allocate ephemeral ports in this range, including the IRC ports.
+const BAD_PORTS: &[u16] = &[
+    0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109,
+    110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531,
+    532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060,
+    5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+];
+const PORT_ATTEMPTS: usize = 16;
+
+/// Keep rejected listeners bound until selection finishes so the OS cannot immediately
+/// hand back the same port. Serve on the accepted listener without a second bind.
+fn viewer_listener<T>(port: u16, mut bind: impl FnMut(u16) -> Result<(T, u16), String>) -> Result<(T, u16), String> {
+    if port != 0 {
+        return bind(port);
+    }
+    let mut rejected = Vec::new();
+    for _ in 0..PORT_ATTEMPTS {
+        let (listener, assigned) = bind(0)?;
+        if !BAD_PORTS.contains(&assigned) {
+            return Ok((listener, assigned));
+        }
+        rejected.push(listener);
+    }
+    Err(format!("could not find a browser-compatible port after {PORT_ATTEMPTS} attempts; specify --port N"))
+}
+
 fn run(options: Options, program: &Program) -> Result<(), String> {
     let site = match &options.site {
         Some(dir) => assets::Site::Directory(dir.clone()),
@@ -335,9 +362,12 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
         initial.push(files::canonical(&absolute).unwrap_or(absolute));
     }
 
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, options.port)))
-        .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {e}", options.port))?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let (listener, port) = viewer_listener(options.port, |requested| {
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, requested)))
+            .map_err(|e| format!("cannot listen on 127.0.0.1:{requested}: {e}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        Ok((listener, port))
+    })?;
     let (auth, token) = security::Auth::new();
     let (control, control_token) = match options.agent_control.then(crate::control::Control::new) {
         Some((control, token)) => (Some(control), Some(token)),
@@ -647,6 +677,59 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Options, String> {
         parse(&local("test"), list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn automatic_ports_keep_rejected_listeners_until_the_first_usable_one() {
+        for requested in [args(&[]).unwrap().port, args(&["--port", "0"]).unwrap().port] {
+            let mut ports = [6669, 6697, 6000, 6665, 6666, 6667, 6668, 6679, 10080, 8080].into_iter();
+            let live = Arc::new(());
+            let mut attempts = 0;
+            let (listener, port) = viewer_listener(requested, |p| {
+                assert_eq!(p, 0);
+                assert_eq!(Arc::strong_count(&live), attempts + 1);
+                attempts += 1;
+                Ok((live.clone(), ports.next().unwrap()))
+            })
+            .unwrap();
+            assert_eq!(port, 8080);
+            assert!(ports.next().is_none());
+            assert!(Arc::ptr_eq(&listener, &live));
+            assert_eq!(Arc::strong_count(&live), 2);
+        }
+    }
+
+    #[test]
+    fn automatic_ports_stop_on_success_exhaustion_or_bind_failure() {
+        for port in [80, 443, 6664, 6670, 8080, 49152, 65535] {
+            let mut once = Some(port);
+            assert_eq!(viewer_listener(0, |_| Ok(((), once.take().unwrap()))).unwrap().1, port);
+        }
+        let mut attempts = 0;
+        let err = viewer_listener(0, |_| {
+            attempts += 1;
+            Ok(((), 6697))
+        })
+        .unwrap_err();
+        assert_eq!(attempts, PORT_ATTEMPTS);
+        assert!(err.contains("--port"));
+        let mut results = [Ok(((), 6669)), Err("bind failed".to_string())].into_iter();
+        assert_eq!(viewer_listener(0, |_| results.next().unwrap()).unwrap_err(), "bind failed");
+    }
+
+    #[test]
+    fn explicit_ports_are_bound_once_even_when_browsers_restrict_them() {
+        for port in [6669, 6697, 8080] {
+            let requested = args(&["--port", &port.to_string()]).unwrap().port;
+            for answer in [Ok(((), port)), Err("address in use".to_string())] {
+                let mut once = Some(answer.clone());
+                let result = viewer_listener(requested, |p| {
+                    assert_eq!(p, port);
+                    once.take().unwrap()
+                });
+                assert_eq!(result, answer);
+            }
+        }
     }
 
     #[test]

@@ -8,9 +8,8 @@ import { m, setText } from "./i18n.js";
 
 import { addComment, commentName, setCommentName } from "./comment-actions.js";
 import { command, isChecked } from "./commands.js";
-import { clearDrawnMark } from "./comment-tools.js";
-import { composerCard, dropNewDraft, popMenu, threadCard } from "./comment-card.js";
-import { commentMarksShown, focusCommentMarks } from "./comment-marks.js";
+import { composerCard, newDraft, popMenu, threadCard } from "./comment-card.js";
+import { commentCardOpen, commentMarksShown, focusCommentMarks } from "./comment-marks.js";
 import { activeThread, drawnComments, levelKey, MAX_MARKS, MAX_THREADS, setActiveThread, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf } from "./comments.js";
 import { objectBox, showBox, showSelection } from "./drawing.js";
 import { select } from "./selection.js";
@@ -27,8 +26,7 @@ const nameBox = $("comments-name");
 let query = ""; // the words searched for, in lower case
 let order = "time"; // "time", the core's order, or "position", top to bottom on the drawing
 let authors = null; // the names whose threads are listed; null for everyone
-let composing = null; // a new comment's card in the list: { about, level }, or null
-let wasShown = false;
+let composing = null; // the panel draft, retained while the list is rebuilt
 
 /** The count on the tab: the open threads of the level shown. */
 function showCount(level) {
@@ -44,7 +42,7 @@ function found(thread) {
 
 /** Where a thread is on the drawing, for Sort by position: top to bottom, then left to right; nowhere last. */
 function placeKey(thread, level) {
-  const box = objectBox(targetObject(doc, level.host, thread.root.target));
+  const box = objectBox(targetObject(doc, level.host, thread.target));
   if (box) return [box.y0, box.x0];
   const c = thread.comments.find((x) => x.origin && x.marks.length);
   if (c) return [-c.origin[1] * level.scale, c.origin[0] * level.scale];
@@ -55,19 +53,12 @@ function placeKey(thread, level) {
 export function renderComments() {
   const level = doc?.levels[current] ?? null;
   showCount(level);
-  if (pane.hidden) {
-    wasShown = false;
-    return;
-  }
-  if (!wasShown) {
-    wasShown = true;
-    window.dispatchEvent(new Event("comments-pane-shown"));
-  }
+  if (pane.hidden) return;
   focusCommentMarks(null);
   if (document.activeElement !== nameBox) nameBox.value = commentName();
   const keep = list.scrollTop;
   list.replaceChildren();
-  if (composing) list.append(composer(composing.about));
+  if (composing) list.append(composer(composing));
   const all = threadsOf(level);
   let threads = shownThreads(level).filter(found).filter((t) => !authors || t.comments.some((c) => authors.has(c.by ?? "")));
   if (order === "position") {
@@ -88,8 +79,8 @@ export function renderComments() {
     return;
   }
   const listed = threads.slice(0, MAX_THREADS);
-  const placed = listed.filter((t) => t.root.anchor === null || t.root.target !== null);
-  const lost = listed.filter((t) => t.root.anchor !== null && t.root.target === null);
+  const placed = listed.filter((t) => t.root.anchor === null || t.target !== null);
+  const lost = listed.filter((t) => t.root.anchor !== null && t.target === null);
   for (const t of placed) list.append(card(t, level));
   if (lost.length) {
     const head = document.createElement("div");
@@ -113,26 +104,23 @@ export function renderComments() {
 }
 
 /** A new comment's card, at the top of the list. */
-function composer(about) {
+function composer(draft) {
   const made = composerCard({
-    about,
+    draft,
     close: () => {
       composing = null;
-      dropNewDraft();
-      clearDrawnMark();
+      draft.discard();
       renderComments();
     },
     post: async (text) => {
-      const done = await addComment(made.card, about, text);
+      const done = await addComment(made.card, draft, text);
       if (!done) return false;
-      composing = null;
-      dropNewDraft();
+      if (composing === draft) composing = null;
       setActiveThread(done.id);
       renderComments();
       return true;
     },
   });
-  queueMicrotask(made.focus);
   return made.card;
 }
 
@@ -161,12 +149,19 @@ function card(thread, level) {
 
 /** Pick a thread: open its card, select what it is about, and bring its marks into view, or else the object. */
 function pick(thread, level) {
-  setActiveThread(thread.root.id);
-  const target = targetObject(doc, level.host, thread.root.target);
+  const id = thread.root.id;
+  const show = () => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: id, fromPanel: true } }));
+  if (commentCardOpen(id)) return show();
+  const target = targetObject(doc, level.host, thread.target);
   if (target !== null) select(target, "list");
   const box = marksBox(thread);
   if (box) showBox(box);
-  else if (target !== null) showSelection();
+  else if (target !== null) {
+    const bounds = level.usages?.find((u) => u.object === target)?.frame?.bounds;
+    if (bounds) showBox({ x0: bounds[0], y0: bounds[1], x1: bounds[2], y1: bounds[3] });
+    else showSelection();
+  }
+  if (id !== null) show();
 }
 
 /** The box, in the drawing's pixels, of the marks and the badge of a thread drawn now; null when none is. */
@@ -247,9 +242,10 @@ window.addEventListener("comment-name-changed", () => {
   if (document.activeElement !== nameBox) nameBox.value = commentName();
 });
 window.addEventListener("comment-compose-panel", (e) => {
-  composing = { about: e.detail.about, level: levelKey() };
+  composing = newDraft(e.detail.about, "panel");
   list.scrollTop = 0;
   renderComments();
+  list.querySelector(".composer textarea")?.focus();
 });
 window.addEventListener("comment-thread-active", () => {
   renderComments();

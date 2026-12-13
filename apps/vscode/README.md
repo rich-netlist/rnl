@@ -4,7 +4,9 @@ The RNL Viewer in an editor of VS Code: it draws the schematic that RNL records 
 
 ## Install
 
-Download `RNL-Viewer-<VERSION>-vscode.vsix` from the assets of a `viewer-v*` release. The release includes one VSIX for all supported platforms, with public packages available offline. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+Use VS Code 1.90 or later with a local or remote folder on disk. The extension follows the Viewer version. Download `RNL-Viewer-<VERSION>-vscode.vsix` from the matching [Viewer release](https://github.com/rich-netlist/rnl/releases). One VSIX covers all supported platforms and includes the public packages for offline use.
+
+Before installing, compare the SHA-256 digest of the downloaded VSIX with its entry in `SHA256SUMS.txt` from the same Viewer release. The [Viewer release notes](https://github.com/rich-netlist/rnl/tree/main/apps/desktop/release-notes) include extension changes and known limitations.
 
 In VS Code, run **Extensions: Install from VSIX…** from the Command Palette and select the downloaded file. From a terminal, substitute the version in the filename and run:
 
@@ -12,9 +14,13 @@ In VS Code, run **Extensions: Install from VSIX…** from the Command Palette an
 code --install-extension "RNL-Viewer-<VERSION>-vscode.vsix"
 ```
 
+## Open a library
+
+Use **Open in Viewer** on `rnl.lib.json`, `<name>.rnl.lib.json` or the existing `rnl-library.json`. The viewer is optional and the default JSON editor stays the same. If **File › Open File** hides a manifest, switch to **All files**. You can also use **File › Open Library Folder** to scan the top level of its folder for JSON manifests. The viewer recognizes a format 2 library by its contents. Saving a unit edits its netlist and leaves the manifest intact.
+
 ## Open a netlist in the viewer
 
-The viewer is offered for the files every RNL viewer lists: `.sp`, `.spi`, `.spice`, `.cir`, `.ckt`, `.net`, `.netlist`, `.inc`, `.lib`, `.scs` and `.rnl` (the core's formats; [`formats.mjs`](formats.mjs) checks that the list is theirs). It never takes the place of the text editor unless you say so:
+The viewer is offered for the files every RNL viewer lists: `.sp`, `.spi`, `.spice`, `.cir`, `.ckt`, `.net`, `.netlist`, `.inc`, `.lib`, `.scs` and `.rnl` (the core's formats; [`formats.mjs`](https://github.com/rich-netlist/rnl/blob/main/apps/vscode/formats.mjs) checks that the list is theirs). It never takes the place of the text editor unless you say so:
 
 - **RNL: Open in Viewer** and **RNL: Open in Viewer to the Side**, in the Command Palette, open the file of the editor shown; in the Explorer's menu of a file, **Open in Viewer** opens that file.
 - The button in the title of a netlist's text editor opens the viewer beside it.
@@ -33,7 +39,7 @@ Set **`rnl.startMinimal`** to start new viewer tabs in Minimal Mode. **RNL: Togg
 
 ### Open from an agent or another application
 
-Use `vscode://rich-netlist.rnl-viewer/open?file=<encoded absolute path>`. Use the editor's URI scheme in place of `vscode` if it differs. Encode the entire path as one query value. The link opens an existing file to the side. The file must already be readable through the workspace or an open viewer's grants. The link performs no writes. See the [tools reference](../../skills/rnl/references/tools.md#the-vs-code-viewer).
+Use `vscode://rich-netlist.rnl-viewer/open?file=<encoded absolute path>`. Use the editor's URI scheme in place of `vscode` if it differs. Encode the entire path as one query value. The link opens an existing file to the side. The file must already be readable through the workspace or an open viewer's grants. The link performs no writes. See the [tools reference](https://github.com/rich-netlist/rnl/blob/main/skills/rnl/references/tools.md#the-vs-code-viewer).
 
 ### Control the Viewer from an agent
 
@@ -48,13 +54,13 @@ rnl-viewer --control "$RNL_VIEWER_CONTROL_URL" --state
 
 - Extensions can call `rnl.viewer.run(id, args, uri?)`, `rnl.viewer.state(uri?)` or `rnl.viewer.list(uri?)`. Omit the Viewer tab's VS Code URI to use the active Viewer or a visible Viewer beside the active editor. Each command returns the Viewer API's result.
 - For a one-way link, use `vscode://rich-netlist.rnl-viewer/run?token=TOKEN&command=ID&args=JSON`. Substitute the editor's URI scheme as needed. Keep `args` last and URI-encode its JSON value. The token is required and the `args` field is optional. The link executes through the same command permissions as other control requests.
-- HTTP clients use the [Viewer control protocol](../viewer-ui/README.md#the-agent-api) on `127.0.0.1`. Requests need the `X-RNL-Control` token. The listener takes at most 10 commands per second, holds up to 16 queued or running requests, and limits request bodies to 1 MiB. A pending request can be queried by ID after 60 seconds. The result is kept for 60 seconds after the command finishes.
+- HTTP clients use the [Viewer control protocol](https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md#the-agent-api) on `127.0.0.1`. Requests need the `X-RNL-Control` token. The listener takes at most 10 commands per second, holds up to 16 queued or running requests, and limits request bodies to 1 MiB. A pending request can be queried by ID after 60 seconds. The result is kept for 60 seconds after the command finishes.
 
 Agents use the same permissions as the Viewer command table. Paths must be visible and within existing grants. Supplying a path does not give access to another folder, and replacing a file requires `overwrite: true`.
 
 ## What it reads
 
-The extension reads the files for the viewer as the local viewer does ([`crates/rnl-viewer-serve`](../../crates/rnl-viewer-serve/src/files.rs)), and nothing else:
+The extension reads the files for the viewer as the local viewer does ([`crates/rnl-viewer-serve`](https://github.com/rich-netlist/rnl/blob/main/crates/rnl-viewer-serve/src/files.rs)), and nothing else:
 
 - the folders of the workspace;
 - the folder of the file opened, and the one above it, unless that one is your home folder, holds it, or is the root;
@@ -67,9 +73,17 @@ The interface is in the language VS Code is shown in, until you choose another i
 
 Set **`rnl.path`** to add search folders from VS Code settings. Absolute paths are accepted. Relative paths start in the workspace folder containing the netlist. Workspace values require workspace trust. The Viewer searches `rnl.path` first, then the folders added to PATH in the Viewer, then the bundled public packages.
 
+## Use the standard package
+
+**File › Use Standard Package** is on by default. The viewer remembers this choice separately from **Auto Include**. **File › New Window** inherits the current tab's choice. Explicit package references and exclusions in the netlist still apply.
+
+Opening a netlist, changing the setting or previewing a solve leaves the files untouched. Applying a solve leaves the edits unsaved. When you save the main netlist, the viewer adds the standard package reference to its header if needed. This also applies to **Save As** and to solved copies that include the main netlist. Saving only an edited include leaves the main file untouched.
+
 ## Save edits
 
-Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. An edited tab shows VS Code's unsaved indicator. Save checks for disk changes before writing and preserves the source encoding and line endings. Use the viewer's UTF-8 save command to convert the encoding. **Save As** uses a native file dialog and saves the top-level netlist. Save any edited includes in place first.
+Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. Edits to writable files show VS Code's unsaved indicator. Save checks for disk changes before writing and preserves the source encoding and line endings. Use the viewer's UTF-8 save command to convert the encoding. **Save As** uses a native file dialog and saves the top-level netlist. Save any edited includes in place first. For clipboard text or a read-only netlist, use **Save As** to keep the current text and your edits. These edits leave the tab's unsaved indicator off and **Save All** skips them.
+
+**Hard links.** Saving a netlist replaces the file at the saved path. Other hard links keep pointing to the previous file and do not receive the changes. On Linux and macOS, use **Save** in the desktop or local viewer to update all hard links in place.
 
 RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's Save, Don't Save, and Cancel prompt. With hot exit enabled, quitting or reloading with unsaved viewer edits can show VS Code's message that those editors “could not be saved to the backup location.” Choose **OK** to return and save, or **Quit Anyway** or **Reload Anyway** to discard the edits.
 
@@ -77,11 +91,13 @@ RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's
 
 The viewer finds comment files beside a netlist when they include that netlist. By default, the first comment creates `<netlist>.comment.rnl`. The comment bar lets you open a related file, and **Change…** in the comments panel lets you choose where new comments go. Comment files added on disk appear in the bar. When **Reload Changed Files Automatically** is enabled, the viewer rereads a comment file on disk while you have it open.
 
-For a comment on a read-only or sealed file, **Save Comment Copy** offers a folder picker and a name for a new file. The original stays intact.
+For a comment on a read-only or sealed file, choose **Save As** in the **Save Comment Copy** dialog, then select a folder and enter a new file name. The original stays intact.
 
 ## Export a schematic or move a project
 
-Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. **File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.
+Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. Before saving, review the selected files, including any clipboard content. You can deselect optional items. Required dependencies stay selected. If the viewer reports a conflict, check the named files and remove any conflicting optional entry before trying again.
+
+**File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.
 
 ## Save a solved copy
 
@@ -108,7 +124,7 @@ npm test                       # the host's rules and answers, and package.json
 node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or RNL_VSCODE_EXE)
 ```
 
-`build.mjs` copies the page into `dist/page/` and bundles each of its Workers into one module, with its WebAssembly's address left for the page to fill in: a webview serves the extension's files from another origin than its page, where a module Worker cannot start from them, so the page starts each Worker from a blob ([`shells/worker-sources.js`](../viewer-ui/shells/worker-sources.js)). The host, [`src/extension.mjs`](src/extension.mjs) and what it imports, is bundled into `dist/extension.js`.
+`build.mjs` copies the page into `dist/page/` and bundles each of its Workers into one module, with its WebAssembly's address left for the page to fill in: a webview serves the extension's files from another origin than its page, where a module Worker cannot start from them, so the page starts each Worker from a blob ([`shells/worker-sources.js`](https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/shells/worker-sources.js)). The host, [`src/extension.mjs`](https://github.com/rich-netlist/rnl/blob/main/apps/vscode/src/extension.mjs) and what it imports, is bundled into `dist/extension.js`.
 
 | File | What it is |
 | --- | --- |
@@ -130,7 +146,7 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 
 ## Publishing
 
-The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. Use the VSIX from a stable `X.Y.Z` release for direct publication to the Visual Studio Marketplace. The Marketplace and `vsce publish` reject SemVer prerelease suffixes such as `-rc.1`. [Visual Studio Marketplace version rules](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#pre-release-extensions)
+The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. Publishing to either extension registry is a separate step for the authorized publisher. Use the VSIX from a stable `X.Y.Z` release for direct publication to the Visual Studio Marketplace. The Marketplace and `vsce publish` reject SemVer prerelease suffixes such as `-rc.1`. [Visual Studio Marketplace version rules](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#pre-release-extensions)
 
 Use an access token for your own authorized publisher account. Set `VSCE_PAT` for Visual Studio Marketplace or `OVSX_PAT` for Open VSX in your shell. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX CLI](https://github.com/eclipse-openvsx/openvsx/blob/main/cli/README.md)
 

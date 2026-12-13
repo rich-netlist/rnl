@@ -1,240 +1,275 @@
-// The floating comment card (2.10): a small card over the drawing, next to what it is about, that leaves the page in
-// use, with no dimming and nothing in the way of the drawing but itself. Comment on Selection opens it with a new
-// comment's box while the Comments panel is closed; a click on a comment's badge or mark opens that thread in it, to
-// read and to reply. Its head drags it; Escape or × closes it; a comment posted turns it into that thread's card. On a
-// narrow screen it is a sheet at the foot of the drawing. While the Comments panel is open, both go to the panel instead
-// (comments-panel.js), which shows the new comment's card, or the thread's, at its place in the list.
-
+// Each open thread has its own card. Keep only positions and stacking order for
+// other levels, and reconstruct their cards from the latest reading on return.
 import { addComment } from "./comment-actions.js";
-import { closeMenu, composerCard, dropNewDraft, threadCard } from "./comment-card.js";
-import { clearDrawnMark } from "./comment-tools.js";
-import { activeThread, setActiveThread, targetObject, threadsOf } from "./comments.js";
+import { closeMenu, composerCard, isSaveKey, newDraft, threadCard } from "./comment-card.js";
+import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
+import { activeThread, levelKey, setActiveThread, targetObject, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
 import { hideTip } from "./hover.js";
-import { phone } from "./panels.js";
 import { current, doc } from "./state.js";
 import { $, clamp } from "./util.js";
 
 const canvas = $("canvas");
 const app = $("app");
-const card = document.createElement("div");
-card.id = "comment-float";
-card.className = "comment-float";
-card.setAttribute("role", "dialog");
-card.setAttribute("aria-modal", "false");
-card.hidden = true;
-canvas.append(card);
+const stack = document.createElement("div");
+stack.className = "comment-floats";
+canvas.append(stack);
 
-let shown = null; // what the card shows: { kind: "new", about, object } or { kind: "thread", id }; null when closed
-let level = null; // the level it was opened on
-let moved = false; // the user dragged it: it stays where they put it
-let keyboard = false; // the keyboard is in the card, or was until a box of it was disabled while a change was written
+const positions = new Map(); // level -> thread ID -> { file, left, top, scroll }
+const cards = new Map(); // visible thread ID -> element; null is the single new-comment composer
+let scope = null;
+let composing = null; // the floating draft, independent of the one in the panel
 
-/** Whether the Comments panel is open, so that a card goes there and not over the drawing. */
 export const panelOpen = () => !$("pane-comments").hidden
   && !app.classList.contains("sidebar-hidden") && !app.classList.contains("minimal");
 
-/** Close the floating card. */
-export function closeFloat() {
-  if (!shown) return;
-  if (shown.kind === "new") {
-    dropNewDraft();
-    clearDrawnMark();
+// Keep the front card's existing DOM id for callers that address the current dialog.
+function raise(id) {
+  const card = cards.get(id);
+  if (!card) return;
+  if (card.id !== "comment-float") {
+    stack.querySelector("#comment-float")?.removeAttribute("id");
+    card.id = "comment-float";
+    cards.delete(id);
+    cards.set(id, card);
+    let z = 0;
+    for (const el of cards.values()) el.style.zIndex = ++z;
   }
-  if (shown.kind === "thread" && activeThread() === shown.id) setActiveThread(null);
-  shown = null;
-  moved = false;
-  keyboard = false;
-  closeMenu();
-  card.hidden = true;
-  card.replaceChildren();
-  card.style.left = card.style.top = "";
+  if (id !== null) setActiveThread(id);
 }
 
-/** The thread of the level shown whose first comment, or any comment, has this id. */
-function threadOf(id) {
-  const lv = doc?.levels[current];
-  return threadsOf(lv).find((t) => t.root.id === id) ?? threadsOf(lv).find((t) => t.comments.some((c) => c.id === id)) ?? null;
+function detach(id) {
+  const card = cards.get(id);
+  cards.delete(id);
+  if (id === null) composing = null;
+  card.remove();
+  if (id !== null) setCommentCard(id, null);
 }
 
-/** Make the card's content anew, as after a change was written; `place` puts it next to what it is about. */
-function render(place) {
-  if (!shown) return;
-  closeMenu();
-  const hadFocus = keyboard || card.contains(document.activeElement); // made anew, the card keeps the keyboard
-  let focus = null;
-  if (shown.kind === "new") {
-    const { about } = shown;
-    const made = composerCard({
-      about,
-      close: closeFloat,
-      post: async (text) => {
-        const done = await addComment(made.card, about, text);
-        if (!done) return false;
-        dropNewDraft();
-        shown = { kind: "thread", id: done.id };
-        setActiveThread(done.id);
-        render(false);
-        return true;
-      },
-    });
-    card.replaceChildren(made.card);
-    focus = made.focus;
+function close(id, focus = true) {
+  if (!cards.has(id)) return;
+  const front = cards.get(id).id === "comment-float";
+  if (id === null) {
+    composing.discard();
   } else {
-    const thread = threadOf(shown.id);
-    if (!thread) return closeFloat();
-    card.replaceChildren(threadCard(thread, { open: true, close: closeFloat }));
-    focus = () => card.querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
+    const saved = positions.get(scope);
+    saved.delete(id);
+    if (!saved.size) positions.delete(scope);
   }
-  card.hidden = false;
-  const sheet = phone.matches || canvas.clientWidth < 600;
-  card.classList.toggle("sheet", sheet);
-  if (place && !sheet && !moved) placeNear(aboutBox());
-  if (place || hadFocus) focus?.();
+  detach(id);
+  if (id === activeThread()) setActiveThread(null);
+  if (front && cards.size) raise([...cards.keys()].at(-1));
+  if (focus) canvas.focus({ preventScroll: true });
 }
 
-/** Where what the card is about is on the screen, in the canvas's pixels: its badge, or the object; null for none. */
-function aboutBox() {
-  if (shown.kind === "thread") {
-    const badge = canvas.querySelector(`.comment-marks .comment-badge[data-thread="${CSS.escape(shown.id)}"]`)
-      ?? canvas.querySelector(`.comment-marks g.comment[data-thread="${CSS.escape(shown.id)}"]`);
-    if (badge) {
-      const r = badge.getBoundingClientRect(), c = canvas.getBoundingClientRect();
-      return { x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top };
+function move(card, left, top) {
+  if (!card.dataset.thread) {
+    const sheet = canvas.clientWidth < 600;
+    card.classList.toggle("sheet", sheet);
+    if (sheet) return;
+  }
+  const edge = 8;
+  card.style.left = clamp(Math.round(left), edge, Math.max(edge, canvas.clientWidth - card.offsetWidth - edge)) + "px";
+  card.style.top = clamp(Math.round(top), edge, Math.max(edge, canvas.clientHeight - card.offsetHeight - edge)) + "px";
+  if (card.dataset.thread) positionLink(card.dataset.thread);
+}
+
+// Try the four sides of the anchor and the remaining gaps beside existing cards.
+// When space runs out, minimise overlap and keep the headers reachable.
+function place(card, box) {
+  const w = card.offsetWidth, h = card.offsetHeight, gap = 24;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const anchor = box ?? { x0: W - w - gap, x1: W - w - gap, y0: 12, y1: 12 };
+  const { x0, y0, x1, y1 } = anchor;
+  const choices = [[x1 + gap, y0], [x0 - gap - w, y0], [(x0 + x1 - w) / 2, y1 + gap], [(x0 + x1 - w) / 2, y0 - gap - h]];
+  const others = [];
+  const bubbles = [...canvas.querySelectorAll(".comment-badge")].map(screenBox);
+  for (const el of cards.values()) {
+    if (el === card) continue;
+    const x = el.offsetLeft, y = el.offsetTop, width = el.offsetWidth, height = el.offsetHeight;
+    others.push({ x, y, width, height });
+    choices.push([x, y + height + 10], [x, y - h - 10], [x + width + 10, y], [x - w - 10, y], [x + 20, y + 36]);
+  }
+  let best, score = Infinity;
+  for (const [left, top] of choices) {
+    const x = clamp(left, 8, Math.max(8, W - w - 8)), y = clamp(top, 8, Math.max(8, H - h - 8));
+    let cost = Math.hypot(x - left, y - top);
+    if (box) {
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      cost += Math.hypot(cx - clamp(cx, x, x + w), cy - clamp(cy, y, y + h));
     }
-    const thread = threadOf(shown.id);
-    const k = thread ? targetObject(doc, doc.levels[current].host, thread.root.target) : null;
-    const box = objectBox(k);
-    return box && onScreen(box);
+    for (const r of others) {
+      const dx = Math.min(x + w, r.x + r.width) - Math.max(x, r.x);
+      const dy = Math.min(y + h, r.y + r.height) - Math.max(y, r.y);
+      if (dx > 0 && dy > 0) cost += dx * dy;
+    }
+    for (const b of bubbles) {
+      if (x < b.x1 && x + w > b.x0 && y < b.y1 && y + h > b.y0) cost += 1000;
+    }
+    if (box && x < x1 && x + w > x0 && y < y1 && y + h > y0) cost += w * h;
+    if (cost < score) {
+      best = [x, y];
+      score = cost;
+    }
   }
-  // a mark drawn for it, else the object
-  const draft = canvas.querySelector(".comment-draft");
-  if (draft) {
-    const r = draft.getBoundingClientRect(), c = canvas.getBoundingClientRect();
-    return { x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top };
-  }
-  const box = objectBox(shown.object);
+  move(card, ...best);
+}
+
+function screenBox(element) {
+  if (!element) return null;
+  const r = element.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+  return { x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top };
+}
+
+function aboutBox(thread) {
+  const id = thread.root.id;
+  const bounds = anchorBox(id);
+  if (bounds) return onScreen(bounds);
+  const badge = canvas.querySelector(`.comment-badge[data-thread="${CSS.escape(id)}"]`);
+  if (badge) return screenBox(badge);
+  const box = objectBox(targetObject(doc, doc.levels[current].host, thread.target));
   return box && onScreen(box);
 }
 
-/** Put the card beside `box`: to its right, else to its left, else under or over it; in the canvas in any case. */
-function placeNear(box) {
-  const w = card.offsetWidth, h = card.offsetHeight, W = canvas.clientWidth, H = canvas.clientHeight;
-  const gap = 12, edge = 8;
-  let x, y;
-  if (!box) {
-    x = W - w - 16;
-    y = 16;
-  } else if (box.x1 + gap + w <= W - edge) {
-    x = box.x1 + gap;
-    y = box.y0;
-  } else if (box.x0 - gap - w >= edge) {
-    x = box.x0 - gap - w;
-    y = box.y0;
-  } else {
-    x = (box.x0 + box.x1) / 2 - w / 2;
-    y = box.y1 + gap + h <= H - edge ? box.y1 + gap : box.y0 - gap - h;
-  }
-  card.style.left = `${clamp(x, edge, Math.max(edge, W - w - edge))}px`;
-  card.style.top = `${clamp(y, edge, Math.max(edge, H - h - edge))}px`;
-}
-
-/** Open the card with a new comment's box, about `about` (null for the level); `object` is the object selected. */
-export function openNew(about, object) {
-  closeFloat();
-  shown = { kind: "new", about, object };
-  level = current;
-  render(true);
-}
-
-/** Open a thread in the card, by its first comment's id. */
-export function openThread(id) {
-  if (shown?.kind === "thread" && shown.id === id) return;
-  closeFloat();
-  shown = { kind: "thread", id };
-  level = current;
-  setActiveThread(id);
-  render(true);
-}
-
-// the card is the page's own: the drawing under it neither pans, zooms nor selects through it, and keys typed in it
-// stay in it
-for (const type of ["pointerdown", "dblclick", "wheel", "contextmenu"]) card.addEventListener(type, (e) => e.stopPropagation());
-// nor names what is under it on hover
-card.addEventListener("pointermove", (e) => {
-  e.stopPropagation();
-  hideTip();
+const resize = new ResizeObserver(() => {
+  if (!canvas.clientWidth || !canvas.clientHeight) return;
+  for (const card of cards.values()) move(card, card.offsetLeft, card.offsetTop);
 });
-card.addEventListener("focusin", () => (keyboard = true));
-// a box disabled while a change is written loses the focus to nothing; the focus taken elsewhere leaves the card
-card.addEventListener("focusout", (e) => {
-  if (e.relatedTarget && !card.contains(e.relatedTarget)) keyboard = false;
-});
-// Escape while a change is written, its box disabled and the focus nowhere, closes the card still
-window.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !shown || !keyboard) return;
-  const at = document.activeElement;
-  if (at && at !== document.body && at !== canvas) return;
-  e.preventDefault();
-  e.stopPropagation();
-  closeFloat();
-  canvas.focus({ preventScroll: true });
-}, true);
-card.addEventListener("keydown", (e) => {
-  e.stopPropagation();
-  if (e.key === "Escape") {
+resize.observe(canvas);
+
+function makeCard(id) {
+  const card = document.createElement("div");
+  card.className = "comment-float";
+  if (id !== null) card.dataset.thread = id;
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "false");
+  cards.set(id, card);
+  stack.append(card);
+  for (const type of ["dblclick", "wheel", "contextmenu"]) card.addEventListener(type, (e) => e.stopPropagation());
+  card.addEventListener("pointermove", (e) => {
+    e.stopPropagation();
+    hideTip();
+  });
+  card.addEventListener("focusin", () => raise(id));
+  card.addEventListener("keydown", (e) => {
+    if (isSaveKey(e)) return;
+    e.stopPropagation();
+    if (e.key !== "Escape") return;
     e.preventDefault();
-    closeFloat();
-    canvas.focus({ preventScroll: true });
-  }
-});
+    if (id === null) close(null);
+    else canvas.focus({ preventScroll: true });
+  });
+  card.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    raise(id);
+    const head = e.target.closest(".comment-card-top, .composer-head");
+    if (card.classList.contains("sheet") || !head || e.button !== 0 || e.target.closest("button, input, textarea, a")) return;
+    e.preventDefault();
+    const x = e.clientX - card.offsetLeft, y = e.clientY - card.offsetTop;
+    head.setPointerCapture(e.pointerId);
+    const drag = (ev) => move(card, ev.clientX - x, ev.clientY - y);
+    head.addEventListener("pointermove", drag);
+    head.addEventListener("lostpointercapture", () => head.removeEventListener("pointermove", drag), { once: true });
+  });
+  return card;
+}
 
-// its head drags it
-card.addEventListener("pointerdown", (e) => {
-  if (card.classList.contains("sheet") || e.button !== 0) return;
-  const head = e.target.closest(".comment-card-top, .composer-head");
-  if (!head || e.target.closest("button, input, textarea, a")) return;
-  e.preventDefault();
-  const x0 = e.clientX - card.offsetLeft, y0 = e.clientY - card.offsetTop;
-  head.setPointerCapture(e.pointerId);
-  const move = (ev) => {
-    moved = true;
-    card.style.left = `${clamp(ev.clientX - x0, 0, canvas.clientWidth - card.offsetWidth)}px`;
-    card.style.top = `${clamp(ev.clientY - y0, 0, canvas.clientHeight - card.offsetHeight)}px`;
-  };
-  const up = () => {
-    head.removeEventListener("pointermove", move);
-    head.removeEventListener("pointerup", up);
-    head.removeEventListener("pointercancel", up);
-  };
-  head.addEventListener("pointermove", move);
-  head.addEventListener("pointerup", up);
-  head.addEventListener("pointercancel", up);
-});
+function renderThread(thread, saved) {
+  const id = thread.root.id;
+  const existing = cards.get(id);
+  const card = existing ?? makeCard(id);
+  const focused = card.contains(document.activeElement) ? document.activeElement : null;
+  const key = focused?.closest(".comment-box")?.dataset.key;
+  const scroll = existing ? card.scrollTop : saved.scroll;
+  const selection = key ? [focused.selectionStart, focused.selectionEnd] : null;
+  card.replaceChildren(threadCard(thread, { open: true, close: () => close(id) }));
+  if (!existing) {
+    setCommentCard(id, card);
+    if (saved.left !== undefined) move(card, saved.left, saved.top);
+    else place(card, aboutBox(thread));
+  }
+  if (existing) move(card, card.offsetLeft, card.offsetTop);
+  card.scrollTop = scroll;
+  if (key) {
+    const field = card.querySelector(`[data-key="${CSS.escape(key)}"] textarea`);
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(...selection);
+  }
+}
+
+function openThread(id, fromPanel = false) {
+  if (cards.has(id)) return raise(id);
+  const thread = threadsOf(doc?.levels[current]).find((t) => t.root.id === id);
+  if (!thread) return;
+  if (!positions.has(scope)) positions.set(scope, new Map());
+  const saved = { file: thread.root.file, scroll: 0 };
+  positions.get(scope).set(id, saved);
+  renderThread(thread, saved);
+  raise(id);
+  if (!fromPanel && !panelOpen()) cards.get(id).querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
+}
+
+function openNew(about, object) {
+  if (cards.has(null)) detach(null);
+  const draft = newDraft(about, "float");
+  composing = draft;
+  const card = makeCard(null);
+  const made = composerCard({
+    draft,
+    close: () => close(null),
+    post: async (text) => {
+      const done = await addComment(made.card, draft, text);
+      if (!done) return false;
+      if (cards.get(null) === card) close(null);
+      openThread(done.id);
+      return true;
+    },
+  });
+  card.append(made.card);
+  raise(null);
+  const box = objectBox(object);
+  place(card, screenBox(canvas.querySelector(".comment-draft")) ?? (box && onScreen(box)));
+  made.focus();
+}
+
+// A different level suspends the visible cards. Re-entering it restores only threads
+// still present in that file. Never keep old DOM callbacks bound to an earlier reading.
+function refresh() {
+  closeMenu();
+  const next = levelKey();
+  if (scope !== next) {
+    const saved = positions.get(scope);
+    for (const [id, card] of cards) {
+      if (id !== null) {
+        const state = saved.get(id);
+        saved.delete(id);
+        saved.set(id, { ...state, left: card.offsetLeft, top: card.offsetTop, scroll: card.scrollTop });
+      }
+      detach(id);
+    }
+    scope = next;
+  }
+  if (!doc) return positions.clear();
+  const saved = positions.get(scope);
+  if (!saved) return;
+  const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.root.id, t]));
+  for (const [id, state] of saved) {
+    const thread = threads.get(id);
+    if (!thread || thread.root.file !== state.file) {
+      if (cards.has(id)) close(id, false);
+      saved.delete(id);
+      continue;
+    }
+    renderThread(thread, state);
+  }
+  if (!saved.size) positions.delete(scope);
+  if (cards.size && !stack.querySelector("#comment-float")) raise([...cards.keys()].at(-1));
+}
 
 window.addEventListener("comment-compose", (e) => {
-  if (panelOpen()) {
-    closeFloat();
-    window.dispatchEvent(new CustomEvent("comment-compose-panel", { detail: e.detail }));
-  } else openNew(e.detail.about, e.detail.object);
+  if (panelOpen()) window.dispatchEvent(new CustomEvent("comment-compose-panel", { detail: e.detail }));
+  else openNew(e.detail.about, e.detail.object);
 });
-window.addEventListener("comment-mark-clicked", (e) => {
-  if (panelOpen()) {
-    closeFloat();
-    setActiveThread(e.detail.thread);
-  } else openThread(e.detail.thread);
-});
-// another level closes it; the same level read again, as after a change, makes it anew where it is
-window.addEventListener("viewer-level", () => {
-  if (shown && current !== level) closeFloat();
-  else render(false);
-});
-window.addEventListener("comments-changed", () => render(false));
-// opening the panel takes the thread there
-window.addEventListener("comments-pane-shown", () => {
-  if (shown?.kind === "thread") {
-    const id = shown.id;
-    closeFloat();
-    setActiveThread(id);
-  }
-});
+window.addEventListener("comment-mark-clicked", (e) => openThread(e.detail.thread, e.detail.fromPanel));
+window.addEventListener("viewer-level", refresh);
+window.addEventListener("language-changed", refresh);

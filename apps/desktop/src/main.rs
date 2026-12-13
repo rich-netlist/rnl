@@ -104,9 +104,20 @@ fn initial_minimal() -> bool {
     window_arguments(std::env::args_os().skip(1)).any(|arg| arg == MINIMAL_SWITCH)
 }
 
-/// The extensions offered first in the open and save dialogs: those the core lists
-/// ([`rnl_view::listed_suffixes`]), as every viewer does.
+/// Netlist and package extensions for both dialogs. Only Open also offers library manifests.
 static NETLISTS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(rnl_view::listed_suffixes);
+
+fn open_extensions() -> Vec<&'static str> {
+    let mut supported = NETLISTS.to_vec();
+    // The Windows backend of rfd 0.16 prefixes each extension with "*." and joins them
+    // with semicolons for IFileDialog. Append the two literal names to that last pattern.
+    // Other backends take extensions only. All files and Open Library Folder still work there.
+    #[cfg(windows)]
+    supported.push("rnl.lib.json;rnl.lib.json;rnl-library.json");
+    #[cfg(not(windows))]
+    supported.push("rnl.lib.json");
+    supported
+}
 
 /// Name the window `title`, which the page writes the same in every shell (apps/viewer-ui/window-title.js): the
 /// document shown, with a dot before it while its files have changes not saved.
@@ -265,7 +276,8 @@ async fn pick_file(window: WebviewWindow) -> Option<String> {
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title(menu::text(window.app_handle(), "Open Netlist"))
+        .set_title(menu::text(window.app_handle(), "Open"))
+        .add_filter(menu::text(window.app_handle(), "Netlists, packages and library manifests"), &open_extensions())
         .add_filter(menu::text(window.app_handle(), "Netlists and packages"), &NETLISTS[..])
         .add_filter(menu::text(window.app_handle(), "All files"), &["*"]);
     let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file()).await.ok()??;
@@ -413,11 +425,13 @@ fn main() {
             agent::agent_write,
             reading::reading_core,
             reading::read_outline,
+            reading::project_outline,
             reading::read_file,
             reading::read_rest,
             reading::file_hashes,
             reading::file_texts,
             reading::file_symbols,
+            reading::prepare_save,
             comments::edit_comments,
             comments::comment_file,
             comments::create_comment_file,
@@ -495,6 +509,22 @@ mod tests {
     use serde_json::Value;
 
     use super::{devtools_port, file_argument};
+
+    #[test]
+    fn open_offers_only_library_patterns_besides_the_netlist_filter() {
+        let extensions = super::open_extensions();
+        assert!(extensions.starts_with(&super::NETLISTS));
+        let extra = &extensions[super::NETLISTS.len()..];
+        #[cfg(windows)]
+        {
+            let patterns = extra.iter().map(|s| format!("*.{s}")).collect::<Vec<_>>().join(";");
+            assert_eq!(patterns, "*.rnl.lib.json;rnl.lib.json;rnl-library.json");
+        }
+        #[cfg(not(windows))]
+        assert_eq!(extra, ["rnl.lib.json"]);
+        assert!(!super::NETLISTS.contains(&"json"));
+        assert!(!rnl_view::is_listed("settings.json"));
+    }
 
     fn config() -> Value {
         serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json is JSON")

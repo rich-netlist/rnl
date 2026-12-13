@@ -39,7 +39,9 @@ async function project(page, { write = false } = {}) {
   await page.evaluate(() => { window.viewer.command('save-project'); });
   await answer(page, { write });
   // a dialog instead of the download says why
-  const dialog = page.getByRole('dialog');
+  // Validation keeps the original selection dialog open until the ZIP is ready.
+  const dialog = page.getByRole('dialog').filter({ hasNot: page.locator('.project-files') })
+    .or(page.locator('.project-conflict'));
   const result = await Promise.race([download, dialog.waitFor().then(async () => { throw new Error(await dialog.innerText()); })]);
   const saved = path.join(test.info().outputDir, result.suggestedFilename());
   await result.saveAs(saved);
@@ -105,14 +107,18 @@ test('Download Project keeps unused folder files, duplicate basenames, edits and
     await Promise.race([input, new Promise((resolve) => setTimeout(resolve, 3000))]);
     await page.getByRole('button', { name: `Open ${name}/top.sp`, exact: true }).click();
     await ready(page);
-    await page.evaluate(async (name) => {
+    await page.evaluate(async () => {
       const { restorePool } = await import('./pool.js');
       const path = '/library/third-party/unused.rnl', text = '* downloaded package\n';
       await restorePool([{ path, name: 'unused 0.1', url: 'https://example.test/unused.rnl', read: () => new File([text], 'unused.rnl'),
         source: { path, name: 'unused 0.1', read: async () => text } }]);
-      (await import('./formats.js')).chooseFormat(`/${name}/b/parts.inc`, 'spectre');
-      window.beforeExport = window.viewer.doc;
-    }, name);
+    });
+    const chip = page.locator(`.pool-row[data-path="/${name}/b/parts.inc"] .format-chip`);
+    await chip.click();
+    await page.getByRole('menuitemradio', { name: 'Spectre', exact: true }).click();
+    await expect(chip).toHaveAttribute('data-format', 'spectre');
+    await expect(page.locator('#library-groups')).toHaveAttribute('aria-busy', 'false');
+    await page.evaluate(() => { window.beforeExport = window.viewer.doc; });
     await page.locator('#tab-netlist').click();
     await page.keyboard.press('Control+q');
     const area = page.locator('#source textarea:visible');

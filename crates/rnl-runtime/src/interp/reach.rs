@@ -70,23 +70,30 @@ impl Interp<'_> {
     }
 
     pub(super) fn selection_reaches(&mut self, scene: SceneId, object: ObjId) -> bool {
-        let SetKind::Select { params, writer, site, .. } = self.set(object).kind.clone() else {
+        let SetKind::Select { params, writer, site, .. } = &self.set(object).kind else {
             return true;
         };
-        self.selection_at_home(scene, writer, site.as_deref())
-            || site.as_ref().is_some_and(|site| site.recursive_selection)
+        if site.as_ref().is_some_and(|site| site.recursive_selection)
             || params.get("recursive").and_then(Lit::boolean) == Some(true)
+        {
+            return true;
+        }
+        let (writer, site) = (*writer, site.clone());
+        self.selection_at_home(scene, writer, site.as_deref())
     }
 
     pub(super) fn rule_reaches(&mut self, ctx: &Ctx, inputs: impl IntoIterator<Item = ObjId>) -> bool {
         let Some(scene) = ctx.scene else {
             return true;
         };
+        if ctx.written_selection && ctx.recursive_selection {
+            return true;
+        }
         if self.selection_at_home(scene, ctx.unit, Some(ctx)) {
             return true;
         }
         if ctx.written_selection {
-            return ctx.recursive_selection;
+            return false;
         }
         let mut selected = false;
         for input in inputs {
@@ -99,6 +106,7 @@ impl Interp<'_> {
         !selected
     }
 
+    #[inline(never)]
     pub(super) fn set_reach(&mut self, scene: SceneId, object: ObjId, seen: &mut HashSet<ObjId>) -> SetReach {
         if !seen.insert(object) {
             return SetReach::default();
@@ -117,41 +125,53 @@ impl Interp<'_> {
             .flatten()
             .map(|&k| (set.mods[k].add, set.mods[k].source, set.mods[k].ctx.clone()))
             .collect();
-        let (kind, items, reach_sources, reach_site) =
-            (set.kind.clone(), set.items.clone(), set.reach_sources.clone(), set.reach_site.clone());
+        enum ReachKind {
+            Select,
+            Union(ObjId),
+            Items(Vec<ObjId>),
+            Gen(Vec<ObjId>),
+        }
+        let kind = match &set.kind {
+            SetKind::Select { .. } => ReachKind::Select,
+            SetKind::Union { source } => ReachKind::Union(*source),
+            SetKind::Plain | SetKind::Constraints { .. } => {
+                ReachKind::Items(set.items.iter().map(|(member, _)| *member).collect())
+            }
+            SetKind::Gen { .. } => ReachKind::Gen(set.reach_sources.clone()),
+        };
+        let reach_site = set.reach_site.clone();
         #[cfg(test)]
         tests::SET_REACH_EDITS.with(|count| count.set(count.get() + edits.len()));
         let mut result = match kind {
-            SetKind::Select { .. } => SetReach { selected: true, reaches: self.selection_reaches(scene, object) },
-            SetKind::Union { source } => self.set_reach(scene, source, seen),
-            SetKind::Plain | SetKind::Constraints { .. } => {
+            ReachKind::Select => SetReach { selected: true, reaches: self.selection_reaches(scene, object) },
+            ReachKind::Union(source) => self.set_reach(scene, source, seen),
+            ReachKind::Items(items) => {
                 let mut result = SetReach::default();
-                for (member, _) in items {
+                for member in items {
                     let child = self.set_reach(scene, member, seen);
                     result.selected |= child.selected;
                     result.reaches |= child.reaches;
                 }
                 result
             }
-            SetKind::Gen { .. } => {
+            ReachKind::Gen(reach_sources) => {
                 let reaches = reach_sources.iter().any(|source| self.set_reach(scene, *source, seen).reaches);
                 SetReach { selected: true, reaches }
             }
         };
         if let Some(site) = &reach_site {
-            let home = self.selection_at_home(scene, site.unit, Some(site));
             if site.written_selection {
-                result.reaches = home || site.recursive_selection;
-            } else {
-                result.reaches |= home;
+                result.reaches = site.recursive_selection || self.selection_at_home(scene, site.unit, Some(site));
+            } else if !result.reaches {
+                result.reaches = self.selection_at_home(scene, site.unit, Some(site));
             }
         }
         for (add, source, ctx) in edits {
             let source = self.set_reach(scene, source, seen);
             result.selected |= source.selected;
-            if add {
-                result.reaches |= if ctx.written_selection {
-                    self.selection_at_home(scene, ctx.unit, Some(&ctx)) || ctx.recursive_selection
+            if add && !result.reaches {
+                result.reaches = if ctx.written_selection {
+                    ctx.recursive_selection || self.selection_at_home(scene, ctx.unit, Some(&ctx))
                 } else {
                     source.reaches
                 };

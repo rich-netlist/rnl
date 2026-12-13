@@ -10,6 +10,33 @@
 // it). Where a path leads, through links too, is the shell's to check as it reads.
 
 import { checkLibrary } from "./manifest.js";
+import { workspaceId } from "./visit-source.js";
+
+const asciiLower = (text) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/** The manifest's path under its library root, normalized with forward slashes. */
+export function manifestPath(library) {
+  const root = (library.root ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const file = (library.name ?? "").split(/[\\/]/).pop();
+  return `${root}/${file}`;
+}
+
+/**
+ * A stable identity key for a library instance: scoped by its in-memory workspace on the web
+ * (where two chosen folders can share "/library"), or by its normalized manifest path on hosts
+ * whose files are identified by real disk paths (`workspaceId === null`).
+ */
+export function libraryKey(library) {
+  const path = manifestPath(library);
+  const normalized = /^\/?[A-Za-z]:\//.test(path) ? path.toLowerCase() : path;
+  let workspace = library.workspace;
+  if (workspace === undefined && library.sourceFor) {
+    const first = library.units.keys().next().value;
+    workspace = workspaceId(library.sourceFor(first === undefined ? library.root : library.entryPath(first)));
+    library.workspace = workspace;
+  }
+  return workspace == null ? normalized : `${workspace}:${normalized}`;
+}
 
 /** `rel`, relative to the folder `dir`, as one path: `..` and `.` parts taken away, a part above the root kept as `..`. */
 export function resolvePath(dir, rel) {
@@ -33,7 +60,29 @@ export function libraryOf(json, root, sourceFor, name = "") {
   const units = new Map(checked.units.map((u) => [u.id, u]));
   const at = (rel) => resolvePath(root, rel);
   const entryPath = (id) => resolvePath(at(units.get(id).dir), units.get(id).entry);
-  const byEntry = new Map(checked.units.map((u) => [entryPath(u.id), u.id]));
+  const byEntry = new Map();
+  for (const u of checked.units) {
+    const path = entryPath(u.id);
+    const list = byEntry.get(path);
+    if (list) list.push(u.id);
+    else byEntry.set(path, [u.id]);
+  }
+  const boundUnit = (fromId, bound, master = bound?.name) => {
+    const uses = units.get(fromId)?.uses ?? [];
+    const matchesTarget = (use) => entryPath(use.unit) === bound.entry && use.definition === bound.definition;
+    if (typeof master === "string" && master) {
+      const exact = uses.find((use) => use.name === master && matchesTarget(use));
+      if (exact) return exact.unit;
+      const folded = asciiLower(master);
+      const insensitive = uses.find((use) => asciiLower(use.name) === folded && matchesTarget(use));
+      return insensitive?.unit;
+    }
+    const byUse = uses.filter(matchesTarget);
+    if (byUse.length === 1) return byUse[0].unit;
+    if (byUse.length > 1) return undefined;
+    const byPath = byEntry.get(bound.entry);
+    return byPath?.length === 1 ? byPath[0] : undefined;
+  };
   // the names defined by more than one unit, as the levels' titles are compared: exactly
   const definers = new Map();
   for (const u of checked.units) for (const d of u.definitions) definers.set(d, (definers.get(d) ?? 0) + 1);
@@ -46,8 +95,10 @@ export function libraryOf(json, root, sourceFor, name = "") {
     entries: checked.entries,
     units,
     entryPath,
-    /** The unit whose entry is at `path`, as a binding names it (`bound.entry`); undefined for another. */
-    unitAt: (path) => byEntry.get(path),
+    /** The sole unit whose entry is at `path`, as a binding names it (`bound.entry`); undefined when absent or shared. */
+    unitAt: (path) => (byEntry.get(path)?.length === 1 ? byEntry.get(path)[0] : undefined),
+    /** The target unit id bound by unit `fromId` for `bound` (`{ entry, definition, name? }`) and optional `master`. */
+    boundUnit,
     /** What the unit is shown as: its label, else its id. */
     label: (id) => units.get(id)?.label ?? id,
     /** Whether more than one unit defines the subcircuit `title`. */
@@ -74,6 +125,7 @@ export function libraryOf(json, root, sourceFor, name = "") {
 /** The source of a unit's entry or its comment file, as the shell reads it, marked as the unit's. */
 export function unitSource(library, id, path = library.entryPath(id)) {
   const source = library.sourceFor(path);
+  if (library.workspace === undefined) library.workspace = workspaceId(source);
   source.unit = { library, id };
   return source;
 }
@@ -82,19 +134,27 @@ export function unitSource(library, id, path = library.entryPath(id)) {
 export const unitOf = (source) => source?.entrySource?.unit ?? source?.unit ?? null;
 
 /** Transfer each manifest once, without serializing the shell's file readers. */
-export function packUnits(visit) {
+export function packUnits(visit, pool = []) {
   const libraries = new Map();
   const units = [visit.entry, ...visit.path.map((step) => step.entry)].map((source) => {
     const unit = unitOf(source);
     if (!unit) return null;
     const { library, id } = unit;
     if (!libraries.has(library)) {
-      const { json, root, name } = library;
-      libraries.set(library, { index: libraries.size, json, root, name, files: source.libraryFiles });
+      const { json, root, name, openedUnit } = library;
+      libraries.set(library, { index: libraries.size, json, root, name, openedUnit, files: source.libraryFiles });
     }
     return { index: libraries.get(library).index, id };
   });
-  return libraries.size ? { libraries: [...libraries.values()], units } : {};
+  if (!libraries.size) return {};
+  // The shells transfer pool files by path. Remember which were opened through a library
+  // of this visit rather than inferring membership from the path in the receiving window.
+  const poolUnits = pool.map(({ source }) => {
+    const unit = unitOf(source);
+    const saved = unit && libraries.get(unit.library);
+    return saved ? { index: saved.index, id: unit.id } : null;
+  });
+  return { libraries: [...libraries.values()], units, poolUnits };
 }
 
 /** Rebind the entry and its breadcrumbs to the receiving window's own file readers. */
@@ -105,13 +165,20 @@ export function restoreUnits(session, sourceForPath) {
   session.units.forEach((unit, i) => {
     if (!unit) return;
     const source = sources[i]?.entrySource ?? sources[i];
-    const { json, root, name, files } = session.libraries[unit.index];
+    const { json, root, name, openedUnit, files } = session.libraries[unit.index];
     if (!restored.has(unit.index)) {
       const read = (path) => ({ ...sourceForPath(source, path), libraryFiles: files });
-      restored.set(unit.index, libraryOf(json, root, read, name));
+      const library = libraryOf(json, root, read, name);
+      library.openedUnit = openedUnit;
+      library.workspace = workspaceId(source);
+      restored.set(unit.index, library);
     }
     source.unit = { library: restored.get(unit.index), id: unit.id };
     source.libraryFiles = files;
+  });
+  session.poolUnits?.forEach((unit, i) => {
+    const item = session.pool[i];
+    if (unit) item.source = unitSource(restored.get(unit.index), unit.id, item.path);
   });
 }
 
@@ -132,12 +199,12 @@ export function withUnit(source, request) {
 
 /**
  * The source an instance bound to another unit opens (`child.bound`), in the library of `source`; null when the
- * instance is not bound, or its entry is no unit of that library.
+ * instance is not bound, or no target unit matches `source`'s bindings.
  */
-export function boundSource(source, bound) {
+export function boundSource(source, bound, master = bound?.name) {
   const unit = unitOf(source);
   if (!unit || !bound) return null;
-  const id = unit.library.unitAt(bound.entry);
+  const id = unit.library.boundUnit ? unit.library.boundUnit(unit.id, bound, master) : unit.library.unitAt(bound.entry);
   return id === undefined ? null : unitSource(unit.library, id);
 }
 

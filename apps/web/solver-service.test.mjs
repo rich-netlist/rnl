@@ -124,6 +124,23 @@ test("a solve gives preview the page's build request, files and how they are sea
   } finally { await s.close(); }
 });
 
+test("only an explicit true asks preview to include the standard package, independently of Auto Include", async () => {
+  const s = await serve();
+  try {
+    const base = { entry: "/top.sp", files: { "/top.sp": "* top\n.end\n" } };
+    for (const include_std of [true, false, undefined, null, "true", 1]) {
+      const auto_include = include_std !== true;
+      const { status, json } = await call(s.port, "POST", SOLVE, { ...base, auto_include, include_std });
+      assert.equal(status, 200);
+      const { args, request } = json.document.seen;
+      assert.equal(args.includes("--include-std"), include_std === true);
+      assert.ok(!args.includes("--no-std"), "an explicit reference must still work");
+      assert.equal(request.auto_include, auto_include);
+      assert.deepEqual(request.files, base.files);
+    }
+  } finally { await s.close(); }
+});
+
 test("the whole file's time reaches preview as --timeall; a time that is not a positive number is refused", async () => {
   const s = await serve();
   try {
@@ -172,7 +189,9 @@ test("a solve of one level asks preview for it by its title; none asks for every
 test("a streamed solve gives the events of rnl as they came, then one line with the result", async () => {
   const s = await serve("seconds=120");
   try {
-    const { status, type, lines } = await stream(s.port, { entry: "/top.sp", files: { "/top.sp": "* top" }, level: "amp", stream: true });
+    const bindings = [{ name: "dut", entry: "/cell.sp", definition: "cell" }];
+    const { status, type, lines } = await stream(s.port, { entry: "/top.sp", files: { "/top.sp": "* top", "/cell.sp": "* cell" },
+      bindings, leaves: ["external"], level: "amp", stream: true, include_std: true });
     assert.equal(status, 200);
     assert.match(type, /^application\/x-ndjson/);
     const said = lines.map((l) => JSON.parse(l));
@@ -181,7 +200,10 @@ test("a streamed solve gives the events of rnl as they came, then one line with 
     assert.deepEqual(said[1], { event: "level", level: 0, title: "amp", again: false, limit: "time", seconds: 5 });
     assert.equal(said.length, 3);
     const args = said[2].result.document.seen.args;
+    assert.deepEqual(said[2].result.document.seen.request.bindings, bindings);
+    assert.deepEqual(said[2].result.document.seen.request.leaves, ["external"]);
     assert.ok(args.includes("--progress=json"));
+    assert.ok(args.includes("--include-std"));
     assert.equal(args[args.indexOf("--level") + 1], "amp");
     assert.deepEqual(said[2].result.report, { levels: [] });
     // the same without "stream": one JSON, no events asked for

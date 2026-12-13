@@ -119,7 +119,7 @@ export async function manifestsIn(dir) {
 }
 
 /** Resolve each named path before allowing any. Matches the relative-name rules of the local viewer. */
-export async function openManifest(core, roots, file, manifest) {
+export async function openManifest(core, roots, file, manifest, { dropped = false } = {}) {
   const dirs = new Set();
   const files = new Set();
   const packages = new Set();
@@ -132,7 +132,10 @@ export async function openManifest(core, roots, file, manifest) {
     if (first === names.length || names.slice(first).some((name) => !name || name.startsWith(".") || /[\\:\0]/.test(name))) {
       throw new Error(`the manifest path ${JSON.stringify(value)} must be relative and name a visible file or folder`);
     }
-    const real = await canonical(path.resolve(root, ...names));
+    // A webview drop supplies a URI, not a native file selection. It grants no additional access.
+    const target = path.resolve(root, ...names);
+    if (dropped && !roots.covers(target)) throw new Error("use File > Open File to allow the library's folders");
+    const real = dropped ? await roots.check(target, true) : await canonical(target);
     if (!real) return null;
     const stat = await fs.stat(real);
     if (isFolder ? !stat.isDirectory() : !stat.isFile()) return null;
@@ -155,6 +158,6 @@ export async function openManifest(core, roots, file, manifest) {
       for (const p of listing.files) packages.add(p);
     }
   }
-  await roots.allowManifest(dirs, files);
+  if (!dropped) await roots.allowManifest(dirs, files);
   return { text: manifest.text, packages: [...packages] };
 }

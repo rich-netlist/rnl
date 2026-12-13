@@ -213,16 +213,36 @@ async function rasterize(svg) {
   }
 }
 
+/** Wait for an active open or background constraints rebuild to settle before exporting. */
+async function waitUntilLoaded() {
+  while (isLoading()) {
+    await new Promise((resolve) => {
+      const done = () => {
+        if (isLoading()) return;
+        window.removeEventListener("open-finished", done);
+        observer.disconnect();
+        resolve();
+      };
+      const observer = new MutationObserver(done);
+      observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      window.addEventListener("open-finished", done);
+      done();
+    });
+  }
+}
+
 /** File > Export Image > Export SVG (`kind` "svg") or Export PNG ("png"). */
 export async function exportImage(kind) {
-  if (!shell.exportSvg || !shell.saveImage || busy || modal() || isLoading()) return;
+  if (!shell.exportSvg || !shell.saveImage || busy || modal()) return;
   const title = kind === "png" ? m("Export PNG") : m("Export SVG");
-  if (!doc || !doc.levels[current]?.svg) {
-    await inform({ title, paragraphs: [m("Open a netlist first.")] });
-    return;
-  }
   busy = true;
   try {
+    if (isLoading()) await waitUntilLoaded();
+    if (modal()) return;
+    if (!doc || !doc.levels[current]?.svg) {
+      await inform({ title, paragraphs: [m("Open a netlist first.")] });
+      return;
+    }
     note(m("Drawing the image…"), 0);
     const name = imageName(kind);
     const svg = await levelSvg();

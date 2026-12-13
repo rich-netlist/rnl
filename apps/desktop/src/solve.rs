@@ -57,6 +57,8 @@ struct SavedCopy {
 pub struct Solved {
     document: serde_json::Value,
     report: Report,
+    // A per-file Document omits inactive texts. Send the exact write set, including mixed line endings.
+    files: std::collections::BTreeMap<String, String>,
 }
 
 /// The solver's settings as the page gives them (Solve > Settings): `config` are the settings that
@@ -116,6 +118,25 @@ pub fn check_solver_settings(config: String) -> Result<serde_json::Value, String
     serde_json::to_value(checked).map_err(|e| e.to_string())
 }
 
+fn preview_options(
+    settings: &Settings,
+    include_std: Option<bool>,
+    formats: Option<crate::formats::Formats>,
+    unit: Option<&crate::units::Unit>,
+) -> Result<SolveOptions, String> {
+    Ok(SolveOptions {
+        include_std: include_std.unwrap_or(false),
+        level: settings.level.clone().filter(|title| !title.is_empty()),
+        file: settings.file.clone().filter(|file| !file.is_empty()),
+        solver: settings.solver()?,
+        total_seconds: settings.total_seconds()?,
+        formats: formats.unwrap_or_default(),
+        bindings: unit.map(crate::units::Unit::bindings).unwrap_or_default(),
+        leaves: unit.map(|u| u.leaves.clone()).unwrap_or_default(),
+        ..SolveOptions::default()
+    })
+}
+
 /// Solve the netlist the page shows, a file by its path or a text held in memory as the file
 /// `name`, and give it drawn as solved, nothing written; a unit of a library read in place with its
 /// bindings, leaves and library folders, as it is drawn (units.rs). The page is told of every step of the solve
@@ -130,6 +151,7 @@ pub async fn solve_preview(
     preferences: State<'_, crate::settings::Settings>,
     library: State<'_, crate::library::Library>,
     auto_include: Option<bool>,
+    include_std: Option<bool>,
     pool: Option<Vec<String>>,
     path: Option<String>,
     name: Option<String>,
@@ -145,16 +167,7 @@ pub async fn solve_preview(
     let in_memory = path.is_none();
     let settings = settings.unwrap_or_default();
     let spaced = settings.respace;
-    let options = SolveOptions {
-        level: settings.level.clone().filter(|title| !title.is_empty()),
-        file: settings.file.clone().filter(|file| !file.is_empty()),
-        solver: settings.solver()?,
-        total_seconds: settings.total_seconds()?,
-        formats: formats.unwrap_or_default(),
-        bindings: unit.as_ref().map(crate::units::Unit::bindings).unwrap_or_default(),
-        leaves: unit.as_ref().map(|u| u.leaves.clone()).unwrap_or_default(),
-        ..SolveOptions::default()
-    };
+    let options = preview_options(&settings, include_std, formats, unit.as_ref())?;
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(before) = solves.running.lock().map_err(|e| e.to_string())?.replace(stop.clone()) {
         before.store(true, Ordering::Relaxed);
@@ -169,6 +182,15 @@ pub async fn solve_preview(
         let clock = StoppableClock::new(running.clone());
         let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
         let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
+        let solve = |entry: &str, files: &dyn rnl_runtime::source::Provider| -> Result<_, String> {
+            let shown = if spaced {
+                respace(entry, files, &options, &clock, &watch)
+            } else {
+                preview_progress(entry, files, &options, &clock, &watch)
+            }?;
+            let extra = shown.copy.folder_entry(files, &options)?;
+            Ok((shown, extra))
+        };
         match (path, name, text) {
             (Some(path), _, _) => {
                 let path = std::path::absolute(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -182,11 +204,7 @@ pub async fn solve_preview(
                     index: &index,
                     enabled: auto_include.unwrap_or(false),
                 };
-                if spaced {
-                    respace(&entry, &files, &options, &clock, &watch)
-                } else {
-                    preview_progress(&entry, &files, &options, &clock, &watch)
-                }
+                solve(&entry, &files)
             }
             (None, Some(name), Some(text)) => {
                 let entry = format!("/{name}");
@@ -198,11 +216,7 @@ pub async fn solve_preview(
                     index: &index,
                     enabled: auto_include.unwrap_or(false),
                 };
-                if spaced {
-                    respace(&entry, &files, &options, &clock, &watch)
-                } else {
-                    preview_progress(&entry, &files, &options, &clock, &watch)
-                }
+                solve(&entry, &files)
             }
             _ => Err("nothing to solve: open a netlist first".to_string()),
         }
@@ -215,10 +229,22 @@ pub async fn solve_preview(
             *running = None;
         }
     }
-    let shown = shown?;
+    let (shown, extra) = shown?;
+    hold_preview(&solves, shown, extra, in_memory)
+}
+
+/// Only Save Solved Copy gets the additional entry of a child-only solve.
+fn hold_preview(
+    solves: &Solves,
+    mut shown: rnl_solve::preview::Preview,
+    extra: Option<rnl_solve::solve::SolvedFile>,
+    in_memory: bool,
+) -> Result<Solved, String> {
     let document = serde_json::to_value(shown.shown()).map_err(|e| e.to_string())?;
+    let files = shown.copy.written_by(&Default::default());
+    shown.copy.files.extend(extra);
     *solves.last.lock().map_err(|e| e.to_string())? = Some(SavedCopy { copy: shown.copy, in_memory });
-    Ok(Solved { document, report: shown.report })
+    Ok(Solved { document, report: shown.report, files })
 }
 
 /// Stop the solve under way, if any: it gives back the word that it was cancelled.
@@ -345,6 +371,49 @@ mod tests {
     fn a_saved_copy_is_told_to_the_page_as_where_and_how_many() {
         let saved = SavedSolve { to: "/w/out".into(), written: 2, copied: 1 };
         assert_eq!(serde_json::to_value(&saved).unwrap(), json!({ "to": "/w/out", "written": 2, "copied": 1 }));
+    }
+
+    #[test]
+    fn the_standard_choice_reaches_the_preview_and_its_saved_copy() {
+        use rnl_runtime::source::MemoryProvider;
+        use rnl_solve::preview::preview;
+        use rnl_solve::solve::WallClock;
+
+        let text = "* top\nR1 a b 1k\nC1 b 0 2p\n.end\n";
+        let files = MemoryProvider::new().with("/w/top.sp", text);
+        for choice in [None, Some(false), Some(true)] {
+            let options = super::preview_options(&Settings::default(), choice, None, None).unwrap();
+            let result = preview("/w/top.sp", &files, &options, &WallClock::new(), &|_| true).unwrap();
+            let solves = Solves::default();
+            let page = super::hold_preview(&solves, result, None, false).unwrap();
+            let written = &page.files["/w/top.sp"];
+            assert_eq!(written.contains("@USE-PACKAGE"), choice == Some(true));
+            assert_eq!(&solves.last.lock().unwrap().as_ref().unwrap().copy.files[0].text, written);
+        }
+    }
+
+    #[test]
+    fn the_page_gets_the_texts_of_the_solved_copy_with_their_line_endings() {
+        use rnl_runtime::source::MemoryProvider;
+        use rnl_solve::preview::preview;
+        use rnl_solve::solve::{SolveOptions, WallClock};
+
+        let top = "* top\r\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\") }\n\
+                   .include cell.inc\nX1 a b cell\nR1 a b 2k\n.end\n";
+        let files = MemoryProvider::new()
+            .with("/w/top.sp", top)
+            .with("/w/cell.inc", "* cell\r\n.subckt cell a b\r\nR2 a b 1k\r\n.ends\r\n");
+        let result = preview("/w/top.sp", &files, &SolveOptions::default(), &WallClock::new(), &|_| true).unwrap();
+        let solves = Solves::default();
+        let page = super::hold_preview(&solves, result, None, false).unwrap();
+        let last = solves.last.lock().unwrap();
+        let copy = &last.as_ref().unwrap().copy;
+        assert_eq!(page.files.len(), 2);
+        for file in &copy.files {
+            assert_eq!(page.files[&file.path], file.text);
+        }
+        assert!(page.files["/w/top.sp"].starts_with("* top\r\n"));
+        assert!(page.files["/w/cell.inc"].contains("1k\r\n"));
     }
 
     /// Export Image draws a preview from the files the last solve wrote: there are none before a

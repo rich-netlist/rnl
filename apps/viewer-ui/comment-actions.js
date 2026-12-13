@@ -131,14 +131,13 @@ export function anchorOf(k) {
  * Write a new comment about `about` (null for the level) on the level shown, from `card`, with the mark a comment tool
  * drew for it (comment-tools.js), in the coordinates of the level, which the core makes offsets from the anchor.
  */
-export async function addComment(card, about, text) {
-  const drawn = drawnMark();
+export async function addComment(card, { about, drawn }, text) {
   const done = await write(card, {
     op: { op: "add-comment", ...(about ? { anchor: about } : {}), text, ...(name ? { by: name } : {}), ...(drawn ? { marks_at: "scene" } : {}) },
     level: current,
     ...(drawn ? { marks: [drawn.statement] } : {}),
   });
-  if (done) clearDrawnMark();
+  if (done && drawn && drawnMark() === drawn) clearDrawnMark();
   return done;
 }
 

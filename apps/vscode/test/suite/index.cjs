@@ -23,6 +23,12 @@ const probes = async () => (await extensionApi()).probes;
 
 const drawn = (state) => state.doc !== null && state.drawn > 0 && !state.busy;
 
+// The reference itself is chosen by the core. The rest of the draft must survive byte for byte.
+function withReference(actual, draft) {
+  assert.equal(actual.match(/@USE-PACKAGE\(/g)?.length, 1);
+  assert.equal(actual.replace(/; @USE-PACKAGE\([^)]+\)/, ""), draft);
+}
+
 async function waitForTabDirty(uri, dirty) {
   for (let attempt = 0; attempt < 100; attempt++) {
     const tab = vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)
@@ -129,11 +135,74 @@ const tests = {
     assert.deepEqual(errors(after), []);
   },
 
+  async "the standard package is a persistent reading preference and only a saved entry gets the reference"() {
+    const api = await extensionApi();
+    const all = api.probes;
+    const source = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8");
+    const first = file("proj/sim/standard.sp");
+    const next = file("proj/sim/without-standard.sp");
+    const copy = file("proj/sim/standard-copy.sp");
+    const part = file("proj/sim/extra.inc");
+    const originalPart = fs.readFileSync(part.fsPath, "utf8");
+    const open = async (uri) => {
+      fs.writeFileSync(uri.fsPath, source);
+      await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+      return all.until(uri.fsPath, drawn);
+    };
+    const change = async (uri, enabled) => {
+      await all.command(uri.fsPath, "toggle-include-std");
+      await all.until(uri.fsPath, (s) => drawn(s) && s.includeStd === enabled && !s.dirty);
+      await waitForTabDirty(uri, false);
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), source);
+    };
+    const state = await open(first);
+    assert.equal(state.includeStd, true);
+    await waitForTabDirty(first, false);
+    await api.saveAs(first, copy);
+    withReference(fs.readFileSync(copy.fsPath, "utf8"), source);
+    await change(first, false);
+    const reopened = await open(next);
+    assert.equal(reopened.includeStd, false);
+    assert.equal(reopened.autoInclude, state.autoInclude);
+    await api.saveAs(next, copy);
+    assert.equal(fs.readFileSync(copy.fsPath, "utf8"), source);
+    await change(next, true);
+    assert.equal(fs.readFileSync(part.fsPath, "utf8"), originalPart);
+  },
+
+  async "native Save As and Save follow an unapplied replacement include through its children"() {
+    const api = await extensionApi();
+    const all = api.probes;
+    const uri = file("proj/sim/draft.sp");
+    const copy = file("proj/sim/draft-copy.sp");
+    const original = '* top\n.include "extra.inc"\nR1 a 0 1k\n.end\n';
+    const draft = original.replace("extra.inc", "branch.inc");
+    const off = '* off\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all") {} }\n';
+    fs.writeFileSync(uri.fsPath, original);
+    fs.writeFileSync(file("proj/sim/branch.inc").fsPath, '* branch\n.include "off.inc"\n');
+    fs.writeFileSync(file("proj/sim/off.inc").fsPath, off);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    // The unplaced netlist has no SVG until solved.
+    await all.until(uri.fsPath, (s) => s.doc?.path.endsWith("/draft.sp") && !s.busy && s.includeStd);
+    await all.command(uri.fsPath, "toggle-edit");
+    await all.panels.get(uri.fsPath).webview.postMessage({ rnl: 1, probe: "edit", replace: true, text: draft });
+    await waitForTabDirty(uri, true);
+    await api.saveAs(uri, copy);
+    assert.equal(fs.readFileSync(copy.fsPath, "utf8"), draft);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), original);
+    await vscode.workspace.save(uri);
+    await waitForTabDirty(uri, false);
+    await all.until(uri.fsPath, (s) => !s.dirty);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), draft);
+    assert.equal(fs.readFileSync(file("proj/sim/off.inc").fsPath, "utf8"), off);
+  },
+
   async "a dirty custom editor refuses backup without writing a file, and Save All works in the background"() {
     const top = file("proj/sim/top.sp");
     const api = await extensionApi();
     await vscode.commands.executeCommand("vscode.openWith", top, "rnl.viewer");
     const before = fs.readFileSync(top.fsPath, "utf8");
+    await api.probes.until(top.fsPath, drawn);
     const backupFolder = path.join(workspace, "backup-test");
     fs.mkdirSync(backupFolder);
     const destination = vscode.Uri.file(path.join(backupFolder, "top.backup"));
@@ -147,7 +216,7 @@ const tests = {
 
     await vscode.window.showTextDocument(file("proj/sim/extra.inc"));
     assert.equal(await vscode.workspace.saveAll(false), true);
-    assert.equal(fs.readFileSync(top.fsPath, "utf8"), "* edited in the viewer\n" + before);
+    withReference(fs.readFileSync(top.fsPath, "utf8"), "* edited in the viewer\n" + before);
     await vscode.commands.executeCommand("vscode.openWith", top, "rnl.viewer");
     await api.probes.until(top.fsPath, (state) => !state.dirty);
     await waitForTabDirty(top, false);
@@ -173,6 +242,29 @@ const tests = {
     const state = await all.until(top.fsPath, (s) => /spacing_x/.test(s.dialog) || /could not/.test(s.dialog), 120000);
     assert.doesNotMatch(state.dialog, /could not/);
     assert.deepEqual(errors(state), []);
+  },
+
+  async "library names open a unit and only the unit receives netlist edits"() {
+    const api = await extensionApi();
+    const all = api.probes;
+    const original = fs.readFileSync(file("proj/sim/top.sp").fsPath, "utf8").replace(/^\.include .*\n/gm, "");
+    const manifest = JSON.stringify({ format: 2, entries: ["top"], units: { top: { dir: "sim", entry: "cell.sp" } } });
+    for (const name of ["rnl.lib.json", "devices.rnl.lib.json", "rnl-library.json"]) {
+      const uri = file(`${name}-folder/${name}`);
+      const unit = file(`${name}-folder/sim/cell.sp`);
+      fs.mkdirSync(path.dirname(unit.fsPath), { recursive: true });
+      fs.writeFileSync(unit.fsPath, original);
+      fs.writeFileSync(uri.fsPath, manifest);
+      await vscode.commands.executeCommand("rnl.openInViewer", uri);
+      await all.until(uri.fsPath, (state) => drawn(state) && state.doc.path.endsWith("/sim/cell.sp"));
+      await all.command(uri.fsPath, "toggle-edit");
+      await all.edit(uri.fsPath, "* edited\n");
+      await waitForTabDirty(uri, true);
+      await assert.rejects(api.saveAs(uri, uri), /library manifest/);
+      await vscode.workspace.save(uri);
+      assert.equal(fs.readFileSync(unit.fsPath, "utf8"), "* edited\n" + original);
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), manifest);
+    }
   },
 
   async "Open in Viewer to the Side opens the file of the text editor shown"() {
@@ -219,6 +311,41 @@ const tests = {
       assert.deepEqual(all.choices.get(uri.fsPath), []);
     } finally {
       all.choices.delete(uri.fsPath);
+    }
+  },
+
+  async "solving an included circuit pins the entry only in the saved folder"() {
+    const all = await probes();
+    const uri = file("proj/sim/parent.sp");
+    const child = file("proj/sim/part.inc");
+    const original = '* parent\n.include part.inc\nX1 a b cell\n* @RNL(type="header") { @VERSION("0.4") }\n* @RNL { #X1 @PLACE(0, 0) }\n.end\n';
+    const part = "* included\n.subckt cell a b\nR3 a b 2k\n* @RNL { #R3 @PLACE(0, 0) }\n.ends\n";
+    fs.writeFileSync(uri.fsPath, original);
+    fs.writeFileSync(child.fsPath, part);
+    const folder = path.join(workspace, "child-solved");
+    fs.mkdirSync(folder);
+    all.choices.set(uri.fsPath, [{ dialog: "folder", path: folder }]);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "rnl.viewer");
+    await all.until(uri.fsPath, drawn);
+    await vscode.commands.executeCommand("rnl.startAgentControl");
+    try {
+      const result = await vscode.commands.executeCommand("rnl.viewer.run", "go-level", { name: "cell" }, uri);
+      assert.ok(result.ok, JSON.stringify(result));
+      await all.command(uri.fsPath, "solve");
+      await all.until(uri.fsPath, (s) => s.preview, 120000);
+      await waitForTabDirty(uri, false);
+      await all.command(uri.fsPath, "solve-save");
+      const saved = await all.until(uri.fsPath, (s) => !!s.dialog);
+      assert.match(saved.dialog, /Saved 2 solved files into/);
+      withReference(fs.readFileSync(path.join(folder, "parent.sp"), "utf8"), original);
+      const output = fs.readFileSync(path.join(folder, "part.inc"), "utf8");
+      assert.match(output, /type="generated"/);
+      assert.doesNotMatch(output, /@USE-PACKAGE/);
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), original);
+      assert.equal(fs.readFileSync(child.fsPath, "utf8"), part);
+    } finally {
+      all.choices.delete(uri.fsPath);
+      await vscode.commands.executeCommand("rnl.stopAgentControl");
     }
   },
 
@@ -307,7 +434,7 @@ const tests = {
 
     const copy = file("proj/sim/clipboard-copy.sp");
     await api.saveAs(uri, copy);
-    assert.equal(fs.readFileSync(copy.fsPath, "utf8"), clipboard);
+    withReference(fs.readFileSync(copy.fsPath, "utf8"), clipboard);
 
     const edit = "* unapplied edit\n";
     await all.command(uri.fsPath, "toggle-edit");
@@ -316,7 +443,7 @@ const tests = {
     await waitForTabDirty(uri, false);
     const edited = file("proj/sim/clipboard-edited-copy.sp");
     await api.saveAs(uri, edited);
-    assert.equal(fs.readFileSync(edited.fsPath, "utf8"), edit + clipboard);
+    withReference(fs.readFileSync(edited.fsPath, "utf8"), edit + clipboard);
     assert.equal(fs.readFileSync(uri.fsPath, "utf8"), initial);
   },
 
@@ -560,6 +687,12 @@ const tests = {
     await all.until(initial.fsPath, (state) => !state.dialog);
     await all.drop(initial.fsPath, dropped.toString());
     const state = await all.until(initial.fsPath, (state) => drawn(state) && /\/host-drop\.sp$/.test(state.doc.path));
+    const library = file("proj/rnl.lib.json");
+    fs.writeFileSync(library.fsPath, JSON.stringify({
+      format: 2, entries: ["top"], units: { top: { dir: "sim", entry: "top.sp" } },
+    }));
+    await all.drop(initial.fsPath, library.toString());
+    await all.until(initial.fsPath, (s) => drawn(s) && /\/sim\/top\.sp$/.test(s.doc.path));
     await all.command(initial.fsPath, "check-updates");
     const url = await untilValue(() => all.links.at(-1));
     assert.equal(url, "https://github.com/rich-netlist/rnl/releases");

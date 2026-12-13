@@ -225,8 +225,15 @@ fn as_solved(entry: &str, mut run: SolveRun, files: &dyn Provider, options: &Sol
     let build = BuildOptions {
         dialect: options.dialect.clone(),
         formats: options.formats.clone(),
-        // the names bound as the solve bound them
-        runtime: Options { bindings: options.bindings.clone(), leaves: options.leaves.clone(), ..Options::default() },
+        // A solve of an included file leaves the entry untouched. Its preview still needs
+        // the same root package policy and unit bindings as the solve.
+        runtime: Options {
+            std: options.std,
+            include_std: options.include_std,
+            bindings: options.bindings.clone(),
+            leaves: options.leaves.clone(),
+            ..Options::default()
+        },
         constraints: true,
         // the viewer shows it, with its flylines, which it hides by their class
         flylines: true,
@@ -516,6 +523,35 @@ impl Copy {
         Copy { entry: run.entry.clone(), files: run.files.clone(), read: run.read.clone() }
     }
 
+    /// The main file a native viewer must additionally write in a saved folder copy (16.3).
+    /// A child-only solve does not edit the main file. Freeze its dependency from the same
+    /// snapshot without adding the main file to the edits returned to Apply.
+    pub fn folder_entry(&self, files: &dyn Provider, options: &SolveOptions) -> Result<Option<SolvedFile>, String> {
+        if !options.std
+            || !options.include_std
+            || self.files.is_empty()
+            || self.files.iter().any(|f| f.path == self.entry)
+            || !self.read.contains(&self.entry)
+        {
+            return Ok(None);
+        }
+        let original = files.read(&self.entry).ok_or_else(|| format!("cannot read {}", self.entry))?;
+        let mut written = MemoryProvider::new().with(&self.entry, &original);
+        for f in &self.files {
+            written.insert(&f.path, &f.text);
+        }
+        let both = Layered { layers: vec![&written, files] };
+        let runtime = Options { only_file: None, ..options.runtime() };
+        let reading = rnl_edit::replace::Reading {
+            entry: &self.entry,
+            dialect: options.dialect.as_deref(),
+            formats: &options.formats,
+            options: &runtime,
+        };
+        let text = rnl_edit::replace::prepare_save(&reading, &both).map_err(|e| e.to_string())?;
+        Ok((text != original).then(|| SolvedFile { path: self.entry.clone(), text }))
+    }
+
     /// The texts written, by the paths a request names their files by ([`request_paths`]), as a viewer that solves
     /// a request is answered: it draws a solve's preview again from them (Export Image). A file the request does not
     /// name is given by its own path.
@@ -754,6 +790,28 @@ mod tests {
 
     /// A level solved with the file it is written in read alone writes what the solve of the whole
     /// document writes, and its preview is the reading of that file of the texts solved.
+    #[test]
+    fn preview_of_an_included_circuit_keeps_the_entry_standard_policy() {
+        let files = MemoryProvider::new()
+            .with("/w/top.sp", "* top\n.include cells.inc\nX1 a b cell\n.end\n")
+            .with("/w/cells.inc", "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n");
+        for (std, include_std) in [(true, true), (true, false), (false, true)] {
+            let options = SolveOptions {
+                std,
+                include_std,
+                level: Some("cell".into()),
+                file: Some("cells.inc".into()),
+                ..SolveOptions::default()
+            };
+            let clock = crate::solve::WallClock::new();
+            let shown = preview("/w/top.sp", &files, &options, &clock, &|_| true).unwrap();
+            let doc = &shown.document;
+            let svg = doc.levels[0].svg.as_deref().unwrap();
+            assert_eq!(svg.contains("1k"), std && include_std, "{:?}", doc.diagnostics);
+            assert!(shown.copy.files.iter().all(|f| f.path == "/w/cells.inc" && !f.text.contains("@USE-PACKAGE")));
+        }
+    }
+
     #[test]
     fn a_level_solved_in_its_file_alone_writes_the_same_and_shows_that_file() {
         const TOP: &str = "* top\n\

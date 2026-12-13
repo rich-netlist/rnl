@@ -10,7 +10,10 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 import { setCheck, setEnabled } from "./commands.js";
 import { editKey } from "./editor-keys.js";
 import { decide, inform, modal } from "./dialog.js";
-import { applyEdits, currentSource, openSource } from "./open.js";
+import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
+import { entrySource } from "./visit-source.js";
+import { includeStd } from "./standard-package.js";
+import { isPlainFile } from "./formats.js";
 import * as edits from "./edits.js";
 import { downloads, shell } from "./shell.js";
 import { previewKind, previewing, refreshPreviewBadge, solve } from "./solve.js";
@@ -228,6 +231,7 @@ export function refreshEditing() {
   $("rnl-only").disabled = editing;
   $("semantics-only").disabled = editing || !$("rnl-only").checked;
   setEnabled("find-text", !!doc && !editing);
+  setEnabled("discard-edits", editing);
   const unapplied = edits.unappliedPaths();
   const dirty = edits.dirtyPaths();
   pane.classList.toggle("editing", editing);
@@ -238,6 +242,8 @@ export function refreshEditing() {
   setText(state, unapplied.length > 0 ? m("Changes not applied yet") : dirty.length > 0 ? m("Applied, not saved") : m("No changes"));
   $("apply-edits").hidden = !editing;
   $("apply-edits").disabled = exiting;
+  $("discard-edits").hidden = !editing;
+  $("discard-edits").disabled = exiting;
   const name = $("netlist-file");
   const file = doc?.files[fileShown];
   const full = file ? sourcePath(doc, file) : '';
@@ -268,9 +274,77 @@ ${path}: ${unapplied.includes(path) ? m("changes not applied; ") : ""}${m("not s
   }
 }
 
+function saveInputs(files) {
+  const snapshot = edits.changes(true);
+  // A restored include can be clean on disk but differ from the applied reading.
+  // Capture its visible text before awaiting, keeping the host's write snapshot intact.
+  const pending = new Set(edits.unappliedPaths());
+  for (const f of files) {
+    snapshot[f.path] = f.text;
+    pending.delete(f.path);
+  }
+  for (const path of pending) snapshot[path] = edits.fileText(path);
+  return snapshot;
+}
+
+// Only actual writes of the entry persist a reference (16.3). Never turn an included
+// file into an entry, even in a per-file view. Keep the disk comparison (`read`) intact.
+export async function prepareSaveFiles(files, inputs) {
+  const shown = doc;
+  const source = entrySource(currentSource());
+  const file = files.find(f => f.path === shown?.files[0]?.path);
+  if (!file || !file.text || !shell.prepareSave || !includeStd() || isPlainFile(shown.files[0])) return files;
+  const snapshot = inputs ?? saveInputs(files);
+  let text = await shell.prepareSave({ source, doc: shown, file, edits: snapshot });
+  if (typeof text !== "string" || shown !== doc || source !== entrySource(currentSource()) || !includeStd()) {
+    throw new Error(m("The document changed while preparing to save. Try again."));
+  }
+  // With only a title the inserted header becomes the last line. Keep the user's EOF.
+  if (!file.text.endsWith("\n") && !file.text.endsWith("\r")) text = text.replace(/\r?\n$/, "");
+  return text === file.text ? files : files.map(f => f === file ? { ...f, before: f.text, text } : f);
+}
+
+function mainSnapshot() {
+  const { path, name } = doc.files[0];
+  return { path, name, text: edits.fileText(path) };
+}
+
+/** Native Save uses the host's immutable dirty snapshot. Save As also works for a clean or pasted entry. */
+export async function prepareSaveFromHost(entry, files, { saveAs = false } = {}) {
+  const opened = currentSource();
+  const path = copyOnly(opened) && !(opened.machineFile && opened.text === undefined) ? null : opened?.path ?? null;
+  const top = doc?.files[0];
+  if (!top || entry !== path || (saveAs && !edits.hasBuffer(top.path))) {
+    throw new Error(m("The document changed while preparing to save. Try again."));
+  }
+  if (saveAs) files = [files.find(f => f.path === top.path) ?? mainSnapshot()];
+  return prepareSaveFiles(files);
+}
+
+// Publish the returned header only after success. A newer draft keeps its text, and a
+// not-yet-applied edit stays unapplied. Never rebuild over an active solve preview.
+async function acceptSave(files, writtenToSource, leaving = false) {
+  const applied = edits.markSaved(files, writtenToSource);
+  for (const { path, before } of files) {
+    const e = editors.get(path);
+    if (before === undefined || !e || e.area.value === edits.textOf(path)) continue;
+    const old = e.area.value, saved = edits.textOf(path);
+    // The header may be inserted after the title or inside an existing record.
+    let start = 0;
+    while (start < old.length && old[start] === saved[start]) start++;
+    const delta = saved.length - old.length;
+    if (delta > 0 && saved.slice(start + delta) === old.slice(start)) {
+      e.area.setRangeText(saved.slice(start, start + delta), start, start, "preserve");
+    } else e.area.value = saved;
+    number(e);
+  }
+  refreshEditing();
+  if (applied && !leaving && !isLoading() && !previewing() && !edits.unappliedPaths().length) await applyEdits();
+}
+
 /** VS Code saved the snapshot it held, possibly while the editor was in the background. */
 export function savedFromHost(entry, files) {
-  if (currentSource()?.path === entry) edits.markSaved(files, true);
+  if (currentSource()?.path === entry) return acceptSave(files, true);
   refreshEditing();
 }
 
@@ -366,15 +440,24 @@ export async function applyChanges(ask = true) {
 
 /** Discard only pending edits; already applied, unsaved text remains available to Save. */
 export async function discardChanges() {
-  if (!editing || exiting || modal()) return;
-  if (edits.unappliedPaths().length && await decide({
-    title: m("Discard Changes"),
-    paragraphs: [m("Discard the changes that have not been applied and exit editing?")],
-    action: "Discard Changes",
-  }) !== "Discard Changes") return;
-  keepPosition();
-  for (const path of edits.unappliedPaths()) edits.discard(path);
-  finishEditing();
+  if (!editing || exiting || modal()) return false;
+  if (edits.unappliedPaths().length) {
+    const choice = await decide({
+      title: m("Discard Changes"),
+      paragraphs: [m("Discard the changes that have not been applied and exit editing?")],
+      action: tr("Discard Changes"),
+    });
+    if (choice !== "Discard Changes" || !editing || exiting || !doc) return false;
+  }
+  exiting = true;
+  try {
+    keepPosition();
+    for (const path of edits.unappliedPaths()) edits.discard(path);
+  } finally {
+    exiting = false;
+    finishEditing();
+  }
+  return true;
 }
 
 /** The files to write or download for File > Save: the files with changes not saved; on the web the file shown. */
@@ -390,19 +473,49 @@ function filesToSave() {
 const builtIn = (path) => path.startsWith("<");
 const copyOnly = (source) => source && (source.text !== undefined || source.readonly);
 
+// A download can reach the browser before its saved header has been applied.
+// Keep subsequent saves and explicit opens behind the entire write and rebuild.
+export let pendingSave = null;
+
 /**
  * File > Save: write the files with changes not saved where they were read from, or download the
  * file shown on the web. A file that is no longer what was read, because another program changed
  * it, is not written, nor are the others: the user is asked, and with `overwrite` they have said.
  * True when saved.
  */
-export async function save(overwrite = false, encoding = "preserve") {
+export async function save(overwrite = false, encoding = "preserve", leaving = false) {
   if (!doc || modal()) return false;
   const opened = currentSource();
+  // Freeze the selected download or native write set at the keystroke. Only
+  // successful writes ahead of this one can change its comparison baseline.
+  let files = filesToSave();
+  const inputs = pendingSave ? saveInputs(files) : undefined;
+  const written = new Map();
+  while (pendingSave) {
+    for (const file of (await pendingSave) || []) written.set(file.path, file);
+  }
+  if (!doc || modal() || opened !== currentSource()) return false;
   // a read-only file may be edited but its source is not overwritten: the desktop saves it as another file, and the web,
   // which overwrites nothing, downloads it
   if (shell.saveAs && copyOnly(opened)) return saveAs(encoding);
-  const files = filesToSave();
+  if (written.size) files = files.flatMap(file => {
+    const prior = written.get(file.path);
+    if (!prior) return [file];
+    // A previous save may have pinned the package in this very draft.
+    if (file.text === prior.before || file.text === prior.text) {
+      return downloads() ? [{ ...file, text: prior.text }] : [];
+    }
+    return [{ ...file, read: prior.text.replace(/\r\n?/g, "\n") }];
+  });
+  pendingSave = saveFiles(opened, files, inputs, overwrite, encoding, leaving);
+  try {
+    return !!(await pendingSave);
+  } finally {
+    pendingSave = null;
+  }
+}
+
+async function saveFiles(opened, files, inputs, overwrite, encoding, leaving) {
   if (!downloads()) {
     const kept = files.filter((f) => builtIn(f.path));
     if (kept.length > 0) {
@@ -415,19 +528,21 @@ export async function save(overwrite = false, encoding = "preserve") {
   }
   if (files.length === 0) {
     note(edits.dirtyPaths().length === 0 ? m("No changes to save.") : "");
-    return true;
+    return [];
   }
   try {
-    const result = await shell.save(opened, files, overwrite, encoding);
-    if (result?.changed?.length) return changedOnDisk(result.changed, encoding);
-    edits.markSaved(files, !downloads());
-    refreshEditing();
+    const shown = doc;
+    const prepared = await prepareSaveFiles(files, inputs);
+    const result = await shell.save(opened, prepared, overwrite, encoding);
+    if (shown !== doc || currentSource() !== opened) return false;
+    if (result?.changed?.length) return changedOnDisk(result.changed, () => saveFiles(opened, files, inputs, true, encoding, leaving));
+    await acceptSave(prepared, !downloads(), leaving);
     // the shell gives the names of the files it wrote; the page says it, in the user's language
     const written = result?.written ?? [];
     note(downloads()
       ? files.length === 1 ? m`Downloaded ${files[0].name.split("/").pop()}.` : m`Downloaded ${files.length} files.`
       : written.length ? m`Saved ${written.join(", ")}.` : m("Saved."));
-    return true;
+    return prepared;
   } catch (e) {
     await inform({ title: downloads() ? m("Download File") : m("Save"), paragraphs: [m`The changes were not saved: ${e instanceof Error ? e.message : String(e)}`] });
     return false;
@@ -439,7 +554,7 @@ export async function save(overwrite = false, encoding = "preserve") {
  * written. The user says: Overwrite them, Reload the files, which drops the changes made here, or
  * Cancel and look at what is on disk first.
  */
-async function changedOnDisk(names, encoding) {
+async function changedOnDisk(names, overwrite) {
   const many = names.length > 1;
   const choice = await decide({
     title: m("File Changed on Disk"),
@@ -451,7 +566,7 @@ async function changedOnDisk(names, encoding) {
     action: tr("Overwrite"),
     others: [tr("Reload")],
   });
-  if (choice === "Overwrite") return save(true, encoding);
+  if (choice === "Overwrite") return overwrite();
   if (choice === "Reload") {
     const opened = currentSource();
     if (opened) await openSource(opened, true);
@@ -488,10 +603,12 @@ export async function saveAs(encoding = "preserve") {
     return false;
   }
   try {
-    const file = { path: entry.path, name: entry.name, text: edits.fileText(entry.path) };
+    const shown = doc;
+    const original = mainSnapshot();
+    const [file] = await prepareSaveFiles([original]);
     const written = await shell.saveAs(currentSource(), file, encoding);
-    if (!written) return false;
-    edits.markSaved([file], false); // the old source is unchanged; open the newly written source next
+    if (!written || doc !== shown) return false;
+    edits.markSaved([original], false); // the old source is unchanged; open the newly written source next
     await openSource(written, false);
     note(m`Saved as ${written.name}.`);
     return true;
@@ -522,7 +639,7 @@ export async function confirmLeave(what, signal) {
     others: can ? [tr("Don't Save")] : [],
   });
   if (choice === null) return false;
-  if (choice === "Save") return save();
+  if (choice === "Save") return (await save(false, "preserve", true)) && !edits.dirtyPaths().length;
   return true;
 }
 
@@ -532,3 +649,4 @@ export async function closeRequested() {
 }
 
 $("apply-edits").addEventListener("click", () => applyChanges());
+$("discard-edits").addEventListener("click", () => discardChanges());

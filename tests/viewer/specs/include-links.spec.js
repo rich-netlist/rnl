@@ -1,6 +1,6 @@
 import { test, expect } from '../viewer.js';
 
-for (const keyboard of [false, true]) test(`include links open independent files using ${keyboard ? 'Enter' : 'click'}; Shift keeps this viewer`, async ({page,viewer}) => {
+for (const keyboard of [false, true]) test(`include links locate included files in context using ${keyboard ? 'Enter' : 'click'}; Shift opens a new window`, async ({page,viewer}) => {
   await viewer.open('fold-sections');
   await page.evaluate(() => {
     window.fakeShell.fileSources = {
@@ -19,9 +19,47 @@ for (const keyboard of [false, true]) test(`include links open independent files
   expect(session.path).toEqual([]);
   expect(session.netlist).toBe(true);
   await expect(page.locator('#netlist-file')).toHaveText(/fold-sections\.sp$/);
-  await viewer.build(() => keyboard ? page.keyboard.press('Enter') : link.click());
+  const builds = await viewer.builds();
+  if (keyboard) { await link.focus(); await page.keyboard.press('Enter'); }
+  else await link.click();
+  expect(await viewer.builds()).toBe(builds);
   await expect(page.locator('#netlist-file')).toHaveText(new RegExp(name.replace('.', '\\.')));
   await expect(viewer.line(keyboard ? 2 : 1)).toHaveText(keyboard ? /subckt active_cell/ : /\.param bias=1.2/);
+  expect(await page.evaluate(() => window.viewer.doc.files.some(f => f.name === 'fold-sections.sp'))).toBe(true);
+  await expect(page.locator('#source-context')).toBeVisible();
+  await expect(page.locator('#source-context button.source-crumb')).toHaveText([/fold-sections\.sp$/]);
+  await expect(page.locator('#source-context .source-crumb.current')).toHaveText(name);
+  await page.locator('#source-context button.source-crumb').first().click();
+  await expect(page.locator('#netlist-file')).toHaveText(/fold-sections\.sp$/);
+  await expect(page.locator('#source-context')).toBeHidden();
+});
+
+test('explicit Library open of an included file still rebuilds independently and protects unsaved edits', async ({page,viewer}) => {
+  await viewer.open('fold-sections', { platform: 'desktop', pool: '1' });
+  await page.evaluate(() => {
+    window.fakeShell.fileSources = {
+      'fold-models.inc': {name:'fold-models.inc', fixture:'fold-models'},
+      'fold-sections.inc': {name:'fold-sections.inc', fixture:'fold-sections-include'},
+    };
+  });
+  await page.evaluate(() => window.viewer.command('toggle-edit'));
+  const area = page.locator('#source .editor:not([hidden]) textarea').first();
+  await area.fill(`${await area.inputValue()}* unsaved draft\n`);
+  await page.locator('#apply-edits').click();
+  await viewer.idle();
+
+  await page.locator('#tab-files').click();
+  const openModels = page.locator('.lib-group[data-group="files"] .pool-include').getByRole('button', { name: 'Open fold-models.inc', exact: true });
+  await openModels.click();
+  await expect(page.locator('dialog.dialog .dialog-title')).toHaveText('Changes Not Saved');
+  await page.locator('dialog.dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('dialog.dialog')).toHaveCount(0);
+  await expect(page.locator('#netlist-file')).toHaveText(/fold-sections\.sp$/);
+
+  await openModels.click();
+  await expect(page.locator('dialog.dialog .dialog-title')).toHaveText('Changes Not Saved');
+  await viewer.build(() => page.locator('dialog.dialog').getByRole('button', { name: "Don't Save" }).click());
+  await expect(page.locator('#netlist-file')).toHaveText(/fold-models\.inc$/);
   expect(await page.evaluate(() => window.viewer.doc.files.some(f => f.name === 'fold-sections.sp'))).toBe(false);
 });
 

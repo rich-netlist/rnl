@@ -6,13 +6,34 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 // comment-actions.js, one at a time; a refusal of the core is shown in the card as the core words it.
 
 import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
-import { MAX_TEXT } from "./comments.js";
+import { clearDrawnMark, drawnMark } from "./comment-tools.js";
+import { levelKey, MAX_TEXT } from "./comments.js";
+import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
 import { setPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { span } from "./util.js";
 
-const drafts = new Map(); // "reply:<id>", "edit:<id>" or "new" -> the words in its box, kept while the cards are made again
+// Only live boxes share changes. Saved drafts stay with their file and level across redraws.
+const draftsByLevel = new Map();
+const boxDrafts = new WeakMap();
+const draftId = (comment) => JSON.stringify([comment.file, comment.id]);
+
+function currentDrafts() {
+  const key = levelKey();
+  if (!draftsByLevel.has(key)) draftsByLevel.set(key, new Map());
+  return draftsByLevel.get(key);
+}
+
+window.addEventListener("viewer-level", () => {
+  if (!doc) return draftsByLevel.clear();
+  const drafts = draftsByLevel.get(levelKey());
+  if (!drafts) return;
+  const ids = new Set(doc.levels[current]?.comments?.map(draftId));
+  for (const key of drafts.keys()) {
+    if (!key.startsWith("new:") && !ids.has(key.slice(key.indexOf(":") + 1))) drafts.delete(key);
+  }
+});
 
 /** A comment's time as written, `2026-12-07T10:02Z`, in full: "2026-12-07 10:02 UTC"; other text as it is. */
 export function shownTime(time) {
@@ -130,6 +151,9 @@ document.addEventListener("pointerdown", (e) => {
   if (openMenu && !openMenu.contains(e.target)) closeMenu();
 }, true);
 
+// Let the page's Save command reach the document even while a comment has focus.
+export const isSaveKey = (e) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s";
+
 /**
  * A box for words, `key` to keep them by: `placeholder` in it, `action` on its button, `submit(words)` writes them and
  * resolves to whether they were written. Ctrl+Enter writes; Escape calls `cancel`, when given.
@@ -138,6 +162,11 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
   const box = document.createElement("div");
   box.className = "comment-box";
   box.dataset.key = key;
+  const drafts = currentDrafts();
+  boxDrafts.set(box, drafts);
+  // A list card and its floating copy can both be editable at once.
+  const peers = () => [...document.querySelectorAll(".comment-box")].filter((other) =>
+    other.dataset.key === key && boxDrafts.get(other) === drafts);
   const area = document.createElement("textarea");
   area.rows = rows;
   area.maxLength = MAX_WRITE;
@@ -150,36 +179,54 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
     const words = area.value.replace(/\r\n?/g, "\n").trim();
     if (!words) return;
     if (words.length > MAX_WRITE) return showError(card, m`A comment is at most ${MAX_WRITE} characters long.`);
-    if (await submit(words)) drafts.delete(key);
+    const sent = area.value;
+    if (await submit(words) && drafts.get(key) === sent) clear();
   };
   const post = button(action, go, "comment-post");
+  function display(value) {
+    area.value = value;
+    post.disabled = !value.trim();
+  }
+  function clear() {
+    drafts.delete(key);
+    for (const other of peers()) other.dispatchEvent(new Event("draft-cleared"));
+  }
+  box.addEventListener("draft-cleared", () => {
+    if (key.startsWith("edit:")) cancel();
+    else display("");
+  });
+  box.addEventListener("draft-input", (e) => display(e.detail));
   const sync = () => {
     drafts.set(key, area.value);
     post.disabled = !area.value.trim();
+    for (const other of peers()) {
+      if (other !== box) other.dispatchEvent(new CustomEvent("draft-input", { detail: area.value }));
+    }
   };
   area.addEventListener("input", sync);
   area.addEventListener("keydown", (e) => {
-    // Escape goes on to the card, which closes, when the box has nothing of its own to cancel
+    if (isSaveKey(e)) return;
+    // Let the floating card handle Escape when the box has nothing of its own to cancel.
     if (e.key !== "Escape" || cancel) e.stopPropagation();
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       go();
     } else if (e.key === "Escape" && cancel) {
       e.preventDefault();
-      drafts.delete(key);
-      cancel();
+      clear();
+      if (key.startsWith("new:")) cancel();
     }
   });
-  if (cancel && cancelButton) foot.append(button(m("Cancel"), () => { drafts.delete(key); cancel(); }, "comment-cancel"));
+  if (cancel && cancelButton) foot.append(button(m("Cancel"), clear, "comment-cancel"));
   foot.append(post);
   box.append(area, foot);
-  if (area.value) sync();
-  else post.disabled = true;
+  post.disabled = !area.value.trim();
+  if (key.startsWith("edit:")) drafts.set(key, area.value);
   return { box, area, foot };
 }
 
 /** Whether a box of words of this key has words kept, to open it again when the cards are made again. */
-export const hasDraft = (key) => drafts.has(key);
+export const hasDraft = (key) => draftsByLevel.get(levelKey())?.has(key) ?? false;
 
 /** One comment of a card: who and when, a "…" menu, its words. */
 function commentEntry(c, thread, card, { reply }) {
@@ -211,7 +258,7 @@ function commentEntry(c, thread, card, { reply }) {
     text.textContent = c.text;
     entry.append(head, text);
   }
-  if (hasDraft(`edit:${c.id}`)) queueMicrotask(() => editEntry(c, card, entry));
+  if (hasDraft(`edit:${draftId(c)}`)) editEntry(c, card, entry, false);
   return entry;
 }
 
@@ -239,21 +286,21 @@ async function reopen(thread, card) {
 }
 
 /** Edit one comment's words in place. */
-function editEntry(c, card, entry) {
+function editEntry(c, card, entry, focus = true) {
   const text = entry.querySelector(".comment-text");
   if (!text || entry.querySelector(".comment-box")) return;
   const restore = () => {
     edit.box.remove();
     text.hidden = false;
   };
-  const edit = wordsBox(card, `edit:${c.id}`, {
+  const edit = wordsBox(card, `edit:${draftId(c)}`, {
     initial: c.text, placeholder: m("Edit the comment"), action: m("Save"), rows: 3, cancel: restore,
     submit: (words) => words === c.text ? Promise.resolve(true).then((ok) => (restore(), ok))
       : write(card, { op: { op: "edit-text", id: c.id, text: words }, file: c.file }),
   });
   text.hidden = true;
   text.after(edit.box);
-  edit.area.focus();
+  if (focus) edit.area.focus();
 }
 
 /** What a thread is about, as its card heads it: the anchor as written, or the level; and its state. */
@@ -264,7 +311,7 @@ function aboutLine(thread) {
   append(line, span(root.anchor === null ? "comment-anchor level" : "comment-anchor", root.anchor ?? m("This level")));
   if (thread.resolved) append(line, span("comment-state", m("resolved")));
   const marked = thread.comments.some((c) => c.marks.length);
-  if (root.anchor !== null && root.target === null) append(line, span("comment-state lost", m("no target")));
+  if (root.anchor !== null && thread.target === null) append(line, span("comment-state lost", m("no target")));
   else if (root.target !== null && root.origin === null && marked) append(line, span("comment-state", m("not placed")));
   return line;
 }
@@ -301,7 +348,7 @@ export function threadCard(thread, { open = false, close = null } = {}) {
   thread.comments.forEach((c, i) => card.append(commentEntry(c, thread, card, { reply: i > 0 })));
   if (open && thread.root.id !== null) {
     const root = thread.root;
-    const { box } = wordsBox(card, `reply:${root.id}`, {
+    const { box } = wordsBox(card, `reply:${draftId(root)}`, {
       placeholder: m("Reply…"), action: m("Post"),
       submit: (text) => write(card, { op: { op: "reply", to: root.id, text, ...(commentName() ? { by: commentName() } : {}) }, file: root.file }),
     });
@@ -320,7 +367,7 @@ function showTarget(where) {
   const label = where.querySelector(".comment-target-label");
   where.hidden = !target;
   if (target) {
-    setText(label, m`Into ${baseName(target.path)}`);
+    setText(label, target.preview && target.writable ? m`Into ${baseName(target.path)} (unsaved)` : m`Into ${baseName(target.path)}`);
     label.title = target.path;
   }
   where.querySelector(".comment-change").hidden = !canChooseCommentTarget();
@@ -372,6 +419,7 @@ function namePrompt() {
   ok.disabled = true;
   input.addEventListener("input", () => { ok.disabled = !input.value.trim(); });
   input.addEventListener("keydown", (e) => {
+    if (isSaveKey(e)) return;
     e.stopPropagation();
     if (e.key === "Enter" && input.value.trim()) {
       e.preventDefault();
@@ -388,7 +436,7 @@ function namePrompt() {
  * box, and Post; `post(text)` writes it and resolves to whether it was written; `close` takes the card away. The first
  * time, it asks for the user's name.
  */
-export function composerCard({ about, post, close }) {
+export function composerCard({ draft: { about, key }, post, close }) {
   const card = document.createElement("div");
   card.className = "comment-card composer open";
   const head = document.createElement("div");
@@ -399,7 +447,7 @@ export function composerCard({ about, post, close }) {
   const aboutLine = document.createElement("div");
   aboutLine.className = "comment-about";
   append(aboutLine, span(about === null ? "comment-anchor level" : "comment-anchor", about ?? m("This level")));
-  const { box, area, foot } = wordsBox(card, "new", {
+  const { box, area, foot } = wordsBox(card, key, {
     placeholder: m("Add a comment…"), action: m("Post"), rows: 3, cancel: close, cancelButton: false,
     submit: (text) => post(text),
   });
@@ -419,6 +467,19 @@ export function composerCard({ about, post, close }) {
   return { card, focus: () => area.focus() };
 }
 
-/** Forget the words of the new comment, once it is written or given up. */
-export const dropNewDraft = () => drafts.delete("new");
+// New comments have no thread ID. Keep the two composers independent, and
+// remember a displaced draft only for the same anchor and drawn geometry.
+export function newDraft(about, surface) {
+  const drawn = drawnMark();
+  const key = "new:" + JSON.stringify([surface, about, drawn?.statement]);
+  const drafts = currentDrafts();
+  return {
+    level: levelKey(), about, drawn, key,
+    discard() {
+      drafts.delete(key);
+      if (drawn && drawnMark() === drawn) clearDrawnMark();
+    },
+  };
+}
+
 export { repliesTo };

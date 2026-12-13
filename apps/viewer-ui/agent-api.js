@@ -16,7 +16,8 @@ import { dirtyPaths, fileText, unappliedPaths } from "./edits.js";
 import { gridSettings, setGrid, validGridSetting } from "./grid.js";
 import { levelTree } from "./level-tree.js";
 import { isLoading } from "./open.js";
-import { toggleAutoInclude } from "./pool.js";
+import { includeStd } from "./standard-package.js";
+import { toggleAutoInclude, toggleIncludeStd } from "./pool.js";
 import { problemCounts } from "./problems.js";
 import { select } from "./selection.js";
 import { shell } from "./shell.js";
@@ -68,6 +69,11 @@ const SETTINGS = {
     valid: (v) => typeof v === "string" && uiLanguages().some((l) => l.code === v),
     set: (v) => setLanguage(v),
     get: () => locale(),
+  },
+  "include-std": {
+    valid: (v) => typeof v === "boolean",
+    set: toggleIncludeStd,
+    get: includeStd,
   },
   "auto-include": {
     valid: (v) => typeof v === "boolean",

@@ -10,7 +10,7 @@ import { fileIdentity, sourcePath } from "./source-path.js";
 
 /**
  * @type {Map<string, { name: string, original: string, base: string, text: string, applied: string, eol: string,
- *   ends: string[], diskLineEnds?: { eol: string, ends: string[] } }>}
+ *   ends: string[], diskLineEnds?: { eol: string, ends: string[] }, solved?: { original: string, eol: string, ends: string[] } }>}
  */
 const buffers = new Map(); // by the file's path in the Document
 
@@ -85,7 +85,7 @@ function path(trace, n, m) {
 }
 
 /** For each line of `now`, the line of `was` it is when the edit left it as it was, else -1. */
-function sameLines(now, was) {
+export function sameLines(now, was, onLimit) {
   const same = new Array(now.length).fill(-1);
   let head = 0;
   while (head < now.length && head < was.length && now[head] === was[head]) {
@@ -97,7 +97,9 @@ function sameLines(now, was) {
     same[now.length - 1 - tail] = was.length - 1 - tail;
     tail++;
   }
-  for (const [i, j] of common(now.slice(head, now.length - tail), was.slice(head, was.length - tail))) same[head + i] = head + j;
+  const pairs = common(now.slice(head, now.length - tail), was.slice(head, was.length - tail));
+  if (!pairs.length && now.length + was.length - 2 * (head + tail) > MOST_CHANGES) onLimit?.(head, tail);
+  for (const [i, j] of pairs) same[head + i] = head + j;
   return same;
 }
 
@@ -107,6 +109,8 @@ function sameLines(now, was) {
  * there before, the first the first's and so on, and those past them the end the file has most of (`eol`).
  */
 function written(b, text) {
+  // The solver preserves mixed endings and can insert lines with a different ending from the editor's default.
+  if (b.solved && text !== b.original) return written(b.solved, text);
   if (b.ends.every((end) => end === b.eol)) return b.eol === "\n" ? text : text.replace(/\n/g, b.eol);
   const lines = text.split("\n");
   const was = b.original.split("\n");
@@ -182,6 +186,32 @@ export function setText(path, text) {
   const b = buffers.get(path);
   if (b) b.text = lf(text);
   return b !== undefined;
+}
+
+/** Capture the applied inputs, even when solving again from an earlier preview. */
+export function solveInputs() {
+  return new Map([...buffers].map(([path, b]) => [path, {
+    applied: b.applied, base: b.base, read: written(b, b.original),
+  }]));
+}
+
+/** Validate the whole write set before changing any draft. Other pending edits stay pending. */
+export function acceptSolution(inputs, output, rebuilt) {
+  if (rebuilt.failed) return false;
+  for (const path of output.keys()) if (!inputs.has(path)) return false;
+  const files = new Map(rebuilt.files.map(file => [file.path, file.text]));
+  for (const [path, input] of inputs) {
+    const b = buffers.get(path);
+    if (!b || b.applied !== input.applied || b.base !== input.base || written(b, b.original) !== input.read) return false;
+    if (output.has(path) && (b.text !== b.applied || files.get(path) !== output.get(path))) return false;
+    if (!output.has(path) && files.has(path) && lf(files.get(path)) !== b.applied) return false;
+  }
+  for (const [path, text] of output) {
+    const b = buffers.get(path);
+    b.text = b.applied = lf(text);
+    b.solved = { original: b.text, ends: endsOf(text), eol: eolOf(text) };
+  }
+  return true;
 }
 
 /** Preserve the disk comparison and line endings of applied drafts sent to another window. */
@@ -328,18 +358,30 @@ export function isDirty(path) {
  * download clears the unsaved mark but does not replace the File/URL the next build will read.
  */
 export function markSaved(files, writtenToSource) {
+  let applied = false;
   for (const file of files) {
     const b = buffers.get(file.path);
     if (b) {
       // (the text as the file has it now: its line ends are those of the file)
-      b.original = lf(file.text);
+      const saved = lf(file.text);
+      if (file.before !== undefined) {
+        const before = lf(file.before);
+        if (b.text === before) b.text = saved;
+        if (b.applied === before) {
+          b.applied = saved;
+          applied = true;
+        }
+      }
+      b.original = saved;
       b.ends = endsOf(file.text);
+      delete b.solved;
       if (writtenToSource) {
         b.base = b.original;
         delete b.diskLineEnds;
       }
     }
   }
+  return applied;
 }
 
 /** The text of a file as a file has it, for a download. */

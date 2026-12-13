@@ -80,11 +80,11 @@ test.describe("on the web", () => {
         letter: "F",
         items: [
           "New Window", "Open File...Ctrl+O", "Include File...", "Include Folder (with Sub-folders)...", "Include Public Package...", "Open URL...", "Open Project...", "Load Manifest...", "Load from Clipboard...Ctrl+Shift+V", "ReloadF5",
-          "Reload Library", "Auto Include", "Open Comment Files Directly",
+          "Reload Library", "Use Standard Package", "Auto Include", "Open Comment Files Directly",
           "", "Download FileCtrl+S", "Download Project...", "Download Manifest...", "Export Image", "Export SVG...", "Export PNG...",
         ],
       },
-      { title: "Edit", letter: "E", items: ["Edit TextCtrl+Q", "Apply and Exit EditingCtrl+Enter", "Discard Changes", "Find in Netlist...Ctrl+F", "", "Open SubcircuitE", "Open Subcircuit in New WindowShift+E", "Up to Parent LevelCtrl+E", "Subcircuit Parameters...", "", "Comment on Selection...C", "Comment with a RectangleR", "Comment with an ArrowA", "Comment with a PointP"] },
+      { title: "Edit", letter: "E", items: ["Edit TextCtrl+Q", "Apply and Exit EditingCtrl+Enter", "Discard ChangesCtrl+Shift+Backspace", "Find in Netlist...Ctrl+F", "", "Open SubcircuitE", "Open Subcircuit in New WindowShift+E", "Up to Parent LevelCtrl+E", "Subcircuit Parameters...", "", "Comment on Selection...C", "Comment with a RectangleR", "Comment with an ArrowA", "Comment with a PointP"] },
       {
         title: "View",
         letter: "V",
@@ -447,7 +447,7 @@ test.describe("with a native menu", () => {
       ["toggle-grid", false], ["grid-none", true], ["grid-dots", false], ["grid-lines", false], ["grid-axes", false],
       ["toggle-hover-names", true], ["toggle-hover-roles", false], ["toggle-usages", false], ["toggle-currents", false], ["toggle-origins", false], ["toggle-flylines", false], ["toggle-net-labels", false], ["toggle-comment-marks", true],
       ...uiLanguages(repository).map((l, i) => [`language-${l.lang}`, i === 0]),
-      ["toggle-auto-include", true],
+      ["toggle-include-std", true], ["toggle-auto-include", true],
       ["toggle-layout", false],
       ["toggle-skeleton-symbols", false],
       ["toggle-skeleton-wires", false],

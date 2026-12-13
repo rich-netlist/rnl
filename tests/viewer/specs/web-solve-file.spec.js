@@ -68,6 +68,56 @@ async function descend(page, name) {
   await idle(page);
 }
 
+test('preview comments edit both readings once without applying the layout or downloading', async ({ page }) => {
+  const downloads = [];
+  page.on('download', d => downloads.push(d.suggestedFilename()));
+  await open(page, [['review.sp', '* review\nR1 a b 1k\nR2 b 0 2k\n.end\n']]);
+  await page.keyboard.press('F9');
+  await solved(page);
+  const text = () => page.evaluate(() => window.viewer.doc.files[0].text);
+  const layout = (await text()).split('\n').filter(line => line.includes('@PLACE'));
+  expect(layout.length).toBeGreaterThan(0);
+  const write = (op, marks) => page.evaluate(async ({ op, marks }) =>
+    (await import('./comment-files.js')).writeComment({ op, marks, file: 'review.sp' }), { op, marks });
+  const { id, path } = await write({ op: 'add-comment', anchor: '#R1', text: 'Initial note', marks_at: 'scene' },
+    ['(4, 5) @CIRCLE(radius=0.5)']);
+  expect(path).toBe('review.sp');
+  await write({ op: 'edit-text', id, text: 'Updated note' });
+  await write({ op: 'reply', to: id, text: 'Checked' });
+  expect(await shown(page)).toMatchObject({ preview: true, on: true });
+  expect((await text()).split('\n').filter(line => line.includes('@PLACE'))).toEqual(layout);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ['review.sp'], unapplied: [] });
+  const checkThread = async () => {
+    const comments = await page.evaluate(() => window.viewer.doc.levels[0].comments);
+    expect(comments).toHaveLength(2);
+    expect(comments).toContainEqual(expect.objectContaining({ id, text: 'Updated note' }));
+    expect(comments).toContainEqual(expect.objectContaining({ reply: id, text: 'Checked' }));
+  };
+  await checkThread();
+  const offsets = () => page.evaluate(id => window.viewer.doc.levels[0].comments.find(c => c.id === id).marks[0].points, id);
+  const placed = await offsets();
+  await page.locator('#preview-close').click();
+  await page.waitForFunction(() => !document.body.classList.contains('preview'));
+  await idle(page);
+  await checkThread();
+  expect(await text()).not.toContain('@PLACE');
+  await page.keyboard.press('F9');
+  await solved(page);
+  await checkThread();
+  expect(await offsets()).toEqual(placed);
+  await write({ op: 'edit-text', id, text: 'Keep this on apply' });
+  const accepted = await text();
+  await page.locator('#preview-apply').click();
+  await page.waitForFunction(() => !document.body.classList.contains('preview'));
+  await idle(page);
+  expect(await text()).toBe(accepted);
+  expect(accepted).toContain('Keep this on apply');
+  expect(accepted).toContain('@PLACE');
+  expect(await page.evaluate(() => window.viewer.doc.levels[0].comments)).toHaveLength(2);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ['review.sp'], unapplied: [] });
+  expect(downloads).toEqual([]);
+});
+
 test('a settings request can be cancelled while the solver Worker source is loading', async ({ page }) => {
   // Exercise the extension's blob Worker path with a solver bundle whose response is held until after cancellation.
   await page.route('**/index.html', async (route) => {

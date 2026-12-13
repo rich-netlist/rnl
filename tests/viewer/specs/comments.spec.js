@@ -24,9 +24,12 @@ for (const platform of ["web", "desktop"]) {
       // the net's rectangle is at absolute coordinates: (7, -1) to (17, 1), 14 pixels a unit, y down
       const rect = page.locator('#canvas g.comment[data-comment="c6"] rect:not(.hit)');
       expect(await rect.evaluate((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))))).toEqual([98, -14, 140, 28]);
-      // the point on #R2, at (8, 0): its circle at (0, 2) from it, and its text
-      const circle = page.locator('#canvas g.comment[data-comment="c4"] circle:not(.hit)');
-      expect(await circle.evaluate((c) => ["cx", "cy", "r"].map((a) => Number(c.getAttribute(a))))).toEqual([112, -28, 7]);
+      // The crosshair is two units above R2, at its original location even at a non-unit zoom.
+      const dot = page.locator('#canvas g.comment[data-comment="c4"] .comment-point circle');
+      const centre = await viewer.middle(dot);
+      const at = await viewer.point(112, -28);
+      expect(centre.x).toBeCloseTo(at.x, 2);
+      expect(centre.y).toBeCloseTo(at.y, 2);
       await expect(page.locator('#canvas g.comment[data-comment="c4"] text')).toHaveText("tap");
       // the level's comment: an arrow with its head, an ellipse, an arc and a curve
       const kinds = await page.locator('#canvas g.comment[data-comment="c5"] > :not(.hit)').evaluateAll((els) => els.map((e) => e.localName + (e.classList.contains("head") ? ".head" : "")));
@@ -125,9 +128,10 @@ for (const platform of ["web", "desktop"]) {
       await expect(cards(page).first()).toHaveClass(/\bopen\b/);
       await expect(cards(page).first().locator(".comment-reply-box")).toHaveCount(1);
       await expect(page.locator("#canvas g.comment.active")).toHaveAttribute("data-comment", "c4");
-      // only one card is open: picking another closes it
+      // Only one list entry expands, while both floating cards stay open.
       await cards(page).nth(1).click({ position: { x: 120, y: 12 } });
       await expect(page.locator("#comments-list .comment-card.open")).toHaveCount(1);
+      await expect(page.locator("#canvas .comment-float")).toHaveCount(2);
       await expect(page.locator("#canvas g.comment.active")).toHaveAttribute("data-comment", "c5");
       // the record in the netlist, from a comment's "…" menu
       await cards(page).first().locator(".comment-more-button").click();

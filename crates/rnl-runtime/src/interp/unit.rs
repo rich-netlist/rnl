@@ -987,218 +987,17 @@ impl Interp<'_> {
                 self.pending_language_records.push(rec);
             }
             let dormant = deferred || !self.record_has_language(u, &header);
-            for note in ast.notes.iter().filter(|_| !dormant) {
-                if let Some(kw) = &note.kw {
-                    let k = self.kw(kw, u);
-                    if k == "AS" || k == "ATTACH" {
-                        continue; // `$GND @ATTACH (0, 0)`: the point is an object of AS, ATTACH (5.6)
-                    }
-                }
-                let loc = self.recs[rec].loc(note.off);
-                self.diag_in(Severity::Warning, note.code, note.message.clone(), Some(loc), &pkg);
-            }
-            if let Some((e, pos)) = &ast.error {
-                if dormant {
-                    self.units[u].other_records += 1;
-                    continue;
-                }
-                let loc = self.recs[rec].loc(*pos);
-                self.diag_in(Severity::Error, e.code, e.message.clone(), Some(loc), &pkg);
-                let n = self.recs[rec].text.chars().count();
-                self.note_failed(Some(rec), 0, n, false);
-                self.units[u].other_records += 1;
+            if !self.check_record_before_read(u, rec, &ast, &header, dormant, &lower, &mut lower_hinted, &pkg) {
                 continue;
             }
-            // a record of the solver made for a circuit that has changed takes no effect, with
-            // one hint (17); one with scope= is compared with each level it acts in, when it is
-            // published there ([`Self::publish_scope_names`])
-            if header.scope.is_none() {
-                if let Some(lv) = self.units[u].level.filter(|_| self.units[u].kind == UnitKind::Level) {
-                    if self.circuit_changed(&header, lv, rec, &pkg) {
-                        self.units[u].other_records += 1;
-                        continue;
-                    }
-                }
-            }
-            if let Some(&top) = lower.get(&rec) {
-                let f = self.file_level_of(u, rec);
-                if lower_hinted.insert(f) {
-                    let off = ast
-                        .header
-                        .as_ref()
-                        .and_then(|h| h.named.iter().find(|n| n.name == "type"))
-                        .map_or(0, |n| n.off);
-                    let loc = self.recs[rec].loc(off);
-                    let n = lower.keys().filter(|&&r| self.file_level_of(u, r) == f).count();
-                    let message = format!(
-                        "the records of the solver of {} take no effect in this level, {n} from this one on: {}, which includes it, has its own (17)",
-                        self.doc.levels[f].name, self.doc.levels[top].name
-                    );
-                    self.diag_in(Severity::Hint, codes::GENERATED_OF_LOWER_FILE, message, Some(loc), &pkg);
-                }
-                self.units[u].other_records += 1;
-                continue;
-            }
-            // the record of the solver whose numbering does not match the level: its statements
-            // that use a number are left out, as if they were not written, with one hint (5.9)
-            let stale = self.numbers.stale.contains(&rec);
-            if stale {
-                let off = ast
-                    .header
-                    .as_ref()
-                    .and_then(|h| h.named.iter().find(|n| n.name == "numbering"))
-                    .map_or(0, |n| n.off);
-                let loc = self.recs[rec].loc(off);
-                self.diag_in(
-                    Severity::Hint,
-                    codes::NUMBERING_RECORD_STALE,
-                    super::numbers::STALE_HINT,
-                    Some(loc),
-                    &pkg,
-                );
-            }
+            let stale = self.check_stale_numbering(rec, &ast, &pkg);
             if header.type_ == "header" {
-                let same_header =
-                    self.units[u].header_records.iter().any(|r| self.rec_header[r].languages == header.languages);
-                let wrong = if !is_file_level {
-                    Some((codes::HEADER_RECORD_IN_SUBCIRCUIT,
-                        "a header record is written at the file level, not inside a subcircuit (2.8); this one is ignored"))
-                } else if same_header {
-                    Some((
-                        codes::HEADER_RECORD_SECOND,
-                        "a file has at most one header record without language and one per language (2.8); this one is ignored",
-                    ))
-                } else if (self.units[u].other_records != 0 && self.splice_rank_in(u, rec).is_none())
-                    // the order of 2.8 is that of the file: records spliced into its level from the
-                    // files it includes do not come before its header records (6.1)
-                    || (header.languages == Languages::ALL && !self.units[u].header_records.is_empty())
-                    || self.after_a_record_of_its_file(u, rec)
-                {
-                    Some((
-                        codes::HEADER_RECORD_NOT_FIRST,
-                        "header records precede all other records, with the one without language first (2.8); this one is ignored",
-                    ))
-                } else {
-                    None
-                };
-                if let Some((code, msg)) = wrong {
-                    let loc = self.recs[rec].loc(0);
-                    self.diag_in(Severity::Error, code, msg, Some(loc), &pkg);
-                    self.units[u].other_records += 1;
-                    continue;
+                if self.accept_header_record(u, rec, &header, is_file_level, &pkg) {
+                    self.read_header(u, rec, &ast, false);
                 }
-                if header.languages == Languages::ALL {
-                    self.units[u].header_record = Some(rec);
-                }
-                self.units[u].header_records.push(rec);
-                self.read_header(u, rec, &ast, false);
                 continue;
             }
-            self.units[u].other_records += 1;
-            // outside its modules, a Verilog-A file holds only header records; a module holds no
-            // record with scope and no record of the solver (2.9)
-            let wrong = match veriloga {
-                Some(LevelKind::File) => Some((
-                    codes::HOST_VERILOGA_FILE_RECORD,
-                    "outside its modules, a Verilog-A file holds only header records: this record fails (2.9)",
-                )),
-                Some(_) if header.scope.is_some() || header.type_ == "generated" => Some((
-                    codes::KEYWORD_NOT_IN_MODULE,
-                    "a module of Verilog-A holds only DEFINE-SYMBOL, DEFINE-STYLE and `# @SET-SYMBOL`, in records with no scope that are not the solver's: this record fails (2.9)",
-                )),
-                _ => None,
-            };
-            if let Some((code, message)) = wrong {
-                let loc = self.recs[rec].loc(0);
-                self.diag_in(Severity::Error, code, message, Some(loc), &pkg);
-                let n = self.recs[rec].text.chars().count();
-                self.note_failed(Some(rec), 0, n, false);
-                continue;
-            }
-            if let Some(head) = header.comment.as_ref().filter(|_| header.type_ == "comment") {
-                // a comment record is not interpreted as RNL of the level: it makes no objects,
-                // binds no names and states no facts, so it is no input of the solver; it is read
-                // for the comment list of its level (2.10)
-                self.read_comment(u, rec, &ast, header.scope.as_deref(), head);
-                continue;
-            }
-            // `$` aliases replace whole name tokens, in references and bindings alike (16.5)
-            let mut ast_body = ast.body.clone().unwrap();
-            if let Some(fu) = self.file_unit(tu) {
-                let table: HashMap<String, String> = self.units[fu]
-                    .aliases
-                    .iter()
-                    .filter(|(a, _)| a.starts_with('$'))
-                    .map(|(a, o)| (a.clone(), o.clone()))
-                    .collect();
-                if !table.is_empty() {
-                    let mut b = (*ast_body).clone();
-                    rename_dollar_set(&mut b, &table);
-                    ast_body = Rc::new(b);
-                    let mut a2 = (*ast).clone();
-                    a2.body = Some(ast_body.clone());
-                    self.asts[rec] = Some(Rc::new(a2));
-                }
-            }
-            if let Some(target) = &header.scope {
-                // a syntax error fails its member, as in the target's own records, and is reported
-                // at its place in this file (7.4); the other members go to the target
-                for m in ast_body.members.iter().filter(|m| m.error.is_some() && !dormant) {
-                    let loc = self.recs[rec].loc(m.error_pos);
-                    let e = m.error.as_ref().unwrap();
-                    self.diag_in(Severity::Error, e.code, e.message.clone(), Some(loc), &pkg);
-                    self.note_failed(Some(rec), m.start, m.end, false);
-                }
-                let a = self.asts[rec].clone().unwrap();
-                let key = self.doc.key(target);
-                let unit = &mut self.units[u];
-                unit.scope_index.entry(key).or_default().push(unit.scope_records.len());
-                unit.scope_records.push((rec, a, header));
-                continue;
-            }
-            for (k, m) in ast_body.members.iter().enumerate() {
-                if let Some(err) = &m.error {
-                    if dormant {
-                        continue;
-                    }
-                    let loc = self.recs[rec].loc(m.error_pos);
-                    self.diag_in(Severity::Error, err.code, err.message.clone(), Some(loc), &pkg);
-                    self.note_failed(Some(rec), m.start, m.end, false);
-                    continue;
-                }
-                if stale && syntax::uses_number(m) {
-                    continue;
-                }
-                if veriloga.is_some() && !self.module_statement(m, u) {
-                    let loc = self.recs[rec].loc(m.text_start());
-                    self.diag_in(
-                        Severity::Error,
-                        codes::KEYWORD_NOT_IN_MODULE,
-                        "a module of Verilog-A holds only DEFINE-SYMBOL, DEFINE-STYLE and `# @SET-SYMBOL`: this statement fails (2.9)",
-                        Some(loc),
-                        &pkg,
-                    );
-                    self.note_failed(Some(rec), m.start, m.end, false);
-                    continue;
-                }
-                self.units[u].members.push(UnitMember {
-                    rec: Some(rec),
-                    k,
-                    embedded: false,
-                    m: m.clone(),
-                    header: header.clone(),
-                });
-                self.declare(u, Some(rec), k, false, m, &header);
-                // USE-PACKAGE written in the level (16.2)
-                if m.segments.len() == 1 {
-                    if let Some(call) = &m.segments[0].call {
-                        if self.kw(&call.kw, tu) == "USE-PACKAGE" {
-                            let seg = m.segments[0].clone();
-                            self.use_decl(u, Some(rec), k, &seg, false);
-                        }
-                    }
-                }
-            }
+            self.read_body_record(u, rec, tu, &ast, header, veriloga, dormant, stale, &pkg);
         }
         if is_file_level
             && self.units[u].header_record.is_none()
@@ -1206,13 +1005,258 @@ impl Interp<'_> {
             && self.units[u].level == Some(0)
             && self.doc.dialect.name != crate::host::text::NAME
         {
-            // the header record may be left out; tools write it when they save the file (16.1, TR5)
-            let file = self.doc.levels[0].file.clone();
-            self.sink.hint(codes::HEADER_RECORD_MISSING,
-                format!("the main file has no header record: it is read in the tool's default version {DEFAULT_VERSION}, and tools add the header when they write the file (16.1)"),
-                Some(Loc::line(file, 2)),
-            );
+            self.hint_missing_main_header();
         }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn check_record_before_read(
+        &mut self,
+        u: UnitId,
+        rec: RecId,
+        ast: &RecordAst,
+        header: &Header,
+        dormant: bool,
+        lower: &HashMap<RecId, LevelId>,
+        lower_hinted: &mut HashSet<LevelId>,
+        pkg: &str,
+    ) -> bool {
+        for note in ast.notes.iter().filter(|_| !dormant) {
+            if let Some(kw) = &note.kw {
+                let k = self.kw(kw, u);
+                if k == "AS" || k == "ATTACH" {
+                    continue; // `$GND @ATTACH (0, 0)`: the point is an object of AS, ATTACH (5.6)
+                }
+            }
+            let loc = self.recs[rec].loc(note.off);
+            self.diag_in(Severity::Warning, note.code, note.message.clone(), Some(loc), pkg);
+        }
+        if let Some((e, pos)) = &ast.error {
+            if dormant {
+                self.units[u].other_records += 1;
+                return false;
+            }
+            let loc = self.recs[rec].loc(*pos);
+            self.diag_in(Severity::Error, e.code, e.message.clone(), Some(loc), pkg);
+            let n = self.recs[rec].text.chars().count();
+            self.note_failed(Some(rec), 0, n, false);
+            self.units[u].other_records += 1;
+            return false;
+        }
+        // a record of the solver made for a circuit that has changed takes no effect, with
+        // one hint (17); one with scope= is compared with each level it acts in, when it is
+        // published there ([`Self::publish_scope_names`])
+        if header.scope.is_none() {
+            if let Some(lv) = self.units[u].level.filter(|_| self.units[u].kind == UnitKind::Level) {
+                if self.circuit_changed(header, lv, rec, pkg) {
+                    self.units[u].other_records += 1;
+                    return false;
+                }
+            }
+        }
+        if let Some(&top) = lower.get(&rec) {
+            let f = self.file_level_of(u, rec);
+            if lower_hinted.insert(f) {
+                let off =
+                    ast.header.as_ref().and_then(|h| h.named.iter().find(|n| n.name == "type")).map_or(0, |n| n.off);
+                let loc = self.recs[rec].loc(off);
+                let n = lower.keys().filter(|&&r| self.file_level_of(u, r) == f).count();
+                let message = format!(
+                    "the records of the solver of {} take no effect in this level, {n} from this one on: {}, which includes it, has its own (17)",
+                    self.doc.levels[f].name, self.doc.levels[top].name
+                );
+                self.diag_in(Severity::Hint, codes::GENERATED_OF_LOWER_FILE, message, Some(loc), pkg);
+            }
+            self.units[u].other_records += 1;
+            return false;
+        }
+        true
+    }
+
+    #[inline(never)]
+    fn check_stale_numbering(&mut self, rec: RecId, ast: &RecordAst, pkg: &str) -> bool {
+        // the record of the solver whose numbering does not match the level: its statements
+        // that use a number are left out, as if they were not written, with one hint (5.9)
+        let stale = self.numbers.stale.contains(&rec);
+        if stale {
+            let off =
+                ast.header.as_ref().and_then(|h| h.named.iter().find(|n| n.name == "numbering")).map_or(0, |n| n.off);
+            let loc = self.recs[rec].loc(off);
+            self.diag_in(Severity::Hint, codes::NUMBERING_RECORD_STALE, super::numbers::STALE_HINT, Some(loc), pkg);
+        }
+        stale
+    }
+
+    #[inline(never)]
+    fn accept_header_record(&mut self, u: UnitId, rec: RecId, header: &Header, is_file_level: bool, pkg: &str) -> bool {
+        let same_header = self.units[u].header_records.iter().any(|r| self.rec_header[r].languages == header.languages);
+        let wrong = if !is_file_level {
+            Some((
+                codes::HEADER_RECORD_IN_SUBCIRCUIT,
+                "a header record is written at the file level, not inside a subcircuit (2.8); this one is ignored",
+            ))
+        } else if same_header {
+            Some((
+                codes::HEADER_RECORD_SECOND,
+                "a file has at most one header record without language and one per language (2.8); this one is ignored",
+            ))
+        } else if (self.units[u].other_records != 0 && self.splice_rank_in(u, rec).is_none())
+            // the order of 2.8 is that of the file: records spliced into its level from the
+            // files it includes do not come before its header records (6.1)
+            || (header.languages == Languages::ALL && !self.units[u].header_records.is_empty())
+            || self.after_a_record_of_its_file(u, rec)
+        {
+            Some((
+                codes::HEADER_RECORD_NOT_FIRST,
+                "header records precede all other records, with the one without language first (2.8); this one is ignored",
+            ))
+        } else {
+            None
+        };
+        if let Some((code, msg)) = wrong {
+            let loc = self.recs[rec].loc(0);
+            self.diag_in(Severity::Error, code, msg, Some(loc), pkg);
+            self.units[u].other_records += 1;
+            return false;
+        }
+        if header.languages == Languages::ALL {
+            self.units[u].header_record = Some(rec);
+        }
+        self.units[u].header_records.push(rec);
+        true
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn read_body_record(
+        &mut self,
+        u: UnitId,
+        rec: RecId,
+        tu: UnitId,
+        ast: &Rc<RecordAst>,
+        header: Rc<Header>,
+        veriloga: Option<LevelKind>,
+        dormant: bool,
+        stale: bool,
+        pkg: &str,
+    ) {
+        self.units[u].other_records += 1;
+        // outside its modules, a Verilog-A file holds only header records; a module holds no
+        // record with scope and no record of the solver (2.9)
+        let wrong = match veriloga {
+            Some(LevelKind::File) => Some((
+                codes::HOST_VERILOGA_FILE_RECORD,
+                "outside its modules, a Verilog-A file holds only header records: this record fails (2.9)",
+            )),
+            Some(_) if header.scope.is_some() || header.type_ == "generated" => Some((
+                codes::KEYWORD_NOT_IN_MODULE,
+                "a module of Verilog-A holds only DEFINE-SYMBOL, DEFINE-STYLE and `# @SET-SYMBOL`, in records with no scope that are not the solver's: this record fails (2.9)",
+            )),
+            _ => None,
+        };
+        if let Some((code, message)) = wrong {
+            let loc = self.recs[rec].loc(0);
+            self.diag_in(Severity::Error, code, message, Some(loc), pkg);
+            let n = self.recs[rec].text.chars().count();
+            self.note_failed(Some(rec), 0, n, false);
+            return;
+        }
+        if let Some(head) = header.comment.as_ref().filter(|_| header.type_ == "comment") {
+            // a comment record is not interpreted as RNL of the level: it makes no objects,
+            // binds no names and states no facts, so it is no input of the solver; it is read
+            // for the comment list of its level (2.10)
+            self.read_comment(u, rec, ast, header.scope.as_deref(), head);
+            return;
+        }
+        // `$` aliases replace whole name tokens, in references and bindings alike (16.5)
+        let mut ast_body = ast.body.clone().unwrap();
+        if let Some(fu) = self.file_unit(tu) {
+            let table: HashMap<String, String> = self.units[fu]
+                .aliases
+                .iter()
+                .filter(|(a, _)| a.starts_with('$'))
+                .map(|(a, o)| (a.clone(), o.clone()))
+                .collect();
+            if !table.is_empty() {
+                let mut b = (*ast_body).clone();
+                rename_dollar_set(&mut b, &table);
+                ast_body = Rc::new(b);
+                let mut a2 = (**ast).clone();
+                a2.body = Some(ast_body.clone());
+                self.asts[rec] = Some(Rc::new(a2));
+            }
+        }
+        if let Some(target) = &header.scope {
+            // a syntax error fails its member, as in the target's own records, and is reported
+            // at its place in this file (7.4); the other members go to the target
+            for m in ast_body.members.iter().filter(|m| m.error.is_some() && !dormant) {
+                let loc = self.recs[rec].loc(m.error_pos);
+                let e = m.error.as_ref().unwrap();
+                self.diag_in(Severity::Error, e.code, e.message.clone(), Some(loc), pkg);
+                self.note_failed(Some(rec), m.start, m.end, false);
+            }
+            let a = self.asts[rec].clone().unwrap();
+            let key = self.doc.key(target);
+            let unit = &mut self.units[u];
+            unit.scope_index.entry(key).or_default().push(unit.scope_records.len());
+            unit.scope_records.push((rec, a, header));
+            return;
+        }
+        for (k, m) in ast_body.members.iter().enumerate() {
+            if let Some(err) = &m.error {
+                if dormant {
+                    continue;
+                }
+                let loc = self.recs[rec].loc(m.error_pos);
+                self.diag_in(Severity::Error, err.code, err.message.clone(), Some(loc), pkg);
+                self.note_failed(Some(rec), m.start, m.end, false);
+                continue;
+            }
+            if stale && syntax::uses_number(m) {
+                continue;
+            }
+            if veriloga.is_some() && !self.module_statement(m, u) {
+                let loc = self.recs[rec].loc(m.text_start());
+                self.diag_in(
+                    Severity::Error,
+                    codes::KEYWORD_NOT_IN_MODULE,
+                    "a module of Verilog-A holds only DEFINE-SYMBOL, DEFINE-STYLE and `# @SET-SYMBOL`: this statement fails (2.9)",
+                    Some(loc),
+                    pkg,
+                );
+                self.note_failed(Some(rec), m.start, m.end, false);
+                continue;
+            }
+            self.units[u].members.push(UnitMember {
+                rec: Some(rec),
+                k,
+                embedded: false,
+                m: m.clone(),
+                header: header.clone(),
+            });
+            self.declare(u, Some(rec), k, false, m, &header);
+            // USE-PACKAGE written in the level (16.2)
+            if m.segments.len() == 1 {
+                if let Some(call) = &m.segments[0].call {
+                    if self.kw(&call.kw, tu) == "USE-PACKAGE" {
+                        let seg = m.segments[0].clone();
+                        self.use_decl(u, Some(rec), k, &seg, false);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn hint_missing_main_header(&mut self) {
+        // the header record may be left out; tools write it when they save the file (16.1, TR5)
+        let file = self.doc.levels[0].file.clone();
+        self.sink.hint(
+            codes::HEADER_RECORD_MISSING,
+            format!("the main file has no header record: it is read in the tool's default version {DEFAULT_VERSION}, and tools add the header when they write the file (16.1)"),
+            Some(Loc::line(file, 2)),
+        );
     }
 
     /// Whether the member `m` of a module of Verilog-A is one that a module holds (2.9): a
@@ -1290,6 +1334,7 @@ impl Interp<'_> {
     }
 
     /// 3.3 recommended warning: a free word equal to an instance, a visible RNL name or keyword.
+    #[inline(never)]
     fn free_word_warnings(&mut self, u: UnitId, rec: RecId, m: &Member, local: &Names, defining: &Names) {
         if m.error.is_some() {
             return;
@@ -1391,6 +1436,7 @@ impl Interp<'_> {
         }
     }
 
+    #[inline(never)]
     fn read_header_fields(&mut self, ast: &RecordAst, rec: RecId, u: UnitId) -> Header {
         let mut h = Header::default();
         let pkg = self.units[u].pkg().to_string();
@@ -1695,170 +1741,185 @@ impl Interp<'_> {
                 self.use_decl(u, Some(rec), k, &seg, true);
                 continue;
             }
-            let Some(p) = self.header_params(&kw, call.params.as_ref(), u, &loc, true) else { continue };
-            if !seg.args.is_empty() {
-                self.diag_in(
-                    Severity::Error,
-                    codes::HEADER_STATEMENT_TAKES_NO_OBJECTS,
-                    format!("@{kw} takes no objects (2.8)"),
-                    Some(loc),
-                    &pkg,
-                );
-                continue;
+            self.read_header_directive(u, rec, &seg, &call, &kw, loc, &pkg);
+        }
+        self.finish_aliases(u);
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn read_header_directive(
+        &mut self,
+        u: UnitId,
+        rec: RecId,
+        seg: &syntax::Segment,
+        call: &syntax::Call,
+        kw: &str,
+        loc: Loc,
+        pkg: &str,
+    ) {
+        let Some(p) = self.header_params(kw, call.params.as_ref(), u, &loc, true) else { return };
+        if !seg.args.is_empty() {
+            self.diag_in(
+                Severity::Error,
+                codes::HEADER_STATEMENT_TAKES_NO_OBJECTS,
+                format!("@{kw} takes no objects (2.8)"),
+                Some(loc),
+                pkg,
+            );
+            return;
+        }
+        match kw {
+            // a file declares its version once (16.1): the first VERSION of its header
+            // record stands, as the scan of the package directories takes it for a package file
+            "VERSION" if self.units[u].header_kws.iter().filter(|k| *k == "VERSION").count() > 1 => {
+                self.diag_in(Severity::Error, codes::VERSION_DECLARED_TWICE, SECOND_VERSION, Some(loc), pkg);
             }
-            match kw.as_str() {
-                // a file declares its version once (16.1): the first VERSION of its header
-                // record stands, as the scan of the package directories takes it for a package file
-                "VERSION" if self.units[u].header_kws.iter().filter(|k| *k == "VERSION").count() > 1 => {
-                    self.diag_in(Severity::Error, codes::VERSION_DECLARED_TWICE, SECOND_VERSION, Some(loc), &pkg);
+            "VERSION" => {
+                let Some(Value::Str(v)) = p.get("version") else {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::VERSION_NOT_STRING,
+                        "@VERSION takes a string (16.1)",
+                        Some(loc),
+                        pkg,
+                    );
+                    return;
+                };
+                self.units[u].version = v.clone();
+                if version_key(v).0 < 0 || !READ_VERSIONS.contains(&v.as_str()) {
+                    self.diag_in(Severity::Error, codes::VERSION_UNSUPPORTED, unsupported_version(v), Some(loc), pkg);
+                    self.units[u].ok = false;
                 }
-                "VERSION" => {
-                    let Some(Value::Str(v)) = p.get("version") else {
-                        self.diag_in(
-                            Severity::Error,
-                            codes::VERSION_NOT_STRING,
-                            "@VERSION takes a string (16.1)",
-                            Some(loc),
-                            &pkg,
-                        );
-                        continue;
-                    };
-                    self.units[u].version = v.clone();
-                    if version_key(v).0 < 0 || !READ_VERSIONS.contains(&v.as_str()) {
-                        self.diag_in(
-                            Severity::Error,
-                            codes::VERSION_UNSUPPORTED,
-                            unsupported_version(v),
-                            Some(loc),
-                            &pkg,
-                        );
-                        self.units[u].ok = false;
-                    }
+            }
+            "PACKAGE" => {
+                if self.units[u].kind != UnitKind::Package {
+                    let message = "@PACKAGE is written only in the header record of a package file (2.7)";
+                    self.sink.error(codes::PACKAGE_DECL_OUTSIDE_PACKAGE_FILE, message, Some(loc));
+                    return;
                 }
-                "PACKAGE" => {
-                    if self.units[u].kind != UnitKind::Package {
-                        let message = "@PACKAGE is written only in the header record of a package file (2.7)";
-                        self.sink.error(codes::PACKAGE_DECL_OUTSIDE_PACKAGE_FILE, message, Some(loc));
-                        continue;
-                    }
-                    if self.units[u].header_kws.iter().filter(|k| *k == "PACKAGE").count() > 1 {
-                        self.diag_in(
-                            Severity::Error,
-                            codes::PACKAGE_DECLARED_TWICE,
-                            "a package file declares PACKAGE only once; the first declaration stands (2.7, 16.2)",
-                            Some(loc),
-                            &pkg,
-                        );
-                        continue;
-                    }
-                    let name = str_val(p.get("name")).unwrap_or_default();
-                    let version = str_val(p.get("version")).unwrap_or_default();
-                    if !valid_package_version(&version) {
-                        self.diag_in(Severity::Error, codes::PACKAGE_VERSION_MALFORMED,
-                            format!("@PACKAGE version={version:?} must be two unsigned decimal integers separated by a dot; this file is not a package (16.1, 16.2)"), Some(loc), &pkg);
-                        self.units[u].ok = false;
-                        continue;
-                    }
-                    self.units[u].pkg_name = name.clone();
-                    self.units[u].pkg_version = version.clone();
-                    // a package checked on its own is the one that its references, and the
-                    // standard package's, find by its name and version; one that a USE-PACKAGE
-                    // or a reference found is there already (16.2)
-                    if !name.is_empty() {
-                        self.packages.entry(package_cache_key(name, version)).or_insert(u);
-                    }
+                if self.units[u].header_kws.iter().filter(|k| *k == "PACKAGE").count() > 1 {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::PACKAGE_DECLARED_TWICE,
+                        "a package file declares PACKAGE only once; the first declaration stands (2.7, 16.2)",
+                        Some(loc),
+                        pkg,
+                    );
+                    return;
                 }
-                "USE-ALIASES" => self.use_aliases(u, &p, &loc),
-                "ALIAS" => {
-                    let (Some(alias), Some(orig)) = (str_val(p.get("alias")), str_val(p.get("original"))) else {
+                let name = str_val(p.get("name")).unwrap_or_default();
+                let version = str_val(p.get("version")).unwrap_or_default();
+                if !valid_package_version(&version) {
+                    self.diag_in(Severity::Error, codes::PACKAGE_VERSION_MALFORMED,
+                        format!("@PACKAGE version={version:?} must be two unsigned decimal integers separated by a dot; this file is not a package (16.1, 16.2)"), Some(loc), pkg);
+                    self.units[u].ok = false;
+                    return;
+                }
+                self.units[u].pkg_name = name.clone();
+                self.units[u].pkg_version = version.clone();
+                // a package checked on its own is the one that its references, and the
+                // standard package's, find by its name and version; one that a USE-PACKAGE
+                // or a reference found is there already (16.2)
+                if !name.is_empty() {
+                    self.packages.entry(package_cache_key(name, version)).or_insert(u);
+                }
+            }
+            "USE-ALIASES" => self.use_aliases(u, &p, &loc),
+            "ALIAS" => {
+                let (Some(alias), Some(orig)) = (str_val(p.get("alias")), str_val(p.get("original"))) else {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::ALIAS_TAKES_STRINGS,
+                        "@ALIAS takes two strings: the alias and the original; definition= is a string too (16.5)",
+                        Some(loc),
+                        pkg,
+                    );
+                    return;
+                };
+                let dfn = match p.get("definition") {
+                    None => None,
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    Some(_) => {
                         self.diag_in(
                             Severity::Error,
                             codes::ALIAS_TAKES_STRINGS,
                             "@ALIAS takes two strings: the alias and the original; definition= is a string too (16.5)",
                             Some(loc),
-                            &pkg,
+                            pkg,
                         );
-                        continue;
-                    };
-                    let dfn = match p.get("definition") {
-                        None => None,
-                        Some(Value::Str(s)) => Some(s.clone()),
-                        Some(_) => {
-                            self.diag_in(Severity::Error, codes::ALIAS_TAKES_STRINGS, "@ALIAS takes two strings: the alias and the original; definition= is a string too (16.5)", Some(loc), &pkg);
-                            continue;
-                        }
-                    };
-                    // a package used by another file is read in its own version, but whether an original is a
-                    // standard word is a question of the version of the file that uses it (16.5)
-                    let defer = self.units[u].kind == UnitKind::Package && !self.checking_package_unit(u);
-                    let version = self.version_of(Some(u));
-                    if let Some(decl) = self.check_alias(&alias, &orig, dfn.as_deref(), &loc, &pkg, !defer, &version) {
-                        let pending = defer && decl.2.is_none() && !decl.1.starts_with('$');
-                        self.add_alias(u, decl.clone(), &loc, "");
-                        if pending {
-                            self.units[u].alias_pending.push((decl.0, decl.1, loc.clone()));
-                        }
+                        return;
+                    }
+                };
+                // a package used by another file is read in its own version, but whether an original is a
+                // standard word is a question of the version of the file that uses it (16.5)
+                let defer = self.units[u].kind == UnitKind::Package && !self.checking_package_unit(u);
+                let version = self.version_of(Some(u));
+                if let Some(decl) = self.check_alias(&alias, &orig, dfn.as_deref(), &loc, pkg, !defer, &version) {
+                    let pending = defer && decl.2.is_none() && !decl.1.starts_with('$');
+                    self.add_alias(u, decl.clone(), &loc, "");
+                    if pending {
+                        self.units[u].alias_pending.push((decl.0, decl.1, loc.clone()));
                     }
                 }
-                "DEVICE" => {
-                    let name = str_val(p.get("name"));
-                    let model = str_val(p.get("model"));
-                    let mtype = str_val(p.get("type")).map(|s| s.to_lowercase());
-                    let terms = match p.get("terminals") {
-                        Some(Value::Arr(items)) => Some(items.clone()),
-                        _ => None,
-                    };
-                    if (name.is_none() && model.is_none()) || (terms.is_none() && mtype.is_none()) {
-                        let message = "@DEVICE needs name or model, and terminals or type (6.12)";
-                        self.diag_in(Severity::Error, codes::DEVICE_MISSING_PARAMS, message, Some(loc), &pkg);
-                        continue;
-                    }
-                    if terms.as_ref().is_some_and(|a| a.iter().any(|t| !matches!(t, Value::Str(_)))) {
-                        self.diag_in(
-                            Severity::Error,
-                            codes::DEVICE_TERMINALS_NOT_NAMES,
-                            "the terminals of @DEVICE must be an array of names (strings) (6.12)",
-                            Some(loc),
-                            &pkg,
-                        );
-                        continue;
-                    }
-                    let cs = self.units[u].kind != UnitKind::Package && self.doc.rules(&loc.file).case_sensitive;
-                    let mut seen = HashSet::new();
-                    let invalid = terms.as_ref().is_some_and(|a| {
-                        a.iter().any(|v| {
-                            let Value::Str(n) = v else { return false };
-                            let key = if cs { n.clone() } else { n.to_lowercase() };
-                            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) || !seen.insert(key)
-                        })
-                    });
-                    if invalid {
-                        self.diag_in(Severity::Error, codes::DEVICE_TERMINAL_NAMES_INVALID,
-                            "the terminal names of @DEVICE must be distinct by the host's case rules and cannot be made only of digits (6.12)", Some(loc), &pkg);
-                        continue;
-                    }
-                    let terminals = terms.map(|a| {
-                        a.iter()
-                            .filter_map(|x| match x {
-                                Value::Str(s) => Some(Lit::Str(super::obj::WStr::new(s, None))),
-                                _ => None,
-                            })
-                            .collect()
-                    });
-                    self.units[u].devices.push(DeviceDecl {
-                        name: name.unwrap_or_else(|| "*".into()),
-                        model,
-                        terminals,
-                        mtype,
-                        loc,
-                        package: pkg.clone(),
-                        languages: self.rec_header[&rec].languages,
-                    });
-                }
-                _ => {}
             }
+            "DEVICE" => {
+                let name = str_val(p.get("name"));
+                let model = str_val(p.get("model"));
+                let mtype = str_val(p.get("type")).map(|s| s.to_lowercase());
+                let terms = match p.get("terminals") {
+                    Some(Value::Arr(items)) => Some(items.clone()),
+                    _ => None,
+                };
+                if (name.is_none() && model.is_none()) || (terms.is_none() && mtype.is_none()) {
+                    let message = "@DEVICE needs name or model, and terminals or type (6.12)";
+                    self.diag_in(Severity::Error, codes::DEVICE_MISSING_PARAMS, message, Some(loc), pkg);
+                    return;
+                }
+                if terms.as_ref().is_some_and(|a| a.iter().any(|t| !matches!(t, Value::Str(_)))) {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::DEVICE_TERMINALS_NOT_NAMES,
+                        "the terminals of @DEVICE must be an array of names (strings) (6.12)",
+                        Some(loc),
+                        pkg,
+                    );
+                    return;
+                }
+                let cs = self.units[u].kind != UnitKind::Package && self.doc.rules(&loc.file).case_sensitive;
+                let mut seen = HashSet::new();
+                let invalid = terms.as_ref().is_some_and(|a| {
+                    a.iter().any(|v| {
+                        let Value::Str(n) = v else { return false };
+                        let key = if cs { n.clone() } else { n.to_lowercase() };
+                        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) || !seen.insert(key)
+                    })
+                });
+                if invalid {
+                    self.diag_in(Severity::Error, codes::DEVICE_TERMINAL_NAMES_INVALID,
+                        "the terminal names of @DEVICE must be distinct by the host's case rules and cannot be made only of digits (6.12)", Some(loc), pkg);
+                    return;
+                }
+                let terminals = terms.map(|a| {
+                    a.iter()
+                        .filter_map(|x| match x {
+                            Value::Str(s) => Some(Lit::Str(super::obj::WStr::new(s, None))),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                self.units[u].devices.push(DeviceDecl {
+                    name: name.unwrap_or_else(|| "*".into()),
+                    model,
+                    terminals,
+                    mtype,
+                    loc,
+                    package: pkg.to_string(),
+                    languages: self.rec_header[&rec].languages,
+                });
+            }
+            _ => {}
         }
-        self.finish_aliases(u);
     }
 
     /// The graph is now known, so qualified package records can be checked in their
@@ -2518,8 +2579,6 @@ impl Interp<'_> {
         base: Option<String>,
         what: &str,
     ) -> Option<UnitId> {
-        let sec = if what == "USE-ALIASES" { "16.5" } else { "16.2" };
-        let kind = if what == "USE-ALIASES" { "alias package" } else { "package" };
         // a reference in the header record of a package file is reported in that package (7.6)
         let pkg = if what == "reference" { self.units[decl.unit].pkg_name.clone() } else { String::new() };
         if decl.version.as_deref().is_some_and(|v| !valid_package_version(v)) {
@@ -2529,18 +2588,41 @@ impl Interp<'_> {
             return None;
         }
         if let Some(body) = &decl.body {
-            let mut u = Unit::new(UnitKind::Package, &format!("{} (embedded)", decl.name));
-            u.pkg_name = decl.name.clone();
-            u.version = decl.version.clone().unwrap_or_default();
-            // the body is the file's text: the file's aliases (16.5)
-            u.alias_from = self.file_unit(self.text_unit(decl.unit, decl.rec));
-            u.embedded = true;
-            let id = self.units.len();
-            self.units.push(u);
-            self.unit_recs.push(Vec::new());
-            self.read_embedded(id, body.clone(), decl.rec);
-            return Some(id);
+            return Some(self.load_embedded_package(decl, body));
         }
+        let (n, v, path) = self.find_package_candidate(decl, loc, base, what)?;
+        if let Some(&u) = self.packages.get(&package_cache_key(n.clone(), v.clone())) {
+            return Some(u);
+        }
+        Some(self.load_package_file(&path, Some((n, v))))
+    }
+
+    #[inline(never)]
+    fn load_embedded_package(&mut self, decl: &UseDecl, body: &Rc<SetExpr>) -> UnitId {
+        let mut u = Unit::new(UnitKind::Package, &format!("{} (embedded)", decl.name));
+        u.pkg_name = decl.name.clone();
+        u.version = decl.version.clone().unwrap_or_default();
+        // the body is the file's text: the file's aliases (16.5)
+        u.alias_from = self.file_unit(self.text_unit(decl.unit, decl.rec));
+        u.embedded = true;
+        let id = self.units.len();
+        self.units.push(u);
+        self.unit_recs.push(Vec::new());
+        self.read_embedded(id, body.clone(), decl.rec);
+        id
+    }
+
+    #[inline(never)]
+    fn find_package_candidate(
+        &mut self,
+        decl: &UseDecl,
+        loc: Loc,
+        base: Option<String>,
+        what: &str,
+    ) -> Option<(String, String, String)> {
+        let sec = if what == "USE-ALIASES" { "16.5" } else { "16.2" };
+        let kind = if what == "USE-ALIASES" { "alias package" } else { "package" };
+        let pkg = if what == "reference" { self.units[decl.unit].pkg_name.clone() } else { String::new() };
         let mut cand: Option<(String, String, String)> = None;
         if let Some(path) = &decl.path {
             let target = join(&base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec))), path);
@@ -2628,7 +2710,7 @@ impl Interp<'_> {
                 cand = Some(c.clone());
             }
         }
-        let Some((n, v, path)) = cand else {
+        if cand.is_none() {
             let then = match what {
                 "USE-ALIASES" => "; statements using its aliases fail".to_string(),
                 "reference" => format!(", and the statements of package {pkg} that use its names fail with it"),
@@ -2642,12 +2724,8 @@ impl Interp<'_> {
                 Some(loc),
                 &pkg,
             );
-            return None;
-        };
-        if let Some(&u) = self.packages.get(&package_cache_key(n.clone(), v.clone())) {
-            return Some(u);
         }
-        Some(self.load_package_file(&path, Some((n, v))))
+        cand
     }
 
     /// What reading the package file at `target`, named by path=, gives ([`Interp::path_headers`]):

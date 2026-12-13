@@ -16,7 +16,7 @@
 // the netlist it includes beside it. A comment file is read in its netlist's format, unless the user chose another.
 import { m } from "./i18n.js";
 import { runCommand } from "./commands.js";
-import { confirmLeave, note } from "./editor.js";
+import { confirmLeave, note, prepareSaveFiles } from "./editor.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
@@ -25,16 +25,21 @@ import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { showFile } from "./text.js";
 import { unitOf, unitSource } from "./units.js";
-import { entrySource, fileView } from "./visit-source.js";
+import { entrySource, fileView, workspaceId } from "./visit-source.js";
 import { candidates, commentName, isCommentFile, sourcesOf } from "./comment-names.js";
 import { choose, offer } from "./dialog.js";
+import { previewShown } from "./solve.js";
+import { writePreviewComment } from "./comment-preview.js";
 
 export { isCommentFile };
 
 /** The netlist and its comment files need the same unit bindings and the shell's list of library packages. */
 export function commentSource(source, path) {
+  const owner = shell.commentOwner?.(entrySource(source));
+  if (owner?.path === path) return owner;
   const unit = unitOf(source);
-  return unit ? unitSource(unit.library, unit.id, path) : shell.sourceForPath(entrySource(source), path);
+  const target = unit ? unitSource(unit.library, unit.id, path) : shell.sourceForPath(entrySource(source), path);
+  return workspaceId(target) === workspaceId(source) ? target : null;
 }
 
 /** The name of a path, its last part. */
@@ -53,7 +58,10 @@ function fileState(file) {
   return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed, sealed };
 }
 
-// The choices confirmed while the page is open, by netlist path: the netlist, its default comment file, or a file path.
+// A browser path is only meaningful within the file selection that supplied it.
+export const commentKey = (path) => JSON.stringify([workspaceId(currentSource()), path]);
+
+// The netlist itself, its default comment file, or a file path.
 const chosen = new Map();
 const HERE = "netlist";
 const NEW = "new";
@@ -67,7 +75,8 @@ function shownTarget(file) {
 /** What was found for the netlist shown, when the last look was of it; else null. */
 function foundForShown() {
   const file = doc?.files[0];
-  return file && found.role === "netlist" && found.netlist?.path === sourcePath(doc, file) ? found : null;
+  const here = commentFiles();
+  return file && here.role === "netlist" && here.netlist?.path === sourcePath(doc, file) ? here : null;
 }
 
 /** A new comment file needs a workspace that the shell can add files to. */
@@ -79,6 +88,7 @@ function canCreateCommentFile() {
 
 /** Whether the current netlist has a comment-file alternative to writing in the netlist itself. */
 export function canChooseCommentTarget() {
+  if (previewShown()) return false;
   const here = foundForShown();
   return !!here && (here.files.length > 0 || canCreateCommentFile());
 }
@@ -94,9 +104,11 @@ export function canChooseCommentTarget() {
 export function commentTarget() {
   const file = doc?.files[0];
   if (!file) return null;
+  // Opening a different entry would end the preview. Keep the normal choice for after it closes.
+  if (previewShown()) return { ...shownTarget(file), preview: true };
   const here = foundForShown();
   if (!here) return shownTarget(file);
-  const choice = chosen.get(here.netlist.path);
+  const choice = chosen.get(commentKey(here.netlist.path));
   if (choice === HERE) return shownTarget(file);
   const f = here.files.find((x) => x.path === choice) ?? here.files.find((x) => x.label === null);
   if (f) return { kind: "comment-file", path: f.path, label: f.label, exists: true, writable: true, sealed: false };
@@ -125,7 +137,7 @@ export async function chooseCommentTarget() {
   if (first > 0) items.unshift(...items.splice(first, 1));
   const picked = await choose({ title: m("Where New Comments Go"), items, action: m("Choose") });
   if (picked === null || picked === undefined || doc !== shown) return null;
-  chosen.set(here.netlist.path, picked);
+  chosen.set(commentKey(here.netlist.path), picked);
   tellTarget();
   return commentTarget();
 }
@@ -134,7 +146,7 @@ export async function chooseCommentTarget() {
 let toldTarget;
 function tellTarget() {
   const t = commentTarget();
-  const key = t ? `${t.kind}\n${t.path}\n${t.exists}\n${canChooseCommentTarget()}` : null;
+  const key = t ? `${t.kind}\n${t.path}\n${t.exists}\n${canChooseCommentTarget()}\n${!!t.preview}` : null;
   if (key === toldTarget) return;
   toldTarget = key;
   window.dispatchEvent(new Event("comment-target-changed"));
@@ -146,10 +158,16 @@ window.addEventListener("comment-files-changed", tellTarget);
 const NONE = Object.freeze({ role: "none", netlist: null, files: [], more: false });
 // what was found for the document shown, and the number of the last look, which an earlier one gives way to
 let found = NONE;
+let foundWorkspace = null;
 let looks = 0;
 // the format each comment file found is read in by default, its netlist's, by its path as the shells name it
-const formatOf = new Map();
-setDefaultFormats(() => Object.fromEntries(formatOf));
+const formats = new Map();
+function rememberFormat(source, path, format) {
+  const id = workspaceId(source);
+  if (!formats.has(id)) formats.set(id, new Map());
+  formats.get(id).set(path, format);
+}
+setDefaultFormats((source) => Object.fromEntries(formats.get(workspaceId(source)) ?? []));
 
 /**
  * The comment files of the document shown: `{ role, netlist, files, more }`. `role` is "netlist" for a netlist, with
@@ -159,7 +177,7 @@ setDefaultFormats(() => Object.fromEntries(formatOf));
  * or one of files that are not on a disk or among those the page was given. Paths are as the shell names the files
  * (source-path.js). The window event `comment-files-changed` follows each change.
  */
-export const commentFiles = () => found;
+export const commentFiles = () => foundWorkspace === workspaceId(currentSource()) ? found : NONE;
 
 /** The netlist that `d`, a comment file shown, includes beside it, the one its name names first: `{ path, name }`, or null. */
 function netlistOf(d) {
@@ -189,6 +207,7 @@ async function look(d) {
     next = NONE;
   }
   if (!next || run !== looks || doc !== d) return;
+  foundWorkspace = workspaceId(currentSource());
   found = next;
   window.dispatchEvent(new Event("comment-files-changed"));
 }
@@ -197,7 +216,7 @@ async function look(d) {
 function shownComments(d) {
   const netlist = netlistOf(d);
   const format = netlist && d.files.find((f) => sourcePath(d, f) === netlist.path)?.format;
-  if (format) formatOf.set(sourcePath(d, d.files[0]), format);
+  if (format) rememberFormat(currentSource(), sourcePath(d, d.files[0]), format);
   return { role: "comment-file", netlist, files: [], more: false };
 }
 
@@ -218,7 +237,7 @@ async function beside(d, run) {
     const at = `${path.slice(0, cut)}/${f.name}`;
     if (await shell.confirmCommentFile(source, at, path, entry.format ?? null)) {
       confirmed.push({ path: at, name: f.name, label: f.label });
-      if (entry.format && chosenFormat(at) === undefined) formatOf.set(at, entry.format);
+      if (entry.format && chosenFormat(at) === undefined) rememberFormat(source, at, entry.format);
     }
     if (run !== looks) return null;
   }
@@ -292,9 +311,16 @@ export async function writeComment({ op, file, level, marks, person = false } = 
       if (findingTargets === wait) break;
     }
     const here = foundForShown();
-    aim = person === true && canChooseCommentTarget() && !chosen.has(here.netlist.path)
+    aim = person === true && canChooseCommentTarget() && !chosen.has(commentKey(here.netlist.path))
       ? await chooseCommentTarget() : commentTarget();
     if (!aim) return null;
+    const choice = here && chosen.get(commentKey(here.netlist.path));
+    if (aim.preview && choice && choice !== HERE) {
+      const message = m`During preview, new comments stay in ${baseName(aim.path)} until you save. Close the preview to use the selected comment file.`;
+      if (!person) throw new Error(message);
+      if (!await offer({ title: m("Where New Comments Go"), paragraphs: [message], action: m("Continue") })
+          || doc !== shown || isLoading() || !previewShown()) return null;
+    }
   }
   // a comment file not shown: it is made when it is not there, shown, and the comment written into it
   if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks, person);
@@ -329,8 +355,10 @@ async function writeInto(shown, aim, op, k, marks, person) {
     const text = await shell.commentFile(baseName(netlist.name), netlist.format === "spectre" ? "spectre" : "spice");
     if (doc !== shown || isLoading() || unappliedPaths().length) return null;
     await shell.createFile(source, aim.path, text);
+    if (netlist.format) rememberFormat(source, aim.path, netlist.format);
   }
   const sidecar = commentSource(source, aim.path);
+  if (!sidecar) return null;
   const definition = subckt?.lines && shown.files[subckt.lines[0]];
   // The files are named relative to the same folder. Read the definition's file in the comment file's context.
   const view = definition && shell.reader ? fileView(sidecar, definition.path) : sidecar;
@@ -343,7 +371,10 @@ async function writeInto(shown, aim, op, k, marks, person) {
   } : null;
   if (doc !== shown || isLoading() || unappliedPaths().length) return null;
   if (!(await openSource(view, false, undefined, false, navigation, null, true))
-      || !doc || sourcePath(doc, doc.files[0]) !== aim.path) return null;
+      || !doc || sourcePath(doc, doc.files[0]) !== aim.path || workspaceId(currentSource()) !== workspaceId(source)) return null;
+  // A candidate may have changed since discovery. Check the actual include before posting.
+  if (source.files && !doc.files[0].includes?.some(({ file }) =>
+    doc.files[file] && sourcePath(doc, doc.files[file]) === sourcePath(shown, shown.files[0]))) return null;
   return write(doc, doc.files[0].path, change, person);
 }
 
@@ -356,7 +387,7 @@ function copyName(name) {
 /** Ask the person to save or download the edited text under a new name. Resolves to that name, or null on cancel. */
 export async function saveCommentCopy({ shown, source, file, sealed }) {
   if (!file || doc !== shown) return null;
-  const copy = { ...file, name: copyName(baseName(file.name)) };
+  const name = copyName(baseName(file.name));
   const web = downloads();
   const accepted = await offer({
     title: m("Save Comment Copy"),
@@ -365,6 +396,7 @@ export async function saveCommentCopy({ shown, source, file, sealed }) {
     action: web ? m("Download Copy") : m("Save As"),
   });
   if (!accepted || doc !== shown) return null;
+  const [copy] = await prepareSaveFiles([{ ...file, name }]);
   if (web) {
     await shell.save(source, [copy]);
     note(m`Downloaded ${copy.name}.`);
@@ -392,6 +424,7 @@ async function write(shown, path, change, person, again = false) {
   const readOnly = () => new Error(m`${baseName(target.name)} is read only, so the comment was not written.`);
   if (!writable && !canCopy) throw readOnly();
   const stamp = { seconds: Math.floor(Date.now() / 1000), seed: seed() };
+  if (writable && previewShown()) return writePreviewComment(shown, target, change, stamp);
   const done = await shell.editComments({ source, doc: shown, file: path, op: change, stamp, edits: changes(true) });
   if (doc !== shown || isLoading()) return null;
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
@@ -411,7 +444,9 @@ async function write(shown, path, change, person, again = false) {
     return result;
   }
   const read = hasBuffer(path) ? textOf(path) : target.text.replace(/\r\n?/g, "\n");
-  const saved = await shell.save(opened, [{ ...file, read, copy_if_read_only: true }], false);
+  const prepared = await prepareSaveFiles([{ ...file, read, copy_if_read_only: true }]);
+  if (doc !== shown || isLoading()) return null;
+  const saved = await shell.save(opened, prepared, false);
   if (doc !== shown || isLoading()) return null;
   if (saved?.readOnly) return copy();
   const reread = () => openSource(opened, true, undefined, true, null, null, false, { oneLine: true, keepDirty: true });

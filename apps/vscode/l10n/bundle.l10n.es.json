@@ -1,8 +1,10 @@
 {
+  "All files": "Todos los archivos",
   "Copied the RNL Viewer control address and token.": "Se copiaron la dirección de control y el token de RNL Viewer.",
   "Could not open the RNL Viewer link: {0}": "No se pudo abrir el enlace de RNL Viewer: {0}",
   "Enter a visible file name without a folder.": "Introduce un nombre de archivo visible sin carpeta.",
   "Name for the comment copy": "Nombre para la copia con comentarios",
+  "Netlists, packages and library manifests": "Netlists, paquetes y manifiestos de biblioteca",
   "No netlist is available to save.": "No hay ningún netlist disponible para guardar.",
   "Open a netlist first, or choose one in the Explorer.": "Abre primero un netlist o elige uno en el Explorador.",
   "Open the RNL Viewer tab to synchronize its recent saves.": "Abre la pestaña de RNL Viewer para sincronizar sus guardados recientes.",
@@ -23,6 +25,7 @@
   "The edited files are too large to save together.": "Los archivos editados son demasiado grandes para guardarlos juntos.",
   "The link must name an existing file the RNL Viewer can already read.": "El enlace debe indicar un archivo existente que RNL Viewer ya pueda leer.",
   "The netlist is already being saved.": "El netlist ya se está guardando.",
+  "The viewer could not prepare the netlist. Open its tab and try saving again.": "El visor no pudo preparar el netlist. Abre su pestaña e intenta guardar de nuevo.",
   "These files changed on disk: {0}": "Estos archivos cambiaron en disco: {0}",
   "Use Save to write changes to the same file.": "Usa Guardar para escribir los cambios en el mismo archivo.",
   "Use the RNL Viewer open link with one absolute file path.": "Usa el enlace de apertura de RNL Viewer con una sola ruta de archivo absoluta.",

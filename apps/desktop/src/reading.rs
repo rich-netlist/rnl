@@ -24,7 +24,7 @@ use crate::units::Unit;
 use crate::{formats, library, load_progress, settings};
 
 /// The source a reading is of, as the page names it: the netlist at `path`, or the text held as the file `name`; the
-/// edits over its files; the file pool, Auto Include and the formats set for files; when it is a unit of a library read
+/// edits over its files; the file pool, Auto Include, the standard package and the formats set for files; when it is a unit of a library read
 /// in place, what the unit's builds take besides its files (units.rs); and whether a record of the solver made for a
 /// circuit that has changed takes effect all the same (Solve > Use Outdated Layouts, 17).
 #[derive(serde::Deserialize)]
@@ -36,6 +36,8 @@ pub struct Source {
     edits: Option<Edits>,
     pool: Option<Vec<String>>,
     auto_include: Option<bool>,
+    #[serde(default)]
+    include_std: bool,
     formats: Option<formats::Formats>,
     unit: Option<Unit>,
     ignore_circuit: Option<bool>,
@@ -89,13 +91,14 @@ fn texts_of(
 }
 
 /// The settings of a reading of `source` besides the texts of its files, which the reading cache is used for: the entry,
-/// the file pool, Auto Include, the formats, the unit and Use Outdated Layouts.
+/// the file pool, Auto Include, the standard package, the formats, the unit and Use Outdated Layouts.
 fn cache_key(source: &Source) -> String {
     serde_json::json!([
         source.path,
         source.name,
         source.pool,
         source.auto_include,
+        source.include_std,
         source.formats,
         source.unit,
         source.ignore_circuit.unwrap_or(false)
@@ -105,9 +108,15 @@ fn cache_key(source: &Source) -> String {
 
 /// What every reading of a source is made with: the formats set for its files, a unit's bindings and leaves, and
 /// whether a record of the solver made for a circuit that has changed takes effect all the same.
-fn base_options(formats: formats::Formats, unit: Option<&Unit>, ignore_circuit: bool) -> BuildOptions {
+fn base_options(
+    formats: formats::Formats,
+    unit: Option<&Unit>,
+    ignore_circuit: bool,
+    include_std: bool,
+) -> BuildOptions {
     let mut base = BuildOptions { formats, ..BuildOptions::default() };
     base.runtime.ignore_circuit = ignore_circuit;
+    base.runtime.include_std = include_std;
     if let Some(unit) = unit {
         base.runtime.bindings = unit.bindings();
         base.runtime.leaves = unit.leaves.clone();
@@ -139,7 +148,8 @@ pub(crate) async fn with_files<T: Send + 'static>(
     let library = library.snapshot()?;
     tauri::async_runtime::spawn_blocking(move || {
         let read = move |drawn: &mut Drawn| {
-            let Source { path, name, text, edits, pool, auto_include, formats, unit, ignore_circuit } = source;
+            let Source { path, name, text, edits, pool, auto_include, include_std, formats, unit, ignore_circuit } =
+                source;
             let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
             let pool = pool.unwrap_or_default();
             let disk = Unit::provider(unit.as_ref(), &paths);
@@ -148,7 +158,8 @@ pub(crate) async fn with_files<T: Send + 'static>(
             let index = library.with_edits(&held, &layered);
             let files =
                 rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
-            let base = base_options(formats.unwrap_or_default(), unit.as_ref(), ignore_circuit.unwrap_or(false));
+            let base =
+                base_options(formats.unwrap_or_default(), unit.as_ref(), ignore_circuit.unwrap_or(false), include_std);
             match &progress {
                 Some((window, id)) => {
                     let provider = load_progress::LoadingProvider::new(&files, window, Some(id));
@@ -171,6 +182,67 @@ pub(crate) async fn with_files<T: Send + 'static>(
 #[tauri::command]
 pub fn reading_core() -> serde_json::Value {
     serde_json::json!({ "version": rnl_view::core_version(), "format": rnl_view::FILE_RESULT_FORMAT })
+}
+
+/// Prepare the entry snapshot only. The existing save commands check the original disk
+/// baseline and write only after the page accepts this text.
+#[tauri::command]
+pub async fn prepare_save(
+    core: State<'_, Core>,
+    settings: State<'_, settings::Settings>,
+    library: State<'_, library::Library>,
+    mut source: Source,
+) -> Result<String, String> {
+    source.include_std = true;
+    with_files(&core, &settings, &library, source, (false, None), |_, entry, files, base| {
+        let reading = rnl_edit::replace::Reading {
+            entry,
+            dialect: base.dialect.as_deref(),
+            formats: &base.formats,
+            options: &base.runtime,
+        };
+        rnl_edit::replace::prepare_save(&reading, files).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Check only the proposed archive, without the displayed reading, PATH or library.
+/// A single comment candidate is read without even the public packages.
+#[tauri::command]
+pub async fn project_outline(
+    entry: String,
+    mut workspace: rnl_view::RequestFiles,
+    formats: std::collections::BTreeMap<String, String>,
+    include_std: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    let json = tauri::async_runtime::spawn_blocking(move || {
+        if include_std.is_some() {
+            let packages = crate::public_packages::public_packages();
+            workspace.package_dirs.extend(packages.dirs);
+            for package in packages.packages {
+                if let Ok(text) = rnl_files::read_text_bounded(&package.path) {
+                    workspace.files.entry(package.path).or_insert(text);
+                }
+            }
+        }
+        let outline = archive_outline(&entry, workspace, formats, include_std.unwrap_or(false))?;
+        serde_json::to_string(&outline).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(json))
+}
+
+fn archive_outline(
+    entry: &str,
+    workspace: rnl_view::RequestFiles,
+    formats: std::collections::BTreeMap<String, String>,
+    include_std: bool,
+) -> Result<rnl_view::Outline, String> {
+    let mut options = BuildOptions { formats, ..Default::default() };
+    options.runtime.include_std = include_std;
+    let files = workspace.open(&options.formats);
+    rnl_view::outline(entry, &files, &options)
 }
 
 /// The outline of the document of `source` (`rnl_view::Outline`). With `cache`, the outline of the document the page is
@@ -358,6 +430,24 @@ mod tests {
     const FIRST: &str = "* first\n.include 'cell.inc'\nR1 a 0 1k\nX1 a 0 cell\n.end\n";
     const CELL: &str = "* cell\n.subckt cell p q\nR1 p q 1k\n.ends\n";
 
+    #[test]
+    fn archive_outline_resolves_only_members_of_the_selected_project() {
+        let mut request = rnl_view::RequestFiles::default();
+        let entry = "/project/top.sp";
+        let part = "/project/models/cell.inc";
+        request.files.insert(entry.into(), FIRST.into());
+        let read = |files| archive_outline(entry, files, Default::default(), true).unwrap();
+        assert!(read(request.clone()).missing.contains(&"/project/cell.inc".to_owned()));
+        request.files.insert(part.into(), CELL.into());
+        request.pool.push(part.into());
+        let pooled = read(request.clone());
+        assert!(pooled.files.iter().any(|file| file.path == "models/cell.inc"));
+        request.files.insert("/project/cell.inc".into(), CELL.replace("1k", "2k"));
+        let beside = read(request);
+        assert!(beside.files.iter().any(|file| file.path == "cell.inc"));
+        assert!(!beside.files.iter().any(|file| file.path == "models/cell.inc"));
+    }
+
     /// The answer of the reading to show, with the texts it leaves out kept for the open `id`, as `read_file` makes it.
     fn read(kept: &KeptTexts, id: &str, files: &MemoryProvider) -> FileResult {
         kept.clear();
@@ -393,6 +483,29 @@ mod tests {
     }
 
     #[test]
+    fn the_standard_setting_changes_the_reading_and_cache_key_but_not_the_source() {
+        const TEXT: &str = "* example\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
+        let disk = MemoryProvider::new().with("/w/main.sp", TEXT);
+        let mut wire = serde_json::json!({"path": "/w/main.sp", "autoInclude": false});
+        let read = |value: &serde_json::Value| {
+            let source: Source = serde_json::from_value(value.clone()).unwrap();
+            let base = base_options(Default::default(), None, false, source.include_std);
+            let doc =
+                rnl_view::build_file("/w/main.sp", "main.sp", &disk, &options(&base, None, false)).unwrap().document;
+            assert_eq!(doc.files[0].text, TEXT);
+            (cache_key(&source), doc.levels[0].svg.clone().unwrap())
+        };
+        let old = read(&wire);
+        wire["includeStd"] = false.into();
+        assert_eq!(read(&wire), old);
+        wire["includeStd"] = true.into();
+        let (key, svg) = read(&wire);
+        assert_ne!(key, old.0);
+        assert_ne!(svg, old.1);
+        assert!(svg.contains("1k"));
+    }
+
+    #[test]
     fn a_unit_is_read_with_its_bindings_and_leaves_and_a_netlist_of_none_without() {
         const TB: &str = "* tb\nX1 a b dut\nM1 a b 0 0 nch\n.end\n";
         const CMP: &str = "* cmp\n.subckt comp p q\nR1 p q 1k\n.ends\n";
@@ -402,7 +515,7 @@ mod tests {
         )
         .unwrap();
         let read = |unit: Option<&Unit>| {
-            let options = options(&base_options(Default::default(), unit, false), None, false);
+            let options = options(&base_options(Default::default(), unit, false, false), None, false);
             rnl_view::build_file("/w/tb/tb.sp", "tb.sp", &disk, &options).unwrap().document
         };
         let bound = |d: &rnl_view::Document| -> Vec<_> {
@@ -423,7 +536,7 @@ mod tests {
             * @RNL(type=\"generated\", priority=\"high\", circuit=\"0000000000000000\") {\n*   #R1 @PLACE(4, 0)\n* }\n.end\n";
         let disk = MemoryProvider::new().with("/w/t.sp", SOLVED);
         let read = |ignore_circuit: bool| {
-            let options = options(&base_options(Default::default(), None, ignore_circuit), None, false);
+            let options = options(&base_options(Default::default(), None, ignore_circuit, false), None, false);
             rnl_view::build_file("/w/t.sp", "t.sp", &disk, &options).unwrap().document
         };
         let r1_unplaced =

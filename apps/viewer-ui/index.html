@@ -179,6 +179,10 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
         <div id="netlist-options" class="netlist-options">
         <span id="edit-state" class="edit-state" role="status" hidden></span>
         <button id="apply-edits" class="apply-edits" type="button" hidden title="Apply the text and exit editing (Ctrl+Enter)">Apply and Exit Editing</button>
+        <button id="discard-edits" class="discard-edits" type="button" hidden title="Discard unapplied changes and exit editing (Ctrl+Shift+Backspace)">Discard and Exit Editing</button>
+        <label class="auto-include-toggle" title="Use rnl-std-all for reading and solving unless the netlist sets it explicitly">
+          <input id="include-std" type="checkbox">Use Standard Package
+        </label>
         <label class="auto-include-toggle" title="Automatically include uniquely defined missing subcircuits from the Library; report each automatic include in Problems">
           <input id="auto-include" type="checkbox">Auto Include
         </label>
@@ -195,6 +199,7 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
         </div>
       </div>
       <div id="source-file" class="source-file" hidden></div>
+      <nav id="source-context" class="source-context" aria-label="Included source path" hidden></nav>
       <div id="netlist-find" class="netlist-find" hidden>
         <input id="netlist-query" type="search" aria-label="Find in netlist" placeholder="Find in netlist" spellcheck="false">
         <span id="netlist-matches" role="status"></span>
@@ -309,6 +314,7 @@ if (new URLSearchParams(location.search).get("embed") !== "1") document.addEvent
       <nav id="level-path" class="level-path" aria-label="Hierarchy path"><span id="level-name" class="level-name"></span></nav>
       <span id="level-kind" class="level-kind"></span>
       <span id="preview-badge" class="preview-badge" hidden title="Solve › Close Preview returns to the original netlist; Solve › Save Solved Copy As saves the solved netlist to a new location">Solved preview: the files are unchanged</span>
+      <button id="preview-apply" class="preview-apply" type="button" hidden title="Update the netlist in memory. Use Save to write the changes.">Apply Solve Result</button>
       <button id="preview-close" class="preview-close" type="button" hidden>Close Preview</button>
       <button id="up" class="up-button" type="button" hidden title="Up to the parent level (Ctrl+E or Backspace)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 2.5 6.5 6 10M2.5 6.5H10a3.5 3.5 0 0 1 3.5 3.5V13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>

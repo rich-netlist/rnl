@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-cli"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "resvg",
  "rnl-edit",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-edit"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-runtime",
  "rnl-view",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-files"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-runtime",
  "rnl-view",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-host-spectre"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-host-spice",
  "rnl-runtime",
@@ -414,14 +414,14 @@ dependencies = [
 
 [[package]]
 name = "rnl-host-spice"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-runtime",
 ]
 
 [[package]]
 name = "rnl-render"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "libm",
  "rnl-runtime",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-runtime"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "libm",
  "serde_json",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-runtime-wasm"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-edit",
  "rnl-runtime",
@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-solve"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-edit",
  "rnl-files",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-solver"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-solver-io"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-runtime",
  "rnl-solver",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-solver-wasm"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-runtime",
  "rnl-solve",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-view"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "libm",
  "rnl-host-spectre",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-viewer-files"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-files",
  "rnl-runtime",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "rnl-viewer-serve"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rnl-files",
  "rnl-runtime",

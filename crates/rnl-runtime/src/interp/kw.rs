@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::diag::codes;
+use crate::diag::{codes, DiagId};
 use crate::geom::Orient;
 use crate::syntax::{Member, ObjExpr, Segment, SetExpr, Value};
 use crate::words::{words, ParamSpec, ParamType, ParamsSpec, PositionSpec, Takes};
@@ -23,6 +23,12 @@ pub(super) struct DefinitionFields {
 }
 
 type DefinitionReference<'a> = (crate::syntax::RefOrHole<'a>, Vec<(char, String)>);
+
+enum UsagePlan {
+    Done((ObjId, bool)),
+    Multi { app: Rc<Application>, s: SceneId, rname: String },
+    Once(Rc<Application>),
+}
 
 pub(super) fn parse_definition_fields(
     p: &[(String, Lit)],
@@ -239,15 +245,18 @@ impl Interp<'_> {
         {
             self.params(kw, seg, ctx, &[], None, false, None)?;
         }
-        // Symbol bodies can resolve forward definitions recursively. Keep the locals of
-        // unrelated keyword handlers out of every active symbol-expansion frame.
+        // Symbol bodies and applications can recurse. Keep the locals of unrelated
+        // keyword handlers out of every active recursive evaluation frame.
         if kw == "DEFINE-SYMBOL" {
             self.kw_define_symbol(kw, &args, seg, ctx, member)
+        } else if kw == "AS" || kw == "ATTACH" {
+            self.kw_usage_noted(kw, args, seg, ctx, kw == "ATTACH", member)
         } else {
             self.keyword_other(kw, args, seg, ctx, member)
         }
     }
 
+    #[inline(never)]
     fn keyword_other(
         &mut self,
         kw: &str,
@@ -259,8 +268,6 @@ impl Interp<'_> {
         match kw {
             "DEFINE-STYLE" => self.kw_define_style(kw, &args, seg, ctx, member),
             "DEFINE" => self.kw_define(kw, &args, seg, ctx, member),
-            "AS" => self.kw_usage_noted(kw, args, seg, ctx, false, member),
-            "ATTACH" => self.kw_usage_noted(kw, args, seg, ctx, true, member),
             "PIN" => self.kw_pin(kw, &args, seg, ctx),
             "LINE" | "RECTANGLE" | "CIRCLE" | "ELLIPSE" | "ARC" | "BEZIER" => self.kw_prim(kw, &args, seg, ctx),
             "TEXT" => self.kw_text(kw, &args, seg, ctx),
@@ -572,6 +579,7 @@ impl Interp<'_> {
         }
     }
 
+    #[inline(never)]
     fn kw_define_symbol(
         &mut self,
         kw: &str,
@@ -672,6 +680,7 @@ impl Interp<'_> {
         }
     }
 
+    #[inline(never)]
     fn kw_define_style(
         &mut self,
         kw: &str,
@@ -701,6 +710,7 @@ impl Interp<'_> {
         }
     }
 
+    #[inline(never)]
     fn kw_define(
         &mut self,
         kw: &str,
@@ -896,12 +906,31 @@ impl Interp<'_> {
         known_params: bool,
     ) {
         let d = self.def(id).clone();
+        self.check_definition_body_members(id, &d, ctx, known_roles, known_params);
+        for member in &d.body.as_ref().unwrap().members {
+            self.check_definition_parameters(member, &d, ctx, &[]);
+            self.mark_failed_body_members(id, member, ctx);
+        }
+        self.check_constant_local_bindings(&d, ctx);
+        self.check_failed_local_names(&d, ctx);
+        self.check_nested_definitions(&d, ctx);
+    }
+
+    #[inline(never)]
+    fn check_definition_body_members(
+        &mut self,
+        id: ObjId,
+        d: &DefData,
+        ctx: &Ctx,
+        known_roles: bool,
+        known_params: bool,
+    ) {
         let reused = d
             .body
             .as_ref()
             .and_then(|body| self.static_nested_definitions.get(&(d.def_unit, super::eval::ptr(&**body))))
             .is_some_and(|(checked, _)| *checked != id);
-        self.check_definition_scene_names(&d, ctx);
+        self.check_definition_scene_names(d, ctx);
         let roles: Vec<String> = d.roles.iter().map(|r| r.name.clone()).collect();
         let params: Vec<String> = d.params.iter().map(|(n, _)| n.clone()).collect();
         let locals = d.local_names();
@@ -1065,13 +1094,6 @@ impl Interp<'_> {
                 }
             }
         }
-        for member in &d.body.as_ref().unwrap().members {
-            self.check_definition_parameters(member, &d, ctx, &[]);
-            self.mark_failed_body_members(id, member, ctx);
-        }
-        self.check_constant_local_bindings(&d, ctx);
-        self.check_failed_local_names(&d, ctx);
-        self.check_nested_definitions(&d, ctx);
     }
 
     /// Constant creations have independent handles even at equal coordinates or members.
@@ -1252,153 +1274,173 @@ impl Interp<'_> {
     }
 
     /// Names, counts and literal parameter values do not depend on an application's objects.
-    fn check_definition_parameters(&mut self, member: &Member, definition: &DefData, ctx: &Ctx, scopes: &[&SetExpr]) {
-        let mut references = Vec::new();
-        self.definition_refs(member, ctx, &[], &mut references);
-        let invalid_parameter = references.iter().any(|(reference, _)| match reference {
-            crate::syntax::RefOrHole::Hole(name) => !definition.params.iter().any(|(param, _)| param == *name),
-            _ => false,
-        });
-        for (index, segment) in member.segments.iter().enumerate() {
-            if let Some(call) = &segment.call {
-                let keyword = self.kw(&call.kw, ctx.text);
-                if !self.body_errors.contains_key(&super::eval::ptr(call)) {
-                    if let Some(signature) = words().keyword(&keyword) {
-                        // Application parameters come from the named definition; open signatures
-                        // have their own checks. Neither is described by this parameter list.
-                        if matches!(
-                            keyword.as_str(),
-                            "ASSERT-INSTANCE" | "ASSERT-TERMINAL" | "ASSERT-NET" | "ASSERT-USAGE" | "ASSERT-IN"
-                        ) {
-                            if let Err(Stop::Fail(Some(diagnostic))) =
-                                self.check_assertion_at_definition(&keyword, segment, ctx)
-                            {
-                                self.body_errors.insert(super::eval::ptr(call), diagnostic);
-                            }
-                        } else if keyword.starts_with("SELECT-") {
-                            if let Err(Stop::Fail(Some(diagnostic))) =
-                                self.selection_params(&keyword, segment, ctx, true)
-                            {
-                                self.body_errors.insert(super::eval::ptr(call), diagnostic);
-                            }
-                        } else if signature.open_params && keyword == "SOLVER-CONFIG" {
-                            if let Err(Stop::Fail(Some(diagnostic))) =
-                                self.check_solver_config_at_definition(segment, ctx)
-                            {
-                                self.body_errors.insert(super::eval::ptr(call), diagnostic);
-                            }
-                        } else if !signature.open_params && !matches!(signature.params, ParamsSpec::Definition) {
-                            let mut spec = self.sig_params(&keyword, ctx);
-                            if keyword == "ANNOTATION" {
-                                spec.extend(annotation_style_specs(&self.version_of(Some(self.source_unit(ctx)))));
-                                // Check the source signature when it can be read without
-                                // executing a definition; otherwise defer unknown names.
-                                let known = segment
-                                    .args
-                                    .last()
-                                    .and_then(|a| self.annotation_static_params(&a.obj, definition, ctx, scopes));
-                                if let Some(names) = known {
-                                    for name in names {
-                                        if !spec.iter().any(|p| p.name == name) {
-                                            spec.push(ParamSpec::new(name, ParamType::Any));
-                                        }
-                                    }
-                                } else if let Some(params) = call.params.as_ref() {
-                                    for named in &params.named {
-                                        let name = if named.quoted {
-                                            named.name.clone()
-                                        } else {
-                                            self.word(&named.name, ctx.text)
-                                        };
-                                        if !spec.iter().any(|p| p.name == name) {
-                                            spec.push(ParamSpec::new(name, ParamType::Any));
-                                        }
-                                    }
+    #[inline(never)]
+    fn check_definition_parameters(
+        &mut self,
+        root_member: &Member,
+        definition: &DefData,
+        ctx: &Ctx,
+        root_scopes: &[&SetExpr],
+    ) {
+        let mut stack = vec![(root_member, root_scopes.to_vec(), 0, None)];
+        while let Some((member, scopes, seg_idx, cached_invalid)) = stack.pop() {
+            let invalid_parameter = cached_invalid.unwrap_or_else(|| {
+                let mut references = Vec::new();
+                self.definition_refs(member, ctx, &[], &mut references);
+                references.iter().any(|(reference, _)| match reference {
+                    crate::syntax::RefOrHole::Hole(name) => !definition.params.iter().any(|(param, _)| param == *name),
+                    _ => false,
+                })
+            });
+            for (index, segment) in member.segments.iter().enumerate().skip(seg_idx) {
+                if let Some(call) = &segment.call {
+                    let keyword = self.kw(&call.kw, ctx.text);
+                    if !self.body_errors.contains_key(&super::eval::ptr(call)) {
+                        if let Some(signature) = words().keyword(&keyword) {
+                            // Application parameters come from the named definition; open signatures
+                            // have their own checks. Neither is described by this parameter list.
+                            if matches!(
+                                keyword.as_str(),
+                                "ASSERT-INSTANCE" | "ASSERT-TERMINAL" | "ASSERT-NET" | "ASSERT-USAGE" | "ASSERT-IN"
+                            ) {
+                                if let Err(Stop::Fail(Some(diagnostic))) =
+                                    self.check_assertion_at_definition(&keyword, segment, ctx)
+                                {
+                                    self.body_errors.insert(super::eval::ptr(call), diagnostic);
                                 }
-                            } else if let Some(style) = &signature.style {
-                                spec.extend(
-                                    style_specs(style)
-                                        .into_iter()
-                                        .filter(|p| p.in_version(&self.version_of(Some(self.source_unit(ctx))))),
-                                );
-                            }
-                            let open_style = matches!(signature.params, ParamsSpec::Style);
-                            let checked = self
-                                .params_at_definition(&keyword, segment, ctx, &spec, open_style)
-                                .and_then(|params| {
-                                    if keyword == "DEFINE" {
-                                        self.definition_fields(&params, ctx, call.start)?;
-                                    }
-                                    // Only fixed literals are available in this pass. Do not
-                                    // issue ordinary markup warnings here: dynamic values remain
-                                    // application-time checks.
-                                    if keyword == "TEXT" {
-                                        if let Some(Lit::Str(text)) = get(&params, "text") {
-                                            if crate::markup::problems_with_name_formats(text.as_str(), true)
-                                                .iter()
-                                                .any(|(code, _)| *code == codes::MARKUP_MATH_DEPTH)
-                                            {
-                                                self.check_markup(text, ctx, segment, "text")?;
+                            } else if keyword.starts_with("SELECT-") {
+                                if let Err(Stop::Fail(Some(diagnostic))) =
+                                    self.selection_params(&keyword, segment, ctx, true)
+                                {
+                                    self.body_errors.insert(super::eval::ptr(call), diagnostic);
+                                }
+                            } else if signature.open_params && keyword == "SOLVER-CONFIG" {
+                                if let Err(Stop::Fail(Some(diagnostic))) =
+                                    self.check_solver_config_at_definition(segment, ctx)
+                                {
+                                    self.body_errors.insert(super::eval::ptr(call), diagnostic);
+                                }
+                            } else if !signature.open_params && !matches!(signature.params, ParamsSpec::Definition) {
+                                let mut spec = self.sig_params(&keyword, ctx);
+                                if keyword == "ANNOTATION" {
+                                    spec.extend(annotation_style_specs(&self.version_of(Some(self.source_unit(ctx)))));
+                                    // Check the source signature when it can be read without
+                                    // executing a definition; otherwise defer unknown names.
+                                    let known = segment
+                                        .args
+                                        .last()
+                                        .and_then(|a| self.annotation_static_params(&a.obj, definition, ctx, &scopes));
+                                    if let Some(names) = known {
+                                        for name in names {
+                                            if !spec.iter().any(|p| p.name == name) {
+                                                spec.push(ParamSpec::new(name, ParamType::Any));
+                                            }
+                                        }
+                                    } else if let Some(params) = call.params.as_ref() {
+                                        for named in &params.named {
+                                            let name = if named.quoted {
+                                                named.name.clone()
+                                            } else {
+                                                self.word(&named.name, ctx.text)
+                                            };
+                                            if !spec.iter().any(|p| p.name == name) {
+                                                spec.push(ParamSpec::new(name, ParamType::Any));
                                             }
                                         }
                                     }
-                                    Ok(())
-                                });
-                            if let Err(Stop::Fail(Some(diagnostic))) = checked {
-                                self.body_errors.insert(super::eval::ptr(call), diagnostic);
+                                } else if let Some(style) = &signature.style {
+                                    spec.extend(
+                                        style_specs(style)
+                                            .into_iter()
+                                            .filter(|p| p.in_version(&self.version_of(Some(self.source_unit(ctx))))),
+                                    );
+                                }
+                                let open_style = matches!(signature.params, ParamsSpec::Style);
+                                let checked = self
+                                    .params_at_definition(&keyword, segment, ctx, &spec, open_style)
+                                    .and_then(|params| {
+                                        if keyword == "DEFINE" {
+                                            self.definition_fields(&params, ctx, call.start)?;
+                                        }
+                                        // Only fixed literals are available in this pass. Do not
+                                        // issue ordinary markup warnings here: dynamic values remain
+                                        // application-time checks.
+                                        if keyword == "TEXT" {
+                                            if let Some(Lit::Str(text)) = get(&params, "text") {
+                                                if crate::markup::problems_with_name_formats(text.as_str(), true)
+                                                    .iter()
+                                                    .any(|(code, _)| *code == codes::MARKUP_MATH_DEPTH)
+                                                {
+                                                    self.check_markup(text, ctx, segment, "text")?;
+                                                }
+                                            }
+                                        }
+                                        Ok(())
+                                    });
+                                if let Err(Stop::Fail(Some(diagnostic))) = checked {
+                                    self.body_errors.insert(super::eval::ptr(call), diagnostic);
+                                }
                             }
-                        }
-                        if matches!(keyword.as_str(), "LAYER" | "PLACE" | "ROUTE-NET" | "UNROUTE-NET")
-                            && !self.body_errors.contains_key(&super::eval::ptr(call))
-                            // A bad literal parameter already invalidates the entire member.
-                            && !(keyword == "PLACE" && invalid_parameter)
-                        {
-                            if let Err(Stop::Fail(Some(diagnostic))) =
-                                self.check_definition_input_kind(&keyword, member, index, definition, ctx, scopes)
+                            if matches!(keyword.as_str(), "LAYER" | "PLACE" | "ROUTE-NET" | "UNROUTE-NET")
+                                && !self.body_errors.contains_key(&super::eval::ptr(call))
+                                // A bad literal parameter already invalidates the entire member.
+                                && !(keyword == "PLACE" && invalid_parameter)
                             {
+                                if let Err(Stop::Fail(Some(diagnostic))) =
+                                    self.check_definition_input_kind(&keyword, member, index, definition, ctx, &scopes)
+                                {
+                                    self.body_errors.insert(super::eval::ptr(call), diagnostic);
+                                }
+                            }
+                            if !self.body_errors.contains_key(&super::eval::ptr(call))
+                                && matches!(keyword.as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE")
+                                && (segment.piped
+                                    || segment.args.len() != 1
+                                    || !matches!(segment.args[0].obj, ObjExpr::Set(_)))
+                            {
+                                let diagnostic = self.err(
+                                    ctx,
+                                    codes::DEFINE_BODY_NOT_ONE_SET,
+                                    format!("@{keyword} takes one set as its body (9.1)"),
+                                    segment.start,
+                                );
                                 self.body_errors.insert(super::eval::ptr(call), diagnostic);
                             }
-                        }
-                        if !self.body_errors.contains_key(&super::eval::ptr(call))
-                            && matches!(keyword.as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE")
-                            && (segment.piped
-                                || segment.args.len() != 1
-                                || !matches!(segment.args[0].obj, ObjExpr::Set(_)))
-                        {
-                            let diagnostic = self.err(
-                                ctx,
-                                codes::DEFINE_BODY_NOT_ONE_SET,
-                                format!("@{keyword} takes one set as its body (9.1)"),
-                                segment.start,
-                            );
-                            self.body_errors.insert(super::eval::ptr(call), diagnostic);
-                        }
-                        if !self.body_errors.contains_key(&super::eval::ptr(call)) {
-                            let checked = match &signature.positions {
-                                crate::words::Positions::List(positions) => {
-                                    self.check_definition_signature(&keyword, segment, definition, ctx, positions)
+                            if !self.body_errors.contains_key(&super::eval::ptr(call)) {
+                                let checked =
+                                    match &signature.positions {
+                                        crate::words::Positions::List(positions) => self
+                                            .check_definition_signature(&keyword, segment, definition, ctx, positions),
+                                        crate::words::Positions::Definition => self
+                                            .check_definition_application(&keyword, segment, definition, ctx, &scopes),
+                                    };
+                                if let Err(Stop::Fail(Some(diagnostic))) = checked {
+                                    self.body_errors.insert(super::eval::ptr(call), diagnostic);
                                 }
-                                crate::words::Positions::Definition => {
-                                    self.check_definition_application(&keyword, segment, definition, ctx, scopes)
-                                }
-                            };
-                            if let Err(Stop::Fail(Some(diagnostic))) = checked {
-                                self.body_errors.insert(super::eval::ptr(call), diagnostic);
                             }
                         }
                     }
-                }
-                if matches!(keyword.as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE") {
-                    continue;
-                }
-            }
-            for argument in &segment.args {
-                if let ObjExpr::Set(set) = &argument.obj {
-                    let mut nested = scopes.to_vec();
-                    nested.push(set);
-                    for member in &set.members {
-                        self.check_definition_parameters(member, definition, ctx, &nested);
+                    if matches!(keyword.as_str(), "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE") {
+                        continue;
                     }
+                }
+                let mut children = Vec::new();
+                for argument in &segment.args {
+                    if let ObjExpr::Set(set) = &argument.obj {
+                        let mut nested = scopes.clone();
+                        nested.push(set);
+                        for child in &set.members {
+                            children.push((child.as_ref(), nested.clone(), 0, None));
+                        }
+                    }
+                }
+                if !children.is_empty() {
+                    // Diagnose this segment's arguments in order before resuming the pipeline.
+                    if index + 1 < member.segments.len() {
+                        stack.push((member, scopes, index + 1, Some(invalid_parameter)));
+                    }
+                    stack.extend(children.into_iter().rev());
+                    break;
                 }
             }
         }
@@ -1837,14 +1879,29 @@ impl Interp<'_> {
         first: bool,
         member: &Rc<Member>,
     ) -> R<(ObjId, bool)> {
-        let result = self.kw_usage(kw, args.clone(), seg, ctx, first);
-        let (Err(Stop::Fail(diag)), Some(s)) = (&result, ctx.scene) else {
-            return result;
-        };
+        let result = self.kw_usage(kw, &args, seg, ctx, first);
+        if let (Err(Stop::Fail(diag)), Some(s)) = (&result, ctx.scene) {
+            self.note_failed_usage(s, &args, seg, ctx, first, member, *diag);
+        }
+        result
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn note_failed_usage(
+        &mut self,
+        s: SceneId,
+        args: &[ArgV],
+        seg: &Segment,
+        ctx: &Ctx,
+        first: bool,
+        member: &Rc<Member>,
+        diag: Option<DiagId>,
+    ) {
         // nor one of a record of the solver that names what the level no longer has, which takes
         // no effect (17)
         if ctx.frame.is_some() || ctx.selected || diag.is_some_and(|d| self.gone_diags.contains(&d)) {
-            return result;
+            return;
         }
         let npiped = usize::from(seg.piped).min(args.len());
         let written = &args[npiped..];
@@ -1863,11 +1920,10 @@ impl Interp<'_> {
         let k = member.segments.iter().position(|x| x.id == seg.id);
         let name = member.binds.iter().find(|b| b.prefix == '%' && Some(b.after) == k).map(|b| b.name.clone());
         let stmt = ctx.stmt.as_ref().map_or((ctx.rec, seg.start, seg.end), |st| (st.rec, st.start, st.end));
-        let app = FailedApplication { name, definition, roles, stmt, diag: *diag };
+        let app = FailedApplication { name, definition, roles, stmt, diag };
         if !self.scenes[s].failed_usages.iter().any(|f| f.stmt == app.stmt) {
             self.scenes[s].failed_usages.push(app);
         }
-        result
     }
 
     /// Both static checking and applications use the callee's parameter namespace.
@@ -1912,7 +1968,49 @@ impl Interp<'_> {
 
     /// AS takes the definition as its last object, ATTACH as the first written one; objects that
     /// come down the pipe fill roles and never take the definition position (5.5, 5.6).
-    fn kw_usage(&mut self, kw: &str, args: Vec<ArgV>, seg: &Segment, ctx: &Ctx, first: bool) -> R<(ObjId, bool)> {
+    fn kw_usage(&mut self, kw: &str, args: &[ArgV], seg: &Segment, ctx: &Ctx, first: bool) -> R<(ObjId, bool)> {
+        match self.prepare_usage(kw, args, seg, ctx, first)? {
+            UsagePlan::Done(done) => Ok(done),
+            UsagePlan::Multi { app, s, rname } => {
+                let src = app.filled.iter().find(|(n, _)| *n == rname).unwrap().1.clone();
+                let members = self.flatten_inputs(s, src.obj, 3, Some(ctx));
+                let mut out = Vec::new();
+                for (k, member) in members.into_iter().enumerate() {
+                    let mobj = member.object;
+                    let mut f2 = app.filled.clone();
+                    for e in f2.iter_mut() {
+                        if e.0 == rname {
+                            e.1 = ArgV {
+                                obj: mobj,
+                                dependencies: member.dependencies.clone(),
+                                role: None,
+                                role_quoted: false,
+                                sel: src.sel,
+                                off: src.off,
+                                explicit: false,
+                            };
+                        }
+                    }
+                    let sub = Box::new(
+                        ctx.with_dependencies(&member.dependencies).with_pos(pos_plus(&ctx.pos, "e", k as i64)),
+                    );
+                    out.push(self.usage_once(&app, &f2, &sub, false, Some((k, mobj)))?);
+                }
+                let set = self.new_obj(ObjData::Set(Box::new(SetData::plain(
+                    out.into_iter().map(|a| (a, true)).collect(),
+                    false,
+                ))));
+                Ok((set, false))
+            }
+            UsagePlan::Once(app) => {
+                let filled = app.filled.clone();
+                Ok((self.usage_once(&app, &filled, ctx, false, None)?, false))
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn prepare_usage(&mut self, kw: &str, args: &[ArgV], seg: &Segment, ctx: &Ctx, first: bool) -> R<UsagePlan> {
         let npiped = usize::from(seg.piped);
         let piped: Vec<ArgV> = args[..npiped.min(args.len())].to_vec();
         let written: Vec<ArgV> = args[npiped.min(args.len())..].to_vec();
@@ -2098,7 +2196,7 @@ impl Interp<'_> {
             };
             if ctx.scene.is_none() {
                 self.note_rule(ctx);
-                return Ok((gen, true));
+                return Ok(UsagePlan::Done((gen, true)));
             }
             let lazy = rname.as_ref().map(|role| app.filled.iter().find(|(n, _)| n == role).unwrap().1.obj);
             let c = Rc::new(ctx.clone());
@@ -2129,7 +2227,7 @@ impl Interp<'_> {
                             };
                         }
                     }
-                    let mut sub = c.with_dependencies(&member.dependencies);
+                    let mut sub = Box::new(c.with_dependencies(&member.dependencies));
                     sub.pos = pos_plus(&c.pos, "g", k as i64);
                     sub.origin = Rc::from(if c.origin.is_empty() {
                         "generated by a rule".to_string()
@@ -2148,43 +2246,18 @@ impl Interp<'_> {
                 }
             });
             self.defer(ctx, 5, task)?;
-            return Ok((gen, true));
+            return Ok(UsagePlan::Done((gen, true)));
         }
         let Some(s) = ctx.scene else {
             if ctx.in_symbol() {
-                return self.symbol_usage(&app, ctx, seg);
+                return Ok(UsagePlan::Done(self.symbol_usage(&app, ctx, seg)?));
             }
             return self.scene_only(ctx, seg.start);
         };
         if let Some(rname) = multi.first().cloned() {
-            let src = app.filled.iter().find(|(n, _)| *n == rname).unwrap().1.clone();
-            let members = self.flatten_inputs(s, src.obj, 3, Some(ctx));
-            let mut out = Vec::new();
-            for (k, member) in members.into_iter().enumerate() {
-                let mobj = member.object;
-                let mut f2 = app.filled.clone();
-                for e in f2.iter_mut() {
-                    if e.0 == rname {
-                        e.1 = ArgV {
-                            obj: mobj,
-                            dependencies: member.dependencies.clone(),
-                            role: None,
-                            role_quoted: false,
-                            sel: src.sel,
-                            off: src.off,
-                            explicit: false,
-                        };
-                    }
-                }
-                let sub = ctx.with_dependencies(&member.dependencies).with_pos(pos_plus(&ctx.pos, "e", k as i64));
-                out.push(self.usage_once(&app, &f2, &sub, false, Some((k, mobj)))?);
-            }
-            let set = self
-                .new_obj(ObjData::Set(Box::new(SetData::plain(out.into_iter().map(|a| (a, true)).collect(), false))));
-            return Ok((set, false));
+            return Ok(UsagePlan::Multi { app, s, rname });
         }
-        let filled = app.filled.clone();
-        Ok((self.usage_once(&app, &filled, ctx, false, None)?, false))
+        Ok(UsagePlan::Once(app))
     }
 
     /// One application of a definition; `each` is the member of a set that a single role receives,
@@ -2199,6 +2272,26 @@ impl Interp<'_> {
     ) -> R<ObjId> {
         // what a generated usage expands to is generated as well (10.5)
         let generated = generated || ctx.frame_generated();
+        let a = self.create_usage(app, filled, ctx, generated, each)?;
+        if self.evaluation_depth >= super::eval::MOST_EVALUATION_DEPTH {
+            return self.fail(ctx, codes::EVALUATION_TOO_DEEP, super::eval::too_deep("application"), app.seg_start);
+        }
+        self.evaluation_depth += 1;
+        let expanded = self.expand(a, ctx, generated, app.seg_start);
+        self.evaluation_depth -= 1;
+        expanded?;
+        Ok(a)
+    }
+
+    #[inline(never)]
+    fn create_usage(
+        &mut self,
+        app: &Application,
+        filled: &[(String, ArgV)],
+        ctx: &Ctx,
+        generated: bool,
+        each: Option<(usize, ObjId)>,
+    ) -> R<ObjId> {
         let dfn = app.dfn;
         self.check_cycle(dfn, ctx, app.seg_start)?;
         let s = ctx.scene.unwrap();
@@ -2277,13 +2370,6 @@ impl Interp<'_> {
         self.scene_add_usage(s, a, ctx.pos.clone(), ctx);
         let at = app.seg.call.as_ref().map_or(app.seg_start, |c| c.start);
         self.note_birth(s, a, ctx, at, each);
-        if self.evaluation_depth >= super::eval::MOST_EVALUATION_DEPTH {
-            return self.fail(ctx, codes::EVALUATION_TOO_DEEP, super::eval::too_deep("application"), app.seg_start);
-        }
-        self.evaluation_depth += 1;
-        let expanded = self.expand(a, ctx, generated, app.seg_start);
-        self.evaluation_depth -= 1;
-        expanded?;
         Ok(a)
     }
 
@@ -2368,9 +2454,28 @@ impl Interp<'_> {
     }
 
     fn expand(&mut self, a: ObjId, ctx: &Ctx, generated: bool, off: usize) -> R<()> {
+        let Some((body, body_ctx)) = self.prepare_expand(a, ctx, generated, off) else {
+            return Ok(());
+        };
+        for (k, m) in body.members.iter().enumerate() {
+            if m.error.is_some() {
+                continue;
+            }
+            match self.definition_member(m, k, &body_ctx) {
+                Err(Stop::Language) => continue,
+                result => {
+                    result?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn prepare_expand(&mut self, a: ObjId, ctx: &Ctx, generated: bool, off: usize) -> Option<(Rc<SetExpr>, Box<Ctx>)> {
         let ud = self.usage(a).clone();
         let d = self.def(ud.definition).clone();
-        let Some(body) = &d.body else { return Ok(()) };
+        let body = d.body.clone()?;
         let mut fr = Frame::new(FrameKind::Definition);
         fr.usage = Some(a);
         fr.roles = ud.roles.clone();
@@ -2395,27 +2500,12 @@ impl Interp<'_> {
             u.frame = Some(fr.clone());
             u.ctx_origin = origin.clone();
         }
-        let mut body_ctx = ctx.clone();
-        body_ctx.frame = Some(fr.clone());
-        body_ctx.origin = origin.clone();
+        let mut body_ctx = Box::new(ctx.clone());
+        body_ctx.frame = Some(fr);
+        body_ctx.origin = origin;
         body_ctx.nested = None;
-        self.register_place_body(body, &body_ctx);
-        for (k, m) in body.members.iter().enumerate() {
-            if m.error.is_some() {
-                continue;
-            }
-            let mut sub = ctx.clone();
-            sub.frame = Some(fr.clone());
-            sub.origin = origin.clone();
-            sub.nested = None;
-            match self.definition_member(m, k, &sub) {
-                Err(Stop::Language) => continue,
-                result => {
-                    result?;
-                }
-            }
-        }
-        Ok(())
+        self.register_place_body(&body, &body_ctx);
+        Some((body, body_ctx))
     }
 
     pub(crate) fn definition_member(&mut self, m: &Rc<Member>, k: usize, ctx: &Ctx) -> R<ObjId> {
@@ -2430,9 +2520,18 @@ impl Interp<'_> {
         }
         self.tm_in_progress.insert(key);
         let dfn = fr.borrow().definition.unwrap();
-        let d = self.def(dfn).clone();
+        let sub = self.prepare_definition_member(m, k, ctx, usage, dfn);
+        let (r, bound) = self.eval_member(m, &sub);
+        self.tm_in_progress.remove(&key);
+        self.remember_body_rule(m, k, ctx);
+        self.finish_definition_member(m, k, ctx, &sub, &fr, usage, dfn, key, r, bound)
+    }
+
+    #[inline(never)]
+    fn prepare_definition_member(&self, m: &Rc<Member>, k: usize, ctx: &Ctx, usage: ObjId, dfn: ObjId) -> Box<Ctx> {
+        let d = self.def(dfn);
         let origin = self.usage(usage).ctx_origin.clone();
-        let mut sub = ctx.clone();
+        let mut sub = Box::new(ctx.clone());
         sub.unit = d.def_unit;
         // the body is read with the aliases of the file it is written in (16.5), an included
         // file's for a definition spliced from it (6.1)
@@ -2448,16 +2547,31 @@ impl Interp<'_> {
         sub.nested = None;
         sub.defining = Some(d.defining.clone());
         sub.def_unit = Some(d.def_unit);
-        let (r, bound) = self.eval_member(m, &sub);
-        self.tm_in_progress.remove(&key);
-        self.remember_body_rule(m, k, ctx);
+        sub
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn finish_definition_member(
+        &mut self,
+        m: &Rc<Member>,
+        k: usize,
+        ctx: &Ctx,
+        sub: &Ctx,
+        fr: &FrameRef,
+        usage: ObjId,
+        dfn: ObjId,
+        key: (usize, ObjId, Option<SceneId>),
+        r: R<ObjId>,
+        bound: super::eval::Bound,
+    ) -> R<ObjId> {
         let val = match r {
             Ok(v) => v,
             Err(Stop::Fail(dg)) => self.new_obj(ObjData::Failed(dg)),
             Err(Stop::LocalRef) if sub.body_scene != ctx.scene => {
                 if self.generation_rule(m, sub.text) {
                     self.warn(
-                        &sub,
+                        sub,
                         codes::RULE_USES_OWN_LEVEL_OBJECTS,
                         "this rule uses objects of the level it is written in, so it takes effect only there (10.5)",
                         m.text_start(),
@@ -2494,8 +2608,8 @@ impl Interp<'_> {
                 if old_valid && valid && old_value != v {
                     let duplicate = if old_first { (k, binding_index) } else { (old_member, old_binding) };
                     if fr.borrow_mut().local_binding_errors.insert(duplicate) {
-                        let off = d.body.as_ref().unwrap().members[duplicate.0].binds[duplicate.1].off;
-                        self.err(&sub, codes::DEFINE_LOCAL_NAME_TWICE,
+                        let off = self.def(dfn).body.as_ref().unwrap().members[duplicate.0].binds[duplicate.1].off;
+                        self.err(sub, codes::DEFINE_LOCAL_NAME_TWICE,
                             format!("the local name {} is already bound to another object; the first valid binding is kept (6.6)", b.name),off);
                     }
                 }
@@ -2677,6 +2791,7 @@ impl Interp<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn kw_pin(&mut self, kw: &str, args: &[ArgV], seg: &Segment, ctx: &Ctx) -> R<(ObjId, bool)> {
         if !ctx.in_symbol() {
             let call = seg.call.as_ref().unwrap();
@@ -2765,6 +2880,7 @@ impl Interp<'_> {
         Ok((result, false))
     }
 
+    #[inline(never)]
     fn kw_prim(&mut self, kw: &str, args: &[ArgV], seg: &Segment, ctx: &Ctx) -> R<(ObjId, bool)> {
         let sig = words().keyword(kw).unwrap();
         let mut spec = sig.param_list().to_vec();
@@ -3035,6 +3151,7 @@ impl Interp<'_> {
 
     /// Create one compound non-electrical annotation. Source materialization is deferred until
     /// after the relevant symbol queue; a definition is never applied by this handler.
+    #[inline(never)]
     fn kw_annotation(
         &mut self,
         kw: &str,
@@ -3449,6 +3566,7 @@ impl Interp<'_> {
 
     // ------------------------------------------------------------------ TEXT (13.3)
 
+    #[inline(never)]
     fn kw_text(&mut self, kw: &str, args: &[ArgV], seg: &Segment, ctx: &Ctx) -> R<(ObjId, bool)> {
         let mut spec = self.sig_params(kw, ctx);
         spec.extend(
@@ -4007,6 +4125,7 @@ impl Interp<'_> {
         )
     }
 
+    #[inline(never)]
     fn kw_set_symbol(&mut self, kw: &str, args: &[ArgV], seg: &Segment, ctx: &Ctx) -> R<(ObjId, bool)> {
         let params = self.params(kw, seg, ctx, &self.sig_params(kw, ctx), None, false, None)?;
         let map = get(&params, "terminals")
@@ -4706,4 +4825,16 @@ pub(crate) fn merge_symbol(sym: &mut SymbolDef, other: &SymbolDef) {
     if sym.bbox.is_none() && other.bbox.is_some() {
         sym.bbox = other.bbox;
     }
+}
+
+#[test]
+fn definition_checks_nested_parameters_before_the_next_segment() {
+    let text = r#"@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="order", version="1.0") }
+@RNL { $D = @DEFINE(roles=["x"]) { { ?x @PLACE(innerbad=1) } => @PLACE(outerbad=1) } }"#;
+    let files = crate::source::MemoryProvider::new().with("order.rnl", text);
+    let read = crate::check_package("order.rnl", &files, &crate::Options { std: false, ..Default::default() });
+    let errors: Vec<_> = read.diagnostics().into_iter().filter(|d| d.code == codes::PARAM_UNKNOWN).collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].message.contains("innerbad"), "{errors:?}");
+    assert!(errors[1].message.contains("outerbad"), "{errors:?}");
 }

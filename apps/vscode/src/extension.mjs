@@ -14,8 +14,9 @@ import path from "node:path";
 import { AgentControl, uriCommand } from "./agent-control.mjs";
 import { AgentPage } from "./agent-page.mjs";
 import { Host } from "./host.mjs";
-import { allowedFile, uriFile } from "./entry-points.mjs";
+import { allowedFile, openFileFilters, uriFile } from "./entry-points.mjs";
 import { ViewerDocument } from "./document.mjs";
+import { SavePreparation } from "./save-preparation.mjs";
 import { WORKERS, pageHtml } from "./page.mjs";
 import { Roots, chosenFile } from "./roots.mjs";
 import { machinePath } from "./paths.mjs";
@@ -265,7 +266,7 @@ class ViewerProvider {
         reloadOnChange: config.get("reloadOnChange", true),
         configuredPaths: configuredPaths(config.get("path", []), resource),
         core: () => this.core ??= fs.readFile(path.join(pageDir.fsPath, "core", "rnl_runtime_wasm.wasm")).then(loadCore),
-        choose: (options) => this.probes?.choices.has(probeFile) ? this.probes.choose(probeFile, options) : chooseFile(options, initial),
+        choose: (options) => this.probes?.choices.has(probeFile) ? this.probes.choose(probeFile, options) : chooseFile(options, initial, host.core),
         platform: {
           readClipboard: () => this.probes ? this.probes.clipboard : vscode.env.clipboard.readText(),
           browse: async (url) => {
@@ -277,11 +278,13 @@ class ViewerProvider {
       });
       await host.prepareInitial();
       document.host = host;
+      const saves = new SavePreparation(agent, vscode.l10n.t);
+      document.prepareSave = saves.prepare.bind(saves);
       const { probes } = this;
       disposables.push(panel.webview.onDidReceiveMessage(async (message) => {
         if (probes && message?.rnl === 1 && message.probe) return probes.told(probeFile, panel, message.probe);
         if (!message || message.rnl !== 1) return;
-        if (agent.receive(message)) return;
+        if (agent.receive(message) || saves.receive(message)) return;
         if (message.kind === "edits") { document.sync(message); return; }
         if (typeof message.id !== "number") return;
         const answer = await host.answer(message);
@@ -342,7 +345,7 @@ function watchCommentDirectory(dir, changed) {
 }
 
 /** Only a file or folder returned by a native chooser can grant access outside the current document's roots. */
-async function chooseFile({ dialog, start, name, title, action, purpose }, initial) {
+async function chooseFile({ dialog, start, name, title, action, purpose }, initial, core) {
   const asked = typeof start === "string" ? machinePath(start) : null;
   const dir = asked && path.isAbsolute(asked) ? asked : path.dirname(initial);
   if (dialog === "save" && purpose === "comment-copy") {
@@ -361,6 +364,9 @@ async function chooseFile({ dialog, start, name, title, action, purpose }, initi
   }
   const defaultUri = vscode.Uri.file(dialog === "save" && typeof name === "string" ? path.join(dir, path.basename(name)) : dir);
   const options = { defaultUri, title: typeof title === "string" ? title : undefined };
+  if (dialog === "file" && purpose === "open-file") {
+    options.filters = openFileFilters((await core()).formats({ formats: {} }), vscode.l10n.t);
+  }
   const label = typeof action === "string" ? action : undefined;
   const selected = dialog === "save"
     ? await vscode.window.showSaveDialog({ ...options, saveLabel: label })

@@ -4,7 +4,7 @@ import { languageFor, m, locale, setLanguage, setText, translate, uiLanguages } 
 // item its id, its label, its keys and the platforms that offer it. A command runs by its id,
 // whether it comes from the platform's menu, the HTML menu bar or a key.
 
-import { addPath, includeFiles, reloadLibrary, toggleAutoInclude } from "./pool.js";
+import { addPath, includeFiles, reloadLibrary, toggleAutoInclude, toggleIncludeStd } from "./pool.js";
 import { toggleOutdatedLayouts } from "./outdated-layouts.js";
 import { setBackground } from "./background.js";
 import { inform } from "./dialog.js";
@@ -67,6 +67,7 @@ export async function startCommands() {
   setEnabled("descend-new-window", false);
   setEnabled("edit-params", false);
   setEnabled("find-text", false);
+  setEnabled("discard-edits", false);
   languageChecks();
 }
 
@@ -116,7 +117,7 @@ export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend
  * added that opens a dialog, solves or reads goes into this list too.
  */
 const GOES_ON = new Set([
-  "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
+  "toggle-include-std", "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
   "save", "save-as", "save-utf8", "save-as-utf8", "save-comment-copy", "toggle-edit", "apply-edits", "discard-edits", "fit", "zoom-in", "zoom-out",
   "background-light", "background-dark", "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes", "grid-settings",
   "toggle-hover-names", "toggle-hover-roles", "toggle-netlist", "toggle-problems", "solve", "solve-all", "solve-respace",
@@ -153,6 +154,7 @@ export function runCommand(id, options = {}) {
     case "reload": return reload();
     case "toggle-reload-changed": return toggleReloadChanged();
     case "reload-library": return reloadLibrary();
+    case "toggle-include-std": return toggleIncludeStd();
     case "toggle-auto-include": return toggleAutoInclude();
     case "toggle-open-comment-files": return toggleOpenCommentFilesDirectly();
     case "memory-cache": return memoryCache();
@@ -220,7 +222,7 @@ export function runCommand(id, options = {}) {
       m("G: Show Grid. L: Show Flylines. N: Show Net Names. These keys do not run while typing."),
       m("E or Enter: Open Subcircuit. Ctrl+E or Backspace: Up to Parent Level."),
       m("Shift+E or Shift+Enter: Open Subcircuit in New Window. Hold Shift during any circuit navigation to open its target in a new window."),
-      m("Ctrl+Q: Edit Text (the physical Control key on macOS too). Ctrl+Enter: Apply and Exit Editing."),
+      m`${m("Ctrl+Q: Edit Text (the physical Control key on macOS too). Ctrl+Enter: Apply and Exit Editing.")}${m(" Ctrl+Shift+Backspace: Discard Changes.")}`,
       m("In Edit Text: Enter in a comment begins the next line with its * or //, Shift+Enter does not. Tab indents and Shift+Tab outdents; Esc, then Tab, leaves the text."),
       m("Ctrl+F: Find in Netlist, including offscreen text. Enter / Shift+Enter: next / previous match."),
     ] }); break;
@@ -301,7 +303,7 @@ export function isChecked(id) {
 
 // Solve and Respace act on the level shown: not on one written in a file of an earlier version, which the core does not read
 const SOLVES_SHOWN = new Set(["solve", "solve-respace"]);
-export const isEnabled = (id) => SOLVES_SHOWN.has(id) ? !oldLevelShown() : id === "check-all-files" ? canCheckAll() : id === "panel-hide" ? !$("app").classList.contains("sidebar-hidden") : id === "find-text" ? !!doc && !editing : id === "edit-params" ? canEditParams() : id !== "descend-new-window" || canOpen(selected);
+export const isEnabled = (id) => SOLVES_SHOWN.has(id) ? !oldLevelShown() : id === "check-all-files" ? canCheckAll() : id === "panel-hide" ? !$("app").classList.contains("sidebar-hidden") : id === "find-text" ? !!doc && !editing : id === "discard-edits" ? editing : id === "edit-params" ? canEditParams() : id !== "descend-new-window" || canOpen(selected);
 export function setEnabled(id, on) {
   enabled.set(id, on);
   shell?.setEnabled?.(id, on);
@@ -400,7 +402,7 @@ function matches(e, spec) {
   if (e.key.toLowerCase() !== key) return false;
   const ctrl = e.ctrlKey || e.metaKey;
   if (parts.includes("Control")) return e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey === parts.includes("Shift");
-  if (parts.includes("Ctrl")) return ctrl && (!/^[a-z]$/.test(key) || e.shiftKey === parts.includes("Shift"));
+  if (parts.includes("Ctrl")) return ctrl && !e.altKey && ((key.length === 1 && !/^[a-z]$/.test(key) && !parts.includes("Shift")) || e.shiftKey === parts.includes("Shift"));
   if (key === "e" || key === "enter") return !ctrl && !e.altKey && e.shiftKey === parts.includes("Shift");
   // A letter written with Shift, such as Shift+R, needs it, so that the bare letter stays free.
   if (parts.includes("Shift") && /^[a-z]$/.test(key)) return !ctrl && !e.altKey && e.shiftKey;
@@ -467,6 +469,7 @@ document.addEventListener("keydown", (e) => {
     return note(e, "cleared the selection");
   } else id = keyCommand(e, typing, textInput);
   if (id === "find-text" && (typing || !isEnabled(id))) return note(e, "find not available");
+  if (id === "discard-edits" && !editing) return note(e, "not editing");
   // Focused buttons and source links retain native Enter activation.
   const control = e.target.closest('button, a[href]')?.getClientRects().length > 0;
   if ((id === "descend" || id === "descend-new-window") && (control || !canOpen(selected))) return note(e, "nothing to open");

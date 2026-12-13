@@ -297,6 +297,7 @@ impl Interp<'_> {
 
     /// Scope usages contribute role members of the requested kind, never another scope step.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     pub(super) fn walk_selection_usages(
         &mut self,
         scene: SceneId,
@@ -412,6 +413,7 @@ impl Interp<'_> {
         by_net
     }
 
+    #[inline(never)]
     pub(super) fn select_pins(
         &mut self,
         scene: SceneId,

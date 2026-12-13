@@ -97,18 +97,18 @@ export async function machineShell(machine) {
     return new Uint8Array(got.bytes);
   }
 
-  /** A file's text, or null when the program does not serve it (it is not there, or not below an allowed folder); `why` says. */
-  async function readFile(path, again) {
+  /** A file's bytes, or null when the program does not serve it (it is not there, or not below an allowed folder); `why` says. */
+  async function readBytes(path, again) {
     let got;
     try {
       got = await machine.file(path, Boolean(again));
     } catch {
       throw new Error("the program that serves the files cannot be reached; has it been stopped?");
     }
-    if (got.status === 404 || got.status === 403) return { text: null, why: got.why };
+    if (got.status === 404 || got.status === 403) return { bytes: null, why: got.why };
     if (got.bytes === undefined) throw new Error(`${path} could not be read (${got.status}).`);
     machineFiles.set(path, got.path ?? path);
-    return { text: decodeText(got.bytes) };
+    return got;
   }
 
   /**
@@ -123,13 +123,18 @@ export async function machineShell(machine) {
       // read at once, while the Library is indexed and the core loads, not when they are done (the web shell's build)
       prefetch: true,
       async open(again) {
-        const got = await readFile(path, again);
-        if (got.text === null) throw new Error(`${path} could not be read${got.why ? `: ${got.why}` : "."}`);
-        return { path, text: got.text };
+        const got = await readBytes(path, again);
+        if (got.bytes === null) throw new Error(`${path} could not be read${got.why ? `: ${got.why}` : "."}`);
+        return { path, text: decodeText(got.bytes) };
+      },
+      async poolBytes(file) {
+        if (!onMachine(file)) return null;
+        return (await readBytes(file, false)).bytes;
       },
       async read(file, again) {
         if (!onMachine(file)) return null;
-        return (await readFile(file, again)).text;
+        const { bytes } = await readBytes(file, again);
+        return bytes === null ? null : decodeText(bytes);
       },
     };
   }
@@ -262,7 +267,7 @@ export async function machineShell(machine) {
     /** The chooser of the machine's files. */
     async pick(kind) {
       if (kind !== "file") return null;
-      const chosen = await choose({ kind: "file", start: lastDir });
+      const chosen = await choose({ kind: "file", start: lastDir, purpose: choice.active ? undefined : "open-file" });
       if (!chosen) return null;
       if (choice.active) return machineSource(chosen.path);
       // a library's manifest allows the folders it names: not its own and the one above, which a netlist opened allows
@@ -466,9 +471,11 @@ export async function machineShell(machine) {
       const body = { to: chosen.path, encoding: encoding ?? "preserve" };
       if (solveId) body.solve_id = solveId;
       if (snapshot) {
-        const size = snapshot.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
+        // Prepare the copy only after choosing a destination. Keep the preview's edited files unchanged.
+        const prepared = await snapshot.prepare();
+        const size = prepared.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
         if (session.outputBytes && size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
-        body.copy = { ...snapshot, oneFile };
+        body.copy = { ...prepared, oneFile };
       }
       let saved = await api("api/save-solved", { method: "POST", body });
       if (saved.exists) {

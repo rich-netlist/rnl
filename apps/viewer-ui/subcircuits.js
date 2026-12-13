@@ -65,13 +65,16 @@ export function definedElsewhere(o) {
 
 /**
  * The definition of another unit of a library read in place that the subcircuit of instance `o` is bound to
- * (`Child.bound`, units.js): `{ entry, definition }`, the unit by the path of its entry; else null.
+ * (`Child.bound`, units.js): `{ entry, definition, name }`, the unit by the path of its entry and the instance's
+ * master name; else null.
  */
 export function boundOf(o) {
   const obj = doc && o !== null && o !== undefined ? doc.objects[o] : null;
   if (!obj || obj.kind !== "instance" || (obj.opens !== null && obj.opens !== undefined)) return null;
   const child = doc.levels.find((l) => l.host === obj.level)?.children.find((c) => c.instance === obj.name);
-  return child?.bound && boundSource(currentSource(), child.bound) ? child.bound : null;
+  if (!child?.bound) return null;
+  const bound = { ...child.bound, name: child.master };
+  return boundSource(currentSource(), bound) ? bound : null;
 }
 
 /**

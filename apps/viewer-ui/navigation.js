@@ -7,7 +7,8 @@ import { refreshEditing } from "./editor.js";
 import { changes, pendingWindowDrafts, restoreReadyDrafts, unappliedPaths, windowBaselines, windowEditSources } from "./edits.js";
 import { packUnits, restoreUnits } from "./units.js";
 import { applyEdits, currentSource, holdLoading, isLoading, openSource } from "./open.js";
-import { poolSnapshot, restorePool } from "./pool.js";
+import { poolSnapshot, restorePool, showIncludeStd } from "./pool.js";
+import { includeStd, restoreIncludeStd } from "./standard-package.js";
 import { shell } from "./shell.js";
 import { fileIdentity } from "./source-path.js";
 import { doc, expanded, path, selected, selectedAsUsage, viewCache } from "./state.js";
@@ -86,10 +87,12 @@ async function newWindow(visit) {
         action: tr("Open Anyway"), cancel: tr("Cancel") }) !== "Open Anyway") return;
   // Buffer keys are relative to the opened entry. A different entry can have identical file names.
   const edited = desktop && doc && sameEntry(source, currentSource()) ? changes(true) : {};
+  const pool = poolSnapshot();
   const session = {
     ...visit,
-    pool: poolSnapshot(),
-    ...packUnits(visit),
+    includeStd: includeStd(),
+    pool,
+    ...packUnits(visit, pool),
     ...(Object.keys(edited).length ? {
       edits: edited,
       baselines: windowBaselines(edited),
@@ -107,8 +110,10 @@ async function newWindow(visit) {
 
 /** Restore only after settings, the shell and the Library are ready. */
 export async function restoreSession(session) {
-  await restorePool(session.pool || []);
+  restoreIncludeStd(session.includeStd);
+  showIncludeStd();
   restoreUnits(session, shell.sourceForPath);
+  await restorePool(session.pool || []);
   if (!session.entry) return;
   const pending = pendingWindowDrafts(session);
   const entry = entrySource(session.entry);

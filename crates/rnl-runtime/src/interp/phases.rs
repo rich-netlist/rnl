@@ -190,6 +190,7 @@ impl Interp<'_> {
 
     // ---- bundles (11.8)
 
+    #[inline(never)]
     fn resolve_bundles(&mut self, s: SceneId) {
         self.scenes[s].pin_nets.clear();
         // a bundle keeps only the members no later bundle takes: its nets are taken again
@@ -286,6 +287,7 @@ impl Interp<'_> {
 
     // ---- symbol queue (8.3)
 
+    #[inline(never)]
     fn resolve_symbols(&mut self, s: SceneId, generated: bool) {
         let mut objs = Vec::new();
         if !generated {
@@ -903,6 +905,7 @@ impl Interp<'_> {
 
     // ---- geometry (8.5, 11.x, 12.1, 14.x)
 
+    #[inline(never)]
     fn resolve_geometry(&mut self, s: SceneId) {
         // 1. check what PLACE, ORIENT and constraints reach (7.1, 12.1, 11.8)
         let at = self.scenes[s].at.clone();
@@ -2503,6 +2506,7 @@ impl Interp<'_> {
 
     // ---- style queue (8.3, 9.3, 11.3)
 
+    #[inline(never)]
     fn resolve_styles(&mut self, s: SceneId) {
         // neither the facts nor the objects change in this pass, so the index and the entries kept
         // in `done` stay valid until its end
@@ -2633,6 +2637,7 @@ impl Interp<'_> {
         done.entry(o).or_insert(out)
     }
 
+    #[inline(never)]
     fn resolve_layers(&mut self, s: SceneId) {
         let layers = self.scenes[s].layers.clone();
         for (k, f) in layers.iter().enumerate() {

@@ -5,7 +5,8 @@ import { append, m, setAttr, setText } from "./i18n.js";
 // is drawn, the text outside its definition is dimmed.
 
 import { current, doc, selected } from "./state.js";
-import { clearEditors, editing, refreshEditing, renderEditors, revealInEditor, showEditor } from "./editor.js";
+import { clearEditors, editing, focusEditor, refreshEditing, renderEditors, revealInEditor, showEditor } from "./editor.js";
+import { sourceFileLabel, sourcePath, stepIncludeTrail } from "./source-path.js";
 import { clearSelection, select } from "./selection.js";
 import { canOpen, descend } from "./subcircuits.js";
 import { isPlainFile } from "./formats.js";
@@ -14,13 +15,16 @@ import { LineWindow } from "./line-window.js";
 import { TextFind } from "./text-find.js";
 import { $, save } from "./util.js";
 import { navigate } from "./navigation.js";
+import { previewLine } from "./solve.js";
 
 const app = $("app");
 const source = $("source");
 const netlistPane = $("pane-netlist");
 const fileName = $("netlist-file");
+const sourceContext = $("source-context");
 
 export let fileShown = 0; // the file in the text pane
+let sourceTrail = []; // include path from the active circuit/entry anchor to fileShown
 // Drawing levels are the main circuit or a subcircuit with its defining file in `lines`.
 export const circuitFile = () => doc?.levels[current]?.lines?.[0] ?? 0;
 export let fileViews = []; // per file: a LineWindow with text data, rendered rows and saved scroll
@@ -74,6 +78,7 @@ export function paintSourceSelection(reveal) {
 }
 
 function decorateLine(f, n, el) {
+  el.classList.toggle("solve-preview-line", previewLine(doc, f, n));
   const obj = selected === null || !doc ? null : doc.objects[selected];
   el.classList.toggle("hl-line", !!obj?.lines && obj.lines[0] === f && n >= obj.lines[1] && n <= obj.lines[2]);
   for (const span of el.querySelectorAll("[data-obj]")) span.classList.toggle("hl", span.dataset.obj.split(" ").includes(String(selected)));
@@ -126,8 +131,13 @@ export function clearSource(message) {
   source.classList.remove("scoped");
   fileViews = [];
   lineOwners = [];
+  sourceTrail = [];
   fileName.hidden = true;
   $("source-file").hidden = true;
+  if (sourceContext) {
+    sourceContext.hidden = true;
+    sourceContext.replaceChildren();
+  }
   source.replaceChildren();
   const p = document.createElement("p");
   p.className = "placeholder";
@@ -166,6 +176,7 @@ export function renderFiles(shown = 0) {
   source.classList.remove("scoped");
   fileViews = [];
   fileShown = shown;
+  sourceTrail = [];
   lineOwners = doc.files.map(() => new Map());
   doc.objects.forEach((o, k) => {
     if (o.kind !== "instance" || !o.lines) return;
@@ -193,6 +204,74 @@ export function renderFiles(shown = 0) {
   window.dispatchEvent(new Event("viewer-file"));
 }
 
+/** The document file that anchors the currently displayed level or opened file. */
+function anchorFile() {
+  if (!doc?.files?.length) return 0;
+  const levelFile = doc.levels[current]?.lines?.[0];
+  if (typeof levelFile === "number" && doc.files[levelFile]) return levelFile;
+  if (typeof doc.file === "string") {
+    const index = doc.files.findIndex((f) => f.path === doc.file);
+    if (index >= 0) return index;
+  }
+  return 0;
+}
+
+/** Show a clickable return trail whenever the netlist pane views an included file other than the anchor. */
+function renderSourceContext() {
+  if (!sourceContext) return;
+  if (!doc?.files?.length || !fileViews[fileShown]) {
+    sourceTrail = [];
+    sourceContext.hidden = true;
+    sourceContext.replaceChildren();
+    return;
+  }
+  const anchor = anchorFile();
+  sourceTrail = stepIncludeTrail(sourceTrail, anchor, fileShown, doc.files);
+  if (fileShown === anchor || sourceTrail.length <= 1) {
+    sourceContext.hidden = true;
+    sourceContext.replaceChildren();
+    return;
+  }
+  const parts = [];
+  sourceTrail.forEach((index, pos) => {
+    if (pos > 0) {
+      const sep = document.createElement("span");
+      sep.className = "source-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "›";
+      parts.push(sep);
+    }
+    const label = sourceFileLabel(doc, index);
+    const full = sourcePath(doc, doc.files[index]);
+    if (pos < sourceTrail.length - 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "source-crumb";
+      button.dataset.file = String(index);
+      if (pos === 0) {
+        const back = document.createElement("span");
+        back.className = "source-back";
+        back.setAttribute("aria-hidden", "true");
+        back.textContent = "← ";
+        button.append(back, label);
+      } else {
+        button.textContent = label;
+      }
+      button.title = full;
+      parts.push(button);
+    } else {
+      const currentEl = document.createElement("span");
+      currentEl.className = "source-crumb current";
+      currentEl.setAttribute("aria-current", "page");
+      currentEl.textContent = label;
+      currentEl.title = full;
+      parts.push(currentEl);
+    }
+  });
+  sourceContext.replaceChildren(...parts);
+  sourceContext.hidden = false;
+}
+
 export function showFile(f) {
   if (!fileViews[f]) return;
   if (fileViews[fileShown] && fileShown !== f) fileViews[fileShown].scroll = source.scrollTop;
@@ -204,6 +283,7 @@ export function showFile(f) {
   setText(origin, doc.files[f].name.split(/[\\/]/).pop());
   setAttr(origin, "title", doc.files[f].path);
   refreshEditing();
+  renderSourceContext();
   showEditor(f);
   if (editing) find.close(false);
   if (!editing) fileViews[f].refresh();
@@ -263,6 +343,7 @@ export function scopeSource(i) {
   repaintLines();
   source.classList.toggle("scoped", scope !== null && scope.f === fileShown);
   refreshEditing();
+  renderSourceContext();
   $("source-file").hidden = true;
 }
 
@@ -295,11 +376,29 @@ export function revealDefinition(i) {
   else showFile(0);
 }
 
+sourceContext?.addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-file]");
+  if (!button) return;
+  const target = Number(button.dataset.file);
+  if (!fileViews[target]) return;
+  showFile(target);
+  if (editing) focusEditor();
+  else source.focus({ preventScroll: true });
+});
+
 source.addEventListener("click", (e) => {
   const link = e.target.closest('a[data-include]');
   if (link) {
     e.preventDefault();
-    if (!String(window.getSelection())) navigate({file: Number(link.dataset.include)}, {newWindow: e.shiftKey});
+    if (!String(window.getSelection())) {
+      const target = Number(link.dataset.include);
+      if (e.shiftKey) navigate({ file: target }, { newWindow: true });
+      else if (fileViews[target]) {
+        fileViews[target].scroll = 0;
+        showFile(target);
+        source.focus({ preventScroll: true });
+      }
+    }
     return;
   }
   if (!doc || String(window.getSelection())) return; // selecting text is not a click

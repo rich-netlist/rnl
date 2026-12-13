@@ -23,7 +23,9 @@ for (const platform of ["desktop", "web"]) {
   test.describe(`on the ${platform}`, () => {
     test("C with the panel closed opens a card beside the selection, not modal; the first time it asks for a name, which Skip leaves out", async ({ page, viewer }) => {
       await openClosed(page, viewer, platform);
-      await viewer.click("R2");
+      // The centre now opens the badge. Click the exposed part of the symbol beside it.
+      const right = await viewer.point(122, 0);
+      await page.mouse.click(right.x, right.y);
       await page.keyboard.press("c");
       await expect(float(page)).toBeVisible();
       await expect(float(page)).toHaveAttribute("aria-modal", "false");
@@ -89,6 +91,8 @@ for (const platform of ["desktop", "web"]) {
       await reply.press("Control+Enter");
       await expect.poll(() => ops(viewer)).toEqual([{ op: "reply", to: "c4", text: "moved it" }]);
       await page.keyboard.press("Escape");
+      await expect(float(page)).toBeVisible();
+      await float(page).locator(".comment-close").click();
       await expect(float(page)).toBeHidden();
       await expect(badge).not.toHaveClass(/\bactive\b/);
     });
@@ -121,7 +125,7 @@ for (const platform of ["desktop", "web"]) {
       await composer.getByRole("textbox", { name: "Add a comment…" }).press("Control+Enter");
       await expect.poll(() => ops(viewer)).toEqual([{ op: "add-comment", anchor: "#R1", text: "from the panel" }]);
       await page.locator('#canvas .comment-badge[data-thread="c4"]').click();
-      await expect(float(page)).toBeHidden();
+      await expect(float(page)).toBeVisible();
       await expect(page.locator('#comments-list .comment-card.open[data-thread="c4"]')).toHaveCount(1);
       // the bar's button asks as C does
       await page.locator("#comments-new").click();

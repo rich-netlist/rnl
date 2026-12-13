@@ -24,6 +24,7 @@ pub async fn export_svg(
     library: State<'_, library::Library>,
     solves: State<'_, solve::Solves>,
     auto_include: Option<bool>,
+    include_std: Option<bool>,
     pool: Option<Vec<String>>,
     path: Option<String>,
     name: Option<String>,
@@ -50,6 +51,7 @@ pub async fn export_svg(
     let mut options =
         rnl_view::BuildOptions { formats: formats.unwrap_or_default(), flylines: true, ..Default::default() };
     // Solve > Use Outdated Layouts, as the document shown was read (reading.rs)
+    options.runtime.include_std = include_std.unwrap_or(false);
     options.runtime.ignore_circuit = ignore_circuit.unwrap_or(false);
     if let Some(unit) = &unit {
         options.runtime.bindings = unit.bindings();

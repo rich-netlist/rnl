@@ -13,7 +13,7 @@ import { form, inform, modal } from "./dialog.js";
 import { sourceOpened } from "./pool.js";
 import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
 import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
-import { confirmLeave } from "./editor.js";
+import { confirmLeave, pendingSave } from "./editor.js";
 import { shell } from "./shell.js";
 import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
 import { clearDrawing, fit, notice, showLevel, view } from "./drawing.js";
@@ -23,7 +23,7 @@ import { problemsToCome, renderDiagnostics } from "./problems.js";
 import { noteShown, shownUnchecked } from "./file-checks.js";
 import { startLevel, uncalledRoots } from "./roots.js";
 import { clearSelection, select } from "./selection.js";
-import { endPreview, previewKind, previewOnOpen, previewing, solve, solving } from "./solve.js";
+import { endPreview, previewKind, previewOnOpen, previewing, rebuildingConstraints, solve, solving } from "./solve.js";
 import { levelNamed, namedPath, restorePath, visitView } from "./subcircuits.js";
 import { showModule } from "./module-view.js";
 import { openOnlyRoot, setOpensOnlyRoot, summarizeShown } from "./entry-page.js";
@@ -76,6 +76,8 @@ export async function holdLoading(task) {
  * refreshing a document after a comment write.
  */
 export async function openSource(source, keep, edited, fresh = false, navigation = null, signal = null, confirmed = false, options = {}) {
+  // A reload requested by the save itself must not wait on its own operation.
+  while (!keep && pendingSave) await pendingSave;
   if (!source || loading) return;
   // Initial API level selection is part of its import, not a competing user navigation.
   const operation = signal ? { signal } : beginOpenOperation();
@@ -115,6 +117,8 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     if (options.bound) bindings.set(d, options.bound);
     await progress.stage(options.oneLine ? "reading" : "displaying");
     if (operation.signal.aborted) return;
+    // A solved preview only becomes an edit once this exact rebuild has succeeded and still owns the page.
+    options.acceptSolution?.(d);
     lastSource = source;
     // a visit from the preview of a solve back to the file solved shows the preview again (solve.js)
     const preview = previewOnOpen(source, d, { navigation, edited, fresh });
@@ -170,7 +174,8 @@ export async function openSource(source, keep, edited, fresh = false, navigation
 }
 
 export async function pickAndOpen(kind) {
-  if (loading) return;
+  // Keep the user gesture for the picker. The chosen file can wait in openSource.
+  if (loading && !pendingSave) return;
   const source = await shell.pick(kind);
   if (source) await openChosen(source);
 }
@@ -215,7 +220,7 @@ export async function applyEdits(navigation = null) {
   let d;
   try {
     await progress.stage("reading");
-    d = await readDocument(lastSource, changes(false), progress.setStage, operation.signal);
+    d = await readDocument(lastSource, changes(false), progress.setStage, operation.signal, { constraints: constraintsWanted });
     if (operation.signal.aborted) return false;
     await progress.stage("displaying");
     if (operation.signal.aborted) return false;
@@ -243,6 +248,9 @@ export async function applyEdits(navigation = null) {
       }
     }
   }
+  // Opening Solve mid-read can start a follow-up at open-finished. Keep
+  // that work inside the save so queued commands see the settled document.
+  if (rebuildingConstraints) await rebuildingConstraints;
   if (failed !== null) {
     renderDiagnostics([...doc.diagnostics, { severity: "error", message: m`The changes could not be applied: ${failed}`, file: "", line: 0, col: 0, origin: "" }]);
     setProblems(true);

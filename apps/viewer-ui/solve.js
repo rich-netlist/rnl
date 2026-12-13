@@ -15,20 +15,23 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 // again, not solved again, while the files read are those the solve read (`previewOnOpen`).
 
 import { inform, modal } from "./dialog.js";
-import { changes, unappliedPaths } from "./edits.js";
+import { acceptSolution, changes, solveInputs, unappliedPaths } from "./edits.js";
+import { solutionOf } from "./solve-preview.js";
+import { textHash } from "./file-results.js";
 import { fit } from "./drawing.js";
-import { editing, stopEditing } from "./editor.js";
+import { editing, note, stopEditing } from "./editor.js";
 import { hasConstraints, showConstraints } from "./constraints.js";
 import { currentSource, isLoading, openSource, showBuilt } from "./open.js";
 import { setPane } from "./panels.js";
-import { shell } from "./shell.js";
+import { downloads, shell } from "./shell.js";
 import { progressBegin, progressEnd, progressEvent } from "./solve-progress.js";
 import { noteReport, solverSettings } from "./solve-settings.js";
 import { constraintsWanted, current, doc, setConstraintsWanted } from "./state.js";
-import { revealLine } from "./text.js";
+import { fileShown, refreshSource, revealLine } from "./text.js";
+import { restorePreviewTexts, sourcePath } from "./source-path.js";
 import { oldLevelShown } from "./old-version.js";
 import { $, span } from "./util.js";
-import { sameEntry, sameSource } from "./visit-source.js";
+import { entrySource, sameEntry, sameSource } from "./visit-source.js";
 
 /** What a shell rejects with when the solve was cancelled (rnl_solve::solve::CANCELLED). */
 export const CANCELLED = "the solve was cancelled";
@@ -37,6 +40,7 @@ export const CANCELLED = "the solve was cancelled";
 // file of the document may be shown in place of (`previewOnOpen`), and `files` what the files were when it was solved
 let shown = null;
 let running = false; // whether a solve is under way
+let applying = false;
 let cancelAsked = false; // whether Cancel was pressed since the solve began
 let progressHooked = false;
 let solvingLine = ""; // what the status bar says of the solve under way as it begins
@@ -59,6 +63,23 @@ export function previewShown() {
 
 /** Whether `d` is the Document of the preview of a solve. */
 export const isPreview = (d) => shown !== null && d === shown.doc;
+
+/** Decoration follows the logical row, including when the text pane recycles it. */
+export function previewLine(d, f, n) {
+  return isPreview(d) && !!shown.solution.lines.get(d.files[f].path)?.has(n);
+}
+
+/** A comment write rebuilt the applied text and its preview separately. The shell still holds the old copy. */
+export function replaceCommentPreview(previous, next) {
+  if (!isPreview(previous) || doc !== previous || !sameSource(shown.source, currentSource())) return false;
+  const paths = shown.solution.output;
+  const files = next.files.filter(file => paths.has(file.path));
+  const written = Object.fromEntries(files.map(file => [sourcePath(next, file), file.text]));
+  const solution = solutionOf(next, solveInputs(), written, files.map(file => file.name));
+  solution.complete &&= shown.solution.complete && paths.size === files.length;
+  shown = { ...shown, doc: next, solution, files: filesOf(next), commentsChanged: true };
+  return true;
+}
 
 /** What the files of the document of a reading are, by the outline: each with the hash of its text, and those missing. */
 const filesOf = (d) => (d?.outline ? JSON.stringify([d.outline.files.map((f) => [f.path, f.text_hash]), d.outline.missing]) : null);
@@ -91,15 +112,14 @@ function emptyReport() {
 // and not applied, which a build would drop).
 // A Document that still has none after that, as a package file's has none, is not built again.
 const asked = new WeakSet();
-let rebuilding = false;
+export let rebuildingConstraints = null;
 function ensureConstraints() {
   const source = currentSource();
-  if (rebuilding || !doc || !source || hasConstraints(doc) || asked.has(doc) || isLoading() || shown !== null || editing || unappliedPaths().length > 0) return;
-  rebuilding = true;
+  if (rebuildingConstraints || !doc || !source || hasConstraints(doc) || asked.has(doc) || isLoading() || shown !== null || editing || unappliedPaths().length > 0) return;
   asked.add(doc);
-  openSource(source, true, changes(true)).finally(() => {
+  rebuildingConstraints = openSource(source, true, changes(true)).finally(() => {
     if (doc) asked.add(doc);
-    rebuilding = false;
+    rebuildingConstraints = null;
   });
 }
 window.addEventListener("solve-shown", () => {
@@ -166,10 +186,13 @@ export async function solve({ all = false, respace = false } = {}) {
     if (doc !== before || isLoading()) return;
     const one = file === null ? {} : { file };
     const asked = respace ? { ...taken, timeall: null, respace: true, level, ...one } : { ...taken, level, ...one };
+    const inputs = solveInputs();
     const solved = await shell.solve(given, asked, changes(true));
     if (doc !== before || isLoading() || !sameSource(source, currentSource())) return;
     keepOutline(solved.document, before);
-    shown = { source, report: solved.report, all, respace, doc: solved.document, files: solved.document.outline ? filesOf(before) : null };
+    restorePreviewTexts(solved.document, before, solved.files ?? null);
+    const solution = solutionOf(solved.document, inputs, solved.files, solved.report.files);
+    shown = { source, report: solved.report, all, respace, doc: solved.document, solution, files: solved.document.outline ? filesOf(before) : null };
     noteReport(solved.report);
     showBuilt(solved.document, true);
     // the solved layout can lie outside the view of the netlist as it was
@@ -256,6 +279,74 @@ export async function closePreview() {
   if (await openSource(source, true, changes(true))) fit();
 }
 
+/** Check the underlying files without overlays. Save will check again if they change after Apply. */
+async function stillOnDisk(source, inputs) {
+  if (downloads()) return true;
+  if (!shell.reader) return false;
+  const reader = await shell.reader(source, {});
+  try {
+    const paths = [...inputs.keys()].filter(path => !path.startsWith("<"));
+    const hashes = await reader.hashes(paths);
+    for (const path of paths) {
+      if (hashes.get(path) !== await textHash(inputs.get(path).read)) return false;
+    }
+    return true;
+  } finally {
+    reader.finish(null, false);
+  }
+}
+
+/** Turn the solver's exact output into edits. Rebuild first so a failure leaves both preview and drafts intact. */
+export async function applySolved() {
+  if (!shown || running || applying || isLoading() || modal()) return;
+  const preview = shown;
+  const { inputs, output, complete } = preview.solution;
+  const source = entrySource(preview.source);
+  const title = m("Apply Solve Result");
+  const explain = message => inform({ title, paragraphs: [message] });
+  const stale = m("The netlist has changed since the preview was created. Check your edits and solve again.");
+  if (!previewShown() || !sameSource(preview.source, currentSource())) return explain(m("Return to the solved circuit to apply this preview."));
+  if (!complete) return explain(m("The files in this preview could not be matched to the open netlist. Save a solved copy instead."));
+  if (!output.size) return explain(m("This solve made no changes to the netlist."));
+  const locked = doc.files.some(file => output.has(file.path) && (file.path.startsWith("<") || file.readonly
+    || Object.hasOwn(source.external?.files ?? {}, sourcePath(doc, file))));
+  if (locked || source.readonly || !shell.save || (!downloads() && source.text !== undefined && (output.size > 1 || !output.has(doc.files[0].path)))) {
+    return explain(m("This result includes a read-only file or a file that cannot be saved here. Save a solved copy instead."));
+  }
+  if (unappliedPaths().some(path => output.has(path))) return explain(stale);
+  applying = true;
+  $("preview-apply").disabled = true;
+  try {
+    const current = () => shown === preview && previewShown() && sameSource(preview.source, currentSource()) && !running;
+    const matches = await stillOnDisk(source, inputs);
+    if (!current() || isLoading()) return;
+    if (!matches) return await explain(m("A source file changed or could not be verified. Reload the netlist and solve again."));
+    const edits = { ...changes(true), ...Object.fromEntries(output) };
+    const pane = $("source");
+    const visible = !editing && !$("pane-netlist").hidden ? doc.files[fileShown]?.path : null;
+    const top = pane.scrollTop, left = pane.scrollLeft;
+    const accepted = await openSource(preview.source, true, edits, true, null, null, false, {
+      acceptSolution(rebuilt) {
+        if (!current() || !acceptSolution(inputs, output, rebuilt)) throw new Error(stale);
+      },
+    });
+    if (!accepted) return;
+    // Replacing virtual rows can clamp scrollTop before the new row spacers have been measured.
+    if (visible && visible === doc.files[fileShown]?.path) {
+      pane.scrollTo(left, top);
+      refreshSource();
+    }
+    note(downloads()
+      ? m("Solve result applied. Download each changed file to keep it.")
+      : m("Solve result applied. Use Save to write the changes."));
+  } catch {
+    if (shown === preview) await explain(m("The source files could not be verified. Reload the netlist and solve again."));
+  } finally {
+    applying = false;
+    $("preview-apply").disabled = false;
+  }
+}
+
 /**
  * End the preview without reading anything: the page opens or reads a source again, which shows
  * it as written (open.js).
@@ -297,6 +388,10 @@ export async function saveSolved(encoding = "preserve") {
     return;
   }
   try {
+    if (shown.commentsChanged) {
+      await inform({ title, paragraphs: [m("The saved copy would omit recent comments. Solve again before saving a solved copy.")] });
+      return;
+    }
     const said = await shell.saveSolved(encoding);
     if (said) await inform({ title, paragraphs: [savedSentence(said), m("The files that were opened are unchanged.")] });
   } catch (e) {
@@ -349,6 +444,7 @@ function showPreview(on) {
   $("preview-badge").hidden = !on;
   if (on) refreshPreviewBadge();
   $("preview-close").hidden = !on;
+  $("preview-apply").hidden = !on;
   if (!on && !$("pane-solve").hidden) setPane("netlist");
   if (!on) emptyReport();
   if (on) setPane("solve");
@@ -459,3 +555,4 @@ function renderReport(report) {
 
 $("solve-cancel").addEventListener("click", cancelSolve);
 $("preview-close").addEventListener("click", closePreview);
+$("preview-apply").addEventListener("click", applySolved);

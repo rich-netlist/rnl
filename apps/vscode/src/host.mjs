@@ -58,6 +58,9 @@ export class Host {
   #chosenFiles = new Set();
   #chosenFolders = new Set();
   #manifests = new Map();
+  // A custom editor can be named after the manifest while its editable buffers belong to a unit.
+  #libraries = new Set();
+  #droppedManifest = null;
   #saveTo = null;
   #outputConflict = null;
   #project = null;
@@ -75,8 +78,10 @@ export class Host {
 
   async prepareInitial() {
     if (this.existingGrants) await allowedFile(this.initial, this.roots);
-    else if (await readManifest(this.initial)) this.roots.allowOne(this.initial);
-    else await this.roots.openFile(this.initial);
+    else if (await readManifest(this.initial)) {
+      this.#libraries.add(this.initial);
+      this.roots.allowOne(this.initial);
+    } else await this.roots.openFile(this.initial);
     await this.watcher.watch(this.initial);
   }
 
@@ -232,6 +237,7 @@ export class Host {
         const readFile = this.#read.get(at);
         const prior = readFile?.writable ? readFile.file : null;
         if (!prior || seen.has(prior)) throw new Refused(`${name} was not read as a writable file of this document`);
+        if (this.#libraries.has(prior)) throw new Refused("cannot save a netlist over a library manifest");
         const now = await canonical(at);
         if (!now && !overwrite) { changed.push(name); continue; }
         if (now !== prior || await this.roots.check(at, true) !== prior) throw new Refused(`${name} moved or was removed; use Save As to keep the edits`);
@@ -248,6 +254,9 @@ export class Host {
       const newOnly = body.newOnly === true;
       const grant = nativeDestination ? null : this.#saveTo;
       const to = nativeDestination ? await destination(nativeDestination, this.roots) : await this.chosenDestination(body.to, newOnly);
+      if (this.#libraries.size && this.#libraries.has(await canonical(to) ?? to)) {
+        throw new Refused("cannot save a netlist over a library manifest");
+      }
       const preserve = body.text === undefined || !["utf8", "utf-8"].includes(body.encoding);
       const original = body.source && preserve ? (await readRegular(await this.readable(absolute(body.source)))).bytes : null;
       const output = body.text === undefined && nativeDestination && original ? original : encode(original, body.text, body.encoding);
@@ -394,7 +403,9 @@ export class Host {
           return { value: null };
         case "drop": {
           const file = droppedFile(message.list);
-          return { value: file ? pagePath(await allowedFile(file, this.roots)) : null };
+          const real = file && await allowedFile(file, this.roots);
+          this.#droppedManifest = real && /\.json$/i.test(real) ? real : null;
+          return { value: real ? pagePath(real) : null };
         }
         case "initial-session": {
           const value = this.startupSession;
@@ -459,10 +470,13 @@ export class Host {
         return { path: pagePath(await this.agentPath(body?.path, body?.kind)) };
       case "POST /api/library":
       case "POST /api/manifest": {
-        const at = await this.manifestAsked(body?.path);
+        const dropped = url.pathname === "/api/library" && this.#droppedManifest === absolute(body?.path);
+        if (dropped) this.#droppedManifest = null;
+        const at = dropped ? await allowedFile(absolute(body.path), this.roots) : await this.manifestAsked(body?.path);
         const manifest = at ? await readManifest(at) : null;
         if (url.pathname === "/api/manifest") return { text: manifest?.text ?? null };
-        return { library: manifest ? await openManifest(this.core, this.roots, at, manifest) : null };
+        if (manifest) this.#libraries.add(at);
+        return { library: manifest ? await openManifest(this.core, this.roots, at, manifest, { dropped }) : null };
       }
       case "POST /api/library-folder": {
         const dir = await this.folderAsked(body?.dir);

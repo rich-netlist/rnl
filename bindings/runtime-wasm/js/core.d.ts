@@ -660,6 +660,8 @@ export interface Core {
   symbols(request: (Request & { symbols: string }) | string): FileSymbols;
   /** Write the ops and build them. A refusal throws EditError with a code and host diagnostics. */
   write(request: WriteRequest | string): Written;
+  /** The entry text ready to save, with the package selected by include_std (16.3). */
+  prepareSave(request: Request): string;
   /**
    * Replace the records of a level of a netlist that has records already, in the file that holds the
    * level, and give that file's new text. Throws an Error when it refuses, with a message that begins
@@ -708,6 +710,7 @@ export interface Core {
   respond(
     request:
       | Request
+      | (Request & { prepare_save: true })
       | WriteRequest
       | ReplaceRecordsRequest
       | EditCommentsRequest
@@ -729,6 +732,7 @@ export interface Core {
     | { symbols: FileSymbols }
     | { snapshot: Snapshot }
     | { written: Written }
+    | { prepared: string }
     | { replaced: Replaced }
     | { commented: Commented }
     | { comment_file: string }

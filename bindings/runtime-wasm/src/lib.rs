@@ -43,6 +43,9 @@ use serde::{Deserialize, Serialize};
 /// frontend can ask for options an older core does not have yet.
 #[derive(Deserialize, Debug)]
 pub struct Request {
+    /// Return only the entry text ready for an explicit save (16.3).
+    #[serde(default)]
+    pub prepare_save: bool,
     /// Optional inspection SVG export; geometry is always available in the Document.
     #[serde(default)]
     pub overlays: Option<rnl_view::OverlayOptions>,
@@ -495,6 +498,8 @@ pub enum Response {
     Snapshot(Box<Snapshot>),
     /// The netlist a [`WriteRequest`] wrote, and its Document.
     Written(Box<Written>),
+    /// The entry text ready to save, including any standard package selected by the setting.
+    Prepared(String),
     /// The file a [`ReplaceRequest`] replaced the records of a level in.
     Replaced(Box<Replaced>),
     /// The file a [`CommentRequest`] changed the comments of.
@@ -545,135 +550,213 @@ thread_local! {
     static CACHE: RefCell<rnl_view::ReadingCache> = RefCell::new(rnl_view::ReadingCache::new());
 }
 
+fn invalid_request(e: serde_json::Error) -> Response {
+    Response::Error(format!("the request is not valid: {e}"))
+}
+
 /// Answer a request given as JSON: a write when it has a `write` field, a replace when it has a
 /// `replace_records` field, a comment change when it has an `edit_comments` field, a comment file
 /// when it has a `comment_file` field, a catalog when it has a `catalog` field, drawings when it has a
 /// `drawings` field, the formats when it has a `formats` field and no `entry`, else a build.
 pub fn respond(request: &[u8]) -> Response {
-    let invalid = |e: serde_json::Error| Response::Error(format!("the request is not valid: {e}"));
     let value: serde_json::Value = match serde_json::from_slice(request) {
         Ok(v) => v,
-        Err(e) => return invalid(e),
+        Err(e) => return invalid_request(e),
     };
     if value.get("library").is_some() {
-        #[derive(Deserialize)]
-        struct Update {
-            library: Query,
-            #[serde(default)]
-            pool: Vec<String>,
-            #[serde(default)]
-            files: BTreeMap<String, String>,
-            /// The formats set for files by path, as a build's ([`Request::formats`]).
-            #[serde(default)]
-            formats: BTreeMap<String, String>,
-        }
-        #[derive(Deserialize)]
-        struct Query {
-            #[serde(default)]
-            reload: bool,
-            #[serde(default)]
-            refresh: Vec<String>,
-        }
-        return match serde_json::from_value::<Update>(value) {
-            Ok(update) => {
-                let files = MemoryProvider {
-                    files: update.files.into_iter().map(|(p, t)| (normalize(&p), t)).collect(),
-                    ..MemoryProvider::default()
-                };
-                let pool: Vec<_> = update.pool.iter().map(|p| normalize(p)).collect();
-                let files = rnl_runtime::source::FilePool { files: &files, paths: &pool };
-                Response::Library(LIBRARY.with(|index| {
-                    let mut index = index.borrow_mut();
-                    index.set_formats(update.formats);
-                    index.invalidate(&update.library.refresh);
-                    index.update(&pool, &files, update.library.reload)
-                }))
-            }
-            Err(e) => invalid(e),
-        };
+        return respond_library(value);
     }
     if value.get("write").is_some() {
-        return match serde_json::from_value(value) {
-            Ok(w) => write(w),
-            Err(e) => Response::EditError {
-                error: format!("the request is not valid: {e}"),
-                code: rnl_runtime::diag::codes::EDIT_FIELD_INVALID.number(),
-                name: rnl_runtime::diag::codes::EDIT_FIELD_INVALID.name(),
-                diagnostics: Vec::new(),
-            },
-        };
+        return respond_write(value);
     }
     if value.get("replace_records").is_some() {
-        return match serde_json::from_value(value) {
-            Ok(r) => replace_records(r),
-            Err(e) => invalid(e),
-        };
+        return respond_replace(value);
     }
     if value.get("edit_comments").is_some() {
-        return match serde_json::from_value(value) {
-            Ok(c) => edit_comments(c),
-            Err(e) => edit_invalid(e),
-        };
+        return respond_comments(value);
     }
     if value.get("comment_file").is_some() {
-        return match serde_json::from_value::<CommentFileRequest>(value) {
-            Ok(c) => match rnl_edit::comments::comment_file(&c.comment_file.source, &c.comment_file.dialect) {
-                Ok(text) => Response::CommentFile(text),
-                Err(e) => failed(e),
-            },
-            Err(e) => edit_invalid(e),
-        };
+        return respond_comment_file(value);
     }
     if value.get("catalog").is_some() {
-        return match serde_json::from_value(value) {
-            Ok(c) => catalog(c),
-            Err(e) => invalid(e),
-        };
+        return respond_catalog(value);
     }
     if value.get("drawings").is_some() {
-        return match serde_json::from_value::<DrawingsRequest>(value) {
-            Ok(d) => drawings(d.drawings),
-            Err(e) => invalid(e),
-        };
+        return respond_drawings(value);
     }
     if value.get("bundled").is_some() && value.get("entry").is_none() {
         return Response::Bundled(rnl_view::bundled_listed());
     }
     if value.get("folders").is_some() && value.get("entry").is_none() {
-        return match serde_json::from_value::<FoldersRequest>(value) {
-            Ok(f) => {
-                Response::Folders(rnl_view::folder::folders_listing(&f.folders.paths, rnl_view::folder::INCLUDE_FOLDER))
-            }
-            Err(e) => invalid(e),
-        };
+        return respond_folders(value);
     }
     if value.get("path_listing").is_some() && value.get("entry").is_none() {
-        return match serde_json::from_value::<PathListingRequest>(value) {
-            Ok(p) => {
-                let p = p.path_listing;
-                Response::PathListing(rnl_view::path_folder::path_listing(&p.dir, &p.paths, p.subfolders))
-            }
-            Err(e) => invalid(e),
-        };
+        return respond_path_listing(value);
     }
     // a build sets formats too: a request for the list has no entry
     if value.get("formats").is_some() && value.get("entry").is_none() {
-        return match serde_json::from_value::<FormatsRequest>(value) {
-            Ok(f) => {
-                let detected = f
-                    .formats
-                    .detect
-                    .iter()
-                    .map(|(p, t)| (p.clone(), rnl_view::detect_format(p, t).to_string()))
-                    .collect();
-                Response::Formats(Box::new(FormatList { list: rnl_view::formats(), detected }))
-            }
-            Err(e) => invalid(e),
-        };
+        return respond_formats(value);
     }
-    let request: Request = match serde_json::from_value(value) {
+    respond_request(value)
+}
+
+#[inline(never)]
+fn respond_library(value: serde_json::Value) -> Response {
+    #[derive(Deserialize)]
+    struct Update {
+        library: Query,
+        #[serde(default)]
+        pool: Vec<String>,
+        #[serde(default)]
+        files: BTreeMap<String, String>,
+        /// The formats set for files by path, as a build's ([`Request::formats`]).
+        #[serde(default)]
+        formats: BTreeMap<String, String>,
+    }
+    #[derive(Deserialize)]
+    struct Query {
+        #[serde(default)]
+        reload: bool,
+        #[serde(default)]
+        refresh: Vec<String>,
+    }
+    match serde_json::from_value::<Update>(value) {
+        Ok(update) => {
+            let files = MemoryProvider {
+                files: update.files.into_iter().map(|(p, t)| (normalize(&p), t)).collect(),
+                ..MemoryProvider::default()
+            };
+            let pool: Vec<_> = update.pool.iter().map(|p| normalize(p)).collect();
+            let files = rnl_runtime::source::FilePool { files: &files, paths: &pool };
+            Response::Library(LIBRARY.with(|index| {
+                let mut index = index.borrow_mut();
+                index.set_formats(update.formats);
+                index.invalidate(&update.library.refresh);
+                index.update(&pool, &files, update.library.reload)
+            }))
+        }
+        Err(e) => invalid_request(e),
+    }
+}
+
+#[inline(never)]
+fn respond_write(value: serde_json::Value) -> Response {
+    match serde_json::from_value(value) {
+        Ok(w) => write(w),
+        Err(e) => Response::EditError {
+            error: format!("the request is not valid: {e}"),
+            code: rnl_runtime::diag::codes::EDIT_FIELD_INVALID.number(),
+            name: rnl_runtime::diag::codes::EDIT_FIELD_INVALID.name(),
+            diagnostics: Vec::new(),
+        },
+    }
+}
+
+#[inline(never)]
+fn respond_replace(value: serde_json::Value) -> Response {
+    match serde_json::from_value(value) {
+        Ok(r) => replace_records(r),
+        Err(e) => invalid_request(e),
+    }
+}
+
+#[inline(never)]
+fn respond_comments(value: serde_json::Value) -> Response {
+    match serde_json::from_value(value) {
+        Ok(c) => edit_comments(c),
+        Err(e) => edit_invalid(e),
+    }
+}
+
+#[inline(never)]
+fn respond_comment_file(value: serde_json::Value) -> Response {
+    match serde_json::from_value::<CommentFileRequest>(value) {
+        Ok(c) => match rnl_edit::comments::comment_file(&c.comment_file.source, &c.comment_file.dialect) {
+            Ok(text) => Response::CommentFile(text),
+            Err(e) => failed(e),
+        },
+        Err(e) => edit_invalid(e),
+    }
+}
+
+#[inline(never)]
+fn respond_catalog(value: serde_json::Value) -> Response {
+    match serde_json::from_value(value) {
+        Ok(c) => catalog(c),
+        Err(e) => invalid_request(e),
+    }
+}
+
+#[inline(never)]
+fn respond_drawings(value: serde_json::Value) -> Response {
+    match serde_json::from_value::<DrawingsRequest>(value) {
+        Ok(d) => drawings(d.drawings),
+        Err(e) => invalid_request(e),
+    }
+}
+
+#[inline(never)]
+fn respond_folders(value: serde_json::Value) -> Response {
+    match serde_json::from_value::<FoldersRequest>(value) {
+        Ok(f) => {
+            Response::Folders(rnl_view::folder::folders_listing(&f.folders.paths, rnl_view::folder::INCLUDE_FOLDER))
+        }
+        Err(e) => invalid_request(e),
+    }
+}
+
+#[inline(never)]
+fn respond_path_listing(value: serde_json::Value) -> Response {
+    match serde_json::from_value::<PathListingRequest>(value) {
+        Ok(p) => {
+            let p = p.path_listing;
+            Response::PathListing(rnl_view::path_folder::path_listing(&p.dir, &p.paths, p.subfolders))
+        }
+        Err(e) => invalid_request(e),
+    }
+}
+
+#[inline(never)]
+fn respond_formats(value: serde_json::Value) -> Response {
+    match serde_json::from_value::<FormatsRequest>(value) {
+        Ok(f) => {
+            let detected =
+                f.formats.detect.iter().map(|(p, t)| (p.clone(), rnl_view::detect_format(p, t).to_string())).collect();
+            Response::Formats(Box::new(FormatList { list: rnl_view::formats(), detected }))
+        }
+        Err(e) => invalid_request(e),
+    }
+}
+
+struct PreparedRequest {
+    entry: String,
+    files: rnl_view::Opened,
+    options: Box<BuildOptions>,
+    prepare_save: bool,
+    forget: bool,
+    hints_of: Option<String>,
+    rest_of: Option<String>,
+    outline: bool,
+    symbols: Option<String>,
+    file: Option<String>,
+    parts: Option<PartsRequest>,
+    cache: bool,
+    lazy_unplaced: bool,
+    spans: bool,
+    texts: bool,
+    overlays: Option<rnl_view::OverlayOptions>,
+}
+
+#[inline(never)]
+fn parse_request(value: serde_json::Value) -> Result<Box<Request>, serde_json::Error> {
+    serde_json::from_value(value).map(Box::new)
+}
+
+#[inline(never)]
+fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Response> {
+    let request = match parse_request(value) {
         Ok(r) => r,
-        Err(e) => return invalid(e),
+        Err(e) => return Err(invalid_request(e)),
     };
     #[cfg(feature = "test-panic")]
     if let Some(message) = &request.panic {
@@ -687,6 +770,7 @@ pub fn respond(request: &[u8]) -> Response {
             kept.push(Vec::with_capacity(1 << 30));
         }
     }
+    let request = *request;
     // the files as every build and solve of a frontend reads them, with the index of the Library kept between builds
     let workspace = rnl_view::RequestFiles {
         files: request.files,
@@ -698,13 +782,13 @@ pub fn respond(request: &[u8]) -> Response {
         library_edits: request.library_edits,
     };
     let files = LIBRARY.with(|index| workspace.open_kept(&request.formats, &mut index.borrow_mut()));
-    let options = BuildOptions {
+    let options = Box::new(BuildOptions {
         dialect: request.dialect,
         formats: request.formats,
         runtime: Options {
             std: request.std,
             include_std: request.include_std,
-            std_version: request.std_version.clone(),
+            std_version: request.std_version,
             bindings: request.bindings.into_iter().map(Into::into).collect(),
             leaves: request.leaves,
             ignore_circuit: request.ignore_circuit,
@@ -717,111 +801,244 @@ pub fn respond(request: &[u8]) -> Response {
         status: request.status,
         constraints: request.constraints,
         bind: request.bind,
+    });
+    Ok(Box::new(PreparedRequest {
+        entry: request.entry,
+        files,
+        options,
+        prepare_save: request.prepare_save,
+        forget: request.forget,
+        hints_of: request.hints_of,
+        rest_of: request.rest_of,
+        outline: request.outline,
+        symbols: request.symbols,
+        file: request.file,
+        parts: request.parts,
+        cache: request.cache,
+        lazy_unplaced: request.lazy_unplaced,
+        spans: request.spans,
+        texts: request.texts,
+        overlays: request.overlays,
+    }))
+}
+
+fn respond_request(value: serde_json::Value) -> Response {
+    let request = match prepare_request(value) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
+    if request.prepare_save {
+        return respond_prepare_save(&request.entry, &request.files, &request.options);
+    }
     if request.forget {
         CACHE.with(|cache| cache.borrow_mut().clear());
     }
     if let Some(file) = &request.hints_of {
-        let hints = CACHE
-            .with(|cache| rnl_view::file_hints_cached(&request.entry, file, &files, &options, &mut cache.borrow_mut()));
-        return match hints {
-            Ok(h) => Response::Hints(Box::new(h)),
-            Err(e) => Response::Error(e),
-        };
+        return respond_hints(&request.entry, file, &request.files, &request.options);
     }
     if let Some(file) = &request.rest_of {
-        let rest = CACHE
-            .with(|cache| rnl_view::file_rest_cached(&request.entry, file, &files, &options, &mut cache.borrow_mut()));
-        return match rest {
-            Ok(r) => Response::Rest(Box::new(r)),
-            Err(e) => Response::Error(e),
-        };
+        return respond_rest(&request.entry, file, &request.files, &request.options);
     }
     if request.outline {
-        let outline = if request.cache {
-            CACHE.with(|cache| rnl_view::outline_cached(&request.entry, &files, &options, &mut cache.borrow_mut()))
-        } else {
-            rnl_view::outline(&request.entry, &files, &options)
-        };
-        return match outline {
-            Ok(o) => Response::Outline(Box::new(o)),
-            Err(e) => Response::Error(e),
-        };
+        return respond_outline(&request.entry, request.cache, &request.files, &request.options);
     }
     if let Some(file) = &request.symbols {
-        return match rnl_view::symbols(&request.entry, file, &files, &options) {
-            Ok(s) => Response::Symbols(Box::new(s)),
-            Err(e) => Response::Error(e),
-        };
+        return respond_symbols(&request.entry, file, &request.files, &request.options);
     }
     if let Some(file) = &request.file {
-        let built = match (request.cache, request.lazy_unplaced) {
-            (true, true) => CACHE.with(|cache| {
-                rnl_view::build_file_drawn_cached(&request.entry, file, &files, &options, &mut cache.borrow_mut())
-                    .map(|(f, d)| (f, Some(d)))
-            }),
-            (true, false) => CACHE.with(|cache| {
-                rnl_view::build_file_cached(&request.entry, file, &files, &options, &mut cache.borrow_mut())
-                    .map(|f| (f, None))
-            }),
-            (false, true) => {
-                rnl_view::build_file_drawn(&request.entry, file, &files, &options).map(|(f, d)| (f, Some(d)))
-            }
-            (false, false) => rnl_view::build_file(&request.entry, file, &files, &options).map(|f| (f, None)),
-        };
-        return match built {
-            Ok((mut f, drawn)) => {
-                if let Some(o) = &request.overlays {
-                    if let Err(e) = rnl_view::overlays::apply(&mut f.document, o) {
-                        return Response::Error(e);
-                    }
-                }
-                if let Some(drawn) = drawn {
-                    DRAWN.with(|slot| *slot.borrow_mut() = Some(drawn));
-                }
-                // a smaller answer, when asked for: the spans kept for rest_of, the texts left to the frontend
-                if !request.spans && request.cache {
-                    CACHE.with(|cache| cache.borrow_mut().keep_spans(&mut f));
-                }
-                if !request.texts {
-                    rnl_view::leave_out_texts(&mut f);
-                }
-                Response::File(Box::new(f))
-            }
-            Err(e) => Response::Error(e),
-        };
+        return respond_file(
+            &request.entry,
+            file,
+            &request.files,
+            &request.options,
+            request.cache,
+            request.lazy_unplaced,
+            request.spans,
+            request.texts,
+            request.overlays.as_ref(),
+        );
     }
     if let Some(p) = request.parts {
-        let parts = Parts { drawing: p.drawing, host: p.host, model: p.model };
-        return match rnl_view::snapshot(&request.entry, &files, &options, parts) {
-            Ok(mut s) => {
-                if let (Some(d), Some(o)) = (&mut s.drawing, &request.overlays) {
-                    if let Err(e) = rnl_view::overlays::apply(d, o) {
-                        return Response::Error(e);
-                    }
-                }
-                Response::Snapshot(Box::new(s))
-            }
-            Err(e) => Response::Error(e),
-        };
+        return respond_snapshot(&request.entry, &request.files, &request.options, p, request.overlays.as_ref());
     }
     if request.lazy_unplaced {
-        return match rnl_view::build_drawn(&request.entry, &files, &options) {
-            Ok((mut d, drawn)) => {
-                if let Some(o) = &request.overlays {
-                    if let Err(e) = rnl_view::overlays::apply(&mut d, o) {
-                        return Response::Error(e);
-                    }
-                }
-                DRAWN.with(|slot| *slot.borrow_mut() = Some(drawn));
-                Response::Document(Box::new(d))
-            }
-            Err(e) => Response::Error(e),
-        };
+        return respond_build_drawn(&request.entry, &request.files, &request.options, request.overlays.as_ref());
     }
-    match rnl_view::build(&request.entry, &files, &options) {
+    respond_build(&request.entry, &request.files, &request.options, request.overlays.as_ref())
+}
+
+#[inline(never)]
+fn respond_prepare_save(entry: &str, files: &dyn rnl_runtime::source::Provider, options: &BuildOptions) -> Response {
+    let reading = rnl_edit::replace::Reading {
+        entry,
+        dialect: options.dialect.as_deref(),
+        formats: &options.formats,
+        options: &options.runtime,
+    };
+    match rnl_edit::replace::prepare_save(&reading, files) {
+        Ok(text) => Response::Prepared(text),
+        Err(e) => failed(e),
+    }
+}
+
+#[inline(never)]
+fn respond_hints(
+    entry: &str,
+    file: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+) -> Response {
+    let hints = CACHE.with(|cache| rnl_view::file_hints_cached(entry, file, files, options, &mut cache.borrow_mut()));
+    match hints {
+        Ok(h) => Response::Hints(Box::new(h)),
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[inline(never)]
+fn respond_rest(
+    entry: &str,
+    file: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+) -> Response {
+    let rest = CACHE.with(|cache| rnl_view::file_rest_cached(entry, file, files, options, &mut cache.borrow_mut()));
+    match rest {
+        Ok(r) => Response::Rest(Box::new(r)),
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[inline(never)]
+fn respond_outline(
+    entry: &str,
+    cache: bool,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+) -> Response {
+    let outline = if cache {
+        CACHE.with(|cache| rnl_view::outline_cached(entry, files, options, &mut cache.borrow_mut()))
+    } else {
+        rnl_view::outline(entry, files, options)
+    };
+    match outline {
+        Ok(o) => Response::Outline(Box::new(o)),
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[inline(never)]
+fn respond_symbols(
+    entry: &str,
+    file: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+) -> Response {
+    match rnl_view::symbols(entry, file, files, options) {
+        Ok(s) => Response::Symbols(Box::new(s)),
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn respond_file(
+    entry: &str,
+    file: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+    cache: bool,
+    lazy_unplaced: bool,
+    spans: bool,
+    texts: bool,
+    overlays: Option<&rnl_view::OverlayOptions>,
+) -> Response {
+    let built = match (cache, lazy_unplaced) {
+        (true, true) => CACHE.with(|cache| {
+            rnl_view::build_file_drawn_cached(entry, file, files, options, &mut cache.borrow_mut())
+                .map(|(f, d)| (f, Some(d)))
+        }),
+        (true, false) => CACHE.with(|cache| {
+            rnl_view::build_file_cached(entry, file, files, options, &mut cache.borrow_mut()).map(|f| (f, None))
+        }),
+        (false, true) => rnl_view::build_file_drawn(entry, file, files, options).map(|(f, d)| (f, Some(d))),
+        (false, false) => rnl_view::build_file(entry, file, files, options).map(|f| (f, None)),
+    };
+    match built {
+        Ok((mut f, drawn)) => {
+            if let Some(o) = overlays {
+                if let Err(e) = rnl_view::overlays::apply(&mut f.document, o) {
+                    return Response::Error(e);
+                }
+            }
+            if let Some(drawn) = drawn {
+                DRAWN.with(|slot| *slot.borrow_mut() = Some(drawn));
+            }
+            // a smaller answer, when asked for: the spans kept for rest_of, the texts left to the frontend
+            if !spans && cache {
+                CACHE.with(|cache| cache.borrow_mut().keep_spans(&mut f));
+            }
+            if !texts {
+                rnl_view::leave_out_texts(&mut f);
+            }
+            Response::File(Box::new(f))
+        }
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[inline(never)]
+fn respond_snapshot(
+    entry: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+    p: PartsRequest,
+    overlays: Option<&rnl_view::OverlayOptions>,
+) -> Response {
+    let parts = Parts { drawing: p.drawing, host: p.host, model: p.model };
+    match rnl_view::snapshot(entry, files, options, parts) {
+        Ok(mut s) => {
+            if let (Some(d), Some(o)) = (&mut s.drawing, overlays) {
+                if let Err(e) = rnl_view::overlays::apply(d, o) {
+                    return Response::Error(e);
+                }
+            }
+            Response::Snapshot(Box::new(s))
+        }
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[inline(never)]
+fn respond_build_drawn(
+    entry: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+    overlays: Option<&rnl_view::OverlayOptions>,
+) -> Response {
+    match rnl_view::build_drawn(entry, files, options) {
+        Ok((mut d, drawn)) => {
+            if let Some(o) = overlays {
+                if let Err(e) = rnl_view::overlays::apply(&mut d, o) {
+                    return Response::Error(e);
+                }
+            }
+            DRAWN.with(|slot| *slot.borrow_mut() = Some(drawn));
+            Response::Document(Box::new(d))
+        }
+        Err(e) => Response::Error(e),
+    }
+}
+
+#[inline(never)]
+fn respond_build(
+    entry: &str,
+    files: &dyn rnl_runtime::source::Provider,
+    options: &BuildOptions,
+    overlays: Option<&rnl_view::OverlayOptions>,
+) -> Response {
+    match rnl_view::build(entry, files, options) {
         Ok(mut d) => {
-            if let Some(o) = &request.overlays {
+            if let Some(o) = overlays {
                 if let Err(e) = rnl_view::overlays::apply(&mut d, o) {
                     return Response::Error(e);
                 }
@@ -833,6 +1050,7 @@ pub fn respond(request: &[u8]) -> Response {
 }
 
 /// The drawings of the objects a request names, from the last build that kept them.
+#[inline(never)]
 fn drawings(query: DrawingsQuery) -> Response {
     DRAWN.with(|slot| match slot.borrow().as_ref() {
         None => Response::Error("no build has kept drawings: build with lazy_unplaced first".to_string()),
@@ -844,6 +1062,7 @@ fn drawings(query: DrawingsQuery) -> Response {
 }
 
 /// Write, then build what was written as the entry, among the request's files.
+#[inline(never)]
 fn write(request: WriteRequest) -> Response {
     let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
     let mut files = MemoryProvider { files, package_dirs: request.package_dirs, search_paths: request.search_paths };
@@ -899,6 +1118,7 @@ fn write(request: WriteRequest) -> Response {
 }
 
 /// Replace the records of a level in the file that holds it, with the records the request gives.
+#[inline(never)]
 fn replace_records(request: ReplaceRequest) -> Response {
     let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
     let files = MemoryProvider { files, package_dirs: request.package_dirs, search_paths: request.search_paths };
@@ -929,6 +1149,7 @@ fn replace_records(request: ReplaceRequest) -> Response {
 }
 
 /// Make one change to the comments of the request's entry, with the caller's time and seed.
+#[inline(never)]
 fn edit_comments(request: CommentRequest) -> Response {
     let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
     let files = MemoryProvider { files, package_dirs: request.package_dirs, search_paths: request.search_paths };
@@ -986,6 +1207,7 @@ fn edit_invalid(e: serde_json::Error) -> Response {
 }
 
 /// List the packages a catalog request asks for.
+#[inline(never)]
 fn catalog(request: CatalogRequest) -> Response {
     let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
     let files = MemoryProvider { files, package_dirs: request.package_dirs, ..MemoryProvider::default() };
@@ -1216,6 +1438,31 @@ C1 a 0 1p
             assert_eq!(error["line"], 3, "{v}");
             assert!(error["message"].as_str().unwrap().contains("`rnl upgrade`"), "{v}");
         }
+    }
+
+    #[test]
+    fn prepare_save_pins_only_the_missing_main_reference() {
+        let text = "* example\r\nR1 a 0 1k\n.end";
+        let mut request = json!({"prepare_save":true, "entry":"a.sp", "files":{"a.sp":text}});
+        assert_eq!(answer(request.clone())["prepared"], text);
+        request["include_std"] = json!(true);
+        let prepared = answer(request.clone())["prepared"].as_str().unwrap().to_owned();
+        assert!(prepared.contains(r#"@USE-PACKAGE(name="rnl-std-all", version="0.4")"#), "{prepared}");
+        assert!(prepared.starts_with("* example\r\n") && prepared.ends_with("R1 a 0 1k\n.end"));
+        request["files"]["a.sp"] = json!(prepared);
+        assert_eq!(answer(request.clone())["prepared"], prepared);
+        for reference in [r#"@USE-PACKAGE(name="rnl-std-all") {}"#, r#"@USE-PACKAGE(name="rnl-std-all",version="0.4")"#]
+        {
+            let header = format!("* title\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); {reference} }}\n");
+            request["files"]["a.sp"] = json!(header);
+            assert_eq!(answer(request.clone())["prepared"], header);
+            let parent = "* title\n.include child.inc\n.end\n";
+            request["files"] = json!({"a.sp":parent,"child.inc":header});
+            assert_eq!(answer(request.clone())["prepared"], parent);
+        }
+        request["files"] = json!({"a.sp":text});
+        request["std"] = json!(false);
+        assert_eq!(answer(request)["prepared"], text);
     }
 
     #[test]

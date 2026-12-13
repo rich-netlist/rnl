@@ -108,6 +108,8 @@ export interface CoreWorker {
   symbols(request: Request & { symbols: string }): Promise<FileSymbols>;
   /** Write and build. Refusals reject with EditError, carrying a code and host diagnostics. */
   write(request: WriteRequest): Promise<Written>;
+  /** The entry text ready to save, with the package selected by include_std (16.3). */
+  prepareSave(request: Request): Promise<string>;
   /**
    * Replace the records of a level of a netlist that has records already, in the file that holds the
    * level: the path of that file and its new text. Rejects with the core's message, which begins with
