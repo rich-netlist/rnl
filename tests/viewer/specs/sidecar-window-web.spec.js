@@ -1,5 +1,6 @@
 // Keep a review with its own netlist even when Files lists a newer upload at the same path.
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { expect, test } from "../viewer.js";
 
 test.skip(!process.env.RNL_WEB_URL, "the web site is not built");
@@ -152,3 +153,75 @@ test("a transferred Include review can still be excluded in the child window", a
     await expect.poll(() => child.evaluate(async () => (await import("./comment-files.js")).commentTarget()?.exists)).toBe(false);
   } finally { await child.close(); }
 });
+
+async function checkedProject(page, saved) {
+  await page.waitForFunction(async () => !(await import("./open.js")).isLoading() && !(await import("./pool.js")).isLibraryChanging());
+  await page.evaluate(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true });
+    window.viewer.command("save-project");
+  });
+  await page.getByRole("dialog").waitFor({ timeout: 5000 });
+  const pending = page.waitForEvent("download", { timeout: 7000 });
+  await page.getByRole("dialog").getByRole("button", { name: "Download", exact: true }).click();
+  await (await pending).saveAs(saved);
+  const files = JSON.parse(execFileSync("python", ["-c",
+    "import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(json.dumps({p:z.read(p).decode('utf-8-sig') for p in z.namelist()}))",
+    saved], { encoding: "utf8" }));
+  const { entry } = JSON.parse(files["rnl-project.json"]);
+  expect(files[entry]).toContain("R1 a 0 99k");
+  expect.soft(files[entry + ".comment.rnl"]).toBeUndefined();
+
+  await page.goto(process.env.RNL_WEB_URL + "/index.html");
+  const pick = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.locator('[data-id="open-project"]').click();
+  await (await pick).setFiles(saved);
+  await page.waitForFunction(() => window.viewer.doc?.files[0]?.text.includes("99k") && !document.body.classList.contains("busy"));
+  const found = await page.evaluate(async () => {
+    const comments = await import("./comment-files.js");
+    await comments.refreshCommentFiles();
+    return comments.commentFiles().files;
+  });
+  expect.soft(found).toEqual([]);
+  if (found.length) {
+    await page.locator("#comment-bar").getByRole("button", { name: "Open Comment File" }).click();
+    await page.waitForFunction(() => window.viewer.doc.files[0].name.endsWith(".comment.rnl") && !document.body.classList.contains("busy"));
+  }
+  const savedReview = await post(page, "second on 99k", !found.length);
+  expect(savedReview).toContain("second on 99k");
+  expect(savedReview).not.toContain("A 1k only");
+}
+
+for (const kind of ["created", "paired", "borrowed"]) {
+  test("New Window exports B without A's " + kind + " review and reopens it for commenting", async ({ page }, info) => {
+    if (kind === "created") {
+      await open(page, "1k");
+      expect(await post(page, "A 1k only", true)).toContain("A 1k only");
+    } else {
+      const reviewed = input(side, review.buffer.toString() + '* @RNL(type="comment", id="memo", text="A 1k only") {}\n');
+      await page.locator("#include-input").setInputFiles(kind === "paired" ? [main("1k"), reviewed] : reviewed);
+      await expect(page.locator('.pool-row[data-path="/main.sp.comment.rnl"]')).toHaveCount(1);
+      if (kind === "borrowed") {
+        await open(page, "1k");
+        await expect(page.locator("#comment-bar")).toContainText("has comments");
+      }
+      await openRow(page);
+      await back(page);
+    }
+    await open(page, "99k");
+    const provenance = (tab) => tab.evaluate(async () => {
+      const { poolSnapshot } = await import("./pool.js");
+      const { commentOwner } = await import("./shells/web.js");
+      const item = poolSnapshot().find((item) => item.path === "/main.sp.comment.rnl");
+      const source = commentOwner(item.source) ?? item.source;
+      return { opened: !!item.opened, fromPool: !!item.source.fromPool, netlist: await source.read("/main.sp") };
+    });
+    const original = await provenance(page);
+    expect(original.netlist).toContain("R1 a 0 1k");
+    const child = await popup(page, "main.sp");
+    try {
+      expect.soft(await provenance(child)).toEqual(original);
+      await checkedProject(child, info.outputPath("review.zip"));
+    } finally { await child.close(); }
+  });
+}

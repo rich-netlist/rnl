@@ -28,7 +28,7 @@ import { restorePreviewTexts, sourcePath } from "../source-path.js";
 import { entrySource, workspaceId } from "../visit-source.js";
 import { unitOf, withUnit } from "../units.js";
 import { outdatedLayouts } from "../state.js";
-import { chooseFormat, fileFormats, borrowedFormat } from "../formats.js";
+import { chooseFormat, chosenFormat, fileFormats, borrowedFormat } from "../formats.js";
 import { isCommentFile, sourcesOf } from "../comment-names.js";
 import { DEFAULT_CATALOG, readCatalog, readPublicPackage, latestPackages } from "../public-packages.js";
 
@@ -615,7 +615,14 @@ export async function packWindowSession(session, doc, { machine = false, limit }
   const sources = [], ids = new Map(), snapshots = new Map();
   // Group readers only within this handoff. Page-local IDs cannot be compared across windows.
   const groups = new Map();
-  const ownerOf = (source) => commentOwner(source) ?? entrySource(source);
+  // Preserve how each row entered Files, including any explicit loan. Capture
+  // its owner and format before awaiting file reads, not by path in the child.
+  const rows = session.pool.map((item) => ({
+    item, owner: commentOwner(item.source), opened: item.opened, fromPool: !!item.source.fromPool,
+    format: chosenFormat(item.path, null, item.source),
+  }));
+  const owners = new Map(rows.map(({ item, owner }) => [item.source, owner]));
+  const ownerOf = (source) => (owners.has(source) ? owners.get(source) : commentOwner(source)) ?? entrySource(source);
   const groupOf = (source) => {
     const entry = ownerOf(source);
     const key = workspaceId(entry) ?? entry;
@@ -661,21 +668,21 @@ export async function packWindowSession(session, doc, { machine = false, limit }
   for (const step of session.path) route.push({ ...step, entry: await sourceId(step.entry) });
   // The netlist of an inactive review may no longer have a row of its own:
   // a later upload at the same path can replace that row without replacing the review.
-  for (const { source, path } of session.pool) {
-    if (source.files && isCommentFile(path)) await sourceId(ownerOf(source));
+  for (const { item: { source, path }, owner } of rows) {
+    if (source.files && isCommentFile(path)) await sourceId(owner ?? entrySource(source));
   }
   const files = { ...sources[entryId]?.files };
   // The document contains applied text. Pending editor text lives in the original tab.
   if (doc) for (const f of doc.files) files[f.path.startsWith("/") || f.path.startsWith("<bundled>") ? f.path : joined(doc.path.slice(0, doc.path.lastIndexOf("/")), f.path)] = f.text;
-  const pool = await Promise.all(session.pool.map(async (item) => {
+  const pool = await Promise.all(rows.map(async ({ item, owner, opened, fromPool, format }) => {
     const { path, name } = item;
-    if (machine && item.source.machineFile) return { path, name, machineFile: true };
+    if (machine && item.source.machineFile) return { path, name, opened, machineFile: true };
     const group = groupOf(item.source);
     // Only the owning row can take an applied edit, even when multiple libraries list this path.
     const applied = group === sources[entryId]?.group ? files[path]
       : poolSources.get(path) === item.source ? files[`/<pool>${path}`] : undefined;
-    const owner = ids.get(commentOwner(item.source));
-    return { path, name, group, owner, url: item.source.url, text: keep(applied ?? decodeText(await (await item.read()).arrayBuffer())) };
+    return { path, name, opened, fromPool, format, group, owner: ids.get(owner), url: item.source.url,
+      text: keep(applied ?? decodeText(await (await item.read()).arrayBuffer())) };
   }));
   if (entryId !== null && !sources[entryId].machineFile) sources[entryId].files = files;
   return { ...session, pool, sources, entry: entryId, path: route };
@@ -704,19 +711,19 @@ export function unpackWindowSession(session, diskSource) {
     }
     return view ? { ...source, entrySource: source, view } : source;
   });
-  const pool = session.pool.map(({ path, name, url, text, machineFile, group, owner }) => {
-    if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name };
+  const pool = session.pool.map(({ path, name, url, text, machineFile, group, owner, opened, fromPool, format }) => {
+    if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name, opened };
     const read = () => new File([text], name);
     if (sources?.[owner]) {
-      const row = { path, name, read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true } };
+      const row = { path, name, opened, format, read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true } };
       restoreCommentOwner(row, sources[owner]);
       return row;
     }
     const files = groups.get(group)?.readers ?? new Map();
     if (group !== undefined && !groups.has(group)) groups.set(group, { readers: files });
     if (!files.has(path)) files.set(path, read);
-    const source = sessionSource(files, { path, name, url, fromPool: !url && !isCommentFile(path) });
-    return { path, name, read: createdFiles.get(files)?.has(path) ? () => files.get(path)() : read, source };
+    const source = sessionSource(files, { path, name, url, fromPool: fromPool ?? (!url && !isCommentFile(path)) });
+    return { path, name, opened, read: createdFiles.get(files)?.has(path) ? () => files.get(path)() : read, source };
   });
   if (!sources) {
     const entry = session.entry ? { ...sessionSource(heldFiles(session.files), session.entry), snapshot: session.files } : null;
