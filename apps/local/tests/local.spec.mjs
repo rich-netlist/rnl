@@ -136,6 +136,59 @@ test("the page opens the netlist named on the command line, and the files it inc
   expect(JSON.stringify(doc.diagnostics) + JSON.stringify(doc.missing)).toContain("outside.inc");
 });
 
+for (const disabled of [true, false]) {
+  for (const copy of [false, true]) {
+    test(`${copy ? "Save As" : "Save"} respects a restored include with the standard package ${disabled ? "disabled" : "implicit"}`, async ({ page }) => {
+      const dir = join(work, "proj", "sim");
+      const top = join(dir, "top.sp");
+      const child = join(dir, "extra.inc");
+      const to = copy ? join(dir, "copy.sp") : top;
+      const original = '* top\n.include "extra.inc"\nR1 a 0 1k\n.end\n';
+      const draft = original.replace("1k", "23k");
+      const off = '* off\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all") {} }\n';
+      const plain = "* no package\n";
+      writeFileSync(top, original);
+      writeFileSync(child, disabled ? off : plain);
+      await open(page);
+      const toggle = () => page.evaluate(() => window.viewer.command("toggle-edit"));
+      const area = page.locator("#source .editor:not([hidden]) textarea");
+      const crumb = page.locator("#source-context button.source-crumb").first();
+      const link = page.locator("#source .file:not([hidden]) .include-link").first();
+      await page.evaluate(() => window.viewer.command("panel-netlist"));
+      await link.click();
+      await toggle();
+      await expect(area).toHaveValue(disabled ? off : plain);
+      await area.fill(disabled ? plain : off);
+      await toggle();
+      await expect(area).toBeHidden();
+      await page.waitForFunction(() => !document.body.classList.contains("busy"));
+      if (!await crumb.isVisible()) await link.click();
+      await toggle();
+      await expect(area).toHaveValue(disabled ? plain : off);
+      await area.fill(disabled ? off : plain);
+      await crumb.click();
+      await expect(area).toHaveValue(original);
+      await area.fill(draft);
+      expect(await page.evaluate(() => window.viewer.edits.unsaved)).toEqual(["top.sp"]);
+      if (copy) {
+        const result = await page.evaluate(path => window.rnlViewer.run("save-as", { path }), pagePath(to));
+        expect(result).toMatchObject({ ok: true, used: true });
+        expect(readFileSync(top, "utf8")).toBe(original);
+      } else {
+        await page.evaluate(() => window.viewer.command("save"));
+        await expect(page.locator("#note")).toContainText("Saved");
+      }
+      const saved = readFileSync(to, "utf8");
+      if (disabled) expect(saved).toBe(draft);
+      else {
+        expect(saved).toContain('@USE-PACKAGE(name="rnl-std-all", version="0.4")');
+        expect(saved.replace(/^\* @RNL.*\n/m, "")).toBe(draft);
+      }
+      expect(readFileSync(child, "utf8")).toBe(disabled ? off : plain);
+    });
+  }
+}
+
 test("Save follows only the draft's new nested includes and still checks the disk baseline", async ({ page }) => {
   const dir = join(work, "proj", "sim");
   const top = join(dir, "top.sp");

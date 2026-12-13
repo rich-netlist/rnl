@@ -111,6 +111,38 @@ test("a native save acknowledgement cannot erase later input or change the pre-s
   expect(result.later.read).toBe(result.prepared.text.replaceAll("\r\n", "\n"));
 });
 
+test("native preparation freezes restored dependencies and acknowledges only its write set", async ({ page }) => {
+  const top = '* top\n.include "part.inc"\nR1 a 0 1k\n.end\n';
+  const off = '* off\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all") {} }\n';
+  await open(page, top, [["part.inc", off]]);
+  const result = await page.evaluate(async () => {
+    const { prepareSaveFromHost, savedFromHost } = await import("./editor.js");
+    const { currentSource, applyEdits } = await import("./open.js");
+    const edits = await import("./edits.js");
+    const [main, child] = window.viewer.doc.files;
+    const entry = currentSource().path;
+    edits.setText(child.path, "* temporary\n");
+    await applyEdits();
+    edits.setText(child.path, child.text);
+    edits.setText(main.path, main.text.replace("1k", "23k"));
+    (await import("./shell.js")).shell.platform = "desktop";
+    const writes = edits.dirty();
+    const saving = prepareSaveFromHost(entry, writes);
+    edits.setText(child.path, "* later\n");
+    edits.setText(main.path, main.text.replace("1k", "47k"));
+    const prepared = await saving;
+    await savedFromHost(entry, prepared);
+    return { writes, prepared, later: edits.dirty() };
+  });
+  expect(result.writes).toHaveLength(1);
+  expect(result.prepared).toEqual(result.writes);
+  expect(result.prepared[0]).toMatchObject({ text: top.replace("1k", "23k"), read: top });
+  expect(result.later).toMatchObject([
+    { text: top.replace("1k", "47k"), read: top.replace("1k", "23k") },
+    { text: "* later\n", read: off },
+  ]);
+});
+
 test("a failed disk comparison leaves both the editor text and its baseline untouched", async ({ page }) => {
   await open(page);
   await command(page, "toggle-edit");

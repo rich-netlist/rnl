@@ -282,12 +282,14 @@ export async function prepareSaveFiles(files) {
   const file = files.find(f => f.path === shown?.files[0]?.path);
   if (!file || !file.text || !shell.prepareSave || !includeStd() || isPlainFile(shown.files[0])) return files;
   const snapshot = edits.changes(true);
-  // A browser downloads just the visible file. Its other drafts still determine
-  // the package choice, even when a draft undoes an applied edit.
-  if (downloads()) {
-    for (const path of edits.unappliedPaths()) snapshot[path] = edits.fileText(path);
+  // A restored include can be clean on disk but differ from the applied reading.
+  // Capture its visible text before awaiting, keeping the host's write snapshot intact.
+  const pending = new Set(edits.unappliedPaths());
+  for (const f of files) {
+    snapshot[f.path] = f.text;
+    pending.delete(f.path);
   }
-  for (const f of files) snapshot[f.path] = f.text;
+  for (const path of pending) snapshot[path] = edits.fileText(path);
   let text = await shell.prepareSave({ source, doc: shown, file, edits: snapshot });
   if (typeof text !== "string" || shown !== doc || source !== entrySource(currentSource()) || !includeStd()) {
     throw new Error(m("The document changed while preparing to save. Try again."));
