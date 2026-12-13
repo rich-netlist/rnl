@@ -6,6 +6,8 @@ The RNL Viewer in an editor of VS Code: it draws the schematic that RNL records 
 
 Use VS Code 1.90 or later with a local or remote folder on disk. The extension follows the Viewer version. Download `RNL-Viewer-<VERSION>-vscode.vsix` from the matching [Viewer release](https://github.com/rich-netlist/rnl/releases). One VSIX covers all supported platforms and includes the public packages for offline use.
 
+Before installing, compare the SHA-256 digest of the downloaded VSIX with its entry in `SHA256SUMS.txt` from the same Viewer release. The [Viewer release notes](https://github.com/rich-netlist/rnl/tree/main/apps/desktop/release-notes) include extension changes and known limitations.
+
 In VS Code, run **Extensions: Install from VSIX…** from the Command Palette and select the downloaded file. From a terminal, substitute the version in the filename and run:
 
 ```sh
@@ -81,17 +83,21 @@ Opening a netlist, changing the setting or previewing a solve leaves the files u
 
 Use **File › Save** in the viewer or VS Code's **Save** and **Save All**. Edits to writable files show VS Code's unsaved indicator. Save checks for disk changes before writing and preserves the source encoding and line endings. Use the viewer's UTF-8 save command to convert the encoding. **Save As** uses a native file dialog and saves the top-level netlist. Save any edited includes in place first. For clipboard text or a read-only netlist, use **Save As** to keep the current text and your edits. These edits leave the tab's unsaved indicator off and **Save All** skips them.
 
+**Hard links.** Saving a netlist replaces the file at the saved path. Other hard links keep pointing to the previous file and do not receive the changes. On Linux and macOS, use **Save** in the desktop or local viewer to update all hard links in place.
+
 RNL Viewer writes no recovery backups. Closing a single dirty tab uses VS Code's Save, Don't Save, and Cancel prompt. With hot exit enabled, quitting or reloading with unsaved viewer edits can show VS Code's message that those editors “could not be saved to the backup location.” Choose **OK** to return and save, or **Quit Anyway** or **Reload Anyway** to discard the edits.
 
 ## Comments
 
 The viewer finds comment files beside a netlist when they include that netlist. By default, the first comment creates `<netlist>.comment.rnl`. The comment bar lets you open a related file, and **Change…** in the comments panel lets you choose where new comments go. Comment files added on disk appear in the bar. When **Reload Changed Files Automatically** is enabled, the viewer rereads a comment file on disk while you have it open.
 
-For a comment on a read-only or sealed file, **Save Comment Copy** offers a folder picker and a name for a new file. The original stays intact.
+For a comment on a read-only or sealed file, choose **Save As** in the **Save Comment Copy** dialog, then select a folder and enter a new file name. The original stays intact.
 
 ## Export a schematic or move a project
 
-Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. **File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.
+Use **File → Export Image** to save the schematic as SVG or PNG. **File → Save Project** saves a ZIP containing the netlist, its dependencies and the project's Library files. Before saving, review the selected files, including any clipboard content. You can deselect optional items. Required dependencies stay selected. If the viewer reports a conflict, check the named files and remove any conflicting optional entry before trying again.
+
+**File → Open Project** opens the ZIP after extracting its files to a folder you choose. The viewer asks before replacing existing files. The 256 MiB limit applies to each image, each project ZIP, and the combined size of a project's extracted files.
 
 ## Save a solved copy
 
@@ -140,7 +146,7 @@ node test/run.mjs              # the extension in VS Code (RNL_VSCODE_VERSION or
 
 ## Publishing
 
-The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. Use the VSIX from a stable `X.Y.Z` release for direct publication to the Visual Studio Marketplace. The Marketplace and `vsce publish` reject SemVer prerelease suffixes such as `-rc.1`. [Visual Studio Marketplace version rules](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#pre-release-extensions)
+The Viewer release workflow builds and verifies the VSIX before attaching it to the GitHub release. Publishing to either extension registry is a separate step for the authorized publisher. Use the VSIX from a stable `X.Y.Z` release for direct publication to the Visual Studio Marketplace. The Marketplace and `vsce publish` reject SemVer prerelease suffixes such as `-rc.1`. [Visual Studio Marketplace version rules](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#pre-release-extensions)
 
 Use an access token for your own authorized publisher account. Set `VSCE_PAT` for Visual Studio Marketplace or `OVSX_PAT` for Open VSX in your shell. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX CLI](https://github.com/eclipse-openvsx/openvsx/blob/main/cli/README.md)
 

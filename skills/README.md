@@ -9,11 +9,12 @@ Skill packages for AI agents, in the [Agent Skills](https://agentskills.io/speci
 ## Companion: export from Virtuoso
 
 The [`rnl-virtuoso` skill](https://github.com/rich-netlist/rnl-virtuoso/tree/main/skills/rnl-virtuoso)
-exports an existing Virtuoso schematic or library through the `virtuoso` bridge
-skill. It checks the remote installation, reuses a compatible exporter, and asks
-for consent before installing a missing exporter in the user's home. The exporter
-is fetched from its latest upstream release; no exporter or bridge assets are
-included in the skill.
+exports a Virtuoso cell or library to RNL 0.4 with exporter 0.10.0 or later.
+For saved designs, use the headless CLI on the machine running Virtuoso.
+For a live session, use an available connection that can evaluate SKILL.
+The companion works independently of any particular bridge skill. It reuses a
+compatible exporter and asks for consent before installation or upgrade at the
+chosen destination unless already authorized.
 
 The RNL skill links to this companion for export requests. Its instructions stay
 in the [exporter's repository](https://github.com/rich-netlist/rnl-virtuoso), where
@@ -21,8 +22,7 @@ API and installation changes can be maintained together. There is no mirrored
 `skills/rnl-virtuoso/` here, and it is not included in `rnl-skill.zip`.
 To install it separately, copy the complete upstream `skills/rnl-virtuoso/`
 directory, including `references/` and `agents/`, into the agent's skills directory
-(for example `~/.codex/skills/` or `~/.claude/skills/`). Install/reuse the `virtuoso`
-bridge skill separately as described by that companion.
+(for example `~/.codex/skills/` or `~/.claude/skills/`).
 
 ## Why here
 
