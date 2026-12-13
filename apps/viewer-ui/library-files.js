@@ -37,6 +37,64 @@ function sameProvider(a, b) {
   return wa !== null && wa === wb;
 }
 
+/** Resolve ambiguous names without installing a loan or consulting a later pool.
+ * Keep the exact bytes that were inspected for the eventual archive reader. */
+export async function resolveCommentTargets(saved, lookup) {
+  if (!lookup) return;
+  const { snapshot, source, sourceOwner, doc, texts } = saved;
+  const pending = new Map();
+  const confirmed = new Map();
+  const seen = new Set();
+  function collect(input) {
+    const entry = entrySource(input);
+    if (!entry?.files || seen.has(entry.files)) return;
+    seen.add(entry.files);
+    for (const [path, read] of ownFolderEntries(entry.files)) {
+      if (!isCommentFile(path) || sourcesOf(path).length < 2) continue;
+      pending.set(read, { path, entry });
+    }
+  }
+  collect(source);
+  collect(sourceOwner);
+  for (const item of snapshot.items) {
+    if (item.builtin) continue;
+    collect(item.source);
+    if (sourcesOf(item.path).length < 2) continue;
+    const read = item.source?.files?.get(item.path) ?? item.read;
+    if (!read) continue;
+    if (item.owner?.files?.get(item.path) === read) confirmed.set(read, item.owner);
+    pending.set(read, { path: item.path, entry: item.source });
+  }
+  const edited = new Map();
+  for (const [name, text] of texts) edited.set(canonical(sourcePath(doc, { path: name })), text);
+  const resolved = new Map();
+  for (const [read, { path, entry }] of pending) {
+    const owner = confirmed.get(read);
+    if (owner && !edited.has(path)) {
+      resolved.set(read, { owner, read });
+      continue;
+    }
+    const data = edited.get(path) ?? await read();
+    const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+    const text = typeof bytes === "string" ? bytes : commentText(bytes);
+    const format = snapshot.chosenFormat(path, null, entry);
+    const targets = await lookup(path, text, format);
+    resolved.set(read, { targets, read: () => data });
+  }
+  snapshot.resolvedComments = resolved;
+}
+
+// Match the core's UTF-8 (optional BOM) and Latin-1 fallback without transcoding the archive.
+function commentText(bytes) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch {
+    const data = new Uint8Array(bytes);
+    let text = "";
+    for (let i = 0; i < data.length; i += 8192) text += String.fromCharCode(...data.subarray(i, i + 8192));
+    return text;
+  }
+}
+
 /** Whether a comment file's owner/collection matches the archive's target netlist source. */
 function sameCommentOwner(ownerOrOwn, targetSource, hasExplicitOwner) {
   if (sameProvider(ownerOrOwn, targetSource)) return true;
@@ -254,7 +312,7 @@ function temporaryReader(temporary) {
  *   re-bind to a same-named B; valid non-conflicting pairs stay complete with `requires`.
  */
 function planProjectFiles(
-  { items = [], temporary = null, sourceOwner = null, poolSourceFor = null } = {},
+  { items = [], temporary = null, sourceOwner = null, poolSourceFor = null, resolvedComments = null } = {},
   source,
   document,
   editedText = () => null,
@@ -465,52 +523,34 @@ function planProjectFiles(
   // 5. Unified whole-archive comment validation: check EVERY comment file (current, dependency,
   // optional extra, or folder companion) against the settled netlist source at its target path.
   const commentTargets = new Map(); // comment canon path -> resolved netlist canon path
-  const validateComment = (path, commentSource, explicitOwner, isRequired) => {
-    const owner = explicitOwner ? entrySource(explicitOwner) : null;
+  const validateComment = (path, commentSource, explicitOwner, isRequired, read = null) => {
     const own = entrySource(commentSource);
+    const resolved = resolvedComments?.get(own?.files?.get(path) ?? read);
+    const owner = entrySource(resolved?.owner ?? explicitOwner);
     const explicitTarget = owner?.path && !owner.temporary ? canonical(owner.path) : null;
-    const matchingTargets = [];
-    for (const cand of sourcesOf(path)) {
-      const t = canonical(cand.source);
-      if (t !== path && files.has(t) && !matchingTargets.includes(t)) matchingTargets.push(t);
-    }
-    if (explicitTarget && explicitTarget !== path && files.has(explicitTarget) && !matchingTargets.includes(explicitTarget)) {
-      matchingTargets.unshift(explicitTarget);
-    }
-
-    if (owner) {
-      if (explicitTarget && files.has(explicitTarget)) {
-        for (const t of matchingTargets) {
-          if (!sameCommentOwner(owner, files.get(t).source, true)) {
-            if (isRequired) throw new Error(`Conflicting comment file ownership at ${path}.`);
-            return { keep: false, target: null };
-          }
-        }
-        return { keep: true, target: explicitTarget };
-      }
-      if (matchingTargets.length > 0) {
-        if (isRequired) throw new Error(`Conflicting comment file ownership at ${path}.`);
+    // Only the confirmed subject is relevant. A label can also be the
+    // extension of an unrelated file in the same archive.
+    const conflict = () => {
+      if (isRequired) throw new Error(`Conflicting comment file ownership at ${path}.`);
+      return { keep: false, target: null };
+    };
+    if (explicitTarget && explicitTarget !== path) {
+      if (resolved?.targets && !resolved.targets.includes(explicitTarget)) return conflict();
+      if (!files.has(explicitTarget)) {
+        if (isRequired) throw new Error(`Missing project dependency ${explicitTarget}.`);
         return { keep: false, target: null };
       }
-      if (isRequired && explicitTarget) {
-        throw new Error(`Missing project dependency ${explicitTarget}.`);
-      }
-      return { keep: true, target: null };
+      if (!sameCommentOwner(owner, files.get(explicitTarget).source, true)) return conflict();
+      return { keep: true, target: explicitTarget };
     }
-
-    if (matchingTargets.length > 0) {
-      let matched = null;
-      for (const t of matchingTargets) {
-        if (sameCommentOwner(own, files.get(t).source, false)) {
-          if (!matched) matched = t;
-        } else {
-          if (isRequired) throw new Error(`Conflicting comment file ownership at ${path}.`);
-          return { keep: false, target: null };
-        }
-      }
-      return { keep: true, target: matched };
+    let target = null;
+    for (const { source } of sourcesOf(path)) {
+      const t = canonical(source);
+      if (t === path || !files.has(t) || (resolved?.targets && !resolved.targets.includes(t))) continue;
+      if (!sameCommentOwner(own, files.get(t).source, false)) return conflict();
+      target ??= t;
     }
-    return { keep: true, target: null };
+    return { keep: true, target };
   };
 
   const keptCommentItems = [];
@@ -520,7 +560,7 @@ function planProjectFiles(
       const path = canonical(item.path);
       const isRequired = defaultRequired || docRequiredComments.has(path);
       const explicit = item.owner && entrySource(item.owner) !== entrySource(item.source) ? item.owner : null;
-      const verdict = validateComment(path, item.source, explicit, isRequired);
+      const verdict = validateComment(path, item.source, explicit, isRequired, item.read);
       if (!verdict.keep) continue;
       if (!forceOwned) {
         const prev = keptCommentPaths.get(path);
@@ -551,6 +591,12 @@ function planProjectFiles(
       add(canon, read, { original: true, owned, required: isRequired, source: folderSource });
       if (verdict.target) commentTargets.set(canon, verdict.target);
     }
+  }
+
+  // Use the same reader snapshot for the archive. Document edits below still win.
+  if (resolvedComments) for (const file of files.values()) {
+    const resolved = resolvedComments.get(file.read);
+    if (resolved) file.read = resolved.read;
   }
 
   // Validate and overlay any comment files present directly in `document.files` or as `source` itself.
