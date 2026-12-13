@@ -1248,28 +1248,80 @@ async function shows(page, end) {
 /** The instances of the Document shown that are bound to another unit: their names, and the definitions and entries bound to. */
 const boundOf = (page) => page.evaluate(() => window.viewer.doc.levels.flatMap((l) => l.children).filter((c) => c.bound).map((c) => [c.instance, c.bound.definition, c.bound.entry]));
 
-test("a library's manifest named on the command line opens its entry unit, bound to the other, and only the folders it names are served", async ({ page }) => {
-  const lib = writeLibrary("lib");
-  server.kill();
-  ({ child: server, base, address } = await start(join(lib, "library.json")));
-  await open(page);
-  await shows(page, "benches/tb/tb.sp");
+// An open failure is caught by the Viewer, so it does not raise a browser pageerror.
+// Wait through the previous document and busy state, but report a settled failure immediately.
+async function expectLibraryFile(page, end, stage, options = {}) {
+  await page.waitForFunction(({ end, stage }) => {
+    if (!window.viewer || document.body.classList.contains("busy")) return false;
+    const doc = window.viewer.doc;
+    if (doc) return doc.path.endsWith(end);
+    const empty = document.querySelector("#empty:not([hidden])");
+    const error = document.querySelector("#problems-body .diag.error .name.plain");
+    if (empty && error) throw new Error(`${stage} (${end}): ${empty.textContent} - ${error.textContent}`);
+    return false;
+  }, { end, stage }, options);
+  await expect.poll(() => page.evaluate(async () => (await import("./open.js")).isLoading())).toBe(false);
+}
+
+async function openBench(page, mode) {
+  await page.goto(address);
+  await expectLibraryFile(page, "benches/tb/tb.sp", `Open manifest, ${mode}`, { timeout: 90000 });
   const bound = await boundOf(page);
   expect(bound.map(([instance, definition]) => [instance, definition])).toEqual([["X1", "comp"]]);
   expect(bound[0][2]).toMatch(/lib\/units\/cmp\/cmp\.sp$/);
   expect(await page.evaluate(() => window.viewer.doc.diagnostics.filter((d) => d.severity === "error").map((d) => d.message))).toEqual([]);
-  // the program serves the folders the manifest names, not the manifest's own, one it does not name, nor any above them
-  expect(await served(page, join(lib, "units", "cmp", "cmp.sp"))).toBe(200);
-  expect(await served(page, join(lib, "library.json"))).toBe(403);
-  expect(await served(page, join(lib, "notes", "secret.txt"))).toBe(403);
-  expect(await served(page, join(work, "outside.inc"))).toBe(403);
+}
+
+async function expectComparator(page, stage, options) {
+  await expectLibraryFile(page, "units/cmp/cmp.sp", stage, options);
+  const doc = await document(page);
+  expect(doc.diagnostics.filter((d) => d.severity === "error").map((d) => d.message)).toEqual([]);
+  expect(doc.objects.some((o) => o.kind === "instance" && o.name === "R1")).toBe(true);
+}
+
+async function descendToComparator(page, mode) {
   // entering the bound instance opens the comparator's unit, read from the machine
   await page.evaluate(async () => {
     const o = window.viewer.doc.objects.findIndex((x) => x.kind === "instance" && x.name === "X1");
     (await import("./selection.js")).select(o);
     window.viewer.command("descend");
   });
-  await shows(page, "units/cmp/cmp.sp");
+  await expectComparator(page, `Descend X1 to comp, ${mode}`);
+}
+
+test("a library's manifest named on the command line opens its entry unit, bound to the other, and only the folders it names are served", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  server.kill();
+  ({ child: server, base, address } = await start(join(lib, "library.json")));
+  await openBench(page, "default");
+  // the program serves the folders the manifest names, not the manifest's own, one it does not name, nor any above them
+  expect(await served(page, join(lib, "units", "cmp", "cmp.sp"))).toBe(200);
+  expect(await served(page, join(lib, "library.json"))).toBe(403);
+  expect(await served(page, join(lib, "notes", "secret.txt"))).toBe(403);
+  expect(await served(page, join(work, "outside.inc"))).toBe(403);
+  await descendToComparator(page, "default");
+});
+
+test("a format 2 comparator opens directly with and without the standard package and through X1 with it off", async ({ page }) => {
+  const lib = writeLibrary("lib");
+  server.kill();
+  ({ child: server, base, address } = await start(join(lib, "units", "cmp", "cmp.sp")));
+  await page.goto(address);
+  await expectComparator(page, "Direct open, default", { timeout: 90000 });
+  await page.locator("#tab-netlist").click();
+  const standard = page.locator("#include-std");
+  await expect(standard).toBeChecked();
+  await standard.click();
+  await expect(standard).not.toBeChecked();
+  await page.reload();
+  await expectComparator(page, "Direct open, standard package off", { timeout: 90000 });
+  await expect(standard).not.toBeChecked();
+
+  server.kill();
+  ({ child: server, base, address } = await start(join(lib, "library.json")));
+  await openBench(page, "standard package off");
+  await expect(standard).not.toBeChecked();
+  await descendToComparator(page, "standard package off");
 });
 
 test("a unit keeps its bindings and package folders through a first comment and the comment bar", async ({ page }) => {
