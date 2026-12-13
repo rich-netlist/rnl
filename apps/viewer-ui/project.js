@@ -13,14 +13,14 @@ import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
-import { expandBindings, projectReading, projectSelection, reviewProject, verifyReading } from "./project-review.js";
+import { bindingSnapshot, collectUnitReadings, expandBindings, projectReading, projectSelection, reviewProject, verifyReading } from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { fileFormats } from "./formats.js";
 import { includeStd } from "./standard-package.js";
 import { textHash } from "./file-results.js";
-import { unitOf } from "./units.js";
+import { unitOf, unitSource } from "./units.js";
 import { load } from "./util.js";
 import { entrySource } from "./visit-source.js";
 import { archiveNames, libraryZip, projectPaths, readZip } from "./zip.js";
@@ -132,8 +132,14 @@ function stillCurrent(saved) {
 
 async function draftContents() {
   const saved = captureProject();
+  const original = { ...saved };
   if (saved.texts.size || (shell.reader && !saved.doc?.outline)) await readDraft(saved);
+  const unit = unitOf(saved.source) ?? unitOf(saved.sourceOwner);
+  if (unit && saved.doc?.outline) {
+    saved.snapshot.unitReadings = await readBoundUnits(original, saved.doc.outline, unit);
+  }
   await resolveCommentTargets(saved, shell.commentTargets);
+  if (unit && !stillCurrent(original)) throw unverified();
   const contents = projectContents(saved);
   // One read per selected member, including retries. The picker and ZIP writer
   // consume the bytes we checked, never another read from disk or a live buffer.
@@ -145,8 +151,16 @@ async function draftContents() {
   const outline = saved.doc?.outline;
   if (outline) {
     const names = new Map(contents.entries.map(e => [e.path, e.name]));
-    const unit = unitOf(saved.source) ?? unitOf(saved.sourceOwner);
-    if (unit) contents.unit = { ...unit, names };
+    if (unit) {
+      const readings = new Map();
+      for (const { id, document } of saved.snapshot.unitReadings) {
+        readings.set(id, projectReading(document.outline, f => {
+          const path = canonical(sourcePath(document, f));
+          return names.get(path) ?? path;
+        }));
+      }
+      contents.unit = bindingSnapshot(unit, names, readings);
+    }
     contents.expected = projectReading(outline, (f, i) => {
       if (!i) return contents.entry;
       const path = canonical(sourcePath(outline, f));
@@ -159,32 +173,68 @@ async function draftContents() {
 
 // A background reading uses the shell's actual dialect, unit bindings, pool and
 // Auto Include index. It never commits a drawing, applies edits or changes buffers.
-async function readDraft(saved) {
+async function readSnapshot(saved, source, edits, checkDraft = false) {
+  if (!stillCurrent(saved)) throw unverified();
   let reader;
   try {
-    reader = await shell.reader(entrySource(saved.source), Object.fromEntries(saved.texts), { background: true });
+    reader = await shell.reader(source, edits, { background: true });
     const outline = await reader.outline();
     // A failed relative lookup may still resolve through the pool. The host
     // diagnostics, not the list of paths it tried, tell us which includes failed.
-    const errorKey = d => JSON.stringify([d.code, d.file, d.line, d.message]);
-    const known = new Set((saved.doc?.outline?.diagnostics ?? []).filter(d => d.severity === "error").map(errorKey));
-    if (!outline.files.length || outline.diagnostics.some(d => d.severity === "error" && !known.has(errorKey(d)))) throw unverified();
+    if (!outline.files.length) throw unverified();
+    if (checkDraft) {
+      const errorKey = d => JSON.stringify([d.code, d.file, d.line, d.message]);
+      const known = new Set((saved.doc?.outline?.diagnostics ?? []).filter(d => d.severity === "error").map(errorKey));
+      if (outline.diagnostics.some(d => d.severity === "error" && !known.has(errorKey(d)))) throw unverified();
+    }
     const document = { ...outline, outline, files: outline.files.map(f => ({ ...f })) };
     await reader.texts(document);
     for (const f of document.files) {
       if (await textHash(f.text) !== f.text_hash) throw unverified();
     }
     if (!stillCurrent(saved)) throw unverified();
-    const view = saved.doc?.file;
-    if (view && document.files.some(f => f.path === view)) document.file = view;
-    else if (saved.source.view) saved.source = entrySource(saved.source);
-    if (!outline.levels.some(l => l.kind === "subckt" && l.title === saved.level)) saved.level = "(top)";
-    saved.doc = document;
+    return document;
   } catch {
     throw unverified();
   } finally {
     reader?.finish(null, false);
   }
+}
+
+async function readDraft(saved) {
+  const document = await readSnapshot(saved, entrySource(saved.source), Object.fromEntries(saved.texts), true);
+  const view = saved.doc?.file;
+  if (view && document.files.some(f => f.path === view)) document.file = view;
+  else if (saved.source.view) saved.source = entrySource(saved.source);
+  if (!document.levels.some(l => l.kind === "subckt" && l.title === saved.level)) saved.level = "(top)";
+  saved.doc = document;
+}
+
+async function readBoundUnits(saved, outline, unit) {
+  const { library } = unit;
+  const visited = new Set(saved.snapshot.items.filter(item => unitOf(item.source)?.library === library).map(item => item.path));
+  // Rebase drafts once against their original entry. Keep /<pool>/ until after
+  // reading: a sibling with the same portable path must not inherit a pool edit.
+  const absolute = new Map();
+  for (const [path, text] of saved.texts) {
+    const full = sourcePath(saved.doc, { path }).replace(/^<pool>\//, "/<pool>/");
+    absolute.set(full, text);
+  }
+  return collectUnitReadings(unit, outline, visited, async id => {
+    const source = unitSource(library, id);
+    const document = await readSnapshot(saved, source, Object.fromEntries(absolute));
+    const poolSourceFor = path => shell.poolSourceFor?.(document, path) ?? null;
+    const edits = new Map(), paths = new Map();
+    for (const file of document.files) {
+      const full = sourcePath(document, file).replace(/^<pool>\//, "/<pool>/");
+      const path = canonical(full);
+      const other = paths.get(path);
+      if (other && other !== full && (absolute.has(full) || absolute.has(other))) throw unverified();
+      paths.set(path, full);
+      if (absolute.has(full)) edits.set(path, absolute.get(full));
+    }
+    return { id, source, document, poolSourceFor, edits };
+  });
 }
 
 /** Assemble the archive and its manifest from the same reading and captured readers. */
@@ -316,10 +366,7 @@ async function prepareArchive(contents, writeDisplay) {
         },
       };
     }
-    // Do not let the flattened pool supply a namesake as proof of its own
-    // identity. Read a bound unit as an entry, with explicit includes only.
-    const expected = contents.unit ? await expandBindings(contents.expected, after, contents.unit,
-      name => reading({ ...read, entry: root + name }, false), pool) : contents.expected;
+    const expected = contents.unit ? await expandBindings(contents.expected, after, contents.unit, pool) : contents.expected;
     verifyReading(expected, after);
   }
   return { name: contents.name, files, manifest };

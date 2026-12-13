@@ -43,15 +43,53 @@ function named(items, name, format) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+function matches(name, definition, format) {
+  return name === definition || (format === "spice" && fold(name) === fold(definition));
+}
+
+// A retry only consults the captured unit graph and archive names, never the
+// live library or an entry resolved from the user's reduced selection.
+export function bindingSnapshot({ library, id }, names, readings) {
+  const bindings = new Map();
+  for (const key of [id, ...readings.keys()]) {
+    bindings.set(key, library.units.get(key).uses.map(use => ({
+      ...use, path: names.get(library.entryPath(use.unit)),
+    })));
+  }
+  return { id, bindings, readings };
+}
+
+// Traverse calls, not the entire manifest. An entry path may describe several
+// units with different uses, so queue and deduplicate by id within this library.
+export async function collectUnitReadings(unit, outline, visited, read) {
+  const pending = new Map([[unit.id, outline]]);
+  const records = [];
+  for (const [id, graph] of pending) {
+    const uses = unit.library.units.get(id).uses;
+    for (const level of graph.levels) {
+      for (const call of level.calls) {
+        const use = named(uses, call.master, graph.files[level.file]?.format);
+        if (!use || pending.has(use.unit) || !visited.has(unit.library.entryPath(use.unit))) continue;
+        const record = await read(use.unit);
+        pending.set(use.unit, record.document.outline);
+        records.push(record);
+      }
+    }
+  }
+  return records;
+}
+
 // An unresolved call may have been ambiguous only after the optional pool
 // files joined it. Ask the same reader, without parsing diagnostic prose.
 // Find a transition from resolved to unresolved in the original pool order.
 async function checkMissing(pool, path, key, master, expected, definition) {
   if (!pool || !pool.names.has(expected) || !pool.extras.length) return;
   const resolves = async count => {
-    const file = (await pool.read(count)).get(path);
+    const reading = await pool.read(count);
+    const file = reading.get(path);
     const target = file?.calls.get(key)?.target;
-    return file?.links.get(key) === expected && target?.kind === "subckt" && target.title === definition;
+    return file?.links.get(key) === expected && target?.kind === "subckt" &&
+      matches(target.title, definition, reading.get(expected)?.format);
   };
   if (!await resolves(0)) return;
   let lo = 0, hi = pool.extras.length;
@@ -66,13 +104,13 @@ async function checkMissing(pool, path, key, master, expected, definition) {
 
 // A format-2 unit reads its bindings as interfaces, not local levels. A
 // format-1 project can instead find a visited unit through Auto Include.
-// Expand only those calls, from independent readings of the selected bytes.
+// Expand only those calls, from the library readings captured before review.
 // Keep the original graph intact for a retry with a different selection.
-export async function expandBindings(before, after, unit, readUnit, pool = null) {
+export async function expandBindings(before, after, unit, pool = null) {
   const expanded = new Map();
   const pending = new Map([[unit.id, before]]);
   for (const [id, reading] of pending) {
-    const uses = unit.library.units.get(id).uses;
+    const uses = unit.bindings.get(id);
     for (const [path, file] of reading) {
       const links = new Map(file.links);
       const reopened = after.get(path);
@@ -80,19 +118,22 @@ export async function expandBindings(before, after, unit, readUnit, pool = null)
         const actual = reopened?.links.get(key);
         const use = named(uses, master, file.format);
         if (!use) continue;
-        const expected = unit.names.get(unit.library.entryPath(use.unit));
+        const expected = use.path;
+        const original = unit.readings.get(use.unit);
+        const entry = original?.get(expected);
         if (!actual) {
-          if (reopened?.calls.has(key) && use.name === use.definition) {
+          if (entry && reopened?.calls.has(key) && matches(use.name, use.definition, entry.format)) {
             await checkMissing(pool, path, key, master, expected, use.definition);
+            if (pool?.names.has(expected)) changed(expected);
           }
           continue;
         }
         if (!expected) changed(actual);
         if (actual !== expected) redirected(actual, expected);
-        if (!pending.has(use.unit)) pending.set(use.unit, await readUnit(expected));
-        const entry = pending.get(use.unit).get(expected);
+        if (!entry) changed(expected);
+        if (!pending.has(use.unit)) pending.set(use.unit, original);
         const target = reopened.calls.get(key).target;
-        const definition = entry && named(entry.definitions.map(level => ({ name: level.title, level })),
+        const definition = named(entry.definitions.map(level => ({ name: level.title, level })),
           use.definition, entry.format)?.level;
         if (!definition || target.kind !== "subckt" || definition.title !== target.title ||
             definition.lines?.[0] !== target.lines?.[0]) changed(expected);

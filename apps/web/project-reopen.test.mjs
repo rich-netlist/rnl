@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { expandBindings, projectReading, verifyReading } from "../viewer-ui/project-review.js";
+import { bindingSnapshot, collectUnitReadings, expandBindings, projectReading, verifyReading } from "../viewer-ui/project-review.js";
 import { libraryOf } from "../viewer-ui/units.js";
 
 // Both possible destinations are in the archive and even in the reading.
@@ -39,13 +39,76 @@ function libraryCase() {
     return { files, levels };
   }
   const before = read(graph(0, 1));
+  unit.readings = new Map([["b", read(graph(1, 1))], ["c", read(graph(2, 1))]]);
   const check = async (data, pool) => {
     const after = read(data);
-    const expanded = await expandBindings(before, after, unit, async path => read(graph(paths.indexOf(path), 1)), pool);
+    const expanded = await expandBindings(before, after, bindingSnapshot(unit, unit.names, unit.readings), pool);
     verifyReading(expanded, after);
   };
   return { before, check, graph, unit };
 }
+
+test("a review keeps the original binding even when the library changes before confirmation", async () => {
+  const { unit, before, graph } = libraryCase();
+  const captured = bindingSnapshot(unit, unit.names, unit.readings);
+  unit.library.units.get("tb").uses[0].unit = "c";
+  unit.names.clear();
+  const after = read(graph(0, 3));
+  verifyReading(await expandBindings(before, after, captured), after);
+});
+
+test("binding discovery follows visited calls by unit id, including shared paths, once", async () => {
+  const { unit, graph } = libraryCase();
+  const { units } = unit.library;
+  units.get("c").dir = "b";
+  units.get("c").entry = "cell.sp";
+  units.get("c").uses.push({ name: "cell", unit: "b", definition: "cell" });
+  const visits = [];
+  const load = async id => {
+    visits.push(id);
+    return { id, document: { outline: graph(id === "b" ? 1 : 0, 1) } };
+  };
+  await collectUnitReadings(unit, graph(0, 1), new Set(), load);
+  assert.deepEqual(visits, []);
+  await collectUnitReadings(unit, graph(0, 1), new Set(["/lib/b/cell.sp"]), load);
+  assert.deepEqual(visits, ["b", "c"]);
+});
+
+test("a retry cannot redefine a bound unit's original include by trimming the pool", async () => {
+  const { unit, check, graph } = libraryCase();
+  const source = graph(1, 2);
+  source.files[0].includes.push({ line: 2, file: 1 });
+  source.files[1].path = "a/shared.inc";
+  source.files[1].text_hash = "13k";
+  unit.library.units.get("b").uses = [];
+  unit.readings.set("b", read(source));
+  const reopened = graph(0, 3);
+  reopened.files[1].includes.push({ line: 2, file: 2 });
+  reopened.files[2].path = "z/shared.inc";
+  reopened.files[2].text_hash = "97k";
+  await assert.rejects(check(reopened), /use z\/shared.inc instead of a\/shared.inc/);
+  await assert.rejects(check(graph(0, 2)), /a\/shared.inc/);
+  reopened.files[2].path = "a/shared.inc";
+  reopened.files[2].text_hash = "13k";
+  await check(reopened);
+});
+
+test("Auto Include compares the candidate definition using its own dialect", async () => {
+  for (const format of ["spice", "spectre"]) {
+    const { check, graph, unit } = libraryCase();
+    const original = graph(1, 1), required = graph(0, 2);
+    original.files[0].format = required.files[1].format = format;
+    original.levels[0].title = required.levels[1].title = "CELL";
+    unit.readings.set("b", read(original));
+    const pool = { names: new Set(["b/cell.sp"]), extras: ["wrong.inc"], read: async () => read(required) };
+    if (format === "spice") {
+      await assert.rejects(check(graph(0, 1), pool), /Check wrong.inc/);
+      await check(required, pool);
+    } else {
+      await assert.rejects(check(required, pool), /b\/cell.sp/);
+    }
+  }
+});
 
 test("a selected extra can make a visited binding ambiguous at any depth", async () => {
   for (const depth of [1, 2]) {
@@ -69,7 +132,7 @@ test("no ambiguity is inferred for missing, unvisited, aliased or disabled bindi
   const pool = { names: new Set(), extras: ["extra.inc"], read: () => assert.fail("unexpected lookup") };
   await check(missing, pool);
   pool.names.add("b/cell.sp");
-  await check(missing, { ...pool, read: async () => read(missing) });
+  await assert.rejects(check(missing, { ...pool, read: async () => read(missing) }), /b\/cell.sp/);
   unit.library.units.get("tb").uses[0].definition = "other";
   await check(missing, pool);
 });
