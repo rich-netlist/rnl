@@ -8,12 +8,12 @@ import { changes, fileText, unappliedPaths } from "./edits.js";
 import { confirmLeave, note } from "./editor.js";
 import { showLevel, showManifestLevel } from "./manifest-bar.js";
 import { currentDisplay, displayBox, offerDisplay } from "./display.js";
-import { prepareProjectFiles } from "./library-files.js";
+import { prepareProjectFiles, resolveCommentTargets } from "./library-files.js";
 import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./manifest.js";
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
-import { reviewProject } from "./project-review.js";
+import { projectReading, reviewProject, verifyReading } from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
@@ -129,18 +129,43 @@ function stillCurrent(saved) {
     });
 }
 
-// A background reading uses the shell's actual dialect, unit bindings, pool and
-// Auto Include index. It never commits a drawing, applies edits or changes buffers.
 async function draftContents() {
   const saved = captureProject();
-  if (!saved.texts.size) return projectContents(saved);
+  if (saved.texts.size || (shell.reader && !saved.doc?.outline)) await readDraft(saved);
+  await resolveCommentTargets(saved, shell.commentTargets);
+  const contents = projectContents(saved);
+  // One read per selected member, including retries. The picker and ZIP writer
+  // consume the bytes we checked, never another read from disk or a live buffer.
+  for (const e of contents.entries) {
+    const read = e.read;
+    let pending;
+    e.read = () => pending ??= Promise.resolve().then(() => read()).then(bytesOf);
+  }
+  const outline = saved.doc?.outline;
+  if (outline) {
+    const names = new Map(contents.entries.map(e => [e.path, e.name]));
+    contents.expected = projectReading(outline, (f, i) => {
+      if (!i) return contents.entry;
+      const path = canonical(sourcePath(outline, f));
+      return names.get(path) ?? path;
+    });
+  }
+  contents.standard = saved.standard;
+  return contents;
+}
+
+// A background reading uses the shell's actual dialect, unit bindings, pool and
+// Auto Include index. It never commits a drawing, applies edits or changes buffers.
+async function readDraft(saved) {
   let reader;
   try {
     reader = await shell.reader(entrySource(saved.source), Object.fromEntries(saved.texts), { background: true });
     const outline = await reader.outline();
     // A failed relative lookup may still resolve through the pool. The host
     // diagnostics, not the list of paths it tried, tell us which includes failed.
-    if (!outline.files.length || outline.diagnostics.some(d => d.severity === "error")) throw unverified();
+    const errorKey = d => JSON.stringify([d.code, d.file, d.line, d.message]);
+    const known = new Set((saved.doc?.outline?.diagnostics ?? []).filter(d => d.severity === "error").map(errorKey));
+    if (!outline.files.length || outline.diagnostics.some(d => d.severity === "error" && !known.has(errorKey(d)))) throw unverified();
     const document = { ...outline, outline, files: outline.files.map(f => ({ ...f })) };
     await reader.texts(document);
     for (const f of document.files) {
@@ -157,22 +182,6 @@ async function draftContents() {
   } finally {
     reader?.finish(null, false);
   }
-  const contents = projectContents(saved);
-  // The desktop and folder readers can still yield different bytes after the
-  // picker. Verify the text while keeping the original BOM, encoding and line ends.
-  const expected = new Map(saved.doc.files.map((f, i) => [
-    i === 0 ? entryPath(saved.source, saved.doc) : canonical(sourcePath(saved.doc, f)), f.text,
-  ]));
-  for (const e of contents.entries) {
-    if (!expected.has(e.path)) continue;
-    const read = e.read;
-    e.read = async () => {
-      const bytes = await bytesOf(await read());
-      if (archiveText(bytes) !== expected.get(e.path)) throw unverified();
-      return bytes;
-    };
-  }
-  return contents;
 }
 
 /** Assemble the archive and its manifest from the same reading and captured readers. */
@@ -260,14 +269,14 @@ export function projectContents(saved = captureProject()) {
   };
 }
 
-/** The archive of the project shown: rnl-project.json first, then its files. */
-async function projectZip(contents) {
+/** Read the final selection exactly as Open Project would, before asking where to save it. */
+async function prepareArchive(contents, writeDisplay) {
   const files = [];
   let size = 0;
   const limit = shell.projectLimits?.projectBytes;
   for (const e of contents.entries) {
     try {
-      const bytes = await bytesOf(await e.read());
+      const bytes = await e.read();
       size += bytes.length;
       if (limit && size > limit) throw new Error(m("The project is too large to save in this viewer."));
       files.push({ path: e.name, member: e.member, bytes, url: e.url });
@@ -275,7 +284,21 @@ async function projectZip(contents) {
     catch (error) { throw new Error(`${e.path}: ${error.message || error}`); }
   }
   const manifest = await writeManifest({ archive: true, entry: contents.entry, files, pool: contents.pool, formats: contents.formats,
-    level: contents.level, file: contents.file, paths: contents.paths, settings: contents.settings, display: contents.display });
+    level: contents.level, file: contents.file, paths: contents.paths, settings: contents.settings, display: writeDisplay ? currentDisplay() : {} });
+  if (contents.expected) {
+    const root = "/project/";
+    const members = new Map(files.map(f => [f.member, f.bytes]));
+    const read = await loadManifest(manifest, { root, limits: shell.projectLimits, readFile: name => members.get(name) });
+    const outline = await shell.projectOutline(read, { autoInclude: read.settings.autoInclude, includeStd: contents.standard });
+    verifyReading(contents.expected, projectReading(outline, f => {
+      const path = canonical(sourcePath(outline, f));
+      return path.startsWith(root) ? path.slice(root.length) : path;
+    }));
+  }
+  return { name: contents.name, files, manifest };
+}
+
+function projectZip({ manifest, files }) {
   const json = `${JSON.stringify(manifest, null, 2)}\n`;
   // (the names are those of the manifest, made once by archiveNames: the archive writes them as they are)
   return libraryZip([{ path: PROJECT_MANIFEST, read: () => json }, ...files.map((f) => ({ path: f.member, read: () => f.bytes }))], { named: true });
@@ -300,16 +323,15 @@ export async function saveProject() {
   let preparing = false;
   try {
     const contents = await reviewProject(await draftContents(), {
-      title, action: shell.platform === "web" ? tr("Download") : tr("Save"), ...displayBox(),
+      title, action: shell.platform === "web" ? tr("Download") : tr("Save"), ...displayBox(), prepare: prepareArchive,
     });
     if (!contents) return;
-    contents.display = contents.writeDisplay ? currentDisplay() : {};
     const saved = await shell.saveProject(`${contents.name}.zip`, async () => {
       preparing = true;
       note(m("Preparing project ZIP…"), 0);
       return projectZip(contents);
     });
-    if (saved) note(shell.platform === "web" ? m`Downloaded project (${contents.entries.length} files).` : m`Saved project ${saved}.`);
+    if (saved) note(shell.platform === "web" ? m`Downloaded project (${contents.files.length} files).` : m`Saved project ${saved}.`);
   } catch (error) {
     if (preparing) note("");
     await inform({ title, paragraphs: [m`Could not save the project: ${error.message || error}`] });

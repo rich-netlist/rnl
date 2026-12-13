@@ -4,6 +4,68 @@ import { form } from "./dialog.js";
 import { m, setAttr, setText } from "./i18n.js";
 import { PROJECT_MANIFEST } from "./manifest.js";
 
+// Source indices and pool prefixes belong to one reading only. Compare each
+// include and subcircuit call by its destination in the portable project.
+// This also catches a redirect when both destinations are still in the graph.
+export function projectReading(outline, nameOf) {
+  const names = outline.files.map(nameOf);
+  const files = new Map();
+  for (const [i, file] of outline.files.entries()) {
+    const links = new Map();
+    for (const { line, file: target } of file.includes) links.set(`include:${line}`, names[target]);
+    for (const [position, index] of file.levels.entries()) {
+      const level = outline.levels[index];
+      for (const call of level.calls) {
+        if (call.level == null) continue;
+        const target = outline.levels[call.level];
+        links.set(`call:${position}:${call.master}`, names[target.file]);
+      }
+    }
+    files.set(names[i], { hash: file.text_hash, format: file.format, links });
+  }
+  return files;
+}
+
+export function verifyReading(before, after) {
+  function changed(path) {
+    throw new Error(`${path}: ${m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.")}`);
+  }
+  // A second copy can be harmless. Its decoded text, dialect and every
+  // downstream resolution must agree, not just its basename or its bytes.
+  const replaced = new Set(), replacements = new Set();
+  function equivalent(expected, actual) {
+    const a = before.get(expected), b = after.get(actual);
+    if (!a || !b || a.hash !== b.hash || a.format !== b.format || a.links.size !== b.links.size) return false;
+    for (const [key, name] of a.links) if (b.links.get(key) !== name) return false;
+    return true;
+  }
+  // Compare edges first so a shadowing extra can be identified by both paths.
+  // Diagnostics already present in the original are not a reason to refuse it.
+  for (const [path, file] of before) {
+    const other = after.get(path);
+    if (!other) continue;
+    for (const [key, expected] of file.links) {
+      const actual = other.links.get(key);
+      if (actual && actual !== expected) {
+        if (equivalent(expected, actual)) {
+          replaced.add(expected);
+          replacements.add(actual);
+          continue;
+        }
+        throw new Error(m`Reopening this project would use ${actual} instead of ${expected}. Check the selected files and try again.`);
+      }
+    }
+  }
+  for (const [path, file] of before) {
+    const other = after.get(path);
+    if (!other && replaced.has(path)) continue;
+    if (!other || file.hash !== other.hash || file.format !== other.format) changed(path);
+    for (const [key, name] of file.links) if (!other.links.has(key)) changed(name);
+    for (const [key, name] of other.links) if (!file.links.has(key)) changed(name);
+  }
+  for (const path of after.keys()) if (!before.has(path) && !replacements.has(path)) changed(path);
+}
+
 /** A dependency is selected with its consumer. Removing a consumer never removes its
  * dependencies: in particular a sidecar can be excluded without excluding its netlist. */
 export function projectSelection(contents) {
@@ -73,7 +135,7 @@ function element(tag, className, text) {
   return el;
 }
 
-export async function reviewProject(contents, { title, action, row, box }) {
+export async function reviewProject(contents, { title, action, row, box, prepare }) {
   const selection = projectSelection(contents);
   const { required, selected } = selection;
   const clipboard = [], extra = [], fixed = [];
@@ -143,8 +205,13 @@ export async function reviewProject(contents, { title, action, row, box }) {
   if (selection.linked) parts.push(element("p", "dialog-note",
     m("Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.")));
   parts.push(row);
+  const conflict = element("p", "dialog-warning project-conflict");
+  conflict.setAttribute("role", "alert");
+  conflict.style.overflowWrap = "anywhere";
+  parts.push(conflict);
 
   function refresh() {
+    conflict.hidden = true;
     for (const [name, input] of boxes) input.checked = selected.has(name);
     for (const { input, names } of groups) {
       input.checked = names.every(name => selected.has(name));
@@ -156,6 +223,23 @@ export async function reviewProject(contents, { title, action, row, box }) {
     setText(count, m`${selected.size} of ${boxes.size} selected`);
   }
   refresh();
-  const writeDisplay = await form({ title, action, parts, wide: true, focus: list, answer: () => box.checked });
-  return writeDisplay === null ? null : { ...selection.snapshot(), writeDisplay };
+  // The form stays open on a failed check. Freeze only the choices while checking:
+  // Cancel and Escape must still work, and no host picker runs until the form accepts.
+  return form({ title, action, parts, wide: true, focus: list, async answer() {
+    const choices = [box, ...groups.map(g => g.input), ...boxes.values()].filter(input => !input.disabled);
+    for (const input of choices) input.disabled = true;
+    try {
+      const archive = await prepare(selection.snapshot(), box.checked);
+      // close() can already have run while the form's close event is still queued.
+      return list.closest("dialog")?.open ? archive : undefined;
+    } catch (error) {
+      setText(conflict, error.message || String(error));
+      conflict.hidden = false;
+      conflict.scrollIntoView({ block: "nearest" });
+      list.focus({ preventScroll: true });
+      return undefined;
+    } finally {
+      for (const input of choices) input.disabled = false;
+    }
+  } });
 }
