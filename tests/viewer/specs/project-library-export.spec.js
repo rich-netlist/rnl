@@ -362,6 +362,73 @@ for (const mode of ['rawFolder', 'autoFolder', 'rawPool', 'autoPool']) {
   });
 }
 
+for (const mode of ['popFolder', 'popAuto', 'libPoolRaw', 'libPoolAuto']) {
+  test(`P1-A (${mode}): New Window and cross-library pool dependencies stay in manifest.pool and descend after Open Project`, async ({ page }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `rnl-p1a-${mode}-`));
+    const rawShared = Buffer.from('\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n');
+    const isLib = mode.startsWith('libPool');
+    const isExplicit = mode === 'popFolder' || mode === 'libPoolRaw';
+    const mainText = `* Title\n${isExplicit ? '.include "shared.inc"\n' : ''}X1 a 0 leaf\n.end\n`;
+    try {
+      await start(page);
+      if (isLib) {
+        const libDir = path.join(root, 'library');
+        writeTree(libDir, {
+          'rnl-library.json': JSON.stringify({ format: 2, entries: ['mod'], units: { mod: { dir: 'block', entry: 'shared.inc', definitions: ['leaf'] } } }),
+          'block/shared.inc': rawShared,
+        });
+        await chooseLibraryFolder(page, libDir, /R2 a b 13k/);
+      } else {
+        const pkgDir = path.join(root, 'pkg');
+        writeTree(pkgDir, { 'shared.inc': rawShared });
+        const setting = page.locator('#folder-input').setInputFiles(pkgDir).catch(() => {});
+        await Promise.race([setting, new Promise((resolve) => setTimeout(resolve, 3000))]);
+        await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/pkg/shared.inc')), { timeout: 15_000 }).toBe(true);
+      }
+      await page.locator('#file-input').setInputFiles([{ name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(mainText) }]);
+      await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text ?? '')).toMatch(/X1 a 0 leaf/);
+      await idle(page);
+
+      let activePage = page;
+      if (!isLib) {
+        const popupWait = page.waitForEvent('popup');
+        await page.evaluate(() => window.viewer.command('new-window'));
+        activePage = await popupWait;
+        await expect(activePage.locator('#menubar')).toBeVisible();
+        await activePage.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true, writable: true }));
+        await idle(activePage);
+      }
+
+      const expectedSharedPath = isLib ? 'library/block/shared.inc' : 'pkg/shared.inc';
+      const zip = await downloadProject(activePage, `p1a-${mode}`);
+      expect(zip.manifest.entry).toBe('main.sp');
+      expect(zip.manifest.pool).toContain(expectedSharedPath);
+      expect(zip.manifest.pool.indexOf(expectedSharedPath)).toBeLessThan(zip.manifest.pool.indexOf('main.sp'));
+      if (isLib) {
+        expect(rawBytes(zip.files, expectedSharedPath)).toEqual(rawShared);
+        expect(Object.hasOwn(zip.files, 'library/rnl-library.json')).toBe(false);
+      }
+
+      // Open the downloaded ZIP in a fresh page and verify 0 errors + descend into X1 -> leaf (13k).
+      await activePage.goto(`${process.env.RNL_WEB_URL}/index.html`);
+      await expect(activePage.locator('#menubar')).toBeVisible();
+      const chooser = activePage.waitForEvent('filechooser');
+      await activePage.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await activePage.locator('[data-id="open-project"]').click();
+      await (await chooser).setFiles(zip.saved);
+      await idle(activePage);
+
+      const errors = await activePage.evaluate(() => window.viewer.doc.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message));
+      expect(errors).toEqual([]);
+      await enter(activePage, 'X1');
+      await expect.poll(() => activePage.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe('leaf');
+      expect(await activePage.evaluate(() => window.viewer.doc.files.some((f) => f.text.includes('R2 a b 13k')))).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const mode of ['zipBorrow', 'zipPair', 'zipCreated', 'zipPopup', 'zipMissing']) {
   test(`P1-B (${mode}): B's exported ZIP never carries A's review sidecar after fresh Open Project`, async ({ page }) => {
     const plainA = '* Title\nR1 a 0 1k\n.end\n';

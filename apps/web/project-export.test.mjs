@@ -483,3 +483,226 @@ test("required and requires lock only entry, active dependencies, and format-2 l
     /Missing project dependency \/gone\.sp\./,
   );
 });
+
+test("P1-A unified pool resolution: popup /<pool> snapshots, cross-library format-2 deps, poolSourceFor disambiguation, and ambiguity blocking", async () => {
+  const bomShared = Buffer.from("\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n");
+  const bomSharedB = Buffer.from("\ufeff* cellB\r\n.subckt leaf a b\r\nR2 a b 77k\r\n.ends\r\n");
+  const mainText = '* Title\n.include "shared.inc"\nX1 a 0 leaf\n.end\n';
+
+  // 1. New Window snapshot where entry.files holds a `/<pool>/pkg/shared.inc` key must NOT drop the real pool row.
+  const pkgFiles = new Map([["/pkg/shared.inc", () => new Blob([bomShared])]]);
+  const pkgSource = { path: "/pkg/shared.inc", name: "pkg/shared.inc", files: pkgFiles, fromPool: true };
+  const pkgItem = { path: "/pkg/shared.inc", name: "pkg/shared.inc", read: () => new Blob([bomShared]), source: pkgSource };
+  const popMainFiles = new Map([
+    ["/main.sp", () => new Blob([mainText])],
+    ["/<pool>/pkg/shared.inc", () => new Blob(["* decoded without bom\n"])],
+  ]);
+  const popMainSource = { path: "/main.sp", name: "main.sp", files: popMainFiles };
+  const popMainItem = { path: "/main.sp", name: "main.sp", opened: true, read: () => popMainFiles.get("/main.sp")(), source: popMainSource };
+  const popDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainText },
+      { path: "<pool>/pkg/shared.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const popPrepared = prepareProjectFiles({ items: [pkgItem, popMainItem], temporary: null }, popMainSource, popDoc, () => null);
+  assert.deepEqual(popPrepared.pool, ["/pkg/shared.inc", "/main.sp"]);
+  assert.deepEqual(popPrepared.items.map((i) => i.path), ["/pkg/shared.inc", "/main.sp"]);
+  const popSharedFile = popPrepared.files.find((f) => f.path === "/pkg/shared.inc");
+  assert.equal(popSharedFile.required, true);
+  assert.equal(popSharedFile.source, pkgSource);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(popPrepared.files)), "pkg/shared.inc"), bomShared);
+
+  // 2. Cross-format-2-library unit used via `<pool>/library/block/shared.inc`: pulls ONLY that single file
+  //    with raw BOM/CRLF bytes and pool membership, leaving the format-2 manifest & unrelated units isolated.
+  const lib1Map = new Map([
+    ["/library/rnl-library.json", () => new Blob(["{}"])],
+    ["/library/block/shared.inc", () => new Blob([bomShared])],
+    ["/library/other/unused.sp", () => new Blob(["* unused\n"])],
+  ]);
+  const lib1 = libraryOf({
+    format: 2,
+    entries: ["mod"],
+    units: {
+      mod: { dir: "block", entry: "shared.inc", definitions: ["leaf"] },
+      unused: { dir: "other", entry: "unused.sp" },
+    },
+  }, "/library", (p) => ({ path: p, name: p.slice(1), files: lib1Map }), "rnl-library.json");
+  const modSource = unitSource(lib1, "mod");
+  const modItem = makePoolItem(modSource);
+  const plainFiles = new Map([["/main.sp", () => new Blob([mainText])]]);
+  const plainSource = { path: "/main.sp", name: "main.sp", files: plainFiles };
+  const plainItem = makePoolItem(plainSource);
+  const libPoolDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainText },
+      { path: "<pool>/library/block/shared.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const libPoolPrepared = prepareProjectFiles({ items: [modItem, plainItem], temporary: null }, plainSource, libPoolDoc, () => null);
+  assert.deepEqual(libPoolPrepared.pool, ["/library/block/shared.inc", "/main.sp"]);
+  assert.deepEqual(libPoolPrepared.files.map((f) => f.path).sort(), ["/library/block/shared.inc", "/main.sp"]);
+  assert.equal(libPoolPrepared.files.find((f) => f.path === "/library/block/shared.inc").source, modSource);
+  assert.equal(libPoolPrepared.files.find((f) => f.path === "/library/block/shared.inc").required, true);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(libPoolPrepared.files)), "library/block/shared.inc"), bomShared);
+
+  // 3. Two competing format-2 libraries at `/library/block/shared.inc`:
+  //    - Without `poolSourceFor`, blocks ambiguous export;
+  //    - With `snapshot.poolSourceFor(path)` returning the actual build provider, selects that exact reader cleanly.
+  const lib2Map = new Map([
+    ["/library/rnl-library.json", () => new Blob(["{}"])],
+    ["/library/block/shared.inc", () => new Blob([bomSharedB])],
+  ]);
+  const lib2 = libraryOf({
+    format: 2,
+    entries: ["mod"],
+    units: { mod: { dir: "block", entry: "shared.inc", definitions: ["leaf"] } },
+  }, "/library", (p) => ({ path: p, name: p.slice(1), files: lib2Map }), "rnl-library.json");
+  const mod2Source = unitSource(lib2, "mod");
+  const mod2Item = makePoolItem(mod2Source);
+  assert.throws(
+    () => prepareProjectFiles({ items: [modItem, mod2Item, plainItem], temporary: null }, plainSource, libPoolDoc, () => null),
+    /Conflicting library files at \/library\/block\/shared\.inc\./,
+  );
+  const disambiguated = prepareProjectFiles(
+    { items: [modItem, mod2Item, plainItem], temporary: null, poolSourceFor: (p) => (p === "/library/block/shared.inc" ? mod2Source : null) },
+    plainSource,
+    libPoolDoc,
+    () => null,
+  );
+  assert.deepEqual(disambiguated.pool, ["/library/block/shared.inc", "/main.sp"]);
+  assert.equal(disambiguated.files.find((f) => f.path === "/library/block/shared.inc").source, mod2Source);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(disambiguated.files)), "library/block/shared.inc"), bomSharedB);
+
+  // 4. Evicted/external pool source returned by `poolSourceFor` still enters `pool` and `items` before entry.
+  const extFiles = new Map([["/ext/dep.inc", () => new Blob([bomShared])]]);
+  const extSource = { path: "/ext/dep.inc", name: "ext/dep.inc", files: extFiles };
+  const extDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainText },
+      { path: "<pool>/ext/dep.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const extPrepared = prepareProjectFiles(
+    { items: [plainItem], temporary: null, poolSourceFor: (p) => (p === "/ext/dep.inc" ? extSource : null) },
+    plainSource,
+    extDoc,
+    () => null,
+  );
+  assert.deepEqual(extPrepared.pool, ["/ext/dep.inc", "/main.sp"]);
+  assert.equal(extPrepared.files.find((f) => f.path === "/ext/dep.inc").source, extSource);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(extPrepared.files)), "ext/dep.inc"), bomShared);
+});
+
+test("P1-B unified whole-archive sidecar ownership: third-entry export excludes A's mismatched sidecars, blocks required mismatch, and preserves valid pairs with file.source", async () => {
+  const mapA = new Map([
+    ["/main.sp", () => new Blob(["* A 1k\nR1 a 0 1k\n.end\n"])],
+    ["/off.inc", () => new Blob(["* A off 7k\n"])],
+    ["/main.sp.comment.rnl", () => new Blob(["* A review\n.include \"main.sp\"\n"])],
+  ]);
+  const srcA = { path: "/main.sp", name: "main.sp", files: mapA };
+  const sideRowA = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: new Map([["/main.sp.comment.rnl", () => new Blob(["* A borrow\n.include \"main.sp\"\n"])]]), fromPool: true };
+  const itemSideBorrowedA = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", owner: srcA, read: () => new Blob(["* A borrow\n.include \"main.sp\"\n"]), source: sideRowA };
+  const itemSideCreatedSameWinA = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", opened: true, read: () => mapA.get("/main.sp.comment.rnl")(), source: { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: mapA } };
+
+  const mapB = new Map([
+    ["/main.sp", () => new Blob(["* B 99k\nR1 a 0 99k\n.end\n"])],
+    ["/off.inc", () => new Blob(["* B off 98k\n"])],
+  ]);
+  const srcB = { path: "/main.sp", name: "main.sp", files: mapB };
+  const itemB = { path: "/main.sp", name: "main.sp", opened: true, read: () => mapB.get("/main.sp")(), source: srcB };
+
+  const mapC = new Map([["/third.sp", () => new Blob(["* third\n.include \"main.sp\"\n.end\n"])]]);
+  const srcC = { path: "/third.sp", name: "third.sp", files: mapC };
+  const itemC = { path: "/third.sp", name: "third.sp", opened: true, read: () => mapC.get("/third.sp")(), source: srcC };
+  const docCDep = {
+    path: "/third.sp",
+    files: [
+      { path: "third.sp", text: "* third\n.include \"main.sp\"\n.end\n" },
+      { path: "<pool>/main.sp", text: "* B 99k\nR1 a 0 99k\n.end\n" },
+    ],
+  };
+  const docCPlain = { path: "/third.sp", files: [{ path: "third.sp", text: "* third\nR3 b 0 3k\n.end\n" }] };
+
+  // 1. thirdBorrowDep: third.sp depends on B/main.sp; A's borrowed sidecar is excluded, B is kept as required.
+  const thirdBorrow = prepareProjectFiles(
+    { items: [itemSideBorrowedA, itemB, itemC], temporary: null, poolSourceFor: (p) => (p === "/main.sp" ? srcB : null) },
+    srcC,
+    docCDep,
+    () => null,
+  );
+  assert.deepEqual(thirdBorrow.files.map((f) => f.path).sort(), ["/main.sp", "/off.inc", "/third.sp"]);
+  assert.equal(thirdBorrow.files.find((f) => f.path === "/main.sp").required, true);
+  assert.equal(thirdBorrow.files.find((f) => f.path === "/main.sp").source, srcB);
+
+  // 2. thirdPair / thirdPopup (explicit owner A) & thirdCreated (same-window mapA, owner === null):
+  //    third.sp has no include of main.sp; B is optional extra, A's sidecar is excluded, and B's off.inc is untouched.
+  for (const sideItem of [itemSideBorrowedA, itemSideCreatedSameWinA]) {
+    const res = prepareProjectFiles({ items: [itemB, sideItem, itemC], temporary: null }, srcC, docCPlain, () => null);
+    assert.deepEqual(res.files.map((f) => f.path).sort(), ["/main.sp", "/off.inc", "/third.sp"]);
+    assert.equal(res.files.find((f) => f.path === "/main.sp").required, false);
+    assert.equal(await (await res.files.find((f) => f.path === "/off.inc").read()).text(), "* B off 98k\n");
+  }
+
+  // 3. Orphan opened sidecar (zipMissing under third.sp) must not silently bind to B/main.sp.
+  const orphanSide = {
+    path: "/main.sp.comment.rnl",
+    name: "main.sp.comment.rnl",
+    opened: true,
+    read: () => new Blob(["* orphan\n.include \"main.sp\"\n"]),
+    source: { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: new Map([["/main.sp.comment.rnl", () => new Blob(["* orphan\n.include \"main.sp\"\n"])]]) },
+  };
+  const thirdOrphan = prepareProjectFiles({ items: [orphanSide, itemB, itemC], temporary: null }, srcC, docCPlain, () => null);
+  assert.equal(thirdOrphan.files.some((f) => f.path === "/main.sp.comment.rnl"), false);
+
+  // 4. Required comment ownership conflict: third.sp explicitly includes BOTH B/main.sp and A's sidecar -> throws!
+  const docCConflict = {
+    path: "/third.sp",
+    files: [
+      { path: "third.sp", text: "* third\n.include \"main.sp\"\n.include \"main.sp.comment.rnl\"\n.end\n" },
+      { path: "<pool>/main.sp", text: "* B 99k\nR1 a 0 99k\n.end\n" },
+      { path: "<pool>/main.sp.comment.rnl", text: "* A borrow\n.include \"main.sp\"\n" },
+    ],
+  };
+  assert.throws(
+    () => prepareProjectFiles({ items: [itemSideBorrowedA, itemB, itemC], temporary: null }, srcC, docCConflict, () => null),
+    /Conflicting comment file ownership at \/main\.sp\.comment\.rnl\./,
+  );
+
+  // 5. Valid borrowed sidecar (`fmtZipExtra`: sidecar owned by srcB, exporting under third.sp) is KEPT
+  //    with `requires: ["/main.sp"]` and `file.source === sideRowB` so formats.js can resolve `formatSource`.
+  const sideRowB = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: new Map([["/main.sp.comment.rnl", () => new Blob(["* B loan\n.include \"main.sp\"\n"])]]), fromPool: true };
+  const itemSideBorrowedB = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", owner: srcB, read: () => new Blob(["* B loan\n.include \"main.sp\"\n"]), source: sideRowB };
+  const validExtra = prepareProjectFiles({ items: [itemSideBorrowedB, itemB, itemC], temporary: null }, srcC, docCPlain, () => null);
+  const fSideB = validExtra.files.find((f) => f.path === "/main.sp.comment.rnl");
+  assert.ok(fSideB);
+  assert.equal(fSideB.required, false);
+  assert.equal(fSideB.source, sideRowB);
+  assert.deepEqual(fSideB.requires, ["/main.sp"]);
+  assert.equal(validExtra.files.find((f) => f.path === "/main.sp").source, srcB);
+
+  // 6. Temporary clipboard source without `.text` (collection-backed after popup) stays single `<temporary>/`
+  //    entry without duplicating `/clipboard.sp`, while a real `/clipboard.sp` file in `items` stays untouched.
+  const clipSource = {
+    name: "clipboard.sp",
+    path: "/clipboard.sp",
+    temporary: true,
+    files: new Map([["/clipboard.sp", () => new Blob(["* CLIP-PRIVATE\n"])]]),
+  };
+  const realClipboardItem = {
+    path: "/clipboard.sp",
+    name: "clipboard.sp",
+    opened: true,
+    read: () => new Blob(["* real user file\n"]),
+    source: { path: "/clipboard.sp", name: "clipboard.sp", files: new Map([["/clipboard.sp", () => new Blob(["* real user file\n"])]]) },
+  };
+  const clipRes = prepareProjectFiles({ items: [itemC], temporary: clipSource }, clipSource, { path: "/clipboard.sp", files: [{ path: "clipboard.sp", text: "* CLIP-PRIVATE\n" }] }, () => null);
+  assert.deepEqual(clipRes.files.map((f) => f.path).sort(), ["/third.sp", "<temporary>/clipboard.sp"]);
+  assert.equal(clipRes.files.find((f) => f.path === "<temporary>/clipboard.sp").source, clipSource);
+  const clipAfterSwitch = prepareProjectFiles({ items: [realClipboardItem, itemC], temporary: clipSource }, srcC, docCPlain, () => null);
+  assert.equal(await (await clipAfterSwitch.files.find((f) => f.path === "<temporary>/clipboard.sp").read()).text(), "* CLIP-PRIVATE\n");
+  assert.equal(await (await clipAfterSwitch.files.find((f) => f.path === "/clipboard.sp").read()).text(), "* real user file\n");
+});
