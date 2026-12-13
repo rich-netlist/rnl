@@ -990,5 +990,16 @@
   "Use Standard Package": "標準パッケージを使用",
   "Use rnl-std-all for reading and solving unless the netlist sets it explicitly": "ネットリストで明示的に指定されていない限り、読み込みと求解に rnl-std-all を使用します",
   "Changing this setting closes the solve preview. Your edits will be kept.": "この設定を変更すると求解結果のプレビューが閉じます。編集内容は保持されます。",
-  "The document changed while preparing to save. Try again.": "保存の準備中にドキュメントが変更されました。もう一度試してください。"
+  "The document changed while preparing to save. Try again.": "保存の準備中にドキュメントが変更されました。もう一度試してください。",
+  "Files in the ZIP": "ZIP内のファイル",
+  "{0} of {1} selected": "{0} / {1} 件を選択",
+  "Clipboard content": "クリップボードの内容",
+  "Extra files": "追加のファイル",
+  "Required files": "必須ファイル",
+  "Entry file": "エントリファイル",
+  "Dependency": "依存先",
+  "Project manifest": "プロジェクトマニフェスト",
+  "Review extra files before sharing. They may include files opened earlier in this tab.": "共有する前に追加のファイルを確認してください。このタブで以前に開いたファイルが含まれている場合があります。",
+  "This project includes clipboard content.": "このプロジェクトにはクリップボードの内容が含まれています。",
+  "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "ファイルを選択すると、その依存先も含まれます。依存先を除外すると、それを必要とするファイルも除外されます。"
 }

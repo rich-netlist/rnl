@@ -990,5 +990,16 @@
   "Use Standard Package": "표준 패키지 사용",
   "Use rnl-std-all for reading and solving unless the netlist sets it explicitly": "넷리스트에서 명시적으로 지정하지 않은 경우 읽기와 풀기에 rnl-std-all을 사용합니다",
   "Changing this setting closes the solve preview. Your edits will be kept.": "이 설정을 변경하면 풀이 결과 미리보기가 닫힙니다. 편집 내용은 유지됩니다.",
-  "The document changed while preparing to save. Try again.": "저장을 준비하는 동안 문서가 변경되었습니다. 다시 시도하세요."
+  "The document changed while preparing to save. Try again.": "저장을 준비하는 동안 문서가 변경되었습니다. 다시 시도하세요.",
+  "Files in the ZIP": "ZIP 내 파일",
+  "{0} of {1} selected": "{1}개 중 {0}개 선택됨",
+  "Clipboard content": "클립보드 내용",
+  "Extra files": "추가 파일",
+  "Required files": "필수 파일",
+  "Entry file": "진입 파일",
+  "Dependency": "의존 항목",
+  "Project manifest": "프로젝트 매니페스트",
+  "Review extra files before sharing. They may include files opened earlier in this tab.": "공유하기 전에 추가 파일을 확인하세요. 이 탭에서 이전에 열었던 파일이 포함되어 있을 수 있습니다.",
+  "This project includes clipboard content.": "이 프로젝트에는 클립보드 내용이 포함되어 있습니다.",
+  "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "파일을 선택하면 해당 의존 항목도 함께 포함됩니다. 의존 항목을 제외하면 이를 필요로 하는 파일도 함께 제외됩니다."
 }

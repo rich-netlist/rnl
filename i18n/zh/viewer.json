@@ -990,5 +990,16 @@
   "Use Standard Package": "使用标准包",
   "Use rnl-std-all for reading and solving unless the netlist sets it explicitly": "读取与求解时使用 rnl-std-all，除非网表中另有显式指定",
   "Changing this setting closes the solve preview. Your edits will be kept.": "更改此设置会关闭求解预览。你的编辑内容将会保留。",
-  "The document changed while preparing to save. Try again.": "准备保存期间文档已发生变更。请重试。"
+  "The document changed while preparing to save. Try again.": "准备保存期间文档已发生变更。请重试。",
+  "Files in the ZIP": "ZIP 中的文件",
+  "{0} of {1} selected": "已选 {0} / {1}",
+  "Clipboard content": "剪贴板内容",
+  "Extra files": "额外文件",
+  "Required files": "必需文件",
+  "Entry file": "入口文件",
+  "Dependency": "依赖项",
+  "Project manifest": "工程清单",
+  "Review extra files before sharing. They may include files opened earlier in this tab.": "分享前请检查额外文件。其中可能包含曾在此标签页中打开过的文件。",
+  "This project includes clipboard content.": "此工程包含剪贴板内容。",
+  "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "选择文件会一并包含其依赖项。移除依赖项也会一并移除需要它的文件。"
 }
