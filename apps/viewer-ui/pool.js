@@ -12,7 +12,7 @@ import { navigate } from "./navigation.js";
 import { $, load, save, settingsPath } from "./util.js";
 import { showManifestBar } from "./manifest-bar.js";
 import { displayFollows } from "./display.js";
-import { chooseFormat, chosenFormat, formatInfo, formatList, formatSource, formatTitle, setFormatList } from "./formats.js";
+import { chooseFormat, chosenFormat, formatInfo, formatList, formatSource, formatTitle, setFormatList, snapshotFormats } from "./formats.js";
 import { sourcePath } from "./source-path.js";
 import { workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
@@ -772,7 +772,7 @@ export const pathGroups = () => shell.pathPackages
  * for some of them and its settings, before its entry is opened: nothing is built here. False when
  * the Library is busy.
  */
-export async function setProjectFiles(added, formats = {}, settings = {}) {
+export async function setProjectFiles(added, formats = {}, settings = {}, source = null) {
   if (changing) return false;
   changing = true;
   try {
@@ -781,7 +781,7 @@ export async function setProjectFiles(added, formats = {}, settings = {}) {
     external = null;
     addItems(added);
     // the project's own formats win over choices kept for these files, for this page: the settings keep the user's
-    for (const [path, name] of Object.entries(formats)) await chooseFormat(filePath(path), name, { session: true });
+    for (const [path, name] of Object.entries(formats)) await chooseFormat(filePath(path), name, { session: true, source });
     if (typeof settings.autoInclude === "boolean" && settings.autoInclude !== (load("auto-include", true) === true)) {
       await save("auto-include", settings.autoInclude);
       showAutoInclude();
@@ -797,6 +797,7 @@ export async function setProjectFiles(added, formats = {}, settings = {}) {
 export const librarySnapshot = () => ({ items: indexedItems(), temporary: temporary?.source || null });
 /** Full Library snapshot preserving distinct workspaces, units and comment owners for project export. */
 export const projectSnapshot = () => ({
+  chosenFormat: snapshotFormats(currentSource(), items),
   items: items.map((item) => {
     const owner = shell.commentOwner?.(item.source);
     return owner ? { ...item, owner } : item;

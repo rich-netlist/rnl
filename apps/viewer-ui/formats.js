@@ -4,7 +4,6 @@
 // themselves are the core's list (Document.formats), which the page never writes out itself. Nor
 // does the page tell a format by a suffix: the core detects it from the file's text too
 // (`shell.detectFormat`), so that a `.rnl` file holding a netlist is a netlist.
-import { isCommentFile } from "./comment-names.js";
 import { currentSource } from "./open.js";
 import { entrySource } from "./visit-source.js";
 import { shell } from "./shell.js";
@@ -16,8 +15,8 @@ const KEY = "file-formats";
 let list = [];
 // choices kept only while the page is open: files a web page reads without a stable address
 const session = new Map();
-// A format picked for an uploaded sidecar follows its collection, like the inferred default.
-const sidecarChoices = new WeakMap();
+// A format picked for an uploaded file follows its collection, like the inferred default.
+const collectionChoices = new WeakMap();
 
 // A loose Include has its own Files row. Once confirmed, it and the
 // netlist's comment bar must consult the same live choice, in both directions.
@@ -31,21 +30,21 @@ export function formatSource(source) {
 
 function choices(path, source = currentSource()) {
   const files = formatSource(source)?.files;
-  if (!isCommentFile(path) || !files?.has?.(path)) return session;
-  if (!sidecarChoices.has(files)) sidecarChoices.set(files, new Map());
-  return sidecarChoices.get(files);
+  if (!files?.has?.(path)) return session;
+  if (!collectionChoices.has(files)) collectionChoices.set(files, new Map());
+  return collectionChoices.get(files);
 }
 
 // A loose Include can have a choice before discovery associates it with a netlist.
 // Its choice travels with that reader and expires when the loan ends.
 export function borrowedFormat(path, files, row, restored) {
   const k = key(path);
-  const previous = sidecarChoices.get(row);
+  const previous = collectionChoices.get(row);
   const name = restored ?? previous?.get(k);
   // Move a pre-association choice. Leaving it in the row would resurrect
   // it when Exclude detaches the owner from an open comment file.
   previous?.delete(k);
-  if (!name) sidecarChoices.get(files)?.delete(k);
+  if (!name) collectionChoices.get(files)?.delete(k);
   else choices(path, { files }).set(k, name);
 }
 
@@ -90,12 +89,41 @@ export function formatTitle(name) {
  * address when it has one, finds a choice kept by it while the file is not in the document shown.
  */
 export function chosenFormat(path, url = null, source = currentSource()) {
-  const selected = choices(path, source);
+  return explicitFormat(path, url, choices(path, source), stored());
+}
+
+function explicitFormat(path, url, selected, settings) {
   for (const k of url ? [key(path), url] : [key(path)]) {
-    const name = selected.has(k) ? selected.get(k) : stored()[k];
+    const name = selected?.get(k) ?? settings[k];
     if (typeof name === "string") return name;
   }
   return undefined;
+}
+
+/** Freeze choices and reader ownership before any asynchronous project reads.
+ * A row and its owner can share a path with another collection in this export. */
+export function snapshotFormats(source, items) {
+  const settings = stored();
+  const shared = new Map(session);
+  const collections = new Map();
+  const rows = new Map();
+  function capture(input) {
+    const entry = entrySource(input);
+    const files = formatSource(entry)?.files;
+    if (!files) return;
+    if (!collections.has(files)) collections.set(files, new Map(collectionChoices.get(files)));
+    rows.set(entry, collections.get(files));
+  }
+  capture(source);
+  for (const item of items) {
+    capture(item.source);
+    capture(item.owner);
+  }
+  return (path, url, input) => {
+    const entry = entrySource(input);
+    const selected = rows.get(entry) ?? collections.get(entry?.files) ?? shared;
+    return explicitFormat(path, url, selected, settings);
+  };
 }
 
 // the formats the page gives some files by default, under the user's choices, by path: a comment file's is its netlist's
@@ -112,15 +140,30 @@ export function setDefaultFormats(give) {
  * list does not have, such as one kept by a newer viewer, are left out, so that a stale choice reads by default instead
  * of failing the build; before any list is known every choice goes, as the core checks them itself.
  */
-export function fileFormats(source = currentSource()) {
+export function fileFormats(source = currentSource(), sources = [], poolPath = (path) => path) {
   source = formatSource(source);
   const all = {};
   for (const [path, name] of Object.entries(defaults(source))) all[key(path)] = name;
-  Object.assign(all, stored());
+  const settings = stored();
+  Object.assign(all, settings);
   for (const [k, name] of session) all[k] = name;
-  for (const [k, name] of sidecarChoices.get(source?.files) ?? []) all[k] = name;
+  for (const [k, name] of collectionChoices.get(source?.files) ?? []) all[k] = name;
+  // A source-relative file and a pool file can have the same path but
+  // different readers. Apply the pool choice only to its actual build key.
+  for (const [path, row] of sources) {
+    const target = poolPath(path);
+    if (target === source?.path || Object.hasOwn(source?.snapshot ?? {}, target)) continue;
+    const name = explicitFormat(path, row?.url, choices(path, row), settings);
+    if (name) all[target] = name;
+    else if (target === path && source?.files?.has?.(path) && formatSource(row)?.files !== source.files) delete all[target];
+  }
   const known = new Set(list.map((f) => f.name));
   return Object.fromEntries(Object.entries(all).filter(([, name]) => typeof name === "string" && (!known.size || known.has(name))));
+}
+
+/** Restore an explicit choice in the receiving window, without touching settings. */
+export function restoreFormat(source, path, name) {
+  if (name) choices(path, source).set(key(path), name);
 }
 
 /**
@@ -128,9 +171,9 @@ export function fileFormats(source = currentSource()) {
  * settings when the shell can name the file again later (`shell.keepsFormat`), else for this page only;
  * `{ session: true }` keeps it for this page only, as a project's formats are (project.js).
  */
-export async function chooseFormat(path, name, { session: only = false, source = currentSource() } = {}) {
+export async function chooseFormat(path, name, { session: only = false, source = only ? null : currentSource() } = {}) {
   const k = key(path);
-  const selected = only ? session : choices(path, source);
+  const selected = choices(path, source);
   selected.delete(k);
   if (only || selected !== session) {
     if (name) selected.set(k, name);

@@ -6,7 +6,6 @@ import { m, tr } from "./i18n.js";
 import { form, inform, modal } from "./dialog.js";
 import { changes, fileText, hasBuffer } from "./edits.js";
 import { confirmLeave, note } from "./editor.js";
-import { chosenFormat } from "./formats.js";
 import { showLevel, showManifestLevel } from "./manifest-bar.js";
 import { currentDisplay, displayBox, offerDisplay } from "./display.js";
 import { prepareProjectFiles } from "./library-files.js";
@@ -169,8 +168,8 @@ export function projectContents() {
     if (deps.length) e.requires = deps;
   }
   const formats = {};
-  for (const e of entries) {
-    const name = chosenFormat(e.path, e.url);
+  for (const [index, e] of entries.entries()) {
+    const name = snapshot.chosenFormat(e.path, e.url, files[index]?.source ?? source);
     if (name) formats[e.name] = name;
   }
   return {
@@ -278,7 +277,7 @@ export async function openProject() {
     if (!root) return;
     const read = await loadManifest(json, { root, limits, readFile: async (path) => (archive.has(path) ? archive.get(path).read() : null) });
     const { source, items } = await shell.projectSource(read, picked);
-    if (!(await setProjectFiles(items, read.formats, read.settings))) return;
+    if (!(await setProjectFiles(items, read.formats, read.settings, source))) return;
     setSidebar(true);
     setPane("files");
     if (await openSource(source, false, undefined, false, null, null, true)) {
