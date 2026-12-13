@@ -11,7 +11,8 @@ the core version and build commit. A Viewer release updates the desktop and loca
 versions, their lockfile entries, the VS Code extension version, and the Viewer release notes.
 Use `npm --prefix apps/vscode version X.Y.Z --no-git-tag-version` to set the extension's
 manifest and npm lockfile to the Viewer version. A core release updates the workspace version,
-the core entries in both lockfiles and core notes.
+the core entries in `Cargo.lock`, `apps/desktop/Cargo.lock` and `apps/local/Cargo.lock`,
+and the core notes. The npm build takes its version from the same workspace manifest.
 
 ## Rehearse before publishing
 
