@@ -6,9 +6,9 @@ The shared core as WebAssembly ([decision 0008](../../docs/decisions/0008-shared
 
 `core-vX.Y.Z` publishes this binding as `@rich-netlist/runtime` at the root workspace version,
 together with the CLI. `publish-runtime.yml` retains its filename for npm OIDC. Historical
-`runtime-v0.1.0-preview.N` triggers are retired. The first core version and npm dist-tag await
-the user's decision; see [release procedures](../../docs/releases.md) for rehearsals and
-failure recovery. Manual runs only produce tested artifacts.
+`runtime-v0.1.0-preview.N` triggers are retired. See [release procedures](../../docs/releases.md)
+for version checks, npm dist-tags and recovery. Use the manual **Core release** workflow
+to rehearse without publishing.
 
 ## Building
 
@@ -290,7 +290,8 @@ const { document, files } = await collect(core, { entry: "/top.sp" }, read);
 and calls `core-release.yml` to build and test all CLI platforms and the npm tarball at the
 workspace version. After every check passes it publishes the tarball as
 [`@rich-netlist/runtime`](https://www.npmjs.com/package/@rich-netlist/runtime), smoke-tests
-that version from npm, then publishes the core's GitHub Release as latest. The repository
+that version from npm, then publishes the core's GitHub Release. Only `legacy-0.3`
+leaves the GitHub Latest pointer unchanged. The repository
 variable `CORE_NPM_DIST_TAG` must be explicitly set to the user-approved `next`, `latest` or `legacy-0.3`.
 `runtime-v*` tags no longer trigger publishing, and manual dispatches never publish.
 
@@ -305,8 +306,8 @@ Install a chosen published version, replacing X.Y.Z, and configure Vite as above
 npm i @rich-netlist/runtime@X.Y.Z
 ```
 
-The first core version and dist-tag remain undecided. A bare npm install follows npm's
-`latest`, which may still name an older preview. See [release procedures](../../docs/releases.md)
+A bare npm install follows `latest`. Use `legacy-0.3` for the last 0.3 reader (0.5.7).
+See [release procedures](../../docs/releases.md)
 for manual rehearsals, release approval and the recovery needed if npm succeeds before
 the registry smoke test or GitHub release fails. Neither the build nor validation jobs
 have permission to publish.

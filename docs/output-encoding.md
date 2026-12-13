@@ -88,7 +88,7 @@ Focused verification commands (run serially with `CARGO_BUILD_JOBS=4`):
 
 ```sh
 cargo test -p rnl-cli --test cli encoding::
-cargo test -p rnl-cli codec
+cargo test -p rnl-files codec
 cargo test --manifest-path apps/desktop/Cargo.toml
 # From tests/viewer; its setup builds the CLI, so it must share the same build lock:
 npx playwright test specs/edit.spec.js specs/solve.spec.js specs/solve-settings.spec.js --project chromium

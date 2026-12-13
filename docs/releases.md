@@ -2,7 +2,7 @@
 
 | Line | Tag | Version source | GitHub latest |
 | --- | --- | --- | --- |
-| Core (CLI and `@rich-netlist/runtime`) | `core-vX.Y.Z` | Root `Cargo.toml`, `[workspace.package].version`; every core crate inherits it | Yes |
+| Core (CLI and `@rich-netlist/runtime`) | `core-vX.Y.Z` | Root `Cargo.toml`, `[workspace.package].version`; the standalone `rnl-solver-cli` has its own version | Yes, except `legacy-0.3` |
 | Viewer (desktop, web, local and VS Code) | `viewer-vX.Y.Z` | `apps/desktop/Cargo.toml` and `apps/desktop/tauri.conf.json`, which must match | No |
 | Language standard | `spec-X.Y-rN` | The language series and revision in `spec/` and the existing spec tag | No |
 
@@ -40,8 +40,14 @@ and the universal VS Code extension. The combined artifact has sixteen downloads
 `SHA256SUMS.txt`.
 Both workflows accept an optional `candidate_tag` to check a proposed tag without creating
 one. For example, dispatch Core release with `core-v999.0.0` or Viewer release with
-`viewer-v999.0.0`: validation fails and build jobs are skipped. A manual run, even on a real
-tag, **never publishes**. Core release also runs as a PR check for relevant changes.
+`viewer-v999.0.0`: validation fails and build jobs are skipped. Neither manual rehearsal creates
+a release. Core release also runs as a PR check for relevant changes, with only the
+Windows and Linux CLI builds.
+
+Use **Core release** for the rehearsal. A successful manual **Publish runtime**
+run can trigger Pages even though it skips npm publication. A push to `main`
+that matches the Pages path filters can deploy the web viewer before the
+downloadable releases are available.
 
 ## Publish the core, after the user's release decision
 
@@ -76,7 +82,7 @@ tag, **never publishes**. Core release also runs as a PR check for relevant chan
 3. Review a successful rehearsal on that commit, then create and push `core-vX.Y.Z` only
    when release approval has been given. Tag and workspace version must match exactly.
 
-`publish-runtime.yml` listens only to `core-v*` and calls `core-release.yml` to build and
+A `core-v*` tag push starts `publish-runtime.yml`, which calls `core-release.yml` to build and
 validate everything first. Its filename stays unchanged because npm's trusted publisher is
 bound to it. After every build, test, parity check and checksum passes, it publishes the
 packed npm tarball via OIDC, smoke-tests the published version, then creates **RNL core X.Y.Z**
@@ -84,8 +90,8 @@ with `--latest`, or with `--latest=false` under the dist-tag `legacy-0.3` (below
 version equals the core tag's version. No `runtime-v*` tag triggers
 publication anymore: historical `runtime-v0.1.0-preview.N` tags belonged to the former,
 independently numbered npm previews (including preview.15). Their published packages remain
-available and unchanged. Use an exact npm version to avoid ambiguity while the first core
-dist-tag is undecided; bare `npm i @rich-netlist/runtime` follows npm's `latest` pointer.
+available and unchanged. A bare `npm i @rich-netlist/runtime` follows npm's `latest`
+pointer. Pin an exact version for reproducible builds.
 
 ### The last core of the language 0.3: `legacy-0.3`
 
@@ -120,7 +126,7 @@ Viewer publication retains `--latest=false` and its own release notes. Standard 
 also uses `--latest=false` with its existing `spec-*` tags and files. To download a Viewer,
 select its latest `viewer-v*` release rather than the repository's latest endpoint. The
 website continues to resolve Viewer downloads from those tags; CLI links use the fixed
-latest endpoints. Until the first core release, those CLI links have no matching assets.
+latest endpoints.
 
 The static local viewer for older enterprise Linux serves the web viewer on the loopback
 address. `scripts/release.py` checks its Cargo manifest and lockfile against the Viewer version.

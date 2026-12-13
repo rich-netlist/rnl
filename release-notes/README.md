@@ -13,8 +13,7 @@ Every new release needs a one-sentence summary in English. Copy the block in
 | Language standard | `spec-X.Y-rN` | The annotated tag's message, which already becomes its release notes |
 | Core | `core-vX.Y.Z` | `release-notes/core/X.Y.Z.md` |
 
-Core tags are supported before the independent core release pipeline is merged (PR #168).
-There are no core tags yet, so no core/CLI release is shown as having happened. The old
+The timeline reads CLI and npm releases from `core-v*` tags. The old
 `runtime-v*` npm previews are curated historical milestones, not automatically generated.
 
 The summary block is JSON inside an HTML comment named `timeline-summary`. `en` must be a
@@ -26,8 +25,8 @@ shows the English. Notes released earlier keep the translations written beside t
 come before the catalog's. Summaries are plain text; markup is escaped.
 Missing or invalid summaries fail the site build instead of silently leaving stale history.
 The generated entry links to its GitHub Release. The builder first reads the notes at the
-tag; for old tags without a summary, it accepts a backfill in the current checkout. This PR
-backfills Viewer 0.1.2–0.1.4 without moving tags or editing existing GitHub Releases.
+tag; for old tags without a summary, it accepts a backfill in the current checkout. This fallback
+covers Viewer 0.1.2–0.1.4 without moving tags or editing existing GitHub Releases.
 
 ## Editorial milestones
 
