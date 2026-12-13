@@ -365,6 +365,9 @@ test("replying to, editing, and deleting a comment keeps applied edits to its in
   await expect.poll(() => readFileSync(sidecar, "utf8")).not.toContain('type="comment"');
   await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
 
+  // Saving may clear the dirty flags before the updated document finishes loading.
+  await expect.poll(() => page.evaluate(async () => (await import("./open.js")).isLoading())).toBe(false);
+
   // Typing after the host writes a comment must survive the page's read-back.
   const later = edited.replace("2k", "3k");
   await typeDuringCommentSave(page, () =>
