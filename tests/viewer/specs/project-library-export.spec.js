@@ -90,7 +90,9 @@ async function downloadProject(page, label, beforeDownload = null) {
   await page.locator('#write-display').waitFor();
   if (beforeDownload) await beforeDownload(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
-  const dialog = page.getByRole('dialog');
+  // Validation keeps the original selection dialog open until the ZIP is ready.
+  const dialog = page.getByRole('dialog').filter({ hasNot: page.locator('.project-files') })
+    .or(page.locator('.project-conflict'));
   const result = await Promise.race([download, dialog.waitFor().then(async () => { throw new Error(await dialog.innerText()); })]);
   const saved = path.join(test.info().outputDir, `${label}-${result.suggestedFilename()}`);
   await result.saveAs(saved);

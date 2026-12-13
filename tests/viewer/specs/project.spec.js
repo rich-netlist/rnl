@@ -39,7 +39,9 @@ async function project(page, { write = false } = {}) {
   await page.evaluate(() => { window.viewer.command('save-project'); });
   await answer(page, { write });
   // a dialog instead of the download says why
-  const dialog = page.getByRole('dialog');
+  // Validation keeps the original selection dialog open until the ZIP is ready.
+  const dialog = page.getByRole('dialog').filter({ hasNot: page.locator('.project-files') })
+    .or(page.locator('.project-conflict'));
   const result = await Promise.race([download, dialog.waitFor().then(async () => { throw new Error(await dialog.innerText()); })]);
   const saved = path.join(test.info().outputDir, result.suggestedFilename());
   await result.saveAs(saved);
