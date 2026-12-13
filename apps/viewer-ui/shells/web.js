@@ -28,7 +28,7 @@ import { restorePreviewTexts, sourcePath } from "../source-path.js";
 import { entrySource, workspaceId } from "../visit-source.js";
 import { unitOf, withUnit } from "../units.js";
 import { outdatedLayouts } from "../state.js";
-import { chooseFormat, fileFormats } from "../formats.js";
+import { chooseFormat, fileFormats, borrowedFormat } from "../formats.js";
 import { isCommentFile, sourcesOf } from "../comment-names.js";
 import { DEFAULT_CATALOG, readCatalog, readPublicPackage, latestPackages } from "../public-packages.js";
 
@@ -461,7 +461,11 @@ async function readFileFrom(files, path) {
  * @returns {WebSource}
  */
 function filesSource(files, entry) {
-  const read = (path) => readFileFrom(files, path);
+  // Excluding a loan stops discovery, but must not orphan an open editor
+  // or silently replace its own input while the Library is rebuilding.
+  const reader = files.get(entry);
+  const loan = includedComments.has(reader) ? new Map([[entry, reader]]) : null;
+  const read = (path) => readFileFrom(loan && path === entry ? loan : files, path);
   return {
     files,
     name: entry.slice(1),
@@ -479,13 +483,52 @@ const externalSidecars = new WeakMap();
 const createdFiles = new WeakMap();
 // Only an explicit Include can supply a loose sidecar. Once matched, it belongs to
 // that selection. Files merely opened in another workspace are never candidates.
-const includedComments = new WeakMap();
+const includedComments = new WeakMap(); // explicit Include reader -> { row, owner }
+
+/** The entry paired with this Include row, until the row is excluded or replaced. */
+export function commentOwner(source) {
+  const entry = entrySource(source);
+  const read = entry?.files?.get?.(entry.path);
+  return includedComments.get(read)?.owner ?? null;
+}
+
+/** Reconnect only a transferred Include loan. A handoff may have made two
+ * readers for the same bytes; keep the owner's snapshot as the shared reader. */
+export function restoreCommentOwner(row, owner) {
+  const entry = entrySource(owner);
+  if (!entry?.files || !row.source?.files || !isCommentFile(row.path)) return;
+  const read = entry.files.get(row.path) ?? row.read;
+  row.read = read;
+  row.source.files.set(row.path, read);
+  entry.files.set(row.path, read);
+  includedComments.set(read, { row: row.source, owner: entry, restored: true });
+}
+
 function includedComment(source, path) {
   const read = poolFiles.get(path);
-  if (!source?.files || !includedComments.has(read)) return null;
-  const owner = includedComments.get(read);
-  return owner === null || owner === workspaceId(source) ? read : null;
+  const binding = includedComments.get(read);
+  if (!source?.files || !binding) return null;
+  return !binding.owner || binding.owner.files === source.files ? read : null;
 }
+
+// Only undo a loan of this exact reader. A file chosen alongside the netlist
+// or created by the page is local to it, independent of the Library row.
+function releaseComments(next) {
+  for (const [path, read] of poolFiles) {
+    if (next.get(path) === read) continue;
+    const binding = includedComments.get(read);
+    if (!binding) continue;
+    const files = binding.owner?.files;
+    if (files?.get(path) === read) {
+      files.delete(path);
+      // Transferred snapshots are also consulted before the pool. Retire both copies.
+      if (binding.restored && binding.owner.snapshot) delete binding.owner.snapshot[path];
+      borrowedFormat(path, files, null);
+    }
+    includedComments.delete(read);
+  }
+}
+
 function sidecarsOf(external) {
   if (!external) return null;
   let files = externalSidecars.get(external);
@@ -652,6 +695,11 @@ export function unpackWindowSession(session, diskSource) {
 
 function poolItem(source) {
   const path = source.path;
+  // Opening a borrowed sidecar can promote its row. Keep the Include handle
+  // so this is not mistaken for a replacement at the next pool update.
+  const read = source.files?.get?.(path);
+  const binding = includedComments.get(read);
+  if (binding) return { path, name: source.name, source: binding.row, read };
   return { path, name: source.name, source, read: async () => {
     const text = await source.read(path, false);
     if (text === null) throw new Error(`${source.name} could not be read. Open it again.`);
@@ -887,7 +935,7 @@ function includedItems(entries) {
   for (const { path, read } of items) {
     if (!isCommentFile(path)) continue;
     const owner = sourcesOf(path).find((s) => sources.has(s.source));
-    includedComments.set(read, owner ? workspaceId(sources.get(owner.source)) : null);
+    includedComments.set(read, { row: sources.get(path), owner: owner ? sources.get(owner.source) : null });
   }
   return items;
 }
@@ -1154,6 +1202,7 @@ async function buildInfo() {
  */
 function sourceAt(source, full, f) {
   const path = full.replace(/^\/<pool>(?=\/)/, '');
+  if (full === path && includedComments.has(source.files?.get?.(path))) return filesSource(source.files, path);
   // A sidecar and the netlist that owns it must use the same readers, even if
   // another file with that name has since replaced the Library row.
   if (source.fromPool && full === path && source.files?.has(path) && (isCommentFile(path) || isCommentFile(source.path))) {
@@ -1187,6 +1236,7 @@ function sourceAt(source, full, f) {
 /** @type {import("../shell.js").Shell} */
 export default {
   platform: "web",
+  commentOwner,
   // the core runs in this page, as WebAssembly (the local program's page too): it is given the texts of built-in files
   coreInPage: true,
   // the page's opens read the file shown alone, in the context of its entry (per-file loading); an embed reads its document whole
@@ -1258,6 +1308,7 @@ export default {
           texts.set(path, text);
         } catch (e) { errors.push(`Cannot read library file ${path}: ${e.message || e}`); }
       }
+      releaseComments(next);
       poolFiles = next;
       poolTexts = texts;
       // (the files that joined the Library by being opened, which its stamps tell apart)
@@ -1783,8 +1834,10 @@ export default {
     if (!outline.missing.includes(netlist)) return false;
     if (included) {
       if (includedComment(source, candidate) !== included) return false;
-      includedComments.set(included, workspaceId(source));
+      const binding = includedComments.get(included);
+      binding.owner = source;
       sidecars.set(candidate, included);
+      borrowedFormat(candidate, sidecars, binding.row.files);
     }
     return true;
   },

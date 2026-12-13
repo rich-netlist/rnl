@@ -14,6 +14,7 @@ import { showManifestBar } from "./manifest-bar.js";
 import { displayFollows } from "./display.js";
 import { chooseFormat, chosenFormat, formatInfo, formatList, formatTitle, setFormatList } from "./formats.js";
 import { sourcePath } from "./source-path.js";
+import { workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
 import { chooseLibraryEntry } from "./library-open.js";
 import { bindings, doc as shownDoc } from "./state.js";
@@ -132,7 +133,10 @@ function addItems(added, refresh = true) {
   for (const item of added) {
     item.path = filePath(item.path);
     item.source.path = filePath(item.source.path || item.path);
-    if (refresh) refreshPaths.add(item.path);
+    if (refresh) {
+      refreshPaths.add(item.path);
+      detected.delete(item.path);
+    }
     const unit = unitOf(item.source);
     if (unit) {
       // On hosts keyed by real disk path (workspace === null), reopening the same manifest
@@ -331,9 +335,11 @@ function span(className, text) {
  * solid when the user chose it, which opens the menu of the core's formats. A file that the document
  * shown does not read shows its detected default, once the shell has detected it.
  */
-function formatChip(path, name) {
-  const shown = shownFormats.get(path);
-  const chosen = chosenFormat(path);
+function formatChip(path, name, source = currentSource()) {
+  const owner = shell.commentOwner?.(source);
+  if (owner?.files?.has(path)) source = owner;
+  const shown = workspaceId(source) === workspaceId(currentSource()) ? shownFormats.get(path) : null;
+  const chosen = chosenFormat(path, null, source);
   const auto = shown ? shown.auto : detected.get(path);
   const current = chosen && formatInfo(chosen) ? chosen : shown ? shown.format : auto;
   const chip = document.createElement("button");
@@ -346,7 +352,7 @@ function formatChip(path, name) {
   setAttr(chip, "title", chosen ? m("Parse format: chosen by you") : m("Parse format: detected automatically"));
   setAttr(chip, "aria-label", m`Parse format of ${name}: ${formatTitle(current) || ""}`);
   chip.disabled = !formatList().length || (!shown && !auto);
-  chip.addEventListener("click", () => formatMenu(chip, path, chosen, auto));
+  chip.addEventListener("click", () => formatMenu(chip, path, chosen, auto, source));
   if (!shown && !detected.has(path) && shell.detectFormat) {
     detected.set(path, undefined);
     shell.detectFormat(path).then((format) => { detected.set(path, format); render(); }, () => detected.delete(path));
@@ -355,7 +361,7 @@ function formatChip(path, name) {
 }
 
 /** The menu of a format chip: Automatic, with the format it detects, then each format of the core. */
-function formatMenu(chip, path, chosen, auto) {
+function formatMenu(chip, path, chosen, auto, source) {
   document.querySelector(".format-menu")?.remove();
   const menu = document.createElement("div");
   menu.className = "format-menu";
@@ -366,7 +372,7 @@ function formatMenu(chip, path, chosen, auto) {
     close();
     chip.focus();
     if ((name || undefined) === chosen) return;
-    update(async () => { await chooseFormat(path, name); });
+    update(async () => { await chooseFormat(path, name, { source }); });
   };
   const entries = [[null, m`Automatic (${formatTitle(auto) || "?"})`], ...formatList().map((f) => [f.name, formatTitle(f.name)])];
   for (const [name, label] of entries) {
@@ -559,7 +565,7 @@ function manifestRow({ library, current, opened }) {
 }
 
 function fileActions(row, item) {
-  append(row, formatChip(item.path, item.name),
+  append(row, formatChip(item.path, item.name, item.source),
     button(m("Exclude"), () => update(() => { items = items.filter((i) => i !== item); }), m`Exclude ${item.name}`));
 }
 

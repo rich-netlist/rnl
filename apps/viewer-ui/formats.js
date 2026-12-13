@@ -25,6 +25,15 @@ function choices(path, source = currentSource()) {
   return sidecarChoices.get(files);
 }
 
+// A loose Include can have a choice before discovery associates it with a netlist.
+// Its choice travels with that reader and expires when the loan ends.
+export function borrowedFormat(path, files, row) {
+  const k = key(path);
+  const name = sidecarChoices.get(row)?.get(k);
+  if (!name) sidecarChoices.get(files)?.delete(k);
+  else choices(path, { files }).set(k, name);
+}
+
 /** The key a file's choice is kept by: the shell's (case folded on a desktop that ignores case), or the path. */
 const key = (path) => shell.formatKey?.(path) ?? path;
 
@@ -65,8 +74,8 @@ export function formatTitle(name) {
  * The user's choice for the file at `path`, or undefined when it reads by default; `url`, the file's
  * address when it has one, finds a choice kept by it while the file is not in the document shown.
  */
-export function chosenFormat(path, url = null) {
-  const selected = choices(path);
+export function chosenFormat(path, url = null, source = currentSource()) {
+  const selected = choices(path, source);
   for (const k of url ? [key(path), url] : [key(path)]) {
     const name = selected.has(k) ? selected.get(k) : stored()[k];
     if (typeof name === "string") return name;
@@ -103,12 +112,12 @@ export function fileFormats(source = currentSource()) {
  * settings when the shell can name the file again later (`shell.keepsFormat`), else for this page only;
  * `{ session: true }` keeps it for this page only, as a project's formats are (project.js).
  */
-export async function chooseFormat(path, name, { session: only = false } = {}) {
+export async function chooseFormat(path, name, { session: only = false, source = currentSource() } = {}) {
   const k = key(path);
-  const selected = only ? session : choices(path);
+  const selected = only ? session : choices(path, source);
   selected.delete(k);
-  if (only) {
-    if (name) session.set(k, name);
+  if (only || selected !== session) {
+    if (name) selected.set(k, name);
     return;
   }
   const kept = shell.keepsFormat ? shell.keepsFormat(path) : true;
