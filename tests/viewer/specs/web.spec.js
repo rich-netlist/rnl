@@ -2578,6 +2578,7 @@ test("a solver that cannot be downloaded says so, and the next Solve downloads i
   await expect(dialog).toContainText("The netlist could not be solved: the solver could not be downloaded (HTTP 503)");
   await dialog.getByRole("button").first().click();
   await expect(page.locator("#solve-progress")).toBeHidden();
+  await dialogGone(page);
   await page.keyboard.press("F9");
   await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 90000 });
   expect(refused).toBe(2);
