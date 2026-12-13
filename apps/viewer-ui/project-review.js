@@ -1,0 +1,161 @@
+// Review one export snapshot. Keep the archive names and readers chosen before the
+// dialog opened, including any suffixes assigned to avoid portable name collisions.
+import { form } from "./dialog.js";
+import { m, setAttr, setText } from "./i18n.js";
+import { PROJECT_MANIFEST } from "./manifest.js";
+
+/** A dependency is selected with its consumer. Removing a consumer never removes its
+ * dependencies: in particular a sidecar can be excluded without excluding its netlist. */
+export function projectSelection(contents) {
+  const { entries, entry, file, pool, formats, paths } = contents;
+  const byName = new Map(entries.map(e => [e.name, e]));
+  const selected = new Set(byName.keys());
+  const consumers = new Map();
+  function checkLinks() {
+    const check = name => {
+      if (!selected.has(name)) throw new Error(m`${name} is missing or has a different size in the archive.`);
+    };
+    check(entry);
+    if (file) check(file);
+    for (const e of entries) {
+      if (e.required) check(e.name);
+      if (selected.has(e.name)) for (const name of e.requires ?? []) check(name);
+    }
+  }
+  checkLinks();
+  for (const e of entries) {
+    for (const name of e.requires ?? []) {
+      if (!consumers.has(name)) consumers.set(name, []);
+      consumers.get(name).push(e.name);
+    }
+  }
+  // Iterative closure also handles shared dependencies and cycles.
+  const required = new Set([entry, ...entries.filter(e => e.required).map(e => e.name)]);
+  if (file) required.add(file);
+  for (const name of required) {
+    for (const dependency of byName.get(name).requires ?? []) required.add(dependency);
+  }
+
+  function choose(names, include) {
+    const pending = new Set(names);
+    for (const name of pending) {
+      if (required.has(name) || selected.has(name) === include) continue;
+      if (include) selected.add(name);
+      else selected.delete(name);
+      const linked = include ? byName.get(name).requires : consumers.get(name);
+      for (const next of linked ?? []) pending.add(next);
+    }
+  }
+
+  function snapshot() {
+    checkLinks();
+    const kept = entries.filter(e => selected.has(e.name));
+    const directories = new Set();
+    for (const { name } of kept) {
+      for (let i = name.indexOf("/"); i >= 0; i = name.indexOf("/", i + 1)) directories.add(name.slice(0, i));
+    }
+    return {
+      ...contents,
+      entries: kept,
+      pool: pool.filter(name => selected.has(name)),
+      formats: Object.fromEntries(Object.entries(formats).filter(([name]) => selected.has(name))),
+      paths: paths.filter(dir => directories.has(dir.path)),
+    };
+  }
+  const linked = [...consumers.keys()].some(name => !required.has(name));
+  return { selected, required, choose, snapshot, linked };
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  if (text !== undefined) setText(el, text);
+  return el;
+}
+
+export async function reviewProject(contents, { title, action, row, box }) {
+  const selection = projectSelection(contents);
+  const { required, selected } = selection;
+  const clipboard = [], extra = [], fixed = [];
+  for (const e of contents.entries) {
+    // A real folder named temporary/ is ordinary project data.
+    if (e.path.startsWith("<temporary>/")) clipboard.push(e);
+    else if (required.has(e.name)) fixed.push(e);
+    else extra.push(e);
+  }
+  const header = element("div", "project-summary");
+  const count = element("span", "project-count");
+  count.setAttribute("role", "status");
+  header.append(element("strong", "", m("Files in the ZIP")), count);
+  const parts = [header];
+  const warning = element("div", "dialog-warning project-warning");
+  const paste = element("p", "", m("This project includes clipboard content."));
+  const extras = element("p", "", m("Review extra files before sharing. They may include files opened earlier in this tab."));
+  warning.append(paste, extras);
+  parts.push(warning);
+  const list = element("div", "project-files");
+  list.tabIndex = 0;
+  list.setAttribute("role", "region");
+  setAttr(list, "aria-label", m("Files in the ZIP"));
+  parts.push(list);
+  const boxes = new Map();
+  const groups = [];
+  function checkbox(names) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.addEventListener("change", () => {
+      selection.choose(names, input.checked);
+      refresh();
+    });
+    return input;
+  }
+  function group(files, label, kind) {
+    if (!files.length) return;
+    const section = element("fieldset", "project-group " + kind);
+    const legend = element("legend", "");
+    const heading = element("label", "dialog-choice");
+    const names = files.map(e => e.name).filter(name => !required.has(name));
+    if (names.length > 1) {
+      const input = checkbox(names);
+      groups.push({ input, names });
+      heading.append(input);
+    }
+    heading.append(element("span", "", label), element("span", "project-total", String(files.length)));
+    legend.append(heading);
+    section.append(legend);
+    for (const e of files) {
+      const line = element("label", "dialog-choice project-file");
+      const input = checkbox([e.name]);
+      input.disabled = required.has(e.name);
+      boxes.set(e.name, input);
+      line.append(input, element("bdi", "project-member", e.member));
+      if (input.disabled) line.append(element("span", "project-role", e.name === contents.entry ? m("Entry file") : m("Dependency")));
+      section.append(line);
+    }
+    list.append(section);
+  }
+  group(clipboard, m("Clipboard content"), "clipboard");
+  group(extra, m("Extra files"), "extra");
+  group(fixed, m("Required files"), "required");
+  const manifest = element("div", "project-manifest");
+  manifest.append(element("span", "project-member", PROJECT_MANIFEST), element("span", "project-role", m("Project manifest")));
+  list.append(manifest);
+  if (selection.linked) parts.push(element("p", "dialog-note",
+    m("Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.")));
+  parts.push(row);
+
+  function refresh() {
+    for (const [name, input] of boxes) input.checked = selected.has(name);
+    for (const { input, names } of groups) {
+      input.checked = names.every(name => selected.has(name));
+      input.indeterminate = !input.checked && names.some(name => selected.has(name));
+    }
+    paste.hidden = !clipboard.some(e => selected.has(e.name));
+    extras.hidden = !extra.some(e => selected.has(e.name));
+    warning.hidden = paste.hidden && extras.hidden;
+    setText(count, m`${selected.size} of ${boxes.size} selected`);
+  }
+  refresh();
+  const writeDisplay = await form({ title, action, parts, wide: true, focus: list, answer: () => box.checked });
+  return writeDisplay === null ? null : { ...selection.snapshot(), writeDisplay };
+}

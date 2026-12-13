@@ -567,6 +567,19 @@ Library file names stay on one line, with an ellipsis hiding the beginning of a 
 
 `util.startSettings(shell)` runs before any initial view state is applied. Desktop shells supply `loadSettings(legacy)` and `saveSetting(key, value)`; the native settings file is authoritative after one successful migration. Writes are serialized and native builds/solves await them. Web and test shells without these methods keep using browser storage. The Library PATH groups and other settings use this one store. See the desktop and web READMEs for lifetime and lookup semantics.
 
+### Review a project ZIP
+
+File > Download Project or Save Project lists the paths that will appear in the ZIP.
+The selection starts with all eligible files, including extra Library files and any
+temporary clipboard content. Review these groups before sharing. The count covers
+the selected files. The Viewer always adds `rnl-project.json` to describe them.
+
+The entry and its dependencies stay selected. You can exclude a comment file
+while keeping its netlist. Excluding an optional netlist also excludes comment
+files that depend on it. Selecting a file again restores the files it needs.
+These choices affect only this ZIP. They leave the Library and drafts unchanged.
+The display settings checkbox works independently.
+
 ## Navigation and new windows
 
 The unmodified number keys open the sidebar and select its view: **1 Library, 2 Netlist, 3 Hierarchy, 4 Symbol, 5 Usage, 6 Not drawn, 7 Solve**. Each tab carries its number at the upper left. View > Side Panels and Help > Keyboard Shortcuts list them too. These page-handled keys work from the drawing, tabs and navigation lists, but leave text inputs, selectors, editors, dialogs and IME composition alone. The Solve tab is available before any solve and lists the constraints of the netlist; key 7 never starts a solve (F9 does, where the shell can solve).

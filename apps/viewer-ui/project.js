@@ -14,6 +14,7 @@ import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
+import { reviewProject } from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
@@ -179,7 +180,7 @@ async function projectZip(contents) {
 }
 
 /**
- * Ask, before a project or a manifest of links is written, whether to write the display settings
+ * Ask, before a manifest of links is written, whether to write the display settings
  * shown into it: those settings, {} for none, or null when the user cancels.
  */
 async function askDisplay(title, action) {
@@ -196,10 +197,11 @@ export async function saveProject() {
   busy = true;
   let preparing = false;
   try {
-    const contents = projectContents();
-    const display = await askDisplay(title, shell.platform === "web" ? tr("Download") : tr("Save"));
-    if (display === null) return;
-    contents.display = display;
+    const contents = await reviewProject(projectContents(), {
+      title, action: shell.platform === "web" ? tr("Download") : tr("Save"), ...displayBox(),
+    });
+    if (!contents) return;
+    contents.display = contents.writeDisplay ? currentDisplay() : {};
     const saved = await shell.saveProject(`${contents.name}.zip`, async () => {
       preparing = true;
       note(m("Preparing project ZIP…"), 0);

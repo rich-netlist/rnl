@@ -1916,6 +1916,32 @@ button.pool-include-open:hover .pool-include-name { text-decoration: underline; 
 .display-setting { display: flex; align-items: flex-start; gap: 8px; text-align: left; }
 .dialog-body .display-setting input[type="checkbox"] { width: auto; flex: none; margin: 2px 0 0; padding: 0; }
 
+/* Review the portable ZIP paths before the host asks for a destination. */
+.project-summary, .project-manifest { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.project-count { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.project-warning { padding-block: 3px; }
+.project-warning p:first-child { font-weight: 600; }
+.project-files {
+  max-height: min(46vh, 380px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--tab);
+}
+.project-files:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dialog-form .project-group legend { width: 100%; margin: 0; background: var(--panel); }
+.project-group legend .dialog-choice { padding: 4px 10px; }
+.project-group:not(.required) legend { box-shadow: inset 3px 0 var(--warning); }
+.project-total, .project-role { font-size: 12px; color: var(--muted); font-weight: normal; }
+.project-file, .project-manifest { min-height: 30px; padding: 4px 10px; border-top: 1px solid var(--line); }
+.project-file:has(:enabled), .project-group legend label:has(input) { cursor: pointer; }
+.project-file:has(:enabled):hover, .project-file:focus-within { background: var(--hover); }
+.project-files input { flex: none; }
+.project-member { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font: 12px ui-monospace, Consolas, monospace, var(--ui-cjk); }
+.project-role { margin-left: auto; padding-left: 6px; }
+.project-manifest { padding-left: 29px; }
+
 /* ------------------------------------------------------------------ small screens and touch */
 
 /* a submenu under its entry, where the screen has room on neither side of it (menubar.js) */
