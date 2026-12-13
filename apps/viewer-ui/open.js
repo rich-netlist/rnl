@@ -13,7 +13,7 @@ import { form, inform, modal } from "./dialog.js";
 import { sourceOpened } from "./pool.js";
 import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
 import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
-import { confirmLeave } from "./editor.js";
+import { confirmLeave, pendingSave } from "./editor.js";
 import { shell } from "./shell.js";
 import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
 import { clearDrawing, fit, notice, showLevel, view } from "./drawing.js";
@@ -76,6 +76,8 @@ export async function holdLoading(task) {
  * refreshing a document after a comment write.
  */
 export async function openSource(source, keep, edited, fresh = false, navigation = null, signal = null, confirmed = false, options = {}) {
+  // A reload requested by the save itself must not wait on its own operation.
+  while (!keep && pendingSave) await pendingSave;
   if (!source || loading) return;
   // Initial API level selection is part of its import, not a competing user navigation.
   const operation = signal ? { signal } : beginOpenOperation();
@@ -172,7 +174,8 @@ export async function openSource(source, keep, edited, fresh = false, navigation
 }
 
 export async function pickAndOpen(kind) {
-  if (loading) return;
+  // Keep the user gesture for the picker. The chosen file can wait in openSource.
+  if (loading && !pendingSave) return;
   const source = await shell.pick(kind);
   if (source) await openChosen(source);
 }

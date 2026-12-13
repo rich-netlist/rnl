@@ -202,6 +202,7 @@ async function postAndDownload(page, text, direct = false) {
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
   expect(download.suggestedFilename()).toBe(direct ? "main.sp" : "main.sp.comment.rnl");
   await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  await expect(page.locator("body")).not.toHaveClass(/\bbusy\b/);
   return fs.readFileSync(await download.path(), "utf8");
 }
 

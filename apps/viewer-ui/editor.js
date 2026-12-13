@@ -468,6 +468,10 @@ function filesToSave() {
 const builtIn = (path) => path.startsWith("<");
 const copyOnly = (source) => source && (source.text !== undefined || source.readonly);
 
+// A download can reach the browser before its saved header has been applied.
+// Keep subsequent saves and explicit opens behind the entire write and rebuild.
+export let pendingSave = null;
+
 /**
  * File > Save: write the files with changes not saved where they were read from, or download the
  * file shown on the web. A file that is no longer what was read, because another program changed
@@ -477,9 +481,20 @@ const copyOnly = (source) => source && (source.text !== undefined || source.read
 export async function save(overwrite = false, encoding = "preserve", leaving = false) {
   if (!doc || modal()) return false;
   const opened = currentSource();
+  while (pendingSave) await pendingSave;
+  if (!doc || modal() || opened !== currentSource()) return false;
   // a read-only file may be edited but its source is not overwritten: the desktop saves it as another file, and the web,
   // which overwrites nothing, downloads it
   if (shell.saveAs && copyOnly(opened)) return saveAs(encoding);
+  pendingSave = saveFiles(opened, overwrite, encoding, leaving);
+  try {
+    return await pendingSave;
+  } finally {
+    pendingSave = null;
+  }
+}
+
+async function saveFiles(opened, overwrite, encoding, leaving) {
   const files = filesToSave();
   if (!downloads()) {
     const kept = files.filter((f) => builtIn(f.path));
@@ -531,7 +546,7 @@ async function changedOnDisk(names, encoding, leaving) {
     action: tr("Overwrite"),
     others: [tr("Reload")],
   });
-  if (choice === "Overwrite") return save(true, encoding, leaving);
+  if (choice === "Overwrite") return saveFiles(currentSource(), true, encoding, leaving);
   if (choice === "Reload") {
     const opened = currentSource();
     if (opened) await openSource(opened, true);

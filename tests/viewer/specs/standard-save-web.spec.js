@@ -146,7 +146,11 @@ test("native preparation freezes restored dependencies and acknowledges only its
 test("a failed disk comparison leaves both the editor text and its baseline untouched", async ({ page }) => {
   await open(page);
   await command(page, "toggle-edit");
-  await area(page).fill(main.replace("1k", "2k"));
+  const edited = main.replace("1k", "2k");
+  // Type logical lines. The buffer restores each original line ending for disk.
+  const draft = edited.replaceAll("\r\n", "\n");
+  await area(page).fill(draft);
+  await expect(area(page)).toHaveValue(draft);
   await page.evaluate(async () => {
     const { shell } = await import("./shell.js");
     shell.platform = "desktop";
@@ -157,9 +161,11 @@ test("a failed disk comparison leaves both the editor text and its baseline unto
     void (await import("./editor.js")).save();
   });
   await page.locator("dialog[open]").getByRole("button", { name: "Cancel" }).click();
-  await expect(area(page)).toHaveValue(main.replace("1k", "2k").replaceAll("\r\n", "\n"));
+  await expect(area(page)).toHaveValue(draft);
   const { sent, dirty } = await page.evaluate(async () => ({ sent: window.sent[0], dirty: (await import("./edits.js")).dirty()[0] }));
   expect(sent.text).toContain(pin);
+  expect(dirty.text).toBe(edited);
+  expect(dirty.read).toBe(main.replaceAll("\r\n", "\n"));
   expect(dirty.text).toBe(sent.before);
   expect(dirty.read).toBe(sent.read);
 });
@@ -247,3 +253,53 @@ test("a top-level include can supply or disable the package without changing eit
     expect(await download(page)).toBe(child);
   }
 });
+
+// Hold the actual rebuild after the browser has received the download. A second
+// command must not prepare against the old document or lose the user's open.
+for (const next of ["save", "open"]) {
+  test("post-save rebuild finishes before another " + next, async ({ page }) => {
+    await open(page);
+    await page.evaluate(async () => {
+      const { shell } = await import("./shell.js");
+      const { isLoading } = await import("./open.js");
+      const reader = shell.reader;
+      const prepare = shell.prepareSave;
+      window.started = new Promise(resolve => {
+        const hold = new Promise(release => { window.release = release; });
+        shell.reader = async (...args) => {
+          if (!args[2]?.background) {
+            shell.reader = reader;
+            resolve();
+            await hold;
+          }
+          return reader.apply(shell, args);
+        };
+      });
+      window.preparing = [];
+      shell.prepareSave = (...args) => {
+        window.preparing.push(isLoading());
+        return prepare.apply(shell, args);
+      };
+    });
+    const saved = await download(page);
+    expect(saved).toContain(pin);
+    await page.evaluate(() => window.started);
+    if (next === "save") {
+      const second = page.waitForEvent("download");
+      await page.keyboard.press("Control+s");
+      await page.evaluate(() => window.release());
+      expect(fs.readFileSync(await (await second).path(), "utf8")).toBe(saved);
+      expect(await page.evaluate(() => window.preparing)).toEqual([false, false]);
+    } else {
+      const opened = await page.evaluate(async () => {
+        const { openSource } = await import("./open.js");
+        const opening = openSource({ name: "other.sp", text: "* Other\nR2 b 0 99k\n.end\n" }, false);
+        window.release();
+        await opening;
+        return window.viewer.doc.files[0].text;
+      });
+      expect(opened).toContain("R2 b 0 99k");
+    }
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+  });
+}
