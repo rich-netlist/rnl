@@ -1003,5 +1003,6 @@
   "This project includes clipboard content.": "이 프로젝트에는 클립보드 내용이 포함되어 있습니다.",
   "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "파일을 선택하면 해당 의존 항목도 함께 포함됩니다. 의존 항목을 제외하면 이를 필요로 하는 파일도 함께 제외됩니다.",
   "The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.": "프로젝트의 의존 항목을 확인할 수 없습니다. 초안을 확인하고 다시 시도하세요. 편집한 내용은 그대로 유지됩니다.",
-  "Reopening this project would use {0} instead of {1}. Check the selected files and try again.": "이 프로젝트를 다시 열면 {1} 대신 {0} 파일을 사용하게 됩니다. 선택한 파일을 확인하고 다시 시도하세요."
+  "Reopening this project would use {0} instead of {1}. Check the selected files and try again.": "이 프로젝트를 다시 열면 {1} 대신 {0} 파일을 사용하게 됩니다. 선택한 파일을 확인하고 다시 시도하세요.",
+  "Reopening this project cannot resolve {0} from {1}. Check {2} and try again.": "이 프로젝트를 다시 열면 {1}에서 {0} 정의를 해석할 수 없습니다. {2} 파일을 확인하고 다시 시도하세요."
 }

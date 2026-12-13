@@ -1003,5 +1003,6 @@
   "This project includes clipboard content.": "此工程包含剪贴板内容。",
   "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "选择文件会一并包含其依赖项。移除依赖项也会一并移除需要它的文件。",
   "The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.": "无法校验工程依赖项。请检查草稿后重试。你编辑的内容仍已保留。",
-  "Reopening this project would use {0} instead of {1}. Check the selected files and try again.": "重新打开此工程时会使用 {0} 而非 {1}。请检查已选文件后重试。"
+  "Reopening this project would use {0} instead of {1}. Check the selected files and try again.": "重新打开此工程时会使用 {0} 而非 {1}。请检查已选文件后重试。",
+  "Reopening this project cannot resolve {0} from {1}. Check {2} and try again.": "重新打开此工程时无法从 {1} 解析 {0}。请检查 {2} 后重试。"
 }
