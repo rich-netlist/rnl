@@ -14,7 +14,7 @@ import { showManifestBar } from "./manifest-bar.js";
 import { displayFollows } from "./display.js";
 import { chooseFormat, chosenFormat, formatInfo, formatList, formatTitle, setFormatList } from "./formats.js";
 import { sourcePath } from "./source-path.js";
-import { unitOf, unitSource } from "./units.js";
+import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
 import { chooseLibraryEntry } from "./library-open.js";
 import { bindings, doc as shownDoc } from "./state.js";
 
@@ -134,6 +134,15 @@ function addItems(added, refresh = true) {
     item.source.path = filePath(item.source.path || item.path);
     if (refresh) refreshPaths.add(item.path);
     const unit = unitOf(item.source);
+    if (unit) {
+      // On hosts keyed by real disk path (workspace === null), reopening the same manifest
+      // creates a fresh library instance that supersedes stale opened items of the earlier one.
+      const key = libraryKey(unit.library);
+      items = items.filter((old) => {
+        const oldUnit = !old.builtin && unitOf(old.source);
+        return !oldUnit || oldUnit.library === unit.library || libraryKey(oldUnit.library) !== key;
+      });
+    }
     const at = items.findIndex((old) => old.path === item.path && !old.builtin && sameUnit(unitOf(old.source), unit));
     if (at < 0) { items.push(item); expanded.set(unit ? "manifests" : "files", true); }
     else items[at] = item;
@@ -454,11 +463,8 @@ function sameReading(d, index) {
   return !written.some((name) => names.has(name));
 }
 
-// The web folder chooser includes the folder in the name. Native shells give just the file name.
-const manifestPath = ({ root, name }) => `${root}/${name.split(/[\\/]/).pop()}`;
-
 function sameUnit(a, b) {
-  return a === b || !!(a && b && a.id === b.id && manifestPath(a.library) === manifestPath(b.library));
+  return a === b || !!(a && b && a.id === b.id && a.library === b.library);
 }
 
 /** A unit's label and entry come from the manifest alone. Even creating a source waits for a click. */
@@ -490,7 +496,7 @@ function manifestRow({ library, current, opened }) {
   const row = document.createElement("li");
   row.className = "lib-manifest";
   const path = manifestPath(library);
-  const key = `manifest:${path}`;
+  const key = `manifest:${libraryKey(library)}`;
   const lang = uiLanguages().find((l) => l.code === locale())?.lang;
   const title = typeof library.title === "string" ? library.title : library.title?.[lang] || library.title?.en;
   const head = document.createElement("div");
@@ -655,14 +661,15 @@ function render() {
   const files = [];
   const current = unitOf(currentSource());
   const manifests = new Map();
-  if (current) manifests.set(manifestPath(current.library), { library: current.library, current, opened: [] });
+  if (current) manifests.set(libraryKey(current.library), { library: current.library, current, opened: [] });
   for (const item of items) {
     if (item.builtin) continue;
     const unit = unitOf(item.source);
     if (!unit) { files.push(item); continue; }
-    const path = manifestPath(unit.library);
-    if (!manifests.has(path)) manifests.set(path, { library: unit.library, opened: [] });
-    manifests.get(path).opened.push(item);
+    const key = libraryKey(unit.library);
+    if (!manifests.has(key)) manifests.set(key, { library: unit.library, opened: [] });
+    const group = manifests.get(key);
+    if (group.library === unit.library) group.opened.push(item);
   }
   if (manifests.size) append(groups, group("manifests", m("Library manifests"), [...manifests.values()], "manifests"));
   append(groups, group("files", m("Files"), files, "files"));
