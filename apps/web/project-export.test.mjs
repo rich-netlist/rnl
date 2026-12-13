@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { libraryFiles, selectProjectItems } from "../viewer-ui/library-files.js";
+import { libraryFiles, prepareProjectFiles, selectProjectItems } from "../viewer-ui/library-files.js";
 import { libraryOf, unitSource } from "../viewer-ui/units.js";
 import { fileView } from "../viewer-ui/visit-source.js";
 import { libraryZip } from "../viewer-ui/zip.js";
@@ -245,4 +245,241 @@ test("desktop format-2 libraries (workspaceId === null) exclude unrelated librar
     "D:/shared/extra.inc",
   ]);
   assert.deepEqual(Buffer.from(await entries.find((e) => e.path === aB.path).read()), disk["D:/projA/library/b/cell.sp"]);
+});
+
+test("P1-A: both <pool>/ and /<pool>/ document files keep real pool items, original pool order, BOM/CRLF bytes, and required/requires metadata", async () => {
+  const bomShared = Buffer.from("\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n");
+  for (const [entryPath, docPoolPath, sharedPath] of [
+    ["/main.sp", "<pool>/pkg/shared.inc", "/pkg/shared.inc"],
+    ["/main.sp", "<pool>/shared.inc", "/shared.inc"],
+    ["/sub/main.sp", "/<pool>/pkg/shared.inc", "/pkg/shared.inc"],
+  ]) {
+    const pkgItem = {
+      path: sharedPath,
+      name: sharedPath.slice(1),
+      read: () => new Blob([bomShared]),
+      source: { path: sharedPath, name: sharedPath.slice(1), files: new Map([[sharedPath, () => new Blob([bomShared])]]), fromPool: true },
+    };
+    const keepItem = {
+      path: "/keep.inc",
+      name: "keep.inc",
+      read: () => new Blob(["* spare\n"]),
+      source: { path: "/keep.inc", name: "keep.inc", files: new Map([["/keep.inc", () => new Blob(["* spare\n"])]]), fromPool: true },
+    };
+    const mainText = '* Title\n.include "shared.inc"\nX1 a 0 leaf\n.end\n';
+    const mainFiles = new Map([[entryPath, () => new Blob([mainText])]]);
+    const mainSource = { path: entryPath, name: entryPath.slice(1), files: mainFiles };
+    const mainItem = { path: entryPath, name: entryPath.slice(1), opened: true, read: () => mainFiles.get(entryPath)(), source: mainSource };
+    const doc = {
+      path: entryPath,
+      files: [
+        { path: "main.sp", text: mainText },
+        { path: docPoolPath, text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+      ],
+    };
+
+    const prepared = prepareProjectFiles({ items: [pkgItem, keepItem, mainItem], temporary: null }, mainSource, doc, () => null);
+    // Original pool order preserved (pkg/shared.inc and keep.inc stay before main.sp).
+    assert.deepEqual(prepared.items.map((i) => i.path), [sharedPath, "/keep.inc", entryPath]);
+
+    const sharedFile = prepared.files.find((f) => f.path === sharedPath);
+    const keepFile = prepared.files.find((f) => f.path === "/keep.inc");
+    const mainFile = prepared.files.find((f) => f.path === entryPath);
+    assert.equal(sharedFile.required, true);
+    assert.equal(keepFile.required, false);
+    assert.equal(mainFile.required, true);
+    assert.deepEqual(mainFile.requires, [sharedPath]);
+
+    const out = await unzip(await libraryZip(prepared.files));
+    assert.deepEqual(rawBytes(out, sharedPath.slice(1)), bomShared);
+    assert.equal(text(out, "keep.inc"), "* spare\n");
+  }
+});
+
+test("P1-B: owned/borrowed/paired/orphan sidecars never attach to same-named B, while A and unrelated pairs stay complete with requires", async () => {
+  const mapA = new Map([
+    ["/main.sp", () => new Blob(["* A 1k\n.include \"off.inc\"\nR1 a 0 1k\n.end\n"])],
+    ["/off.inc", () => new Blob(["* A branch 7k\n"])],
+  ]);
+  const srcA = { path: "/main.sp", name: "main.sp", files: mapA };
+  const bomSideA = Buffer.from("\ufeff* A review\r\n.include \"main.sp\"\r\n");
+  const sideSourceA = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: new Map([["/main.sp.comment.rnl", () => new Blob([bomSideA])]]), fromPool: true };
+  const sideOwnedByA = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", owner: srcA, read: () => new Blob([bomSideA]), source: sideSourceA };
+
+  const mapB = new Map([["/main.sp", () => new Blob(["* B 99k\nR1 a 0 99k\n.end\n"])]]);
+  const srcB = { path: "/main.sp", name: "main.sp", files: mapB };
+  const itemB = { path: "/main.sp", name: "main.sp", opened: true, read: () => mapB.get("/main.sp")(), source: srcB };
+  const docB = { path: "/main.sp", files: [{ path: "main.sp", text: "* B 99k\nR1 a 0 99k\n.end\n" }] };
+
+  // 1. Borrowed / paired sidecar owned by A is excluded from B's ZIP; explicit non-conflicting dep stays.
+  const dep = { path: "/dep.inc", name: "dep.inc", read: () => new Blob(["* dep\n"]), source: { path: "/dep.inc", name: "dep.inc", files: new Map([["/dep.inc", () => new Blob(["* dep\n"])]]), fromPool: true } };
+  const forB = prepareProjectFiles({ items: [sideOwnedByA, dep, itemB], temporary: null }, srcB, docB, () => null);
+  assert.deepEqual(forB.items.map((i) => i.path), ["/dep.inc", "/main.sp"]);
+  assert.equal(forB.files.some((f) => f.path === "/main.sp.comment.rnl"), false);
+  assert.equal(forB.files.some((f) => f.path === "/off.inc"), false);
+
+  // 2. Popup-restored opened A companion (off.inc + sidecar in mapA) is excluded as a whole group from B.
+  const restoredAOff = { path: "/off.inc", name: "off.inc", opened: true, read: () => mapA.get("/off.inc")(), source: { path: "/off.inc", name: "off.inc", files: mapA } };
+  const restoredASide = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", opened: true, read: () => new Blob([bomSideA]), source: { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: mapA } };
+  const forBPopup = prepareProjectFiles({ items: [restoredAOff, restoredASide, itemB], temporary: null }, srcB, docB, () => null);
+  assert.deepEqual(forBPopup.items.map((i) => i.path), ["/main.sp"]);
+  assert.deepEqual(forBPopup.files.map((f) => f.path), ["/main.sp"]);
+
+  // 3. Orphan opened sidecar targeting /main.sp is excluded from B.
+  const orphanSide = { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", opened: true, read: () => new Blob([bomSideA]), source: { path: "/main.sp.comment.rnl", name: "main.sp.comment.rnl", files: new Map([["/main.sp.comment.rnl", () => new Blob([bomSideA])]]) } };
+  const forBOrphan = prepareProjectFiles({ items: [orphanSide, itemB], temporary: null }, srcB, docB, () => null);
+  assert.deepEqual(forBOrphan.files.map((f) => f.path), ["/main.sp"]);
+
+  // 4. Exporting while viewing A's paired sidecar directly (with sourceOwner = srcA) exports A + off.inc + sidecar raw bytes and excludes B.
+  const docSideA = {
+    path: "/main.sp.comment.rnl",
+    files: [
+      { path: "main.sp.comment.rnl", text: "* A review\r\n.include \"main.sp\"\r\n" },
+      { path: "main.sp", text: "* A 1k\n.include \"off.inc\"\nR1 a 0 1k\n.end\n" },
+      { path: "off.inc", text: "* A branch 7k\n" },
+    ],
+  };
+  const forSideA = prepareProjectFiles({ items: [sideOwnedByA, itemB], temporary: null, sourceOwner: srcA }, sideSourceA, docSideA, () => null);
+  const outSideA = await unzip(await libraryZip(forSideA.files));
+  assert.deepEqual(rawBytes(outSideA, "main.sp.comment.rnl"), bomSideA);
+  assert.match(text(outSideA, "main.sp"), /\* A 1k/);
+  assert.equal(text(outSideA, "off.inc"), "* A branch 7k\n");
+
+  // 5. Unrelated non-conflicting pair (other.sp + other.sp.comment.rnl) + clipboard stay optional (`required: false`) with `requires`.
+  const mapOther = new Map([
+    ["/other.sp", () => new Blob(["* other 5k\n"])],
+    ["/other.sp.comment.rnl", () => new Blob(["* other review\n.include \"other.sp\"\n"])],
+  ]);
+  const srcOther = { path: "/other.sp", name: "other.sp", files: mapOther };
+  const itemOther = { path: "/other.sp", name: "other.sp", opened: true, read: () => mapOther.get("/other.sp")(), source: srcOther };
+  const itemOtherSide = { path: "/other.sp.comment.rnl", name: "other.sp.comment.rnl", opened: true, owner: srcOther, read: () => mapOther.get("/other.sp.comment.rnl")(), source: { path: "/other.sp.comment.rnl", name: "other.sp.comment.rnl", files: mapOther } };
+  const clipboard = { name: "clipboard.sp", text: "* pasted\n", temporary: true };
+  const withExtras = prepareProjectFiles({ items: [itemOther, itemOtherSide, itemB], temporary: clipboard }, srcB, docB, () => null);
+  const fOther = withExtras.files.find((f) => f.path === "/other.sp");
+  const fOtherSide = withExtras.files.find((f) => f.path === "/other.sp.comment.rnl");
+  const fClip = withExtras.files.find((f) => f.path === "<temporary>/clipboard.sp");
+  assert.equal(fOther.required, false);
+  assert.equal(fOtherSide.required, false);
+  assert.deepEqual(fOtherSide.requires, ["/other.sp"]);
+  assert.equal(fClip.required, false);
+});
+
+test("required and requires lock only entry, active dependencies, and format-2 library integrity files", async () => {
+  // 1. Same folder: entry + active include are required; sibling unused file, sibling comment file, and clipboard stay optional.
+  const folder = new Map([
+    ["/amp/main.sp", () => new Blob(["* amp\n.include \"bias.inc\"\nR1 a 0 1k\n.end\n"])],
+    ["/amp/bias.inc", () => new Blob(["* bias\n"])],
+    ["/amp/scratch.sp", () => new Blob(["* scratch\n"])],
+    ["/amp/main.sp.comment.rnl", () => new Blob(["* notes\n.include \"main.sp\"\n"])],
+  ]);
+  const ampSource = { path: "/amp/main.sp", name: "main.sp", files: folder };
+  const ampDoc = {
+    path: "/amp/main.sp",
+    files: [
+      { path: "main.sp", text: "* amp\n.include \"bias.inc\"\nR1 a 0 1k\n.end\n" },
+      { path: "bias.inc", text: "* bias\n" },
+    ],
+  };
+  const clip = { name: "clipboard.sp", text: "* clip\n", temporary: true };
+  const folderPrepared = prepareProjectFiles({
+    items: [
+      { path: "/amp/main.sp", name: "main.sp", opened: true, source: ampSource },
+      { path: "/amp/scratch.sp", name: "scratch.sp", opened: true, source: { path: "/amp/scratch.sp", name: "scratch.sp", files: folder } },
+    ],
+    temporary: clip,
+  }, ampSource, ampDoc, () => null);
+  const byPath = new Map(folderPrepared.files.map((f) => [f.path, f]));
+  assert.equal(byPath.get("/amp/main.sp").required, true);
+  assert.deepEqual(byPath.get("/amp/main.sp").requires, ["/amp/bias.inc"]);
+  assert.equal(byPath.get("/amp/bias.inc").required, true);
+  assert.equal(byPath.get("/amp/scratch.sp").required, false);
+  assert.equal(byPath.get("/amp/main.sp.comment.rnl").required, false);
+  assert.deepEqual(byPath.get("/amp/main.sp.comment.rnl").requires, ["/amp/main.sp"]);
+  assert.equal(byPath.get("<temporary>/clipboard.sp").required, false);
+
+  // 2. Clipboard IS required when it is the current entry itself.
+  const clipDoc = { path: "clipboard.sp", files: [{ path: "clipboard.sp", text: "* clip\n" }] };
+  const clipPrepared = prepareProjectFiles({ items: [], temporary: clip }, clip, clipDoc, () => null);
+  assert.equal(clipPrepared.files.find((f) => f.path === "<temporary>/clipboard.sp").required, true);
+
+  // 3. Format-2 library: manifest, transitive bound units/symbols, and library packages are required; unused units/files stay optional.
+  const libMap = new Map([
+    ["/lib/rnl-library.json", () => new Blob(["{}"])],
+    ["/lib/pkgs/std.rnl", () => new Blob(["* pkg\n"])],
+    ["/lib/top/main.sp", () => new Blob(["* top\nX1 a 0 mid\n.end\n"])],
+    ["/lib/mid/mid.sp", () => new Blob(["* mid\n.subckt mid a b\nX2 a b leaf\n.ends\n"])],
+    ["/lib/leaf/leaf.sp", () => new Blob(["* leaf\n.subckt leaf a b\nR1 a b 1k\n.ends\n"])],
+    ["/lib/leaf/leaf.sym.rnl", () => new Blob(["* sym\n"])],
+    ["/lib/extra/unused.sp", () => new Blob(["* unused\n"])],
+  ]);
+  const lib = libraryOf({
+    format: 2,
+    entries: ["top"],
+    packageDirs: ["pkgs"],
+    units: {
+      top: { dir: "top", entry: "main.sp", uses: { mid: "mid" } },
+      mid: { dir: "mid", entry: "mid.sp", definitions: ["mid"], uses: { leaf: "leaf" } },
+      leaf: { dir: "leaf", entry: "leaf.sp", definitions: ["leaf"], symbol: "leaf/leaf.sym.rnl" },
+      unused: { dir: "extra", entry: "unused.sp" },
+    },
+  }, "/lib", (p) => ({ path: p, name: p.split("/").pop(), files: libMap }), "rnl-library.json");
+  const topSource = unitSource(lib, "top");
+  const topDoc = { path: "/lib/top/main.sp", files: [{ path: "main.sp", text: "* top\nX1 a 0 mid\n.end\n" }] };
+  const libPrepared = prepareProjectFiles({
+    items: [{ path: topSource.path, name: topSource.name, opened: true, source: topSource }],
+    temporary: null,
+  }, topSource, topDoc, () => null);
+  const libByPath = new Map(libPrepared.files.map((f) => [f.path, f]));
+  assert.equal(libByPath.get("/lib/top/main.sp").required, true);
+  assert.equal(libByPath.get("/lib/rnl-library.json").required, true);
+  assert.equal(libByPath.get("/lib/pkgs/std.rnl").required, true);
+  assert.equal(libByPath.get("/lib/mid/mid.sp").required, true);
+  assert.equal(libByPath.get("/lib/leaf/leaf.sp").required, true);
+  assert.equal(libByPath.get("/lib/leaf/leaf.sym.rnl").required, true);
+  assert.equal(libByPath.get("/lib/extra/unused.sp").required, false);
+  assert.deepEqual(libByPath.get("/lib/top/main.sp").requires.sort(), [
+    "/lib/leaf/leaf.sp",
+    "/lib/leaf/leaf.sym.rnl",
+    "/lib/mid/mid.sp",
+  ]);
+
+  // 4. <bundled> packages in doc.files are never listed in requires; standalone optional comment files still export cleanly;
+  //    a required comment file whose sourceOwner is missing throws rather than silently dropping the dependency.
+  const docWithBundled = {
+    path: "/amp/main.sp",
+    files: [
+      { path: "main.sp", text: "* amp\n.include \"bias.inc\"\nR1 a 0 1k\n.end\n" },
+      { path: "bias.inc", text: "* bias\n" },
+      { path: "<bundled>/std/analog.rnl", text: "* std\n" },
+    ],
+  };
+  const orphanOpt = {
+    path: "/lone.sp.comment.rnl",
+    name: "lone.sp.comment.rnl",
+    opened: true,
+    read: () => new Blob(["* orphan\n.include \"lone.sp\"\n"]),
+    source: { path: "/lone.sp.comment.rnl", name: "lone.sp.comment.rnl", files: new Map([["/lone.sp.comment.rnl", () => new Blob(["* orphan\n.include \"lone.sp\"\n"])]]) },
+  };
+  const bundledPrepared = prepareProjectFiles({
+    items: [
+      { path: "/amp/main.sp", name: "main.sp", opened: true, source: ampSource },
+      orphanOpt,
+    ],
+    temporary: null,
+  }, ampSource, docWithBundled, () => null);
+  const bundledMap = new Map(bundledPrepared.files.map((f) => [f.path, f]));
+  assert.deepEqual(bundledMap.get("/amp/main.sp").requires, ["/amp/bias.inc"]);
+  assert.equal(bundledMap.get("/lone.sp.comment.rnl").required, false);
+  assert.equal(bundledMap.get("/lone.sp.comment.rnl").requires, undefined);
+
+  const missingOwner = { path: "/gone.sp", name: "gone.sp" };
+  const activeSide = {
+    path: "/gone.sp.comment.rnl",
+    name: "gone.sp.comment.rnl",
+    files: new Map([["/gone.sp.comment.rnl", () => new Blob(["* review\n.include \"gone.sp\"\n"])]]),
+  };
+  assert.throws(
+    () => prepareProjectFiles({ items: [{ path: "/gone.sp.comment.rnl", name: "gone.sp.comment.rnl", opened: true, source: activeSide, owner: missingOwner }], temporary: null, sourceOwner: missingOwner }, activeSide, null, () => null),
+    /Missing project dependency \/gone\.sp\./,
+  );
 });

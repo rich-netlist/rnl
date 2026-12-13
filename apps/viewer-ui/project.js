@@ -9,7 +9,7 @@ import { confirmLeave, note } from "./editor.js";
 import { chosenFormat } from "./formats.js";
 import { showLevel, showManifestLevel } from "./manifest-bar.js";
 import { currentDisplay, displayBox, offerDisplay } from "./display.js";
-import { libraryFiles, selectProjectItems } from "./library-files.js";
+import { prepareProjectFiles } from "./library-files.js";
 import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./manifest.js";
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
@@ -19,6 +19,7 @@ import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { load } from "./util.js";
+import { entrySource } from "./visit-source.js";
 import { archiveNames, libraryZip, projectPaths, readZip } from "./zip.js";
 
 const encoder = new TextEncoder();
@@ -98,20 +99,22 @@ function relativeNames(paths) {
  * fields. The Library's files, the document's own and those of an external manifest shown come first,
  * then the desktop's PATH directories, each under PATH/<n>-<name>/.
  */
-function projectContents() {
+export function projectContents() {
   const source = currentSource();
   if (!source) throw new Error(m("Open a netlist first."));
   const snapshot = projectSnapshot();
   const rawItems = snapshot.items.filter((item) => !item.builtin);
-  const { selected: items } = selectProjectItems(rawItems, source, doc);
+  const sourceOwner = shell.commentOwner?.(entrySource(source)) ?? null;
   const edited = (path) => (hasBuffer(path) ? fileText(path) : null);
-  const files = libraryFiles({ items, temporary: snapshot.temporary }, source, doc, edited, changes(false), shell.readFile)
+  const prepared = prepareProjectFiles({ items: rawItems, temporary: snapshot.temporary, sourceOwner }, source, doc, edited, changes(false), shell.readFile);
+  const items = prepared.items;
+  const files = prepared.files
     .filter((file) => !file.path.startsWith("<bundled>"))
     .map((file) => (shell.encodeLike ? { ...file, read: inOwnEncoding(file) } : file));
   const external = source.external;
   if (external) {
     for (const [path, text] of Object.entries(external.files)) {
-      if (!files.some((file) => file.path === path)) files.push({ path, read: () => text });
+      if (!files.some((file) => file.path === path)) files.push({ path, read: () => text, required: false });
     }
   }
   const entry = entryPath(source);
@@ -122,8 +125,17 @@ function projectContents() {
     .filter((path, k, all) => byPath.has(path) && all.indexOf(path) === k);
   const groups = pathGroups();
   const paths = [];
+  const pathKey = (path) => (shell.formatKey ? shell.formatKey(path) : path);
+  const docFileKeys = new Set((doc?.files ?? []).map((f) => pathKey(canonical(sourcePath(doc, f)))));
   // a file's address, when it has one, says where it was from
-  const entries = files.map((file, k) => ({ name: names[k], path: file.path, read: file.read, url: addressOf(file.path, items, source) ?? undefined }));
+  const entries = files.map((file, k) => ({
+    name: names[k],
+    path: file.path,
+    read: file.read,
+    url: addressOf(file.path, items, source) ?? undefined,
+    required: Boolean(file.required || file.path === entry || (shown !== null && file.path === shown)),
+    ...(file.requires?.length ? { _requires: file.requires } : {}),
+  }));
   const searched = pool.map((path) => byPath.get(path));
   groups.forEach((group, n) => {
     const dir = `PATH/${n + 1}-${baseName(group.dir) || "path"}`;
@@ -132,7 +144,7 @@ function projectContents() {
     for (const path of group.files) {
       const rest = path.startsWith(prefix) ? path.slice(prefix.length) : baseName(path);
       searched.push(entries.length);
-      entries.push({ name: `${dir}/${rest}`, path, read: () => shell.readFile(path) });
+      entries.push({ name: `${dir}/${rest}`, path, read: () => shell.readFile(path), required: docFileKeys.has(pathKey(canonical(path))) });
     }
   });
   // each file has its name in the archive, portable, and its path in the project, which the manifest lists and the
@@ -140,6 +152,22 @@ function projectContents() {
   const members = archiveNames([PROJECT_MANIFEST, ...entries.map((e) => e.name)]).slice(1);
   const final = projectPaths(entries.map((e) => e.name), members);
   entries.forEach((e, k) => { e.name = final[k]; e.member = members[k]; });
+  // Map canonical dependency paths onto final project names (`requires?: string[]`) for pre-download review.
+  const entryIndex = byPath.get(entry);
+  if (entryIndex === undefined && entries[0]) entries[0].required = true;
+  for (const e of entries) {
+    if (!e._requires) continue;
+    const deps = [];
+    for (const p of e._requires) {
+      if (p.startsWith("<bundled>")) continue;
+      const k = byPath.get(p);
+      if (k === undefined) throw new Error(`Missing project dependency ${p} for ${e.name}.`);
+      const name = entries[k].name;
+      if (name !== e.name && !deps.includes(name)) deps.push(name);
+    }
+    delete e._requires;
+    if (deps.length) e.requires = deps;
+  }
   const formats = {};
   for (const e of entries) {
     const name = chosenFormat(e.path, e.url);
@@ -147,7 +175,7 @@ function projectContents() {
   }
   return {
     entries,
-    entry: entries[byPath.get(entry)]?.name ?? entries[0]?.name,
+    entry: entries[entryIndex]?.name ?? entries[0]?.name,
     pool: searched.map((k) => entries[k].name),
     formats,
     level: levelName(),

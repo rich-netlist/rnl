@@ -795,8 +795,14 @@ export async function setProjectFiles(added, formats = {}, settings = {}) {
 }
 /** Export includes every built-in, even unused packages, and the clipboard's separate slot. */
 export const librarySnapshot = () => ({ items: indexedItems(), temporary: temporary?.source || null });
-/** Full Library snapshot preserving distinct workspaces and units at the same path for project export. */
-export const projectSnapshot = () => ({ items: items.slice(), temporary: temporary?.source || null });
+/** Full Library snapshot preserving distinct workspaces, units and comment owners for project export. */
+export const projectSnapshot = () => ({
+  items: items.map((item) => {
+    const owner = shell.commentOwner?.(item.source);
+    return owner ? { ...item, owner } : item;
+  }),
+  temporary: temporary?.source || null,
+});
 export async function restorePool(pool) {
   addItems(pool);
   await syncPool();

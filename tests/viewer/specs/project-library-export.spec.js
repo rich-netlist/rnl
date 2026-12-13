@@ -308,3 +308,203 @@ test('Download Project surfaces an error dialog instead of silently exporting co
   await expect(dialog).toContainText('Conflicting document files at /dup.inc.');
   expect(downloads).toBe(0);
 });
+
+for (const mode of ['rawFolder', 'autoFolder', 'rawPool', 'autoPool']) {
+  test(`P1-A (${mode}): root entry ZIP preserves pooled dependency bytes, pool order, and reopens with descend`, async ({ page }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `rnl-p1a-${mode}-`));
+    const rawShared = Buffer.from('\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n');
+    const isFolder = mode.endsWith('Folder');
+    const isExplicit = mode.startsWith('raw');
+    const mainText = `* Title\n${isExplicit ? '.include "shared.inc"\n' : ''}X1 a 0 leaf\n.end\n`;
+    try {
+      await start(page);
+      if (isFolder) {
+        const pkgDir = path.join(root, 'pkg');
+        writeTree(pkgDir, { 'shared.inc': rawShared });
+        const setting = page.locator('#folder-input').setInputFiles(pkgDir).catch(() => {});
+        await Promise.race([setting, new Promise((resolve) => setTimeout(resolve, 3000))]);
+        await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/pkg/shared.inc')), { timeout: 15_000 }).toBe(true);
+      } else {
+        await page.locator('#include-input').setInputFiles([
+          { name: 'shared.inc', mimeType: 'text/plain', buffer: rawShared },
+          { name: 'keep.inc', mimeType: 'text/plain', buffer: Buffer.from('* spare\n') },
+        ]);
+        await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/shared.inc')), { timeout: 15_000 }).toBe(true);
+      }
+      await page.locator('#file-input').setInputFiles([{ name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(mainText) }]);
+      await idle(page);
+
+      const expectedSharedPath = isFolder ? 'pkg/shared.inc' : 'shared.inc';
+      const zip = await downloadProject(page, `p1a-${mode}`);
+      expect(zip.manifest.entry).toBe('main.sp');
+      expect(rawBytes(zip.files, expectedSharedPath)).toEqual(rawShared);
+      expect(zip.manifest.pool).toContain(expectedSharedPath);
+      expect(zip.manifest.pool.indexOf(expectedSharedPath)).toBeLessThan(zip.manifest.pool.indexOf('main.sp'));
+      if (!isFolder) expect(zip.manifest.pool).toContain('keep.inc');
+
+      // Reopen the downloaded ZIP on a brand-new page and descend into X1 -> leaf (13k).
+      await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+      await expect(page.locator('#menubar')).toBeVisible();
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await page.locator('[data-id="open-project"]').click();
+      await (await chooser).setFiles(zip.saved);
+      await idle(page);
+
+      const errors = await page.evaluate(() => window.viewer.doc.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message));
+      expect(errors).toEqual([]);
+      await enter(page, 'X1');
+      await expect.poll(() => page.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe('leaf');
+      expect(await page.evaluate(() => window.viewer.doc.files.some((f) => f.text.includes('R2 a b 13k')))).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const mode of ['zipBorrow', 'zipPair', 'zipCreated', 'zipPopup', 'zipMissing']) {
+  test(`P1-B (${mode}): B's exported ZIP never carries A's review sidecar after fresh Open Project`, async ({ page }) => {
+    const plainA = '* Title\nR1 a 0 1k\n.end\n';
+    const plainB = '* Title\nR1 a 0 99k\n.end\n';
+    const sideName = 'main.sp.comment.rnl';
+    const sideReview = '* A 1k REVIEW\n.include "main.sp"\n* @RNL(type="comment", id="memo", text="A 1k only") {}\n';
+
+    await start(page);
+    if (mode === 'zipBorrow') {
+      await page.locator('#include-input').setInputFiles([{ name: sideName, mimeType: 'text/plain', buffer: Buffer.from(sideReview) }]);
+      await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/main.sp.comment.rnl'))).toBe(true);
+      await page.locator('#file-input').setInputFiles([{ name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(plainA) }]);
+      await idle(page);
+      await expect(page.locator('#comment-bar button').first()).toBeVisible();
+      await page.locator('#comment-bar button').first().click();
+      await idle(page);
+      await page.locator('#comment-bar button').first().click();
+      await idle(page);
+    } else if (mode === 'zipPair') {
+      await page.locator('#include-input').setInputFiles([
+        { name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(plainA) },
+        { name: sideName, mimeType: 'text/plain', buffer: Buffer.from(sideReview) },
+      ]);
+      await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/main.sp.comment.rnl'))).toBe(true);
+      await page.locator('#tab-files').click();
+      await page.locator('.pool-row[data-path="/main.sp.comment.rnl"] .pool-open').click();
+      await idle(page);
+      await expect(page.locator('#comment-bar button').first()).toBeVisible();
+      await page.locator('#comment-bar button').first().click();
+      await idle(page);
+    } else if (mode === 'zipMissing') {
+      await page.locator('#file-input').setInputFiles([{ name: sideName, mimeType: 'text/plain', buffer: Buffer.from(sideReview) }]);
+      await idle(page);
+    } else {
+      await page.locator('#file-input').setInputFiles([{ name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(plainA) }]);
+      await idle(page);
+      await page.evaluate(() => window.viewer.command('comment-selection'));
+      const box = page.locator('#comment-float');
+      if (await box.getByText('Skip', { exact: true }).isVisible()) await box.getByText('Skip', { exact: true }).click();
+      await box.locator('textarea').fill('A 1k only');
+      await box.locator('textarea').press('Control+Enter');
+      await page.locator('dialog[open]').getByRole('button', { name: 'Choose', exact: true }).click();
+      await idle(page);
+      const savedSide = page.waitForEvent('download');
+      await page.keyboard.press('Control+s');
+      await savedSide;
+      await idle(page);
+    }
+
+    // Open B (99k, same filename main.sp, no sidecar).
+    await page.locator('#file-input').setInputFiles([{ name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(plainB) }]);
+    await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text ?? '')).toMatch(/R1 a 0 99k/);
+    await idle(page);
+
+    let activePage = page;
+    if (mode === 'zipPopup') {
+      const popupWait = page.waitForEvent('popup');
+      await page.evaluate(() => window.viewer.command('new-window'));
+      activePage = await popupWait;
+      await expect(activePage.locator('#menubar')).toBeVisible();
+      await activePage.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true, writable: true }));
+      await idle(activePage);
+    }
+
+    const zipB = await downloadProject(activePage, `p1b-${mode}-B`);
+    expect(zipB.manifest.entry).toBe('main.sp');
+    expect(text(zipB.files, 'main.sp')).toMatch(/R1 a 0 99k/);
+    expect(Object.hasOwn(zipB.files, sideName)).toBe(false);
+
+    // Reopen B's ZIP in a fresh page: B must have no comment bar and no A sidecar.
+    await activePage.goto(`${process.env.RNL_WEB_URL}/index.html`);
+    await expect(activePage.locator('#menubar')).toBeVisible();
+    const chooser = activePage.waitForEvent('filechooser');
+    await activePage.getByRole('menuitem', { name: 'File', exact: true }).click();
+    await activePage.locator('[data-id="open-project"]').click();
+    await (await chooser).setFiles(zipB.saved);
+    await idle(activePage);
+    expect(await activePage.evaluate(() => window.viewer.doc.files[0].text)).toMatch(/R1 a 0 99k/);
+    await expect(activePage.locator('#comment-bar button')).toHaveCount(0);
+
+    // For zipPair, also verify exporting while directly viewing A's paired sidecar keeps A's 1k + sidecar intact.
+    if (mode === 'zipPair') {
+      await start(page);
+      await page.locator('#include-input').setInputFiles([
+        { name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(plainA) },
+        { name: sideName, mimeType: 'text/plain', buffer: Buffer.from(sideReview) },
+      ]);
+      await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/main.sp.comment.rnl'))).toBe(true);
+      await page.locator('#file-input').setInputFiles([{ name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(plainB) }]);
+      await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text ?? '')).toMatch(/R1 a 0 99k/);
+      await idle(page);
+      await page.locator('#tab-files').click();
+      await page.locator('.pool-row[data-path="/main.sp.comment.rnl"] .pool-open').click();
+      await idle(page);
+      const zipA = await downloadProject(page, 'p1b-zipPair-A');
+      expect(text(zipA.files, 'main.sp')).toMatch(/R1 a 0 1k/);
+      expect(text(zipA.files, sideName)).toMatch(/A 1k only/);
+    }
+  });
+}
+
+test('projectContents exposes final-name requires, required flags, and <temporary>/ clipboard path', async ({ page }) => {
+  await start(page);
+  await page.locator('#include-input').setInputFiles([
+    { name: 'used.inc', mimeType: 'text/plain', buffer: Buffer.from('* used\n.subckt leaf a b\nR2 a b 13k\n.ends\n') },
+    { name: 'unused.inc', mimeType: 'text/plain', buffer: Buffer.from('* unused\n') },
+  ]);
+  await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/unused.inc'))).toBe(true);
+  await page.locator('#file-input').setInputFiles([
+    { name: 'other.sp', mimeType: 'text/plain', buffer: Buffer.from('* other\nR9 x 0 5k\n.end\n') },
+    { name: 'other.sp.comment.rnl', mimeType: 'text/plain', buffer: Buffer.from('* notes\n.include "other.sp"\n') },
+  ]);
+  await idle(page);
+  await page.evaluate(async () => {
+    const { openSource } = await import('./open.js');
+    await openSource({ name: 'clipboard.sp', text: '* clip\nR8 a 0 3k\n.end\n', temporary: true }, false, undefined, false, null, null, true);
+  });
+  await idle(page);
+  await page.locator('#file-input').setInputFiles([
+    { name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from('* top\n.include "used.inc"\nX1 a 0 leaf\n.end\n') },
+    { name: 'extra.sp', mimeType: 'text/plain', buffer: Buffer.from('* sibling unused\n') },
+  ]);
+  const picker = page.locator('dialog[open]');
+  await picker.getByRole('option', { name: 'main.sp', exact: true }).click();
+  await picker.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text ?? '')).toMatch(/X1 a 0 leaf/);
+  await idle(page);
+
+  const summary = await page.evaluate(async () => {
+    const { projectContents } = await import('./project.js');
+    const c = projectContents();
+    return {
+      entry: c.entry,
+      entries: c.entries.map((e) => ({ name: e.name, path: e.path, required: e.required, requires: e.requires ?? null })),
+    };
+  });
+  const byName = Object.fromEntries(summary.entries.map((e) => [e.name, e]));
+  expect(summary.entry).toBe('main.sp');
+  expect(byName['main.sp']).toEqual({ name: 'main.sp', path: '/main.sp', required: true, requires: ['used.inc'] });
+  expect(byName['used.inc']).toEqual({ name: 'used.inc', path: '/used.inc', required: true, requires: null });
+  expect(byName['extra.sp']).toEqual({ name: 'extra.sp', path: '/extra.sp', required: false, requires: null });
+  expect(byName['unused.inc']).toEqual({ name: 'unused.inc', path: '/unused.inc', required: false, requires: null });
+  expect(byName['other.sp']).toEqual({ name: 'other.sp', path: '/other.sp', required: false, requires: null });
+  expect(byName['other.sp.comment.rnl']).toEqual({ name: 'other.sp.comment.rnl', path: '/other.sp.comment.rnl', required: false, requires: ['other.sp'] });
+  expect(byName['temporary/clipboard.sp']).toEqual({ name: 'temporary/clipboard.sp', path: '<temporary>/clipboard.sp', required: false, requires: null });
+});
