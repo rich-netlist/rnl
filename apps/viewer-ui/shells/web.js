@@ -299,6 +299,11 @@ const served = (source, doc) => source.url
  */
 async function prepare(source, edits, suppliedPackages, progress, { bind, constraints } = {}) {
   source = entrySource(source);
+  // An explicitly included review can have a different Files row for its owner.
+  // Resolve relative includes there before looking at the shared Library.
+  const review = source.files && source.path && isCommentFile(source.path);
+  const owner = review && commentOwner(source);
+  const fromPool = source.fromPool && !review;
   const again = built.has(source);
   built.add(source);
   // an error of the file asked for early is told where it is awaited
@@ -314,8 +319,12 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const files = {};
   // An independently opened source owns its relative paths. Put the pool in a separate
   // namespace so preloaded pool text cannot hide a source-relative file collect has yet to read.
-  const poolPath = (path) => source.fromPool ? path : `/<pool>${path}`;
+  const poolPath = (path) => fromPool ? path : `/<pool>${path}`;
+  // A missing relative include otherwise falls back to a namesake in Files.
+  // Only the review's own readers (including an explicit loan) can supply its subject.
+  const subjects = review ? sourcesOf(entry.path).map((s) => s.source) : [];
   for (const [path, text] of library.texts) {
+    if (subjects.includes(path)) continue;
     files[poolPath(path)] = path === entry.path ? entry.text : text;
   }
   files[entry.path] = entry.text;
@@ -323,7 +332,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   for (const [path, text] of Object.entries(edits || {})) files[joined(dir, path)] = text;
   // a manifest's pool first, in its order, then the Library's files; PATH's are searched folder by folder after the pool,
   // as the desktop and the CLI search them: given as the folders, their files read but not in the pool
-  const pool = [...(source.pool || []), ...[...library.texts.keys()].filter((path) => !library.path?.files.has(path)).map(poolPath)];
+  const pool = [...(source.pool || []), ...[...library.texts.keys()].filter((path) => !library.path?.files.has(path) && !subjects.includes(path)).map(poolPath)];
   const searched = (library.path?.dirs || []).map(poolPath);
   // the public packages bundled, for packages only: read, but not in the pool, and searched after PATH
   for (const [path, text] of Object.entries(bundled.files)) files[path] ??= text;
@@ -337,7 +346,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   // flylines and the layout hints are asked for, not left to the core's default: View > Show Flylines hides the flylines (flylines.js), and the problems list has the hints (problems.js)
   const request = { entry: entry.path, files, pool, package_dirs: [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
     include_std: includeStd(),
-    auto_include: load("auto-include", true) === true, library_prefix: source.fromPool ? "" : "/<pool>",
+    auto_include: load("auto-include", true) === true, library_prefix: fromPool ? "" : "/<pool>",
     formats: requestFormats(source.url ? new URL(source.url).origin : null, poolPath, source),
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
       const full = joined(dir, path);
@@ -375,7 +384,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   }
   const read = held ? async () => null : (path) => {
     progress?.("reading");
-    return path.startsWith("/<pool>/") ? Promise.resolve(null) : source.read(path, again);
+    return path.startsWith("/<pool>/") ? Promise.resolve(null) : (owner || source).read(path, again);
   };
   return { source, entry, request, read, library };
 }
@@ -606,8 +615,9 @@ export async function packWindowSession(session, doc, { machine = false, limit }
   const sources = [], ids = new Map(), snapshots = new Map();
   // Group readers only within this handoff. Page-local IDs cannot be compared across windows.
   const groups = new Map();
+  const ownerOf = (source) => commentOwner(source) ?? entrySource(source);
   const groupOf = (source) => {
-    const entry = entrySource(source);
+    const entry = ownerOf(source);
     const key = workspaceId(entry) ?? entry;
     if (!groups.has(key)) groups.set(key, groups.size);
     return groups.get(key);
@@ -633,19 +643,27 @@ export async function packWindowSession(session, doc, { machine = false, limit }
       sources.push({ name, path, view, readonly, fromPool, library, machineFile: true });
       return id;
     }
-    let files = source.files && snapshots.get(source.files);
+    const collection = ownerOf(source).files;
+    let files = collection && snapshots.get(collection);
     if (!files) {
       files = {};
-      for (const [at, read] of source.files || []) files[at] = keep(decodeText(await (await read()).arrayBuffer()));
-      if (source.files) snapshots.set(source.files, files);
+      for (const [at, read] of collection || []) files[at] = keep(decodeText(await (await read()).arrayBuffer()));
+      if (collection) snapshots.set(collection, files);
     }
     if (source.text !== undefined) files[path] = keep(source.text);
-    sources.push({ name, path, url, temporary, readonly, fromPool, view, group: groupOf(source), files, ...(machine && source.text !== undefined ? { inline: true } : {}) });
+    const created = createdFiles.get(collection);
+    sources.push({ name, path, url, temporary, readonly, fromPool, view, group: groupOf(source), files,
+      ...(created ? { created: [...created] } : {}), ...(machine && source.text !== undefined ? { inline: true } : {}) });
     return id;
   };
   const entryId = await sourceId(session.entry);
   const route = [];
   for (const step of session.path) route.push({ ...step, entry: await sourceId(step.entry) });
+  // The netlist of an inactive review may no longer have a row of its own:
+  // a later upload at the same path can replace that row without replacing the review.
+  for (const { source, path } of session.pool) {
+    if (source.files && isCommentFile(path)) await sourceId(ownerOf(source));
+  }
   const files = { ...sources[entryId]?.files };
   // The document contains applied text. Pending editor text lives in the original tab.
   if (doc) for (const f of doc.files) files[f.path.startsWith("/") || f.path.startsWith("<bundled>") ? f.path : joined(doc.path.slice(0, doc.path.lastIndexOf("/")), f.path)] = f.text;
@@ -656,7 +674,8 @@ export async function packWindowSession(session, doc, { machine = false, limit }
     // Only the owning row can take an applied edit, even when multiple libraries list this path.
     const applied = group === sources[entryId]?.group ? files[path]
       : poolSources.get(path) === item.source ? files[`/<pool>${path}`] : undefined;
-    return { path, name, group, url: item.source.url, text: keep(applied ?? decodeText(await (await item.read()).arrayBuffer())) };
+    const owner = ids.get(commentOwner(item.source));
+    return { path, name, group, owner, url: item.source.url, text: keep(applied ?? decodeText(await (await item.read()).arrayBuffer())) };
   }));
   if (entryId !== null && !sources[entryId].machineFile) sources[entryId].files = files;
   return { ...session, pool, sources, entry: entryId, path: route };
@@ -667,24 +686,37 @@ export function unpackWindowSession(session, diskSource) {
   const heldFiles = (texts) => new Map(Object.entries(texts || {}).map(([path, text]) => [path, () => new File([text], path)]));
   // Recreate each collection once, including across a JSON handoff that lost object sharing.
   const groups = new Map();
-  const sources = session.sources?.map(({ files, view, machineFile, inline, group, ...entry }) => {
+  const sources = session.sources?.map(({ files, view, machineFile, inline, group, created, ...entry }) => {
     let source;
     if (machineFile && diskSource) source = { ...diskSource(entry.path), ...entry };
     else if (inline) source = { ...entry, text: files[entry.path] };
     else {
       const collection = groups.get(group) ?? { readers: heldFiles(files), snapshot: files };
+      if (created?.length && !createdFiles.has(collection.readers)) {
+        // Only generated reviews advance on download. Do not let a frozen
+        // transfer snapshot shadow their newer readers on a later visit.
+        const writable = new Set(created.filter((path) => isCommentFile(path) && collection.readers.has(path)));
+        createdFiles.set(collection.readers, writable);
+        collection.snapshot = Object.fromEntries(Object.entries(files).filter(([path]) => !writable.has(path)));
+      }
       if (group !== undefined) groups.set(group, collection);
       source = { ...sessionSource(collection.readers, entry), snapshot: collection.snapshot };
     }
     return view ? { ...source, entrySource: source, view } : source;
   });
-  const pool = session.pool.map(({ path, name, url, text, machineFile, group }) => {
+  const pool = session.pool.map(({ path, name, url, text, machineFile, group, owner }) => {
     if (machineFile && diskSource) return { ...poolItem(diskSource(path)), name };
     const read = () => new File([text], name);
+    if (sources?.[owner]) {
+      const row = { path, name, read, source: { ...filesSource(new Map([[path, read]]), path), fromPool: true } };
+      restoreCommentOwner(row, sources[owner]);
+      return row;
+    }
     const files = groups.get(group)?.readers ?? new Map();
     if (group !== undefined && !groups.has(group)) groups.set(group, { readers: files });
     if (!files.has(path)) files.set(path, read);
-    return { path, name, read, source: sessionSource(files, { path, name, url, fromPool: !url }) };
+    const source = sessionSource(files, { path, name, url, fromPool: !url && !isCommentFile(path) });
+    return { path, name, read: createdFiles.get(files)?.has(path) ? () => files.get(path)() : read, source };
   });
   if (!sources) {
     const entry = session.entry ? { ...sessionSource(heldFiles(session.files), session.entry), snapshot: session.files } : null;

@@ -35,6 +35,8 @@ export { isCommentFile };
 
 /** The netlist and its comment files need the same unit bindings and the shell's list of library packages. */
 export function commentSource(source, path) {
+  const owner = shell.commentOwner?.(entrySource(source));
+  if (owner?.path === path) return owner;
   const unit = unitOf(source);
   const target = unit ? unitSource(unit.library, unit.id, path) : shell.sourceForPath(entrySource(source), path);
   return workspaceId(target) === workspaceId(source) ? target : null;
