@@ -30,7 +30,7 @@ const POINT_RADIUS = 0.5; // the point's circle, in scene units
 const LEAST = 6; // a rectangle or an arrow shorter than this, in the canvas's pixels, draws nothing
 
 const canvas = $("canvas");
-const canvasControls = "#comment-float, .comment-tool-hint, .canvas-toolbar, .canvas-path";
+const canvasControls = ".comment-float, .comment-tool-hint, .canvas-toolbar, .canvas-path";
 const hint = document.createElement("div");
 hint.className = "comment-tool-hint";
 hint.setAttribute("role", "status");

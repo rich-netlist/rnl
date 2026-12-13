@@ -49,6 +49,8 @@ A project, a gallery design and a manifest of links have one manifest format, fo
 
 ### Libraries read in place (format 2)
 
+Name the manifest `rnl.lib.json` or `<name>.rnl.lib.json`. Existing `rnl-library.json` files and other JSON names still work. Use **File › Open File** or drop the manifest, then choose its folder when prompted. A browser needs this second choice to read the unit files. **File › Open Library Folder** opens the folder directly.
+
 *The web, desktop and local viewers open a library. `manifest.js` checks a manifest (`checkLibrary`), and `units.js` opens its units.*
 
 Format 2 describes a library of units, such as one an external tool keeps, so that the viewers open it where it is: no file is copied or rewritten, and nothing is written beside it. The tool that keeps the library writes the manifest; the viewers know only the manifest, never the library's own format. Everything format 1 has stays, with the same meaning (`title`, `author`, `source`, `files`, `base`, `pool`, `formats`, `level`, `settings`, `display`); format 2 adds the units and what they share.

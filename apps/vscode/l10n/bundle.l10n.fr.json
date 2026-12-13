@@ -1,8 +1,10 @@
 {
+  "All files": "Tous les fichiers",
   "Copied the RNL Viewer control address and token.": "L’adresse de contrôle et le jeton de RNL Viewer ont été copiés.",
   "Could not open the RNL Viewer link: {0}": "Impossible d’ouvrir le lien RNL Viewer : {0}",
   "Enter a visible file name without a folder.": "Saisissez un nom de fichier visible sans dossier.",
   "Name for the comment copy": "Nom pour la copie avec le commentaire",
+  "Netlists, packages and library manifests": "Netlists, paquets et manifestes de bibliothèque",
   "No netlist is available to save.": "Aucune netlist n’est disponible pour l’enregistrement.",
   "Open a netlist first, or choose one in the Explorer.": "Ouvrez d’abord une netlist ou choisissez-en une dans l’Explorateur.",
   "Open the RNL Viewer tab to synchronize its recent saves.": "Ouvrez l’onglet RNL Viewer pour synchroniser ses enregistrements récents.",
@@ -23,6 +25,7 @@
   "The edited files are too large to save together.": "Les fichiers modifiés sont trop volumineux pour être enregistrés ensemble.",
   "The link must name an existing file the RNL Viewer can already read.": "Le lien doit désigner un fichier existant que RNL Viewer est déjà autorisé à lire.",
   "The netlist is already being saved.": "La netlist est déjà en cours d’enregistrement.",
+  "The viewer could not prepare the netlist. Open its tab and try saving again.": "La visionneuse n’a pas pu préparer la netlist. Ouvrez son onglet et réessayez d’enregistrer.",
   "These files changed on disk: {0}": "Ces fichiers ont été modifiés sur le disque : {0}",
   "Use Save to write changes to the same file.": "Utilisez Enregistrer pour écrire les modifications dans le même fichier.",
   "Use the RNL Viewer open link with one absolute file path.": "Utilisez le lien d’ouverture de RNL Viewer avec un seul chemin de fichier absolu.",

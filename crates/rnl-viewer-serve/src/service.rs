@@ -4,7 +4,7 @@
 //!   GET  /rnl-solver/table  the table of the solver's settings (docs/solver-settings-table.md), which the page's settings
 //!                           dialog is drawn from: what `rnl solver-defaults --json` prints
 //!   POST /rnl-solver/check  {"config"}  ->  what `rnl solve --check --json` prints of those settings, with no file
-//!   POST /rnl-solver/solve  {"entry", "files", "pool", "package_dirs", "search_paths", "auto_include", "library_prefix",
+//!   POST /rnl-solver/solve  {"entry", "files", "pool", "package_dirs", "search_paths", "auto_include", "std", "include_std", "library_prefix",
 //!                            "library_edits", "formats", "config", "timeall", "level", "file", "respace", "stream"}
 //!                           ->  {"solve_id", "document", "report", "files"}
 //!
@@ -40,6 +40,10 @@ use rnl_solve::solve::{check_settings, Progress, SolveOptions, ToolSettings};
 use rnl_solver::SolverOptions;
 use serde::Deserialize;
 
+fn allow_standard() -> bool {
+    true
+}
+
 /// What the page sends for a solve.
 #[derive(Debug, Deserialize)]
 pub struct Request {
@@ -58,6 +62,12 @@ pub struct Request {
     /// Whether a subcircuit no file read defines is taken from the Library's files (Auto Include).
     #[serde(default)]
     pub auto_include: bool,
+    /// As in the WebAssembly solver, an explicit false vetoes the implicit package only.
+    #[serde(default = "allow_standard")]
+    pub std: bool,
+    /// The viewer sends its choice explicitly. Older clients did not request a standard package.
+    #[serde(default)]
+    pub include_std: bool,
     /// The start of the Library's paths that its index leaves out, and the texts applied over its files, as a build
     /// request has them.
     #[serde(default)]
@@ -68,6 +78,11 @@ pub struct Request {
     /// as the page did (`rnl --format`).
     #[serde(default)]
     pub formats: BTreeMap<String, String>,
+    /// The unit's aliases and leaf names, as in the page's build and the WebAssembly solver.
+    #[serde(default)]
+    pub bindings: Vec<rnl_view::RequestBinding>,
+    #[serde(default)]
+    pub leaves: Vec<String>,
     /// The solver's settings, written as RNL named parameters as `rnl solve --solver-config` takes them.
     #[serde(default)]
     pub config: String,
@@ -167,11 +182,15 @@ pub fn prepare(request: &Request) -> Result<Prepared, String> {
         .filter(|(path, _)| request.files.contains_key(*path))
         .map(|(p, f)| (p.clone(), f.clone()));
     let options = SolveOptions {
+        std: request.std,
+        include_std: request.include_std,
         solver,
         level,
         file: request.file.clone().filter(|file| !file.is_empty()),
         total_seconds: request.timeall,
         formats: formats.collect(),
+        bindings: request.bindings.iter().cloned().map(Into::into).collect(),
+        leaves: request.leaves.clone(),
         ..SolveOptions::default()
     };
     let asked = rnl_solve::preview::request_paths(workspace.files.keys())?;
@@ -192,7 +211,9 @@ fn gone(peer: &TcpStream) -> bool {
 
 /// The result and the ID used to save this exact preview. Publish only after serialization succeeds.
 fn solved_json(
-    shown: rnl_solve::preview::Preview,
+    mut shown: rnl_solve::preview::Preview,
+    sources: &dyn rnl_runtime::source::Provider,
+    options: &SolveOptions,
     last: &LastSolve,
     asked: &std::collections::BTreeMap<String, String>,
 ) -> Result<String, String> {
@@ -208,6 +229,8 @@ fn solved_json(
     let answer =
         serde_json::to_string(&Solved { solve_id: &id, document: shown.shown(), report: &shown.report, files })
             .map_err(|e| e.to_string())?;
+    let entry = shown.copy.folder_entry(sources, options)?;
+    shown.copy.files.extend(entry);
     last.keep(id, shown.copy);
     Ok(answer)
 }
@@ -236,7 +259,7 @@ pub fn solve(request: &Request, peer: &TcpStream, last: &LastSolve) -> Result<St
     } else {
         preview(&entry, &files, &options, &clock, &watch)?
     };
-    solved_json(shown, last, &asked)
+    solved_json(shown, &files, &options, last, &asked)
 }
 
 /// Several tabs can have previews at once. Never substitute another preview for an expired one.
@@ -298,7 +321,7 @@ pub fn stream(prepared: Prepared, out: &mut TcpStream, last: &LastSolve) -> io::
     } else {
         preview_progress(&entry, &files, &options, &clock, &sink)
     };
-    let end = match shown.and_then(|shown| solved_json(shown, last, &asked)) {
+    let end = match shown.and_then(|shown| solved_json(shown, &files, &options, last, &asked)) {
         // (the document is already JSON: it is put in the line as it is)
         Ok(result) => format!("{{\"result\":{result}}}"),
         Err(message) => serde_json::json!({ "error": message }).to_string(),
@@ -326,6 +349,8 @@ mod tests {
             package_dirs: Vec::new(),
             search_paths: Vec::new(),
             auto_include: false,
+            std: true,
+            include_std: false,
             library_prefix: String::new(),
             library_edits: BTreeMap::new(),
             config: String::new(),
@@ -335,7 +360,99 @@ mod tests {
             respace: false,
             stream: false,
             formats: BTreeMap::new(),
+            bindings: Vec::new(),
+            leaves: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_page_opts_in_to_standard_packages_independently_of_auto_include() {
+        let (_client, server) = pair();
+        let text = "* top\nR1 a b 1k\nC1 b 0 2p\n.end\n";
+        let mut wire = serde_json::json!({"entry": "/top.sp", "files": {"/top.sp": text}, "auto_include": true});
+        let check = |input: &serde_json::Value, enabled: bool| {
+            let request: Request = serde_json::from_value(input.clone()).unwrap();
+            let last = LastSolve::default();
+            let result: serde_json::Value = serde_json::from_str(&solve(&request, &server, &last).unwrap()).unwrap();
+            let written = result["files"]["/top.sp"].as_str().unwrap();
+            assert_eq!(written.contains("@USE-PACKAGE"), enabled);
+            assert_eq!(result["document"]["files"][0]["text"], written);
+            let copy = last.get(result["solve_id"].as_str().unwrap()).unwrap();
+            assert_eq!(copy.files.iter().find(|f| f.path == "/top.sp").unwrap().text, written);
+            assert_eq!(request.files["/top.sp"], text);
+        };
+        check(&wire, false);
+        wire["include_std"] = false.into();
+        check(&wire, false);
+        wire["auto_include"] = false.into();
+        wire["include_std"] = true.into();
+        check(&wire, true);
+        wire["std"] = false.into();
+        check(&wire, false);
+        wire["include_std"] = "false".into();
+        assert!(serde_json::from_value::<Request>(wire).is_err());
+    }
+
+    #[test]
+    fn standard_packages_are_written_only_in_the_solved_entry() {
+        let (_client, server) = pair();
+        let mut r = request("/top.sp", "* top\n.include cells.inc\nX1 a b cell\nR9 b 0 1k\n.end\n");
+        r.include_std = true;
+        r.files.insert("/cells.inc".into(), "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n".into());
+        let solved = |r: &Request| -> serde_json::Value {
+            serde_json::from_str(&solve(r, &server, &LastSolve::default()).unwrap()).unwrap()
+        };
+        let all = solved(&r);
+        assert_eq!(all["files"]["/top.sp"].as_str().unwrap().matches("@USE-PACKAGE").count(), 1);
+        assert!(!all["files"]["/cells.inc"].as_str().unwrap().contains("@USE-PACKAGE"));
+        r.level = Some("cell".into());
+        r.file = Some("cells.inc".into());
+        let last = LastSolve::default();
+        let child: serde_json::Value = serde_json::from_str(&solve(&r, &server, &last).unwrap()).unwrap();
+        assert!(child["files"].get("/top.sp").is_none());
+        let copy = last.get(child["solve_id"].as_str().unwrap()).unwrap();
+        let entry = copy.files.iter().find(|f| f.path == "/top.sp").unwrap();
+        assert_eq!(entry.text.matches("@USE-PACKAGE").count(), 1);
+        assert!(!child["files"]["/cells.inc"].as_str().unwrap().contains("@USE-PACKAGE"));
+        assert_eq!(child["document"]["file"], "cells.inc");
+        assert!(child["document"]["levels"][0]["svg"].as_str().unwrap().contains("1k"));
+    }
+
+    #[test]
+    fn a_preview_keeps_the_units_alias_and_leaf_names() {
+        let (_client, server) = pair();
+        let r: Request = serde_json::from_value(serde_json::json!({
+            "entry": "/tb.sp",
+            "files": {
+                "/tb.sp": "* bench\nX1 a b dut\nX2 b 0 pad\n.end\n",
+                "/units/cell.sp": "* unit\n.subckt comparator p n\nR1 p n 1k\n.ends\n"
+            },
+            "bindings": [{ "name": "dut", "entry": "/units/cell.sp", "definition": "comparator" }],
+            "leaves": ["pad"]
+        }))
+        .unwrap();
+        assert_eq!(prepare(&r).unwrap().options.leaves, ["pad"]);
+        let answer: serde_json::Value =
+            serde_json::from_str(&solve(&r, &server, &LastSolve::default()).unwrap()).unwrap();
+        let children = answer["document"]["levels"][0]["children"].as_array().unwrap();
+        let child = children.iter().find(|c| c["instance"] == "X1").unwrap();
+        assert_eq!(child["bound"]["entry"], "/units/cell.sp");
+        assert_eq!(child["bound"]["definition"], "comparator");
+    }
+
+    #[test]
+    fn unit_lists_are_optional_but_checked_when_present() {
+        let mut input = serde_json::json!({ "entry": "/top.sp", "files": { "/top.sp": "* top\n.end\n" } });
+        for key in ["bindings", "leaves"] {
+            let request: Request = serde_json::from_value(input.clone()).unwrap();
+            assert!(request.bindings.is_empty() && request.leaves.is_empty());
+            for invalid in [serde_json::Value::Null, serde_json::json!({}), serde_json::json!([{}])] {
+                input[key] = invalid;
+                assert!(serde_json::from_value::<Request>(input.clone()).is_err());
+            }
+            input[key] = serde_json::json!([]);
+        }
+        assert!(serde_json::from_value::<Request>(input).is_ok());
     }
 
     #[test]

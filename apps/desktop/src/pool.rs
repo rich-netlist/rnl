@@ -4,8 +4,8 @@ use std::path::Path;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-/// Files dropped on the window, or opened with the app: the netlists and packages among them, the files of a
-/// listed suffix (an unrelated file does not open), and with a folder among them, `library`: then they join the Library
+/// Files dropped on the window, or opened with the app: netlists, packages and JSON library manifests.
+/// With a folder among them, `library`: then only the listed files join the Library
 /// as a folder included does, with the files of each folder ([`folder_files`]), as the web viewer takes a folder dropped.
 /// The files, the folders listed in part and the limit are as every viewer gives a folder's listing
 /// ([`rnl_view::folder::Listing`]), which the page says.
@@ -35,8 +35,18 @@ pub async fn dropped_files(app: AppHandle, paths: Vec<String>) -> Result<Dropped
 
 fn dropped(paths: &[String]) -> Result<Dropped, String> {
     let (folders, others): (Vec<_>, Vec<_>) = paths.iter().partition(|p| Path::new(p).is_dir());
-    let files =
-        others.into_iter().filter(|name| Path::new(name).is_file() && rnl_view::is_listed(name)).cloned().collect();
+    let files = others
+        .into_iter()
+        .filter(|name| {
+            let path = Path::new(name);
+            path.is_file()
+                && (rnl_view::is_listed(name)
+                    || (folders.is_empty()
+                        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                        && rnl_viewer_files::library::manifest_text(path).is_some()))
+        })
+        .cloned()
+        .collect();
     let mut listed = Listing { files, truncated: Vec::new(), limit: rnl_files::walk::INCLUDE_FOLDER.limit };
     for folder in &folders {
         let found = folder_files(Path::new(folder))?;
@@ -140,6 +150,25 @@ mod tests {
         let kept = dropped(&paths).unwrap();
         let files = names[..3].iter().map(|name| rnl_files::path_str(&dir.join(name))).collect::<Vec<_>>();
         assert_eq!(kept, Dropped { listed: Listing { files, truncated: Vec::new(), limit: 2000 }, library: false });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn file_drops_offer_only_library_json_and_keep_folder_drops_unchanged() {
+        let dir = std::env::temp_dir().join(format!("rnl-manifest-drop-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        let paths =
+            ["rnl.lib.json", "devices.rnl.lib.json", "rnl-library.json", "another.JSON", "top.sp", "settings.json"]
+                .map(|name| rnl_files::path_str(&dir.join(name)));
+        for file in &paths[..4] {
+            std::fs::write(file, r#"{"format":2,"entries":["top"],"units":{"top":{"dir":"sim","entry":"top.sp"}}}"#)
+                .unwrap();
+        }
+        std::fs::write(&paths[4], "* top").unwrap();
+        std::fs::write(&paths[5], r#"{"format":1,"units":{}}"#).unwrap();
+        assert_eq!(dropped(&paths).unwrap().listed.files, paths[..5]);
+        let mixed = dropped(&[paths[0].clone(), rnl_files::path_str(&dir.join("empty"))]).unwrap();
+        assert!(mixed.library && mixed.listed.files.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

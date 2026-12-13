@@ -429,6 +429,11 @@ test("Auto Include imports the actual nested definition without pulling its test
 
 test("New Window hands local files, applied text, visit history and Library to a new tab", async ({ page }, info) => {
   await start(page);
+  await page.evaluate(async () => {
+    await (await import("./pool.js")).toggleIncludeStd(false);
+    // A later preference change in another window must not change this visit.
+    await (await import("./util.js")).save("include-std", true);
+  });
   const top = '* local top\n.include "part.inc"\nX1 a 0 part\n* @RNL { #X1 @PLACE(0, 0) }\n.end\n';
   const part = '* part\n.subckt part p q\nR1 p q 1k\n.ends\n* @RNL(scope="part") { #R1 @PLACE(0, 0) }\n';
   await page.locator("#file-input").setInputFiles({ name: "top.sp", mimeType: "text/plain", buffer: Buffer.from(top) });
@@ -460,6 +465,8 @@ test("New Window hands local files, applied text, visit history and Library to a
   const child = await popup;
   try {
     await expect(child.locator("#level-name")).toHaveText("part");
+    await expect(child.locator("#include-std")).not.toBeChecked();
+    expect(await child.evaluate(async () => (await import("./util.js")).load("include-std"))).toBe(true);
     await expect.poll(() => child.evaluate(() => window.viewer.path)).toEqual(before.path);
     expect(await child.evaluate(() => window.viewer.doc.objects[window.viewer.selected].name)).toBe("R7");
     expect(await child.evaluate(() => window.viewer.doc.files.some((f) => f.text.includes("R8")))).toBe(false);
@@ -515,7 +522,7 @@ const descendNamed = (page, name) => page.evaluate(async name => {
 const visitTitles = page => page.locator('#level-path .crumb').evaluateAll(es => es.map(e => e.querySelector('.name, #level-name')?.textContent));
 
 // (the text of a file not read names no objects: its spans are in that file's reading, so a click in it opens nothing)
-for (const method of ['descend', 'tree', 'index', 'include']) {
+for (const method of ['descend', 'tree', 'index']) {
   test(`cross-file ${method} reads that file in the context of the entry, adds nothing to Files and starts the correct history`, async ({page}) => {
     await page.addInitScript(() => localStorage.setItem('auto-include', 'false'));
     await start(page);
@@ -526,12 +533,8 @@ for (const method of ['descend', 'tree', 'index', 'include']) {
     const view = await page.locator('#canvas > svg').getAttribute('viewBox');
     const child = await opened(page, async () => {
       if (method === 'descend') return descendNamed(page, 'Xcell');
-      if (method === 'tree' || method === 'index') {
-        await page.locator('#tab-hierarchy').click();
-        return page.locator(method === 'tree' ? '.tree-row[data-path="0/0"]' : '.index-row').filter({hasText:/cell/}).first().click();
-      }
-      await page.locator('#tab-netlist').click();
-      return page.locator('.include-link').filter({hasText:'cell.inc'}).click();
+      await page.locator('#tab-hierarchy').click();
+      return page.locator(method === 'tree' ? '.tree-row[data-path="0/0"]' : '.index-row').filter({hasText:/cell/}).first().click();
     });
     // the entry stays, and the file read is cell.inc: the other files are the entry's, and leaf in leaf.inc
     expect(child.path).toBe('/visit-top.sp');
@@ -565,6 +568,35 @@ for (const method of ['descend', 'tree', 'index', 'include']) {
     expect(await visitTitles(page)).toEqual(['visit-top.sp']);
   });
 }
+
+test('in-netlist include link locates included source without rebuilding while Library include open keeps cross-file visit history', async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('auto-include', 'false'));
+  await start(page);
+  await opened(page, () => page.locator('#file-input').setInputFiles(Object.entries(visitFiles).map(([name,text]) =>
+    ({name,mimeType:'text/plain',buffer:Buffer.from(text)}))));
+  await page.locator('#tab-netlist').click();
+  await page.locator('#source .file:not([hidden]) .include-link').filter({hasText:'cell.inc'}).click();
+  expect(await page.evaluate(() => window.viewer.doc.file)).toBe('visit-top.sp');
+  await expect(page.locator('#netlist-file')).toHaveText(/cell\.inc$/);
+  await expect(page.locator('#source .file:not([hidden]) .ln .code').nth(1)).toContainText('.subckt cell');
+  await expect(page.locator('#up')).toBeHidden();
+  await expect(page.locator('#source-context')).toBeVisible();
+  await expect(page.locator('#source-context button.source-crumb')).toHaveText([/visit-top\.sp$/]);
+  await page.locator('#source-context button.source-crumb').first().click();
+  await expect(page.locator('#netlist-file')).toHaveText(/visit-top\.sp$/);
+  await expect(page.locator('#source-context')).toBeHidden();
+
+  // Explicit Library include open still opens cell.inc in the entry's context with #up history.
+  await page.locator('#tab-files').click();
+  const child = await opened(page, () => page.locator('.lib-group[data-group="files"] .pool-include')
+    .getByRole('button', { name: 'Open cell.inc', exact: true }).click());
+  expect(child.path).toBe('/visit-top.sp');
+  expect(child.file).toBe('cell.inc');
+  expect(child.levels.map(l => l.title)).toEqual(['cell']);
+  await expect(page.locator('#up')).toBeVisible();
+  await opened(page, () => page.locator('#up').click());
+  expect(await visitTitles(page)).toEqual(['visit-top.sp']);
+});
 
 test('a URL descent transfers the view of the file and the visit history to a new window', async ({page, context}) => {
   await page.addInitScript(() => localStorage.setItem('auto-include', 'false'));
@@ -665,7 +697,12 @@ test("include links show the file included in this tab and a Shift-opened tab", 
     await expect(page.locator('#netlist-file')).toHaveText(/top\.sp$/);
     await link.click();
     await expect(page.locator('#netlist-file')).toHaveText(/models\.inc$/);
+    await expect(page.locator('#source .file:not([hidden]) .ln').first()).toContainText('.param bias=1.2');
     await expect(page.locator('#up')).toBeHidden();
+    await expect(page.locator('#source-context')).toBeVisible();
+    await page.locator('#source-context button.source-crumb').first().click();
+    await expect(page.locator('#netlist-file')).toHaveText(/top\.sp$/);
+    await expect(page.locator('#source-context')).toBeHidden();
   } finally { await child.close(); }
 });
 
@@ -748,7 +785,7 @@ async function opened(page, action) {
  * context of its entry (`--file`), as the web viewer reads the file it shows.
  */
 function rnlView(file, name) {
-  const args = ["view", file, ...(name === undefined ? [] : ["--file", name]), "--flylines", "--hints"];
+  const args = ["view", file, ...(name === undefined ? [] : ["--file", name]), "--flylines", "--hints", "--include-std"];
   const out = execFileSync(process.env.RNL_BIN, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
   return JSON.parse(out);
 }
@@ -2041,6 +2078,7 @@ test("the Solve view lists the constraints of a netlist before any solve; a deve
     expect(posts[0].config).toBe("reroute_nets=true");
     // the files as the build read them: Auto Include and the Library's place among them
     expect(posts[0].auto_include).toBe(true);
+    expect(posts[0].include_std).toBe(true);
     expect(posts[0].library_prefix).toBe("/<pool>");
     expect(posts[0].search_paths).toEqual([]);
     await expect(page.locator("#solve-views")).toBeVisible();
@@ -2518,4 +2556,116 @@ test("a manifest's files are edited, downloaded and solved by a development serv
   } finally {
     server.kill();
   }
+});
+
+test("Use Standard Package rereads the same source, keeps drafts and persists independently of Auto Include", async ({ page }) => {
+  await start(page);
+  const text = "* RC\nR1 in out 1k\nC1 out 0 1p\n.end\n";
+  const input = { name: "bare.sp", mimeType: "text/plain", buffer: Buffer.from(text) };
+  const load = () => opened(page, () => page.locator("#file-input").setInputFiles(input));
+  const symbols = doc => doc.levels[0].unplaced.filter(i => i.kind === "instance").map(i => i.symbol);
+  const standard = ["$RESISTOR", "$CAPACITOR"];
+  const blocks = ["(default block symbol)", "(default block symbol)"];
+  const first = await load();
+  expect(symbols(first)).toEqual(standard);
+  expect(first.files[0].text).toBe(text);
+  await page.locator("#tab-netlist").click();
+  const box = page.locator("#include-std");
+  if (!await box.isVisible()) await page.locator("#netlist-options-button").click();
+  await expect(box).toBeChecked();
+  const off = await opened(page, () => box.click());
+  expect(symbols(off)).toEqual(blocks);
+  expect(off.levels[0].lines).toEqual(first.levels[0].lines);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [], unapplied: [] });
+  await start(page);
+  expect(symbols(await load())).toEqual(blocks);
+  await expect(box).not.toBeChecked();
+  await expect(page.locator("#auto-include")).toBeChecked();
+  await page.keyboard.press("Control+q");
+  const draft = text.replace("1k", "2k");
+  await page.locator("#source .editor:not([hidden]) textarea").fill(draft);
+  const on = await opened(page, () => page.evaluate(() => window.viewer.command("toggle-include-std")));
+  expect(symbols(on)).toEqual(standard);
+  expect(on.files[0].text).toBe(text);
+  await expect(page.locator("#source .editor:not([hidden]) textarea")).toHaveValue(draft);
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["bare.sp"], unapplied: ["bare.sp"] });
+});
+
+test("Use Standard Package respects header choices and leaves other packages in effect", async ({ page }) => {
+  await start(page);
+  const check = async (name, reference, symbol) => {
+    const text = '* RC\n* @RNL(type="header") { @VERSION("0.4"); ' + reference + ' }\nR1 in out 1k\n.end\n';
+    const doc = await opened(page, () => page.locator("#file-input").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) }));
+    expect(doc.files[0].text).toBe(text);
+    expect(doc.levels[0].unplaced.find(i => i.name === "R1").symbol).toBe(symbol);
+  };
+  await check("version.sp", "", "$RESISTOR");
+  await check("style.sp", '@USE-PACKAGE(name="rnl-std-style", version="0.4")', "$RESISTOR");
+  await check("drop.sp", '@USE-PACKAGE(name="rnl-std-all") {}', "(default block symbol)");
+  await opened(page, () => page.evaluate(() => window.viewer.command("toggle-include-std")));
+  await check("explicit.sp", '@USE-PACKAGE(name="rnl-std-all", version="0.4")', "$RESISTOR");
+});
+
+test("Use Standard Package prepares only the solved copy's entry when F9 solves an included file", async ({ page }) => {
+  test.setTimeout(120000);
+  await watchSolverWorker(page);
+  await start(page);
+  const main = "* main\n.include child.inc\n.end\n";
+  const child = "* child\n.subckt cell a b\nR1 a b 1k\n.ends\n";
+  const doc = await opened(page, () => page.locator("#file-input").setInputFiles([
+    { name: "top.sp", mimeType: "text/plain", buffer: Buffer.from(main) },
+    { name: "child.inc", mimeType: "text/plain", buffer: Buffer.from(child) },
+  ]));
+  expect(doc.file).toBe("child.inc");
+  const edited = main.replace("main", "draft");
+  const prepare = dependency => page.evaluate(async ({ text, dependency }) => {
+    const { entrySource } = await import("./visit-source.js");
+    const source = entrySource((await import("./open.js")).currentSource());
+    return (await import("./shell.js")).shell.prepareSave({ source, doc: window.viewer.doc,
+      file: { path: "top.sp", name: "top.sp", text }, edits: { "top.sp": text, "child.inc": dependency } });
+  }, { text: edited, dependency });
+  const prepared = await prepare(child);
+  expect(prepared).toContain("* draft");
+  expect(prepared).toContain("rnl-std-all");
+  // A top-level include can also supply the pin through an edited header.
+  const pinned = child.replace("* child", '* child\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4") }');
+  expect(await prepare(pinned)).toBe(edited);
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"));
+  expect(await page.evaluate(() => window.__solver.requests[0].include_std)).toBe(true);
+  const snapshot = await page.evaluate(async () => {
+    const copy = (await import("./shells/web.js")).solvedCopySnapshot();
+    const saved = await copy.prepare();
+    return { saved: saved.files, original: copy.files };
+  });
+  expect(snapshot.original.find(f => f.path === "/top.sp")).toMatchObject({ text: main, written: false });
+  expect(snapshot.saved.find(f => f.path === "/top.sp").text).toContain("rnl-std-all");
+  expect(snapshot.saved.find(f => f.path === "/child.inc").text).not.toContain("rnl-std-all");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => window.viewer.command("solve-save"))]);
+  const zip = fs.readFileSync(await download.path());
+  const entry = await page.evaluate(async bytes => {
+    const files = (await import("./zip.js")).readZip(new Uint8Array(bytes));
+    const [, file] = [...files].find(([name]) => name.endsWith("top.sp"));
+    return new TextDecoder().decode(await file.read());
+  }, [...zip]);
+  expect(entry).toBe(snapshot.saved.find(f => f.path === "/top.sp").text);
+  await page.locator("dialog.dialog").getByRole("button").first().click();
+  await dialogGone(page);
+  const toggle = () => page.evaluate(() => window.viewer.command("toggle-include-std"));
+  await toggle();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await dialogGone(page);
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  await expect(page.locator("#include-std")).toBeChecked();
+  await toggle();
+  const off = await opened(page, () => page.getByRole("dialog").getByRole("button", { name: "Close Preview" }).click());
+  expect(off.files[0].text).toBe(main);
+  expect(off.levels[0].unplaced.find(i => i.name === "R1").symbol).toBe("(default block symbol)");
+  await expect(page.locator("#preview-badge")).toBeHidden();
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [], unapplied: [] });
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"));
+  expect(await page.evaluate(() => window.__solver.requests[1].include_std)).toBe(false);
+  const copy = await page.evaluate(async () => (await (await import("./shells/web.js")).solvedCopySnapshot().prepare()).files);
+  expect(copy.find(f => f.path === "/top.sp")).toMatchObject({ text: main, written: false });
 });

@@ -35,13 +35,20 @@
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "%untrustedWorkspace.description%",
-      "restrictedConfigurations": ["rnl.path"]
+      "restrictedConfigurations": [
+        "rnl.path"
+      ]
     },
     "virtualWorkspaces": false
   },
   "main": "./dist/extension.js",
   "l10n": "./l10n",
-  "activationEvents": ["onUri", "onCommand:rnl.viewer.run", "onCommand:rnl.viewer.state", "onCommand:rnl.viewer.list"],
+  "activationEvents": [
+    "onUri",
+    "onCommand:rnl.viewer.run",
+    "onCommand:rnl.viewer.state",
+    "onCommand:rnl.viewer.list"
+  ],
   "contributes": {
     "customEditors": [
       {
@@ -80,6 +87,15 @@
           },
           {
             "filenamePattern": "*.rnl"
+          },
+          {
+            "filenamePattern": "rnl.lib.json"
+          },
+          {
+            "filenamePattern": "?*.rnl.lib.json"
+          },
+          {
+            "filenamePattern": "rnl-library.json"
           }
         ],
         "priority": "option"
@@ -126,14 +142,14 @@
       "editor/title": [
         {
           "command": "rnl.openInViewerToSide",
-          "when": "resourceExtname =~ /^\\.(sp|spi|spice|cir|ckt|net|netlist|inc|lib|scs|rnl)$/i && activeEditor == workbench.editors.files.textFileEditor",
+          "when": "(resourceExtname =~ /^\\.(sp|spi|spice|cir|ckt|net|netlist|inc|lib|scs|rnl)$/i || resourceFilename =~ /^(rnl-library|(.+\\.)?rnl\\.lib)\\.json$/i) && activeEditor == workbench.editors.files.textFileEditor",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
           "command": "rnl.openInViewer",
-          "when": "resourceExtname =~ /^\\.(sp|spi|spice|cir|ckt|net|netlist|inc|lib|scs|rnl)$/i",
+          "when": "(resourceExtname =~ /^\\.(sp|spi|spice|cir|ckt|net|netlist|inc|lib|scs|rnl)$/i || resourceFilename =~ /^(rnl-library|(.+\\.)?rnl\\.lib)\\.json$/i)",
           "group": "navigation@20"
         }
       ]
@@ -143,7 +159,9 @@
       "properties": {
         "rnl.path": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "resource",
           "markdownDescription": "%config.path%"

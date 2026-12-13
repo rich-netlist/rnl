@@ -5,6 +5,16 @@ import { chosenFile } from "./roots.mjs";
 
 export const MAX_SESSION = 32 * 1024 * 1024;
 
+/** VS Code filters take extensions, not literal names. The editor selectors still match
+ * the two bare names, and All files lets the user choose either or a custom manifest. */
+export function openFileFilters(formats, translate) {
+  const listed = formats.list.flatMap((format) => format.listed);
+  return {
+    [translate("Netlists, packages and library manifests")]: [...listed, "rnl.lib.json"],
+    [translate("All files")]: ["*"],
+  };
+}
+
 /** VS Code has decoded the query. The single file value occupies everything after `file=`. */
 export function uriFile(uri, scheme, authority, translate = (message) => message) {
   if (uri.scheme !== scheme || uri.authority !== authority || uri.path !== "/open" || uri.fragment || !uri.query.startsWith("file=")) {

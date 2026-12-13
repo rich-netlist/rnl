@@ -1,8 +1,10 @@
 {
+  "All files": "所有文件",
   "Copied the RNL Viewer control address and token.": "已复制 RNL Viewer 控制地址和令牌。",
   "Could not open the RNL Viewer link: {0}": "无法打开 RNL Viewer 链接：{0}",
   "Enter a visible file name without a folder.": "请输入不含文件夹路径的非隐藏文件名。",
   "Name for the comment copy": "评论副本的文件名",
+  "Netlists, packages and library manifests": "网表、包与库清单",
   "No netlist is available to save.": "没有可保存的网表。",
   "Open a netlist first, or choose one in the Explorer.": "请先打开一个网表，或在资源管理器中选择一个网表。",
   "Open the RNL Viewer tab to synchronize its recent saves.": "请打开 RNL Viewer 标签页以同步最近的保存内容。",
@@ -23,6 +25,7 @@
   "The edited files are too large to save together.": "已编辑的文件过大，无法一并保存。",
   "The link must name an existing file the RNL Viewer can already read.": "链接必须指向 RNL Viewer 已获准读取的现有文件。",
   "The netlist is already being saved.": "该网表正在保存中。",
+  "The viewer could not prepare the netlist. Open its tab and try saving again.": "查看器无法准备该网表。请打开其标签页并重新尝试保存。",
   "These files changed on disk: {0}": "以下文件已在磁盘上更改：{0}",
   "Use Save to write changes to the same file.": "要将更改写入同一文件，请使用“保存”。",
   "Use the RNL Viewer open link with one absolute file path.": "使用 RNL Viewer 打开链接时，请提供一个绝对文件路径。",

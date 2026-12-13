@@ -262,7 +262,7 @@ export async function machineShell(machine) {
     /** The chooser of the machine's files. */
     async pick(kind) {
       if (kind !== "file") return null;
-      const chosen = await choose({ kind: "file", start: lastDir });
+      const chosen = await choose({ kind: "file", start: lastDir, purpose: choice.active ? undefined : "open-file" });
       if (!chosen) return null;
       if (choice.active) return machineSource(chosen.path);
       // a library's manifest allows the folders it names: not its own and the one above, which a netlist opened allows
@@ -466,9 +466,11 @@ export async function machineShell(machine) {
       const body = { to: chosen.path, encoding: encoding ?? "preserve" };
       if (solveId) body.solve_id = solveId;
       if (snapshot) {
-        const size = snapshot.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
+        // Prepare the copy only after choosing a destination. Keep the preview's edited files unchanged.
+        const prepared = await snapshot.prepare();
+        const size = prepared.files.reduce((sum, file) => sum + (file.text?.length ?? 0), 0);
         if (session.outputBytes && size > session.outputBytes) throw new Error(m("The output is too large to save in this viewer."));
-        body.copy = { ...snapshot, oneFile };
+        body.copy = { ...prepared, oneFile };
       }
       let saved = await api("api/save-solved", { method: "POST", body });
       if (saved.exists) {

@@ -29,6 +29,14 @@ window.addEventListener("message", (event) => {
   const answer = event.data;
   if (!answer || answer.rnl !== 1) return;
   if (answer.command === "toggle-minimal") { command?.(answer.command); return; }
+  if (answer.kind === "prepare-save" && answer.generation === generation) {
+    const reply = { rnl: 1, kind: "save-prepared", saveId: answer.saveId, generation };
+    void import("../editor.js").then(({ prepareSaveFromHost }) =>
+      prepareSaveFromHost(answer.entry, answer.files, { saveAs: answer.saveAs })
+    ).then((files) => vscode.postMessage({ ...reply, files }))
+      .catch((error) => vscode.postMessage({ ...reply, error: String(error?.message ?? error) }));
+    return;
+  }
   if (typeof answer.agentId === "number") {
     if (!agentAnswer || answer.generation !== generation) return;
     const reply = { rnl: 1, agentId: answer.agentId, generation };
@@ -183,7 +191,16 @@ export default {
       if (update.revert) {
         sentEdits = null;
         await editor.revertFromHost();
-      } else editor.savedFromHost(update.entry, update.saved);
+      } else {
+        // If the editor adopts a prepared header, the matching draft now has that header too.
+        // Keep the resulting undo available while a later save still awaits acknowledgement.
+        const main = update.saved.find((file) => file.before !== undefined);
+        if (main && sentEdits?.entry === update.entry) {
+          const adopted = (file) => file.path === main.path && file.text === main.before ? { ...file, text: main.text } : file;
+          sentEdits = { ...sentEdits, files: sentEdits.files.map(adopted), restored: sentEdits.restored.map(adopted) };
+        }
+        await editor.savedFromHost(update.entry, update.saved);
+      }
     }
     return result;
   },

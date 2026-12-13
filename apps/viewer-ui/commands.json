@@ -17,6 +17,7 @@
         { "id": "reload", "label": "&Reload", "keys": ["F5"], "agent": "run" },
         { "id": "toggle-reload-changed", "label": "Reload Changed Files Auto&matically", "check": true, "platforms": ["desktop"], "agent": "run" },
         { "id": "reload-library", "label": "Reload Li&brary", "agent": "run" },
+        { "id": "toggle-include-std", "label": "Use Standard Package", "check": true, "agent": "run" },
         { "id": "toggle-auto-include", "label": "Auto Includ&e", "check": true, "agent": "run" },
         { "id": "toggle-open-comment-files", "label": "Open Comment Files Directly", "check": true, "agent": "run" },
         { "id": "memory-cache", "label": "Memory Cac&he...", "with": "reader", "agent": "person" },
@@ -46,7 +47,7 @@
       "items": [
         { "id": "toggle-edit", "label": "&Edit Text", "keys": ["Control+Q"], "shown": "Ctrl+Q", "check": true, "agent": "run" },
         { "id": "apply-edits", "label": "&Apply and Exit Editing", "keys": ["Ctrl+Enter"], "agent": "run" },
-        { "id": "discard-edits", "label": "&Discard Changes", "agent": "run" },
+        { "id": "discard-edits", "label": "&Discard Changes", "keys": ["Ctrl+Shift+Backspace"], "page": true, "agent": "run" },
         { "id": "find-text", "label": "&Find in Netlist...", "keys": ["Ctrl+F"], "page": true, "agent": "person" },
         { "id": "check-all-files", "label": "&Check All Files", "with": "reader", "agent": "run" },
         "-",

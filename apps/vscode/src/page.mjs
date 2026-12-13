@@ -56,6 +56,8 @@ export const PROBE = `(() => {
       minimal: document.getElementById("app")?.classList.contains("minimal") ?? false,
       drawn: document.querySelectorAll("#canvas > svg").length,
       dirty: document.getElementById("netlist-file")?.dataset.unsaved === "true",
+      includeStd: document.getElementById("include-std")?.checked,
+      autoInclude: document.getElementById("auto-include")?.checked,
       empty: document.getElementById("empty")?.textContent ?? "",
       note: document.getElementById("note")?.textContent ?? "",
       commentBar: document.getElementById("comment-bar")?.textContent ?? "",

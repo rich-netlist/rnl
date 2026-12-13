@@ -2,7 +2,8 @@
 // units it offers. The manifest is a JSON file of format 2 in the folder; with several, the user picks one.
 
 import { m } from "./i18n.js";
-import { choose, inform, modal } from "./dialog.js";
+import { choose, inform, modal, offer } from "./dialog.js";
+import { checkLibrary } from "./manifest.js";
 import { showLevel } from "./manifest-bar.js";
 import { isLoading, openSource } from "./open.js";
 import { shell } from "./shell.js";
@@ -17,6 +18,40 @@ let busy = false;
 
 /** The folder of the file at `path`, without the slash at its end. */
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
+
+/** A browser gives Open File and drops no access to sibling folders. Ask for the library folder
+ * only for a format 2 manifest, and open that very manifest even if the folder has several. */
+export async function openBrowserManifest(file) {
+  if (file.size > MANIFEST_BYTES) return false;
+  let text, json;
+  try {
+    text = await file.text();
+    json = JSON.parse(text);
+  } catch { return false; }
+  if (json?.format !== 2 || !json.units || typeof json.units !== "object" || Array.isArray(json.units)) return false;
+  if (busy || modal() || isLoading()) return true;
+  busy = true;
+  try {
+    checkLibrary(json);
+    if (!await offer({
+      title: m("Open Library Folder"),
+      paragraphs: [m`Choose the folder containing ${file.name} so the browser can read the library's files.`],
+      action: m("Choose Folder"),
+    })) return true;
+    const picked = await shell.pickLibrary();
+    if (!picked) return true;
+    const manifest = picked.manifests.find((f) => f.path === `${picked.root}/${file.name}`);
+    if (!manifest || manifest.size !== file.size || await manifest.read() !== text) {
+      throw new Error(m`The selected folder does not contain the same ${file.name}.`);
+    }
+    await openLibrary(json, picked.root, picked.sourceFor, file.name);
+  } catch (error) {
+    await inform({ title: m("Open Library Folder"), paragraphs: [m`Could not open the library: ${error.message || error}`] });
+  } finally {
+    busy = false;
+  }
+  return true;
+}
 
 /** File > Open Library Folder: a folder the user chooses, opened on a unit of the library its manifest describes. */
 export async function openLibraryFolder() {
@@ -85,16 +120,33 @@ export async function openManifestFile({ text, sourceFor, error: refused }, sour
  */
 export async function openLibrary(json, root, sourceFor, name) {
   const library = libraryOf(json, root, sourceFor, name);
-  const id = await chooseEntryUnit(library);
+  return openEntry(library, false);
+}
+
+/** The Library header always offers the chooser, even for a single entry. */
+export async function chooseLibraryEntry(library) {
+  if (busy || modal() || isLoading()) return;
+  busy = true;
+  try {
+    await openEntry(library, true);
+  } finally {
+    busy = false;
+  }
+}
+
+async function openEntry(library, reselect) {
+  const id = !reselect && library.entries.length === 1 ? library.entries[0] : await chooseEntryUnit(library);
   if (id === null) return false;
   const opened = await openSource(unitSource(library, id), false);
-  if (opened && library.level) showLevel(library.level);
+  if (opened) {
+    library.openedUnit = id;
+    if (library.level) showLevel(library.level);
+  }
   return opened;
 }
 
-/** The unit to open first: the only entry, or the one the user picks among them; null when they pick none. */
+/** Ask which entry to open, returning null on cancel. */
 async function chooseEntryUnit(library) {
-  if (library.entries.length === 1) return library.entries[0];
   const picked = await choose({
     title: m("Open a Unit"),
     text: m`${library.title?.en ?? library.title ?? library.name} offers ${library.entries.length} units to open.`,

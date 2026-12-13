@@ -16,7 +16,7 @@
 // the netlist it includes beside it. A comment file is read in its netlist's format, unless the user chose another.
 import { m } from "./i18n.js";
 import { runCommand } from "./commands.js";
-import { confirmLeave, note } from "./editor.js";
+import { confirmLeave, note, prepareSaveFiles } from "./editor.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
@@ -28,6 +28,8 @@ import { unitOf, unitSource } from "./units.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { candidates, commentName, isCommentFile, sourcesOf } from "./comment-names.js";
 import { choose, offer } from "./dialog.js";
+import { previewShown } from "./solve.js";
+import { writePreviewComment } from "./comment-preview.js";
 
 export { isCommentFile };
 
@@ -79,6 +81,7 @@ function canCreateCommentFile() {
 
 /** Whether the current netlist has a comment-file alternative to writing in the netlist itself. */
 export function canChooseCommentTarget() {
+  if (previewShown()) return false;
   const here = foundForShown();
   return !!here && (here.files.length > 0 || canCreateCommentFile());
 }
@@ -94,6 +97,8 @@ export function canChooseCommentTarget() {
 export function commentTarget() {
   const file = doc?.files[0];
   if (!file) return null;
+  // Opening a different entry would end the preview. Keep the normal choice for after it closes.
+  if (previewShown()) return { ...shownTarget(file), preview: true };
   const here = foundForShown();
   if (!here) return shownTarget(file);
   const choice = chosen.get(here.netlist.path);
@@ -134,7 +139,7 @@ export async function chooseCommentTarget() {
 let toldTarget;
 function tellTarget() {
   const t = commentTarget();
-  const key = t ? `${t.kind}\n${t.path}\n${t.exists}\n${canChooseCommentTarget()}` : null;
+  const key = t ? `${t.kind}\n${t.path}\n${t.exists}\n${canChooseCommentTarget()}\n${!!t.preview}` : null;
   if (key === toldTarget) return;
   toldTarget = key;
   window.dispatchEvent(new Event("comment-target-changed"));
@@ -295,6 +300,13 @@ export async function writeComment({ op, file, level, marks, person = false } = 
     aim = person === true && canChooseCommentTarget() && !chosen.has(here.netlist.path)
       ? await chooseCommentTarget() : commentTarget();
     if (!aim) return null;
+    const choice = here && chosen.get(here.netlist.path);
+    if (aim.preview && choice && choice !== HERE) {
+      const message = m`During preview, new comments stay in ${baseName(aim.path)} until you save. Close the preview to use the selected comment file.`;
+      if (!person) throw new Error(message);
+      if (!await offer({ title: m("Where New Comments Go"), paragraphs: [message], action: m("Continue") })
+          || doc !== shown || isLoading() || !previewShown()) return null;
+    }
   }
   // a comment file not shown: it is made when it is not there, shown, and the comment written into it
   if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks, person);
@@ -356,7 +368,7 @@ function copyName(name) {
 /** Ask the person to save or download the edited text under a new name. Resolves to that name, or null on cancel. */
 export async function saveCommentCopy({ shown, source, file, sealed }) {
   if (!file || doc !== shown) return null;
-  const copy = { ...file, name: copyName(baseName(file.name)) };
+  const name = copyName(baseName(file.name));
   const web = downloads();
   const accepted = await offer({
     title: m("Save Comment Copy"),
@@ -365,6 +377,7 @@ export async function saveCommentCopy({ shown, source, file, sealed }) {
     action: web ? m("Download Copy") : m("Save As"),
   });
   if (!accepted || doc !== shown) return null;
+  const [copy] = await prepareSaveFiles([{ ...file, name }]);
   if (web) {
     await shell.save(source, [copy]);
     note(m`Downloaded ${copy.name}.`);
@@ -392,6 +405,7 @@ async function write(shown, path, change, person, again = false) {
   const readOnly = () => new Error(m`${baseName(target.name)} is read only, so the comment was not written.`);
   if (!writable && !canCopy) throw readOnly();
   const stamp = { seconds: Math.floor(Date.now() / 1000), seed: seed() };
+  if (writable && previewShown()) return writePreviewComment(shown, target, change, stamp);
   const done = await shell.editComments({ source, doc: shown, file: path, op: change, stamp, edits: changes(true) });
   if (doc !== shown || isLoading()) return null;
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
@@ -411,7 +425,9 @@ async function write(shown, path, change, person, again = false) {
     return result;
   }
   const read = hasBuffer(path) ? textOf(path) : target.text.replace(/\r\n?/g, "\n");
-  const saved = await shell.save(opened, [{ ...file, read, copy_if_read_only: true }], false);
+  const prepared = await prepareSaveFiles([{ ...file, read, copy_if_read_only: true }]);
+  if (doc !== shown || isLoading()) return null;
+  const saved = await shell.save(opened, prepared, false);
   if (doc !== shown || isLoading()) return null;
   if (saved?.readOnly) return copy();
   const reread = () => openSource(opened, true, undefined, true, null, null, false, { oneLine: true, keepDirty: true });

@@ -1,5 +1,5 @@
-// The VS Code custom document's pending edits. The page owns rendering and undo; the host keeps
-// the latest save snapshot in memory so Save All also works with a suspended webview.
+// The page owns rendering and undo. Keep the latest draft in memory and prepare a separate
+// write snapshot with the retained page, including for Save All in a background tab.
 
 import path from "node:path";
 import { located } from "./host.mjs";
@@ -10,12 +10,14 @@ const lf = (text) => text.replace(/\r\n?/g, "\n");
 
 // The page may still be typing against the previous disk version until it receives the save acknowledgement.
 function afterSave(files, savedFiles, restored = []) {
-  const saved = new Map(savedFiles.map((file) => [file.path, file.text]));
+  const saved = new Map(savedFiles.map((file) => [file.path, file]));
   const current = files.concat(restored.filter((file) => saved.has(file.path)));
   return current.flatMap((file) => {
-    const text = saved.get(file.path);
-    if (text === undefined) return [file];
-    return text === file.text ? [] : [{ ...file, read: lf(text) }];
+    const written = saved.get(file.path);
+    if (!written) return [file];
+    // A dependency added at save time is not a new user edit. Keep any later typing.
+    if (file.text === written.text || file.text === written.before) return [];
+    return [{ ...file, read: lf(written.text) }];
   });
 }
 
@@ -53,12 +55,12 @@ export class ViewerDocument {
     if (copy !== null && ((copy.text !== null && typeof copy.text !== "string") || typeof copy.editedIncludes !== "boolean")) return;
     for (const file of files) {
       if (!file || [file.path, file.name, file.text, file.read].some((value) => typeof value !== "string")) return;
-      if (file.path.startsWith("<")) return;
+      if (file.path.startsWith("<") || file.before !== undefined) return;
     }
     const current = new Map(files.map((file) => [file.path, file]));
     for (const file of restored) {
       if (!file || [file.path, file.name, file.text].some((value) => typeof value !== "string")
-        || file.path.startsWith("<") || current.has(file.path)) return;
+          || file.path.startsWith("<") || file.before !== undefined || current.has(file.path)) return;
       current.set(file.path, file);
     }
     if (version < this.version) {
@@ -96,31 +98,53 @@ export class ViewerDocument {
     this.#updates.push({ version: ++this.version, ...event });
   }
 
+  async #prepared(snapshot, saveAs, token) {
+    const { entry, files, copy } = snapshot;
+    const result = await this.prepareSave(entry, files, saveAs, token);
+    if (token?.isCancellationRequested) throw new Error(this.translate("Save was cancelled."));
+    const invalid = () => {
+      throw new Error(this.translate("The viewer could not prepare the netlist. Open its tab and try saving again."));
+    };
+    if (!Array.isArray(result) || result.length !== (saveAs ? 1 : files.length)) invalid();
+    // Never accept a new write target or a replacement conflict baseline from a reply.
+    return result.map((file, i) => {
+      const draft = files[i];
+      if (typeof file?.text !== "string" || typeof file.path !== "string") invalid();
+      const original = file.before ?? file.text;
+      if (draft && (file.path !== draft.path || file.read !== draft.read || original !== draft.text)) invalid();
+      if (copy && original !== copy.text) invalid();
+      if (file.before !== undefined && typeof file.before !== "string") invalid();
+      if (!copy && (saveAs || file.before !== undefined) && (!entry || located(entry, file.path) !== located(entry, entry))) invalid();
+      if (saveAs) return file;
+      return file.before === undefined ? draft : { ...draft, text: file.text, before: file.before };
+    });
+  }
+
   async save(confirm, token) {
     const snapshot = this.snapshot;
     if (!snapshot.files.length) return;
     if (this.#saving) throw new Error(this.translate("The netlist is already being saved."));
     if (snapshot.tooLarge) throw new Error(this.translate("The edited files are too large to save together."));
-    const savedFiles = snapshot.files.map(({ path, text }) => ({ path, text }));
-    const pendingSize = this.#updates.flatMap((event) => event.saved ?? []).concat(savedFiles)
-      .reduce((size, file) => size + file.text.length, 0);
-    if (this.#updates.length >= 16 || pendingSize > MAX_FILE) {
-      throw new Error(this.translate("Open the RNL Viewer tab to synchronize its recent saves."));
-    }
-    this.#saving = { entry: snapshot.entry, paths: savedFiles.map((file) => file.path), clean: [] };
+    this.#saving = { entry: snapshot.entry, paths: snapshot.files.map((file) => file.path), clean: [] };
     try {
       if (token?.isCancellationRequested) throw new Error(this.translate("Save was cancelled."));
-      const result = await this.host.save(snapshot.entry, snapshot.files);
+      const files = this.prepareSave ? await this.#prepared(snapshot, false, token) : snapshot.files;
+      const pendingSize = this.#updates.flatMap((event) => event.saved ?? []).concat(files)
+        .reduce((size, file) => size + file.text.length + file.read.length + (file.before?.length ?? 0), 0);
+      if (this.#updates.length >= 16 || pendingSize > MAX_FILE) {
+        throw new Error(this.translate("Open the RNL Viewer tab to synchronize its recent saves."));
+      }
+      const result = await this.host.save(snapshot.entry, files);
       if (result.changed.length) {
         if (!await confirm(result.changed) || token?.isCancellationRequested) throw new Error(this.translate("Save was cancelled."));
-        await this.host.save(snapshot.entry, snapshot.files, true);
+        await this.host.save(snapshot.entry, files, true);
       }
       // Typing may have continued while the save ran. Bring the later edits' disk baseline forward, too.
       const current = this.snapshot;
       if (current.entry === snapshot.entry && !current.copy) {
-        this.snapshot = snapshotOf(current.entry, afterSave(current.files, savedFiles, this.#saving.clean), null);
+        this.snapshot = snapshotOf(current.entry, afterSave(current.files, files, this.#saving.clean), null);
       }
-      this.#update({ saved: savedFiles, entry: snapshot.entry });
+      this.#update({ saved: files, entry: snapshot.entry });
       if (this.snapshot.files.length > 0) {
         // VS Code clears the dirty state after saveCustomDocument resolves.
         setTimeout(() => { if (this.host && this.snapshot.files.length > 0) this.notify(this); }, 0);
@@ -143,7 +167,11 @@ export class ViewerDocument {
       throw new Error(this.translate("Save the changes to included files before using Save As."));
     }
     if (path.normalize(to) === at) throw new Error(this.translate("Use Save to write changes to the same file."));
-    await this.host.saveAs({ source: copy ? entry : source, text: copy ? copy.text : main?.text, overwrite: true }, to);
+    const text = this.prepareSave
+      ? (await this.#prepared(this.snapshot, true, token))[0].text
+      : copy ? copy.text : main?.text;
+    if (text?.length > MAX_FILE) throw new Error(this.translate("The edited files are too large to save together."));
+    await this.host.saveAs({ source: copy ? entry : source, text, overwrite: true }, to);
   }
 
   revert() {

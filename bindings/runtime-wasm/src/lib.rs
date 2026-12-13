@@ -43,6 +43,9 @@ use serde::{Deserialize, Serialize};
 /// frontend can ask for options an older core does not have yet.
 #[derive(Deserialize, Debug)]
 pub struct Request {
+    /// Return only the entry text ready for an explicit save (16.3).
+    #[serde(default)]
+    pub prepare_save: bool,
     /// Optional inspection SVG export; geometry is always available in the Document.
     #[serde(default)]
     pub overlays: Option<rnl_view::OverlayOptions>,
@@ -495,6 +498,8 @@ pub enum Response {
     Snapshot(Box<Snapshot>),
     /// The netlist a [`WriteRequest`] wrote, and its Document.
     Written(Box<Written>),
+    /// The entry text ready to save, including any standard package selected by the setting.
+    Prepared(String),
     /// The file a [`ReplaceRequest`] replaced the records of a level in.
     Replaced(Box<Replaced>),
     /// The file a [`CommentRequest`] changed the comments of.
@@ -718,6 +723,18 @@ pub fn respond(request: &[u8]) -> Response {
         constraints: request.constraints,
         bind: request.bind,
     };
+    if request.prepare_save {
+        let reading = rnl_edit::replace::Reading {
+            entry: &request.entry,
+            dialect: options.dialect.as_deref(),
+            formats: &options.formats,
+            options: &options.runtime,
+        };
+        return match rnl_edit::replace::prepare_save(&reading, &files) {
+            Ok(text) => Response::Prepared(text),
+            Err(e) => failed(e),
+        };
+    }
     if request.forget {
         CACHE.with(|cache| cache.borrow_mut().clear());
     }
@@ -1216,6 +1233,31 @@ C1 a 0 1p
             assert_eq!(error["line"], 3, "{v}");
             assert!(error["message"].as_str().unwrap().contains("`rnl upgrade`"), "{v}");
         }
+    }
+
+    #[test]
+    fn prepare_save_pins_only_the_missing_main_reference() {
+        let text = "* example\r\nR1 a 0 1k\n.end";
+        let mut request = json!({"prepare_save":true, "entry":"a.sp", "files":{"a.sp":text}});
+        assert_eq!(answer(request.clone())["prepared"], text);
+        request["include_std"] = json!(true);
+        let prepared = answer(request.clone())["prepared"].as_str().unwrap().to_owned();
+        assert!(prepared.contains(r#"@USE-PACKAGE(name="rnl-std-all", version="0.4")"#), "{prepared}");
+        assert!(prepared.starts_with("* example\r\n") && prepared.ends_with("R1 a 0 1k\n.end"));
+        request["files"]["a.sp"] = json!(prepared);
+        assert_eq!(answer(request.clone())["prepared"], prepared);
+        for reference in [r#"@USE-PACKAGE(name="rnl-std-all") {}"#, r#"@USE-PACKAGE(name="rnl-std-all",version="0.4")"#]
+        {
+            let header = format!("* title\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\"); {reference} }}\n");
+            request["files"]["a.sp"] = json!(header);
+            assert_eq!(answer(request.clone())["prepared"], header);
+            let parent = "* title\n.include child.inc\n.end\n";
+            request["files"] = json!({"a.sp":parent,"child.inc":header});
+            assert_eq!(answer(request.clone())["prepared"], parent);
+        }
+        request["files"] = json!({"a.sp":text});
+        request["std"] = json!(false);
+        assert_eq!(answer(request)["prepared"], text);
     }
 
     #[test]

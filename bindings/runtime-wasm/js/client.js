@@ -39,6 +39,7 @@ export { coreVersion, fileResultFormat } from "./version.js";
  *   write Write the ops of a request into its netlist, and build what was written: the netlist
  *   written and its Document, whose diagnostics say how it reads. Rejects with the core's message
  *   when an op cannot be written.
+ * @property {(request: import("./core.js").Request) => Promise<string>} prepareSave The entry text for an explicit save (16.3).
  * @property {(request: import("./core.js").ReplaceRecordsRequest) => Promise<import("./core.js").Replaced>}
  *   replaceRecords Replace the records of a level of a netlist that has records already, in the file
  *   that holds the level: the path of that file and its new text. Rejects with the core's message, which
@@ -183,6 +184,7 @@ export function startCore(options = {}) {
     restOf: (request) => send(request, "rest"),
     symbols: (request) => send(request, "symbols"),
     write: (request) => send(request, "written"),
+    prepareSave: (request) => send({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => send(request, "replaced"),
     editComments: (request) => send(request, "commented"),
     commentFile: (source, dialect) => send({ comment_file: { source, dialect } }, "comment_file"),

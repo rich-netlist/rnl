@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import * as edits from "../../../viewer-ui/edits.js";
 import { ViewerDocument } from "../../src/document.mjs";
+import { AgentPage } from "../../src/agent-page.mjs";
+import { SavePreparation } from "../../src/save-preparation.mjs";
 import { Host } from "../../src/host.mjs";
 import { pagePath } from "../../src/paths.mjs";
 import { Roots } from "../../src/roots.mjs";
@@ -76,8 +78,12 @@ async function saveBridge(t, id, include = false) {
   const delivery = {};
   const shell = await loadShell(t, id, {
     "../open.js": "export const isLoading = () => false;",
-    "../editor.js": "export const savedFromHost = (...args) => globalThis.receiveSave(...args);",
+    "../editor.js": `
+      export const savedFromHost = (...args) => globalThis.receiveSave(...args);
+      export const prepareSaveFromHost = (...args) => globalThis.prepareFiles(...args);
+    `,
   }, (message) => {
+    if (delivery.page?.receive(message) || delivery.saves?.receive(message)) return;
     if (message.kind === "edits") {
       lastEdits = structuredClone(message);
       return doc.sync(lastEdits);
@@ -87,6 +93,7 @@ async function saveBridge(t, id, include = false) {
   t.after(() => {
     edits.resetBuffers(null);
     delete globalThis.receiveSave;
+    delete globalThis.prepareFiles;
   });
   const sync = () => shell.syncEdits(entry, edits.dirty());
   const type = (text) => {
@@ -101,6 +108,136 @@ async function saveBridge(t, id, include = false) {
   sync();
   return { work, initial, copy, entry, original, saved, host, doc, name, shell, sync, type, delivery, last: () => lastEdits };
 }
+
+function prepareThroughPage(t, { shell, doc, delivery }, prepare) {
+  globalThis.prepareFiles = prepare;
+  delivery.page = new AgentPage({ postMessage(message) {
+    window.dispatchEvent(new MessageEvent("message", { data: structuredClone(message) }));
+    return true;
+  } });
+  t.after(() => delivery.page.dispose());
+  delivery.saves = new SavePreparation(delivery.page, (text) => text);
+  doc.prepareSave = delivery.saves.prepare.bind(delivery.saves);
+  shell.onAgentControl(() => {});
+}
+
+test("native saves prepare only at write time and acknowledge the exact input and output", async (t) => {
+  const bridge = await saveBridge(t, "prepare", true);
+  const { initial, work, copy, entry, original, saved, doc, shell, sync, type, name } = bridge;
+  const written = "* dependency\r\n" + saved;
+  const calls = [];
+  prepareThroughPage(t, bridge, async (source, files, { saveAs }) => {
+    calls.push({ source, files, saveAs });
+    return files.map((file) => file.path === name ? { ...file, before: file.text, text: written } : file);
+  });
+  await doc.save();
+  assert.equal(calls.length, 0);
+  edits.setText("part.inc", "* C2\n");
+  sync();
+  await doc.save();
+  assert.equal(readFileSync(join(work, "part.inc"), "utf8"), "* C2\n");
+  assert.equal(readFileSync(initial, "utf8"), original);
+  await shell.fileChanges(0);
+  type(saved);
+  assert.equal(calls.length, 1);
+  await doc.saveAs(copy);
+  assert.equal(readFileSync(copy, "utf8"), written);
+  assert.equal(readFileSync(initial, "utf8"), original);
+  assert.equal(doc.snapshot.files[0].text, saved);
+  assert.equal(doc.version, 1);
+  await doc.save();
+  assert.equal(readFileSync(initial, "utf8"), written);
+  assert.deepEqual(calls.map((call) => call.saveAs), [false, true, false]);
+  assert.ok(calls.every((call) => call.source === entry));
+  assert.deepEqual(doc.snapshot.files, []);
+  doc.sync({ entry, files: calls[2].files, version: 1 });
+  assert.deepEqual(doc.snapshot.files, [], "the original draft is not a new change");
+  const [update] = doc.updates(1);
+  assert.deepEqual(update.saved, [{ ...calls[2].files[0], before: saved, text: written }]);
+  type("* later\n");
+  await shell.fileChanges(0);
+  assert.equal(doc.snapshot.files[0].read, written.replaceAll("\r\n", "\n"));
+  assert.equal(edits.textOf(name), "* later\n");
+});
+
+test("a rejected, stale or misdirected preparation cannot write or acknowledge a save", async (t) => {
+  const bridge = await saveBridge(t, "refuse");
+  const { initial, original, doc, type, saved, delivery } = bridge;
+  type(saved);
+  prepareThroughPage(t, bridge, async () => { throw new Error("cannot prepare"); });
+  await assert.rejects(doc.save(), /cannot prepare/);
+  globalThis.prepareFiles = (_entry, files) => [{ ...files[0], path: "elsewhere.sp" }];
+  await assert.rejects(doc.save(), /could not prepare/);
+  globalThis.prepareFiles = (_entry, files) => [{ ...files[0], read: "wrong" }];
+  await assert.rejects(doc.save(), /could not prepare/);
+  globalThis.prepareFiles = (_entry, files) => [{ ...files[0], before: "* not this draft", text: "* bad" }];
+  await assert.rejects(doc.save(), /could not prepare/);
+  globalThis.prepareFiles = () => new Promise(() => {});
+  let cancel;
+  const pending = doc.save(null, { onCancellationRequested(fn) { cancel = fn; } });
+  cancel();
+  await assert.rejects(pending, /cancelled/);
+  const writing = doc.save();
+  delivery.page.dispose();
+  await assert.rejects(writing, /could not prepare/);
+  assert.equal(readFileSync(initial, "utf8"), original);
+  assert.equal(doc.version, 0);
+  assert.equal(doc.snapshot.files[0].text, saved);
+});
+
+test("a prepared header does not replace the conflict baseline or a later draft", async (t) => {
+  const bridge = await saveBridge(t, "prepare-conflict");
+  const { initial, original, doc, type, saved } = bridge;
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  prepareThroughPage(t, bridge, async (_entry, [file]) => {
+    started.resolve();
+    await release.promise;
+    return [{ ...file, before: file.text, text: "* dependency\r\n" + file.text }];
+  });
+  type(saved);
+  const writing = doc.save(() => false);
+  await started.promise;
+  type("* later\n");
+  writeFileSync(initial, "* external\n");
+  release.resolve();
+  await assert.rejects(writing, /cancelled/);
+  assert.equal(readFileSync(initial, "utf8"), "* external\n");
+  assert.equal(doc.snapshot.files[0].text, "* later\r\n");
+  assert.equal(doc.snapshot.files[0].read, original.replaceAll("\r\n", "\n"));
+  assert.equal(doc.version, 0);
+});
+
+test("a prepared header acknowledged before the next save does not drop a visible undo", async (t) => {
+  const bridge = await saveBridge(t, "prepared-undo");
+  const { doc, initial, copy, name, shell, type, delivery, saved } = bridge;
+  const prefix = "* dependency\r\n";
+  prepareThroughPage(t, bridge, async (_entry, files) => files.map((file) =>
+    file.text.startsWith(prefix) ? file : { ...file, before: file.text, text: prefix + file.text }));
+  const receive = globalThis.receiveSave;
+  globalThis.receiveSave = (source, files) => {
+    // Model the editor adopting a prepared write only if its draft is still current.
+    for (const file of files) if (edits.fileText(file.path) === file.before) edits.setText(file.path, file.text);
+    receive(source, files);
+  };
+  type(saved);
+  await doc.save();
+  delivery.batch = structuredClone(doc.updates(0));
+  const later = "* later\r\n";
+  type(later);
+  await doc.save();
+  type(saved);
+  await shell.fileChanges(0);
+  assert.equal(edits.fileText(name), prefix + saved);
+  assert.equal(readFileSync(initial, "utf8"), prefix + later);
+  assert.equal(doc.snapshot.files[0]?.text, prefix + saved);
+  await doc.saveAs(copy);
+  assert.equal(readFileSync(copy, "utf8"), prefix + saved);
+  await doc.save();
+  delivery.batch = undefined;
+  await shell.fileChanges(0);
+  assert.equal(readFileSync(initial, "utf8"), prefix + saved);
+  assert.deepEqual(doc.snapshot.files, []);
+});
 
 test("native Save As sees an undo before the page receives the save acknowledgement", async (t) => {
   const { work, initial, copy, entry, original, saved, host, doc, name, shell, type, last } = await saveBridge(t, "save");

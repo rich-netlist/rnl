@@ -215,6 +215,141 @@ test.describe("on the desktop", () => {
     expect(await viewer.builds()).toBe(builds + 1);
   });
 
+  test("Discard Changes button and Ctrl+Shift+Backspace exit cleanly without changes, confirm on pending edits, and preserve prior applied unsaved edits across files", async ({ page, viewer }) => {
+    await viewer.open("04-hierarchy", DESKTOP);
+    const discard = page.locator("#discard-edits");
+    await expect(discard).toBeHidden();
+    // Outside edit mode, the shortcut does not open a dialog or enter editing.
+    await page.keyboard.press("Control+Shift+Backspace");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(area(page)).toHaveCount(0);
+
+    // Entering edit mode shows the Discard Changes button beside Apply with its shortcut tooltip.
+    await begin(page);
+    await expect(discard).toBeVisible();
+    await expect(discard).toBeEnabled();
+    await expect(discard).toHaveText("Discard and Exit Editing");
+    await expect(discard).toHaveAttribute("title", /Ctrl\+Shift\+Backspace/);
+
+    // With no changes made in this edit session, clicking the button exits immediately without confirmation or rebuild.
+    const builds0 = await viewer.builds();
+    await discard.click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(area(page)).toHaveCount(0);
+    await expect(discard).toBeHidden();
+    expect(await viewer.builds()).toBe(builds0);
+
+    // Typing and reverting back to the exact pre-edit text also exits without confirmation via shortcut.
+    await begin(page);
+    const topOriginal = await text(page);
+    await type(page, `${topOriginal}x`);
+    await type(page, topOriginal);
+    await page.keyboard.press("Control+Shift+Backspace");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(area(page)).toHaveCount(0);
+    expect(await viewer.builds()).toBe(builds0);
+
+    // Apply unsaved edits in both top file and included file first.
+    await begin(page);
+    const topApplied = `${topOriginal}\n* applied top\n`;
+    await type(page, topApplied);
+    await showSource(page, "lib.inc");
+    const libOriginal = await text(page);
+    const libApplied = `* applied lib\n${libOriginal}`;
+    await type(page, libApplied);
+    await viewer.build(() => page.keyboard.press("Control+Enter"));
+    await expect(area(page)).toHaveCount(0);
+    expect((await page.evaluate(() => window.viewer.edits)).unsaved.sort()).toEqual(["04-hierarchy-lib.inc", "04-hierarchy.sp"]);
+
+    // Re-enter edit mode, verify Ctrl+Backspace deletes text without triggering Discard, and edit both files again.
+    await begin(page);
+    await type(page, `${libApplied}* pending word`);
+    await area(page).focus();
+    await area(page).evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.keyboard.press("Control+Backspace");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(area(page)).toBeVisible();
+    expect(await text(page)).toBe(`${libApplied}* pending `);
+
+    await showSource(page, "04-hierarchy.sp");
+    await type(page, `${topApplied}* pending top\n`);
+    const buildsAfterApply = await viewer.builds();
+
+    // Clicking Discard Changes asks for confirmation; Escape cancels and preserves both pending edits.
+    await discard.click();
+    await expect(dialog(page).locator(".dialog-title")).toHaveText("Discard Changes");
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(area(page)).toBeVisible();
+    expect(await text(page)).toBe(`${topApplied}* pending top\n`);
+
+    // Pressing Ctrl+Shift+Backspace asks again; confirming discards pending edits in both files while keeping applied unsaved edits.
+    await area(page).focus();
+    await page.keyboard.press("Control+Shift+Backspace");
+    await expect(dialog(page).locator(".dialog-title")).toHaveText("Discard Changes");
+    await answer(page, "Discard Changes");
+    await expect(area(page)).toHaveCount(0);
+    await expect(discard).toBeHidden();
+    expect(await viewer.builds()).toBe(buildsAfterApply);
+    expect(await page.evaluate(() => window.viewer.edits)).toEqual({
+      unsaved: expect.arrayContaining(["04-hierarchy.sp", "04-hierarchy-lib.inc"]),
+      unapplied: [],
+    });
+
+    // Re-entering edit mode confirms both files kept their previously applied unsaved text (not reset from disk).
+    await begin(page);
+    expect(await text(page)).toBe(topApplied);
+    await showSource(page, "lib.inc");
+    expect(await text(page)).toBe(libApplied);
+    await discard.click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(area(page)).toHaveCount(0);
+
+    // Keyboard Shortcuts help lists Ctrl+Shift+Backspace while keeping the Esc-then-Tab contract documented.
+    await page.evaluate(() => window.viewer.command("shortcuts"));
+    await expect(dialog(page)).toContainText("Ctrl+Shift+Backspace: Discard Changes.");
+    await expect(dialog(page)).toContainText("Esc, then Tab, leaves the text.");
+    await answer(page, "Close");
+  });
+
+  test("Discard Changes preserves an active Solve preview and a canceled Save conflict baseline", async ({ page, viewer }) => {
+    await previewWithNote(viewer, page);
+    const builds = await viewer.builds();
+    await page.keyboard.press("Control+q");
+    await expect(area(page)).toBeVisible();
+    const applied = await text(page);
+    await type(page, `${applied}\n* preview throwaway`);
+    await page.locator("#discard-edits").click();
+    await expect(dialog(page).locator(".dialog-title")).toHaveText("Discard Changes");
+    await answer(page, "Discard Changes");
+    await expect(area(page)).toHaveCount(0);
+    await expect(page.locator("body")).toHaveClass(/preview/);
+    await expect(page.locator("#preview-badge")).toHaveText("Solved preview: the files are unchanged");
+    expect(await viewer.builds()).toBe(builds);
+    expect((await viewer.calls("solve")).length).toBe(1);
+
+    // Cancel a Save conflict while editing, then discard pending edits: original disk baseline and applied text stay intact.
+    await begin(page);
+    expect(await text(page)).toBe(applied);
+    await type(page, `${applied}\n* conflict draft`);
+    await page.evaluate(() => (window.fakeShell.changedOnDisk = ["T4-miller-conflicts.sp"]));
+    await page.keyboard.press("Control+s");
+    await expect(dialog(page).locator(".dialog-title")).toHaveText("File Changed on Disk");
+    await answer(page, "Cancel");
+    await expect(area(page)).toBeVisible();
+    await page.keyboard.press("Control+Shift+Backspace");
+    await expect(dialog(page).locator(".dialog-title")).toHaveText("Discard Changes");
+    await answer(page, "Discard Changes");
+    await expect(area(page)).toHaveCount(0);
+    expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["T4-miller-conflicts.sp"], unapplied: [] });
+
+    await page.evaluate(() => (window.fakeShell.changedOnDisk = ["T4-miller-conflicts.sp"]));
+    await page.keyboard.press("Control+s");
+    await expect(dialog(page).locator(".dialog-title")).toHaveText("File Changed on Disk");
+    await answer(page, "Cancel");
+    expect(await page.evaluate(() => window.fakeShell.writes)).toEqual([]);
+  });
+
   /** Solve the fixture with a note typed in the text first: the preview of T4, and the pane back to reading. */
   async function previewWithNote(viewer, page) {
     await open(viewer, page, "T4-miller-conflicts");

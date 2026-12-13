@@ -82,19 +82,27 @@ export function unitSource(library, id, path = library.entryPath(id)) {
 export const unitOf = (source) => source?.entrySource?.unit ?? source?.unit ?? null;
 
 /** Transfer each manifest once, without serializing the shell's file readers. */
-export function packUnits(visit) {
+export function packUnits(visit, pool = []) {
   const libraries = new Map();
   const units = [visit.entry, ...visit.path.map((step) => step.entry)].map((source) => {
     const unit = unitOf(source);
     if (!unit) return null;
     const { library, id } = unit;
     if (!libraries.has(library)) {
-      const { json, root, name } = library;
-      libraries.set(library, { index: libraries.size, json, root, name, files: source.libraryFiles });
+      const { json, root, name, openedUnit } = library;
+      libraries.set(library, { index: libraries.size, json, root, name, openedUnit, files: source.libraryFiles });
     }
     return { index: libraries.get(library).index, id };
   });
-  return libraries.size ? { libraries: [...libraries.values()], units } : {};
+  if (!libraries.size) return {};
+  // The shells transfer pool files by path. Remember which were opened through a library
+  // of this visit rather than inferring membership from the path in the receiving window.
+  const poolUnits = pool.map(({ source }) => {
+    const unit = unitOf(source);
+    const saved = unit && libraries.get(unit.library);
+    return saved ? { index: saved.index, id: unit.id } : null;
+  });
+  return { libraries: [...libraries.values()], units, poolUnits };
 }
 
 /** Rebind the entry and its breadcrumbs to the receiving window's own file readers. */
@@ -105,13 +113,19 @@ export function restoreUnits(session, sourceForPath) {
   session.units.forEach((unit, i) => {
     if (!unit) return;
     const source = sources[i]?.entrySource ?? sources[i];
-    const { json, root, name, files } = session.libraries[unit.index];
+    const { json, root, name, openedUnit, files } = session.libraries[unit.index];
     if (!restored.has(unit.index)) {
       const read = (path) => ({ ...sourceForPath(source, path), libraryFiles: files });
-      restored.set(unit.index, libraryOf(json, root, read, name));
+      const library = libraryOf(json, root, read, name);
+      library.openedUnit = openedUnit;
+      restored.set(unit.index, library);
     }
     source.unit = { library: restored.get(unit.index), id: unit.id };
     source.libraryFiles = files;
+  });
+  session.poolUnits?.forEach((unit, i) => {
+    const item = session.pool[i];
+    if (unit) item.source = unitSource(restored.get(unit.index), unit.id, item.path);
   });
 }
 

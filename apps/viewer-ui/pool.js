@@ -1,6 +1,8 @@
-import { append, m, setAttr, setText } from "./i18n.js";
+import { append, locale, m, setAttr, setText, uiLanguages } from "./i18n.js";
 // The Library: session files, one temporary source, ordered desktop PATH groups and built-ins.
-import { inform } from "./dialog.js";
+import { includeStd, setIncludeStd } from "./standard-package.js";
+import { solving, previewing } from "./solve.js";
+import { inform, modal, offer } from "./dialog.js";
 import { setCheck } from "./commands.js";
 import { changes, rebaseSource } from "./edits.js";
 import { currentSource, isLoading, openSource } from "./open.js";
@@ -12,7 +14,9 @@ import { showManifestBar } from "./manifest-bar.js";
 import { displayFollows } from "./display.js";
 import { chooseFormat, chosenFormat, formatInfo, formatList, formatTitle, setFormatList } from "./formats.js";
 import { sourcePath } from "./source-path.js";
-import { doc as shownDoc } from "./state.js";
+import { unitOf, unitSource } from "./units.js";
+import { chooseLibraryEntry } from "./library-open.js";
+import { bindings, doc as shownDoc } from "./state.js";
 
 let items = [];
 let bundledPackages = []; // the desktop's bundled public packages: { name, version, kind, path }
@@ -21,7 +25,7 @@ let currentPath = null;
 let changing = false;
 export const isLibraryChanging = () => changing;
 let scanVersion = 0;
-const expanded = new Map([["files", true]]); // session only; never written to settings
+const expanded = new Map([["files", true], ["manifests", true]]); // session only; never written to settings
 let scanned = new Map();
 let libraryErrors = [];
 const refreshPaths = new Set();
@@ -34,8 +38,12 @@ let shownIncludes = [];
 // the default formats of Library files that the document shown does not read, as the shell detects them
 const detected = new Map();
 
+// A path can have several ways to open it (plain, or with a particular unit's bindings).
+// Searches and exports still take each file once, in the original path order.
+const indexedItems = () => [...new Map(items.map((item) => [item.path, item])).values()];
+
 async function syncPool(reload = false) {
-  const all = [...items];
+  const all = indexedItems();
   const seen = new Set(all.map((i) => i.path));
   for (const { files } of scanned.values()) for (const path of files) {
     if (!seen.has(path)) { all.push({ path, searchPath: true, ...(shell.pathItem?.(path) ?? { source: { path, name: path } }) }); seen.add(path); }
@@ -56,6 +64,39 @@ async function syncPool(reload = false) {
   refreshPaths.clear();
   try { libraryErrors = await shell.setPool?.(all, reload, refresh, searched) || []; }
   catch (e) { for (const path of refresh) refreshPaths.add(path); throw e; }
+}
+
+export function showIncludeStd() {
+  $("include-std").checked = includeStd();
+  setCheck("toggle-include-std", includeStd());
+}
+
+export async function toggleIncludeStd(value = !includeStd()) {
+  const previous = includeStd();
+  showIncludeStd();
+  if (value === previous || changing || isLoading() || solving() || modal()) return;
+  changing = true;
+  try {
+    if (previewing() && !await offer({
+      title: m("Use Standard Package"),
+      paragraphs: [m("Changing this setting closes the solve preview. Your edits will be kept.")],
+      action: m("Close Preview"),
+    })) return;
+    await setIncludeStd(value);
+    const source = currentSource();
+    if (!source || !shownDoc) return;
+    // Rebuild applied edits only. Keep pending drafts and their original save baselines.
+    const bound = bindings.get(shownDoc);
+    const bind = bound && { subckt: bound.subckt, params: bound.given };
+    const rebuilt = await openSource(source, true, changes(true), false, null, null, false,
+      { oneLine: true, keepDirty: true, bind, bound });
+    if (!rebuilt) await setIncludeStd(previous);
+  } catch (e) {
+    await inform({ title: m("Use Standard Package"), paragraphs: [String(e)] });
+  } finally {
+    changing = false;
+    showIncludeStd();
+  }
 }
 
 function showAutoInclude() {
@@ -92,8 +133,9 @@ function addItems(added, refresh = true) {
     item.path = filePath(item.path);
     item.source.path = filePath(item.source.path || item.path);
     if (refresh) refreshPaths.add(item.path);
-    const at = items.findIndex((old) => old.path === item.path && !old.builtin);
-    if (at < 0) { items.push(item); expanded.set("files", true); }
+    const unit = unitOf(item.source);
+    const at = items.findIndex((old) => old.path === item.path && !old.builtin && sameUnit(unitOf(old.source), unit));
+    if (at < 0) { items.push(item); expanded.set(unit ? "manifests" : "files", true); }
     else items[at] = item;
   }
 }
@@ -144,7 +186,7 @@ export async function sourceOpened(source, doc, add, applied = false) {
       // (it joined the Library by being opened: the readings kept are not emptied for it, file-results.js libraryStamps)
       const item = { ...(shell.poolItem?.(source) || { path, name: source.name, source }), ...(source.library ? {} : { opened: true }) };
       // Keep Include's display name/read handle when opening its own source again.
-      if (!items.some((i) => i.path === item.path && (i.source === source || source.library))) {
+      if (!items.some((i) => i.path === item.path && (i.source === source || (source.library && !unitOf(i.source))))) {
         // Selecting a PATH row promotes it to Files but does not change its contents. Its
         // definitions (and dependent roots) are already indexed. Include/Reload refresh them.
         addItems([item], !source.library);
@@ -412,12 +454,120 @@ function sameReading(d, index) {
   return !written.some((name) => names.has(name));
 }
 
+// The web folder chooser includes the folder in the name. Native shells give just the file name.
+const manifestPath = ({ root, name }) => `${root}/${name.split(/[\\/]/).pop()}`;
+
+function sameUnit(a, b) {
+  return a === b || !!(a && b && a.id === b.id && manifestPath(a.library) === manifestPath(b.library));
+}
+
+/** A unit's label and entry come from the manifest alone. Even creating a source waits for a click. */
+function unitRow(library, id, path, item, active) {
+  const row = document.createElement("li");
+  row.className = "pool-row lib-unit";
+  row.dataset.path = path;
+  row.dataset.unit = id;
+  const label = library.label(id) || id;
+  const name = path.split("/").pop();
+  const open = button("", (event) => {
+    navigate({ source: item?.source ?? unitSource(library, id) }, { newWindow: event.shiftKey });
+  }, `${label}\n${path}`);
+  open.className = "pool-open lib-unit-open";
+  setAttr(open, "aria-label", m`Open ${label} · ${name}`);
+  append(open, span("lib-unit-name", name), span("lib-unit-label", label));
+  append(row, open);
+  if (active) {
+    row.classList.add("current");
+    row.setAttribute("aria-current", "true");
+  }
+  const status = active ? m("Current") : item ? m("Opened") : m("On demand");
+  append(row, span("lib-unit-state", status));
+  if (item) fileActions(row, item);
+  return row;
+}
+
+function manifestRow({ library, current, opened }) {
+  const row = document.createElement("li");
+  row.className = "lib-manifest";
+  const path = manifestPath(library);
+  const key = `manifest:${path}`;
+  const lang = uiLanguages().find((l) => l.code === locale())?.lang;
+  const title = typeof library.title === "string" ? library.title : library.title?.[lang] || library.title?.en;
+  const head = document.createElement("div");
+  head.className = "lib-manifest-head";
+  const list = document.createElement("ul");
+  list.className = "pool-list lib-units";
+  const toggle = button("", () => {
+    expanded.set(key, list.hidden);
+    showUnits();
+  }, m`Show or hide circuits in ${path}`);
+  toggle.className = "lib-unit-toggle";
+  append(toggle, span("chevron", ""));
+  const pick = button("", () => chooseLibraryEntry(library), m`Choose an entry in ${path}`);
+  pick.className = "lib-manifest-pick";
+  if (typeof title === "string" && title && title !== library.name) {
+    const heading = span("lib-title", title);
+    heading.title = title;
+    append(pick, heading);
+  }
+  const file = span("lib-manifest-path", path);
+  file.title = path;
+  append(pick, file);
+  if (current) {
+    row.setAttribute("aria-current", "true");
+    const label = library.label(current.id) || current.id;
+    const unit = span("lib-current-unit", m`Current unit: ${label}`);
+    unit.title = label;
+    append(pick, unit);
+  }
+  append(pick, span("lib-choose-entry", m("Choose entry…")));
+  append(head, toggle, pick, span("lib-count", String(library.units.size)));
+  append(row, head, list);
+  function showUnits() {
+    const show = expanded.get(key) ?? !!current;
+    toggle.setAttribute("aria-expanded", String(show));
+    list.hidden = !show;
+    if (!show || list.childElementCount) return;
+    // Keep opened files (including a unit's comment file) and the current row in reach above
+    // unopened units. A unit can itself be offered as an entry and also used by another unit.
+    const listed = new Set();
+    const add = (id, at, item) => {
+      const active = current?.id === id && at === currentPath;
+      const child = unitRow(library, id, at, item, active);
+      if (active) list.prepend(child);
+      else append(list, child);
+      if (active) showIncludesAfter(child);
+    };
+    for (const item of opened) {
+      const { id } = unitOf(item.source);
+      if (library.units.has(id) && library.entryPath(id) === item.path) listed.add(id);
+      add(id, item.path, item);
+    }
+    // Manifest order may be the order of opaque identifiers. Sort by the visible filename.
+    const pending = [...library.units.values()].filter((u) => !listed.has(u.id));
+    pending.sort((a, b) => a.entry.localeCompare(b.entry) || library.label(a.id).localeCompare(library.label(b.id)));
+    for (const { id } of pending) add(id, library.entryPath(id), null);
+  }
+  showUnits();
+  return row;
+}
+
+function fileActions(row, item) {
+  append(row, formatChip(item.path, item.name),
+    button(m("Exclude"), () => update(() => { items = items.filter((i) => i !== item); }), m`Exclude ${item.name}`));
+}
+
+function showIncludesAfter(row) {
+  const includes = shownIncludes.filter((entry) => !items.some((i) => i.path === entry.path && !i.builtin));
+  row.after(...includes.map(includeRow));
+}
+
 function fileRow(item, kind) {
   const row = document.createElement(kind === "temporary" ? "div" : "li");
   row.className = "pool-row";
   row.dataset.path = item.path || "";
   if (kind === "temporary") row.classList.add("pool-temporary");
-  const active = kind === "temporary" ? currentSource() === item.source : currentPath === item.path;
+  const active = kind === "temporary" ? currentSource() === item.source : currentPath === item.path && !unitOf(currentSource());
   row.classList.toggle("current", active);
   if (active) row.setAttribute("aria-current", "true");
   const open = button(item.name, (e) => {
@@ -426,12 +576,10 @@ function fileRow(item, kind) {
   open.className = "pool-open";
   setAttr(open, "aria-label", m`Open ${item.name}`);
   append(row, open);
-  if (kind === "files" || kind === "path") append(row, formatChip(item.path, item.name));
+  if (kind === "path") append(row, formatChip(item.path, item.name));
   if (kind === "builtin" || kind === "temporary" || kind === "external" || kind === "public") {
     append(row, span("pool-badge", kind === "temporary" ? m("temporary · not searched") : m("read only")));
-  } else if (kind === "files") {
-    append(row, button(m("Exclude"), () => update(() => { items = items.filter((i) => i !== item); }), m`Exclude ${item.name}`));
-  }
+  } else if (kind === "files") fileActions(row, item);
   return row;
 }
 
@@ -484,11 +632,9 @@ function group(key, title, files, kind, pathInfo) {
     append(list, note);
   }
   for (const item of files) {
-    append(list, fileRow(item, kind));
-    // (an included file that is in the Library has a row of its own)
-    if (kind === "files" && item.path === currentPath) {
-      for (const entry of shownIncludes) if (!files.some((i) => i.path === entry.path)) append(list, includeRow(entry));
-    }
+    const row = kind === "manifests" ? manifestRow(item) : fileRow(item, kind);
+    append(list, row);
+    if (kind === "files" && row.classList.contains("current")) showIncludesAfter(row);
   }
   if (!files.length) {
     const empty = document.createElement("li");
@@ -505,7 +651,21 @@ function render() {
   const groups = $("library-groups");
   groups.replaceChildren();
   if (temporary) append(groups, fileRow(temporary, "temporary"));
-  append(groups, group("files", m("Files"), items.filter((i) => !i.builtin), "files"));
+  // Group by the source's actual binding. An independently added file can share a unit's path.
+  const files = [];
+  const current = unitOf(currentSource());
+  const manifests = new Map();
+  if (current) manifests.set(manifestPath(current.library), { library: current.library, current, opened: [] });
+  for (const item of items) {
+    if (item.builtin) continue;
+    const unit = unitOf(item.source);
+    if (!unit) { files.push(item); continue; }
+    const path = manifestPath(unit.library);
+    if (!manifests.has(path)) manifests.set(path, { library: unit.library, opened: [] });
+    manifests.get(path).opened.push(item);
+  }
+  if (manifests.size) append(groups, group("manifests", m("Library manifests"), [...manifests.values()], "manifests"));
+  append(groups, group("files", m("Files"), files, "files"));
   const deep = deepPaths();
   if (shell.pathPackages) paths().forEach((dir, index, all) => {
     const prefix = dir.replace(/\\/g, "/").replace(/\/$/, "") + "/";
@@ -537,6 +697,8 @@ export async function startPool() {
   // first Document brings one), its choices go as they are, and the core checks them itself.
   const listing = shell.formats?.().then(setFormatList, () => {});
   if (shell.pathPackages) await listing;
+  showIncludeStd();
+  $("include-std").addEventListener("change", (e) => toggleIncludeStd(e.target.checked));
   $("auto-include").addEventListener("change", (e) => toggleAutoInclude(e.target.checked));
   // the public packages a desktop bundles (the local program's too), in a group of their own; none in the build without them
   if (shell.bundledPackages) bundledPackages = await shell.bundledPackages().then((info) => info.packages || [], () => []);
@@ -563,6 +725,7 @@ export async function startPool() {
     setPane("files");
   }));
   window.addEventListener("library-shown", () => { if (!changing && !isLoading()) scanPaths().catch(console.error); });
+  window.addEventListener("language-changed", () => { if ($("library-groups").querySelector(".lib-manifest")) render(); });
   window.addEventListener("settings-error", (event) => {
     setText($("path-note"), m`Settings could not be saved: ${event.detail}`);
   });
@@ -586,7 +749,7 @@ export async function startPool() {
   else scanning.catch((e) => console.error(e));
 }
 
-export const poolSnapshot = () => items.filter((i) => !i.builtin).slice();
+export const poolSnapshot = () => items.filter((i) => !i.builtin);
 /** The desktop's PATH directories in their order: each with whether its sub-folders are searched, and its files. */
 export const pathGroups = () => shell.pathPackages
   ? paths().map((dir) => ({ dir, subfolders: deepPaths().has(dir), files: (scanned.get(dir)?.files || []).slice() }))
@@ -619,7 +782,7 @@ export async function setProjectFiles(added, formats = {}, settings = {}) {
   }
 }
 /** Export includes every built-in, even unused packages, and the clipboard's separate slot. */
-export const librarySnapshot = () => ({ items: items.slice(), temporary: temporary?.source || null });
+export const librarySnapshot = () => ({ items: indexedItems(), temporary: temporary?.source || null });
 export async function restorePool(pool) {
   addItems(pool);
   await syncPool();

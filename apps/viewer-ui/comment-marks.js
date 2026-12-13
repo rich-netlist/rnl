@@ -5,13 +5,13 @@
 // or has no position has no origin and draws none (the Comments panel says why). The layer is not part of the drawing:
 // File > Export Image asks the core for the drawing, which never has comments, so an exported image has no marks.
 // `paintCommentMarks` is called with the view by `paintUsages` (usages.js), which paints the page's other layers.
-// Each thread with a place on the drawing has a badge there, at the top right of what it is about, of the same size at
+// Each thread with a place on the drawing has a badge there, centred on what it is about, of the same size at
 // every zoom: a click on it or on a mark opens the thread (drawing.js tells of the click, comment-float.js opens it).
 
 import { setCheck } from "./commands.js";
 import { activeThread, drawnComments, MAX_THREADS, shownThreads, targetObject } from "./comments.js";
 import { current, doc } from "./state.js";
-import { load, save, svgElement } from "./util.js";
+import { clamp, load, save, svgElement } from "./util.js";
 
 const ARROW = 0.6; // the length of an arrow head, in scene units, when `arrowsize` is not written (9.3)
 const TEXT_SIZE = 1; // the size of a TEXT, in scene units, when `size` is not written
@@ -21,7 +21,15 @@ let layer = null;
 let drawn = null; // what the layer was made for: [svg, doc, level, revision]
 let revision = 0; // changed when what is shown of the comments changes
 let focused = null; // the comment ids of the thread the panel points at
-let badges = []; // the badges of the layer, each [element, x, y] in the drawing's pixels
+let badges = []; // each badge and the geometry of the object it marks
+let zoom = 1;
+let projection = null;
+// One connector and highlight per open thread. A rebuild replaces its geometry.
+const floating = new Map();
+let pendingPaint = false;
+const cardResize = new ResizeObserver((entries) => {
+  for (const { target } of entries) positionLink(target.dataset.thread);
+});
 let draft = null; // a mark being drawn with a comment tool, or waiting for its words (comment-tools.js), in scene units
 let draftLayer = null;
 let draftSvg = null;
@@ -58,7 +66,7 @@ function showFocus() {
     g.classList.toggle("focus", !!focused && focused.has(g.dataset.comment));
     g.classList.toggle("active", on !== null && g.dataset.thread === on);
   }
-  for (const [b] of badges) {
+  for (const { element: b } of badges) {
     b.classList.toggle("focus", !!focused && focused.has(b.dataset.thread));
     b.classList.toggle("active", on !== null && b.dataset.thread === on);
   }
@@ -67,61 +75,203 @@ function showFocus() {
 window.addEventListener("comments-changed", () => { revision++; });
 window.addEventListener("comment-thread-active", showFocus);
 
-const BUBBLE = "M3 -21h17a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11l-5 4v-4h-1a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z";
+const BUBBLE = "M-8 -9h16a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-4 3v-3h-4a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z";
 
-/**
- * Where a thread's badge goes, in the drawing's pixels: the top right of what it is about, from the hits of the level;
- * else the first point of its first mark drawn; null when it has no place.
- */
+// The hit coordinates already include the symbol transform. Labels, flylines and the
+// symbols attached to a net should not shift the centre of the object itself.
+function anchorShape(thread, level) {
+  const k = targetObject(doc, level.host, thread.target);
+  if (k === null) return null;
+  const hits = level.hits.filter((h) => h.objects.includes(k));
+  const origin = thread.root.origin;
+  if (origin && thread.target.startsWith("#") && thread.target.includes(":")) {
+    const [x, y] = [origin[0] * level.scale, -origin[1] * level.scale];
+    return { x, y, pins: [[x, y]] };
+  }
+  const symbol = doc.objects[k].kind === "net" ? null : hits.find((h) => h.kind === "box");
+  const box = symbol?.points.flat() ?? level.usages?.find((u) => u.object === k)?.frame?.bounds;
+  if (box) return { box, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2 };
+
+  const wires = hits.filter((h) => h.kind === "wire").map((h) => h.points);
+  const pins = hits.filter((h) => h.kind === "pin").map((h) => h.points[0]);
+  const points = wires.length ? wires.flat() : pins;
+  if (!points.length) {
+    const label = hits.find((h) => h.kind === "label");
+    if (!label) return null;
+    const [[x0, y0], [x1, y1]] = label.points;
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, box: [x0, y0, x1, y1] };
+  }
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const [x, y] of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  const x = (left + right) / 2, y = (top + bottom) / 2;
+  if (!wires.length) return { x, y, pins };
+
+  // The centre of a bent net's bounds may be empty. Project it onto the nearest segment.
+  let nearest = points[0], distance = Infinity;
+  for (const wire of wires) {
+    for (let i = 1; i < wire.length; i++) {
+      const [a, b] = wire[i - 1], dx = wire[i][0] - a, dy = wire[i][1] - b;
+      const t = clamp(((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      const u = a + t * dx, v = b + t * dy;
+      const d = Math.hypot(x - u, y - v);
+      if (d < distance) {
+        nearest = [u, v];
+        distance = d;
+      }
+    }
+  }
+  return { x: nearest[0], y: nearest[1], wires };
+}
+
+// The point tool writes this exact circle. Other circles retain their authored size and style.
+function isPoint(mark) {
+  return mark.kind === "CIRCLE" && mark.points.length === 1 && Number(mark.params?.radius) === 0.5
+    && Object.keys(mark.params).length === 1;
+}
+
 function badgePlace(thread, level, marked) {
-  const k = targetObject(doc, level.host, thread.root.target);
-  if (k !== null && thread.root.origin !== null) {
-    const pts = level.hits.filter((h) => h.kind !== "flyline" && h.objects.includes(k)).flatMap((h) => h.points);
-    if (pts.length) return [Math.max(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1]))];
-  }
+  const shape = anchorShape(thread, level);
   const first = marked.get(thread.root);
-  if (first) {
-    const point = first.marks.find((mk) => mk.points.length)?.points[0];
-    if (point) return [(first.origin[0] + point[0]) * level.scale, -(first.origin[1] + point[1]) * level.scale];
+  const mark = first?.marks.find((m) => m.points.length);
+  if (!mark) return shape;
+  const [dx, dy] = mark.points[0];
+  const x = (first.origin[0] + dx) * level.scale, y = -(first.origin[1] + dy) * level.scale;
+  return { ...(shape ?? { x, y }), point: isPoint(mark) ? [x, y] : null };
+}
+
+// Draw a separate highlight so opening a badge does not replace the user's selection.
+function highlightAnchor(id, item) {
+  item.highlight?.remove();
+  item.highlight = null;
+  if (!layer || !item.place) return;
+  const { box, wires, pins } = item.place;
+  if (!box && !wires && !pins) return;
+  const highlight = svgElement("g", { class: "comment-anchor-highlight", "data-anchor-thread": id });
+  item.highlight = highlight;
+  if (box) {
+    const [left, top, right, bottom] = box;
+    const pad = 4 / zoom;
+    highlight.append(svgElement("rect", {
+      x: left - pad, y: top - pad, width: right - left + 2 * pad, height: bottom - top + 2 * pad, rx: pad,
+    }));
   }
-  return null;
+  for (const wire of wires ?? []) highlight.append(svgElement("polyline", { points: wire.join(" ") }));
+  for (const [cx, cy] of pins ?? []) highlight.append(svgElement("circle", { cx, cy, r: 7 / zoom }));
+  layer.prepend(highlight);
+}
+
+/** Leave the whole symbol or group visible beside the card, including its highlight. */
+export function anchorBox(id) {
+  const box = floating.get(id)?.place?.box;
+  if (!box) return null;
+  const [x0, y0, x1, y1] = box;
+  return { x0, y0, x1, y1 };
+}
+
+export const commentCardOpen = (id) => floating.has(id);
+
+/** Register a floating card, or remove just its marks when it closes. */
+export function setCommentCard(id, card) {
+  const previous = floating.get(id);
+  if (previous) {
+    cardResize.unobserve(previous.card);
+    previous.highlight?.remove();
+    previous.link?.remove();
+    floating.delete(id);
+  }
+  if (card) {
+    const place = badges.find((b) => b.element.dataset.thread === id)?.place;
+    const item = { card, place };
+    floating.set(id, item);
+    cardResize.observe(card);
+    if (place) {
+      highlightAnchor(id, item);
+      positionLink(id);
+      return;
+    }
+  }
+  // Opening or closing a filtered thread can change which marks the layer must show.
+  // Coalesce registrations when a whole level is restored.
+  if (!draftSvg || pendingPaint) return;
+  pendingPaint = true;
+  queueMicrotask(() => {
+    pendingPaint = false;
+    revision++;
+    if (draftSvg) paintCommentMarks(draftSvg, projection);
+  });
+}
+
+/** Connect the nearest card edge to its own anchor, underneath the drawing. */
+export function positionLink(id) {
+  const item = floating.get(id);
+  if (!item) return;
+  item.link?.remove();
+  item.link = null;
+  if (!item.place || !layer || !projection) return;
+  const { card, place: { x, y, box } } = item;
+  const { k, x: vx, y: vy } = projection;
+  const left = vx + card.offsetLeft / k, top = vy + card.offsetTop / k;
+  const a = clamp(x, left, left + card.offsetWidth / k);
+  const b = clamp(y, top, top + card.offsetHeight / k);
+  const dx = a - x, dy = b - y;
+  if (!dx && !dy) return;
+  const gap = box ? Math.min(
+    dx ? (box[2] - box[0]) / (2 * Math.abs(dx)) : Infinity,
+    dy ? (box[3] - box[1]) / (2 * Math.abs(dy)) : Infinity,
+  ) : 0;
+  if (gap >= 1) return;
+  item.link = svgElement("line", { class: "comment-link", "data-anchor-thread": id, x1: a, y1: b, x2: x + dx * gap, y2: y + dy * gap });
+  drawn[0].prepend(item.link);
 }
 
 /** A thread's badge: a bubble with the number of its comments. */
-function badge(thread, x, y) {
+function badge(thread, place) {
   const g = svgElement("g", { class: thread.resolved ? "comment-badge resolved" : "comment-badge" });
   g.dataset.thread = thread.root.id ?? "";
   g.append(svgElement("path", { d: BUBBLE }));
-  const count = svgElement("text", { x: 11.5, y: -11.5, "text-anchor": "middle", "dominant-baseline": "central" });
+  const count = svgElement("text", { x: 0, y: -1.5, "text-anchor": "middle", "dominant-baseline": "central" });
   count.textContent = String(thread.comments.length);
   g.append(count);
   const title = svgElement("title", {});
   title.textContent = `${thread.root.anchor ?? ""} ${thread.root.text.slice(0, 80)}`.trim();
   g.append(title);
-  badges.push([g, x, y]);
+  badges.push({ element: g, place });
   return g;
 }
 
 /** Make the marks of the level shown when something changed: `svg` null takes them away. */
 export function paintCommentMarks(svg, view = null) {
+  const previousZoom = zoom;
+  projection = view;
+  zoom = view?.k ?? 1;
   draftSvg = svg;
   paintDraft();
   const level = doc?.levels[current];
   if (!svg || !shown || !level?.comments?.length) {
     layer?.remove();
     layer = null;
+    for (const item of floating.values()) {
+      item.link?.remove();
+      item.place = null;
+    }
     drawn = null;
     badges = [];
     return;
   }
-  if (!drawn || drawn[0] !== svg || drawn[1] !== doc || drawn[2] !== current || drawn[3] !== revision) {
+  const rebuild = !drawn || drawn[0] !== svg || drawn[1] !== doc || drawn[2] !== current || drawn[3] !== revision;
+  if (rebuild) {
     layer?.remove();
     layer = svgElement("g", { class: "comment-marks" });
     badges = [];
     const font = svg.getAttribute("font-family");
     if (font) layer.setAttribute("font-family", font);
     const marked = new Map(); // a thread's first comment -> its first comment drawn (threadsOf makes new threads each call)
-    for (const { thread, comment: c } of drawnComments(level).drawn) {
+    for (const { thread, comment: c } of drawnComments(level, floating).drawn) {
       const g = svgElement("g", { class: thread.resolved ? "comment resolved" : "comment" });
       g.dataset.comment = c.id ?? "";
       g.dataset.thread = thread.root.id ?? "";
@@ -129,7 +279,7 @@ export function paintCommentMarks(svg, view = null) {
         for (const el of markElements(mark, c.origin, level.scale)) {
           g.append(el);
           // a wide line that takes the pointer, along each line of the mark
-          if (el.tagName !== "text" && !el.classList.contains("head")) {
+          if (el.tagName !== "g" && el.tagName !== "text" && !el.classList.contains("head")) {
             const hit = el.cloneNode(false);
             hit.setAttribute("class", "hit");
             g.append(hit);
@@ -140,19 +290,47 @@ export function paintCommentMarks(svg, view = null) {
       if (!marked.has(thread.root)) marked.set(thread.root, c);
     }
     const marks = layer.childElementCount;
-    for (const thread of shownThreads(level).slice(0, MAX_THREADS)) {
+    const atPosition = new Map();
+    for (const thread of shownThreads(level, floating).slice(0, MAX_THREADS)) {
       if (thread.root.id === null) continue;
       const place = badgePlace(thread, level, marked);
-      if (place) layer.append(badge(thread, ...place));
+      if (!place) continue;
+      // Multiple threads can refer to the same place. Keep the row centred and every count clickable.
+      const key = [place.x, place.y].join(",");
+      if (!atPosition.has(key)) atPosition.set(key, []);
+      atPosition.get(key).push(place);
+      layer.append(badge(thread, place));
+    }
+    for (const row of atPosition.values()) {
+      const point = row.find((p) => p.point)?.point;
+      row.forEach((place, i) => {
+        place.shift = (i - (row.length - 1) / 2) * 26;
+        place.point ??= point;
+      });
+    }
+    for (const item of floating.values()) item.place = null;
+    for (const { element, place } of badges) {
+      const item = floating.get(element.dataset.thread);
+      if (item) item.place = place;
     }
     if (!marks && !badges.length) layer = null;
     drawn = [svg, doc, current, revision];
     showFocus();
   }
+  for (const [id, item] of floating) {
+    if (rebuild || previousZoom !== zoom) highlightAnchor(id, item);
+    positionLink(id);
+  }
   if (!layer) return;
   // the badges keep their size on the screen at every zoom
-  const k = view?.k ?? 1;
-  for (const [b, x, y] of badges) b.setAttribute("transform", `translate(${x + 2 / k} ${y - 2 / k}) scale(${1 / k})`);
+  for (const { element, place } of badges) {
+    const { x, y, point, shift } = place;
+    // Leave the crosshair exposed only when the centred badge would cover it.
+    const overlaps = point && Math.abs((point[0] - x) * zoom - shift) < 20 && Math.abs(point[1] - y) * zoom < 18;
+    const offset = overlaps ? (point[1] < y ? 20 : -20) / zoom : 0;
+    element.setAttribute("transform", `translate(${x + shift / zoom} ${y + offset}) scale(${1 / zoom})`);
+  }
+  if (previousZoom !== zoom) scalePoints(layer);
   if (layer.parentNode !== svg) svg.insertBefore(layer, svg.querySelector(":scope > .current-overlays"));
 }
 
@@ -167,7 +345,10 @@ export function setCommentDraft(mark) {
 
 function paintDraft() {
   const level = doc?.levels[current];
-  if (draftLayer && draftLayer.parentNode === draftSvg && draftLayer.dataset.mark === JSON.stringify(draft)) return;
+  if (draftLayer && draftLayer.parentNode === draftSvg && draftLayer.dataset.mark === JSON.stringify(draft)) {
+    scalePoints(draftLayer);
+    return;
+  }
   draftLayer?.remove();
   draftLayer = null;
   if (!draft || !draftSvg || !level) return;
@@ -175,6 +356,12 @@ function paintDraft() {
   draftLayer.dataset.mark = JSON.stringify(draft);
   for (const el of markElements(draft, [0, 0], level.scale)) draftLayer.append(el);
   draftSvg.append(draftLayer);
+}
+
+function scalePoints(group) {
+  for (const el of group.querySelectorAll(".comment-point")) {
+    el.setAttribute("transform", `translate(${el.dataset.at}) scale(${1 / zoom})`);
+  }
 }
 
 /** A number of a mark's parameters, or `fallback`. */
@@ -193,6 +380,13 @@ const filled = (params) => params.fill !== undefined && params.fill !== "none";
 export function markElements(mark, origin, scale) {
   const at = ([x, y]) => [(origin[0] + x) * scale, -(origin[1] + y) * scale];
   const pts = mark.points.map(at);
+  if (isPoint(mark)) {
+    const position = pts[0].join(" ");
+    const point = svgElement("g", { class: "comment-point", "data-at": position, transform: `translate(${position}) scale(${1 / zoom})` });
+    point.append(svgElement("path", { d: "M-8 0H8M0 -8V8" }), svgElement("circle", { r: 3.5 }),
+      svgElement("rect", { class: "point-hit", x: -9, y: -9, width: 18, height: 18 }));
+    return [point];
+  }
   const p = mark.params ?? {};
   const fill = filled(p) ? "fill" : "";
   const shape = (name, attrs) => {

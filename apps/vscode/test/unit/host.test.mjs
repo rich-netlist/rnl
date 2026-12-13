@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
 import { Roots, below, hidden } from "../../src/roots.mjs";
@@ -32,6 +33,48 @@ before(() => {
   }
 });
 after(() => rmSync(work, { recursive: true, force: true }));
+
+test("a library opened by content cannot be overwritten as a netlist", async (t) => {
+  const dir = join(work, "custom-library");
+  mkdirSync(join(dir, "sim"), { recursive: true });
+  const initial = join(dir, "custom.json");
+  const text = JSON.stringify({ format: 2, entries: ["cell"], units: { cell: { dir: "sim", entry: "cell.sp" } } });
+  writeFileSync(initial, text);
+  const watcher = new Watcher();
+  t.after(() => watcher.dispose());
+  const host = new Host({ initial, roots: new Roots(), watcher, choose: async () => initial });
+  await host.prepareInitial();
+  const entry = pagePath(initial);
+  assert.equal((await host.api("api/library", "POST", { path: entry })).library.text, text);
+  assert.ok((await host.file(entry)).bytes);
+  await assert.rejects(host.save(entry, [{ path: entry, name: "custom.json", text: "* edit", read: text }]), /library manifest/);
+  await host.select({ dialog: "save" });
+  await assert.rejects(host.saveAs({ to: entry, text: "* edit", overwrite: true }), /library manifest/);
+  assert.equal(readFileSync(initial, "utf8"), text);
+});
+
+test("a dropped JSON library can use only folders already granted", async (t) => {
+  const dir = join(work, "drop-library");
+  mkdirSync(join(dir, "sim"), { recursive: true });
+  const initial = join(dir, "sim", "top.sp");
+  writeFileSync(initial, "* top\n");
+  const watcher = new Watcher();
+  t.after(() => watcher.dispose());
+  const roots = new Roots();
+  await roots.allow(dir);
+  const host = new Host({ initial, roots, watcher });
+  await host.prepareInitial();
+  const file = join(dir, "rnl.lib.json");
+  const drop = async (folder) => {
+    writeFileSync(file, JSON.stringify({ format: 2, units: { top: { dir: folder, entry: "top.sp" } } }));
+    const { value } = await host.answer({ kind: "drop", list: pathToFileURL(file).href });
+    assert.equal(value, pagePath(file));
+    return host.api("api/library", "POST", { path: value });
+  };
+  assert.ok((await drop("sim")).library);
+  await assert.rejects(drop("../proj"), /Open File/);
+  assert.equal(roots.covers(join(work, "proj")), false);
+});
 
 test("paths are named as the local program names them", () => {
   assert.equal(pagePath("C:\\a\\b.sp", "win32"), "/C:/a/b.sp");
@@ -83,6 +126,20 @@ test("a change on disk is seen once, and a write of the viewer is not one", asyn
   rmSync(file);
   await watcher.poll();
   assert.equal(watcher.since(1).version, 2);
+});
+
+test("the standard package switch survives reopening independently of Auto Include", async () => {
+  const file = join(work, "preferences", "settings.json");
+  const open = async () => new Host({ roots: new Roots(), settings: await Settings.open(file) });
+  const host = await open();
+  assert.deepEqual((await host.api("api/settings", "GET")).values, {});
+  assert.equal(existsSync(file), false);
+  await host.api("api/settings", "PUT", { key: "auto-include", value: true });
+  await host.api("api/settings", "PUT", { key: "include-std", value: false });
+  const reopened = await open();
+  assert.deepEqual(reopened.settingsValues(), { "auto-include": true, "include-std": false });
+  await reopened.api("api/settings", "PUT", { key: "include-std", value: true });
+  assert.deepEqual((await open()).settingsValues(), { "auto-include": true, "include-std": true });
 });
 
 test("settings are kept in their file, each written into what the file holds then", async () => {

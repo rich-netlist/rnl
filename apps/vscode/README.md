@@ -12,6 +12,10 @@ In VS Code, run **Extensions: Install from VSIX…** from the Command Palette an
 code --install-extension "RNL-Viewer-<VERSION>-vscode.vsix"
 ```
 
+## Open a library
+
+Use **Open in Viewer** on `rnl.lib.json`, `<name>.rnl.lib.json` or the existing `rnl-library.json`. The viewer is optional and the default JSON editor stays the same. For other names, use **File › Open File** in the viewer or **File › Open Library Folder** on the folder containing the manifest. The viewer recognizes a format 2 library by its contents. Saving a unit edits its netlist and leaves the manifest intact.
+
 ## Open a netlist in the viewer
 
 The viewer is offered for the files every RNL viewer lists: `.sp`, `.spi`, `.spice`, `.cir`, `.ckt`, `.net`, `.netlist`, `.inc`, `.lib`, `.scs` and `.rnl` (the core's formats; [`formats.mjs`](formats.mjs) checks that the list is theirs). It never takes the place of the text editor unless you say so:

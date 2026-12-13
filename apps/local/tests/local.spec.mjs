@@ -421,6 +421,102 @@ test("an agent's first comment waits for a folder refresh that supersedes the fi
   }
 });
 
+test("preview comments keep applied edits and the original Save conflict check", async ({ page }) => {
+  const file = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(file, "utf8");
+  await open(page);
+  await page.evaluate(async () => {
+    const { setText, textOf } = await import("./edits.js");
+    setText("top.sp", textOf("top.sp").replace("R1 a b 1k", "R1 a b 2k"));
+    await (await import("./open.js")).applyEdits();
+  });
+  await page.keyboard.press("F9");
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  await page.evaluate(() => window.viewer.command("panel-hide"));
+  await page.keyboard.press("c");
+  const composer = page.locator("#comment-float .composer");
+  await composer.getByRole("button", { name: "Skip" }).click();
+  await expect(composer.locator(".comment-target-label")).toHaveText("Into top.sp (unsaved)");
+  const words = composer.getByRole("textbox", { name: "Add a comment…" });
+  await words.fill("Keep the layout");
+  await words.press("Control+Enter");
+  await expect.poll(async () => (await document(page)).files[0].text).toContain("Keep the layout");
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  expect(readFileSync(file, "utf8")).toBe(original);
+  expect(existsSync(file + ".comment.rnl")).toBe(false);
+  const draft = () => page.evaluate(async () => (await import("./edits.js")).dirty());
+  const [edit] = await draft();
+  expect(edit.read).toBe(original);
+  expect(edit.text).toContain("R1 a b 2k");
+  expect(edit.text).toContain("Keep the layout");
+  const external = original.replace("R1 a b 1k", "R1 a b 3k");
+  writeFileSync(file, external);
+  await page.evaluate(() => window.viewer.command("save"));
+  await page.getByRole("dialog", { name: "File Changed on Disk" }).getByRole("button", { name: "Cancel" }).click();
+  expect(readFileSync(file, "utf8")).toBe(external);
+  expect(await draft()).toEqual([edit]);
+  await expect(page.locator("#preview-badge")).toBeVisible();
+});
+
+test("preview comments never silently redirect a selected sidecar or save an outdated solve", async ({ page }) => {
+  await open(page);
+  const file = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(file, "utf8");
+  await page.waitForFunction(async () => (await import("./comment-files.js")).canChooseCommentTarget());
+  const choose = page.evaluate(async () => (await import("./comment-files.js")).chooseCommentTarget());
+  const dialog = page.getByRole("dialog", { name: "Where New Comments Go" });
+  await dialog.getByRole("button", { name: "Choose" }).click();
+  expect((await choose).kind).toBe("comment-file");
+  await page.keyboard.press("F9");
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  const post = () => page.evaluate(async () => (await import("./comment-files.js")).writeComment({
+    op: { op: "add-comment", text: "Only in preview" }, person: true,
+  }));
+  const first = post();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(await first).toBeNull();
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  const second = post();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  expect((await second).path).toBe("top.sp");
+  const save = page.evaluate(async () => (await import("./solve.js")).saveSolved());
+  const warning = page.getByRole("dialog", { name: "Save Solved Copy" });
+  await expect(warning).toContainText("omit recent comments");
+  await warning.getByRole("button", { name: "Close" }).click();
+  await save;
+  await page.locator("#preview-close").click();
+  await expect(page.locator("#preview-badge")).toBeHidden();
+  await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget().kind)).toBe("comment-file");
+  expect(readFileSync(file, "utf8")).toBe(original);
+  expect(existsSync(file + ".comment.rnl")).toBe(false);
+});
+
+test("preview comments in an open sidecar stay there until explicitly saved", async ({ page }) => {
+  const file = join(work, "proj", "sim", "other.sp");
+  const sidecar = file + ".comment.rnl";
+  const original = '* Review\n.include "other.sp"\n* @RNL(type="comment", id="c1", text="Review") {}\n';
+  writeFileSync(sidecar, original);
+  server.kill();
+  ({ child: server, base, address } = await start(sidecar));
+  await open(page);
+  await page.keyboard.press("F9");
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  const path = "other.sp.comment.rnl";
+  const reply = await page.evaluate(async file => (await import("./comment-files.js")).writeComment({
+    op: { op: "reply", to: "c1", text: "Acknowledged" }, file,
+  }), path);
+  expect(reply.path).toBe(path);
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  expect(await page.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [path], unapplied: [] });
+  expect(readFileSync(sidecar, "utf8")).toBe(original);
+  await page.locator("#preview-close").click();
+  await expect(page.locator("#preview-badge")).toBeHidden();
+  await expect.poll(async () => (await document(page)).files[0].text).toContain("Acknowledged");
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => readFileSync(sidecar, "utf8")).toContain("Acknowledged");
+  expect(readFileSync(file, "utf8")).toBe("* Another\nR9 x 0 9k\n.end\n");
+});
+
 test("cancelling the unsaved-changes prompt leaves no new comment file on disk", async ({ page }) => {
   await open(page);
   const sidecar = join(work, "proj", "sim", "top.sp.comment.rnl");
@@ -757,6 +853,128 @@ test("Solve runs in the program and shows its preview", async ({ page }) => {
   await expect(page.locator("#preview-badge")).toBeVisible();
 });
 
+test("Apply Solve Result keeps a virtual preview out of Save until applied and preserves exact file text", async ({ page }) => {
+  const path = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(path, "utf8").replace(".include ../../outside.inc\n", "")
+    .replace("* A top level\n", "* A top level\r\n" + "* padding\n".repeat(300));
+  writeFileSync(path, original);
+  await open(page);
+  await page.keyboard.press("F9");
+  await expect(page.locator("#preview-apply")).toBeVisible({ timeout: 30000 });
+  await page.locator("#tab-netlist").click();
+  const preview = (await document(page)).files[0].text;
+  expect(preview).toContain('@RNL(type="generated"');
+  const source = page.locator("#source");
+  const marked = source.locator(".file:not([hidden]) .solve-preview-line");
+  await source.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(marked.first()).toBeVisible();
+  expect(await marked.allTextContents()).toEqual(expect.arrayContaining([expect.stringContaining('type="generated"')]));
+  await expect(marked.filter({ hasText: 'type="header"' })).toHaveCount(0);
+  await expect(marked.filter({ hasText: "@ALIGN" })).toHaveCount(0);
+  await source.evaluate(el => { el.scrollTop = 0; });
+  await expect(marked).toHaveCount(0);
+  await source.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(marked.first()).toBeVisible();
+  if (process.env.RNL_REVIEW_DIR) {
+    await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "solve-preview.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "solve-preview-dark.png") });
+  }
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#note")).toHaveText("No changes to save.");
+  expect(readFileSync(path, "utf8")).toBe(original);
+  await page.locator("#preview-apply").click();
+  await expect(page.locator("#preview-badge")).toBeHidden();
+  await expect(page.locator("body")).not.toHaveClass(/\bbusy\b/);
+  await expect(page.locator("#netlist-file")).toHaveAttribute("data-unsaved", "true");
+  await expect(source.locator(".ln.rnl-line").filter({ hasText: 'type="generated"' })).toBeInViewport();
+  await expect(marked).toHaveCount(0);
+  expect(readFileSync(path, "utf8")).toBe(original);
+  if (process.env.RNL_REVIEW_DIR) await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "solve-applied.png") });
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#netlist-file")).toHaveAttribute("data-unsaved", "false");
+  expect(readFileSync(path, "utf8")).toBe(preview);
+});
+
+test("Apply Solve Result refuses later typing, and closing a preview keeps the draft", async ({ page }) => {
+  const path = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(path, "utf8");
+  await open(page);
+  await page.evaluate(() => window.viewer.command("solve"));
+  await expect(page.locator("#preview-apply")).toBeVisible({ timeout: 30000 });
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const area = page.locator("#source textarea:visible");
+  const draft = original.replace("1k", "7k");
+  await area.fill(draft);
+  await page.locator("#preview-apply").click();
+  const dialog = page.locator("dialog.dialog");
+  await expect(dialog).toContainText("Check your edits and solve again");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.locator("#preview-close").click();
+  await expect(page.locator("#preview-badge")).toBeHidden();
+  await expect(area).toHaveValue(draft);
+  expect(readFileSync(path, "utf8")).toBe(original);
+});
+
+test("Apply Solve Result checks disk both before applying and when saving", async ({ page }) => {
+  const path = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(path, "utf8");
+  const external = original.replace("1k", "3k");
+  await open(page);
+  await page.evaluate(() => window.viewer.command("solve"));
+  await expect(page.locator("#preview-apply")).toBeVisible({ timeout: 30000 });
+  writeFileSync(path, external);
+  await page.locator("#preview-apply").click();
+  const dialog = page.locator("dialog.dialog");
+  await expect(dialog).toContainText("changed or could not be verified");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#preview-close")).toBeVisible();
+  await expect(page.locator("#netlist-file")).toHaveAttribute("data-unsaved", "false");
+  writeFileSync(path, original);
+  await page.locator("#preview-apply").click();
+  await expect(page.locator("#netlist-file")).toHaveAttribute("data-unsaved", "true");
+  await expect(page.locator("body")).not.toHaveClass(/\bbusy\b/);
+  writeFileSync(path, external);
+  await page.keyboard.press("Control+s");
+  await expect(dialog).toContainText("File Changed on Disk");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(readFileSync(path, "utf8")).toBe(external);
+  await expect(page.locator("#netlist-file")).toHaveAttribute("data-unsaved", "true");
+});
+
+test("Apply Solve Result includes every solved file and retains earlier edits", async ({ page }) => {
+  const dir = join(work, "proj", "sim");
+  const top = join(dir, "top.sp"), extra = join(dir, "extra.inc");
+  const input = readFileSync(top, "utf8").replace("R1 a b", "X1 a b cell\nR1 a b");
+  const subckt = "* Included\r\n.subckt cell a b\r\nR3 a b 2k\r\n.ends\r\n";
+  writeFileSync(top, input);
+  writeFileSync(extra, subckt);
+  await open(page);
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const area = page.locator("#source textarea:visible");
+  await area.fill((await area.inputValue()).replace("1k", "5k"));
+  await page.evaluate(() => window.viewer.command("solve-all"));
+  await expect(page.locator("#preview-apply")).toBeVisible({ timeout: 30000 });
+  const files = (await document(page)).files;
+  const expected = name => files.find(file => file.path === name).text;
+  expect(expected("top.sp")).toContain("5k");
+  for (const name of ["top.sp", "extra.inc"]) expect(expected(name)).toContain('type="generated"');
+  await page.locator("#tab-netlist").click();
+  await page.evaluate(async f => (await import("./text.js")).showFile(f), files.findIndex(file => file.path === "extra.inc"));
+  await expect(page.locator("#source .file:not([hidden]) .solve-preview-line").first()).toBeVisible();
+  await page.locator("#preview-apply").click();
+  await expect(page.locator("#preview-badge")).toBeHidden();
+  await expect(page.locator("body")).not.toHaveClass(/\bbusy\b/);
+  expect(readFileSync(top, "utf8")).toBe(input);
+  expect(readFileSync(extra, "utf8")).toBe(subckt);
+  await page.evaluate(() => window.viewer.command("save"));
+  await expect(page.locator("#netlist-file")).toHaveAttribute("data-unsaved", "false");
+  expect(readFileSync(top, "utf8")).toBe(expected("top.sp"));
+  expect(readFileSync(extra, "utf8")).toBe(expected("extra.inc"));
+});
+
 test("Solve tells the page the events of the solve before its result, and solves the circuit shown by its title", async ({ page }) => {
   // (what the page is told is read from a copy of its answer: the page reads the answer itself, and it is gone from the protocol)
   await page.addInitScript(() => {
@@ -997,6 +1215,9 @@ test("a unit keeps its bindings and package folders through a first comment and 
 
 test("File > Open and Open Library Folder open a library chosen on the machine; a manifest naming a hidden folder is refused, and says why", async ({ page }) => {
   const lib = writeLibrary("lib");
+  const preferred = ["rnl.lib.json", "demo.rnl.lib.json", "rnl-library.json", "UPPER.RNL.LIB.JSON"];
+  const others = ["config.json", "foo.lib.json", "notrnl.lib.json", "copy.rnl-library.json", "demo.rnl.lib.json.json"];
+  for (const name of [...preferred, ...others]) writeFileSync(join(lib, name), "{}");
   const other = writeLibrary("lib2");
   mkdirSync(join(work, "bad"), { recursive: true });
   writeFileSync(join(work, "bad", "bad.json"), JSON.stringify({ format: 2, entries: ["x"], units: { x: { dir: "units/.private", entry: "x.sp" } } }));
@@ -1012,7 +1233,10 @@ test("File > Open and Open Library Folder open a library chosen on the machine; 
   await up("Open");
   await up("Open");
   await options.filter({ hasText: "lib/" }).dblclick();
-  await options.filter({ hasText: "library.json" }).dblclick();
+  for (const name of preferred) await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+  for (const name of [...others, "library.json"]) await expect(dialog.getByText(name, { exact: true })).toHaveCount(0);
+  await dialog.getByText("All files", { exact: true }).dblclick();
+  await dialog.getByText("library.json", { exact: true }).dblclick();
   await shows(page, "lib/benches/tb/tb.sp");
   expect((await boundOf(page)).map(([instance]) => instance)).toEqual(["X1"]);
   expect(await served(page, join(lib, "units", "cmp", "cmp.sp"))).toBe(200);
@@ -1033,6 +1257,7 @@ test("File > Open and Open Library Folder open a library chosen on the machine; 
   await page.evaluate(() => window.viewer.command("open"));
   await up("Open");
   await options.filter({ hasText: "bad/" }).dblclick();
+  await dialog.getByText("All files", { exact: true }).dblclick();
   await options.filter({ hasText: "bad.json" }).dblclick();
   await expect(dialog).toContainText("Could not open the library");
   await expect(dialog).toContainText("units/.private");
@@ -1460,6 +1685,81 @@ test("Export Image of a solve's preview draws the files the solve wrote, as the 
   expect(readFileSync(join(work, "proj", "sim", "solved.png")).subarray(1, 4).toString()).toBe("PNG");
 });
 
+test("the standard package preference reaches Local solves independently of Auto Include", async ({ page }) => {
+  const file = join(work, "proj", "sim", "other.sp");
+  const original = readFileSync(file, "utf8");
+  server.kill();
+  ({ child: server, base, address } = await start(file));
+  await open(page);
+  const requests = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/rnl-solver/solve") requests.push(r.postDataJSON().include_std);
+  });
+  const standard = page.locator("#include-std");
+  const auto = page.locator("#auto-include");
+  await page.locator("#tab-netlist").click();
+  await expect(standard).toBeChecked();
+  await expect(auto).toBeChecked();
+  const solve = async (enabled) => {
+    await page.keyboard.press("F9");
+    await expect(page.locator("#preview-apply")).toBeVisible({ timeout: 30000 });
+    expect(requests.at(-1)).toBe(enabled);
+    expect((await document(page)).files[0].text.includes("@USE-PACKAGE")).toBe(enabled);
+    expect(readFileSync(file, "utf8")).toBe(original);
+    await page.locator("#preview-close").click();
+    await expect(page.locator("#preview-badge")).toBeHidden();
+    await page.waitForFunction(() => !document.body.classList.contains("busy"));
+    await page.locator("#tab-netlist").click();
+  };
+  await solve(true);
+  // The checkbox reflects the previous setting until the rebuild has succeeded.
+  await standard.click();
+  await expect(standard).not.toBeChecked();
+  await page.reload();
+  await page.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"));
+  await page.locator("#tab-netlist").click();
+  await expect(standard).not.toBeChecked();
+  await expect(auto).toBeChecked();
+  await solve(false);
+  expect(requests).toEqual([true, false]);
+});
+
+test("a child-only Local solve adds the standard reference to the folder copy but not to Apply", async ({ page }) => {
+  const dir = join(work, "proj", "sim");
+  const entry = join(dir, "main.sp");
+  const child = join(dir, "cells.inc");
+  const top = "* top\n.include cells.inc\nX1 a b cell\nR9 b 0 1k\n.end\n";
+  const sub = "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n";
+  writeFileSync(entry, top);
+  writeFileSync(child, sub);
+  mkdirSync(join(dir, "out"));
+  server.kill();
+  ({ child: server, base, address } = await start(entry));
+  await open(page);
+  await page.evaluate(async () => {
+    const o = window.viewer.doc.objects.findIndex(x => x.kind === "instance" && x.name === "X1");
+    await (await import("./subcircuits.js")).descend(o);
+  });
+  await page.waitForFunction(() => window.viewer.doc?.file === "cells.inc" && !document.body.classList.contains("busy"));
+  await page.keyboard.press("F9");
+  await expect(page.locator("#preview-apply")).toBeVisible({ timeout: 30000 });
+  await expect(page.locator("#canvas")).toContainText("1k");
+  await page.evaluate(() => { void window.viewer.command("solve-save"); });
+  const dialog = page.locator("dialog.dialog");
+  const options = dialog.locator(".dialog-option");
+  await options.filter({ hasText: "out/" }).dblclick();
+  await options.filter({ hasText: "Choose this folder" }).click();
+  await dialog.getByRole("button", { name: "Choose" }).click();
+  await expect.poll(() => existsSync(join(dir, "out", "main.sp"))).toBe(true);
+  expect(readFileSync(join(dir, "out", "main.sp"), "utf8").match(/@USE-PACKAGE/g)).toHaveLength(1);
+  expect(readFileSync(join(dir, "out", "cells.inc"), "utf8")).not.toContain("@USE-PACKAGE");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.locator("#preview-apply").click();
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual(["cells.inc"]);
+  expect(readFileSync(entry, "utf8")).toBe(top);
+  expect(readFileSync(child, "utf8")).toBe(sub);
+});
+
 test("Save Solved Copy As saves the solve the program kept into a folder the user chooses, as the desktop does", async ({ page }) => {
   mkdirSync(join(work, "proj", "out"));
   await open(page);
@@ -1699,4 +1999,348 @@ test("--agent-control: a duplicated tab gets its own control id and the primary 
   await page.reload();
   expect(new URL((await reconnected).url()).searchParams.get("page")).toBe(primary);
   await expect.poll(async () => (await ask({ state: true })).result?.file?.name).toBe("top.sp");
+});
+
+const visibleSourceText = (page) =>
+  page.locator("#source .file:not([hidden]) .ln .code").evaluateAll((nodes) => nodes.map((n) => n.textContent ?? "").join("\n"));
+
+test("Solve preview keeps included read-only text visible, .include locates in context without exiting preview, and source trail returns with drafts intact", async ({ page, context, viewer }) => {
+  server.kill();
+  const sim = join(work, "proj", "sim");
+  const one = join(sim, "one.sp");
+  const extra = join(sim, "extra.inc");
+  writeFileSync(
+    one,
+    [
+      "* one",
+      "R1 x 0 1k",
+      "* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); @VERSION(\"0.4\") }",
+      ".end",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(extra, "R22 y 0 21k\n");
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+
+  // Add .include extra.inc as an applied unsaved draft in one.sp.
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const area = page.locator("#source .editor:not([hidden]) textarea").first();
+  await area.fill((await area.inputValue()).replace("R1 x 0 1k\n", ".include extra.inc\nR1 x 0 1k\n"));
+  await page.locator("#apply-edits").click();
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+
+  // Solve into preview, switch to Netlist, and click R22 on the canvas.
+  await page.evaluate(() => window.viewer.command("solve"));
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 120000 });
+  await page.locator("#tab-netlist").click();
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  await expect(page.locator("#canvas > svg")).toContainText("R1");
+  await expect(page.locator("#canvas > svg")).toContainText("R22");
+
+  await viewer.click("R22");
+  await expect(page.locator("#netlist-file")).toHaveText(/extra\.inc$/);
+  // Verify visible read-only DOM text (not editor textarea or in-memory buffer).
+  expect(await visibleSourceText(page)).toContain("R22 y 0 21k");
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  await expect(page.locator("#level-name")).toHaveText("one.sp");
+  await expect(page.locator("#canvas > svg")).toContainText("R1");
+  await expect(page.locator("#canvas > svg")).toContainText("R22");
+  await expect(page.locator("#source-context")).toBeVisible();
+  await expect(page.locator("#source-context button.source-crumb")).toHaveText([/one\.sp$/]);
+  await expect(page.locator("#source-context .source-crumb.current")).toHaveText("extra.inc");
+
+  // Edit extra.inc as a second unsaved draft and re-solve via "Solve Again -> Yes".
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const extraArea = page.locator("#source .editor:not([hidden]) textarea").first();
+  await extraArea.fill("R22 y 0 25k\n");
+  await page.locator("#apply-edits").click();
+  const solveAgain = page.locator("dialog.dialog");
+  await expect(solveAgain.locator(".dialog-title")).toHaveText("Solve Again");
+  await solveAgain.getByRole("button", { name: "Yes", exact: true }).click();
+  await page.waitForFunction(
+    () => document.body.classList.contains("preview")
+      && !document.body.classList.contains("solving")
+      && !document.body.classList.contains("busy")
+      && window.viewer?.doc?.files?.some((f) => f.path === "extra.inc" && f.text.includes("R22 y 0 25k")),
+    null,
+    { timeout: 120000 },
+  );
+  await page.locator("#tab-netlist").click();
+  await expect(page.locator("#netlist-file")).toHaveText(/extra\.inc$/);
+  expect(await visibleSourceText(page)).toContain("R22 y 0 25k");
+
+  // Click parent crumb to return to one.sp, still in Solve preview.
+  await page.locator("#source-context button.source-crumb").first().click();
+  await expect(page.locator("#netlist-file")).toHaveText(/one\.sp$/);
+  await expect(page.locator("#source-context")).toBeHidden();
+  await expect(page.locator("#preview-badge")).toBeVisible();
+
+  // Ordinary click on .include link locates extra.inc inside the current context without exiting preview or prompting.
+  const link = page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: "extra.inc" });
+  await link.click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  await expect(page.locator("#preview-badge")).toBeVisible();
+  await expect(page.locator("#level-name")).toHaveText("one.sp");
+  expect(await page.evaluate(() => window.viewer.doc.file)).toBe("one.sp");
+  await expect(page.locator("#canvas > svg")).toContainText("R1");
+  await expect(page.locator("#canvas > svg")).toContainText("R22");
+  await expect(page.locator("#netlist-file")).toHaveText(/extra\.inc$/);
+  expect(await visibleSourceText(page)).toContain("R22 y 0 25k");
+  await expect(page.locator("#source-context")).toBeVisible();
+
+  // Return to one.sp and verify Shift+click still opens a new window.
+  await page.locator("#source-context button.source-crumb").first().click();
+  await expect(page.locator("#netlist-file")).toHaveText(/one\.sp$/);
+  const popup = context.waitForEvent("page");
+  await link.click({ modifiers: ["Shift"] });
+  const other = await popup;
+  try {
+    await other.waitForFunction(() => window.viewer?.doc && !document.body.classList.contains("busy"), null, { timeout: 90000 });
+    expect(await other.evaluate(() => window.viewer.doc.file)).toBe("extra.inc");
+    await expect(page.locator("#netlist-file")).toHaveText(/one\.sp$/);
+    await expect(page.locator("#preview-badge")).toBeVisible();
+  } finally {
+    await other.close();
+  }
+
+  // Close Preview and verify drafts & external disk conflict baseline remain intact.
+  await page.locator("#preview-close").click();
+  await page.waitForFunction(() => !document.body.classList.contains("preview") && !document.body.classList.contains("busy"));
+  expect((await page.evaluate(() => window.viewer.edits)).unsaved.sort()).toEqual(["extra.inc", "one.sp"]);
+  writeFileSync(extra, "R22 y 0 99k\n");
+  await page.evaluate(() => { void window.viewer.command("save"); });
+  await expect(page.locator("dialog.dialog .dialog-title")).toHaveText("File Changed on Disk");
+  await page.locator("dialog.dialog").getByRole("button", { name: "Cancel" }).click();
+});
+
+test("Solve preview preserves genuinely empty includes, distinguishes same-name includes across folders, and tracks multi-level source trails", async ({ page, viewer }) => {
+  server.kill();
+  const sim = join(work, "proj", "sim");
+  const models = join(work, "proj", "models");
+  const one = join(sim, "one.sp");
+  writeFileSync(join(sim, "a.inc"), "* intermediate\n.include extra.inc\n");
+  writeFileSync(join(sim, "extra.inc"), "Rsim n1 0 3k\n");
+  writeFileSync(join(models, "extra.inc"), "Rmod n2 0 4k\n");
+  writeFileSync(join(sim, "empty.inc"), "");
+  writeFileSync(
+    one,
+    [
+      "* multi",
+      ".include a.inc",
+      ".include ../models/extra.inc",
+      ".include empty.inc",
+      "R1 x 0 1k",
+      "* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); @VERSION(\"0.4\") }",
+      ".end",
+      "",
+    ].join("\n"),
+  );
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+  await page.evaluate(() => window.viewer.command("solve"));
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 120000 });
+  await page.locator("#tab-netlist").click();
+
+  // Multi-level click chain: one.sp -> a.inc -> extra.inc (sim/extra.inc).
+  await page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: /^a\.inc$/ }).click();
+  expect(await visibleSourceText(page)).toContain(".include extra.inc");
+  await expect(page.locator("#source-context .source-crumb")).toHaveCount(2);
+
+  await page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: "extra.inc" }).click();
+  expect(await visibleSourceText(page)).toContain("Rsim n1 0 3k");
+  expect(await visibleSourceText(page)).not.toContain("Rmod");
+  await expect(page.locator("#source-context button.source-crumb")).toHaveText([/one\.sp$/, "a.inc"]);
+  await expect(page.locator("#source-context .source-crumb.current")).toHaveText("sim/extra.inc");
+
+  // Step back one hop to a.inc, then back to one.sp.
+  await page.locator("#source-context button.source-crumb").nth(1).click();
+  await expect(page.locator("#netlist-file")).toHaveText(/a\.inc$/);
+  await expect(page.locator("#source-context button.source-crumb")).toHaveText([/one\.sp$/]);
+  await page.locator("#source-context button.source-crumb").first().click();
+  await expect(page.locator("#source-context")).toBeHidden();
+
+  // Same-name include in ../models/extra.inc gets its own text and disambiguated label.
+  await page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: "../models/extra.inc" }).click();
+  expect(await visibleSourceText(page)).toContain("Rmod n2 0 4k");
+  expect(await visibleSourceText(page)).not.toContain("Rsim");
+  await expect(page.locator("#source-context .source-crumb.current")).toHaveText("models/extra.inc");
+
+  // Genuinely empty include stays empty (not misclassified as missing or filled from another file).
+  await page.locator("#source-context button.source-crumb").first().click();
+  await page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: "empty.inc" }).click();
+  await expect(page.locator("#netlist-file")).toHaveText(/empty\.inc$/);
+  expect(await visibleSourceText(page)).toBe("");
+  expect(await page.evaluate(() => window.viewer.doc.files.find((f) => f.path === "empty.inc")?.text)).toBe("");
+
+  // Clicking Rsim and Rmod on canvas jumps to the exact file with the right include trail.
+  await viewer.click("Rsim");
+  expect(await visibleSourceText(page)).toContain("Rsim n1 0 3k");
+  await expect(page.locator("#source-context button.source-crumb")).toHaveText([/one\.sp$/, "a.inc"]);
+  await viewer.click("Rmod");
+  expect(await visibleSourceText(page)).toContain("Rmod n2 0 4k");
+  await expect(page.locator("#source-context button.source-crumb")).toHaveText([/one\.sp$/]);
+  await expect(page.locator("#source-context .source-crumb.current")).toHaveText("models/extra.inc");
+});
+
+test("Library explicit open still protects unsaved drafts while in-netlist .include stays in context and subcircuit Ctrl+E stays independent", async ({ page }) => {
+  server.kill();
+  const sim = join(work, "proj", "sim");
+  const one = join(sim, "one.sp");
+  writeFileSync(join(sim, "sub.inc"), "* cell lib\n.subckt cell a b\nRc a b 5k\n.ends\n");
+  writeFileSync(
+    one,
+    [
+      "* parent",
+      ".include sub.inc",
+      "X1 x 0 cell",
+      "R1 x 0 1k",
+      "* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); @VERSION(\"0.4\") }",
+      ".end",
+      "",
+    ].join("\n"),
+  );
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+
+  // Create an applied unsaved draft in one.sp.
+  await page.evaluate(() => window.viewer.command("toggle-edit"));
+  const area = page.locator("#source .editor:not([hidden]) textarea").first();
+  await area.fill(`${await area.inputValue()}* draft note\n`);
+  await page.locator("#apply-edits").click();
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+
+  // Ordinary .include click stays in one.sp context with no prompt and does not hijack Ctrl+E.
+  await page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: "sub.inc" }).click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  await expect(page.locator("#netlist-file")).toHaveText(/sub\.inc$/);
+  expect(await visibleSourceText(page)).toContain(".subckt cell a b");
+  await expect(page.locator("#up")).toBeHidden();
+  await expect(page.locator("#source-context")).toBeVisible();
+  await page.keyboard.press("Control+e");
+  await expect(page.locator("#netlist-file")).toHaveText(/sub\.inc$/);
+  await expect(page.locator("#source-context")).toBeVisible();
+
+  // Explicit Library open of sub.inc still triggers Changes Not Saved protection.
+  await page.locator("#tab-files").click();
+  await page.locator('.lib-group[data-group="files"] .pool-include').getByRole("button", { name: "Open sub.inc", exact: true }).click();
+  await expect(page.locator("dialog.dialog .dialog-title")).toHaveText("Changes Not Saved");
+  await page.locator("dialog.dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  expect((await page.evaluate(() => window.viewer.edits)).unsaved).toEqual(["one.sp"]);
+
+  // Return to Netlist, click back to one.sp via source trail, save the draft, and verify subcircuit descent + Ctrl+E stays separate.
+  await page.locator("#tab-netlist").click();
+  await page.locator("#source-context button.source-crumb").first().click();
+  await expect(page.locator("#netlist-file")).toHaveText(/one\.sp$/);
+  await expect(page.locator("#source-context")).toBeHidden();
+  await page.evaluate(() => window.viewer.command("save"));
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  await page.evaluate(async () => {
+    const o = window.viewer.doc.objects.findIndex((x) => x.kind === "instance" && x.name === "X1");
+    await (await import("./subcircuits.js")).descend(o);
+  });
+  await page.waitForFunction(() => !document.body.classList.contains("busy") && window.viewer.doc?.levels[0]?.title === "cell");
+  await expect(page.locator("#up")).toBeVisible();
+  // When viewing subcircuit cell's own defining file, the include trail stays hidden.
+  await expect(page.locator("#source-context")).toBeHidden();
+  await page.keyboard.press("Control+e");
+  await page.waitForFunction(() => !document.body.classList.contains("busy") && window.viewer.doc?.file === "one.sp");
+  await expect(page.locator("#level-name")).toHaveText("one.sp");
+});
+
+test("Discard Changes button and Ctrl+Shift+Backspace revert unapplied edits while keeping applied drafts, Solve preview, and disk-conflict baseline", async ({ page, viewer }) => {
+  server.kill();
+  const sim = join(work, "proj", "sim");
+  const one = join(sim, "one.sp");
+  const extra = join(sim, "extra.inc");
+  writeFileSync(
+    one,
+    [
+      "* one",
+      ".include extra.inc",
+      "R1 x 0 1k",
+      "* @RNL(type=\"header\") { @USE-PACKAGE(name=\"rnl-std-all\", version=\"0.4\"); @VERSION(\"0.4\") }",
+      ".end",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(extra, "R22 y 0 21k\n");
+  ({ child: server, base, address } = await start(one));
+  await open(page);
+
+  // Create applied unsaved drafts in both one.sp and extra.inc.
+  await page.keyboard.press("Control+q");
+  const oneArea = page.locator("#source .editor:not([hidden]) textarea").first();
+  await expect(oneArea).toBeVisible();
+  await expect(page.locator("#discard-edits")).toBeVisible();
+  await oneArea.fill((await oneArea.inputValue()).replace("R1 x 0 1k", "R1 x 0 11k"));
+  await page.keyboard.press("Control+Enter");
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+
+  await page.locator("#source .file:not([hidden]) .include-link").filter({ hasText: "extra.inc" }).click();
+  await expect(page.locator("#netlist-file")).toHaveText(/extra\.inc$/);
+  await page.keyboard.press("Control+q");
+  const extraArea = page.locator("#source .editor:not([hidden]) textarea").first();
+  await extraArea.fill("R22 y 0 25k\n");
+  await page.keyboard.press("Control+Enter");
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  await page.locator("#source-context button.source-crumb").first().click();
+  await expect(page.locator("#netlist-file")).toHaveText(/one\.sp$/);
+
+  // Enter Solve preview so both resistors are drawn on canvas with applied unsaved drafts.
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 120000 });
+  await page.locator("#tab-netlist").click();
+
+  // Enter edit mode without changes: clicking Discard Changes exits immediately without prompt and keeps Solve preview.
+  await page.keyboard.press("Control+q");
+  await expect(page.locator("#discard-edits")).toBeVisible();
+  await page.locator("#discard-edits").click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  await expect(page.locator("#source .editor")).toHaveCount(0);
+  await expect(page.locator("#preview-badge")).toBeVisible();
+
+  // Re-enter edit mode, edit both one.sp and extra.inc, cancel via Escape, then discard via Ctrl+Shift+Backspace.
+  await page.keyboard.press("Control+q");
+  const editOne = page.locator("#source .editor:not([hidden]) textarea").first();
+  await editOne.fill((await editOne.inputValue()).replace("R1 x 0 11k", "R1 x 0 999k"));
+  await viewer.click("R22");
+  await expect(page.locator("#netlist-file")).toHaveText(/extra\.inc$/);
+  const editExtra = page.locator("#source .editor:not([hidden]) textarea").first();
+  await editExtra.fill("R22 y 0 888k\n");
+
+  await page.locator("#discard-edits").click();
+  await expect(page.locator("dialog.dialog .dialog-title")).toHaveText("Discard Changes");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  expect(await editExtra.inputValue()).toBe("R22 y 0 888k\n");
+
+  await editExtra.focus();
+  await page.keyboard.press("Control+Shift+Backspace");
+  await expect(page.locator("dialog.dialog .dialog-title")).toHaveText("Discard Changes");
+  await page.locator("dialog.dialog").getByRole("button", { name: "Discard Changes", exact: true }).click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  await expect(page.locator("#source .editor")).toHaveCount(0);
+  await expect(page.locator("#preview-badge")).toBeVisible();
+
+  // Both files keep their previously applied unsaved drafts (never reset to disk 1k/21k or left at 999k/888k).
+  expect(await visibleSourceText(page)).toContain("R22 y 0 25k");
+  expect(await visibleSourceText(page)).not.toContain("888k");
+  await page.locator("#source-context button.source-crumb").first().click();
+  expect(await visibleSourceText(page)).toContain("R1 x 0 11k");
+  expect(await visibleSourceText(page)).not.toContain("999k");
+  expect(await page.evaluate(() => ({ unsaved: window.viewer.edits.unsaved.slice().sort(), unapplied: window.viewer.edits.unapplied }))).toEqual({
+    unsaved: ["extra.inc", "one.sp"],
+    unapplied: [],
+  });
+
+  // External disk change still triggers File Changed on Disk conflict protection, and Cancel leaves applied drafts intact.
+  writeFileSync(extra, "R22 y 0 77k\n");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("dialog.dialog .dialog-title")).toHaveText("File Changed on Disk");
+  await page.locator("dialog.dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  expect(readFileSync(extra, "utf8")).toBe("R22 y 0 77k\n");
+  expect((await page.evaluate(() => window.viewer.edits)).unsaved.sort()).toEqual(["extra.inc", "one.sp"]);
 });

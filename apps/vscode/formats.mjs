@@ -26,9 +26,11 @@ export function viewerSuffixes(formats) {
 
 /** What package.json says of them: the selector of the custom editor, and the `when` of the menus. */
 export function manifestParts(suffixes) {
+  // Offer the editor for library names without associating it with JSON in general.
+  const libraries = ["rnl.lib.json", "?*.rnl.lib.json", "rnl-library.json"];
   return {
-    selector: suffixes.map((s) => ({ filenamePattern: `*.${s}` })),
-    when: `resourceExtname =~ /^\\.(${suffixes.join("|")})$/i`,
+    selector: [...suffixes.map((s) => `*.${s}`), ...libraries].map((filenamePattern) => ({ filenamePattern })),
+    when: `(resourceExtname =~ /^\\.(${suffixes.join("|")})$/i || resourceFilename =~ /^(rnl-library|(.+\\.)?rnl\\.lib)\\.json$/i)`,
   };
 }
 
@@ -61,7 +63,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const text = `${JSON.stringify(next, null, 2)}\n`;
   if (write) {
     writeFileSync(file, text);
-    console.log(`package.json names ${next.contributes.customEditors[0].selector.length} suffixes`);
+    console.log(`package.json names ${next.contributes.customEditors[0].selector.length} file patterns`);
   } else if (text !== readFileSync(file, "utf8").replace(/\r\n/g, "\n")) {
     console.error("package.json does not name the suffixes the core lists: run node apps/vscode/formats.mjs --write");
     process.exit(1);

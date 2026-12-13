@@ -22,8 +22,9 @@ import { ask, choose, inform, modal } from "../dialog.js";
 import { libraryZip } from "../zip.js";
 import { chooseEntry, sayListedInPart } from "../incoming.js";
 import { openWebWindow, receiveWebSession } from "../window-session.js";
+import { includeStd } from "../standard-package.js";
 import { load } from "../util.js";
-import { sourcePath } from "../source-path.js";
+import { restorePreviewTexts, sourcePath } from "../source-path.js";
 import { entrySource } from "../visit-source.js";
 import { unitOf, withUnit } from "../units.js";
 import { outdatedLayouts } from "../state.js";
@@ -93,6 +94,7 @@ let lastSolved = null;
  * the local program's service and the development server's (`rnl preview --request`) give alike.
  */
 function solvedBy(request, read, answer) {
+  restorePreviewTexts(answer.document, null, answer.files, read.files);
   lastSolved = { request: { ...request, files: read.files }, written: answer.files ?? {}, copy: answer.copy };
   return answer;
 }
@@ -104,7 +106,21 @@ export function solvedCopySnapshot() {
   const files = [...new Set([...Object.keys(written), ...copy.read])].map((path) => ({
     path, written: Object.hasOwn(written, path), text: written[path] ?? request.files[path] ?? null,
   }));
-  return { entry: copy.entry, files };
+  async function prepare() {
+    const output = await preparedCopy(request, written, files.some(f => f.path === request.entry));
+    return { entry: copy.entry, files: files.map(f => Object.hasOwn(output, f.path)
+      ? { ...f, written: true, text: output[f.path] } : f) };
+  }
+  return { entry: copy.entry, files, prepare };
+}
+
+// Solving only an included level may leave the entry untouched. Pin its dependency
+// only when saving a copy, without extending the set of edits Apply accepts.
+async function preparedCopy(request, written, includesEntry) {
+  if (!request.include_std || !includesEntry) return written;
+  const files = { ...request.files, ...written };
+  const entry = await (await someCore()).prepareSave({ ...request, files });
+  return entry === files[request.entry] ? written : { ...written, [request.entry]: entry };
 }
 let solving = null; // the AbortController of the solve under way
 let solverWorker = null; // the Worker of the solver in the browser, once a call has started it
@@ -231,7 +247,7 @@ const primed = new WeakSet();
 // the stamps of each Library snapshot (file-results.js libraryStamps), made once
 const stamped = new WeakMap();
 /** The options of a request that change a reading, as the key of one kept has them (file-reading.js). */
-const READING_OPTIONS = ["svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "library_prefix", "formats", "dialect", "bindings", "leaves", "ignore_circuit"];
+const READING_OPTIONS = ["svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "include_std", "library_prefix", "formats", "dialect", "bindings", "leaves", "ignore_circuit"];
 // The files the core asked for that readers of an entry found, by the entry's path. A reader reads them before its first
 // request, so that a reading is not made twice: once without them, which the core answers by naming them, and once with
 // them (the package files a header names by `path`, which no outline lists). Only the paths are kept: each reader reads
@@ -320,6 +336,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   }
   // flylines and the layout hints are asked for, not left to the core's default: View > Show Flylines hides the flylines (flylines.js), and the problems list has the hints (problems.js)
   const request = { entry: entry.path, files, pool, package_dirs: [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
+    include_std: includeStd(),
     auto_include: load("auto-include", true) === true, library_prefix: source.fromPool ? "" : "/<pool>",
     formats: requestFormats(source.url ? new URL(source.url).origin : null, poolPath),
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
@@ -380,6 +397,7 @@ function solveFiles(request, edits) {
   }
   return {
     entry: request.entry, files, pool: request.pool ?? [], package_dirs: request.package_dirs ?? [], search_paths: request.search_paths ?? [],
+    include_std: request.include_std,
     auto_include: request.auto_include === true, library_prefix: request.library_prefix ?? "", library_edits: libraryEdits,
     formats: request.formats ?? {},
     // a unit of a library read in place: the names it binds, as its build had them (units.js)
@@ -820,6 +838,14 @@ async function openFiles(files) {
   if (files.length === 0) return null;
   const all = new Map(files.map((f) => [`/${f.name}`, () => f]));
   const entry = await chooseEntry(all.keys(), { label: (p) => within(p, "") });
+  return chosenSource(all, entry);
+}
+
+async function chosenSource(all, entry) {
+  if (entry && /\.json$/i.test(entry)) {
+    const { openBrowserManifest } = await import("../library-open.js");
+    if (await openBrowserManifest(await all.get(entry)())) return null;
+  }
   return entry && filesSource(all, entry);
 }
 
@@ -924,7 +950,7 @@ const includeInput = embed ? null : input("include-input", false);
 // a project's archive, and a manifest of links: one file each, opened only through their commands
 const projectInput = embed ? null : input("project-input", false, ".zip,application/zip");
 const manifestInput = embed ? null : input("manifest-input", false, ".json,application/json");
-// the folder of a library read in place, opened only through File > Open Library Folder
+// the folder of a library read in place, chosen directly or after opening its manifest
 const libraryInput = embed ? null : input("library-input", true, null, true);
 let waiting = null; // resolves the chooser shown with the files chosen
 
@@ -1041,7 +1067,7 @@ async function dropped(entries, files) {
   const folder = folders.length === 0 ? null : entries.length === 1 ? folders[0].name : "";
   const dir = entries.length === 1 && folder ? `/${folder}` : "";
   const entry = await chooseEntry(all.keys(), { folder, label: (p) => within(p, dir) });
-  return entry && filesSource(all, entry);
+  return chosenSource(all, entry);
 }
 
 /** Add the files of a dropped entry, a file or a folder, by their paths (`fullPath`). */
@@ -1126,7 +1152,17 @@ export default {
   oldViewer: "page",
   // the core's parse formats, the one it detects for a Library file the document shown does not read,
   // and the key a choice is kept by: the address of a file a server served, else its path
-  formats: async () => (await (await someCore()).formats({ formats: {} })).list,
+  async formats() {
+    const { list } = await (await someCore()).formats({ formats: {} });
+    // HTML accept takes suffixes, not literal basenames. Keep multiple selection and
+    // the browser's All files escape for rnl.lib.json, rnl-library.json and custom names.
+    if (fileInput) {
+      const suffixes = new Set(list.flatMap((f) => f.listed ?? []));
+      suffixes.add("rnl.lib.json");
+      fileInput.accept = [...suffixes].map((s) => `.${s}`).join(",");
+    }
+    return list;
+  },
   async detectFormat(path) {
     await poolReady;
     const text = poolTexts.get(path);
@@ -1359,7 +1395,7 @@ export default {
         return worker;
       })());
       // the settings the host document is read with besides the texts (`cachedFor`)
-      const cacheKey = JSON.stringify([entry.path, request.formats, request.dialect ?? null, request.auto_include, request.library_prefix, request.pool, request.package_dirs, request.search_paths,
+      const cacheKey = JSON.stringify([entry.path, request.formats, request.dialect ?? null, request.auto_include, request.include_std, request.library_prefix, request.pool, request.package_dirs, request.search_paths,
         request.bindings ?? null, request.leaves ?? null, request.ignore_circuit === true]);
       const asking = (name) => async (r) => {
         stopped();
@@ -1593,8 +1629,9 @@ export default {
      */
     async saveSolved() {
       if (!lastSolved) throw "solve the netlist first: there is no solve to save";
-      const { request, written } = lastSolved;
-      const read = Object.keys(request.files).filter((path) => !request.pool.includes(path) || written[path] !== undefined);
+      const { request, written: solved } = lastSolved;
+      const read = Object.keys(request.files).filter((path) => !request.pool.includes(path) || solved[path] !== undefined);
+      const written = await preparedCopy(request, solved, read.includes(request.entry));
       const name = request.entry.split("/").pop();
       const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
       if (read.length === 1 && read[0] === request.entry) {
@@ -1623,6 +1660,18 @@ export default {
       primed.add(lastBuilt);
     }
     return core.drawings({ drawings: { level, items, names } });
+  },
+  // Prepare the entry, even when another file of its document is on screen. Keep the
+  // snapshot over disk and supply dependencies collected while reading the document.
+  async prepareSave({ source, doc, file, edits }) {
+    const { request } = await prepare(source, edits);
+    const files = { ...builtRequests.get(doc)?.files, ...request.files };
+    for (const f of doc.files) {
+      const path = sourcePath(doc, f);
+      if (f.text != null && !path.startsWith("<")) files[path] ??= f.text;
+    }
+    files[request.entry] = file.text;
+    return (await someCore()).prepareSave({ ...request, files, include_std: true });
   },
   /**
    * One change to the comment records of `file`, a file of `doc` as it names it (comment-files.js `writeComment`): the

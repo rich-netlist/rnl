@@ -30,6 +30,32 @@ pub struct Reading<'a> {
     pub options: &'a Options,
 }
 
+/// Prepare the entry's exact source snapshot for an explicit save. This neither replaces
+/// records nor writes a file. Resolve the package against the edited workspace, since the
+/// user may have changed a header or a top-level include since the last build.
+pub fn prepare_save(reading: &Reading, files: &dyn Provider) -> Result<String, Failure> {
+    let path = normalize(reading.entry);
+    let text = files.read(&path).ok_or_else(|| Failure::Unreadable(format!("cannot read {path}")))?;
+    if !reading.options.include_std || !reading.options.std {
+        return Ok(text);
+    }
+    let options = Options { generated: true, problems: false, ..reading.options.clone() };
+    let read = rnl_view::interpret_with(reading.entry, reading.dialect, reading.formats, files, &options)
+        .map_err(Failure::Unreadable)?;
+    persist_standard(&read, text)
+}
+
+fn persist_standard(read: &rnl_runtime::Interpretation, text: String) -> Result<String, Failure> {
+    let Some(version) = &read.included_standard else { return Ok(text) };
+    let saved = rnl_runtime::writeback::with_standard_package(&read.doc, &text, version);
+    if saved == text {
+        return Err(Failure::Unreadable(
+            "cannot write the standard-package reference into the main header (16.3)".into(),
+        ));
+    }
+    Ok(saved)
+}
+
 /// The new text of the file that holds a level.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replacement {
@@ -102,15 +128,7 @@ pub fn replace_records(
     let mut text = done.text;
     if options.include_std && path == normalize(&doc.main().path) {
         let read = reread(&text).map_err(Failure::Unreadable)?;
-        if let Some(version) = read.included_standard {
-            let saved = rnl_runtime::writeback::with_standard_package(&read.doc, &text, &version);
-            if saved == text {
-                return Err(Failure::Unreadable(
-                    "cannot write the standard-package reference into the main header (16.3)".into(),
-                ));
-            }
-            text = saved;
-        }
+        text = persist_standard(&read, text)?;
     }
     Ok(Replacement { path, text, removed: done.removed, added: done.added })
 }

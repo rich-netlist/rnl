@@ -256,6 +256,10 @@ A request with a `path_listing` field and no `entry`, `{"path_listing": {"dir": 
 
 `core.js` and `client.js` give it as `pathListing(dir, paths, subfolders)`. The worker sends it no package files.
 
+### Preparing an edited main file for saving
+
+`prepareSave(request)` on the core or its Worker takes a build request with the edited entry text and its dependencies. The JSON operation is `prepare_save: true` and its response is `{ prepared: string }`. It returns the entry text with the reference selected by `include_std` written into the header (16.3), or the unchanged text if none was added. It performs no I/O. Keep the original text for disk conflict checks. Use this operation only when saving the main file, never to promote an included file to an entry.
+
 ## JavaScript modules
 
 ES modules in [`js/`](js/), with no dependencies. They keep to the browser baseline of decision 0008, Chromium 109 and Safari 16, and run in module Workers and in Node 18 or later.

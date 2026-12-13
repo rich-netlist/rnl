@@ -115,6 +115,8 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     if (options.bound) bindings.set(d, options.bound);
     await progress.stage(options.oneLine ? "reading" : "displaying");
     if (operation.signal.aborted) return;
+    // A solved preview only becomes an edit once this exact rebuild has succeeded and still owns the page.
+    options.acceptSolution?.(d);
     lastSource = source;
     // a visit from the preview of a solve back to the file solved shows the preview again (solve.js)
     const preview = previewOnOpen(source, d, { navigation, edited, fresh });
