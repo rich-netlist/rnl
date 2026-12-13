@@ -6,7 +6,7 @@ The core of [RNL](https://github.com/rich-netlist/rnl), the Rich Netlist, as Web
 - the editor interface's snapshot;
 - the netlist with an edit's operations written into it.
 
-It is the same core as the `rnl` command and the desktop viewer, and gives the Documents they give. It reads the language 0.4 alone, and bundles only the standard packages, the series 0.4 (including `alias-zh`); core 0.5.7 reads files of 0.2 and 0.3 and converts them to 0.4. Other packages must be supplied explicitly. Starting with the next npm version after 0.1.0-preview.14, optional package files are distributed by the [public package catalog](https://rich-netlist.github.io/rnl-packages/catalog.json), rather than the npm tarball. Published preview.14 is unchanged.
+It is the same core as the `rnl` command and the desktop viewer, and gives the Documents they give. It reads the language 0.4 alone, and bundles only the standard packages, the series 0.4 (including `alias-zh`); core 0.5.7 reads files of 0.2 and 0.3 and converts them to 0.4. Other packages must be supplied explicitly. The [public package catalog](https://rich-netlist.github.io/rnl-packages/catalog.json) distributes optional packages separately.
 
 ## Install
 
@@ -32,6 +32,23 @@ core.terminate();
 ```
 
 `@rich-netlist/runtime/core` loads the module in the calling thread instead, and `@rich-netlist/runtime/worker` is the Worker itself. The requests, the Document, the snapshot and the catalog are declared in the package's TypeScript files. The [binding's README](https://github.com/rich-netlist/rnl/tree/main/bindings/runtime-wasm#readme) describes the requests, `collect` for a frontend's own file access, and `decodeText`.
+
+## Standard packages and saved files
+
+To draw a plain netlist with the standard collection, pass `include_std: true`
+to the build request. This setting defaults to false in the runtime and CLI.
+The Viewer enables it by default. An explicit choice in the netlist takes precedence.
+
+When saving the entry, pass the same request with the current texts of the entry
+and its dependencies to `await core.prepareSave(request)`. It returns the entry
+text with the selected package reference if needed. The caller writes the result.
+Keep the original entry when saving only an included file.
+
+Use `core.commentFile(source, dialect)` to create comment file text,
+`core.editComments(request)` to change a comment and
+`core.pathListing(dir, paths, subfolders)` to list files in a package search folder.
+See the [runtime API](https://github.com/rich-netlist/rnl/tree/main/bindings/runtime-wasm#readme)
+for the request and response types.
 
 ## Inspection overlays
 
@@ -186,10 +203,10 @@ const solver = await loadSolver(bytes);
 const answer = solver.solve({ entry: "/top.sp", files, solver_config: 'limit="time",seconds=10' }, (event) => {
   // progress events; return false to cancel
 });
-// answer is { document, report, files }, { cancelled: true } or { error }
+// answer is { document, report, files, copy }, { cancelled: true } or { error }
 ```
 
-`files` in the answer holds the texts the solve wrote, by the paths of the request. With `respace: true` the request spaces a solved drawing again and searches nothing. The [solver binding's README](https://github.com/rich-netlist/rnl/tree/main/bindings/solver-wasm#readme) describes the request, the answer, the clock and cancelling. Terminating the Worker cancels at once.
+`files` in the answer holds the texts the solve wrote, by the paths of the request. `copy.entry` names the entry and `copy.read` lists the netlists read, including unchanged dependencies. With `respace: true` the request spaces a solved drawing again and searches nothing. The [solver binding's README](https://github.com/rich-netlist/rnl/tree/main/bindings/solver-wasm#readme) describes the request, the answer, the clock and cancelling. Terminating the Worker cancels at once.
 
 ## Vite
 
@@ -207,10 +224,10 @@ The npm package and CLI share the root workspace version, released together by `
 Viewer and language-standard versions are independent. Versions 0.x may change requests,
 Documents and snapshots. Historical `runtime-v0.1.0-preview.N` tags published npm-only
 previews (through preview.15); that trigger is retired and those versions remain unchanged.
-The first core version and npm dist-tag (`next` or `latest`) are pending the user's decision.
-A bare install follows npm's `latest`, which may still point to an older preview; use an exact
-version until the release decision is applied. See [release procedures](../../docs/releases.md)
-for CI, trusted publishing and partial-publication recovery.
+A bare install follows npm's `latest`. Pin an exact version for reproducible builds.
+For the last release that reads RNL 0.2 and 0.3, use `@rich-netlist/runtime@legacy-0.3`
+(0.5.7). See [release procedures](https://github.com/rich-netlist/rnl/blob/main/docs/releases.md)
+for CI, trusted publishing and recovery after a partial release.
 
 ## License
 
