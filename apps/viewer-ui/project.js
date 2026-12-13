@@ -13,13 +13,14 @@ import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
-import { projectReading, reviewProject, verifyReading } from "./project-review.js";
+import { expandBindings, projectReading, reviewProject, verifyReading } from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { fileFormats } from "./formats.js";
 import { includeStd } from "./standard-package.js";
 import { textHash } from "./file-results.js";
+import { unitOf } from "./units.js";
 import { load } from "./util.js";
 import { entrySource } from "./visit-source.js";
 import { archiveNames, libraryZip, projectPaths, readZip } from "./zip.js";
@@ -144,6 +145,8 @@ async function draftContents() {
   const outline = saved.doc?.outline;
   if (outline) {
     const names = new Map(contents.entries.map(e => [e.path, e.name]));
+    const unit = unitOf(saved.source) ?? unitOf(saved.sourceOwner);
+    if (unit) contents.unit = { ...unit, names };
     contents.expected = projectReading(outline, (f, i) => {
       if (!i) return contents.entry;
       const path = canonical(sourcePath(outline, f));
@@ -289,11 +292,19 @@ async function prepareArchive(contents, writeDisplay) {
     const root = "/project/";
     const members = new Map(files.map(f => [f.member, f.bytes]));
     const read = await loadManifest(manifest, { root, limits: shell.projectLimits, readFile: name => members.get(name) });
-    const outline = await shell.projectOutline(read, { autoInclude: read.settings.autoInclude, includeStd: contents.standard });
-    verifyReading(contents.expected, projectReading(outline, f => {
-      const path = canonical(sourcePath(outline, f));
-      return path.startsWith(root) ? path.slice(root.length) : path;
-    }));
+    async function reading(source, autoInclude) {
+      const outline = await shell.projectOutline(source, { autoInclude, includeStd: contents.standard });
+      return projectReading(outline, f => {
+        const path = canonical(sourcePath(outline, f));
+        return path.startsWith(root) ? path.slice(root.length) : path;
+      });
+    }
+    const after = await reading(read, read.settings.autoInclude);
+    // Do not let the flattened pool supply a namesake as proof of its own
+    // identity. Read a bound unit as an entry, with explicit includes only.
+    const expected = contents.unit ? await expandBindings(contents.expected, after, contents.unit,
+      name => reading({ ...read, entry: root + name }, false)) : contents.expected;
+    verifyReading(expected, after);
   }
   return { name: contents.name, files, manifest };
 }

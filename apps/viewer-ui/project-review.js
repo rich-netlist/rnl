@@ -11,25 +11,77 @@ export function projectReading(outline, nameOf) {
   const names = outline.files.map(nameOf);
   const files = new Map();
   for (const [i, file] of outline.files.entries()) {
-    const links = new Map();
+    const links = new Map(), calls = new Map(), definitions = [];
     for (const { line, file: target } of file.includes) links.set(`include:${line}`, names[target]);
     for (const [position, index] of file.levels.entries()) {
       const level = outline.levels[index];
+      if (level.kind === "subckt") definitions.push(level);
       for (const call of level.calls) {
-        if (call.level == null) continue;
-        const target = outline.levels[call.level];
-        links.set(`call:${position}:${call.master}`, names[target.file]);
+        const key = `call:${position}:${call.master}`;
+        const target = call.level == null ? null : outline.levels[call.level];
+        calls.set(key, { master: call.master, target });
+        if (target) links.set(key, names[target.file]);
       }
     }
-    files.set(names[i], { hash: file.text_hash, format: file.format, links });
+    files.set(names[i], { hash: file.text_hash, format: file.format, links, calls, definitions });
   }
   return files;
 }
 
-export function verifyReading(before, after) {
-  function changed(path) {
-    throw new Error(`${path}: ${m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.")}`);
+function changed(path) {
+  throw new Error(`${path}: ${m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.")}`);
+}
+
+function redirected(actual, expected) {
+  throw new Error(m`Reopening this project would use ${actual} instead of ${expected}. Check the selected files and try again.`);
+}
+
+const fold = name => name.replace(/[A-Z]/g, c => c.toLowerCase());
+function named(items, name, format) {
+  const exact = items.filter(item => item.name === name);
+  const matches = exact.length || format !== "spice" ? exact : items.filter(item => fold(item.name) === fold(name));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+// A format-2 unit reads its bindings as interfaces, not local levels. A
+// format-1 project can instead find a visited unit through Auto Include.
+// Expand only those calls, from independent readings of the selected bytes.
+// Keep the original graph intact for a retry with a different selection.
+export async function expandBindings(before, after, unit, readUnit) {
+  const expanded = new Map();
+  const pending = new Map([[unit.id, before]]);
+  for (const [id, reading] of pending) {
+    const uses = unit.library.units.get(id).uses;
+    for (const [path, file] of reading) {
+      const links = new Map(file.links);
+      const reopened = after.get(path);
+      for (const [key, { master }] of file.calls) {
+        const actual = reopened?.links.get(key);
+        if (!actual) continue;
+        const use = named(uses, master, file.format);
+        if (!use) continue;
+        const expected = unit.names.get(unit.library.entryPath(use.unit));
+        if (!expected) changed(actual);
+        if (actual !== expected) redirected(actual, expected);
+        if (!pending.has(use.unit)) pending.set(use.unit, await readUnit(expected));
+        const entry = pending.get(use.unit).get(expected);
+        const target = reopened.calls.get(key).target;
+        const definition = entry && named(entry.definitions.map(level => ({ name: level.title, level })),
+          use.definition, entry.format)?.level;
+        if (!definition || target.kind !== "subckt" || definition.title !== target.title ||
+            definition.lines?.[0] !== target.lines?.[0]) changed(expected);
+        links.set(key, expected);
+      }
+      const prior = expanded.get(path);
+      if (prior && (prior.hash !== file.hash || prior.format !== file.format ||
+          prior.links.size !== links.size || [...links].some(([key, name]) => prior.links.get(key) !== name))) changed(path);
+      expanded.set(path, { ...file, links });
+    }
   }
+  return expanded;
+}
+
+export function verifyReading(before, after) {
   // A second copy can be harmless. Its decoded text, dialect and every
   // downstream resolution must agree, not just its basename or its bytes.
   const replaced = new Set(), replacements = new Set();
@@ -52,7 +104,7 @@ export function verifyReading(before, after) {
           replacements.add(actual);
           continue;
         }
-        throw new Error(m`Reopening this project would use ${actual} instead of ${expected}. Check the selected files and try again.`);
+        redirected(actual, expected);
       }
     }
   }

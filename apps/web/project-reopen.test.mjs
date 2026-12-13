@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectReading, verifyReading } from "../viewer-ui/project-review.js";
+import { expandBindings, projectReading, verifyReading } from "../viewer-ui/project-review.js";
+import { libraryOf } from "../viewer-ui/units.js";
 
 // Both possible destinations are in the archive and even in the reading.
 // Comparing membership or just the entry's immediate includes cannot tell them apart.
@@ -16,6 +17,68 @@ function outline() {
 }
 
 const read = data => projectReading(data, f => f.path);
+
+function libraryCase() {
+  const library = libraryOf({ format: 2, entries: ["tb"], units: {
+    tb: { dir: "tb", entry: "main.sp", uses: { cell: "b" } },
+    b: { dir: "b", entry: "cell.sp", definitions: ["cell"], uses: { leaf: "c" } },
+    c: { dir: "c", entry: "leaf.sp", definitions: ["leaf"] },
+  } }, "/lib");
+  const paths = ["tb/main.sp", "b/cell.sp", "c/leaf.sp"];
+  const unit = { library, id: "tb", names: new Map(paths.map(path => ["/lib/" + path, path])) };
+  // Standalone unit readings have no local target for a bound call.
+  function graph(from, size) {
+    const files = paths.slice(from, from + size).map((path, file) => ({
+      path, format: "spice", text_hash: path, includes: [], levels: [file],
+    }));
+    const levels = files.map((_, file) => {
+      const i = from + file;
+      const calls = i === 2 ? [] : [{ master: i ? "leaf" : "cell", level: files[file + 1] ? file + 1 : null }];
+      return { kind: i ? "subckt" : "file", title: i === 1 ? "cell" : "leaf", lines: [2, 4], file, calls };
+    });
+    return { files, levels };
+  }
+  const before = read(graph(0, 1));
+  const check = async data => {
+    const after = read(data);
+    const expanded = await expandBindings(before, after, unit, async path => read(graph(paths.indexOf(path), 1)));
+    verifyReading(expanded, after);
+  };
+  return { before, check, graph };
+}
+
+test("visited bindings can reopen as local definitions without mutating the graph on retry", async () => {
+  const { before, check, graph } = libraryCase();
+  await check(graph(0, 3));
+  await check(graph(0, 1));
+  assert.equal(before.size, 1);
+  assert.equal(before.get("tb/main.sp").links.size, 0);
+});
+
+test("an unresolved call without a matching use cannot adopt a new local target", async () => {
+  const { before, check, graph } = libraryCase();
+  const data = graph(0, 2);
+  data.levels[0].calls.push({ master: "unknown", level: 1 });
+  before.get("tb/main.sp").calls.set("call:0:unknown", { master: "unknown", target: null });
+  await assert.rejects(check(data), /b\/cell.sp/);
+});
+
+test("a bound definition must keep its path, definition, format, text and downstream unit", async () => {
+  const { check, graph } = libraryCase();
+  for (const change of [
+    o => { o.files[1].path = "other/cell.sp"; },
+    o => { o.levels[1].title = "other"; },
+    o => { o.levels[1].lines = [8, 10]; },
+    o => { o.files[1].format = "spectre"; },
+    o => { o.files[1].text_hash = "changed"; },
+    o => { o.files[2].path = "wrong/leaf.sp"; },
+    o => { o.files[2].text_hash = "changed"; },
+  ]) {
+    const data = graph(0, 3);
+    change(data);
+    await assert.rejects(check(data), /b\/cell.sp|c\/leaf.sp/);
+  }
+});
 
 test("a namesake can take over only with the same text, format and downstream resolutions", () => {
   const original = outline(), copy = outline();
