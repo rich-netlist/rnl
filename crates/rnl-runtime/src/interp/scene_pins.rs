@@ -342,26 +342,7 @@ impl Interp<'_> {
         phase: usize,
         site: Option<&Ctx>,
     ) -> Vec<InputMember> {
-        if self.is_empty_node(object) {
-            return Vec::new();
-        }
-        if !self.is_set(object) && !self.is_set(self.scene_value(object)) {
-            return vec![InputMember::plain(object)];
-        }
-        let mut out = Vec::new();
-        for member in self.flatten_inputs(scene, object, phase, site) {
-            let value = self.scene_value(member.object);
-            if value != member.object && self.is_set(value) {
-                for mut child in self.scene_input_members_at(scene, value, phase, site) {
-                    child.depend_on(&member.dependencies);
-                    child.depend_on(&[member.object]);
-                    out.push(child);
-                }
-            } else {
-                out.push(member);
-            }
-        }
-        out
+        self.scene_input_members_iter(scene, object, phase, site)
     }
 
     /// Only the symbol-dependent input kinds need this later check. Ordinary terminals keep

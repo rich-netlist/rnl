@@ -357,3 +357,48 @@ fn an_add_to_written_above_with_recursive_true_makes_the_set_reach_the_levels_be
     assert_eq!(r.unplaced[0], ["#R3", "#X0", "#X1"]);
     assert!(r.unplaced[1].is_empty() && r.unplaced[2].is_empty(), "R1 of each subcircuit is placed: {:?}", r.unplaced);
 }
+
+#[test]
+fn iterative_set_parsing_and_chained_selection_evaluation_run_on_a_small_stack() {
+    let parse_thread = std::thread::Builder::new().name("iterative_set_parse".into()).stack_size(256 << 10);
+    if let Err(e) = parse_thread
+        .spawn(|| {
+            let depth = rnl_runtime::syntax::NESTING_LIMIT;
+            let text = format!("@RNL {{ %s = {}#R1{} }}", "{ ".repeat(depth), " }".repeat(depth));
+            let ast = rnl_runtime::syntax::parse_record(&text);
+            assert!(ast.error.is_none(), "{:?}", ast.error);
+            let body = ast.body.as_ref().unwrap();
+            assert_eq!(body.members.len(), 1);
+            assert!(body.members[0].error.is_none(), "{:?}", body.members[0].error);
+        })
+        .unwrap()
+        .join()
+    {
+        std::panic::resume_unwind(e);
+    }
+
+    // Chained SELECT-*, UNION and ADD-TO/REMOVE-FROM sets evaluate iteratively rather than
+    // recursing once per link on the native call stack.
+    let eval_thread = std::thread::Builder::new().name("iterative_selection_chain".into()).stack_size(1 << 20);
+    if let Err(e) = eval_thread
+        .spawn(|| {
+            let n = 80;
+            let mut s = String::from("%s0 = # @SELECT-INSTANCE(name=\"R*\"); ");
+            for k in 0..n {
+                match k % 3 {
+                    0 => s.push_str(&format!("%s{} = %s{k} @SELECT-INSTANCE(name=\"R*\"); ", k + 1)),
+                    1 => s.push_str(&format!("%s{} = {{%s{k}}} @UNION; ", k + 1)),
+                    _ => s.push_str(&format!("%s{} = {{}}; %s{k} @ADD-TO %s{}; ", k + 1, k + 1)),
+                }
+            }
+            s.push_str(&format!("# @SELECT-INSTANCE(name=\"R3\") => @REMOVE-FROM %s{n}; %s{n} @PLACE(0, 0)"));
+            let r = interpret_main(&s);
+            assert!(r.errors.is_empty(), "{:?}", r.errors);
+            assert_eq!(r.unplaced[0], ["#R3"]);
+        })
+        .unwrap()
+        .join()
+    {
+        std::panic::resume_unwind(e);
+    }
+}

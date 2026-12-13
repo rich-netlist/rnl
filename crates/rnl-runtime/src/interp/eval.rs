@@ -863,26 +863,8 @@ impl<'p> Interp<'p> {
         let mkey = MemberKey::M { unit: u, rec: rec.unwrap_or(usize::MAX), k, embedded };
         let skey = (mkey.clone(), scene);
         if header.languages != crate::host::language::Languages::ALL {
-            let defines = m.segments.iter().any(|seg| {
-                seg.call.as_ref().is_some_and(|call| {
-                    matches!(
-                        self.kw(&call.kw, self.text_unit(u, rec)).as_str(),
-                        "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE"
-                    )
-                })
-            });
-            if !defines {
-                match scene {
-                    Some(s) if !header.languages.overlaps(self.doc.level_languages(self.scenes[s].level)) => {
-                        self.memo.insert(skey, Memo::Language);
-                        return Err(Stop::Language);
-                    }
-                    None => {
-                        self.rules.insert(MemberKey::M { unit: u, rec: rec.unwrap_or(usize::MAX), k, embedded });
-                        return Err(Stop::NoCircuit);
-                    }
-                    _ => {}
-                }
+            if let Some(stop) = self.check_member_language(u, rec, k, embedded, m, scene, &header, &skey) {
+                return Err(stop);
             }
         }
         if let Some(v) = self.memo.get(&skey) {
@@ -904,37 +886,7 @@ impl<'p> Interp<'p> {
             return Err(Stop::Fail(Some(d)));
         }
         self.in_progress.insert(skey.clone());
-        let pos = match pos {
-            Some(p) => p,
-            None => match scene {
-                Some(s) => self.position_of(s, u, rec, if embedded { None } else { Some(k) }),
-                None => pos_of_ints(&[9, 0, rec.map(|r| r as i64).unwrap_or(0), k as i64]),
-            },
-        };
-        let ctx = Ctx {
-            scene,
-            unit: u,
-            text: self.text_unit(u, rec),
-            rec,
-            header,
-            pos,
-            frame: None,
-            origin: Rc::from(origin),
-            nested: None,
-            member_key: mkey,
-            selected: false,
-            recursive_selection: false,
-            written_selection: false,
-            body_scene: None,
-            defining: None,
-            def_unit: None,
-            scope_in: rec.is_some_and(|r| self.units[u].scope_places.contains_key(&r)),
-            stmt: Some(StmtSpan { rec, start: m.start, end: m.end }),
-            segments: Rc::new([]),
-            modifier_input: Default::default(),
-            reference_dependencies: Default::default(),
-            language_inputs: Vec::new(),
-        };
+        let ctx = self.prepare_member_context(u, rec, k, embedded, m, scene, header, pos, origin, mkey);
         self.evaluation_depth += 1;
         let (r, bound) = self.eval_member(m, &ctx);
         self.evaluation_depth -= 1;
@@ -963,6 +915,91 @@ impl<'p> Interp<'p> {
         Ok(val)
     }
 
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn check_member_language(
+        &mut self,
+        u: UnitId,
+        rec: Option<RecId>,
+        k: usize,
+        embedded: bool,
+        m: &Member,
+        scene: Option<SceneId>,
+        header: &super::unit::Header,
+        skey: &(MemberKey, Option<SceneId>),
+    ) -> Option<Stop> {
+        let defines = m.segments.iter().any(|seg| {
+            seg.call.as_ref().is_some_and(|call| {
+                matches!(
+                    self.kw(&call.kw, self.text_unit(u, rec)).as_str(),
+                    "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE"
+                )
+            })
+        });
+        if !defines {
+            match scene {
+                Some(s) if !header.languages.overlaps(self.doc.level_languages(self.scenes[s].level)) => {
+                    self.memo.insert(skey.clone(), Memo::Language);
+                    return Some(Stop::Language);
+                }
+                None => {
+                    self.rules.insert(MemberKey::M { unit: u, rec: rec.unwrap_or(usize::MAX), k, embedded });
+                    return Some(Stop::NoCircuit);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_member_context(
+        &mut self,
+        u: UnitId,
+        rec: Option<RecId>,
+        k: usize,
+        embedded: bool,
+        m: &Member,
+        scene: Option<SceneId>,
+        header: Rc<super::unit::Header>,
+        pos: Option<Pos>,
+        origin: &str,
+        mkey: MemberKey,
+    ) -> Box<Ctx> {
+        let pos = match pos {
+            Some(p) => p,
+            None => match scene {
+                Some(s) => self.position_of(s, u, rec, if embedded { None } else { Some(k) }),
+                None => pos_of_ints(&[9, 0, rec.map(|r| r as i64).unwrap_or(0), k as i64]),
+            },
+        };
+        Box::new(Ctx {
+            scene,
+            unit: u,
+            text: self.text_unit(u, rec),
+            rec,
+            header,
+            pos,
+            frame: None,
+            origin: Rc::from(origin),
+            nested: None,
+            member_key: mkey,
+            selected: false,
+            recursive_selection: false,
+            written_selection: false,
+            body_scene: None,
+            defining: None,
+            def_unit: None,
+            scope_in: rec.is_some_and(|r| self.units[u].scope_places.contains_key(&r)),
+            stmt: Some(StmtSpan { rec, start: m.start, end: m.end }),
+            segments: Rc::new([]),
+            modifier_input: Default::default(),
+            reference_dependencies: Default::default(),
+            language_inputs: Vec::new(),
+        })
+    }
+
     /// Segments in order; each `=> name` binds the handle its segment produced (5.5, PR8).
     pub(crate) fn eval_member(&mut self, m: &Rc<Member>, ctx: &Ctx) -> (R<ObjId>, Bound) {
         if ctx.frame_kind() == Some(FrameKind::Definition) {
@@ -981,91 +1018,31 @@ impl<'p> Interp<'p> {
     }
 
     fn eval_segments(&mut self, m: &Rc<Member>, ctx: &Ctx) -> (R<ObjId>, Bound) {
-        let mut statement_ctx = ctx.clone();
-        statement_ctx.recursive_selection = ctx.recursive_selection || self.writes_recursive_selection(m, ctx);
-        statement_ctx.written_selection = ctx.written_selection || self.writes_selection(m, ctx);
-        let ctx = &statement_ctx;
+        let statement_ctx = self.statement_context(m, ctx);
+        let ctx = statement_ctx.as_deref().unwrap_or(ctx);
         let mut val = NOTHING;
         let mut sel = false;
         let mut bound: Bound = Vec::new();
         let mut pipe_dependencies = Vec::new();
         for (k, seg) in m.segments.iter().enumerate() {
             let piped = if k > 0 { Some((val, sel)) } else { None };
-            let segment_ctx = ctx.in_segment(k);
+            let segment_ctx = Self::segment_context(ctx, k);
             match self.eval_segment(seg, &segment_ctx, piped, &pipe_dependencies, m) {
                 Ok((v, s)) => {
                     val = v;
                     sel = s;
                 }
                 Err(Stop::Fail(d)) => {
-                    self.note_failed(ctx.rec, seg.start, seg.end, false);
-                    let out = seg
-                        .call
-                        .as_ref()
-                        .and_then(|c| words().keyword(&self.kw(&c.kw, ctx.text)))
-                        .map(|s| s.output.clone())
-                        .unwrap_or_default();
-                    let piped_ok = piped.is_some_and(|(p, _)| !self.is_failed(p));
-                    if k > 0 && out == "pass" && piped_ok {
-                        // a segment that only adds facts keeps the handle (5.5)
-                        segment_ctx.depend_on(&pipe_dependencies);
-                    } else {
-                        val = self.new_obj(ObjData::Failed(d));
-                        sel = false;
-                    }
+                    (val, sel) = self.handle_segment_fail(ctx, &segment_ctx, seg, k, piped, &pipe_dependencies, d, val);
                 }
-                Err(Stop::LocalRef)
-                    if ctx.body_scene.is_some()
-                        && (seg.call.as_ref().or_else(|| {
-                            m.segments.get(k + 1).filter(|next| next.piped).and_then(|next| next.call.as_ref())
-                        }))
-                        .is_some_and(|call| self.kw(&call.kw, ctx.text).starts_with("SELECT-")) =>
-                {
-                    // A role of this usage can be a selection scope too. It is empty in
-                    // another level, rather than a foreign role of a generation (10.3).
+                Err(Stop::LocalRef) if self.local_ref_is_own_level(m, seg, k, ctx) => {
                     return (Err(Stop::OwnLevel), bound);
                 }
                 Err(other) => return (Err(other), bound),
             }
             pipe_dependencies = segment_ctx.reference_dependencies.borrow().clone();
-            for b in m.binds.iter().filter(|b| b.after == k) {
-                if self.is_empty_node(val) {
-                    let diagnostic = self.err(
-                        ctx,
-                        codes::NAME_EMPTY_NODE,
-                        "the empty node has no object handle and cannot be bound to a name (6.3)",
-                        seg.start,
-                    );
-                    val = self.new_obj(ObjData::Failed(Some(diagnostic)));
-                }
-                bound.push(((b.prefix, b.name.clone()), val, pipe_dependencies.clone()));
-                // a name of a member of a record or of a definition body, which other members can
-                // use; one bound inside a `{…}` holds only there (6.7) and is no name for 5.9
-                if ctx.nested.is_none() {
-                    self.note_named(val);
-                }
-                if val != NOTHING && val != LEVEL && val != OWNER {
-                    let nameable = matches!(
-                        self.o(val),
-                        ObjData::Usage(_)
-                            | ObjData::Bundle { .. }
-                            | ObjData::Wire { .. }
-                            | ObjData::Constraint(_)
-                            | ObjData::Set(_)
-                            | ObjData::Text { .. }
-                            | ObjData::Prim { .. }
-                            | ObjData::Annotation(_)
-                            | ObjData::Point { .. }
-                            | ObjData::SymbolPin { .. }
-                            | ObjData::Symbol(_)
-                            | ObjData::Style(_)
-                            | ObjData::Definition(_)
-                    );
-                    if nameable && self.objs[val.0 as usize].name.is_empty() {
-                        self.objs[val.0 as usize].name =
-                            if b.prefix == '%' { b.name.clone() } else { format!("${}", b.name) };
-                    }
-                }
+            if !m.binds.is_empty() {
+                self.bind_segment_handles(m, seg, k, ctx, &pipe_dependencies, &mut val, &mut bound);
             }
         }
         if ctx.nested.is_some() {
@@ -1075,6 +1052,114 @@ impl<'p> Interp<'p> {
             return (Err(Stop::Fail(*d)), bound);
         }
         (Ok(val), bound)
+    }
+
+    #[inline(never)]
+    fn statement_context(&self, m: &Member, ctx: &Ctx) -> Option<Box<Ctx>> {
+        let recursive_selection = ctx.recursive_selection || self.writes_recursive_selection(m, ctx);
+        let written_selection = ctx.written_selection || self.writes_selection(m, ctx);
+        if recursive_selection != ctx.recursive_selection || written_selection != ctx.written_selection {
+            let mut next = Box::new(ctx.clone());
+            next.recursive_selection = recursive_selection;
+            next.written_selection = written_selection;
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn handle_segment_fail(
+        &mut self,
+        ctx: &Ctx,
+        segment_ctx: &Ctx,
+        seg: &Segment,
+        k: usize,
+        piped: Option<(ObjId, bool)>,
+        pipe_dependencies: &[ObjId],
+        d: Option<DiagId>,
+        val: ObjId,
+    ) -> (ObjId, bool) {
+        self.note_failed(ctx.rec, seg.start, seg.end, false);
+        let out = seg
+            .call
+            .as_ref()
+            .and_then(|c| words().keyword(&self.kw(&c.kw, ctx.text)))
+            .map(|s| s.output.clone())
+            .unwrap_or_default();
+        let piped_ok = piped.is_some_and(|(p, _)| !self.is_failed(p));
+        if k > 0 && out == "pass" && piped_ok {
+            // a segment that only adds facts keeps the handle (5.5)
+            segment_ctx.depend_on(pipe_dependencies);
+            (val, piped.is_some_and(|(_, s)| s))
+        } else {
+            (self.new_obj(ObjData::Failed(d)), false)
+        }
+    }
+
+    #[inline(never)]
+    fn local_ref_is_own_level(&self, m: &Member, seg: &Segment, k: usize, ctx: &Ctx) -> bool {
+        // A role of this usage can be a selection scope too. It is empty in
+        // another level, rather than a foreign role of a generation (10.3).
+        ctx.body_scene.is_some()
+            && (seg.call.as_ref().or_else(|| {
+                m.segments.get(k + 1).filter(|next| next.piped).and_then(|next| next.call.as_ref())
+            }))
+            .is_some_and(|call| self.kw(&call.kw, ctx.text).starts_with("SELECT-"))
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn bind_segment_handles(
+        &mut self,
+        m: &Member,
+        seg: &Segment,
+        k: usize,
+        ctx: &Ctx,
+        pipe_dependencies: &[ObjId],
+        val: &mut ObjId,
+        bound: &mut Bound,
+    ) {
+        for b in m.binds.iter().filter(|b| b.after == k) {
+            if self.is_empty_node(*val) {
+                let diagnostic = self.err(
+                    ctx,
+                    codes::NAME_EMPTY_NODE,
+                    "the empty node has no object handle and cannot be bound to a name (6.3)",
+                    seg.start,
+                );
+                *val = self.new_obj(ObjData::Failed(Some(diagnostic)));
+            }
+            bound.push(((b.prefix, b.name.clone()), *val, pipe_dependencies.to_vec()));
+            // a name of a member of a record or of a definition body, which other members can
+            // use; one bound inside a `{…}` holds only there (6.7) and is no name for 5.9
+            if ctx.nested.is_none() {
+                self.note_named(*val);
+            }
+            if *val != NOTHING && *val != LEVEL && *val != OWNER {
+                let nameable = matches!(
+                    self.o(*val),
+                    ObjData::Usage(_)
+                        | ObjData::Bundle { .. }
+                        | ObjData::Wire { .. }
+                        | ObjData::Constraint(_)
+                        | ObjData::Set(_)
+                        | ObjData::Text { .. }
+                        | ObjData::Prim { .. }
+                        | ObjData::Annotation(_)
+                        | ObjData::Point { .. }
+                        | ObjData::SymbolPin { .. }
+                        | ObjData::Symbol(_)
+                        | ObjData::Style(_)
+                        | ObjData::Definition(_)
+                );
+                if nameable && self.objs[val.0 as usize].name.is_empty() {
+                    self.objs[val.0 as usize].name =
+                        if b.prefix == '%' { b.name.clone() } else { format!("${}", b.name) };
+                }
+            }
+        }
     }
 
     pub(crate) fn eval_segment(
@@ -1145,8 +1230,28 @@ impl<'p> Interp<'p> {
             return Ok((NOTHING, false));
         };
         let kw = self.kw(&call.kw, ctx.text);
-        if !matches!(kw.as_str(), "AS" | "ATTACH" | "WIRE") {
-            for arg in &args {
+        let call_ctx = self.prepare_segment_call(&kw, &mut args, seg, call, ctx)?;
+        if kw == "USE-PACKAGE" {
+            return Ok((NOTHING, false));
+        }
+        if keeps_input {
+            self.keyword_with_recovery(&kw, args, seg, &call_ctx, member, input_error)
+        } else {
+            self.keyword(&kw, args, seg, &call_ctx, member)
+        }
+    }
+
+    #[inline(never)]
+    fn prepare_segment_call(
+        &mut self,
+        kw: &str,
+        args: &mut [ArgV],
+        seg: &Segment,
+        call: &crate::syntax::Call,
+        ctx: &Ctx,
+    ) -> R<Box<Ctx>> {
+        if !matches!(kw, "AS" | "ATTACH" | "WIRE") {
+            for arg in args.iter() {
                 if matches!(self.o(arg.obj), ObjData::EmptyNode { direct: true }) {
                     self.warn(
                         ctx,
@@ -1157,11 +1262,11 @@ impl<'p> Interp<'p> {
                 }
             }
         }
-        let call_ctx = self.language_call_context(ctx, &args);
+        let call_ctx = self.language_call_context(ctx, args);
         let ctx = &call_ctx;
         if !ctx.in_symbol()
             && !matches!(
-                kw.as_str(),
+                kw,
                 "ADD-TO" | "REMOVE-FROM" | "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE"
             )
         {
@@ -1169,7 +1274,7 @@ impl<'p> Interp<'p> {
             // Settle those edits before choosing between immediate and deferred execution.
             for (index, arg) in args.iter_mut().enumerate() {
                 if self.is_set(arg.obj) && !self.is_lazy(arg.obj) {
-                    if matches!(kw.as_str(), "ROUTE-NET" | "UNROUTE-NET") && !ctx.frame_generated() {
+                    if matches!(kw, "ROUTE-NET" | "UNROUTE-NET") && !ctx.frame_generated() {
                         self.routing_input(arg.obj, seg.start, index, ctx)?;
                     } else if self.record_languages(ctx) != crate::host::language::Languages::ALL {
                         // Language reach depends on all final members, not only selection edits (2.8).
@@ -1183,7 +1288,7 @@ impl<'p> Interp<'p> {
         }
         if !kw.starts_with("SELECT-")
             && !matches!(
-                kw.as_str(),
+                kw,
                 "UNION" | "ADD-TO" | "REMOVE-FROM" | "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE"
             )
             && !self.rule_reaches(ctx, args.iter().map(|a| a.obj))
@@ -1198,31 +1303,31 @@ impl<'p> Interp<'p> {
         {
             return Err(Stop::Language);
         }
-        let independent_args = words().keyword(&kw).is_some_and(|signature| {
+        let independent_args = words().keyword(kw).is_some_and(|signature| {
             matches!(&signature.positions, crate::words::Positions::List(slots) if slots.len() == 1 && matches!(slots[0].takes, Takes::One | Takes::Shape))
         });
         if args.len() == 1 || !independent_args {
-            for arg in &args {
+            for arg in args.iter() {
                 ctx.depend_on(&arg.dependencies);
             }
         }
-        self.check_segment_keyword(&kw, call, ctx)?;
-        if kw == "USE-PACKAGE" {
-            return Ok((NOTHING, false));
-        }
-        if keeps_input {
-            self.keyword_with_recovery(&kw, args, seg, ctx, member, input_error)
-        } else {
-            self.keyword(&kw, args, seg, ctx, member)
-        }
+        self.check_segment_keyword(kw, call, ctx)?;
+        Ok(call_ctx)
     }
 
+    #[inline(never)]
+    fn segment_context(ctx: &Ctx, k: usize) -> Box<Ctx> {
+        Box::new(ctx.in_segment(k))
+    }
+
+    #[inline(never)]
     fn segment_arg_context(ctx: &Ctx) -> Box<Ctx> {
         Box::new(ctx.with_dependencies(&[]))
     }
 
     // Keep the additional context off the recursive symbol-expansion stack. This also
     // snapshots inputs of unqualified records, which can depend on qualified ones.
+    #[inline(never)]
     fn language_call_context(&self, ctx: &Ctx, args: &[ArgV]) -> Box<Ctx> {
         let mut call_ctx = Box::new(ctx.clone());
         call_ctx.language_inputs = args.iter().map(|arg| arg.obj).collect();
@@ -1239,6 +1344,7 @@ impl<'p> Interp<'p> {
     }
 
     // Keep diagnostic formatting out of the recursive evaluation frame.
+    #[inline(never)]
     pub(super) fn check_segment_keyword(&mut self, kw: &str, call: &crate::syntax::Call, ctx: &Ctx) -> R<()> {
         // a keyword is one of the version of the file it is written in (16.1)
         let version = self.version_of(Some(self.source_unit(ctx)));
@@ -1420,6 +1526,21 @@ impl<'p> Interp<'p> {
         }
     }
 
+    #[inline(never)]
+    fn set_member_context(ctx: &Ctx, nested: &super::ctx::NestedRef, start: usize, k: usize) -> Box<Ctx> {
+        let mut sub = Box::new(ctx.clone());
+        sub.reference_dependencies = Default::default();
+        sub.nested = Some(nested.clone());
+        sub.pos = {
+            let mut p = ctx.pos.clone();
+            p.push(PosElem::Tag("s"));
+            p.push(PosElem::Int(start as i64));
+            p.push(PosElem::Int(k as i64));
+            p
+        };
+        sub
+    }
+
     pub(crate) fn make_set(&mut self, e: &Rc<SetExpr>, ctx: &Ctx) -> R<(ObjId, bool)> {
         let mut items: Vec<(ObjId, bool)> = Vec::new();
         let mut item_dependencies = Vec::new();
@@ -1452,19 +1573,10 @@ impl<'p> Interp<'p> {
                 item_dependencies.push(Vec::new());
                 continue;
             }
-            let mut sub = ctx.clone();
-            sub.reference_dependencies = Default::default();
-            sub.nested = Some(nested.clone());
-            sub.pos = {
-                let mut p = ctx.pos.clone();
-                p.push(PosElem::Tag("s"));
-                p.push(PosElem::Int(e.start as i64));
-                p.push(PosElem::Int(k as i64));
-                p
-            };
+            let sub = Self::set_member_context(ctx, &nested, e.start, k);
             if m.segments.len() == 1 && m.segments[0].call.is_none() && m.bind().is_none() {
                 for a in &m.segments[0].args {
-                    let arg_ctx = sub.with_dependencies(&[]);
+                    let arg_ctx = Self::segment_arg_context(&sub);
                     let (obj, _sel) = match self.eval_obj(&a.obj, &arg_ctx) {
                         Ok(v) => v,
                         Err(Stop::Fail(d)) => (self.new_obj(ObjData::Failed(d)), false),
@@ -1542,6 +1654,7 @@ impl<'p> Interp<'p> {
         r
     }
 
+    #[inline(never)]
     pub(super) fn missing_reference<T>(&mut self, e: &Ref, ctx: &Ctx) -> R<T> {
         let name = e.name.clone().unwrap_or_default();
         let u = self.name_unit(ctx);
@@ -1658,6 +1771,7 @@ impl<'p> Interp<'p> {
         Ok((obj, sel))
     }
 
+    #[inline(never)]
     fn resolve_hole(&mut self, e: &Ref, ctx: &Ctx) -> R<ObjId> {
         let fk = ctx.frame_kind();
         let Some(name) = &e.name else {
@@ -1708,6 +1822,7 @@ impl<'p> Interp<'p> {
         )
     }
 
+    #[inline(never)]
     fn resolve_host(&mut self, e: &Ref, ctx: &Ctx) -> R<ObjId> {
         if e.prefix == '&' && e.name.is_none() {
             return Ok(self.new_obj(ObjData::EmptyNode { direct: true }));

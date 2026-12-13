@@ -809,3 +809,54 @@ test("the downloaded Canvas package resolves when explicitly placed in the pool"
   assert.deepEqual(doc.diagnostics.filter(d => d.severity === "error"), []);
   assert.ok(doc.levels[0].svg.length > 0);
 });
+
+test("cold buildFile with include_std on a subcircuit unit and deep language constructs succeed through the core and Worker", async () => {
+  const tb = "* A test bench\nX1 in out dut\nR1 out 0 1k\n.end\n";
+  const cmp = "* A comparator\n.subckt comp a b\nR1 a b 1k\n.ends\n";
+  const tbPath = "/lib/benches/tb/tb.sp";
+  const cmpPath = "/lib/units/cmp/cmp.sp";
+  const files = { [`/<pool>${tbPath}`]: tb, [cmpPath]: cmp };
+  const common = {
+    entry: cmpPath,
+    files,
+    pool: [`/<pool>${tbPath}`],
+    package_dirs: [],
+    search_paths: [],
+    svg: true,
+    primitives: false,
+    flylines: true,
+    lazy_unplaced: true,
+    include_std: true,
+    auto_include: true,
+    library_prefix: "/<pool>",
+    formats: {},
+    library_edits: {},
+    bindings: [],
+    leaves: [],
+    cache: true,
+  };
+  const worker = startCore();
+  try {
+    await worker.build({ entry: "/ready.sp", files: { "/ready.sp": "* Ready\n.end\n" }, svg: false });
+    await worker.library({ library: { reload: true, refresh: [] }, pool: [tbPath], files: { [tbPath]: tb }, formats: {} });
+    const out = await worker.outline({ ...common, outline: true, hints: true });
+    assert.deepEqual(out.missing, []);
+    const built = await worker.buildFile({ ...common, file: "cmp.sp", hints: false, spans: false, texts: false });
+    assert.deepEqual(built.diagnostics.filter((d) => d.severity === "error"), []);
+    assert.equal(built.levels.length, 2);
+    assert.equal(built.levels[1].title, "comp");
+    const mkDeep = (body) =>
+      `* deep\n* @RNL(type="header") { @VERSION("0.4") }\nR1 a 0 1k\n* @RNL { (0,0) @TEXT("before"); ${body}; (3,0) @TEXT("after") }\n.end\n`;
+    const cases = [
+      mkDeep(`%s = ${"{ ".repeat(100)}#R1${" }".repeat(100)}`),
+      mkDeep(`${Array.from({ length: 63 }, (_, k) => `%a${k} = %a${k + 1}`).join("; ")}; %a63 = #R1; %a0 @PLACE(0, 0)`),
+      mkDeep(`${Array.from({ length: 62 }, (_, k) => `$D${k} = @DEFINE(roles=["x"]) { ?x @AS $D${k + 1} }`).join("; ")}; $D62 = @DEFINE(roles=["x"]) { ?x @PLACE(0, 0) }; #R1 @AS $D0`),
+    ];
+    for (const src of cases) {
+      const doc = await worker.build({ entry: "/deep.sp", files: { "/deep.sp": src }, std: false, include_std: false, svg: false });
+      assert.deepEqual(doc.diagnostics.filter((d) => d.severity === "error"), []);
+    }
+  } finally {
+    worker.terminate();
+  }
+});

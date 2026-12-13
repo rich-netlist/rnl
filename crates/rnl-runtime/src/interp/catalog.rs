@@ -137,7 +137,8 @@ pub fn package_version_key(version: &str) -> PackageVersionKey {
 /// `options` ([`crate::check_package`], 2.7), the packages it references and the standard package
 /// of its language version brought in. None when the file is not a package.
 pub fn package_contents(path: &str, provider: &dyn Provider, options: &Options) -> Option<PackageContents> {
-    let mut it = Interp::new_package(path, provider, options).settled(|_| Interp::new_package(path, provider, options));
+    let mut it = Interp::new_package_boxed(path, provider, options)
+        .settled(|_| Interp::new_package_boxed(path, provider, options));
     it.package_contents()
 }
 

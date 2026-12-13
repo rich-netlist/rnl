@@ -153,6 +153,7 @@ impl Interp<'_> {
     /// series written in that version, as the collection header declares; or the version that the
     /// reading asks for ([`crate::Options::std_version`]). The reference checks the language of
     /// the package before making its names available. Reading it reads the packages it references.
+    #[inline(never)]
     pub(crate) fn std_package(&mut self, language: &str) -> Option<UnitId> {
         if !self.std_enabled || !self.include_std {
             return None;
@@ -223,6 +224,7 @@ impl Interp<'_> {
     /// read (16.1), and none for a package read alone that is not read, such as one of a version
     /// not read. A standard package of another language version, or an alias package, is not
     /// used.
+    #[inline(never)]
     pub(crate) fn implicit_std(&mut self, key: EffKey) -> Option<UnitId> {
         let unit = match key {
             EffKey::Level(level) if !self.file_ok(level) => return None,
@@ -273,6 +275,16 @@ impl Interp<'_> {
 
     /// The packages in effect on a chain, computed once.
     pub(crate) fn eff(&mut self, key: EffKey) -> Rc<Eff> {
+        if self.effs_units == self.units.len() {
+            if let Some(e) = self.effs.get(&key) {
+                return e.clone();
+            }
+        }
+        self.eff_slow(key)
+    }
+
+    #[inline(never)]
+    fn eff_slow(&mut self, key: EffKey) -> Rc<Eff> {
         // the standard package of the chain first: reading it reads the packages it references
         self.implicit_std(key);
         if self.effs_units != self.units.len() {
@@ -294,6 +306,7 @@ impl Interp<'_> {
     /// level by level the USE-PACKAGEs of the header record (at the root), those of the header
     /// records of the files included into the level that fill in for it, and those of the level
     /// (16.3).
+    #[inline(never)]
     fn uses_on(&mut self, key: EffKey) -> Vec<Use> {
         let standard = STANDARD_PACKAGE;
         let mut uses = Vec::new();
@@ -539,6 +552,7 @@ impl Interp<'_> {
     /// reference expanded first, and references of another major version fail. What a package
     /// brings in is expanded from the packages in effect only, so a package that is replaced or
     /// dropped brings nothing in.
+    #[inline(never)]
     fn effective(&mut self, uses: &[Use], standard_first: Option<&str>) -> Eff {
         let mut eff = Eff::default();
         // the root keeps the first place a name gets there (16.3): (k, j), k counting the uses at

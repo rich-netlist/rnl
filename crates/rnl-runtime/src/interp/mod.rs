@@ -607,20 +607,21 @@ impl OnlyLevels {
 }
 
 impl<'p> Interp<'p> {
+    #[inline(never)]
     fn blank(
         doc: HostDocument,
         provider: &'p dyn Provider,
         options: &ReadOptions,
         sink: Sink,
         numbers: NumberRun,
-    ) -> Interp<'p> {
+    ) -> Box<Interp<'p>> {
         let nlevels = doc.levels.len();
         let only_levels = match (options.only_level, &options.only_file) {
             (Some(level), _) => Some(OnlyLevels::level(&doc, level)),
             (None, Some(f)) => Some(OnlyLevels::new(&doc, f, options.symbols_only)),
             (None, None) => None,
         };
-        let mut it = Interp {
+        let mut it = Box::new(Interp {
             doc,
             provider,
             sink,
@@ -733,7 +734,7 @@ impl<'p> Interp<'p> {
             forward: false,
             numbers,
             conflicts: conflicts::Conflicts::default(),
-        };
+        });
         for _ in 0..3 {
             it.objs.push(Obj { data: ObjData::Marker, name: String::new() }); // LEVEL, OWNER, NOTHING
         }
@@ -743,7 +744,7 @@ impl<'p> Interp<'p> {
     /// Prepare the interpretation of a host document: read every level's records and headers.
     /// `sink` may already hold the host adapter's diagnostics.
     pub fn new(doc: HostDocument, provider: &'p dyn Provider, options: &Options, sink: Sink) -> Interp<'p> {
-        Interp::new_run(doc, provider, &options.read_options(), sink, NumberRun::default())
+        *Interp::new_run(doc, provider, &options.read_options(), sink, NumberRun::default())
     }
 
     /// Prepare each host reading for the same file-version lookup.
@@ -767,7 +768,7 @@ impl<'p> Interp<'p> {
         options: &ReadOptions,
         sink: Sink,
         numbers: NumberRun,
-    ) -> Interp<'p> {
+    ) -> Box<Interp<'p>> {
         let mut it = Interp::blank(doc, provider, options, sink, numbers);
         it.init_host_units();
         // Versions precede every other header declaration, including packages and aliases.
@@ -807,6 +808,11 @@ impl<'p> Interp<'p> {
 
     /// Prepare the check of a package file on its own (2.7): the standard package is the tool's.
     pub fn new_package(path: &str, provider: &'p dyn Provider, options: &Options) -> Interp<'p> {
+        *Interp::new_package_boxed(path, provider, options)
+    }
+
+    #[inline(never)]
+    pub(crate) fn new_package_boxed(path: &str, provider: &'p dyn Provider, options: &Options) -> Box<Interp<'p>> {
         let name = crate::host::file_name(path).to_string();
         let main = Level::new(LevelKind::File, &name, &name, path);
         let doc = HostDocument::new(main, crate::host::format::Format::dialect(&crate::host::package::Package));
@@ -907,13 +913,13 @@ impl<'p> Interp<'p> {
     /// Run, and run again from the start as long as a run finds a statement that closes a cycle of
     /// sets after a statement placed before it was evaluated (5.2.2): each run has the statements
     /// found so far fail from the start. `again` makes a new interpreter from the one that stopped.
-    fn run_settled(self, again: impl Fn(Interp<'p>) -> Interp<'p>) -> Interpretation {
+    fn run_settled(self: Box<Self>, again: impl Fn(Box<Interp<'p>>) -> Box<Interp<'p>>) -> Interpretation {
         let it = self.settled(&again);
         #[cfg(debug_assertions)]
         if it.places.idle_changed {
             return it.finish_checked(&again);
         }
-        it.finish()
+        it.finish_boxed()
     }
 
     /// Debug builds only: the output of a last run whose plans changed only in ways that read
@@ -921,18 +927,18 @@ impl<'p> Interp<'p> {
     /// plans that such a change made before: both must give the same drawing, diagnostics, failed
     /// statements, problems and numbers.
     #[cfg(debug_assertions)]
-    fn finish_checked(mut self, again: &impl Fn(Interp<'p>) -> Interp<'p>) -> Interpretation {
+    fn finish_checked(mut self: Box<Self>, again: &impl Fn(Box<Interp<'p>>) -> Box<Interp<'p>>) -> Interpretation {
         let (doc, provider) = (self.doc.clone(), self.provider);
         let blank = || {
             Interp::blank(doc.clone(), provider, &Options::default().read_options(), Sink::new(), NumberRun::default())
         };
         let mut held = blank();
         Self::hand_over(&mut self, &mut held);
-        let first = self.finish();
+        let first = self.finish_boxed();
         // `again` makes the next run from the document of the interpreter it is given
         let mut next = again(blank());
         Self::hand_over(&mut held, &mut next);
-        let second = next.settled(again).finish();
+        let second = next.settled(again).finish_boxed();
         debug_assert_eq!(
             format!("{:?}", first.model),
             format!("{:?}", second.model),
@@ -957,7 +963,10 @@ impl<'p> Interp<'p> {
     }
 
     /// [`Self::run_settled`] without the output: the interpreter of the last run.
-    fn settled(mut self, again: impl Fn(Interp<'p>) -> Interp<'p>) -> Interp<'p> {
+    pub(crate) fn settled(
+        mut self: Box<Self>,
+        again: impl Fn(Box<Interp<'p>>) -> Box<Interp<'p>>,
+    ) -> Box<Interp<'p>> {
         loop {
             self.run();
             let restart = self.restart.take();
@@ -1013,6 +1022,7 @@ impl<'p> Interp<'p> {
     }
 
     /// Evaluate the statements of a unit without a circuit once: definitions, rules, errors.
+    #[inline(never)]
     fn classify(&mut self, u: UnitId) {
         if self.units[u].classified || !self.units[u].ok {
             return;
@@ -1035,20 +1045,19 @@ impl<'p> Interp<'p> {
 
     fn build_scene(&mut self, lv: usize) {
         let s = self.create_scene(lv);
-        if !self.file_ok(lv) {
+        if !self.file_ok(lv) || self.eval_scene_work(lv, s) {
             self.run_scene(s);
-            return;
         }
+    }
+
+    #[inline(never)]
+    fn collect_scene_work(&mut self, lv: usize, s: SceneId) -> Vec<(UnitId, unit::UnitMember)> {
         let unit = self.level_unit[lv];
-        struct Work {
-            u: UnitId,
-            m: unit::UnitMember,
-        }
-        let mut work: Vec<Work> = Vec::new();
+        let mut work: Vec<(UnitId, unit::UnitMember)> = Vec::new();
         let eff = self.effective_packages(lv);
         for e in &eff.entries {
             for m in self.rule_members(e.unit).iter() {
-                work.push(Work { u: e.unit, m: m.clone() });
+                work.push((e.unit, m.clone()));
             }
         }
         let mut anc = self.doc.ancestors(lv);
@@ -1059,57 +1068,69 @@ impl<'p> Interp<'p> {
             }
             let au = self.level_unit[*a];
             for m in self.rule_members(au).iter() {
-                work.push(Work { u: au, m: m.clone() });
+                work.push((au, m.clone()));
             }
         }
         self.inherited_body_rules(s);
         // its own text, then the records written above with scope= this subcircuit (2.6), whose
         // members are its own as well, evaluated in its unit
         let own = self.units[unit].members.iter().chain(&self.units[unit].scope_members);
-        work.extend(own.map(|m| Work { u: unit, m: m.clone() }));
+        work.extend(own.map(|m| (unit, m.clone())));
         let languages = self.doc.level_languages(lv);
-        work.retain(|w| {
-            let active = w.m.header.languages == crate::host::language::Languages::ALL
-                || w.m.header.languages.overlaps(languages);
+        work.retain(|(u, m)| {
+            let active = m.header.languages == crate::host::language::Languages::ALL
+                || m.header.languages.overlaps(languages);
             if !active {
                 // A section absent here can still exist below. Keep the record available
                 // for inherited rules without checking or evaluating it in this scene.
-                self.rules.insert(w.m.key(w.u));
+                self.rules.insert(m.key(*u));
             }
             active
         });
-        for w in &work {
-            self.register_place_root(w.u, &w.m, Some(s));
+        for (u, m) in &work {
+            self.register_place_root(*u, m, Some(s));
         }
-        for w in work {
+        work
+    }
+
+    #[inline(never)]
+    fn warn_scene_local_ref(&mut self, lv: usize, u: UnitId, m: &unit::UnitMember) {
+        if self.units[u].level != Some(lv)
+            && self.generation_rule(&m.m, self.text_unit(u, m.rec))
+            && !self.scoped_selection(&m.m, self.text_unit(u, m.rec))
+            && !self.stays_in_its_level(&m.m, self.text_unit(u, m.rec))
+        {
+            let at = m.m.segments.first().map(|sg| sg.start).unwrap_or(m.m.start);
+            let loc = self.rec_loc(m.rec, at);
+            self.sink.warning(
+                codes::RULE_USES_OWN_LEVEL_OBJECTS,
+                "this rule uses objects of the level it is written in, so it takes effect only there (10.5)",
+                loc,
+            );
+        }
+    }
+
+    #[inline(never)]
+    fn eval_scene_work(&mut self, lv: usize, s: SceneId) -> bool {
+        let unit = self.level_unit[lv];
+        let work = self.collect_scene_work(lv, s);
+        for (u, m) in work {
             if self.restart.is_some() {
-                return;
+                return false;
             }
-            let r =
-                self.eval_member_at(w.u, w.m.rec, w.m.k, w.m.embedded, &w.m.m, Some(s), w.m.header.clone(), None, "");
+            let r = self.eval_member_at(u, m.rec, m.k, m.embedded, &m.m, Some(s), m.header.clone(), None, "");
             // a selection whose scope is this level's host objects is just empty below (10.3);
             // the 10.5 warning is for the other roles of a generating AS or ATTACH, not for any
             // other rule, which is a statement for the objects it selects (10.4)
-            if matches!(r, Err(Stop::LocalRef))
-                && self.units[w.u].level != Some(lv)
-                && self.generation_rule(&w.m.m, self.text_unit(w.u, w.m.rec))
-                && !self.scoped_selection(&w.m.m, self.text_unit(w.u, w.m.rec))
-                && !self.stays_in_its_level(&w.m.m, self.text_unit(w.u, w.m.rec))
-            {
-                let at = w.m.m.segments.first().map(|sg| sg.start).unwrap_or(w.m.m.start);
-                let loc = self.rec_loc(w.m.rec, at);
-                self.sink.warning(
-                    codes::RULE_USES_OWN_LEVEL_OBJECTS,
-                    "this rule uses objects of the level it is written in, so it takes effect only there (10.5)",
-                    loc,
-                );
+            if matches!(r, Err(Stop::LocalRef)) {
+                self.warn_scene_local_ref(lv, u, &m);
             }
         }
         if self.restart.is_some() {
-            return;
+            return false;
         }
         self.check_unit_duplicates(unit, Some(s));
-        self.run_scene(s);
+        true
     }
 
     /// Check already evaluated bindings without forcing failed or inactive statements (6.6).
@@ -1204,6 +1225,7 @@ impl<'p> Interp<'p> {
 
     /// A record written with scope= a subcircuit that is not below its level fails (2.6). A reading
     /// of one file checks the records of its levels.
+    #[inline(never)]
     fn check_scopes(&mut self) {
         for u in 0..self.units.len() {
             let Some(lv) = self.units[u].level.filter(|_| self.units[u].kind == UnitKind::Level) else { continue };
@@ -1231,6 +1253,7 @@ impl<'p> Interp<'p> {
 
     /// A level that binds a `$` name it inherits from a level above or from a package hides that
     /// definition in this level and below: a hint (6.8, 16.2). A reading of one file checks its levels.
+    #[inline(never)]
     fn check_shadowing(&mut self) {
         for lv in 0..self.doc.levels.len() {
             let u = self.level_unit[lv];
@@ -1268,6 +1291,7 @@ impl<'p> Interp<'p> {
     /// Packages used in the same level, or at the root, that define the same `$X`: the later
     /// hides the earlier (16.2). What one USE-PACKAGE brings in is the business of its package. A
     /// reading of one file checks its levels.
+    #[inline(never)]
     fn check_package_shadowing(&mut self) {
         // each USE-PACKAGE, by its unit and place, and name: hinted once
         let mut seen: HashSet<(UnitId, (usize, usize), String)> = HashSet::new();
@@ -1337,6 +1361,7 @@ impl<'p> Interp<'p> {
     /// evaluated before any level is built, so that every level draws the subcircuit's instances
     /// with its block symbol, whatever the order of the levels. Building the subcircuit evaluates
     /// it again, as the same member, which gives the block symbol it had.
+    #[inline(never)]
     fn prescan_blocks(&mut self) {
         for lv in 0..self.doc.levels.len() {
             if self.doc.levels[lv].kind != LevelKind::Subckt || !self.doc.levels[lv].circuit || !self.file_ok(lv) {
@@ -1417,7 +1442,12 @@ impl<'p> Interp<'p> {
     }
 
     /// Build the output.
-    pub fn finish(mut self) -> Interpretation {
+    pub fn finish(self) -> Interpretation {
+        Box::new(self).finish_boxed()
+    }
+
+    #[inline(never)]
+    fn finish_boxed(mut self: Box<Self>) -> Interpretation {
         let included_standard = if self.package_main.is_none() && self.include_std {
             self.implicit_std(packages::EffKey::Level(0)).map(|unit| self.pkg_ver(unit))
         } else {
@@ -1810,6 +1840,7 @@ fn package_files_hold(counted: &[(String, String)], read: &[(String, String)]) -
 /// What the count of the objects of the authored records of `doc` depends on in the host document
 /// ([`AuthoredCounts`]), with the texts of `like` where they are the same; None when a record of
 /// the solver is on a line that holds anything else but a comment marker before it.
+#[inline(never)]
 fn doc_key(doc: &HostDocument, like: Option<&DocKey>) -> Option<DocKey> {
     let key = doc_key_made(doc, like);
     debug_assert!(key == doc_key_scanned(doc), "the key of a document made by scanning its lines");
@@ -2037,5 +2068,6 @@ pub fn read_file_versions(doc: HostDocument, sink: Sink) -> (HostDocument, Sink,
 
 /// Check a package file on its own (2.7).
 pub fn check_package(path: &str, provider: &dyn Provider, options: &Options) -> Interpretation {
-    Interp::new_package(path, provider, options).run_settled(|_| Interp::new_package(path, provider, options))
+    Interp::new_package_boxed(path, provider, options)
+        .run_settled(|_| Interp::new_package_boxed(path, provider, options))
 }

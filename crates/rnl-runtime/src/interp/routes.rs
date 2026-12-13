@@ -875,6 +875,7 @@ impl Interp<'_> {
 
     /// Resolve every positive request separately before merging connected trees.
     /// A stronger positive request cannot undo an exclusion from another request.
+    #[inline(never)]
     pub(super) fn resolve_routing_trees(&mut self, scene: SceneId, conditions: bool, report: bool) -> Vec<RouteTree> {
         let (ranked, sources) = self.routing_covers(scene, report);
         let exclusions: Vec<_> = ranked

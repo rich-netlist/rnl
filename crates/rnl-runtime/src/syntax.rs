@@ -449,6 +449,35 @@ struct Parser {
     depth: usize,
 }
 
+struct OpenSet {
+    start: Off,
+    id: NodeId,
+    members: Vec<Rc<Member>>,
+    resume: Option<Box<OpenMember>>,
+}
+
+struct OpenMember {
+    m_start: Off,
+    m_id: NodeId,
+    words: Vec<(String, Off)>,
+    binds: Vec<Bind>,
+    front: Option<(char, String, Off)>,
+    segments: Vec<Segment>,
+    piped: bool,
+    s_start: Off,
+    s_id: NodeId,
+    args: Vec<Arg>,
+    call: Option<Call>,
+    last_end: Option<usize>,
+    a_start: Off,
+}
+
+enum MemberStep {
+    PushSet(Off),
+    Done(Member),
+    Failed(SyntaxErr),
+}
+
 impl Parser {
     fn new(text: &str, numbers: bool) -> Parser {
         Parser {
@@ -625,78 +654,160 @@ impl Parser {
 
     // ---------------- sets and members
 
+    #[inline(never)]
     fn set_expr(&mut self) -> PResult<SetExpr> {
-        let start = self.i;
-        let id = self.id();
+        let mut frames: Vec<OpenSet> = Vec::new();
+        let mut cur_start = self.i;
+        let mut cur_id = self.id();
         self.i += 1; // `{`
-        let mut members = Vec::new();
-        loop {
-            if let Some(m) = self.member() {
-                members.push(Rc::new(m));
-            }
-            self.skip_ws()?;
-            match self.peek() {
-                Some(';') => {
-                    self.i += 1;
-                }
-                Some('}') => {
-                    self.i += 1;
-                    return Ok(SetExpr { id, members, start, end: self.i });
-                }
-                // the scan of the records closes every set of a record it takes (2.4)
-                None => {
-                    return self.err(
-                        codes::RECORD_CUT_OFF,
-                        "incomplete record: cut off by a blank line, a host statement or the end of the file (2.4)",
-                    )
-                }
-                // a member stopped on something unexpected: recover
-                Some(_) => self.i += 1,
-            }
-        }
-    }
+        let mut cur_members: Vec<Rc<Member>> = Vec::new();
+        let mut pending: Option<Box<OpenMember>> = None;
+        let mut returned: Option<PResult<SetExpr>> = None;
 
-    fn member(&mut self) -> Option<Member> {
-        let start = self.i;
-        let id = self.id();
-        let mut words = Vec::new();
-        let r = self.member_body(&mut words);
-        match r {
-            Ok(None) => None,
-            Ok(Some((binds, segments))) => {
-                let m = Member {
-                    id,
-                    binds,
-                    segments,
-                    start,
-                    end: self.i,
-                    error: None,
-                    error_pos: 0,
-                    free_words: words,
-                    written: HashMap::new(),
-                };
-                match check_member(&m, self.parameter_errors) {
-                    Ok(()) => Some(m),
+        'outer: loop {
+            let active = if let Some(mut om) = pending.take() {
+                match returned.take().unwrap() {
+                    Ok(inner_set) => match self.finish_arg(om.a_start, ObjExpr::Set(Rc::new(inner_set))) {
+                        Ok(a) => {
+                            om.last_end = Some(a.end);
+                            om.args.push(a);
+                            Some(om)
+                        }
+                        Err(e) => {
+                            self.recover();
+                            cur_members.push(Rc::new(failed_member(om.m_id, om.m_start, self.i, e, om.words)));
+                            None
+                        }
+                    },
                     Err(e) => {
                         self.recover();
-                        Some(failed_member(id, start, self.i, e, m.free_words))
+                        cur_members.push(Rc::new(failed_member(om.m_id, om.m_start, self.i, e, om.words)));
+                        None
+                    }
+                }
+            } else {
+                let m_start = self.i;
+                let m_id = self.id();
+                let mut words = Vec::new();
+                match self.start_member(&mut words) {
+                    Ok(None) => None,
+                    Ok(Some(front)) => {
+                        let s_start = self.i;
+                        let s_id = self.id();
+                        Some(Box::new(OpenMember {
+                            m_start,
+                            m_id,
+                            words,
+                            binds: Vec::new(),
+                            front,
+                            segments: Vec::new(),
+                            piped: false,
+                            s_start,
+                            s_id,
+                            args: Vec::new(),
+                            call: None,
+                            last_end: None,
+                            a_start: 0,
+                        }))
+                    }
+                    Err(e) => {
+                        self.recover();
+                        cur_members.push(Rc::new(failed_member(m_id, m_start, self.i, e, words)));
+                        None
+                    }
+                }
+            };
+
+            if let Some(mut om) = active {
+                match self.drive_member(&mut om) {
+                    MemberStep::PushSet(a_start) => {
+                        if self.depth >= NESTING_LIMIT {
+                            let e = SyntaxErr {
+                                code: codes::NESTING_TOO_DEEP,
+                                msg: format!(
+                                    "sets and arrays nest more than {NESTING_LIMIT} deep here, a limit of this implementation; the member fails (1.6)"
+                                ),
+                                pos: self.i,
+                                expected: false,
+                            };
+                            self.recover();
+                            cur_members.push(Rc::new(failed_member(om.m_id, om.m_start, self.i, e, om.words)));
+                        } else {
+                            om.a_start = a_start;
+                            self.depth += 1;
+                            frames.push(OpenSet {
+                                start: cur_start,
+                                id: cur_id,
+                                members: cur_members,
+                                resume: Some(om),
+                            });
+                            cur_start = self.i;
+                            cur_id = self.id();
+                            self.i += 1; // `{`
+                            cur_members = Vec::new();
+                            continue 'outer;
+                        }
+                    }
+                    MemberStep::Done(m) => {
+                        cur_members.push(Rc::new(m));
+                    }
+                    MemberStep::Failed(e) => {
+                        self.recover();
+                        cur_members.push(Rc::new(failed_member(om.m_id, om.m_start, self.i, e, om.words)));
                     }
                 }
             }
-            Err(e) => {
-                self.recover();
-                Some(failed_member(id, start, self.i, e, words))
+
+            let set_done: Option<PResult<SetExpr>> = match self.skip_ws() {
+                Err(e) => Some(Err(e)),
+                Ok(()) => match self.peek() {
+                    Some(';') => {
+                        self.i += 1;
+                        None
+                    }
+                    Some('}') => {
+                        self.i += 1;
+                        Some(Ok(SetExpr {
+                            id: cur_id,
+                            members: std::mem::take(&mut cur_members),
+                            start: cur_start,
+                            end: self.i,
+                        }))
+                    }
+                    // the scan of the records closes every set of a record it takes (2.4)
+                    None => Some(self.err(
+                        codes::RECORD_CUT_OFF,
+                        "incomplete record: cut off by a blank line, a host statement or the end of the file (2.4)",
+                    )),
+                    // a member stopped on something unexpected: recover
+                    Some(_) => {
+                        self.i += 1;
+                        None
+                    }
+                },
+            };
+
+            if let Some(res) = set_done {
+                if let Some(outer) = frames.pop() {
+                    self.depth -= 1;
+                    cur_start = outer.start;
+                    cur_id = outer.id;
+                    cur_members = outer.members;
+                    pending = outer.resume;
+                    returned = Some(res);
+                } else {
+                    return res;
+                }
             }
         }
     }
 
     #[allow(clippy::type_complexity)]
-    fn member_body(&mut self, words: &mut Vec<(String, Off)>) -> PResult<Option<(Vec<Bind>, Vec<Segment>)>> {
+    fn start_member(&mut self, words: &mut Vec<(String, Off)>) -> PResult<Option<Option<(char, String, Off)>>> {
         self.skip_free(Some(words))?;
         if self.at_end_of_member() {
             return Ok(None);
         }
-        let mut binds = Vec::new();
         let mut front = None;
         if self.peek_in("%$") && self.is_binding() {
             // `%x = …` binds the last handle of the member (4.2 rule 8, 5.5)
@@ -708,42 +819,183 @@ impl Parser {
             self.i += 1; // `=`
             front = Some((prefix, name, off));
         }
-        let mut segments: Vec<Segment> = Vec::new();
-        let mut piped = false;
+        Ok(Some(front))
+    }
+
+    #[inline(never)]
+    fn drive_member(&mut self, om: &mut OpenMember) -> MemberStep {
         loop {
-            let seg = self.segment(piped, words)?;
-            segments.push(seg);
-            self.skip_free(Some(words))?;
+            loop {
+                let gap_start = self.i;
+                if let Err(e) = self.skip_free(Some(&mut om.words)) {
+                    return MemberStep::Failed(e);
+                }
+                let Some(c) = self.peek() else { break };
+                if c == ';' || c == '}' || self.starts_with("=>") {
+                    break;
+                }
+                if c == '@' {
+                    if self.i == 0 || self.t[self.i - 1] != ' ' {
+                        return MemberStep::Failed(SyntaxErr {
+                            code: codes::SYNTAX_KEYWORD_AT_NO_SPACE,
+                            msg: "the `@` of a keyword must follow a space (2.3)".into(),
+                            pos: self.i,
+                            expected: false,
+                        });
+                    }
+                    if om.call.is_some() {
+                        return MemberStep::Failed(SyntaxErr {
+                            code: codes::SYNTAX_TWO_KEYWORDS,
+                            msg: "at most one keyword in a segment (4.2 rule 2)".into(),
+                            pos: self.i,
+                            expected: false,
+                        });
+                    }
+                    let cl = match self.call() {
+                        Ok(cl) => cl,
+                        Err(e) => return MemberStep::Failed(e),
+                    };
+                    om.last_end = Some(cl.end);
+                    om.call = Some(cl);
+                    continue;
+                }
+                if "#&%$?({".contains(c) {
+                    if c == '(' {
+                        if let Some(cl) = &om.call {
+                            let gap: String = self.t[gap_start..self.i].iter().collect();
+                            if cl.params.is_none() && om.last_end == Some(cl.end) && gap.trim().is_empty() {
+                                // carries the keyword: after AS, ATTACH a point is an ordinary object (`$GND @ATTACH (0, 0)`)
+                                self.notes.push(Note {
+                                    code: codes::SYNTAX_KEYWORD_SPACE_PAREN,
+                                    off: self.i,
+                                    message: format!(
+                                        "@{} and the parenthesis after it are separated by whitespace: these parentheses are a point, not parameters; parameter parentheses touch the keyword (3.5)",
+                                        cl.kw
+                                    ),
+                                    kw: Some(cl.kw.clone()),
+                                });
+                            }
+                        }
+                    }
+                    if c == '{' {
+                        return MemberStep::PushSet(self.i);
+                    }
+                    let a_start = self.i;
+                    let obj = match self.obj_non_set() {
+                        Ok(o) => o,
+                        Err(e) => return MemberStep::Failed(e),
+                    };
+                    let a = match self.finish_arg(a_start, obj) {
+                        Ok(a) => a,
+                        Err(e) => return MemberStep::Failed(e),
+                    };
+                    om.last_end = Some(a.end);
+                    om.args.push(a);
+                    continue;
+                }
+                if c == '<' {
+                    return MemberStep::Failed(SyntaxErr {
+                        code: codes::SYNTAX_ANGLE_POINT,
+                        msg: "a point is written `(x, y)` (3.8; it was `<x, y>` before round D)".into(),
+                        pos: self.i,
+                        expected: false,
+                    });
+                }
+                if c == '=' {
+                    return MemberStep::Failed(SyntaxErr {
+                        code: codes::SYNTAX_STRAY_EQUALS,
+                        msg: "`=` is only used in a naming `%name =` at the start of a member and in parameters; name in a pipe with `=> %name` (4.2 rule 8)".into(),
+                        pos: self.i,
+                        expected: false,
+                    });
+                }
+                return MemberStep::Failed(SyntaxErr {
+                    code: codes::SYNTAX_NOT_FORMAL_TOKEN,
+                    msg: format!("`{c}` is neither free text nor a formal token (3.3)"),
+                    pos: self.i,
+                    expected: false,
+                });
+            }
+            if om.args.is_empty() && om.call.is_none() {
+                return MemberStep::Failed(SyntaxErr {
+                    code: codes::SYNTAX_EMPTY_SEGMENT,
+                    msg: "a segment cannot be empty (4.2 rule 1)".into(),
+                    pos: om.s_start,
+                    expected: false,
+                });
+            }
+            om.segments.push(Segment {
+                id: om.s_id,
+                args: std::mem::take(&mut om.args),
+                call: om.call.take(),
+                start: om.s_start,
+                end: self.i,
+                piped: om.piped,
+            });
+            if let Err(e) = self.skip_free(Some(&mut om.words)) {
+                return MemberStep::Failed(e);
+            }
             let mut next_segment = false;
             while self.starts_with("=>") {
                 self.i += 2;
-                self.skip_free(Some(words))?;
+                if let Err(e) = self.skip_free(Some(&mut om.words)) {
+                    return MemberStep::Failed(e);
+                }
                 if self.peek_in("%$") && self.naming_ahead() {
                     let prefix = self.peek().unwrap();
                     let off = self.i;
                     self.i += 1;
-                    let (name, _q) = self.rnl_name()?;
-                    binds.push(Bind { prefix, name, off, after: segments.len() - 1 });
-                    self.skip_free(Some(words))?;
+                    let (name, _q) = match self.rnl_name() {
+                        Ok(v) => v,
+                        Err(e) => return MemberStep::Failed(e),
+                    };
+                    om.binds.push(Bind { prefix, name, off, after: om.segments.len() - 1 });
+                    if let Err(e) = self.skip_free(Some(&mut om.words)) {
+                        return MemberStep::Failed(e);
+                    }
                     continue;
                 }
                 next_segment = true;
                 break;
             }
             if next_segment {
-                piped = true;
+                om.piped = true;
+                om.s_start = self.i;
+                om.s_id = self.id();
+                om.last_end = None;
                 continue;
             }
             if self.at_end_of_member() {
-                break;
+                if let Some((prefix, name, off)) = om.front.take() {
+                    om.binds.insert(0, Bind { prefix, name, off, after: om.segments.len() - 1 });
+                }
+                let m = Member {
+                    id: om.m_id,
+                    binds: std::mem::take(&mut om.binds),
+                    segments: std::mem::take(&mut om.segments),
+                    start: om.m_start,
+                    end: self.i,
+                    error: None,
+                    error_pos: 0,
+                    free_words: std::mem::take(&mut om.words),
+                    written: HashMap::new(),
+                };
+                return match check_member(&m, self.parameter_errors) {
+                    Ok(()) => MemberStep::Done(m),
+                    Err(e) => {
+                        self.recover();
+                        MemberStep::Done(failed_member(m.id, m.start, self.i, e, m.free_words))
+                    }
+                };
             }
             let c = self.peek().unwrap();
-            return self.err(codes::SYNTAX_UNEXPECTED_CHAR, format!("`{c}` cannot appear here"));
+            return MemberStep::Failed(SyntaxErr {
+                code: codes::SYNTAX_UNEXPECTED_CHAR,
+                msg: format!("`{c}` cannot appear here"),
+                pos: self.i,
+                expected: false,
+            });
         }
-        if let Some((prefix, name, off)) = front {
-            binds.insert(0, Bind { prefix, name, off, after: segments.len() - 1 });
-        }
-        Ok(Some((binds, segments)))
     }
 
     /// At `%` or `$` after `=>`: a single name followed by `=>`, `;`, `}` or the end of the member
@@ -799,6 +1051,7 @@ impl Parser {
         j < n && self.t[j] == '=' && !(j + 1 < n && matches!(self.t[j + 1], '=' | '>'))
     }
 
+    #[inline(never)]
     fn recover(&mut self) {
         let mut depth = 0usize;
         while self.i < self.n() {
@@ -842,80 +1095,9 @@ impl Parser {
         }
     }
 
-    fn segment(&mut self, piped: bool, words: &mut Vec<(String, Off)>) -> PResult<Segment> {
-        let start = self.i;
-        let id = self.id();
-        let mut args = Vec::new();
-        let mut call: Option<Call> = None;
-        let mut last_end: Option<usize> = None;
-        loop {
-            let gap_start = self.i;
-            self.skip_free(Some(words))?;
-            let Some(c) = self.peek() else { break };
-            if c == ';' || c == '}' || self.starts_with("=>") {
-                break;
-            }
-            if c == '@' {
-                if self.i == 0 || self.t[self.i - 1] != ' ' {
-                    return self
-                        .err(codes::SYNTAX_KEYWORD_AT_NO_SPACE, "the `@` of a keyword must follow a space (2.3)");
-                }
-                if call.is_some() {
-                    return self.err(codes::SYNTAX_TWO_KEYWORDS, "at most one keyword in a segment (4.2 rule 2)");
-                }
-                let cl = self.call()?;
-                last_end = Some(cl.end);
-                call = Some(cl);
-                continue;
-            }
-            if "#&%$?({".contains(c) {
-                if c == '(' {
-                    if let Some(cl) = &call {
-                        let gap: String = self.t[gap_start..self.i].iter().collect();
-                        if cl.params.is_none() && last_end == Some(cl.end) && gap.trim().is_empty() {
-                            // carries the keyword: after AS, ATTACH a point is an ordinary object (`$GND @ATTACH (0, 0)`)
-                            self.notes.push(Note {
-                                code: codes::SYNTAX_KEYWORD_SPACE_PAREN,
-                                off: self.i,
-                                message: format!(
-                                    "@{} and the parenthesis after it are separated by whitespace: these parentheses are a point, not parameters; parameter parentheses touch the keyword (3.5)",
-                                    cl.kw
-                                ),
-                                kw: Some(cl.kw.clone()),
-                            });
-                        }
-                    }
-                }
-                let a = self.arg()?;
-                last_end = Some(a.end);
-                args.push(a);
-                continue;
-            }
-            if c == '<' {
-                return self.err(
-                    codes::SYNTAX_ANGLE_POINT,
-                    "a point is written `(x, y)` (3.8; it was `<x, y>` before round D)",
-                );
-            }
-            if c == '=' {
-                return self.err(codes::SYNTAX_STRAY_EQUALS,
-                    "`=` is only used in a naming `%name =` at the start of a member and in parameters; name in a pipe with `=> %name` (4.2 rule 8)",
-                );
-            }
-            return self
-                .err(codes::SYNTAX_NOT_FORMAL_TOKEN, format!("`{c}` is neither free text nor a formal token (3.3)"));
-        }
-        if args.is_empty() && call.is_none() {
-            return self.err_at(codes::SYNTAX_EMPTY_SEGMENT, "a segment cannot be empty (4.2 rule 1)", start);
-        }
-        Ok(Segment { id, args, call, start, end: self.i, piped })
-    }
-
     // ---------------- objects
 
-    fn arg(&mut self) -> PResult<Arg> {
-        let start = self.i;
-        let obj = self.obj()?;
+    fn finish_arg(&mut self, start: Off, obj: ObjExpr) -> PResult<Arg> {
         let end = self.i;
         // role parentheses touch the object; parentheses after a space start a point (3.5)
         if self.peek() == Some('(') {
@@ -968,9 +1150,8 @@ impl Parser {
         Ok(Arg { obj, role: None, role_quoted: false, start, end })
     }
 
-    fn obj(&mut self) -> PResult<ObjExpr> {
+    fn obj_non_set(&mut self) -> PResult<ObjExpr> {
         match self.peek() {
-            Some('{') => Ok(ObjExpr::Set(Rc::new(self.nested(Parser::set_expr)?))),
             Some('(') => Ok(ObjExpr::Point(self.point()?)),
             Some(c) if "#&%$?".contains(c) => Ok(ObjExpr::Ref(self.reference()?)),
             _ => self.expected(codes::SYNTAX_EXPECTED_OBJECT, "expected an object here"),
@@ -989,6 +1170,7 @@ impl Parser {
         }
     }
 
+    #[inline(never)]
     fn reference(&mut self) -> PResult<Ref> {
         let start = self.i;
         let id = self.id();
@@ -1105,6 +1287,7 @@ impl Parser {
         Ok(Ref { id, prefix, name, quoted, sub, places, path, start, end: self.i, written: None, number })
     }
 
+    #[inline(never)]
     fn places(&mut self) -> PResult<MemberPlaces> {
         self.i += 1;
         let mut items = Vec::new();
@@ -1228,6 +1411,7 @@ impl Parser {
         self.t[j0..self.i].iter().collect::<String>().parse().ok()
     }
 
+    #[inline(never)]
     fn subscript(&mut self) -> PResult<Sub> {
         let bracket = self.peek().unwrap();
         let close = if bracket == '<' { '>' } else { ']' };
@@ -1280,6 +1464,7 @@ impl Parser {
         Ok(Sub { bracket, items })
     }
 
+    #[inline(never)]
     fn point(&mut self) -> PResult<Point> {
         let start = self.i;
         self.i += 1;
@@ -1335,6 +1520,7 @@ impl Parser {
 
     // ---------------- calls and parameters
 
+    #[inline(never)]
     fn call(&mut self) -> PResult<Call> {
         let start = self.i;
         self.i += 1;
@@ -1354,6 +1540,7 @@ impl Parser {
         Ok(Call { kw, params, start, end: self.i })
     }
 
+    #[inline(never)]
     fn params(&mut self, record_head: bool, kw: &str) -> PResult<Params> {
         let start = self.i;
         self.i += 1;
@@ -1635,6 +1822,7 @@ fn failed_member(id: NodeId, start: Off, end: Off, e: SyntaxErr, words: Vec<(Str
     }
 }
 
+#[inline(never)]
 fn check_member(m: &Member, modern: bool) -> PResult<()> {
     let err = |code, msg: &str, pos| Err(SyntaxErr { code, msg: msg.into(), pos, expected: false });
     for (k, seg) in m.segments.iter().enumerate() {

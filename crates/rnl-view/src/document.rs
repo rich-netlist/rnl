@@ -692,6 +692,7 @@ pub(crate) fn file_hints(entry: &str, r: &Interpretation, file_index: &HashMap<S
 
 /// The Document of `entry` from its interpretation: draw every level as `options` ask and link the
 /// objects to their places. `missing` is [`Document::missing`].
+#[inline(never)]
 pub(crate) fn document(
     entry: &str,
     r: &Interpretation,
