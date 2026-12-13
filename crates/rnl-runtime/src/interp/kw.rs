@@ -1275,7 +1275,13 @@ impl Interp<'_> {
 
     /// Names, counts and literal parameter values do not depend on an application's objects.
     #[inline(never)]
-    fn check_definition_parameters(&mut self, root_member: &Member, definition: &DefData, ctx: &Ctx, root_scopes: &[&SetExpr]) {
+    fn check_definition_parameters(
+        &mut self,
+        root_member: &Member,
+        definition: &DefData,
+        ctx: &Ctx,
+        root_scopes: &[&SetExpr],
+    ) {
         let mut stack: Vec<(&Member, Vec<&SetExpr>)> = vec![(root_member, root_scopes.to_vec())];
         while let Some((member, scopes)) = stack.pop() {
             let mut references = Vec::new();
@@ -1400,14 +1406,13 @@ impl Interp<'_> {
                                 self.body_errors.insert(super::eval::ptr(call), diagnostic);
                             }
                             if !self.body_errors.contains_key(&super::eval::ptr(call)) {
-                                let checked = match &signature.positions {
-                                    crate::words::Positions::List(positions) => {
-                                        self.check_definition_signature(&keyword, segment, definition, ctx, positions)
-                                    }
-                                    crate::words::Positions::Definition => {
-                                        self.check_definition_application(&keyword, segment, definition, ctx, &scopes)
-                                    }
-                                };
+                                let checked =
+                                    match &signature.positions {
+                                        crate::words::Positions::List(positions) => self
+                                            .check_definition_signature(&keyword, segment, definition, ctx, positions),
+                                        crate::words::Positions::Definition => self
+                                            .check_definition_application(&keyword, segment, definition, ctx, &scopes),
+                                    };
                                 if let Err(Stop::Fail(Some(diagnostic))) = checked {
                                     self.body_errors.insert(super::eval::ptr(call), diagnostic);
                                 }
@@ -2514,14 +2519,7 @@ impl Interp<'_> {
     }
 
     #[inline(never)]
-    fn prepare_definition_member(
-        &self,
-        m: &Rc<Member>,
-        k: usize,
-        ctx: &Ctx,
-        usage: ObjId,
-        dfn: ObjId,
-    ) -> Box<Ctx> {
+    fn prepare_definition_member(&self, m: &Rc<Member>, k: usize, ctx: &Ctx, usage: ObjId, dfn: ObjId) -> Box<Ctx> {
         let d = self.def(dfn);
         let origin = self.usage(usage).ctx_origin.clone();
         let mut sub = Box::new(ctx.clone());

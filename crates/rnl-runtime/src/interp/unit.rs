@@ -1058,11 +1058,8 @@ impl Interp<'_> {
         if let Some(&top) = lower.get(&rec) {
             let f = self.file_level_of(u, rec);
             if lower_hinted.insert(f) {
-                let off = ast
-                    .header
-                    .as_ref()
-                    .and_then(|h| h.named.iter().find(|n| n.name == "type"))
-                    .map_or(0, |n| n.off);
+                let off =
+                    ast.header.as_ref().and_then(|h| h.named.iter().find(|n| n.name == "type")).map_or(0, |n| n.off);
                 let loc = self.recs[rec].loc(off);
                 let n = lower.keys().filter(|&&r| self.file_level_of(u, r) == f).count();
                 let message = format!(
@@ -1083,37 +1080,22 @@ impl Interp<'_> {
         // that use a number are left out, as if they were not written, with one hint (5.9)
         let stale = self.numbers.stale.contains(&rec);
         if stale {
-            let off = ast
-                .header
-                .as_ref()
-                .and_then(|h| h.named.iter().find(|n| n.name == "numbering"))
-                .map_or(0, |n| n.off);
+            let off =
+                ast.header.as_ref().and_then(|h| h.named.iter().find(|n| n.name == "numbering")).map_or(0, |n| n.off);
             let loc = self.recs[rec].loc(off);
-            self.diag_in(
-                Severity::Hint,
-                codes::NUMBERING_RECORD_STALE,
-                super::numbers::STALE_HINT,
-                Some(loc),
-                pkg,
-            );
+            self.diag_in(Severity::Hint, codes::NUMBERING_RECORD_STALE, super::numbers::STALE_HINT, Some(loc), pkg);
         }
         stale
     }
 
     #[inline(never)]
-    fn accept_header_record(
-        &mut self,
-        u: UnitId,
-        rec: RecId,
-        header: &Header,
-        is_file_level: bool,
-        pkg: &str,
-    ) -> bool {
-        let same_header =
-            self.units[u].header_records.iter().any(|r| self.rec_header[r].languages == header.languages);
+    fn accept_header_record(&mut self, u: UnitId, rec: RecId, header: &Header, is_file_level: bool, pkg: &str) -> bool {
+        let same_header = self.units[u].header_records.iter().any(|r| self.rec_header[r].languages == header.languages);
         let wrong = if !is_file_level {
-            Some((codes::HEADER_RECORD_IN_SUBCIRCUIT,
-                "a header record is written at the file level, not inside a subcircuit (2.8); this one is ignored"))
+            Some((
+                codes::HEADER_RECORD_IN_SUBCIRCUIT,
+                "a header record is written at the file level, not inside a subcircuit (2.8); this one is ignored",
+            ))
         } else if same_header {
             Some((
                 codes::HEADER_RECORD_SECOND,
@@ -1806,13 +1788,7 @@ impl Interp<'_> {
                 };
                 self.units[u].version = v.clone();
                 if version_key(v).0 < 0 || !READ_VERSIONS.contains(&v.as_str()) {
-                    self.diag_in(
-                        Severity::Error,
-                        codes::VERSION_UNSUPPORTED,
-                        unsupported_version(v),
-                        Some(loc),
-                        pkg,
-                    );
+                    self.diag_in(Severity::Error, codes::VERSION_UNSUPPORTED, unsupported_version(v), Some(loc), pkg);
                     self.units[u].ok = false;
                 }
             }
@@ -1865,7 +1841,13 @@ impl Interp<'_> {
                     None => None,
                     Some(Value::Str(s)) => Some(s.clone()),
                     Some(_) => {
-                        self.diag_in(Severity::Error, codes::ALIAS_TAKES_STRINGS, "@ALIAS takes two strings: the alias and the original; definition= is a string too (16.5)", Some(loc), pkg);
+                        self.diag_in(
+                            Severity::Error,
+                            codes::ALIAS_TAKES_STRINGS,
+                            "@ALIAS takes two strings: the alias and the original; definition= is a string too (16.5)",
+                            Some(loc),
+                            pkg,
+                        );
                         return;
                     }
                 };

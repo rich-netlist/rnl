@@ -963,10 +963,7 @@ impl<'p> Interp<'p> {
     }
 
     /// [`Self::run_settled`] without the output: the interpreter of the last run.
-    pub(crate) fn settled(
-        mut self: Box<Self>,
-        again: impl Fn(Box<Interp<'p>>) -> Box<Interp<'p>>,
-    ) -> Box<Interp<'p>> {
+    pub(crate) fn settled(mut self: Box<Self>, again: impl Fn(Box<Interp<'p>>) -> Box<Interp<'p>>) -> Box<Interp<'p>> {
         loop {
             self.run();
             let restart = self.restart.take();
@@ -1078,8 +1075,8 @@ impl<'p> Interp<'p> {
         work.extend(own.map(|m| (unit, m.clone())));
         let languages = self.doc.level_languages(lv);
         work.retain(|(u, m)| {
-            let active = m.header.languages == crate::host::language::Languages::ALL
-                || m.header.languages.overlaps(languages);
+            let active =
+                m.header.languages == crate::host::language::Languages::ALL || m.header.languages.overlaps(languages);
             if !active {
                 // A section absent here can still exist below. Keep the record available
                 // for inherited rules without checking or evaluating it in this scene.

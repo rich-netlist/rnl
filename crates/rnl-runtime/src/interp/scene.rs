@@ -1520,9 +1520,7 @@ impl Interp<'_> {
                             result = Some(Vec::new());
                             continue;
                         }
-                        let SetKind::Select { scope, .. } = self.set(sel).kind else {
-                            unreachable!()
-                        };
+                        let SetKind::Select { scope, .. } = self.set(sel).kind else { unreachable!() };
                         if scope == LEVEL || matches!(self.o(scope), ObjData::LevelObj { .. }) {
                             result = Some(self.finish_select(s, sel, None, phase, ctx.as_deref()));
                         } else if phase >= 5 {
@@ -1551,8 +1549,11 @@ impl Interp<'_> {
                             result = Some(Vec::new());
                             continue;
                         }
-                        if let Some(view) =
-                            self.role_inputs.get(&obj).filter(|view| view.collection && view.resolved.is_none()).cloned()
+                        if let Some(view) = self
+                            .role_inputs
+                            .get(&obj)
+                            .filter(|view| view.collection && view.resolved.is_none())
+                            .cloned()
                         {
                             if let Some(cached) = self.scenes[s].items_cache.get(&(obj, phase)) {
                                 result = Some(cached.clone());
@@ -1826,7 +1827,14 @@ impl Interp<'_> {
                         result = Some(self.finish_input_set(s, key, base, ctx.as_deref()));
                     }
                 }
-                InputFrame::Flatten { ctx, expand_scene_value, mut initialized, mut pending, mut cur_deps, mut out } => {
+                InputFrame::Flatten {
+                    ctx,
+                    expand_scene_value,
+                    mut initialized,
+                    mut pending,
+                    mut cur_deps,
+                    mut out,
+                } => {
                     if let Some(children) = result.take() {
                         if !initialized {
                             initialized = true;
@@ -2222,9 +2230,7 @@ impl Interp<'_> {
                         }
                         ObjData::Term { .. } => cands.extend(self.tnets(s, o)),
                         ObjData::Wire { nets, .. } => cands.extend(nets),
-                        ObjData::ScenePin { owner, index } => {
-                            cands.extend(self.scene_pin_nets(s, owner, index))
-                        }
+                        ObjData::ScenePin { owner, index } => cands.extend(self.scene_pin_nets(s, owner, index)),
                         _ => {}
                     }
                 }
@@ -2233,8 +2239,7 @@ impl Interp<'_> {
         };
         let lv = self.scenes[s].level;
         let file = &self.doc.levels[lv].file;
-        let ports: Vec<String> =
-            self.doc.levels[lv].ports.iter().map(|p| self.doc.net_key_in(lv, p, file)).collect();
+        let ports: Vec<String> = self.doc.levels[lv].ports.iter().map(|p| self.doc.net_key_in(lv, p, file)).collect();
         let ends = if params.contains_key("wired") { self.wire_ends(s) } else { HashMap::new() };
         let mut terminals = super::routes::NetTerminals::default();
         let mut out = Vec::new();
@@ -2333,11 +2338,8 @@ impl Interp<'_> {
         params: &BTreeMap<String, Lit>,
         snapshot: bool,
     ) -> Vec<ObjId> {
-        let labels: Vec<ObjId> = self
-            .selection_drawables(s, snapshot)
-            .into_iter()
-            .filter(|o| self.obj_kind(*o) == Some("label"))
-            .collect();
+        let labels: Vec<ObjId> =
+            self.selection_drawables(s, snapshot).into_iter().filter(|o| self.obj_kind(*o) == Some("label")).collect();
         let cands: Vec<ObjId> = match &pool {
             None => labels,
             Some(pool) => {

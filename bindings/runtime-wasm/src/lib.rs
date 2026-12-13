@@ -720,12 +720,8 @@ fn respond_path_listing(value: serde_json::Value) -> Response {
 fn respond_formats(value: serde_json::Value) -> Response {
     match serde_json::from_value::<FormatsRequest>(value) {
         Ok(f) => {
-            let detected = f
-                .formats
-                .detect
-                .iter()
-                .map(|(p, t)| (p.clone(), rnl_view::detect_format(p, t).to_string()))
-                .collect();
+            let detected =
+                f.formats.detect.iter().map(|(p, t)| (p.clone(), rnl_view::detect_format(p, t).to_string())).collect();
             Response::Formats(Box::new(FormatList { list: rnl_view::formats(), detected }))
         }
         Err(e) => invalid_request(e),
@@ -892,8 +888,7 @@ fn respond_hints(
     files: &dyn rnl_runtime::source::Provider,
     options: &BuildOptions,
 ) -> Response {
-    let hints =
-        CACHE.with(|cache| rnl_view::file_hints_cached(entry, file, files, options, &mut cache.borrow_mut()));
+    let hints = CACHE.with(|cache| rnl_view::file_hints_cached(entry, file, files, options, &mut cache.borrow_mut()));
     match hints {
         Ok(h) => Response::Hints(Box::new(h)),
         Err(e) => Response::Error(e),
@@ -907,8 +902,7 @@ fn respond_rest(
     files: &dyn rnl_runtime::source::Provider,
     options: &BuildOptions,
 ) -> Response {
-    let rest =
-        CACHE.with(|cache| rnl_view::file_rest_cached(entry, file, files, options, &mut cache.borrow_mut()));
+    let rest = CACHE.with(|cache| rnl_view::file_rest_cached(entry, file, files, options, &mut cache.borrow_mut()));
     match rest {
         Ok(r) => Response::Rest(Box::new(r)),
         Err(e) => Response::Error(e),

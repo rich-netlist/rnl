@@ -1103,9 +1103,10 @@ impl<'p> Interp<'p> {
         // A role of this usage can be a selection scope too. It is empty in
         // another level, rather than a foreign role of a generation (10.3).
         ctx.body_scene.is_some()
-            && (seg.call.as_ref().or_else(|| {
-                m.segments.get(k + 1).filter(|next| next.piped).and_then(|next| next.call.as_ref())
-            }))
+            && (seg
+                .call
+                .as_ref()
+                .or_else(|| m.segments.get(k + 1).filter(|next| next.piped).and_then(|next| next.call.as_ref())))
             .is_some_and(|call| self.kw(&call.kw, ctx.text).starts_with("SELECT-"))
     }
 
@@ -1265,10 +1266,7 @@ impl<'p> Interp<'p> {
         let call_ctx = self.language_call_context(ctx, args);
         let ctx = &call_ctx;
         if !ctx.in_symbol()
-            && !matches!(
-                kw,
-                "ADD-TO" | "REMOVE-FROM" | "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE"
-            )
+            && !matches!(kw, "ADD-TO" | "REMOVE-FROM" | "DEFINE" | "DEFINE-SYMBOL" | "DEFINE-STYLE" | "USE-PACKAGE")
         {
             // A later selection edit turns a plain set into a rule input (10.4).
             // Settle those edits before choosing between immediate and deferred execution.
