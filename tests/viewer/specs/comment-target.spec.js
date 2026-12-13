@@ -200,6 +200,8 @@ test("desktop: first Post confirms the target, and Cancel keeps the draft", asyn
     await page.screenshot({ path: join(process.env.RNL_REVIEW_DIR, "comment-first-post-choice.png") });
   }
   await dialog.getByRole("button", { name: "Cancel" }).click();
+  // Cancel closes the dialog before the pending write releases its controls.
+  await expect(words).toBeEnabled();
   await expect(words).toHaveValue("Draft kept");
   expect(await viewer.calls("createFile")).toEqual([]);
   expect(await viewer.calls("editComments")).toEqual([]);
