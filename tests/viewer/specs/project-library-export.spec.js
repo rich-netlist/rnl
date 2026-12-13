@@ -84,10 +84,11 @@ async function openOtherManifestUnit(page, titleText, unitId, expectedEntryText)
   await idle(page);
 }
 
-async function downloadProject(page, label) {
+async function downloadProject(page, label, beforeDownload = null) {
   const download = page.waitForEvent('download');
   await page.evaluate(() => { window.viewer.command('save-project'); });
   await page.locator('#write-display').waitFor();
+  if (beforeDownload) await beforeDownload(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const result = await Promise.race([download, dialog.waitFor().then(async () => { throw new Error(await dialog.innerText()); })]);
@@ -428,6 +429,128 @@ for (const mode of ['popFolder', 'popAuto', 'libPoolRaw', 'libPoolAuto']) {
     }
   });
 }
+
+for (const mode of ['rowFull', 'rowAutoCut', 'rowDraftCut', 'rowPopAuto', 'rowNested']) {
+  test(`fromPool (${mode}): entry opened via Files keeps unprefixed pool deps, raw BOM/CRLF bytes, pool order, and descends after Open Project`, async ({ page }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `rnl-frompool-${mode}-`));
+    const rawShared = Buffer.from('\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n');
+    const rawMore = Buffer.from('\ufeff* mid\r\n.include "shared.inc"\r\n');
+    const plain = '* Title\nR1 a 0 1k\n.end\n';
+    const isAuto = mode === 'rowAutoCut' || mode === 'rowPopAuto';
+    const isDraft = mode === 'rowDraftCut';
+    const isNested = mode === 'rowNested';
+    const finalEntry = isNested
+      ? '* Title\n.include "more.inc"\nX1 a 0 leaf\n.end\n'
+      : `* Title\n${isAuto ? '' : '.include "shared.inc"\n'}X1 a 0 leaf\n.end\n`;
+    try {
+      await start(page);
+      const pkgDir = path.join(root, 'pkg');
+      writeTree(pkgDir, { 'shared.inc': rawShared });
+      const setting = page.locator('#folder-input').setInputFiles(pkgDir).catch(() => {});
+      await Promise.race([setting, new Promise((resolve) => setTimeout(resolve, 3000))]);
+      await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/pkg/shared.inc')), { timeout: 15_000 }).toBe(true);
+
+      const includes = [
+        ...(isNested ? [{ name: 'more.inc', mimeType: 'text/plain', buffer: rawMore }] : []),
+        { name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(isDraft ? plain : finalEntry) },
+        { name: 'keep.inc', mimeType: 'text/plain', buffer: Buffer.from('* spare\n') },
+      ];
+      await page.locator('#include-input').setInputFiles(includes);
+      await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/keep.inc')), { timeout: 15_000 }).toBe(true);
+
+      // Open main.sp from the Files row so source.fromPool is true and doc.files uses unprefixed paths.
+      await page.locator('#tab-files').click();
+      await page.locator('.pool-row[data-path="/main.sp"] .pool-open').click();
+      await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text ?? '')).toMatch(/\* Title/);
+      await idle(page);
+
+      if (isDraft) {
+        await page.locator('#tab-netlist').click();
+        await page.keyboard.press('Control+q');
+        await page.locator('#source textarea:visible').fill(finalEntry);
+        await idle(page);
+      } else {
+        await enter(page, 'X1');
+        await expect.poll(() => page.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe('leaf');
+        await page.locator('#tab-files').click();
+        await page.locator('.pool-row[data-path="/main.sp"] .pool-open').click();
+        await idle(page);
+      }
+
+      let activePage = page;
+      if (mode === 'rowPopAuto') {
+        const popupWait = page.waitForEvent('popup');
+        await page.evaluate(() => window.viewer.command('new-window'));
+        activePage = await popupWait;
+        await expect(activePage.locator('#menubar')).toBeVisible();
+        await activePage.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true, writable: true }));
+        await idle(activePage);
+      }
+
+      const cutExtras = mode !== 'rowFull'
+        ? async (p) => {
+            for (const box of await p.locator('.extra .project-file input').all()) await box.uncheck();
+          }
+        : null;
+      const zip = await downloadProject(activePage, `frompool-${mode}`, cutExtras);
+      expect(zip.manifest.entry).toBe('main.sp');
+      expect(rawBytes(zip.files, 'pkg/shared.inc')).toEqual(rawShared);
+      if (isNested) expect(rawBytes(zip.files, 'more.inc')).toEqual(rawMore);
+      const expectedPool = isNested
+        ? ['pkg/shared.inc', 'more.inc', 'main.sp']
+        : mode === 'rowFull'
+          ? ['pkg/shared.inc', 'main.sp', 'keep.inc']
+          : ['pkg/shared.inc', 'main.sp'];
+      expect(zip.manifest.pool).toEqual(expectedPool);
+
+      // Fresh Open Project must resolve shared.inc / leaf cleanly with 0 errors and descend to 13k.
+      await activePage.goto(`${process.env.RNL_WEB_URL}/index.html`);
+      await expect(activePage.locator('#menubar')).toBeVisible();
+      const chooser = activePage.waitForEvent('filechooser');
+      await activePage.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await activePage.locator('[data-id="open-project"]').click();
+      await (await chooser).setFiles(zip.saved);
+      await idle(activePage);
+
+      const errors = await activePage.evaluate(() => window.viewer.doc.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message));
+      expect(errors).toEqual([]);
+      await enter(activePage, 'X1');
+      await expect.poll(() => activePage.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe('leaf');
+      expect(await activePage.evaluate(() => window.viewer.doc.files.some((f) => f.text.includes('R2 a b 13k')))).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('fromPool control: ordinary non-fromPool entry keeps its own same-named sibling over pool Include', async ({ page }) => {
+  const poolShared = Buffer.from('\ufeff* pool 13k\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n');
+  const ownShared = Buffer.from('\ufeff* owned 23k\r\n.subckt leaf a b\r\nR2 a b 23k\r\n.ends\r\n');
+  const mainText = '* Title\n.include "shared.inc"\nX1 a 0 leaf\n.end\n';
+
+  await start(page);
+  await page.locator('#include-input').setInputFiles([{ name: 'shared.inc', mimeType: 'text/plain', buffer: poolShared }]);
+  await expect.poll(() => page.evaluate(async () => (await import('./pool.js')).poolSnapshot().some((i) => i.path === '/shared.inc'))).toBe(true);
+  await page.locator('#file-input').setInputFiles([
+    { name: 'main.sp', mimeType: 'text/plain', buffer: Buffer.from(mainText) },
+    { name: 'shared.inc', mimeType: 'text/plain', buffer: ownShared },
+  ]);
+  await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text ?? '')).toMatch(/X1 a 0 leaf/);
+  await idle(page);
+
+  const zip = await downloadProject(page, 'ordinary-own-sibling');
+  expect(rawBytes(zip.files, 'shared.inc')).toEqual(ownShared);
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator('#menubar')).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.locator('[data-id="open-project"]').click();
+  await (await chooser).setFiles(zip.saved);
+  await idle(page);
+  await enter(page, 'X1');
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.levels[window.viewer.level]?.title)).toBe('leaf');
+  expect(await page.evaluate(() => window.viewer.doc.files.some((f) => f.text.includes('R2 a b 23k')))).toBe(true);
+});
 
 for (const mode of ['zipBorrow', 'zipPair', 'zipCreated', 'zipPopup', 'zipMissing']) {
   test(`P1-B (${mode}): B's exported ZIP never carries A's review sidecar after fresh Open Project`, async ({ page }) => {

@@ -8,6 +8,15 @@ const isPoolPath = (path) => /^\/?<pool>(?=\/)/.test(path);
 const canonical = (path) => path.replace(/^\/?<pool>(?=\/)/, "");
 const temporaryPath = (source) => `<temporary>/${source.name || "clipboard.sp"}`;
 const ownerSource = (item) => entrySource(item?.owner ?? item?.source);
+const isFromPoolEntry = (entry) => Boolean(entry?.fromPool && !(entry.files && entry.path && isCommentFile(entry.path)));
+
+function entryHasOwnFile(entry, ownerEntry, canon) {
+  return Boolean(
+    (entry?.files && !entry.temporary && entry.files.has(canon))
+    || (ownerEntry?.files && !ownerEntry.temporary && ownerEntry.files.has(canon))
+    || (entry?.external?.files && Object.hasOwn(entry.external.files, canon))
+  );
+}
 
 /** Yield workspace-owned entries from a collection Map, excluding `/<pool>/` snapshot keys. */
 function* ownFolderEntries(files) {
@@ -40,28 +49,38 @@ function sameCommentOwner(ownerOrOwn, targetSource, hasExplicitOwner) {
 }
 
 /** Collect every canonical path owned by the current source's workspace, document, or external manifest. */
-function currentOwnedPaths(items, source, document, sourceOwner = null) {
+function currentOwnedPaths(items, source, document, sourceOwner = null, usedPool = null) {
   const owned = new Set();
   for (const root of [entrySource(source), entrySource(sourceOwner)]) {
     if (!root || root.temporary) continue;
-    for (const [path] of ownFolderEntries(root.files)) owned.add(canonical(path));
+    for (const [path] of ownFolderEntries(root.files)) {
+      const canon = canonical(path);
+      if (!usedPool?.has(canon)) owned.add(canon);
+    }
     if (root.path) owned.add(canonical(root.path));
     if (root.external?.files) for (const path of Object.keys(root.external.files)) owned.add(canonical(path));
   }
   if (document) for (const [index, file] of document.files.entries()) {
     if (index === 0 && source?.temporary) continue;
     const full = sourcePath(document, file);
-    if (!isPoolPath(full)) owned.add(canonical(full));
+    const canon = canonical(full);
+    if (!isPoolPath(full) && !usedPool?.has(canon)) owned.add(canon);
   }
   for (const item of items) {
     owned.add(canonical(item.path));
     const owner = ownerSource(item);
     if (owner && !owner.temporary) {
       if (owner.path) owned.add(canonical(owner.path));
-      for (const [path] of ownFolderEntries(owner.files)) owned.add(canonical(path));
+      for (const [path] of ownFolderEntries(owner.files)) {
+        const canon = canonical(path);
+        if (!usedPool?.has(canon)) owned.add(canon);
+      }
     }
     if (!item.source?.temporary) {
-      for (const [path] of ownFolderEntries(item.source?.files)) owned.add(canonical(path));
+      for (const [path] of ownFolderEntries(item.source?.files)) {
+        const canon = canonical(path);
+        if (!usedPool?.has(canon)) owned.add(canon);
+      }
     }
   }
   return owned;
@@ -83,20 +102,65 @@ function isCurrentItem(item, currentUnit, currentWorkspaces, currentEntries) {
 }
 
 /**
- * Resolve every `<pool>/...` dependency actually read by `document`, preserving its exact provider
- * source and pool item when unambiguous. Throws when multiple distinct pool providers exist and
- * `poolSourceFor` cannot disambiguate which one built `document`.
+ * Resolve every pool dependency actually read by `document` — both `/<pool>/...` prefixed paths
+ * and unprefixed pool dependencies of a `fromPool` entry (opened via Files after Include Files) —
+ * preserving its exact provider source and pool item when unambiguous. Ordinary non-`fromPool`
+ * entries keep unprefixed paths owned by their own collection. Throws when multiple distinct pool
+ * providers exist and `poolSourceFor` cannot disambiguate which one built `document`.
  */
-function resolveUsedPool(items, source, document, poolSourceFor) {
+function resolveUsedPool(items, source, document, poolSourceFor, sourceOwner = null) {
   const used = new Map(); // canonical path -> { source, item, singleFile }
   if (!document) return used;
+  const entry = entrySource(source);
+  const ownerEntry = entrySource(sourceOwner);
+  const allowUnprefixed = isFromPoolEntry(entry);
+  const ownedByCurrent = (candidate) => Boolean(
+    candidate && (sameProvider(candidate, entry) || (ownerEntry && sameProvider(candidate, ownerEntry)))
+  );
+
   for (const [index, file] of document.files.entries()) {
     const full = index === 0 && source?.temporary ? temporaryPath(source) : sourcePath(document, file);
-    if (!isPoolPath(full)) continue;
+    const prefixed = isPoolPath(full);
+    if (!prefixed && (index === 0 || !allowUnprefixed)) continue;
     const canon = canonical(full);
     if (canon.startsWith("<bundled>") || used.has(canon)) continue;
     const resolved = poolSourceFor?.(canon) ?? null;
     const matches = items.filter((item) => canonical(item.path) === canon);
+
+    if (!prefixed) {
+      const ownFile = entryHasOwnFile(entry, ownerEntry, canon);
+      if (resolved) {
+        if (ownedByCurrent(resolved)) continue;
+        if (ownFile && Object.hasOwn(entry?.snapshot ?? {}, canon)) continue;
+        const target = entrySource(resolved);
+        const item = matches.find((i) => i.source === resolved)
+          ?? matches.find((i) => entrySource(i.source) === target)
+          ?? null;
+        used.set(canon, {
+          source: item?.source ?? resolved,
+          item,
+          singleFile: Boolean(unitOf(resolved) || unitOf(item?.source)),
+        });
+        continue;
+      }
+      if (ownFile || !matches.length) continue;
+      const unique = [];
+      for (const m of matches) {
+        if (!unique.some((u) => sameProvider(ownerSource(u), ownerSource(m)))) unique.push(m);
+      }
+      if (unique.length > 1) {
+        throw new Error(`Conflicting library files at ${canon}.`);
+      }
+      const item = unique[0];
+      if (ownedByCurrent(ownerSource(item))) continue;
+      used.set(canon, {
+        source: item.source,
+        item,
+        singleFile: Boolean(unitOf(ownerSource(item)) || unitOf(item.source)),
+      });
+      continue;
+    }
+
     if (resolved) {
       const target = entrySource(resolved);
       const item = matches.find((i) => i.source === resolved)
@@ -203,7 +267,7 @@ function planProjectFiles(
   const currentWorkspaces = new Set([workspaceId(entry), workspaceId(ownerEntry)].filter((id) => id !== null));
   const currentEntries = new Set([entry, ownerEntry].filter(Boolean));
 
-  const usedPool = resolveUsedPool(items, source, document, poolSourceFor);
+  const usedPool = resolveUsedPool(items, source, document, poolSourceFor, sourceOwner);
   const usedItems = new Set([...usedPool.values()].map((u) => u.item).filter(Boolean));
 
   const current = [];
@@ -228,7 +292,7 @@ function planProjectFiles(
     }
   }
 
-  const ownedPaths = source ? currentOwnedPaths(current, source, document, ownerEntry) : new Set();
+  const ownedPaths = source ? currentOwnedPaths(current, source, document, ownerEntry, usedPool) : new Set();
   const nonCommentCandidates = candidates.filter((item) => !isCommentFile(canonical(item.path)));
   const commentCandidates = candidates.filter((item) => isCommentFile(canonical(item.path)));
 
@@ -293,7 +357,10 @@ function planProjectFiles(
     addedFolders.add(map);
     folderCollections.push({ files: map, source: folderSource, owned });
     for (const [path, read] of ownFolderEntries(map)) {
-      if (isCommentFile(canonical(path))) continue;
+      const canon = canonical(path);
+      if (isCommentFile(canon)) continue;
+      const poolInfo = usedPool.get(canon);
+      if (owned && poolInfo?.source && !sameProvider(poolInfo.source, folderSource)) continue;
       add(path, read, { original: true, owned, required: false, source: folderSource });
     }
   };
@@ -384,8 +451,9 @@ function planProjectFiles(
         docCommentFiles.push({ file, path, canon, text });
         continue;
       }
-      const hasOwnRaw = isPoolPath(path) ? raw.has(canon) : currentRaw.has(canon);
-      const fileSource = files.get(canon)?.source ?? (isPoolPath(path) ? usedPool.get(canon)?.source : null) ?? entry;
+      const fromUsedPool = isPoolPath(path) || usedPool.has(canon);
+      const hasOwnRaw = fromUsedPool ? raw.has(canon) : currentRaw.has(canon);
+      const fileSource = files.get(canon)?.source ?? (fromUsedPool ? usedPool.get(canon)?.source : null) ?? entry;
       if (!hasOwnRaw || text !== file.text || Object.hasOwn(otherEdits, file.path)) {
         add(path, () => text, { original: false, owned: true, required: true, source: fileSource });
       } else {

@@ -706,3 +706,168 @@ test("P1-B unified whole-archive sidecar ownership: third-entry export excludes 
   assert.equal(await (await clipAfterSwitch.files.find((f) => f.path === "<temporary>/clipboard.sp").read()).text(), "* CLIP-PRIVATE\n");
   assert.equal(await (await clipAfterSwitch.files.find((f) => f.path === "/clipboard.sp").read()).text(), "* real user file\n");
 });
+
+test("fromPool unprefixed dependencies keep raw bytes, original pool order, nested/library/draft deps, while ordinary entries still prefer own siblings", async () => {
+  const bomShared = Buffer.from("\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n");
+  const bomMore = Buffer.from("\ufeff* intermediate\r\n.include \"shared.inc\"\r\n");
+  const bomOwnSibling = Buffer.from("\ufeff* owned 23k\r\n.subckt leaf a b\r\nR2 a b 23k\r\n.ends\r\n");
+  const mainExplicit = '* Title\n.include "shared.inc"\nX1 a 0 leaf\n.end\n';
+  const mainNested = '* Title\n.include "more.inc"\nX1 a 0 leaf\n.end\n';
+
+  const pkgSource = { path: "/pkg/shared.inc", name: "pkg/shared.inc", files: new Map([["/pkg/shared.inc", () => new Blob([bomShared])]]), fromPool: true };
+  const pkgItem = { path: "/pkg/shared.inc", name: "pkg/shared.inc", read: () => new Blob([bomShared]), source: pkgSource };
+  const moreSource = { path: "/more.inc", name: "more.inc", files: new Map([["/more.inc", () => new Blob([bomMore])]]), fromPool: true };
+  const moreItem = { path: "/more.inc", name: "more.inc", read: () => new Blob([bomMore]), source: moreSource };
+  const keepSource = { path: "/keep.inc", name: "keep.inc", files: new Map([["/keep.inc", () => new Blob(["* spare\n"])]]), fromPool: true };
+  const keepItem = { path: "/keep.inc", name: "keep.inc", read: () => new Blob(["* spare\n"]), source: keepSource };
+  const rowMainSource = { path: "/main.sp", name: "main.sp", files: new Map([["/main.sp", () => new Blob([mainExplicit])]]), fromPool: true };
+  const rowMainItem = { path: "/main.sp", name: "main.sp", read: () => new Blob([mainExplicit]), source: rowMainSource };
+
+  // 1. rowFull / rowAuto (unprefixed `pkg/shared.inc` under `fromPool: true`), tested both with and without `poolSourceFor`.
+  const rowDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainExplicit },
+      { path: "pkg/shared.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  for (const poolSourceFor of [(p) => (p === "/pkg/shared.inc" ? pkgSource : null), null]) {
+    const res = prepareProjectFiles(
+      { items: [pkgItem, rowMainItem, keepItem], temporary: null, poolSourceFor },
+      rowMainSource,
+      rowDoc,
+      () => null,
+    );
+    assert.deepEqual(res.pool, ["/pkg/shared.inc", "/main.sp", "/keep.inc"]);
+    assert.deepEqual(res.items.map((i) => i.path), ["/pkg/shared.inc", "/main.sp", "/keep.inc"]);
+    const sharedFile = res.files.find((f) => f.path === "/pkg/shared.inc");
+    assert.equal(sharedFile.required, true);
+    assert.equal(sharedFile.source, pkgSource);
+    assert.equal(res.files.find((f) => f.path === "/keep.inc").required, false);
+    assert.deepEqual(res.files.find((f) => f.path === "/main.sp").requires, ["/pkg/shared.inc"]);
+    assert.deepEqual(rawBytes(await unzip(await libraryZip(res.files)), "pkg/shared.inc"), bomShared);
+  }
+
+  // 2. Nested unprefixed includes under `fromPool` (`main.sp -> more.inc -> pkg/shared.inc`) + unapplied draft edit on `main.sp`.
+  const nestedDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainNested },
+      { path: "more.inc", text: "* intermediate\r\n.include \"shared.inc\"\r\n" },
+      { path: "pkg/shared.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const nestedRes = prepareProjectFiles(
+    {
+      items: [pkgItem, moreItem, rowMainItem, keepItem],
+      temporary: null,
+      poolSourceFor: (p) => (p === "/pkg/shared.inc" ? pkgSource : p === "/more.inc" ? moreSource : null),
+    },
+    rowMainSource,
+    nestedDoc,
+    (p) => (p === "main.sp" ? mainNested : null),
+    { "main.sp": mainNested },
+  );
+  assert.deepEqual(nestedRes.pool, ["/pkg/shared.inc", "/more.inc", "/main.sp", "/keep.inc"]);
+  assert.equal(nestedRes.files.find((f) => f.path === "/pkg/shared.inc").required, true);
+  assert.equal(nestedRes.files.find((f) => f.path === "/more.inc").required, true);
+  assert.deepEqual(nestedRes.files.find((f) => f.path === "/main.sp").requires, ["/more.inc", "/pkg/shared.inc"]);
+  const nestedOut = await unzip(await libraryZip(nestedRes.files));
+  assert.deepEqual(rawBytes(nestedOut, "pkg/shared.inc"), bomShared);
+  assert.deepEqual(rawBytes(nestedOut, "more.inc"), bomMore);
+  assert.equal(text(nestedOut, "main.sp"), mainNested);
+
+  // 3. Cross-format-2-library unit referenced unprefixed from a `fromPool` entry pulls ONLY that single file,
+  //    and blocks when two format-2 libraries conflict without `poolSourceFor`.
+  const lib1Map = new Map([
+    ["/library/rnl-library.json", () => new Blob(["{}"])],
+    ["/library/block/shared.inc", () => new Blob([bomShared])],
+  ]);
+  const lib1 = libraryOf({
+    format: 2,
+    entries: ["mod"],
+    units: { mod: { dir: "block", entry: "shared.inc", definitions: ["leaf"] } },
+  }, "/library", (p) => ({ path: p, name: p.slice(1), files: lib1Map }), "rnl-library.json");
+  const mod1 = unitSource(lib1, "mod");
+  const lib2Map = new Map([
+    ["/library/rnl-library.json", () => new Blob(["{}"])],
+    ["/library/block/shared.inc", () => new Blob([bomOwnSibling])],
+  ]);
+  const lib2 = libraryOf({
+    format: 2,
+    entries: ["mod"],
+    units: { mod: { dir: "block", entry: "shared.inc", definitions: ["leaf"] } },
+  }, "/library", (p) => ({ path: p, name: p.slice(1), files: lib2Map }), "rnl-library.json");
+  const mod2 = unitSource(lib2, "mod");
+  const rowLibDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainExplicit },
+      { path: "library/block/shared.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const rowLibRes = prepareProjectFiles(
+    { items: [makePoolItem(mod1), rowMainItem], temporary: null, poolSourceFor: (p) => (p === "/library/block/shared.inc" ? mod1 : null) },
+    rowMainSource,
+    rowLibDoc,
+    () => null,
+  );
+  assert.deepEqual(rowLibRes.pool, ["/library/block/shared.inc", "/main.sp"]);
+  assert.deepEqual(rowLibRes.files.map((f) => f.path).sort(), ["/library/block/shared.inc", "/main.sp"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(rowLibRes.files)), "library/block/shared.inc"), bomShared);
+  assert.throws(
+    () => prepareProjectFiles({ items: [makePoolItem(mod1), makePoolItem(mod2), rowMainItem], temporary: null }, rowMainSource, rowLibDoc, () => null),
+    /Conflicting library files at \/library\/block\/shared\.inc\./,
+  );
+
+  // 4. Control: ordinary non-`fromPool` entry owning sibling `/shared.inc` (23k) STILL wins over pool `/shared.inc` (13k).
+  const poolShared = { path: "/shared.inc", name: "shared.inc", files: new Map([["/shared.inc", () => new Blob([bomShared])]]), fromPool: true };
+  const poolSharedItem = { path: "/shared.inc", name: "shared.inc", read: () => new Blob([bomShared]), source: poolShared };
+  const ownFolder = new Map([
+    ["/main.sp", () => new Blob([mainExplicit])],
+    ["/shared.inc", () => new Blob([bomOwnSibling])],
+  ]);
+  const ordinarySource = { path: "/main.sp", name: "main.sp", files: ownFolder };
+  const ordinaryDoc = {
+    path: "/main.sp",
+    files: [
+      { path: "main.sp", text: mainExplicit },
+      { path: "shared.inc", text: "* owned 23k\r\n.subckt leaf a b\r\nR2 a b 23k\r\n.ends\r\n" },
+    ],
+  };
+  const ordinaryRes = prepareProjectFiles(
+    { items: [poolSharedItem, makePoolItem(ordinarySource)], temporary: null, poolSourceFor: () => null },
+    ordinarySource,
+    ordinaryDoc,
+    () => null,
+  );
+  assert.deepEqual(ordinaryRes.pool, ["/main.sp"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(ordinaryRes.files)), "shared.inc"), bomOwnSibling);
+
+  // 5. Control: reopened project (`fromPool: true`, all files share the same collection) keeps original pool and raw bytes.
+  const projAll = new Map([
+    ["/proj/pkg/shared.inc", () => new Blob([bomShared])],
+    ["/proj/main.sp", () => new Blob([mainExplicit])],
+  ]);
+  const projShared = { path: "/proj/pkg/shared.inc", name: "proj/pkg/shared.inc", files: projAll, fromPool: true };
+  const projMain = { path: "/proj/main.sp", name: "proj/main.sp", files: projAll, fromPool: true };
+  const projDoc = {
+    path: "/proj/main.sp",
+    files: [
+      { path: "main.sp", text: mainExplicit },
+      { path: "pkg/shared.inc", text: "* cell\r\n.subckt leaf a b\r\nR2 a b 13k\r\n.ends\r\n" },
+    ],
+  };
+  const projRes = prepareProjectFiles(
+    {
+      items: [makePoolItem(projShared, false), makePoolItem(projMain, false)],
+      temporary: null,
+      poolSourceFor: (p) => (p === "/proj/pkg/shared.inc" ? projShared : null),
+    },
+    projMain,
+    projDoc,
+    () => null,
+  );
+  assert.deepEqual(projRes.pool, ["/proj/pkg/shared.inc", "/proj/main.sp"]);
+  assert.deepEqual(rawBytes(await unzip(await libraryZip(projRes.files)), "proj/pkg/shared.inc"), bomShared);
+});
