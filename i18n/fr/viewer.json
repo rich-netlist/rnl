@@ -1002,5 +1002,6 @@
   "Review extra files before sharing. They may include files opened earlier in this tab.": "Vérifiez les fichiers supplémentaires avant de partager. Ils peuvent inclure des fichiers ouverts plus tôt dans cet onglet.",
   "This project includes clipboard content.": "Ce projet inclut du contenu du presse-papiers.",
   "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "Sélectionner un fichier inclut ses dépendances. Retirer une dépendance retire aussi les fichiers qui en ont besoin.",
-  "The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.": "Les dépendances du projet n’ont pas pu être vérifiées. Vérifiez le brouillon et réessayez. Vos modifications sont toujours préservées."
+  "The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.": "Les dépendances du projet n’ont pas pu être vérifiées. Vérifiez le brouillon et réessayez. Vos modifications sont toujours préservées.",
+  "Reopening this project would use {0} instead of {1}. Check the selected files and try again.": "Rouvrir ce projet utiliserait {0} au lieu de {1}. Vérifiez les fichiers sélectionnés et réessayez."
 }

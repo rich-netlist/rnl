@@ -1002,5 +1002,6 @@
   "Review extra files before sharing. They may include files opened earlier in this tab.": "分享前請檢查額外檔案。其中可能包含曾在此分頁中開啟過的檔案。",
   "This project includes clipboard content.": "此專案包含剪貼簿內容。",
   "Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.": "選取檔案會一併包含其相依項目。移除相依項目也會一併移除需要它的檔案。",
-  "The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.": "無法驗證專案的相依項目。請檢查草稿並再試一次。你編輯的內容仍已保留。"
+  "The project dependencies could not be verified. Check the draft and try again. Your edits are still kept.": "無法驗證專案的相依項目。請檢查草稿並再試一次。你編輯的內容仍已保留。",
+  "Reopening this project would use {0} instead of {1}. Check the selected files and try again.": "重新開啟此專案時會使用 {0} 而非 {1}。請檢查已選檔案並再試一次。"
 }
