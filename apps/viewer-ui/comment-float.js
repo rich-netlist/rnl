@@ -1,9 +1,8 @@
 // Each open thread has its own card. Keep only positions and stacking order for
 // other levels, and reconstruct their cards from the latest reading on return.
 import { addComment } from "./comment-actions.js";
-import { closeMenu, composerCard, dropNewDraft, isSaveKey, threadCard } from "./comment-card.js";
+import { closeMenu, composerCard, isSaveKey, newDraft, threadCard } from "./comment-card.js";
 import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
-import { clearDrawnMark } from "./comment-tools.js";
 import { activeThread, levelKey, setActiveThread, targetObject, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
 import { hideTip } from "./hover.js";
@@ -19,6 +18,7 @@ canvas.append(stack);
 const positions = new Map(); // level -> thread ID -> { file, left, top, scroll }
 const cards = new Map(); // visible thread ID -> element; null is the single new-comment composer
 let scope = null;
+let composing = null; // the floating draft, independent of the one in the panel
 
 export const panelOpen = () => !$("pane-comments").hidden
   && !app.classList.contains("sidebar-hidden") && !app.classList.contains("minimal");
@@ -41,6 +41,7 @@ function raise(id) {
 function detach(id) {
   const card = cards.get(id);
   cards.delete(id);
+  if (id === null) composing = null;
   card.remove();
   if (id !== null) setCommentCard(id, null);
 }
@@ -49,8 +50,7 @@ function close(id, focus = true) {
   if (!cards.has(id)) return;
   const front = cards.get(id).id === "comment-float";
   if (id === null) {
-    dropNewDraft();
-    clearDrawnMark();
+    composing.discard();
   } else {
     const saved = positions.get(scope);
     saved.delete(id);
@@ -210,13 +210,15 @@ function openThread(id, fromPanel = false) {
 }
 
 function openNew(about, object) {
-  if (cards.has(null)) close(null);
+  if (cards.has(null)) detach(null);
+  const draft = newDraft(about, "float");
+  composing = draft;
   const card = makeCard(null);
   const made = composerCard({
-    about,
+    draft,
     close: () => close(null),
     post: async (text) => {
-      const done = await addComment(made.card, about, text);
+      const done = await addComment(made.card, draft, text);
       if (!done) return false;
       if (cards.get(null) === card) close(null);
       openThread(done.id);

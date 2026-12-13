@@ -8,8 +8,7 @@ import { m, setText } from "./i18n.js";
 
 import { addComment, commentName, setCommentName } from "./comment-actions.js";
 import { command, isChecked } from "./commands.js";
-import { clearDrawnMark } from "./comment-tools.js";
-import { composerCard, dropNewDraft, popMenu, threadCard } from "./comment-card.js";
+import { composerCard, newDraft, popMenu, threadCard } from "./comment-card.js";
 import { commentCardOpen, commentMarksShown, focusCommentMarks } from "./comment-marks.js";
 import { activeThread, drawnComments, levelKey, MAX_MARKS, MAX_THREADS, setActiveThread, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf } from "./comments.js";
 import { objectBox, showBox, showSelection } from "./drawing.js";
@@ -27,7 +26,7 @@ const nameBox = $("comments-name");
 let query = ""; // the words searched for, in lower case
 let order = "time"; // "time", the core's order, or "position", top to bottom on the drawing
 let authors = null; // the names whose threads are listed; null for everyone
-let composing = null; // a new comment's card in the list: { about, level }, or null
+let composing = null; // the panel draft, retained while the list is rebuilt
 
 /** The count on the tab: the open threads of the level shown. */
 function showCount(level) {
@@ -59,7 +58,7 @@ export function renderComments() {
   if (document.activeElement !== nameBox) nameBox.value = commentName();
   const keep = list.scrollTop;
   list.replaceChildren();
-  if (composing) list.append(composer(composing.about));
+  if (composing) list.append(composer(composing));
   const all = threadsOf(level);
   let threads = shownThreads(level).filter(found).filter((t) => !authors || t.comments.some((c) => authors.has(c.by ?? "")));
   if (order === "position") {
@@ -105,26 +104,23 @@ export function renderComments() {
 }
 
 /** A new comment's card, at the top of the list. */
-function composer(about) {
+function composer(draft) {
   const made = composerCard({
-    about,
+    draft,
     close: () => {
       composing = null;
-      dropNewDraft();
-      clearDrawnMark();
+      draft.discard();
       renderComments();
     },
     post: async (text) => {
-      const done = await addComment(made.card, about, text);
+      const done = await addComment(made.card, draft, text);
       if (!done) return false;
-      composing = null;
-      dropNewDraft();
+      if (composing === draft) composing = null;
       setActiveThread(done.id);
       renderComments();
       return true;
     },
   });
-  queueMicrotask(made.focus);
   return made.card;
 }
 
@@ -246,9 +242,10 @@ window.addEventListener("comment-name-changed", () => {
   if (document.activeElement !== nameBox) nameBox.value = commentName();
 });
 window.addEventListener("comment-compose-panel", (e) => {
-  composing = { about: e.detail.about, level: levelKey() };
+  composing = newDraft(e.detail.about, "panel");
   list.scrollTop = 0;
   renderComments();
+  list.querySelector(".composer textarea")?.focus();
 });
 window.addEventListener("comment-thread-active", () => {
   renderComments();
