@@ -9,11 +9,11 @@ import { confirmLeave, note } from "./editor.js";
 import { chosenFormat } from "./formats.js";
 import { showLevel, showManifestLevel } from "./manifest-bar.js";
 import { currentDisplay, displayBox, offerDisplay } from "./display.js";
-import { libraryFiles } from "./library-files.js";
+import { libraryFiles, selectProjectItems } from "./library-files.js";
 import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./manifest.js";
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
-import { isLibraryChanging, librarySnapshot, pathGroups, setProjectFiles } from "./pool.js";
+import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
@@ -100,8 +100,9 @@ function relativeNames(paths) {
 function projectContents() {
   const source = currentSource();
   if (!source) throw new Error(m("Open a netlist first."));
-  const snapshot = librarySnapshot();
-  const items = snapshot.items.filter((item) => !item.builtin);
+  const snapshot = projectSnapshot();
+  const rawItems = snapshot.items.filter((item) => !item.builtin);
+  const { selected: items } = selectProjectItems(rawItems, source, doc);
   const edited = (path) => (hasBuffer(path) ? fileText(path) : null);
   const files = libraryFiles({ items, temporary: snapshot.temporary }, source, doc, edited, changes(false), shell.readFile)
     .filter((file) => !file.path.startsWith("<bundled>"))
@@ -290,10 +291,8 @@ export async function downloadManifest() {
   const title = m("Download Manifest");
   try {
     const contents = projectContents();
-    const source = currentSource();
-    const items = librarySnapshot().items.filter((item) => !item.builtin);
     if (Object.keys(changes(false)).length) throw new Error(m("A manifest only links to URLs and cannot include unsaved edits. Use Download Project to save a ZIP archive with your changes."));
-    const local = contents.entries.filter((e) => !addressOf(e.path, items, source));
+    const local = contents.entries.filter((e) => !e.url);
     if (local.length) {
       throw new Error(m`Local files have no web URL (${local.slice(0, 3).map((e) => e.name).join(", ")}${local.length > 3 ? "…" : ""}). Use Download Project to save them in a ZIP archive.`);
     }
@@ -302,7 +301,7 @@ export async function downloadManifest() {
     note(m("Fetching the library's files again…"), 0);
     const files = [];
     for (const e of contents.entries) {
-      const url = addressOf(e.path, items, source);
+      const url = e.url;
       const response = await fetch(url, { cache: "no-store" });
       if (!response.ok) throw new Error(m`${url} could not be fetched: ${response.status}.`);
       const bytes = new Uint8Array(await response.arrayBuffer());
