@@ -45,7 +45,7 @@ rnl comment resolve k3f9ab --into amp.sp
 
 ## Working with comments
 
-Write comments with the tools, not by hand. They give a new `id` and the time, write the record in the standard form, split a long text into pieces, and refuse a change that would not read back. They change only the comment's lines.
+Use Core 0.6.6 or later for the comment commands. They give a new `id` and the time, write the record in the standard form, split a long text into pieces, and refuse a change that would not read back. The CLI writes the target file immediately. Check for unsaved Viewer drafts before editing the same file on disk.
 
 ```text
 rnl comments FILE [--level TITLE] [--json]
@@ -69,12 +69,16 @@ After a change, check the file as after any other ([tools.md](tools.md)): a comm
 
 ## In the viewers
 
-The web, desktop and local viewers show the comments of the circuit shown, and a person changes them there:
+The desktop, local, web and VS Code viewers show and edit the current circuit's comments.
 
 - **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. They are never part of an exported image.
 - **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
 - **A new comment.** Edit › Comment on Selection (key C) writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it.
 - **The name** a person's comments go with is set in the panel, *Commenting as*; left empty, their comments have no `by`.
+
+**When posting a comment**, check its target. Outside a solve preview the desktop, local and VS Code viewers can write a clean, writable file immediately. With unsaved edits or a web download, check the draft and save it explicitly.
+
+**While viewing a solved preview**, new comments go into the displayed file's draft. The preview stays open. Save writes the comment with the other source edits. To keep the proposed layout too, choose **Apply Solve Result** before saving. Close the preview first to use a separate comment file. After a preview comment, solve again before using **Save Solved Copy As** so the copy includes the comment.
 
 An agent that shows the netlist in its browser panel with the local viewer ([tools.md](tools.md#the-local-viewer-in-an-agents-browser-panel)) can write a comment from the page, with the agent API of the page, `window.rnlViewer`, when the person is looking at it:
 
@@ -93,5 +97,5 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
     marks: ["@RECTANGLE {(6, -2) (10, 2)}", '@LINE(arrow="end") {(11, -5) (16, 0)}'],
   });
   ```
-- The comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Nothing is asked and no card is shown. A refusal comes back as `{ ok: false, reason, message }`; `result` is `null` when nothing was written because the netlist changed meanwhile: run it again.
-- To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page reads it again by itself and shows the change.
+- Outside a solved preview, the comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Check the returned path and `window.rnlViewer.state().edits.unsaved`. If the Viewer returns `waiting: true`, let the user answer the dialog. On refusal or a null result, check the current document and existing thread before retrying.
+- To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page rereads an external change when it can do so safely. A preview or pending edits can defer the reload.

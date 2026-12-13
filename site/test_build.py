@@ -301,6 +301,64 @@ class ReleaseDownloads(unittest.TestCase):
         self.assertTrue(build.check_release("<!--no-local-packages-release-->{{viewer-tag}}<!--/no-local-packages-release-->", "test"))
         self.assertTrue(build.check_release("<!--linux-release--><!--local-packages-release-->x<!--/local-packages-release--><!--/linux-release-->", "test"))
 
+    def test_vscode_extension_requires_manifest_and_release_workflow_vsix_in_the_selected_tag(self):
+        old_wf = 'test "$(find . -maxdepth 1 -type f | wc -l)" -eq 15\n'
+        new_wf = 'vsix="RNL-Viewer-$VERSION-vscode.vsix"\n'
+        for workflow, expected in [(old_wf, False), (new_wf, True)]:
+            with self.subTest(expected=expected), patch.object(
+                    build.subprocess, "run", side_effect=[SimpleNamespace(stdout=""), SimpleNamespace(stdout=workflow)]) as run:
+                self.assertEqual(build.has_vscode_release("0.6.5"), expected)
+                self.assertEqual(run.call_args_list[0].args[0], ["git", "cat-file", "-e", "viewer-v0.6.5:apps/vscode/package.json"])
+                self.assertEqual(run.call_args_list[1].args[0], ["git", "show", "viewer-v0.6.5:.github/workflows/viewer-release.yml"])
+        with patch.object(build.subprocess, "run", side_effect=subprocess.CalledProcessError(128, "git")):
+            self.assertFalse(build.has_vscode_release("0.6.4"))
+        with patch.object(build.subprocess, "run") as run:
+            self.assertFalse(build.has_vscode_release(None))
+            run.assert_not_called()
+
+    def test_serve_mode_requires_serve_source_in_the_selected_tag(self):
+        with patch.object(build.subprocess, "run", return_value=SimpleNamespace(stdout="")) as run:
+            self.assertTrue(build.has_serve_release("0.6.5"))
+            self.assertEqual(run.call_args.args[0], ["git", "cat-file", "-e", "viewer-v0.6.5:apps/desktop/src/serve.rs"])
+        with patch.object(build.subprocess, "run", side_effect=subprocess.CalledProcessError(128, "git")):
+            self.assertFalse(build.has_serve_release("0.6.4"))
+        with patch.object(build.subprocess, "run") as run:
+            self.assertFalse(build.has_serve_release(None))
+            run.assert_not_called()
+
+    def test_vscode_and_serve_blocks_only_appear_for_tags_that_carry_them(self):
+        for version, vscode, serve in [("0.6.5", True, True), ("0.6.4", False, False), (None, False, False)]:
+            with self.subTest(version=version, vscode=vscode, serve=serve), \
+                    patch.object(build, "has_linux_release", return_value=True), \
+                    patch.object(build, "has_macos_release", return_value=True), \
+                    patch.object(build, "has_packages_release", return_value=True), \
+                    patch.object(build, "has_local_release", return_value=True), \
+                    patch.object(build, "has_local_packages_release", return_value=True), \
+                    patch.object(build, "has_vscode_release", return_value=vscode), \
+                    patch.object(build, "has_serve_release", return_value=serve):
+                pages = build.build(version)
+                for language in ["en", "zh", "de"]:
+                    for page in ["tools.html", "rnl-tools-standalone.html"]:
+                        html = pages[f"{language}/{page}"]
+                        self.assertNotIn("vscode-release", html)
+                        self.assertNotIn("serve-release", html)
+                        self.assertNotIn("{{viewer-", html)
+                        self.assertEqual('id="vscode"' in html, vscode)
+                        self.assertEqual(f"RNL-Viewer-{version}-vscode.vsix\"" in html, vscode)
+                        self.assertEqual('id="serve"' in html, serve)
+                        if vscode:
+                            self.assertIn(f"viewer-v{version}/RNL-Viewer-{version}-vscode.vsix", html)
+                            self.assertIn("apps/vscode/README.md", html)
+                        if serve:
+                            self.assertIn("apps/desktop/README.md#serve-mode", html)
+                            self.assertIn("apps/desktop/README.md#agent-control-in-the-desktop-window", html)
+
+    def test_vscode_and_serve_blocks_obey_the_release_markup_rules(self):
+        for name in ("vscode", "serve"):
+            self.assertEqual(build.check_release(f"<!--{name}-release-->{{{{viewer-tag}}}}<!--/{name}-release-->", "test"), [])
+            self.assertTrue(build.check_release(f"<!--{name}-release-->{{{{viewer-tag}}}}", "test"))
+            self.assertTrue(build.check_release(f"<!--no-{name}-release-->{{{{viewer-tag}}}}<!--/no-{name}-release-->", "test"))
+
 
 class SiteExamples(unittest.TestCase):
     def test_logo_viewer_is_lazy_and_standalone_points_to_published_viewer(self):

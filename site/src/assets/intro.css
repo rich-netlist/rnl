@@ -323,7 +323,7 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible, summary:focus-v
 
 /* ---------- Sections ---------- */
 
-section[id] { scroll-margin-top: 72px; }
+section[id], .panel.dl[id], .fact[id], .sub-h[id] { scroll-margin-top: 72px; }
 
 .sheet { padding-block: clamp(64px, 8vw, 104px); border-top: 1px solid var(--line); }
 .sheet-head { display: grid; gap: 14px; margin-bottom: 40px; max-width: 900px; }

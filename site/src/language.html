@@ -675,10 +675,10 @@
     <h3 class="sub-h"><en>How three records get along</en></h3>
     <div class="records">
       <div class="rec"><span class="rec-n">1</span><b><en>Designer</en></b><code data-hl='* @RNL(author="designer") {…}'></code><p><en>Semantics and constraints, normal by default. Edited at will.</en></p></div>
-      <div class="rec"><span class="rec-n">2</span><b><en>Solver</en></b><code data-hl='* @RNL(type="generated", priority="high", hash="…") {…}'></code><p><en>Coordinates and wires, high. Replaced as a whole on each solve; hash records the input it solved.</en></p></div>
+      <div class="rec"><span class="rec-n">2</span><b><en>Solver</en></b><code data-hl='* @RNL(type="generated", priority="high", circuit="…", hash="…") {…}'></code><p><en>Coordinates and wires, high. Replaced as a whole on each solve; circuit checks the netlist it solved and hash is a tool hint.</en></p></div>
       <div class="rec"><span class="rec-n">3</span><b><en>Editor</en></b><code data-hl='* @RNL(author="rnl-editor") { #M2 @PLACE(x=18, priority="high")}'></code><p><en>Manual edits are appended after it, also high: within one priority the later wins, so they override the solver.</en></p></div>
     </div>
-    <p class="note"><svg class="ico"><use href="#i-info"/></svg><span><en>When the input changes and the hash no longer matches, the old result still displays; the viewer only suggests solving again, with no error. On the next solve, the editor’s high coordinates are fixed positions and everything else adjusts.</en></span></p>
+    <p class="note"><svg class="ico"><use href="#i-info"/></svg><span><en>When the circuit changes and the circuit check no longer matches, the generated record takes no effect until you solve again (viewers offer Solve › Use Outdated Layouts to inspect it). When only RNL inputs change and hash differs, the old result still displays and the viewer suggests solving again. On the next solve, the editor’s high coordinates are fixed positions and everything else adjusts.</en></span></p>
   </div>
 </section>
 

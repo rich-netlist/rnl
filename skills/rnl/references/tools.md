@@ -9,8 +9,31 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | a person with a browser | the web viewer <https://rich-netlist.github.io/rnl/viewer/> | the drawing, the text and the problems list, with nothing to install |
 | Windows, Linux or macOS with a desktop session | the [desktop viewer downloads](https://rich-netlist.github.io/rnl/en/tools.html#desktop) | the same page in an app that reads local files, edits/saves text and solves as a preview; an agent can launch it with the netlist path |
 | an agent app with a browser panel | the [Viewer in serve mode](#the-local-viewer-in-an-agents-browser-panel) | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
+| VS Code `1.90.0` or newer (or a compatible editor) | the [VS Code viewer](#the-vs-code-viewer) | the same page beside the netlist editor from the universal VSIX in the `viewer-v*` release |
 
-All four are the same core, so they read a file the same way. The language is a draft that changes between versions (0.x makes no promise of compatibility), and so does the toolkit. Core releases use `core-vX.Y.Z`: the CLI and npm package share X.Y.Z, independently of Viewer and language versions. Historical npm previews used `runtime-v0.1.0-preview.N`. The npm dist-tag `latest` follows the latest core release; install an exact version to pin one.
+The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.6.6](https://github.com/rich-netlist/rnl/releases/tag/core-v0.6.6), [Viewer 0.6.5](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.5) and [RNL 0.4 revision 3](https://github.com/rich-netlist/rnl/blob/spec-0.4-r3/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
+
+## Standard package selection
+
+RNL 0.4 section 16.3 lets a tool supply `rnl-std-all`. This explains why a plain netlist may show symbols in the Viewer and lack them in a CLI check.
+
+| Reader | Default | To request the collection |
+| --- | --- | --- |
+| Desktop, local, web and VS Code viewers | On initially, then the saved preference | **File › Use Standard Package** or the same checkbox in Netlist. **Auto Include** controls library lookup separately. |
+| CLI | Off | `rnl check top.sp --include-std`, `rnl solve top.sp --include-std -o solved` or `rnl render top.sp --include-std -o drawings` |
+| WebAssembly build and solver requests | Off | Pass `include_std: true` with the request. Keep the same setting when checking, solving and preparing a save. |
+
+- **Precedence.** An entry header's own choice wins. A top-level include can supply a missing package through its header. The first such choice in reading order wins. An include inside a subcircuit fills in only there and below. An explicit version stays in force when the setting is off. An empty inline `@USE-PACKAGE(name="rnl-std-all") {}` keeps the collection disabled even when the setting is on.
+- **CLI options.** `--no-std` turns off tool-supplied loading. `--include-std --std-version 0.4` selects a version for that fallback. Explicit references and other packages still apply.
+- **Persistence.** Reading, toggling and previewing leave the sources on disk alone. When a tool supplies the collection and writes the entry, it records `@USE-PACKAGE(name="rnl-std-all", version="0.4")` in the entry header. This includes CLI `solve`, `write` and `replace-records` when writing the entry, and Viewer saves or solved copies that include it. Saving an included file alone leaves the entry alone and does not add that reference to the child. A child can still contain its own edits or generated records.
+
+## Preview, apply and save
+
+**F9** solves the current circuit. Use **Solve All Circuits** for the whole netlist. The preview highlights changed RNL lines, including those in included files. Existing source edits and the proposed layout are separate.
+
+- **Apply Solve Result** puts the proposed text into the unsaved buffers and closes the preview. Check the unsaved files, then use **Save** (`Ctrl+S`) to write them. In the web viewer, **Download File** downloads the displayed file, so download each changed file you need.
+- Before applying, `Ctrl+S` saves only source edits. **Close Preview** drops the proposed layout. **Save Solved Copy As** (`Ctrl+Shift+S`) saves a separate result. After commenting in a preview, solve again before saving a solved copy. See [comments during preview](comments.md#in-the-viewers).
+- If the Viewer reports changed files or later typing, reconcile the edits and solve again. For read-only sources use a separate copy. Check `window.rnlViewer.state().solve.preview` and `window.rnlViewer.state().edits.unsaved` when using [agent control](#operating-the-viewer-for-the-user). `apply-edits` applies editor text. The layout has its own **Apply Solve Result** button.
 
 ## Optional inspection overlays
 
@@ -38,15 +61,14 @@ geometry in SVG pixels (y down), with identical native/WASM results. In/out arro
 oriented terminal exits; unspecified or unplaced/directionless pins have none. Declaration
 ports use explicit `$IO_PORT` symbols on the port net: `in` points into the circuit from the tag.
 Viewer keeps its own usage colors, visibility and selection preferences. View > Show Current
-Directions starts off and remembers its state. These changes arrive in the next separately
-approved core/Viewer releases; no release is implied by the source changes.
+Directions starts off and remembers its state.
 
 ## Reading the standard source
 
 The full normative Markdown is `spec/rnl-0.4.md` in the RNL repository. Read that
 file directly when a checkout is available. For a standalone skill installation,
-fetch [the raw English text](https://raw.githubusercontent.com/rich-netlist/rnl/main/spec/rnl-0.4.md)
-or [its Chinese translation](https://raw.githubusercontent.com/rich-netlist/rnl/main/spec/rnl-0.4.zh.md).
+fetch [the raw English text](https://raw.githubusercontent.com/rich-netlist/rnl/spec-0.4-r3/spec/rnl-0.4.md)
+or [its Chinese translation](https://raw.githubusercontent.com/rich-netlist/rnl/spec-0.4-r3/spec/rnl-0.4.zh.md).
 English prevails. These are the complete texts assembled from `spec/0.4/en/` and
 `spec/0.4/zh/`; the bundled `language.md` is only a short guide. Search the full
 text for the relevant section or keyword, then read it in context.
@@ -55,10 +77,10 @@ If raw.githubusercontent.com is unavailable, GitHub's contents API can return
 the Markdown directly, without reading an HTML page:
 
 ```sh
-gh api 'repos/rich-netlist/rnl/contents/spec/rnl-0.4.md?ref=main' -H 'Accept: application/vnd.github.raw+json'
+gh api 'repos/rich-netlist/rnl/contents/spec/rnl-0.4.md?ref=spec-0.4-r3' -H 'Accept: application/vnd.github.raw+json'
 ```
 
-For a specified revision, replace `main` with that tag/commit in the raw URL or
+For a different revision, replace `spec-0.4-r3` with that tag/commit in the raw URL or
 API request, and use matching word-list/package sources. Do not silently switch
 a task pinned to an older revision to the latest standard. Do not keep another
 manually maintained full-standard copy in this skill.
@@ -67,21 +89,20 @@ manually maintained full-standard copy in this skill.
 
 ### Download a ready-to-run CLI
 
-These fixed links follow the latest core release; the source build below gives a
-specific revision. The archives contain the executable, MIT, CC0 and OFL licences
+These links select Core 0.6.6. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
 and a font-metrics copyright notice. They need no Rust installation.
 
 | Platform | Archive |
 | --- | --- |
-| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/latest/download/rnl-x86_64-pc-windows-msvc.zip) |
-| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/latest/download/rnl-x86_64-unknown-linux-musl.tar.gz) |
-| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/latest/download/rnl-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/latest/download/rnl-x86_64-apple-darwin.tar.gz) |
+| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-x86_64-pc-windows-msvc.zip) |
+| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-x86_64-unknown-linux-musl.tar.gz) |
+| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-x86_64-apple-darwin.tar.gz) |
 
 Windows PowerShell, in an empty download directory (the C runtime is statically linked):
 
 ```powershell
-$base = 'https://github.com/rich-netlist/rnl/releases/latest/download'
+$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6'
 $archive = 'rnl-x86_64-pc-windows-msvc.zip'
 Invoke-WebRequest "$base/$archive" -OutFile $archive
 Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
@@ -104,7 +125,7 @@ case "$(uname -s):$(uname -m)" in
   Darwin:x86_64) target=x86_64-apple-darwin ;;
   *) echo 'No prebuilt CLI for this platform; build from source.' >&2; exit 1 ;;
 esac
-base=https://github.com/rich-netlist/rnl/releases/latest/download
+base=https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6
 archive=rnl-$target.tar.gz
 curl -fL "$base/$archive" -o "$archive"
 curl -fL "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
@@ -122,36 +143,34 @@ fi
 ```
 
 These binaries have no code signature: Windows may show SmartScreen; macOS browser
-downloads may require the quarantine removal above. Verify SHA256 before running. For a
-reproducible installation, use `releases/download/core-vX.Y.Z/` for both files instead of
-`releases/latest/download/`. Linux arm64 currently needs a source build.
+downloads may require the quarantine removal above. Verify SHA256 before running. To select another published core, change the tag in both URLs. Linux arm64 currently needs a source build.
 
 ### Build from source
 
-With Rust 1.85 or later:
+With Rust 1.89 or later, for Core 0.6.6:
 
 ```bash
-git clone https://github.com/rich-netlist/rnl
+git clone --branch core-v0.6.6 --depth 1 https://github.com/rich-netlist/rnl
 cd rnl
-cargo build --release -p rnl-cli       # writes target/release/rnl
+cargo build --locked --release -p rnl-cli       # writes target/release/rnl
 target/release/rnl check my.sp
 ```
 
 The commands (`rnl --help` has the full text):
 
 ```text
-rnl check FILE [options]          print the diagnostics; exit 1 on errors
+rnl check FILE [options]          print the diagnostics; exit 1 on errors or violations
 rnl render FILE -o DIR [options]  write one SVG per drawing level
 rnl view FILE [options]           print the Document a viewer shows, as JSON
 rnl dump FILE [options]           print the effective model and diagnostics as JSON
 rnl catalog [options]             print the symbols, definitions and sets of the packages, as JSON
 rnl strip-generated FILE -o OUT   write FILE without its type="generated" records
-rnl replace-records FILE --level TITLE --records RECORDS --in-place
-                                  replace the RNL records of one level of a netlist that has them
+rnl replace-records FILE --level TITLE --records RECORDS -o DIR
+                                  replace a level’s drawing records in a copy, keeping comments
 rnl problem | solve | snapshot | write | ...   what a solver reads, solving, the editor interface
 ```
 
-FILE is a SPICE netlist, a Spectre netlist (`.scs`) or a package file (`.rnl`). Options worth knowing: `--package-dir DIR` looks for packages in DIR as well (repeatable), `--path DIR` looks for packages and included files there, `--dialect spice|spectre` instead of guessing from the file.
+FILE is a SPICE netlist, a Spectre netlist (`.scs`) or a package file (`.rnl`). A `.comment.rnl` file containing a host include and comment records is a netlist. Options worth knowing: `--package-dir DIR` looks for packages in DIR as well (repeatable), `--path DIR` looks for packages and included files there, `--dialect spice|spectre` instead of guessing from the file, and [`--include-std`](#standard-package-selection) matches the Viewer’s initial package setting.
 
 `rnl check` prints one line per diagnostic, `error`, `violation`, `warning` or `hint`, with the file and line and its kind (a number and a short name), and ends with a count. It exits with 1 only when there are errors or violations; read the warnings as well. For the example in `SKILL.md`:
 
@@ -161,7 +180,7 @@ status ota5t: 15 without a position; constraints: 34 unsolved
 0 errors, 0 violations, 0 warnings, 1 hint
 ```
 
-The hint is expected for a file without positions. `render` draws only what has coordinates: solve the file first (`rnl solve`, below), then render the solved file, as in [good-drawings.md](good-drawings.md#check-solve-and-look). `rnl catalog` prints what [packages.md](packages.md) lists, from the packages the command bundles.
+The hint is expected for a file without positions. `render` draws only what has coordinates: solve the file first (`rnl solve`, below), then render the solved file, as in [good-drawings.md](good-drawings.md#check-solve-and-look). `rnl catalog` lists bundled packages. The [package reference](packages.md) also covers compatible public packages from the project lock. Supply their folders with `--path DIR` to include them in a catalog.
 
 `rnl groups circuit.sp` prints the tree of groups of each level, the one the solver lays out: the level, `(level)`, then each group under the smallest group that holds it. Each line names the group (a group a structure makes goes by its usage and definition, `%dp · $DIFFERENTIAL_PAIR_N`), lists the devices it holds directly, those in no group under it, counts its virtual parts (ports, grounds, supplies, dots; `--all` names them too), and ends with its number of devices and, in brackets, where the file writes it. Groups that are not blocks follow under `outside the tree:`, such as one that `CROSSES` another. Run it after writing the constraints: a level or group that holds many devices directly is a place to add a group ([good-drawings.md](good-drawings.md#groups)); `rnl check` gives the hint `crowded-node` where one holds more than 20. `--level TITLE` shows one level, `--json` gives the tree as JSON.
 
@@ -175,7 +194,9 @@ amp · language 0.4 · 4 groups
     %port_column · 5 virtual · 0 devices (made by a rule of rnl-std-fill)
 ```
 
-`rnl solve FILE -o DIR` places what has no position and writes the answer back as `type="generated"` records, in files under DIR. It is a first solver: its result can differ from one run to the next when it hits its time limit, and a person should look at it before keeping it. The next solve replaces those records as a whole; to keep part of a result, copy it into a record of your own ([good-drawings.md](good-drawings.md#fine-tuning-a-solved-drawing)).
+`rnl solve FILE -o DIR` places what has no position and writes the answer back as `type="generated"` records, in files under DIR. A time limit can change the result between runs. Inspect the drawing before keeping it. The next solve replaces those records as a whole; to keep part of a result, copy it into a record of your own ([good-drawings.md](good-drawings.md#fine-tuning-a-solved-drawing)).
+
+Core 0.6.6 checks the `circuit` field of generated records. A circuit mismatch skips the outdated layout and gives a hint. Inspect that layout with `rnl view FILE --ignore-circuit` or **Solve › Use Outdated Layouts**. A solver-input hash mismatch alone leaves the layout visible. Re-solve to update old checks (`sig2` replaces `sig1`). Remove the obsolete `layout` key from solver settings.
 
 The solver's settings go in `--solver-config` as named parameters, such as `--solver-config 'limit="time",seconds=30'`, in a `@SOLVER-CONFIG(...)` statement of the file, or in the viewer under Solve > Settings; `rnl solver-defaults` lists them with their defaults. Two of them change how the default layout ranks the drawings it makes: `lines_order`, the order of what it compares after the rules (such as `crossings_and_bends`, `length`, `symbol_lines` and `area`; an item left out does not count), and `virtual_weight`, from 0 to 1 (0.5 by default), what a row or column counts when only virtual parts take it: the objects that are not in the netlist, such as supply and ground symbols and port tags; one that an instance of the netlist or a bundle takes counts 1.
 
@@ -203,7 +224,7 @@ rnl upgrade old.sp --approximate -o upgraded    # also make choices that may cha
 The core as WebAssembly, for Node and browsers. It reads the same files, in memory.
 
 ```bash
-npm i @rich-netlist/runtime@X.Y.Z  # replace X.Y.Z with the chosen published core version
+npm install --save-exact @rich-netlist/runtime@0.6.6
 ```
 
 A complete checker, `check.mjs`; run it with `node check.mjs top.sp [outdir]`:
@@ -225,15 +246,17 @@ if (outdir) {
   mkdirSync(outdir, { recursive: true });
   document.levels.forEach((level, i) => writeFileSync(`${outdir}/${i}.svg`, level.svg));
 }
-const errors = document.diagnostics.filter((d) => d.severity === "error").length;
-process.exit(errors || document.failed ? 1 : 0);
+const failed = document.diagnostics.some(d => d.severity === "error" || d.severity === "violation");
+process.exitCode = failed || document.failed ? 1 : 0;
 ```
 
 `build` takes `files`, the texts of the workspace by path, with the entry among them: put the files a netlist includes there too, under the paths it includes them by. `core.catalog({ catalog: {} })` lists the symbols, definitions and sets of the packages; `core.snapshot(...)` gives the model by ids an editor can write back. The package bundles the standard packages of the series 0.4, so a netlist that names them needs no package files. Its README, with the requests and the settings a Vite frontend needs: <https://github.com/rich-netlist/rnl/tree/main/packages/runtime#readme>.
 
+To persist a tool-supplied standard package on an explicit save, call `await core.prepareSave(request)` on the edited entry and its dependencies with `include_std: true`. It returns the prepared text in memory. Preserve the original disk snapshot for conflict checks. Use the entry as the root even when displaying an included file.
+
 ## The web viewer
 
-<https://rich-netlist.github.io/rnl/viewer/> is a static page with the core as WebAssembly; nothing you open is sent anywhere. A person opens a file with File › Open File..., drops files or a folder on the page, pastes with File › Load from Clipboard (Ctrl+Shift+V), or gives an address: `?url=ADDRESS` in the page's address opens a netlist on a web server, with the files it includes fetched relative to it, when the server allows it (CORS). It draws each level, lists the problems under the text (click one to see its line), and edits the text: Edit › Edit Text, then Apply Changes; Save downloads the file shown. Its samples are the conformance corpus, such as <https://rich-netlist.github.io/rnl/viewer/?url=samples/cases/03-five-transistor-ota.sp>.
+<https://rich-netlist.github.io/rnl/viewer/> is a static page with the core as WebAssembly; nothing you open is sent anywhere. A person opens a file with File › Open File..., drops files or a folder on the page, pastes with File › Load from Clipboard (Ctrl+Shift+V), or gives an address: `?url=ADDRESS` in the page's address opens a netlist on a web server, with the files it includes fetched relative to it, when the server allows it (CORS). It draws each level, lists the problems under the text (click one to see its line), and edits the text: Edit › Edit Text (`Ctrl+Q`), then Apply and Exit Editing (`Ctrl+Enter`) or Discard and Exit Editing (`Ctrl+Shift+Backspace`); Download File (`Ctrl+S`) downloads the file shown. Its samples are the conformance corpus, such as <https://rich-netlist.github.io/rnl/viewer/?url=samples/cases/03-five-transistor-ota.sp>.
 
 ### Links that open a specific netlist
 
@@ -345,10 +368,17 @@ drawing when UI access is available before saying that the circuit loaded.
 
 The [desktop viewer](https://github.com/rich-netlist/rnl/tree/main/apps/desktop)
 reads local files by their paths, including dependencies. It draws, shows
-diagnostics, edits/saves text and offers solving as a preview. Published binaries
-are available for Windows x64 and Linux x86_64; use the selected release's notes
-for OS/runtime requirements. Windows needs WebView2; Linux packages have a glibc
-baseline and WebKitGTK requirements. macOS currently requires a source build.
+diagnostics and supports [preview, apply and save](#preview-apply-and-save).
+Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.5) for the exact asset names and runtime requirements.
+
+- Windows x64 offers a current-user installer, an MSI, a portable executable and a ZIP with public packages. The desktop app requires WebView2.
+- Linux x86_64 desktop builds use WebKitGTK 4.1 and an Ubuntu 22.04-compatible glibc. Choose an AppImage with or without public packages, or a Debian package with a separate public-package add-on.
+- macOS 13 or newer offers Apple Silicon and Intel disk images with or without public packages. The builds are ad-hoc signed and unnotarized.
+- Older or headless Linux x86_64 systems (kernel 3.2 or newer) can use the standalone local viewer with a browser. The three archives contain the program alone, the program with public packages, or both plus Firefox ESR.
+
+**Format 2 libraries.** Open `rnl.lib.json`, `<name>.rnl.lib.json` or `rnl-library.json`. For other manifest names try **All files** or **File › Open Library Folder**. An edit to a unit belongs to its netlist.
+
+**Shortcuts.** `Ctrl+O` opens a file, `F5` reloads it (and solves again during a preview), `Ctrl+Q` edits text, `Ctrl+Enter` applies edits and exits, and `Ctrl+Shift+Backspace` discards pending edits and exits. Already applied edits stay in memory. `Ctrl+E` or `Backspace` goes to the parent level. `M` switches Minimal Mode. `8` opens Comments. Use `C` for the selection, `R` for a rectangle, `A` for an arrow and `P` for a point.
 
 ### Installing and launching the desktop viewer
 
@@ -359,7 +389,7 @@ or generate a netlist does not require installing an application.
 1. Check for an existing compatible viewer and reuse it. On Windows check the
    registered `RNL Viewer` installation (including a custom install location),
    `%LOCALAPPDATA%\RNL Viewer\bin\rnl-viewer.exe` (in the install root before
-   the release after 0.6.4), and any user-specified portable
+   0.6.5), and any user-specified portable
    executable. Do not upgrade it just to open a file.
 2. If installation is needed and authorized, discover the latest non-draft,
    non-prerelease **`viewer-v*`** release and its exact assets from
@@ -369,17 +399,18 @@ or generate a netlist does not require installing an application.
    Filter the API's `tag_name` (the CLI's `tagName`) by that prefix and compare
    viewer versions, paging through results if needed. GitHub's `?q=viewer-v`
    is a release text search, not a tag-prefix filter, and can omit newer viewers.
-   This repository also publishes `spec-*` releases, so an unfiltered "latest
-   release" may be the standard, not the application. A version in source or a
-   Git tag is not proof of published binaries: if its release is missing, check
+   The repository also publishes `core-v*` and `spec-*`. Its unfiltered Latest
+   link targets the core. Verify the Viewer assets on the selected release.
+   If the release is missing, check
    the `viewer-release.yml` workflow and report that status rather than inventing
    download URLs. The [tools page](https://rich-netlist.github.io/rnl/en/tools.html#desktop)
    is the user-facing download entry point.
    Download the OS/architecture-appropriate asset and `SHA256SUMS.txt`, and
    compare the SHA-256 before executing it. An unrequested machine-wide install
    is unnecessary; on Windows prefer the current-user `*-setup.exe`. The
-   standalone Windows `.exe` and Linux AppImage are alternatives without an
-   installer. Do not bypass an OS security prompt automatically.
+   standalone Windows `.exe` and Linux AppImage need no installer, and macOS
+   ships as Apple Silicon and Intel `.dmg` disk images. Do not bypass an OS
+   security prompt automatically.
 3. The Windows NSIS installer supports `/S` for a silent current-user install:
 
    ```powershell
@@ -410,7 +441,9 @@ or generate a netlist does not require installing an application.
 
    Use the detected executable path for a custom/portable install. On Linux,
    pass the absolute netlist path to `rnl-viewer` or the selected AppImage in a
-   graphical session. Launch on the user's viewing machine, not a remote
+   graphical session. On macOS, launch `open -a "/Applications/RNL Viewer.app" /absolute/path/top.sp`
+   or run `"/Applications/RNL Viewer.app/Contents/MacOS/rnl-viewer" /absolute/path/top.sp`.
+   Launch on the user's viewing machine, not a remote
    headless EDA server. Fetch an entire remote export directory first if needed.
 5. Verify the process/window started and, when UI inspection is available, that
    it loaded the requested file and shows any diagnostics. Distinguish "launched"
@@ -460,6 +493,11 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
 - **“Solve this.”** Find the enabled `solve` command and call
   `await window.rnlViewer.run("solve")` or `rnl-viewer --control "$CONTROL_URL" solve`.
   Check `state().solve.preview` or `--state` for the solved preview.
+- **Standard package.** Read `window.rnlViewer.state().settings["include-std"]`.
+  To request a specific value, use `await window.rnlViewer.run("set-setting", { key: "include-std", value: true })`
+  or `rnl-viewer --control "$CONTROL_URL" set-setting --arg key=include-std --arg value=true`.
+  `toggle-include-std` flips the current value. A preview can prompt before
+  changing this setting. Check the state again after the dialog closes.
 - **“Show usages.”** Find `toggle-usages` and read its `checked` flag. If it is
   enabled and unchecked, run its ID, then check the list again to verify the
   overlay is on.
@@ -492,9 +530,10 @@ An agent app with a browser panel can show a netlist's schematic beside the chat
 The Viewer serves the page on `127.0.0.1`, reads the netlist and its includes from
 disk, and can redraw when files change. For a one-off SVG, use `rnl render`.
 
-1. **Get the program.** Use the desktop Viewer released after 0.6.4 on Windows,
+1. **Get the program.** Use RNL Viewer 0.6.5 or later on Windows,
    macOS or a Linux desktop. On an older or headless Linux machine, use
-   `rnl-viewer-local-VERSION-linux-x86_64.tar.gz`. Check the download against the
+   `rnl-viewer-local-VERSION-linux-x86_64.tar.gz` (or its `-with-packages` /
+   `-with-firefox` archive). Check the download against the
    `viewer-v*` release's `SHA256SUMS.txt`.
 2. **Start it once in the background**, on the absolute path of the entry file.
 
@@ -512,15 +551,15 @@ disk, and can redraw when files change. For a one-off SVG, use `rnl render`.
    its system libraries, including WebKitGTK.
 
    With `--no-browser` it opens no window and prints the address to open,
-   `http://127.0.0.1:PORT/__start?t=TOKEN`, which works **once**. From the
-   Viewer release after 0.6.4 it is the **first line**, alone, and the text after
+   `http://127.0.0.1:PORT/__start?t=TOKEN`, which works **once**. From Viewer
+   0.6.5 on, it is the **first line**, alone, and the text after
    it gives the page's own address and the program's process id; in 0.6.4 and
    before, take the line that matches that pattern, and the process id from the
-   way the program was started. `--reload-on-change` (also after 0.6.4) turns on
+   way the program was started. `--reload-on-change` (from 0.6.5 on) turns on
    the page's File › Reload Changed Files Automatically for that run, without
    saving it: the netlist shown is read again as soon as a file of it changes on
-   disk, keeping the level, the zoom and the selection, unless the page has
-   changes not saved. Without it, the page notes the change and F5 reads it
+   disk, keeping the level, the zoom and the selection, unless a preview is open or the page has
+   unsaved or unapplied changes. Without it, the page notes the change and F5 reads it
    again. Nothing watches the page with `--no-browser`, so the program keeps
    running while the panel is hidden.
 3. **Open that address in the browser panel.** The program goes on to
@@ -545,11 +584,13 @@ the bottom.
 
 ## The VS Code viewer
 
-Download `RNL-Viewer-<VERSION>-vscode.vsix` from the assets of the matching `viewer-v*` release. Run **Extensions: Install from VSIX…** in VS Code, or substitute the version below and run the command. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+Viewer 0.6.5 includes `RNL-Viewer-0.6.5-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
 
 ```sh
-code --install-extension "RNL-Viewer-<VERSION>-vscode.vsix"
+code --install-extension "RNL-Viewer-0.6.5-vscode.vsix"
 ```
+
+Format 2 library manifests (`rnl.lib.json`, `<name>.rnl.lib.json`, or `rnl-library.json`) open via **Open in Viewer** without altering the default JSON editor. In a trusted workspace, run **RNL: Start Agent Control**, open a Viewer tab and start a new integrated terminal. The terminal receives `RNL_VIEWER_CONTROL_URL` and `RNL_VIEWER_CONTROL`. Keep the token private. **RNL: Stop Agent Control** ends the session.
 
 If the RNL Viewer extension is installed, an agent or application can open a netlist beside the current editor with the editor's URI handler. Use `vscode://rich-netlist.rnl-viewer/open?file=...` in VS Code, or the corresponding URI scheme of the editor that hosts the extension. Percent-encode the entire absolute path as the `file` value. For example, `/work/circuit/top.sp` becomes `vscode://rich-netlist.rnl-viewer/open?file=%2Fwork%2Fcircuit%2Ftop.sp`.
 

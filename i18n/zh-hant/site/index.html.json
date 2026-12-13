@@ -117,7 +117,7 @@
   "Packages": "標準套件",
   "How every symbol is drawn, and the text that defines it": "每個符號繪製出的外觀與定義原文",
   "Tools": "工具",
-  "The web and desktop viewers, and the whole toolchain": "網頁版與桌面版檢視器，以及完整工具鏈架構",
+  "The web, desktop and VS Code viewers, the CLI and the whole toolchain": "網頁版、桌面版與 VS Code 檢視器、CLI，以及完整工具鏈架構",
   "For agents": "給 Agent",
   "The skill package, llms.txt and how to use them": "skill 套件、llms.txt 及其使用說明",
   "Sources": "參考來源",
@@ -127,7 +127,7 @@
   "the gallery": "標準套件圖庫",
   ", every symbol as drawn and the text that defines it": "，展示每個符號繪製出的外觀與定義原文",
   "Tools:": "工具：",
-  "the web and desktop viewers": "網頁版與桌面版檢視器",
+  "the web, desktop and VS Code viewers": "網頁版、桌面版與 VS Code 檢視器",
   "Roadmap:": "發展藍圖：",
   "; the runtime and layout solver live in <code>crates/</code> in this repository": "；執行階段程式庫與佈局求解器位於本儲存庫的 <code>crates/</code> 中",
   "The circuit source file for the AI era": "AI 時代的電路原始檔",
@@ -239,6 +239,6 @@
   "Early syntax draft (superseded by the language standards that followed; kept in the Git history):": "早期語法草案（已被隨後的各版語言標準取代，保留於 Git 歷史紀錄中）：",
   "Current language: <a href=\"spec/0.4/\">language standard 0.4</a> (<code>spec/rnl-0.4.md</code>, also as PDF and Markdown downloads); this site’s <a href=\"language.html\">language tour</a> follows it": "現行語言版本：<a href=\"spec/0.4/\">語言標準 0.4</a>（<code>spec/rnl-0.4.md</code>，亦提供 PDF 與 Markdown 下載）；本站的<a href=\"language.html\">語言導覽</a>依此版本編寫",
   "Language standard 0.4; <a href=\"tools.html\">a preview toolkit</a>; a solver for automatic layout": "語言標準 0.4；<a href=\"tools.html\">工具鏈預覽版</a>；用於自動佈局的求解器",
-  "The language is released as standard 0.4; <a href=\"tools.html\">the web and desktop viewers</a> read, draw and edit netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.": "語言已作為標準 0.4 發布；<a href=\"tools.html\">網頁版與桌面版檢視器</a>可讀取、繪製並編輯網表，求解器則為檔案中未指定位置的物件安排位置。下方列出最近發布的里程碑；完整時間軸列出所有已發布的里程碑。",
-  "For viewing schematics and editing netlist text, yes: the <a href=\"tools.html\">viewers</a> open netlists with RNL in the browser or on Windows, Linux and macOS, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in the web and desktop viewers shows the result in the window. Drag-and-drop editing is not yet available.": "若要檢視原理圖與編輯網表文字，現在就能使用：<a href=\"tools.html\">檢視器</a>可在瀏覽器或 Windows、Linux 與 macOS 上開啟帶有 RNL 的網表、繪製已指定位置的物件，並讓你在編輯文字後重新渲染。未指定位置的物件由求解器放置：<code>rnl solve</code> 寫出求解後的檔案，網頁版與桌面版檢視器中的「求解」（F9）則在視窗中顯示結果。目前尚不支援拖曳編輯。"
+  "The language is released as standard 0.4; <a href=\"tools.html\">the web, desktop and VS Code viewers</a> read, draw, edit and review netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.": "語言已作為標準 0.4 發布；<a href=\"tools.html\">網頁版、桌面版與 VS Code 檢視器</a>可讀取、繪製、編輯並審查網表，求解器則為檔案中未指定位置的物件安排位置。下方列出最近發布的里程碑；完整時間軸列出所有已發布的里程碑。",
+  "For viewing schematics, reviewing with comments and editing netlist text, yes: the <a href=\"tools.html\">viewers</a> open netlists in the browser, on Windows, Linux and macOS, or in VS Code, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in every viewer shows the result in the window. Drag-and-drop editing is not yet available.": "若要檢視原理圖、透過評論進行審查與編輯網表文字，現在就能使用：<a href=\"tools.html\">檢視器</a>可在瀏覽器、Windows、Linux 與 macOS 上或 VS Code 中開啟網表、繪製已指定位置的物件，並讓你在編輯文字後重新渲染。未指定位置的物件由求解器放置：<code>rnl solve</code> 寫出求解後的檔案，各檢視器中的「求解」（F9）則在視窗中顯示結果。目前尚不支援拖曳編輯。"
 }

@@ -117,7 +117,7 @@
   "Packages": "패키지",
   "How every symbol is drawn, and the text that defines it": "실제로 그려진 모든 심볼과 이를 정의하는 원문 텍스트",
   "Tools": "도구",
-  "The web and desktop viewers, and the whole toolchain": "웹 뷰어와 데스크톱 뷰어 및 전체 툴체인 안내",
+  "The web, desktop and VS Code viewers, the CLI and the whole toolchain": "웹, 데스크톱 및 VS Code 뷰어, CLI 및 전체 툴체인 안내",
   "For agents": "에이전트 안내",
   "The skill package, llms.txt and how to use them": "스킬 패키지, llms.txt 및 사용 방법",
   "Sources": "참고 자료",
@@ -127,7 +127,7 @@
   "the gallery": "패키지 갤러리",
   ", every symbol as drawn and the text that defines it": "(그려진 모든 심볼과 정의 원문 수록)",
   "Tools:": "도구:",
-  "the web and desktop viewers": "웹 뷰어 및 데스크톱 뷰어",
+  "the web, desktop and VS Code viewers": "웹, 데스크톱 및 VS Code 뷰어",
   "Roadmap:": "로드맵:",
   "; the runtime and layout solver live in <code>crates/</code> in this repository": "; 런타임과 레이아웃 솔버는 이 저장소의 <code>crates/</code>에 있음",
   "The circuit source file for the AI era": "AI 시대의 회로 소스 파일",
@@ -239,6 +239,6 @@
   "Early syntax draft (superseded by the language standards that followed; kept in the Git history):": "초기 문법 초안(이후 이어진 언어 표준으로 대체됨, Git 이력에 보관):",
   "Current language: <a href=\"spec/0.4/\">language standard 0.4</a> (<code>spec/rnl-0.4.md</code>, also as PDF and Markdown downloads); this site’s <a href=\"language.html\">language tour</a> follows it": "현재 언어: <a href=\"spec/0.4/\">언어 표준 0.4</a>(<code>spec/rnl-0.4.md</code>, PDF 및 Markdown 다운로드 제공). 이 사이트의 <a href=\"language.html\">언어 둘러보기</a>도 이를 따릅니다",
   "Language standard 0.4; <a href=\"tools.html\">a preview toolkit</a>; a solver for automatic layout": "언어 표준 0.4; <a href=\"tools.html\">미리보기 툴킷</a>; 자동 레이아웃을 위한 솔버",
-  "The language is released as standard 0.4; <a href=\"tools.html\">the web and desktop viewers</a> read, draw and edit netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.": "언어가 표준 0.4로 공개되었습니다. <a href=\"tools.html\">웹 및 데스크톱 뷰어</a>로 넷리스트를 읽고 그리고 편집할 수 있으며, 솔버는 파일에서 위치가 지정되지 않은 객체를 배치합니다. 아래는 최근에 공개된 마일스톤이며, 전체 타임라인에서 공개된 모든 마일스톤을 확인할 수 있습니다.",
-  "For viewing schematics and editing netlist text, yes: the <a href=\"tools.html\">viewers</a> open netlists with RNL in the browser or on Windows, Linux and macOS, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in the web and desktop viewers shows the result in the window. Drag-and-drop editing is not yet available.": "회로도를 보고 넷리스트 텍스트를 편집하는 용도로는 지금 바로 쓸 수 있습니다. 브라우저나 Windows, Linux, macOS의 <a href=\"tools.html\">뷰어</a>에서 RNL이 담긴 넷리스트를 열어 배치된 객체를 그리고, 텍스트를 편집해 다시 렌더링할 수 있습니다. 위치가 없는 객체는 솔버가 배치합니다. <code>rnl solve</code>는 풀이 결과 파일을 쓰고, 웹 뷰어와 데스크톱 뷰어의 풀기(F9)는 결과를 창에 보여 줍니다. 드래그 앤 드롭 편집은 아직 지원하지 않습니다."
+  "The language is released as standard 0.4; <a href=\"tools.html\">the web, desktop and VS Code viewers</a> read, draw, edit and review netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.": "언어가 표준 0.4로 공개되었습니다. <a href=\"tools.html\">웹, 데스크톱 및 VS Code 뷰어</a>로 넷리스트를 읽고 그리고 편집하고 검토할 수 있으며, 솔버는 파일에서 위치가 지정되지 않은 객체를 배치합니다. 아래는 최근에 공개된 마일스톤이며, 전체 타임라인에서 공개된 모든 마일스톤을 확인할 수 있습니다.",
+  "For viewing schematics, reviewing with comments and editing netlist text, yes: the <a href=\"tools.html\">viewers</a> open netlists in the browser, on Windows, Linux and macOS, or in VS Code, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in every viewer shows the result in the window. Drag-and-drop editing is not yet available.": "회로도를 보고 코멘트로 검토하며 넷리스트 텍스트를 편집하는 용도로는 지금 바로 쓸 수 있습니다. 브라우저나 Windows, Linux, macOS 또는 VS Code의 <a href=\"tools.html\">뷰어</a>에서 넷리스트를 열어 배치된 객체를 그리고, 텍스트를 편집해 다시 렌더링할 수 있습니다. 위치가 없는 객체는 솔버가 배치합니다. <code>rnl solve</code>는 풀이 결과 파일을 쓰고, 모든 뷰어의 풀기(F9)는 결과를 창에 보여 줍니다. 드래그 앤 드롭 편집은 아직 지원하지 않습니다."
 }

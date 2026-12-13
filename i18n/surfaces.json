@@ -3,25 +3,48 @@
   "source_language": "en",
   "surfaces": [
     {
+      "id": "spec-0.4",
+      "title": "Language standard 0.4: the chapters",
+      "kind": "document",
+      "source": "spec/0.4/en/*.md",
+      "exclude": [
+        "annex-a.md"
+      ],
+      "translation": "spec/0.4/{lang}/{name}",
+      "stamp": "spec",
+      "structure": "sections",
+      "owner": "language",
+      "notes": "Annex A is generated in each language from the word list and its fixed phrases in i18n/{lang}/spec.json. Stamp with python scripts/spec/build.py --stamp."
+    },
+    {
       "id": "spec-0.3",
-      "title": "Language standard 0.3: the chapters",
+      "title": "Language standard 0.3: the chapters (frozen)",
       "kind": "document",
       "source": "spec/0.3/en/*.md",
-      "exclude": ["annex-a.md"],
+      "exclude": [
+        "annex-a.md"
+      ],
       "translation": "spec/0.3/{lang}/{name}",
       "stamp": "spec",
       "structure": "sections",
       "owner": "language",
-      "notes": "Annex A is generated in each language from the word list and its fixed phrases (spec-phrases). Until step 4 of decision 0015, scripts/spec/build.py still stops on a Chinese chapter out of line; run it with --stamp, not this script's stamp."
+      "notes": "Frozen: no new translations (decision 0015, point 7).",
+      "languages": [
+        "zh"
+      ]
     },
     {
       "id": "spec-0.2",
       "title": "Language standard 0.2: the chapters (frozen)",
       "kind": "document",
       "source": "spec/0.2/en/*.md",
-      "exclude": ["annex-a.md"],
+      "exclude": [
+        "annex-a.md"
+      ],
       "translation": "spec/0.2/{lang}/{name}",
-      "languages": ["zh"],
+      "languages": [
+        "zh"
+      ],
       "stamp": "spec",
       "structure": "sections",
       "owner": "language",
@@ -37,15 +60,29 @@
       "notes": "In code until step 4 of decision 0015, which moves them to i18n/{lang}/spec.json."
     },
     {
+      "id": "guide-0.4",
+      "title": "Short guide to the language 0.4",
+      "kind": "document",
+      "source": "spec/rnl-0.4-guide.md",
+      "translation": "spec/rnl-0.4-guide.{lang}.md",
+      "stamp": "repo",
+      "structure": "position",
+      "owner": "language",
+      "notes": "Judged from the repository history until scripts/spec/build.py leaves a document stamp out of the page."
+    },
+    {
       "id": "guide-0.3",
-      "title": "Short guide to the language 0.3",
+      "title": "Short guide to the language 0.3 (frozen)",
       "kind": "document",
       "source": "spec/rnl-0.3-guide.md",
       "translation": "spec/rnl-0.3-guide.{lang}.md",
       "stamp": "repo",
       "structure": "position",
       "owner": "language",
-      "notes": "Stamped from step 4 of decision 0015, when scripts/spec/build.py learns to leave the stamp out of the page; until then the report judges it from the history."
+      "notes": "Frozen: no new translations (decision 0015, point 7).",
+      "languages": [
+        "zh"
+      ]
     },
     {
       "id": "principles",
@@ -62,7 +99,10 @@
       "id": "site-pages",
       "title": "Pages of the site, with the scripts of their demos and the summaries of the standard packages",
       "kind": "inline",
-      "source": ["site/src/*.html", "site/src/assets/*.js"],
+      "source": [
+        "site/src/*.html",
+        "site/src/assets/*.js"
+      ],
       "translation": "i18n/{lang}/site/{path}.json",
       "owner": "site",
       "notes": "The source files hold the English only; a group that names a context, <en ctx=NAME>, has the key NAME|English. site/build.py refuses a translation written beside the English, which scripts/i18n/migrate_site.py moves into the catalogs. The timeline is counted in site-timeline."
@@ -75,7 +115,15 @@
       "source": "i18n/languages.json",
       "translation": "i18n/{lang}/site/messages.json",
       "catalog_key": "name",
-      "keep": ["not_translated", "partly_translated", "help_translate", "ai_translated", "report_issue", "terms_normative", "glossary"],
+      "keep": [
+        "not_translated",
+        "partly_translated",
+        "help_translate",
+        "ai_translated",
+        "report_issue",
+        "terms_normative",
+        "glossary"
+      ],
       "owner": "site",
       "notes": "The registry has the English; a language's translations are in its messages.json, keyed by the names of the messages. The notices of a page not wholly translated are in English in every language (decision 0015): their messages are not translated."
     },
@@ -93,7 +141,10 @@
       "title": "One-sentence summaries of releases, for the timeline",
       "kind": "dictionary",
       "format": "release-summary",
-      "source": ["release-notes/core/*.md", "apps/desktop/release-notes/*.md"],
+      "source": [
+        "release-notes/core/*.md",
+        "apps/desktop/release-notes/*.md"
+      ],
       "translation": "i18n/{lang}/site/timeline.json.json",
       "owner": "site",
       "notes": "Released notes keep the translations written in them; a later release's summary is English alone in its notes, and its translations go into the catalog of the timeline. The summaries of standard releases are in the messages of their spec-* tags and are not counted here."
@@ -103,13 +154,20 @@
       "title": "Interface of the viewers, with the desktop app's native menus and file dialogs",
       "kind": "messages",
       "source": {
-        "js": ["apps/viewer-ui/*.js", "apps/viewer-ui/shells/*.js"],
+        "js": [
+          "apps/viewer-ui/*.js",
+          "apps/viewer-ui/shells/*.js"
+        ],
         "commands": "apps/viewer-ui/commands.json",
         "html": "apps/viewer-ui/index.html",
-        "rust": ["apps/desktop/src/*.rs"]
+        "rust": [
+          "apps/desktop/src/*.rs"
+        ]
       },
       "translation": "i18n/{lang}/viewer.json",
-      "keep": ["RNL Viewer"],
+      "keep": [
+        "RNL Viewer"
+      ],
       "owner": "viewer",
       "notes": "The scan finds the texts written in m(\"…\"), m`…`, tr(\"…\") (a text that m() translates where it is shown, through a variable), the labels of commands.json, the static text of index.html and the desktop app's menu::text(…, \"…\"). Every text of the interface is written in one of these forms, so a catalog entry the scan does not find is one the interface no longer has."
     },
@@ -150,7 +208,16 @@
       "packages": "libraries/standard/0.4/*.rnl",
       "translation": "libraries/standard/0.4/alias-{lang}.rnl",
       "optional": true,
-      "no_alias": ["$NMOS", "$PMOS", "$NPN", "$PNP", "x", "y", "dx", "dy"],
+      "no_alias": [
+        "$NMOS",
+        "$PMOS",
+        "$NPN",
+        "$PNP",
+        "x",
+        "y",
+        "dx",
+        "dy"
+      ],
       "owner": "language",
       "notes": "Part of the language (16.5), not a translation of the interface: a file written with these words reads as one written with the English ones. Whether a language has an alias package is decided with the standard. no_alias lists the names that keep their English spelling on purpose. The package of a language is alias-<lang>.rnl."
     },
