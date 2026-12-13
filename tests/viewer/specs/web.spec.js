@@ -196,11 +196,21 @@ test("downloading after a subcircuit comment saves the comment file and keeps th
   await expect(card.locator(".comment-text")).toHaveText("Check this stage");
   await expect(page.locator("#level-name")).toHaveText("stage");
   expect(await page.evaluate(async () => window.viewer.doc.files[(await import("./text.js")).fileShown].name)).toBe("amp.sp.comment.rnl");
+  const reply = card.locator(".comment-reply-box textarea");
+  await expect(reply).toBeFocused();
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
   expect(download.suggestedFilename()).toBe("amp.sp.comment.rnl");
   expect(fs.readFileSync(await download.path(), "utf8")).toMatch(/scope="stage".*text="Check this stage"/);
   await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
   await expect(page.locator("#level-name")).toHaveText("stage");
+  // The same shortcut on macOS saves the file, without posting the reply or taking its focus.
+  await expect(reply).toBeFocused();
+  await page.keyboard.type("Still drafting");
+  const [again] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Meta+s")]);
+  expect(again.suggestedFilename()).toBe("amp.sp.comment.rnl");
+  expect(fs.readFileSync(await again.path(), "utf8")).toBe(fs.readFileSync(await download.path(), "utf8"));
+  await expect(reply).toHaveValue("Still drafting");
+  await expect(reply).toBeFocused();
 });
 
 test("a clipboard comment has one target and posts without a target chooser", async ({ page }) => {

@@ -151,6 +151,9 @@ document.addEventListener("pointerdown", (e) => {
   if (openMenu && !openMenu.contains(e.target)) closeMenu();
 }, true);
 
+// Let the page's Save command reach the document even while a comment has focus.
+export const isSaveKey = (e) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s";
+
 /**
  * A box for words, `key` to keep them by: `placeholder` in it, `action` on its button, `submit(words)` writes them and
  * resolves to whether they were written. Ctrl+Enter writes; Escape calls `cancel`, when given.
@@ -202,6 +205,7 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
   };
   area.addEventListener("input", sync);
   area.addEventListener("keydown", (e) => {
+    if (isSaveKey(e)) return;
     // Let the floating card handle Escape when the box has nothing of its own to cancel.
     if (e.key !== "Escape" || cancel) e.stopPropagation();
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -415,6 +419,7 @@ function namePrompt() {
   ok.disabled = true;
   input.addEventListener("input", () => { ok.disabled = !input.value.trim(); });
   input.addEventListener("keydown", (e) => {
+    if (isSaveKey(e)) return;
     e.stopPropagation();
     if (e.key === "Enter" && input.value.trim()) {
       e.preventDefault();

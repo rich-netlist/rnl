@@ -1,7 +1,7 @@
 // Each open thread has its own card. Keep only positions and stacking order for
 // other levels, and reconstruct their cards from the latest reading on return.
 import { addComment } from "./comment-actions.js";
-import { closeMenu, composerCard, dropNewDraft, threadCard } from "./comment-card.js";
+import { closeMenu, composerCard, dropNewDraft, isSaveKey, threadCard } from "./comment-card.js";
 import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
 import { clearDrawnMark } from "./comment-tools.js";
 import { activeThread, levelKey, setActiveThread, targetObject, threadsOf } from "./comments.js";
@@ -152,6 +152,7 @@ function makeCard(id) {
   });
   card.addEventListener("focusin", () => raise(id));
   card.addEventListener("keydown", (e) => {
+    if (isSaveKey(e)) return;
     e.stopPropagation();
     if (e.key !== "Escape") return;
     e.preventDefault();
