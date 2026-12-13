@@ -1704,17 +1704,20 @@ export default {
     }
     return core.drawings({ drawings: { level, items, names } });
   },
-  // Prepare the entry, even when another file of its document is on screen. Keep the
-  // snapshot over disk and supply dependencies collected while reading the document.
+  // Follow includes from the draft, even before Apply. Only ask the source for
+  // missing texts so a disk read cannot replace a file in the save snapshot.
   async prepareSave({ source, doc, file, edits }) {
-    const { request } = await prepare(source, edits);
+    const { request, read } = await prepare(source, edits);
     const files = { ...builtRequests.get(doc)?.files, ...request.files };
     for (const f of doc.files) {
       const path = sourcePath(doc, f);
       if (f.text != null && !path.startsWith("<")) files[path] ??= f.text;
     }
     files[request.entry] = file.text;
-    return (await someCore()).prepareSave({ ...request, files, include_std: true });
+    const worker = await someCore();
+    const draft = { ...request, files, include_std: true };
+    const collected = await collectOutline(worker, draft, read);
+    return worker.prepareSave({ ...draft, files: collected.files });
   },
   /**
    * One change to the comment records of `file`, a file of `doc` as it names it (comment-files.js `writeComment`): the
