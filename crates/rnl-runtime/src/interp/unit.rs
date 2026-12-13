@@ -2590,9 +2590,7 @@ impl Interp<'_> {
         if let Some(body) = &decl.body {
             return Some(self.load_embedded_package(decl, body));
         }
-        let Some((n, v, path)) = self.find_package_candidate(decl, loc, base, what) else {
-            return None;
-        };
+        let (n, v, path) = self.find_package_candidate(decl, loc, base, what)?;
         if let Some(&u) = self.packages.get(&package_cache_key(n.clone(), v.clone())) {
             return Some(u);
         }

@@ -466,6 +466,8 @@ enum InputGoal<'a> {
     Select(ObjId, InputCtx<'a>),
 }
 
+type SelectCacheEntry = ((ObjId, usize), Vec<(bool, ObjId, Rc<Ctx>)>);
+
 enum InputFrame<'a> {
     RoleView {
         obj: ObjId,
@@ -497,7 +499,7 @@ enum InputFrame<'a> {
     },
     SelectPool {
         obj: ObjId,
-        cache_entry: Option<((ObjId, usize), Vec<(bool, ObjId, Rc<Ctx>)>)>,
+        cache_entry: Option<SelectCacheEntry>,
         ctx: InputCtx<'a>,
         filter_failed: bool,
     },
