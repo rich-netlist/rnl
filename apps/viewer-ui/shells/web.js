@@ -793,9 +793,10 @@ function poolItem(source) {
   const binding = includedComments.get(read);
   if (binding) return { path, name: source.name, source: binding.row, read };
   return { path, name: source.name, source, read: async () => {
-    const text = await source.read(path, false);
-    if (text === null) throw new Error(`${source.name} could not be read. Open it again.`);
-    return new File([text], source.name);
+    // An unedited pool member must retain its disk encoding, including any UTF-8 BOM.
+    const data = source.poolBytes ? await source.poolBytes(path) : await source.read(path, false);
+    if (data === null) throw new Error(`${source.name} could not be read. Open it again.`);
+    return new File([data], source.name);
   } };
 }
 

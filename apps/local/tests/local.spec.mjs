@@ -1710,6 +1710,75 @@ test("PATH is searched as the desktop searches it: folder by folder, a bare incl
   expect(read.some((p) => p.endsWith("1.0/part.inc"))).toBe(false);
 });
 
+async function saveProjectZip(page, name) {
+  // the command waits for the dialog of what the archive holds, which is answered as the desktop's is
+  await page.evaluate(() => { void window.viewer.command("save-project"); });
+  const dialog = page.locator("dialog.dialog");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  // then where: the chooser of the machine's files, in the folder of the netlist; the program writes the archive there
+  await dialog.locator(".dialog-option", { hasText: "Save in this folder" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.locator("input").fill(name);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const archive = join(work, "proj", "sim", name);
+  await expect.poll(() => existsSync(archive)).toBe(true);
+  return archive;
+}
+
+test("Save Project preserves pool bytes and uses both applied and pending edits", async ({ page }) => {
+  const dir = join(work, "proj", "sim");
+  const shared = join(work, "proj", "models", "shared.inc");
+  const extra = join(work, "proj", "models", "extra-latin.inc");
+  const cell = (value) => "\ufeff* cell\r\n.subckt leaf a b\r\nR2 a b " + value + "\r\n.ends\r\n";
+  const latin = Buffer.from("* caf\xe9\r\n", "latin1");
+  writeFileSync(shared, cell("13k"));
+  writeFileSync(extra, latin);
+  writeFileSync(join(dir, "main.sp"), '* Title\n.include "shared.inc"\nX1 a 0 leaf\n.end\n');
+  server.kill();
+  ({ child: server, base, address } = await start(join(dir, "other.sp")));
+  await open(page);
+  const run = async (id, file) => {
+    expect(await page.evaluate(([id, path]) => window.rnlViewer.run(id, { path }), [id, pagePath(file)])).toMatchObject({ ok: true });
+    await page.waitForFunction(() => !document.body.classList.contains("busy"));
+  };
+  await run("include-file", shared);
+  await run("include-file", extra);
+  const check = async (name, value) => {
+    const archive = await saveProjectZip(page, name);
+    const members = await page.evaluate(async (bytes) => {
+      const zip = (await import("./zip.js")).readZip(new Uint8Array(bytes));
+      const manifest = JSON.parse(new TextDecoder().decode(await zip.get("rnl-project.json").read()));
+      const result = {};
+      for (const file of manifest.files) result[file.path] = [...await zip.get(file.member ?? file.path).read()];
+      return result;
+    }, [...readFileSync(archive)]);
+    expect(members["models/shared.inc"]).toEqual([...Buffer.from(cell(value))]);
+    expect(members["models/extra-latin.inc"]).toEqual([...latin]);
+  };
+  await check("optional.zip", "13k");
+  await run("open", join(dir, "main.sp"));
+  await check("required.zip", "13k");
+  for (const value of ["14k", "15k"]) {
+    await page.evaluate(async (value) => {
+      const file = window.viewer.doc.files.find((f) => f.path.endsWith("/shared.inc"));
+      const edits = await import("./edits.js");
+      if (!edits.setText(file.path, file.text.replace(/\d+k/, value))) throw new Error("Missing editor buffer");
+      if (value === "14k") await (await import("./open.js")).applyEdits();
+    }, value);
+    await check(value + ".zip", value);
+  }
+  expect(readFileSync(shared)).toEqual(Buffer.from(cell("13k")));
+  expect(readFileSync(extra)).toEqual(latin);
+
+  // A previously readable optional file must not be replaced by its cached text after access is lost.
+  await page.route("**/extra-latin.inc", (route) => route.fulfill({ status: 403, json: { error: "Access denied" } }));
+  await page.evaluate(() => { void window.viewer.command("save-project"); });
+  const dialog = page.locator("dialog.dialog");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog.locator(".project-conflict")).toContainText("extra-latin.inc");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("Save Project holds the files of a PATH folder, read from the machine", async ({ page }) => {
   server.kill();
   mkdirSync(join(work, "lib"), { recursive: true });
@@ -1721,17 +1790,7 @@ test("Save Project holds the files of a PATH folder, read from the machine", asy
   await open(page);
   await page.locator("#tab-files").click();
   await expect(page.locator("#library-groups")).not.toHaveAttribute("aria-busy", "true");
-  // the command waits for the dialog of what the archive holds, which is answered as the desktop's is
-  await page.evaluate(() => { void window.viewer.command("save-project"); });
-  const dialog = page.locator("dialog.dialog");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  // then where: the chooser of the machine's files, in the folder of the netlist; the program writes the archive there
-  await dialog.locator(".dialog-option", { hasText: "Save in this folder" }).click();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await dialog.locator("input").fill("saved.zip");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  const archive = join(work, "proj", "sim", "saved.zip");
-  await expect.poll(() => existsSync(archive)).toBe(true);
+  const archive = await saveProjectZip(page, "saved.zip");
   const zip = readFileSync(archive, "latin1");
   expect(zip.startsWith("PK")).toBe(true);
   expect(zip).toContain("PATH/1-lib/amp.sp");

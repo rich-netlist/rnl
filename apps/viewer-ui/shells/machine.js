@@ -97,18 +97,18 @@ export async function machineShell(machine) {
     return new Uint8Array(got.bytes);
   }
 
-  /** A file's text, or null when the program does not serve it (it is not there, or not below an allowed folder); `why` says. */
-  async function readFile(path, again) {
+  /** A file's bytes, or null when the program does not serve it (it is not there, or not below an allowed folder); `why` says. */
+  async function readBytes(path, again) {
     let got;
     try {
       got = await machine.file(path, Boolean(again));
     } catch {
       throw new Error("the program that serves the files cannot be reached; has it been stopped?");
     }
-    if (got.status === 404 || got.status === 403) return { text: null, why: got.why };
+    if (got.status === 404 || got.status === 403) return { bytes: null, why: got.why };
     if (got.bytes === undefined) throw new Error(`${path} could not be read (${got.status}).`);
     machineFiles.set(path, got.path ?? path);
-    return { text: decodeText(got.bytes) };
+    return got;
   }
 
   /**
@@ -123,13 +123,18 @@ export async function machineShell(machine) {
       // read at once, while the Library is indexed and the core loads, not when they are done (the web shell's build)
       prefetch: true,
       async open(again) {
-        const got = await readFile(path, again);
-        if (got.text === null) throw new Error(`${path} could not be read${got.why ? `: ${got.why}` : "."}`);
-        return { path, text: got.text };
+        const got = await readBytes(path, again);
+        if (got.bytes === null) throw new Error(`${path} could not be read${got.why ? `: ${got.why}` : "."}`);
+        return { path, text: decodeText(got.bytes) };
+      },
+      async poolBytes(file) {
+        if (!onMachine(file)) return null;
+        return (await readBytes(file, false)).bytes;
       },
       async read(file, again) {
         if (!onMachine(file)) return null;
-        return (await readFile(file, again)).text;
+        const { bytes } = await readBytes(file, again);
+        return bytes === null ? null : decodeText(bytes);
       },
     };
   }
