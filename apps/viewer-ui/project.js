@@ -4,7 +4,7 @@ import { m, tr } from "./i18n.js";
 // the desktop's PATH and the Library's settings. Download Project (web) and Save Project (desktop)
 // write one; Open Project reads one back: its files go in the Library, and its entry opens as it was.
 import { form, inform, modal } from "./dialog.js";
-import { changes, fileText, hasBuffer } from "./edits.js";
+import { changes, fileText, unappliedPaths } from "./edits.js";
 import { confirmLeave, note } from "./editor.js";
 import { showLevel, showManifestLevel } from "./manifest-bar.js";
 import { currentDisplay, displayBox, offerDisplay } from "./display.js";
@@ -17,6 +17,9 @@ import { reviewProject } from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
+import { fileFormats } from "./formats.js";
+import { includeStd } from "./standard-package.js";
+import { textHash } from "./file-results.js";
 import { load } from "./util.js";
 import { entrySource } from "./visit-source.js";
 import { archiveNames, libraryZip, projectPaths, readZip } from "./zip.js";
@@ -58,13 +61,13 @@ function levelName() {
  * The file shown, as the Library names it, when it is not the entry: a file read alone in the context of its entry
  * (per-file loading), which a project opens in that context again; null otherwise.
  */
-function shownPath() {
+function shownPath(doc) {
   const shown = doc?.file ? doc.files.find((f) => f.path === doc.file) : null;
   return shown && shown !== doc.files[0] ? canonical(sourcePath(doc, shown)) : null;
 }
 
 /** The path of the file the document shown was read from, as the Library names it. */
-function entryPath(source) {
+function entryPath(source, doc) {
   if (doc?.files[0]) {
     if (source?.temporary) return `<temporary>/${source.name || "clipboard.sp"}`;
     return canonical(sourcePath(doc, doc.files[0]));
@@ -93,19 +96,92 @@ function relativeNames(paths) {
   return paths.map((path) => (path.startsWith("<") ? path : path.split("/").slice(depth).join("/")));
 }
 
-/**
- * What a project holds: its files, by name in the archive, with how to read each, and its manifest's
- * fields. The Library's files, the document's own and those of an external manifest shown come first,
- * then the desktop's PATH directories, each under PATH/<n>-<name>/.
- */
-export function projectContents() {
+const unverified = () => new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+
+// Capture before opening a reader or picker. A buffer restored to its original text
+// can still differ from the applied document, even though changes(false) omits it.
+function captureProject() {
   const source = currentSource();
   if (!source) throw new Error(m("Open a netlist first."));
   const snapshot = projectSnapshot();
-  const rawItems = snapshot.items.filter((item) => !item.builtin);
   const sourceOwner = shell.commentOwner?.(entrySource(source)) ?? null;
-  const edited = (path) => (hasBuffer(path) ? fileText(path) : null);
-  const prepared = prepareProjectFiles({ items: rawItems, temporary: snapshot.temporary, sourceOwner }, source, doc, edited, changes(false), shell.readFile);
+  const edits = changes(false);
+  const texts = new Map(Object.entries(edits));
+  for (const path of unappliedPaths()) if (!texts.has(path)) texts.set(path, fileText(path));
+  return {
+    source, doc, snapshot, sourceOwner, edits, texts, level: levelName(), groups: pathGroups(),
+    autoInclude: load("auto-include", true) === true, standard: includeStd(), formats: fileFormats(source),
+  };
+}
+
+// Never combine an earlier draft with a later source selection or a replacement
+// reader for the same name. Later typing alone does not change the captured text.
+function stillCurrent(saved) {
+  const now = projectSnapshot();
+  return currentSource() === saved.source && doc === saved.doc && !isLibraryChanging() && !isLoading() &&
+    saved.autoInclude === (load("auto-include", true) === true) && saved.standard === includeStd() &&
+    JSON.stringify(fileFormats(saved.source)) === JSON.stringify(saved.formats) &&
+    JSON.stringify(pathGroups()) === JSON.stringify(saved.groups) &&
+    now.temporary === saved.snapshot.temporary && now.items.length === saved.snapshot.items.length &&
+    now.items.every((item, i) => {
+      const before = saved.snapshot.items[i];
+      return item.path === before.path && item.source === before.source && item.read === before.read && item.owner === before.owner;
+    });
+}
+
+// A background reading uses the shell's actual dialect, unit bindings, pool and
+// Auto Include index. It never commits a drawing, applies edits or changes buffers.
+async function draftContents() {
+  const saved = captureProject();
+  if (!saved.texts.size) return projectContents(saved);
+  let reader;
+  try {
+    reader = await shell.reader(entrySource(saved.source), Object.fromEntries(saved.texts), { background: true });
+    const outline = await reader.outline();
+    // A failed relative lookup may still resolve through the pool. The host
+    // diagnostics, not the list of paths it tried, tell us which includes failed.
+    if (!outline.files.length || outline.diagnostics.some(d => d.severity === "error")) throw unverified();
+    const document = { ...outline, outline, files: outline.files.map(f => ({ ...f })) };
+    await reader.texts(document);
+    for (const f of document.files) {
+      if (await textHash(f.text) !== f.text_hash) throw unverified();
+    }
+    if (!stillCurrent(saved)) throw unverified();
+    const view = saved.doc?.file;
+    if (view && document.files.some(f => f.path === view)) document.file = view;
+    else if (saved.source.view) saved.source = entrySource(saved.source);
+    if (!outline.levels.some(l => l.kind === "subckt" && l.title === saved.level)) saved.level = "(top)";
+    saved.doc = document;
+  } catch {
+    throw unverified();
+  } finally {
+    reader?.finish(null, false);
+  }
+  const contents = projectContents(saved);
+  // The desktop and folder readers can still yield different bytes after the
+  // picker. Verify the text while keeping the original BOM, encoding and line ends.
+  const expected = new Map(saved.doc.files.map((f, i) => [
+    i === 0 ? entryPath(saved.source, saved.doc) : canonical(sourcePath(saved.doc, f)), f.text,
+  ]));
+  for (const e of contents.entries) {
+    if (!expected.has(e.path)) continue;
+    const read = e.read;
+    e.read = async () => {
+      const bytes = await bytesOf(await read());
+      if (archiveText(bytes) !== expected.get(e.path)) throw unverified();
+      return bytes;
+    };
+  }
+  return contents;
+}
+
+/** Assemble the archive and its manifest from the same reading and captured readers. */
+export function projectContents(saved = captureProject()) {
+  const { source, doc, snapshot, sourceOwner, texts, edits, groups, level, autoInclude } = saved;
+  const rawItems = snapshot.items.filter((item) => !item.builtin);
+  const poolSourceFor = shell.poolSourceFor && ((path) => shell.poolSourceFor(doc, path));
+  const prepared = prepareProjectFiles({ ...snapshot, items: rawItems, sourceOwner, poolSourceFor },
+    source, doc, path => texts.get(path) ?? null, edits, shell.readFile);
   const items = prepared.items;
   const files = prepared.files
     .filter((file) => !file.path.startsWith("<bundled>"))
@@ -116,13 +192,12 @@ export function projectContents() {
       if (!files.some((file) => file.path === path)) files.push({ path, read: () => text, required: false });
     }
   }
-  const entry = entryPath(source);
-  const shown = shownPath();
+  const entry = entryPath(source, doc);
+  const shown = shownPath(doc);
   const names = relativeNames(files.map((file) => file.path));
   const byPath = new Map(files.map((file, k) => [file.path, k]));
-  const pool = [...(external ? source.pool : []), ...items.map((item) => canonical(item.path))]
+  const pool = [...(external ? source.pool : []), ...(prepared.pool ?? items.map(item => canonical(item.path)))]
     .filter((path, k, all) => byPath.has(path) && all.indexOf(path) === k);
-  const groups = pathGroups();
   const paths = [];
   const pathKey = (path) => (shell.formatKey ? shell.formatKey(path) : path);
   const docFileKeys = new Set((doc?.files ?? []).map((f) => pathKey(canonical(sourcePath(doc, f)))));
@@ -177,10 +252,10 @@ export function projectContents() {
     entry: entries[entryIndex]?.name ?? entries[0]?.name,
     pool: searched.map((k) => entries[k].name),
     formats,
-    level: levelName(),
+    level,
     file: shown === null ? null : entries[byPath.get(shown)]?.name ?? null,
     paths: paths.map(({ dir, subfolders }) => ({ path: dir, subfolders })),
-    settings: { autoInclude: load("auto-include", true) === true },
+    settings: { autoInclude },
     name: stem(entry),
   };
 }
@@ -224,7 +299,7 @@ export async function saveProject() {
   busy = true;
   let preparing = false;
   try {
-    const contents = await reviewProject(projectContents(), {
+    const contents = await reviewProject(await draftContents(), {
       title, action: shell.platform === "web" ? tr("Download") : tr("Save"), ...displayBox(),
     });
     if (!contents) return;
@@ -335,7 +410,7 @@ export async function downloadManifest() {
       if (!response.ok) throw new Error(m`${url} could not be fetched: ${response.status}.`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       const held = await bytesOf(await e.read());
-      if (!sameText(bytes, held)) {
+      if (archiveText(bytes) !== archiveText(held)) {
         throw new Error(m`${e.name} is not what ${url} holds now. Download Project keeps the file as it is shown.`);
       }
       files.push({ path: e.name, bytes, url });
@@ -352,13 +427,14 @@ export async function downloadManifest() {
   }
 }
 
-/** Whether two files hold the same text, as the core reads them, whatever their bytes. */
-function sameText(a, b) {
-  const text = (bytes) => {
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, ""); }
-    catch { return [...bytes].map((b) => String.fromCharCode(b)).join(""); }
-  };
-  return text(a) === text(b);
+/** Decode as the core does, without changing the archived bytes. */
+function archiveText(bytes) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch {
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return text;
+  }
 }
 
 /** File > Load Manifest (web): a manifest file the user chooses, opened as `?manifest=` opens one. */
