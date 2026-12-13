@@ -1407,7 +1407,8 @@ test('clipboard Save then Apply can subsequently return to the original text',as
   await Promise.all([page.waitForEvent('download'),page.keyboard.press('Control+s')]);
   await expect(page.locator('#note')).toHaveText('Downloaded clipboard.sp.');
   const first=await opened(page,()=>page.keyboard.press('Control+q'));
-  expect(first.files[0].text).toBe(edited);
+  const pinned = '* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}';
+  expect(first.files[0].text).toBe(edited.replace('R1 a', pinned + '\nR1 a'));
   await page.keyboard.press('Control+q');
   await area.fill(original);
   const restored=await opened(page,()=>page.keyboard.press('Control+q'));

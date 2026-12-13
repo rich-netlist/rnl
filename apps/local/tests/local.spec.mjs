@@ -1273,14 +1273,16 @@ test("Use Outdated Layouts shows a layout solved for an earlier circuit, which t
   await open(page);
   await shows(page, "outdated.sp");
   const state = () => page.evaluate(() => ({
-    unplaced: window.viewer.doc.levels[0].unplaced.map((u) => u.name.toLowerCase()),
+    unplaced: window.viewer.doc.levels[0].unplaced.filter(u => u.kind === "instance").map(u => u.name.toLowerCase()),
+    usages: window.viewer.doc.levels[0].unplaced.filter(u => u.kind === "usage").map(u => u.symbol).sort(),
     outdated: window.viewer.doc.diagnostics.filter((d) => d.name === "generated-circuit-changed").length,
   }));
-  expect(await state()).toEqual({ unplaced: ["r1", "r2"], outdated: 1 });
+  // The standard package supplies these independently of the outdated placement for R1.
+  const usages = ["$GROUND_SYMBOL", "$NET_LABEL_SYMBOL", "$NET_LABEL_SYMBOL", "$NET_LABEL_SYMBOL"];
+  expect(await state()).toEqual({ unplaced: ["r1", "r2"], usages, outdated: 1 });
   await page.evaluate(() => window.viewer.command("toggle-outdated-layouts"));
-  await page.waitForFunction(() => window.viewer.doc?.levels[0].unplaced.length === 1);
+  await expect.poll(state).toEqual({ unplaced: ["r2"], usages, outdated: 0 });
   await shows(page, "outdated.sp");
-  expect(await state()).toEqual({ unplaced: ["r2"], outdated: 0 });
   // held for the window alone: the settings file has nothing of it
   const settings = existsSync(join(work, "settings.json")) ? readFileSync(join(work, "settings.json"), "utf8") : "{}";
   expect(Object.keys(JSON.parse(settings)).filter((k) => /outdated|circuit/i.test(k))).toEqual([]);
@@ -1500,7 +1502,8 @@ test("New Window restores newly added include drafts and their conflict baseline
   expect(await cleanTab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: ["one.sp", "extra.inc"], unapplied: [] });
   expect((await document(cleanTab)).files.find((f) => f.path === "extra.inc")?.text).toBe(draftedExtra);
   expect(await cleanTab.evaluate(() => window.rnlViewer.run("save"))).toMatchObject({ ok: true });
-  expect(readFileSync(one, "utf8")).toBe(draftedOne);
+  const header = '* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}';
+  expect(readFileSync(one, "utf8")).toBe(draftedOne.replace(".include", header + "\n.include"));
   expect(readFileSync(extra, "utf8")).toBe(draftedExtra);
   expect(await cleanTab.evaluate(() => window.viewer.edits)).toEqual({ unsaved: [], unapplied: [] });
 });
