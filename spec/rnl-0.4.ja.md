@@ -3312,7 +3312,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 - 文を一時的に無効にするには `/* … */` で囲む。
 - **ラウンドトリップ。** RNLは、任意のエクスポートと再インポートの後に図面が同一に保たれることを保証しない（原則 1）。エクスポータは座標レベルで厳密なRNLを書き出す選択をしてもよい（原則 3）。本バージョンは厳密なRNLが何であるかも、ラウンドトリップの基準も定義しない。
 
-<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
+<!-- translated from en/annex-a.md sha256:d9d7304944e9 -->
 ## 付録 A キーワードシグネチャ（規範的）
 
 本付録は標準語リスト `rnl-words-0.4.json` から生成される（5.3）。両者が異なる場合は正誤表による訂正事項とする。ここでは各キーワードがとるものと返すものを列挙し、その意味は最終列に挙げた節で説明する。
@@ -3345,6 +3345,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 | `time` | 文字列 | — | なし |
 | `status` | `"open"`, `"resolved"` | `"open"` | なし |
 | `reply` | 文字列 | — | なし |
+| `layer` | 文字列 | — | なし |
 
 ### A.2 ヘッダーレコードとパッケージ
 

@@ -262,3 +262,147 @@ fn the_comments_of_a_cycle_of_replies_are_listed_as_threads_of_their_own() {
          \x20       five\n"
     );
 }
+
+#[test]
+fn ink_has_compact_context_full_detail_and_a_cropped_picture() {
+    let d = dir("ink");
+    let path = d.join("amp.sp");
+    std::fs::write(&path, AMP.replace("@PLACE(0, 8)", "@PLACE(0, 40); &b @WIRE {#R1:2 #R2:1}")).unwrap();
+    let run = |args: &[&str]| {
+        let (code, out, err) = rnl(&d, args);
+        assert_eq!(code, 0, "{args:?}: {out} {err}");
+        out
+    };
+    run(&[
+        "comment",
+        "add",
+        "--into",
+        "amp.sp",
+        "--layer",
+        "red",
+        "--anchor",
+        "#R1",
+        "--mark",
+        "@LINE {(-3,0) (3,0)}",
+        "--mark",
+        "@BEZIER {(0,0) (0,4) (3,4) (3,0)}",
+    ]);
+    let id = &ids(&std::fs::read_to_string(&path).unwrap())[0];
+    run(&[
+        "comment",
+        "add",
+        "--into",
+        "amp.sp",
+        "--layer",
+        "green",
+        "--mark",
+        "@LINE {(-5,37) (5,37) (5,43) (-5,43) (-5,37)}",
+    ]);
+    run(&["comment", "add", "--into", "amp.sp", "--layer", "blue", "--mark", "@LINE {(-5,20) (5,20)}"]);
+    let list: serde_json::Value = serde_json::from_str(&run(&["comments", "amp.sp", "--summary", "--json"])).unwrap();
+    let rows = list[0]["comments"].as_array().unwrap();
+    let find = |name: &str| rows.iter().find(|row| row["layer"] == name).unwrap();
+    let c = find("red");
+    assert!(c.get("marks").is_none());
+    assert_eq!(c["explicit_anchor"]["ref"], "#R1");
+    assert_eq!(c["bounds"], serde_json::json!([-3., 0., 3., 3.]));
+    assert_eq!(c["point_count"], 6);
+    assert_eq!(c["mark_count"], 2);
+    assert!(c["length"].as_f64().unwrap() > 6.);
+    assert!(find("blue")["intersects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["ref"] == "&b" && v["evidence"] == "wire segment"));
+    assert!(find("green")["encloses"].as_array().unwrap().iter().any(|v| v["ref"] == "#R2"));
+    assert!(run(&["comments", "amp.sp", "--summary", "--id", id]).contains("6 points"));
+    let detail: serde_json::Value = serde_json::from_str(&run(&["comments", "amp.sp", "--id", id, "--json"])).unwrap();
+    assert_eq!(detail[0]["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(detail[0]["comments"][0]["marks"][1]["kind"], "BEZIER");
+    run(&["render", "amp.sp", "-o", "all", "--comments"]);
+    let all = std::fs::read_to_string(d.join("all/amp.svg")).unwrap();
+    assert!(all.contains("#d6334c") && all.contains("#2b8a3e") && all.contains("#0b7285"));
+    run(&["render", "amp.sp", "-o", "single", "--comment", id, "--crop", "context"]);
+    let svg = std::fs::read_to_string(d.join("single/amp.svg")).unwrap();
+    let height = |s: &str| {
+        s.split("viewBox=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(3)
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    assert!(height(&svg) < height(&all));
+    assert!(svg.contains("comment-number") && svg.contains("#d6334c") && !svg.contains("#2b8a3e"));
+    run(&["render", "amp.sp", "-o", "single", "--comment", id, "--crop", "context", "--png"]);
+    assert!(std::fs::read(d.join("single/amp.png")).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    run(&["render", "amp.sp", "-o", "dark", "--layer", "blue", "--dark"]);
+    let svg = std::fs::read_to_string(d.join("dark/amp.svg")).unwrap();
+    assert!(svg.contains("#3bc9db") && !svg.contains("#ff6b7f"));
+    assert_ne!(rnl(&d, &["render", "amp.sp", "-o", "bad", "--comment", "missing", "--crop", "context"]).0, 0);
+    let before = std::fs::read(&path).unwrap();
+    assert_ne!(rnl(&d, &["comment", "edit", id, "--into", "amp.sp", "--clear-marks"]).0, 0);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    run(&["comment", "edit", id, "--into", "amp.sp", "--layer", "orange", "--text", "Keep", "--clear-marks"]);
+    let detail: serde_json::Value = serde_json::from_str(&run(&["comments", "amp.sp", "--id", id, "--json"])).unwrap();
+    let updated = &detail[0]["comments"][0];
+    assert_eq!(updated["marks"], serde_json::json!([]));
+    assert_eq!(updated["layer"], "orange");
+    assert_eq!(updated["text"], "Keep");
+    assert_eq!(updated["id"], id.as_str());
+}
+
+#[test]
+fn context_selects_an_unambiguous_record_and_keeps_roles_distinct() {
+    let d = dir("context");
+    let net = r#"* subcircuit
+.subckt sample a b
+R1 a b 1k
+* @RNL { #R1 @PLACE(7,5); $Sense = @DEFINE(roles=["sense"]) {}; %u = #R1 @AS $Sense }
+* @RNL(type="comment", id="same01", text="local") {}
+.ends
+.end
+"#;
+    std::fs::write(d.join("child.sp"), net).unwrap();
+    let main = r##"* review
+.include "child.sp"
+* @RNL(type="comment", scope="sample", id="same01", layer="bias-check", anchor="#R1") {
+*   @LINE {(-0.5,0) (0.5,0)}
+* }
+* @RNL(type="comment", scope="sample", layer="green") { @LINE {(7,7) (7,8)} }
+.end
+"##;
+    std::fs::write(d.join("review.sp"), main).unwrap();
+    let (code, _, err) = rnl(&d, &["comments", "review.sp", "--id", "same01", "--summary"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("multiple matches"), "{err}");
+    let (code, out, err) =
+        rnl(&d, &["comments", "review.sp", "--source", "review.sp", "--level", "sample", "--json", "--summary"]);
+    assert_eq!(code, 0, "{err}");
+    let list: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let rows = list[0]["comments"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let c = rows.iter().find(|c| c["id"] == "same01").unwrap();
+    assert_eq!(c["scope"], "sample");
+    assert_eq!(c["bounds"], serde_json::json!([6.5, 5., 7.5, 5.]));
+    assert!(
+        c["intersects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["ref"] == "%u" && v["evidence"].as_str().unwrap().contains("sense")),
+        "{out}"
+    );
+    let other = rows.iter().find(|c| c["layer"] == "green").unwrap();
+    assert!(other["nearby"].as_array().unwrap().iter().any(|v| v["ref"] == "#R1"), "{out}");
+    let key = other["id"].as_str().unwrap();
+    assert!(key.starts_with("review.sp:"));
+    let (code, out, err) = rnl(&d, &["comments", "review.sp", "--id", key, "--json"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("green") && !out.contains("same01"));
+}

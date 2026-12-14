@@ -155,6 +155,22 @@ pub struct Level {
 #[derive(Serialize, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Comment {
+    /// The named comment layer; absent on the default layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub layer: Option<String>,
+    /// The subcircuit scope as written, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub scope: Option<String>,
+    /// Last change time as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub modified: Option<String>,
+    /// Absolute mark bounds [min x, min y, max x, max y] in scene units, y up, when drawable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub bounds: Option<[f64; 4]>,
     pub id: Option<String>,
     /// The `id` of the comment it answers.
     pub reply: Option<String>,
@@ -605,7 +621,7 @@ fn comment(
     shown_file: &dyn Fn(&str) -> String,
     file_index: &HashMap<String, usize>,
 ) -> Comment {
-    let marks = c
+    let marks: Vec<_> = c
         .marks
         .iter()
         .map(|m| CommentMark {
@@ -616,6 +632,10 @@ fn comment(
         })
         .collect();
     Comment {
+        layer: c.layer.clone(),
+        modified: c.modified.clone(),
+        scope: c.scope.clone(),
+        bounds: c.origin.and_then(|(x, y)| crate::review::bounds(&marks, [x, y])),
         id: c.id.clone(),
         reply: c.reply.clone(),
         by: c.by.clone(),

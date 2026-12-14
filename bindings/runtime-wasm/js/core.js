@@ -105,7 +105,8 @@
  * A change to the comment records (2.10) of a file, at the user's request: a new comment at the end of
  * a level, a reply, `status` set, new words, or the comment taken out with its whole thread of replies.
  *
- * @typedef {{ op: "add-comment", level?: string, scope?: string, anchor?: string, text: string, by?: string, marks?: string[] }
+ * @typedef {{ op: "add-comment", level?: string, scope?: string, anchor?: string, layer?: string, text?: string, by?: string, marks?: string[], marks_at?: "anchor" | "scene" }
+ *   | { op: "update-comment", id: string, layer?: string, text?: string, marks?: string[], marks_at?: "anchor" | "scene" }
  *   | { op: "reply", to: string, text: string, by?: string }
  *   | { op: "set-status", id: string, status: "open" | "resolved" }
  *   | { op: "edit-text", id: string, text: string }
@@ -215,6 +216,8 @@
  *   the refusal, such as `RNL8405 writeback-replace-region-encrypted: ...`: the level is not found, or
  *   not one, has no place for a record (in a region written to be encrypted), or the records given
  *   do not read (the netlist is read again with them, and no error may lie in their lines).
+ * @property {(request: Request, filter?: object) => object[]} commentSummary Read spatial context without raw point arrays.
+ * @property {(request: Request, options?: object) => object[]} commentSvg Draw comment overlays, optionally cropped.
  * @property {(request: EditCommentsRequest | string) => Commented} editComments Make one change to the
  *   comments of a file and give its new text. Throws an Error when it refuses, with a message that
  *   begins with the kind of the refusal, such as `RNL8412 writeback-comment-not-found: ...`, and with
@@ -259,6 +262,8 @@ const ASKS = {
   written: "a write",
   prepared: "a prepare-save request",
   replaced: "a replace-records request",
+  comment_summary: "a comment summary",
+  comment_svg: "a comment drawing",
   commented: "a comment change",
   comment_file: "a comment-file request",
   catalog: "a catalog request",
@@ -382,6 +387,8 @@ export async function loadCore(wasm) {
     write: (request) => part(request, "written"),
     prepareSave: (request) => part({ ...request, prepare_save: true }, "prepared"),
     replaceRecords: (request) => part(request, "replaced"),
+    commentSummary: (request, filter = {}) => part({ ...request, comment_summary: filter }, "comment_summary"),
+    commentSvg: (request, options = {}) => part({ ...request, comment_svg: options }, "comment_svg"),
     editComments: (request) => part(request, "commented"),
     commentFile: (source, dialect) => part({ comment_file: { source, dialect } }, "comment_file"),
     catalog: (request) => part(request, "catalog"),

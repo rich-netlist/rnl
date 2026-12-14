@@ -164,7 +164,7 @@ pub const SECOND_VERSION: &str =
     "a file declares its version once (16.1): this VERSION is ignored, and the first one stands";
 
 /// The fields of a record header that only a comment record has (2.8, 2.10).
-const COMMENT_FIELDS: [&str; 7] = ["text", "anchor", "id", "by", "time", "status", "reply"];
+const COMMENT_FIELDS: [&str; 8] = ["text", "anchor", "id", "by", "time", "status", "reply", "layer"];
 /// The fields of a record header that a comment record does not have (2.8, 2.10).
 const NOT_IN_COMMENT: [&str; 5] = ["priority", "numbering", "circuit", "language", "hash"];
 
@@ -190,6 +190,8 @@ pub struct Header {
 /// The fields of the head of a comment record that are written right (2.8, 2.10).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommentHead {
+    pub layer: Option<String>,
+    pub modified: Option<String>,
     pub text: Option<String>,
     pub anchor: Option<String>,
     pub id: Option<String>,
@@ -1454,6 +1456,7 @@ impl Interp<'_> {
         let (mut numbering_at, mut scope_at, mut language_value, mut circuit_at) = (None, None, None, None);
         // the fields only a comment record has, and those it does not have (2.8, 2.10): which are
         // errors is known once `type` is read
+        let mut modified = None;
         let (mut comment_fields, mut not_in_comment) = (Vec::new(), Vec::new());
         for n in &params.named {
             let loc = self.recs[rec].loc(n.off);
@@ -1550,6 +1553,7 @@ impl Interp<'_> {
                     h.circuit = Some((v.clone(), n.off));
                     circuit_at = Some(loc);
                 }
+                "modified" => modified = Some(v.clone()),
                 name if COMMENT_FIELDS.contains(&name) => comment_fields.push((n.name.clone(), v.clone(), loc)),
                 _ => {}
             }
@@ -1568,8 +1572,8 @@ impl Interp<'_> {
             }
             h.priority = None;
             (h.numbering, numbering_at, h.circuit, circuit_at, language_value) = (None, None, None, None, None);
-            let mut head = CommentHead::default();
-            for (name, value, _) in comment_fields {
+            let mut head = CommentHead { modified, ..CommentHead::default() };
+            for (name, value, loc) in comment_fields {
                 let field = match name.as_str() {
                     "text" => &mut head.text,
                     "anchor" => &mut head.anchor,
@@ -1577,6 +1581,14 @@ impl Interp<'_> {
                     "by" => &mut head.by,
                     "time" => &mut head.time,
                     "reply" => &mut head.reply,
+                    "layer" if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) => {
+                        self.diag_in(Severity::Error, codes::RECORD_HEADER_FIELD_BAD_VALUE,
+                            "a comment layer needs a nonempty name without surrounding whitespace or control characters (2.10)",
+                            Some(loc), &pkg);
+                        continue;
+                    }
+                    "layer" if value == "default" => continue,
+                    "layer" => &mut head.layer,
                     _ => {
                         head.resolved = value == "resolved";
                         continue;

@@ -433,6 +433,11 @@ pub struct LevelView {
 /// A comment record of a level (2.10).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommentView {
+    /// This projection did not fit in its level. A write must not displace another comment's marks.
+    pub over_budget: bool,
+    pub layer: Option<String>,
+    pub scope: Option<String>,
+    pub modified: Option<String>,
     pub id: Option<String>,
     /// The `id` of the comment it answers.
     pub reply: Option<String>,

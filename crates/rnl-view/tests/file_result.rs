@@ -157,7 +157,7 @@ fn a_file_read_alone_gives_its_levels_where_its_children_are_and_what_it_depends
         v["inputs"]["outline"]["calls"],
         serde_json::json!([{ "master": "leaf", "file": "leaf.inc", "title": "leaf" }])
     );
-    assert_eq!(v["inputs"]["format"], 1);
+    assert_eq!(v["inputs"]["format"], 2);
     assert_eq!(v["inputs"]["core"], rnl_view::core_version().as_str());
     // the hashes are the outline's
     let outline = rnl_view::outline("/w/top.sp", &files, &options).unwrap();
@@ -279,7 +279,7 @@ fn a_sibling_include_that_gains_a_scoped_comment_changes_the_reading_inputs() {
     assert!(!previous.inputs.files.iter().any(|i| i.path == "other.inc"));
 
     let note = format!(
-        "{OTHER}* @RNL(type=\"comment\", scope=\"cell\", anchor=\"#R1\", text=\"From a sibling\") {{ @LINE {{(1, 2) (3, 4)}} }}\n"
+        "{OTHER}* @RNL(type=\"comment\", scope=\"cell\", anchor=\"#R1\", layer=\"orange\", text=\"From a sibling\") {{ @LINE {{(1, 2) (3, 4)}} }}\n"
     );
     files.insert("/w/other.inc", &note);
     let outline = rnl_view::outline(entry, &files, &options).unwrap();
@@ -294,6 +294,8 @@ fn a_sibling_include_that_gains_a_scoped_comment_changes_the_reading_inputs() {
     assert_eq!(json(comments), json(&whole.levels.iter().find(|l| l.title == "cell").unwrap().comments));
     assert_eq!(comments.len(), 1);
     assert_eq!((comments[0].file.as_str(), comments[0].file_index), ("other.inc", Some(4)));
+    assert_eq!(comments[0].layer.as_deref(), Some("orange"));
+    assert_eq!(comments[0].scope.as_deref(), Some("cell"));
     assert_eq!(comments[0].marks[0].points, [[1., 2.], [3., 4.]]);
     let input = |r: &FileResult| {
         r.inputs.files.iter().find(|i| i.role == "context" && i.path == "other.inc").unwrap().hash.clone()

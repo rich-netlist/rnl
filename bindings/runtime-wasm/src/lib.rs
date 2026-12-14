@@ -481,6 +481,10 @@ pub struct PathFolder {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Response {
+    #[serde(rename = "comment_summary")]
+    CommentSummary(Vec<serde_json::Value>),
+    #[serde(rename = "comment_svg")]
+    CommentSvg(Vec<serde_json::Value>),
     Library(Vec<String>),
     /// The Document of the entry.
     Document(Box<Document>),
@@ -572,6 +576,9 @@ pub fn respond(request: &[u8]) -> Response {
     if value.get("replace_records").is_some() {
         return respond_replace(value);
     }
+    if value.get("comment_summary").is_some() || value.get("comment_svg").is_some() {
+        return respond_review(value);
+    }
     if value.get("edit_comments").is_some() {
         return respond_comments(value);
     }
@@ -598,6 +605,68 @@ pub fn respond(request: &[u8]) -> Response {
         return respond_formats(value);
     }
     respond_request(value)
+}
+
+/// Keep the extra work and the request frame off the normal build and buildFile paths.
+#[inline(never)]
+fn respond_review(mut value: serde_json::Value) -> Response {
+    use rnl_view::review::{select, summary, svg, Filter};
+    #[derive(Deserialize)]
+    struct Picture {
+        #[serde(flatten)]
+        filter: Filter,
+        crop: Option<String>,
+        #[serde(default)]
+        dark: bool,
+    }
+    let picture = value.get("comment_svg").is_some();
+    let (filter, crop, dark) = if picture {
+        if value.get("comment_summary").is_some() {
+            return Response::Error("choose comment_summary or comment_svg".into());
+        }
+        let options = match serde_json::from_value::<Picture>(value["comment_svg"].take()) {
+            Ok(v) => v,
+            Err(e) => return invalid_request(e),
+        };
+        if options.crop.is_some() && (options.crop.as_deref() != Some("context") || options.filter.id.is_none()) {
+            return Response::Error("crop needs context and a comment id".into());
+        }
+        (options.filter, options.crop.is_some(), options.dark)
+    } else {
+        match serde_json::from_value::<Filter>(value["comment_summary"].take()) {
+            Ok(v) => (v, false, false),
+            Err(e) => return invalid_request(e),
+        }
+    };
+    let mut request = match prepare_request(value) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    request.options.svg = picture;
+    request.options.primitives = false;
+    let doc = match rnl_view::build(&request.entry, &request.files, &request.options) {
+        Ok(d) => d,
+        Err(e) => return Response::Error(e),
+    };
+    let selected = match select(&doc, &filter) {
+        Ok(s) => s,
+        Err(e) => return Response::Error(e),
+    };
+    if !picture {
+        return Response::CommentSummary(summary(&doc, &selected));
+    }
+    let mut images = Vec::new();
+    for item in selected {
+        let base = match rnl_view::overlays::svg(item.level, request.overlays.as_ref().unwrap_or(&Default::default())) {
+            Ok(s) => s,
+            Err(e) => return Response::Error(e),
+        };
+        match svg(&doc, &item, base, crop, dark) {
+            Ok(s) => images.push(serde_json::json!({"level":item.level.title,"host":item.level.host,"svg":s})),
+            Err(e) => return Response::Error(e),
+        }
+    }
+    Response::CommentSvg(images)
 }
 
 #[inline(never)]

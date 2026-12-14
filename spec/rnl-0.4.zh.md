@@ -3345,6 +3345,7 @@ $MATCHED_PAIR = @DEFINE(roles=[["left", "instance"], ["right", "instance"]]) {
 | `time` | 字符串 | — | 否 |
 | `status` | `"open"`、`"resolved"` | `"open"` | 否 |
 | `reply` | 字符串 | — | 否 |
+| `layer` | 字符串 | — | 否 |
 
 ### A.2 头段记录与包
 

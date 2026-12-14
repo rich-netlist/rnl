@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
+<!-- translated from en/annex-a.md sha256:d9d7304944e9 -->
 ## Annexe A Signatures des mots-clés (normative)
 
 La présente annexe est générée à partir de la liste de mots `rnl-words-0.4.json` (5.3) ; en cas de divergence entre les deux, il s’agit d’un erratum. Elle énumère ce que chaque mot-clé reçoit et produit ; ce qu’il signifie figure dans la section nommée dans la dernière colonne.
@@ -31,6 +31,7 @@ La présente annexe est générée à partir de la liste de mots `rnl-words-0.4.
 | `time` | chaîne | — | non |
 | `status` | `"open"`, `"resolved"` | `"open"` | non |
 | `reply` | chaîne | — | non |
+| `layer` | chaîne | — | non |
 
 ### A.2 Enregistrements d’en-tête et paquets
 

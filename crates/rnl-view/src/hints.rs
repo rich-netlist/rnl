@@ -391,7 +391,7 @@ fn cells_along(a: Pt, b: Pt, size: f64, most: usize) -> Option<Vec<(i64, i64)>> 
 
 /// What a grid holds an item by: a box, or the points near a segment.
 #[derive(Clone, Copy)]
-enum Shape {
+pub(crate) enum Shape {
     Box([f64; 4]),
     Along(Pt, Pt),
 }
@@ -410,7 +410,7 @@ impl Shape {
 /// An item that would take more cells than its share of [`MOST_ENTRIES`] is kept apart, and every
 /// query tries it; a query over more cells than a share tries every item. So a grid holds
 /// [`MOST_ENTRIES`] cells at most, however far its items reach.
-struct Grid {
+pub(crate) struct Grid {
     size: f64,
     share: usize,
     items: usize,
@@ -421,7 +421,7 @@ struct Grid {
 impl Grid {
     /// The grid of `shapes`: of cells [`CELL`] wide, or of cells doubled until nine shapes in ten
     /// reach across 16 cells at most.
-    fn of(shapes: &[Shape]) -> Grid {
+    pub(crate) fn of(shapes: &[Shape]) -> Grid {
         let mut spans: Vec<f64> = shapes.iter().map(|s| s.span()).filter(|s| s.is_finite()).collect();
         spans.sort_by(f64::total_cmp);
         let most = spans.get(spans.len() * 9 / 10).copied().unwrap_or(0.0);
@@ -453,7 +453,7 @@ impl Grid {
     }
 
     /// The items that share a cell with a shape, and those kept apart, each once, in order.
-    fn near(&self, shape: Shape) -> Vec<usize> {
+    pub(crate) fn near(&self, shape: Shape) -> Vec<usize> {
         match self.cells_of(shape) {
             Some(cells) => self.gather(cells.into_iter()),
             None => (0..self.items).collect(),
@@ -657,7 +657,7 @@ fn cross(p: Pt, q: Pt, r: Pt, s: Pt) -> bool {
 }
 
 /// Two segments that meet anywhere, ends and touches included.
-fn meet(p: Pt, q: Pt, r: Pt, s: Pt) -> bool {
+pub(crate) fn meet(p: Pt, q: Pt, r: Pt, s: Pt) -> bool {
     cross(p, q, r, s) || on_segment(r, p, q) || on_segment(s, p, q) || on_segment(p, r, s) || on_segment(q, r, s)
 }
 

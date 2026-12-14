@@ -125,6 +125,12 @@
     "type": "string",
     "affects_interpretation": false,
     "since": "0.4"
+   },
+   {
+    "name": "layer",
+    "type": "string",
+    "affects_interpretation": false,
+    "since": "0.4"
    }
   ]
  },

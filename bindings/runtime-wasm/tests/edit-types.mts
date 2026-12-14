@@ -101,9 +101,17 @@ export const comment: EditCommentsRequest = {
 export const pending: CommentOp = { op: "set-status", id: "k3f9ab", status: "pending" };
 
 export async function commentInWorker(core: Core): Promise<Commented> {
+  const input = { entry: "/w/review.sp", files: {} };
+  const ink: CommentOp = { op: "add-comment", layer: "blue", marks: ["@LINE {(0,0) (1,2)}"] };
+  core.editComments({ ...comment, edit_comments: ink });
+  core.editComments({ ...comment, edit_comments: { op: "update-comment", id: "x", layer: "", text: "OK", marks: [] } });
+  core.commentSummary(input, { layer: "red" })[0].comments[0].intersects.map(hit => hit.ref);
+  core.commentSvg(input, { id: "x", crop: "context" })[0].svg;
   core.commentFile("amp.sp", "spice");
   const worker = startCore();
   try {
+    await worker.commentSummary(input, { source: "review.sp" });
+    await worker.commentSvg(input, { id: "x", crop: "context", dark: true });
     await worker.commentFile("amp.sp", "spectre");
     return await worker.editComments(comment);
   } finally {

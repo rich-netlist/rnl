@@ -292,17 +292,33 @@ review.sp · 2 comments, 1 open
       It sets the gain
 ```
 
+### Read a sketch
+
+```sh
+rnl comments review.sp --summary --json
+rnl comments review.sp --id k3f9ab --json
+rnl render review.sp -o notes --comments
+rnl render review.sp -o notes --layer blue --dark
+rnl render review.sp -o notes --comment k3f9ab --crop context --png
+```
+
+Start with `--summary` to read the text, layer, bounds, counts, stroke length and spatial evidence without the point arrays. Use `--id` with the regular JSON listing for the full marks. The summary supplies a temporary `file:line:ordinal` key for a record without an id. It identifies a projection in this reading only. A comment id belongs to its source file. If several records or levels match, add `--source FILE` and `--level TITLE` or the numeric `--host N` from the summary.
+
+`--comments` overlays numbered marks. `--layer NAME` restricts them to one layer. `--comment ID` selects one projection and implies the overlay. `--crop context` frames its ink and anchor with four scene units of context. It needs a unique id and a drawable mark or anchor. The SVG viewport clips the picture but the SVG still contains the underlying drawing. Use PNG for a raster crop. See [comment inspection](../rnl-view/README.md#comment-inspection) for units and candidate ranking.
+
 `rnl comment` writes one change to the comments of one file, at the user's request (17), as `rnl_edit::comments` writes it:
 
 ```text
 rnl comment new SOURCE --out FILE
-rnl comment add --into FILE --text TEXT [--level TITLE] [--scope SUBCKT] [--anchor REF] [--by NAME] [--mark GRAPHIC]…
+rnl comment add --into FILE [--text TEXT] [--layer NAME] [--level TITLE] [--scope SUBCKT] [--anchor REF] [--by NAME] [--mark GRAPHIC]…
 rnl comment reply ID --into FILE --text TEXT [--by NAME]
 rnl comment resolve ID --into FILE
 rnl comment reopen ID --into FILE
-rnl comment edit ID --into FILE --text TEXT
+rnl comment edit ID --into FILE [--text TEXT] [--layer NAME] [--mark GRAPHIC … | --clear-marks] [--marks-at anchor|scene]
 rnl comment delete ID --into FILE
 ```
+
+For a sketch, repeat `--mark` with one literal graphic per stroke. A new comment needs text or at least one mark. In an edit, providing marks replaces the whole list in order. Use `--clear-marks` to remove all strokes while keeping the text. Omit both options to keep the existing marks. A layer, text and replacement strokes can change together.
 
 `--into FILE` is needed: the file changed, written over in the encoding it was read in. It is the netlist itself, or a comment file that includes it, which `rnl comment new SOURCE --out FILE` writes: a title, the include of SOURCE by its path from the directory of FILE, and a header record, in the dialect of SOURCE or `--dialect`; FILE that is there already is not written over (RNL8042). The command knows no name for a comment file and has no default: where it is kept and what it is called is for the user or the tool that calls it. `add` writes a new comment at the end of the level `--level` names, the file level by default, with `--scope`, `--anchor`, `--by` and a mark of its body for each `--mark`, such as `--mark '@RECTANGLE {(-2, -3) (10, 6)}'`; `reply` answers the comment ID, at the end of its level; `resolve` and `reopen` set its status; `edit` gives it new words; `delete` takes it out with its thread: every comment of FILE that answers it, or answers one of those, and so on, which the command counts in what it prints. A new comment has a new `id`, which the command prints, and the time, UTC to the minute; `resolve`, `reopen` and `edit` set `modified` to it.
 
@@ -313,7 +329,7 @@ $ rnl comment resolve k3f9ab --into review.sp
 resolved k3f9ab in review.sp
 ```
 
-It refuses, writing nothing, printing `error: RNL84xx short-name: the reason` on the standard error and exiting with 1, where no comment of FILE has the ID (RNL8412); the comment is in another file, such as the netlist a comment file includes (RNL8413); the level is in another file, where a comment file names a subcircuit of its netlist with `--scope` (RNL8414); a token that is not a string value does not fit on a line (RNL8418), where a long text is written in pieces instead; the level has no place for a record (RNL8416); or the comment does not read, such as a mark that is not a graphic (RNL8417). An empty `--text` is RNL8604. Arguments that do not read exit with 2: an action that is not one of these or the wrong arguments for it (RNL8041), a needed option left out (RNL8036), an option of another action (RNL8011).
+It refuses, writing nothing, printing `error: RNL84xx short-name: the reason` on the standard error and exiting with 1, where no comment of FILE has the ID (RNL8412); the comment is in another file, such as the netlist a comment file includes (RNL8413); the level is in another file, where a comment file names a subcircuit of its netlist with `--scope` (RNL8414); a token that is not a string value does not fit on a line (RNL8418), where a long text is written in pieces instead; the level has no place for a record (RNL8416); or the comment does not read, such as a mark that is not a graphic (RNL8417). A comment without words or marks, or a reply without words, is RNL8604. Arguments that do not read exit with 2: an action that is not one of these or the wrong arguments for it (RNL8041), a needed option left out (RNL8036), an option of another action (RNL8011).
 
 ## Tests
 

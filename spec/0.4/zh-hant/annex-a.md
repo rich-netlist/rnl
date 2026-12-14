@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
+<!-- translated from en/annex-a.md sha256:d9d7304944e9 -->
 ## 附錄 A 關鍵字簽名（規範性）
 
 本附錄由詞彙表 `rnl-words-0.4.json` 產生（5.3）；兩者若有差異，則為勘誤。表中列出每個關鍵字接收與給出的內容；其含義見最後一欄所標示的章節。
@@ -31,6 +31,7 @@
 | `time` | 字串 | — | 否 |
 | `status` | `"open"`、`"resolved"` | `"open"` | 否 |
 | `reply` | 字串 | — | 否 |
+| `layer` | 字串 | — | 否 |
 
 ### A.2 檔頭記錄與套件
 

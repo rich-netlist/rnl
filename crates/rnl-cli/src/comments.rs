@@ -109,3 +109,49 @@ fn head(c: &Comment, reply: bool, answered_found: bool) -> String {
     }
     parts.join(" · ")
 }
+
+/// Print the same compact selection as the JSON summary, without raw vertex arrays.
+pub fn print_summary(rows: &[serde_json::Value]) {
+    for row in rows {
+        println!("{} (host {})", row["level"].as_str().unwrap_or_default(), row["host"]);
+        for c in row["comments"].as_array().into_iter().flatten() {
+            let text = |name: &str| c[name].as_str().unwrap_or_default();
+            let count = |field: &str, noun: &str| {
+                let n = &c[field];
+                format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+            };
+            println!(
+                "  [{}] {} · {} · {} · {}:{} · {} · {} · length {:.3} · bounds {}",
+                c["thread"],
+                text("id"),
+                text("status"),
+                text("layer"),
+                text("file"),
+                c["line"],
+                count("mark_count", "mark"),
+                count("point_count", "point"),
+                c["length"].as_f64().unwrap_or_default(),
+                c["bounds"]
+            );
+            for name in ["scope", "by", "time", "modified", "reply", "anchor", "text"] {
+                if !text(name).is_empty() {
+                    println!("    {name}: {}", text(name));
+                }
+            }
+            for kind in ["intersects", "encloses", "nearby"] {
+                for m in c[kind].as_array().into_iter().flatten() {
+                    println!(
+                        "    {kind} {} ({}, distance {:.3}, {})",
+                        m["ref"].as_str().unwrap_or_default(),
+                        m["kind"].as_str().unwrap_or_default(),
+                        m["distance"].as_f64().unwrap_or_default(),
+                        m["evidence"].as_str().unwrap_or_default()
+                    );
+                }
+            }
+            if c["truncated"] == true {
+                println!("    (more candidates omitted)");
+            }
+        }
+    }
+}

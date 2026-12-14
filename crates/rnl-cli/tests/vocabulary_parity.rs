@@ -180,7 +180,7 @@ fn compare(p: &Value, version: &str) {
         assert_eq!(field["affects_interpretation"], actual.affects);
         let since = match name {
             "numbering" => "0.3",
-            "language" | "circuit" | "text" | "anchor" | "id" | "by" | "time" | "status" | "reply" => "0.4",
+            "language" | "circuit" | "text" | "anchor" | "id" | "by" | "time" | "status" | "reply" | "layer" => "0.4",
             _ => &w.language_version,
         };
         assert_eq!(field["since"], since);
