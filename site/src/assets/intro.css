@@ -1698,7 +1698,7 @@ html[lang="zh-CN"] .tour-h1 { font-family: var(--f-body); font-weight: 900; lett
 .rv-fig .jr-cap { padding: 8px 14px 6px; font-size: 14px; line-height: 1.55; min-height: 72px; }
 .code.is-sim .cl.is-rnl { background: none; box-shadow: none; }
 .code.is-sim .cl.is-rnl .tx { opacity: .36; }
-.cl.is-diff { background: var(--markup-2); box-shadow: inset 3px 0 0 var(--markup); }
+.cl.is-diff { background: color-mix(in srgb, var(--markup) 15%, var(--panel)); box-shadow: inset 3px 0 0 var(--markup); }
 .rv-list { grid-column: 1 / -1; }
 .review .ph { padding-block: 4px; }
 .rv-items { list-style: none; margin: 0; padding: 4px 8px 6px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }

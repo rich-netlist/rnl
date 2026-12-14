@@ -124,8 +124,15 @@ test('review: the look switch redraws the same circuit with the packages, the fi
   await page.locator('#rv-look [data-look="eda"]').click();
   expect(await stage.innerHTML()).not.toBe(standard);
   expect(await devices()).toEqual(names);
-  await expect(page.locator('#rv-code .cl.is-diff')).toContainText('@USE-PACKAGE(name="eda-symbol", version="0.2")');
-  await expect(page.locator('#rv-code .cl.is-diff')).toContainText('@USE-PACKAGE(name="eda-style", version="0.2")');
+  const diff = page.locator('#rv-code .cl.is-diff');
+  await expect(diff).toHaveCount(2);
+  await expect(diff.nth(0)).toContainText('@USE-PACKAGE(name="eda-symbol", version="0.2")');
+  await expect(diff.nth(1)).toContainText('@USE-PACKAGE(name="eda-style", version="0.2")');
+  const fits = await page.locator('#rv-code').evaluate((box) => {
+    const r = box.getBoundingClientRect();
+    return [...box.querySelectorAll('.cl.is-diff .tx')].every(el => el.getBoundingClientRect().right <= r.right + 1);
+  });
+  expect(fits).toBe(true);
   await expect(page.locator('#rv-open')).toHaveAttribute('href', /ota5t-review-eda\.sp/);
   // the traditional look is drawn on black, the standard one on white
   await expect(page.locator('#rv-stage')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
@@ -173,6 +180,12 @@ test('review: the writing style of the file, Chinese sentences only on the Chine
   await expect(page.locator('#rv-style button')).toHaveCount(3);
   await page.locator('#rv-style [data-style="zh"]').click();
   await expect(page.locator('#rv-code')).toContainText('@视作 $"N型差分对";');
+  await expect(page.locator('#rv-code')).toContainText('@USE-ALIASES(name="alias-zh", version="0.4")');
+  // the traditional EDA look keeps the Chinese aliases line and highlights the two added package lines separately
+  await page.locator('#rv-look [data-look="eda"]').click();
+  await expect(page.locator('#rv-code')).toContainText('@USE-ALIASES(name="alias-zh", version="0.4")');
+  await expect(page.locator('#rv-code .cl.is-diff')).toHaveCount(2);
+  await page.locator('#rv-look [data-look="standard"]').click();
   // the checklist is in the page's own language, whatever the style of the file
   expect(han.test(await page.locator('#rv-items').textContent())).toBe(true);
   await page.locator('#rv-style [data-style="en"]').click();

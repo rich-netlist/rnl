@@ -764,29 +764,44 @@ def check_ota(files, ex):
     for key, text in re.findall(r"(\w+):\s*'([^']+)'", block(r"TZ = \{(.*?)\n  \};")):
         if text not in zh:
             errors.append("examples/ota5t-review-zh.sp: missing %r from TZ[%s] in src/assets/ota.js" % (text, key))
-    # the fixed lines of the file are the same in the four files, and every line of a file is in the script
+    # the fixed lines of the file are the same in the four files (except the Chinese alias line, which belongs only to
+    # ota5t-review-zh.sp), and every line of a file is in the script
     fixed = re.findall(r"add\('\w+', '([^']+)'", script)
     fixed += [text for _, text in re.findall(r"dev\('(\w+)', '([^']+)'\)", script)]
-    fixed = [line for line in fixed if '@RNL(type="header")' not in line]   # built from its parts, checked below
+    zh_only = [line for line in fixed if "@USE-ALIASES(" in line]
+    fixed = [line for line in fixed if "@USE-ALIASES(" not in line]
     for line in fixed:
         for name in OTA_FILES.values():
             if line not in ex[name].split("\n"):
                 errors.append("examples/%s: missing the line %r of src/assets/ota.js" % (name, line))
+    for line in zh_only:
+        if line not in ex["ota5t-review-zh.sp"].split("\n"):
+            errors.append("examples/ota5t-review-zh.sp: missing the line %r of src/assets/ota.js" % line)
     statements = {t for pair in re.findall(r"\w+:\s*\['([^']+)',\s*'([^']+)'\]", block(r"var T = \{(.*?)\n  \};")) for t in pair}
     statements |= set(re.findall(r"\w+:\s*'([^']+)'", block(r"TZ = \{(.*?)\n  \};")))
     for name, text in (("ota5t-review-bare.sp", bare), ("ota5t-review.sp", en), ("ota5t-review-zh.sp", zh)):
+        allowed = set(fixed) | (set(zh_only) if name == "ota5t-review-zh.sp" else set())
         for line in text.split("\n"):
-            if not line.strip() or '@RNL(type="header")' in line or line in records[name]:
+            if not line.strip() or line in records[name]:
                 continue
-            if line not in fixed and not (line.startswith("*   ") and line[4:] in statements):
+            if line not in allowed and not (line.startswith("*   ") and line[4:] in statements):
                 errors.append("examples/%s: the line %r is not among the lines of src/assets/ota.js" % (name, line))
     # the same file with the two public packages, and the core's drawings of the two, which say which file they are of
-    header = '* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")}'
-    packages = '; @USE-PACKAGE(name="eda-symbol", version="0.2"); @USE-PACKAGE(name="eda-style", version="0.2")'
+    header = (
+        '* @RNL(type="header") {\n'
+        '*   @VERSION("0.4");\n'
+        '*   @USE-PACKAGE(name="rnl-std-all", version="0.4");\n'
+        '* }'
+    )
+    packages = (
+        '*   @USE-PACKAGE(name="eda-symbol", version="0.2");',
+        '*   @USE-PACKAGE(name="eda-style", version="0.2");',
+    )
     # each file is solved on its own: the packages draw other symbols, so the record of the solver differs
-    if strip_generated(eda) != strip_generated(en).replace(header, header.replace('")}', '")' + packages + "}")):
+    eda_header = header.replace("\n* }", "\n" + "\n".join(packages) + "\n* }")
+    if strip_generated(eda) != strip_generated(en).replace(header, eda_header):
         errors.append("examples/ota5t-review-eda.sp: is not examples/ota5t-review.sp with the USE-PACKAGE lines of eda-symbol and eda-style in its header")
-    if packages not in script:
+    if any(line not in script for line in packages):
         errors.append("src/assets/ota.js: PACKAGES is not the USE-PACKAGE lines of examples/ota5t-review-eda.sp")
     for look, name in (("standard", "ota5t-review.sp"), ("eda", "ota5t-review-eda.sp"), ("plain", "ota5t-plain.sp"),
                        ("edits", "ota5t-edits.sp")):
