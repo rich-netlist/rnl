@@ -11,20 +11,23 @@
 //! `modified=`, the time of the last change (2.8), set to the caller's time.
 //!
 //! The file is read again with the change, and nothing is written unless the comment reads back
-//! with no error in its lines. The time and the randomness of a new `id` are the caller's
-//! ([`Stamp`]), so that the same request writes the same text in a test, and a host such as a web
-//! page, where the library has neither, gives its own.
+//! with no new error in its lines. Only a header edit can retain an existing body error.
+//! The caller supplies the time and randomness of a new `id` ([`Stamp`]), so the same request
+//! writes the same text in a test and a web page can give its own.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use rnl_runtime::diag::{codes, Code, Severity, Sink};
+use rnl_runtime::diag::{codes, Code, Diag, Loc, Severity, Sink};
 use rnl_runtime::host::{file_name, HostDocument, LevelId, LevelKind, Record};
+use rnl_runtime::model::{CommentView, LevelView};
 use rnl_runtime::source::{normalize, Layered, MemoryProvider, Provider};
 use rnl_runtime::syntax::{parse_record_head, Coord, ObjExpr, Params, Value};
 use rnl_runtime::writeback::{
     add_header, carried, carrier, carrier_in_mode, record_line, record_type, remove_records, Refused,
 };
-use rnl_runtime::Options;
+use rnl_runtime::{Interpretation, Options};
 
 use crate::form::{quote, wrap};
 use crate::replace::{Failure, Reading};
@@ -141,7 +144,7 @@ pub fn edit_comments(
     let mut replies = 0;
     // the marks of a new comment, as many as it reads back with
     let mut given = None;
-    let (id, text, lines) = match op {
+    let (id, updated, lines) = match op {
         CommentOp::AddComment { level, scope, anchor, text: words, by, layer, marks, marks_at } => {
             let scene = validate_marks(marks, marks_at.as_deref())?;
             given = Some(marks.len());
@@ -244,19 +247,29 @@ pub fn edit_comments(
         }
     };
 
-    // the file as it reads with the change: no error in the lines of the comment, and the comment
-    // there, once, or gone
-    let read = reread(&text)?;
+    // Re-read the entire result. Only consult a baseline when there is a failure to compare.
+    let read = reread(&updated)?;
     if let Some((first, last)) = lines {
-        let mut problems: Vec<(u32, String)> = read
+        let mut errors: Vec<_> = read
             .diagnostics()
             .into_iter()
             .filter(|d| d.severity == Severity::Error)
             .filter_map(|d| {
-                d.loc.as_ref().filter(|l| l.file == file && (first..=last).contains(&l.line)).map(|l| (l.line, d))
+                d.loc.as_ref().filter(|l| l.file == file && (first..=last).contains(&l.line)).map(|l| (l, d))
             })
-            .map(|(line, d)| (line, d.message.clone()))
             .collect();
+        if !errors.is_empty()
+            && matches!(
+                op,
+                CommentOp::SetStatus { .. } | CommentOp::EditText { .. } | CommentOp::UpdateComment { marks: None, .. }
+            )
+        {
+            let before = reread(&text)?;
+            let old = comment(&before.doc, &file, &id)?.1;
+            let new = comment(&read.doc, &file, &id)?.1;
+            retain_new_errors(&before, old, new, &mut errors)?;
+        }
+        let mut problems: Vec<_> = errors.into_iter().map(|(loc, d)| (loc.line, d.message.clone())).collect();
         problems.sort();
         problems.dedup();
         if let Some((line, message)) = problems.first() {
@@ -278,11 +291,18 @@ pub fn edit_comments(
             ),
         ));
     }
-    if given.is_some() && read.model.levels.iter().any(|level| level.comments.iter().any(|c| c.over_budget)) {
-        return Err(refused(
-            codes::WRITEBACK_COMMENT_UNREAD,
-            "a drawing level exceeds its comment point budget (1.6, 2.10)",
-        ));
+    if given.is_some() && read.model.levels.iter().any(over_budget) {
+        let before = reread(&text)?;
+        for level in read.model.levels.iter().filter(|l| over_budget(l)) {
+            if level.comments.iter().any(|c| c.file == file && c.id.as_deref() == Some(&id))
+                || !unchanged_budget(&before, level)
+            {
+                return Err(refused(
+                    codes::WRITEBACK_COMMENT_UNREAD,
+                    "a drawing level exceeds its comment point budget (1.6, 2.10)",
+                ));
+            }
+        }
     }
     if matches!(op, CommentOp::UpdateComment { .. } | CommentOp::EditText { .. }) {
         for c in read
@@ -320,7 +340,73 @@ pub fn edit_comments(
             ));
         }
     }
-    Ok(CommentWritten { path, text, id, replies })
+    Ok(CommentWritten { path, text: updated, id, replies })
+}
+
+/// Match errors only inside the unchanged body. Wrapping a header can move the opening
+/// brace across both columns and lines. Consume each prior error at most once.
+fn retain_new_errors(
+    before: &Interpretation,
+    old: &Record,
+    new: &Record,
+    errors: &mut Vec<(&Loc, &Diag)>,
+) -> Result<(), Failure> {
+    fn body(rec: &Record) -> Result<(&str, Loc), Failure> {
+        let head = head_of(rec)?;
+        let end = rec.text.char_indices().nth(head.end).map_or(rec.text.len(), |(byte, _)| byte);
+        let text = rec.text[end..].trim_start();
+        Ok((text, rec.loc(head.end + rec.text[end..].chars().take_while(|c| c.is_whitespace()).count())))
+    }
+
+    let (old_body, from) = body(old)?;
+    let (new_body, to) = body(new)?;
+    if old_body != new_body {
+        return Ok(());
+    }
+    let end = old.loc(old.text.chars().count());
+    let start = old.loc(0);
+    let mut known = BTreeMap::new();
+    for d in before.diagnostics().into_iter().filter(|d| d.severity == Severity::Error) {
+        let Some(at) = &d.loc else { continue };
+        let (line, col) = if at >= &from && at < &end {
+            let col = if at.line == from.line { to.col + (at.col - from.col) } else { at.col };
+            (to.line + (at.line - from.line), col)
+        } else if d.code == codes::COMMENT_BODY_STATEMENT && *at == start {
+            // The per-level point limit is reported at the start of the record.
+            let first = new.loc(0);
+            (first.line, first.col)
+        } else {
+            continue;
+        };
+        *known.entry((line, col, d.code, d.message.as_str())).or_insert(0usize) += 1;
+    }
+    errors.retain(|(loc, d)| {
+        let Some(n) = known.get_mut(&(loc.line, loc.col, d.code, d.message.as_str())) else { return true };
+        if *n == 0 {
+            return true;
+        }
+        *n -= 1;
+        false
+    });
+    Ok(())
+}
+
+fn over_budget(level: &LevelView) -> bool {
+    level.comments.iter().any(|c| c.over_budget)
+}
+
+/// A write can shift subsequent source lines. On an unrelated level the same comments
+/// must still use the same numbers of points, with the same omissions, in the same order.
+fn unchanged_budget(before: &Interpretation, level: &LevelView) -> bool {
+    fn charge(c: &CommentView) -> (&str, Option<&str>, bool, usize) {
+        (&c.file, c.id.as_deref(), c.over_budget, c.marks.iter().map(|m| m.points.len()).sum())
+    }
+    before
+        .model
+        .levels
+        .iter()
+        .find(|l| l.level == level.level && l.file == level.file && l.title == level.title)
+        .is_some_and(|l| l.comments.iter().map(charge).eq(level.comments.iter().map(charge)))
 }
 
 fn validate_marks(marks: &[String], marks_at: Option<&str>) -> Result<bool, Failure> {
