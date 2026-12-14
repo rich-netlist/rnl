@@ -34,7 +34,13 @@ async function openWith(page, id, file) {
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.locator('[data-id="' + id + '"]').click();
-  await (await chooser).setFiles(file);
+  if (id === "open-library") {
+    // In WebKit setting a folder's files may never return even after the page receives them.
+    const setting = (await chooser).setFiles(file).catch(() => {});
+    await Promise.race([setting, new Promise(resolve => setTimeout(resolve, 3000))]);
+  } else {
+    await (await chooser).setFiles(file);
+  }
   await ready(page);
 }
 
@@ -66,6 +72,7 @@ async function include(page, name, text) {
 }
 
 async function library(page, info, { body = branch, files = {}, search = false, chain = false, extras = {} }) {
+  test.setTimeout(90000);
   await start(page);
   const units = {
     tb: { dir: "tb", entry: "main.sp", uses: { cell: "b" } },
@@ -85,8 +92,10 @@ async function library(page, info, { body = branch, files = {}, search = false, 
   }
   for (const name of Object.keys(files)) {
     if (name.startsWith("lib/")) continue;
-    await page.locator("#folder-input").setInputFiles(info.outputPath(path.dirname(name)));
+    // The page has the folder once its file is listed; in WebKit setting a folder's files may never return.
+    const setting = page.locator("#folder-input").setInputFiles(info.outputPath(path.dirname(name))).catch(() => {});
     await expect(page.locator('.pool-row[data-path="/' + name + '"]')).toHaveCount(1);
+    await Promise.race([setting, new Promise(resolve => setTimeout(resolve, 3000))]);
   }
   for (const [name, text] of Object.entries(extras)) await include(page, name, text);
   await openWith(page, "open-library", info.outputPath("lib"));
