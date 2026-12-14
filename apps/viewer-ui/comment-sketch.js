@@ -13,6 +13,21 @@ let stroke = null;
 // Creating a sidecar changes levelKey before the comment itself is applied.
 // Keep Finish pending across that switch, including the last reread.
 let saving = false;
+const closing = new Set();
+const locked = () => saving || closing.has(commentDocumentKey());
+
+// Freeze just the entry being removed. If removal fails, keep its draft and
+// history intact. Do not start a close in the middle of a stroke or a save.
+export function lockDocumentSketches(owner) {
+  if (saving || stroke || closing.has(owner)) return null;
+  closing.add(owner);
+  changed();
+  return () => {
+    closing.delete(owner);
+    changed();
+  };
+}
+
 let penLayer = "";
 let revision = 0;
 function changed() {
@@ -56,13 +71,14 @@ export function sketchState() {
   const key = levelKey();
   const d = drafts.get(key);
   const incomplete = d?.base?.incomplete === true;
-  const ready = d && !incomplete && !saving && !stroke && !isLoading();
+  const busy = locked();
+  const ready = d && !incomplete && !busy && !stroke && !isLoading();
   const blank = d && (!d.marks.length || d.base?.reply) && !d.text.trim();
   return {
     key, revision, mode: !d ? "idle" : !d.base ? "new" : d.editing ? "edit" : "selected",
     exactSelection: d?.base ? { file: d.base.file, id: d.base.id } : null,
     origin: d ? d.origin : [0, 0], marks: d?.marks ?? empty, text: d?.text ?? "", layer: (d?.layer ?? penLayer) || "purple",
-    saving, incomplete, canFinish: !!ready && d.editing && !blank && d.text.length <= MAX_WRITE,
+    saving: busy, incomplete, canFinish: !!ready && d.editing && !blank && d.text.length <= MAX_WRITE,
     canErase: !!ready && !!d.origin && layerVisible(d.layer) && d.marks.some((x) => ["LINE", "BEZIER"].includes(x.kind)),
     canUndo: !!ready && !!d.undo.length, canRedo: !!ready && !!d.redo.length,
     error: incomplete ? String(incompleteSketchMessage())
@@ -73,7 +89,7 @@ export function sketchState() {
 export function selectSketch(c) {
   const key = levelKey();
   const old = drafts.get(key);
-  if (stroke || old?.editing || saving) return false;
+  if (stroke || old?.editing || locked()) return false;
   if (c) {
     if (!c.id || !level()?.comments?.includes(c) || !pathOf(c) || !visible(c)) return false;
     const next = draft(c);
@@ -89,7 +105,7 @@ export function beginStroke(kind = "pen") {
   if (kind === "eraser" && !sketchState().canErase) return false;
   const key = levelKey();
   const d = drafts.get(key) ?? draft(null);
-  if (saving || d.base?.incomplete || !d.origin || !layerVisible(d.layer) || (d.base && !matchesComment(d.base))) return false;
+  if (locked() || d.base?.incomplete || !d.origin || !layerVisible(d.layer) || (d.base && !matchesComment(d.base))) return false;
   stroke = { d, editing: d.editing };
   drafts.set(key, d);
   d.editing = true;
@@ -134,7 +150,7 @@ export function finishStroke(marks) {
 
 function move(from, to) {
   const d = drafts.get(levelKey());
-  if (!d || stroke || saving || !d[from].length) return false;
+  if (!d || stroke || locked() || !d[from].length) return false;
   d[to].push(d.marks);
   d.marks = d[from].pop();
   d.error = "";
@@ -146,7 +162,7 @@ export const redoSketch = () => move("redo", "undo");
 
 function change(field, value) {
   const d = drafts.get(levelKey());
-  if (!d || d.base?.incomplete || saving || stroke || d[field] === value) return;
+  if (!d || d.base?.incomplete || locked() || stroke || d[field] === value) return;
   d[field] = value;
   d.editing = true;
   d.error = "";
@@ -154,6 +170,7 @@ function change(field, value) {
 }
 export const setSketchText = (text) => change("text", text);
 export function setSketchLayer(name) {
+  if (locked()) return;
   const d = drafts.get(levelKey());
   if (!d) {
     const layer = commentLayer(name);
@@ -168,7 +185,7 @@ export function setSketchLayer(name) {
 
 export function cancelSketch() {
   const key = levelKey();
-  if (saving) return false;
+  if (locked()) return false;
   stroke = null;
   drafts.delete(key);
   changed();

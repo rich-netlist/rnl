@@ -533,7 +533,11 @@ function pointOut(e, point) {
 const touchUp = (e, cancelled) => { gestures.up(e, cancelled); hideTip(); };
 canvas.addEventListener("pointerup", (e) => (e.pointerType === "touch" ? touchUp(e, false) : endPress(e, false)));
 canvas.addEventListener("pointercancel", (e) => (e.pointerType === "touch" ? touchUp(e, true) : endPress(e, true)));
-canvas.addEventListener("lostpointercapture", (e) => (e.pointerType === "touch" ? touchUp(e, true) : endPress(e, true)));
+canvas.addEventListener("lostpointercapture", (e) => {
+  if (e.target !== canvas) return; // a child handed its capture to the canvas
+  if (e.pointerType === "touch") touchUp(e, true);
+  else endPress(e, true);
+});
 window.addEventListener("blur", cancelGesture);
 canvas.addEventListener("pointerleave", () => {
   pointer = null;

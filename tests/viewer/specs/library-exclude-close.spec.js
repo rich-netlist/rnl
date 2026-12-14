@@ -245,6 +245,49 @@ test.describe("real web runtime", () => {
     expect(await active()).toBe("idle");
   });
 
+  test("pending library removal blocks new strokes and releases the sketch after failure", async ({ page }) => {
+    await change(page, () => page.locator("#file-input").setInputFiles(mainNetlist()));
+    await command(page, "comment-pen");
+    await command(page, "panel-files");
+    await page.evaluate(async () => {
+      const { shell } = await import("./shell.js");
+      window.sketch = await import("./comment-sketch.js");
+      shell.setPool = () => new Promise((_, reject) => { window.failRemoval = () => reject(Error("Removal failed")); });
+    });
+    const exclude = page.getByRole("button", { name: "Exclude main.sp", exact: true });
+    await exclude.click();
+    await page.waitForFunction(() => !!window.failRemoval);
+    const box = await page.locator("#canvas > svg").boundingBox();
+    const draw = async () => {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height / 2);
+      await page.mouse.up();
+    };
+    await draw();
+    expect(await page.evaluate(() => window.sketch.sketchState().mode)).toBe("idle");
+    await page.evaluate(() => window.failRemoval());
+    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await expect(exclude).toBeVisible();
+    await draw();
+    expect(await page.evaluate(() => window.sketch.sketchState().marks)).toHaveLength(1);
+
+    // A confirmed draft must stay unchanged until the removal actually succeeds.
+    await page.evaluate(() => { window.failRemoval = null; });
+    await excludeWithSketch(page, exclude, true);
+    await page.waitForFunction(() => !!window.failRemoval);
+    expect(await page.evaluate(async () => {
+      const s = window.sketch;
+      s.setSketchText("too late");
+      return [s.beginStroke("eraser"), s.undoSketch(), s.cancelSketch(), await s.finishSketch()];
+    })).toEqual([false, false, false, false]);
+    await page.evaluate(() => window.failRemoval());
+    await dialog(page).getByRole("button", { name: "Close" }).click();
+    expect(await page.evaluate(() => window.sketch.sketchState())).toMatchObject({
+      mode: "new", text: "", canUndo: true, canFinish: true,
+    });
+  });
+
   test("Exclude protects sketches on borrowed comment files", async ({ page }) => {
     await change(page, () => page.locator("#file-input").setInputFiles(mainNetlist()));
     await page.locator("#include-input").setInputFiles(sideFile("Borrowed"));

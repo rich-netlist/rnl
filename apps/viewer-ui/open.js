@@ -10,7 +10,7 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 // only, in the context of its entry (visit-source.js), with the outline of the whole document.
 
 import { commentDocumentKey } from "./comments.js";
-import { discardDocumentSketches, hasSketchDrafts, sketchState } from "./comment-sketch.js";
+import { discardDocumentSketches, hasSketchDrafts, lockDocumentSketches, sketchState } from "./comment-sketch.js";
 import { decide, form, inform, modal } from "./dialog.js";
 import { sourceClosed, sourceOpened } from "./pool.js";
 import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
@@ -296,9 +296,20 @@ export async function closeDocument({ confirmed = false, beforeClose = null } = 
   if (operation.signal.aborted) return false;
   if (!confirmed && !(await confirmLeave(m("close the file"), operation.signal))) return false;
   if (operation.signal.aborted || loading || restoring > 0 || solving() || lastSource !== opened || doc !== shown) return false;
-  if (beforeClose && (await beforeClose()) === false) return false;
-  if (operation.signal.aborted || lastSource !== opened || doc !== shown) return false;
-  discardDocumentSketches(owner);
+  const unlock = lockDocumentSketches(owner);
+  if (!unlock) return false;
+  try {
+    if (beforeClose && (await beforeClose()) === false) return false;
+    if (operation.signal.aborted || lastSource !== opened || doc !== shown) return false;
+    discardDocumentSketches(owner);
+    clearClosedDocument();
+    return true;
+  } finally {
+    unlock();
+  }
+}
+
+function clearClosedDocument() {
   endPreview();
   stopChecking();
   lastSource = null;
@@ -322,7 +333,6 @@ export async function closeDocument({ confirmed = false, beforeClose = null } = 
   sourceClosed();
   window.dispatchEvent(new Event("document-shown"));
   window.dispatchEvent(new Event("open-finished"));
-  return true;
 }
 
 /**
