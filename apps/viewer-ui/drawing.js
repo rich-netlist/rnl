@@ -505,6 +505,13 @@ const gestures = touchGestures({
   onDoubleTap: doubleAt,
 });
 
+/** Hand active touch pointers from a canvas tool to two-finger pan/zoom gestures. */
+export function handoffTouch(pointers) {
+  for (const p of pointers) {
+    gestures.down({ preventDefault() {}, pointerId: p.pointerId, clientX: p.clientX, clientY: p.clientY });
+  }
+}
+
 /**
  * The pointer moved over the drawing with no button down: the cursor says whether a click selects
  * something, and, if names are shown on hover, the box beside the pointer names what it rests on.

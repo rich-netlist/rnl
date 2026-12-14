@@ -1378,12 +1378,14 @@ function sourceAt(source, full, f) {
 
 // Share the exact displayed reading with comment inspection and image export.
 function imageRequest(shown, preview) {
-  // a solve's preview is drawn again from the files the solve wrote, over those it read, as the desktop does
-  const solved = preview && lastSolved && builtRequests.get(lastBuilt);
-  const request = solved
+  // Prefer the shown document's own build request (including a solve preview rebuilt after a comment write);
+  // fall back to lastSolved only when the original solve preview Document has no independent request.
+  const own = builtRequests.get(shown);
+  const solved = !own && preview && lastSolved && builtRequests.get(lastBuilt);
+  const request = own ?? (solved
     ? { ...lastSolved.request, files: { ...lastSolved.request.files, ...lastSolved.written } }
-    : builtRequests.get(shown);
-  const worker = solved ? core : candidates.get(shown) ?? core;
+    : null);
+  const worker = own ? candidates.get(shown) ?? core : solved ? core : null;
   if (!request || !worker) throw new Error("This document was not loaded in this page. Reopen the file and export again.");
   return { request, worker };
 }

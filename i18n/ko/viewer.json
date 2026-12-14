@@ -1025,5 +1025,9 @@
   "Discard unfinished sketches?": "완료하지 않은 스케치를 버릴까요?",
   "Add text, undo the erasure or delete the comment explicitly.": "텍스트를 추가하거나 지우기를 취소하거나 댓글을 직접 삭제하세요.",
   "Too many sketch points or marks.": "스케치의 점이나 표시가 너무 많습니다.",
-  "The comment changed. Check the latest version before editing again.": "댓글이 변경되었습니다. 다시 편집하기 전에 최신 버전을 확인하세요."
+  "The comment changed. Check the latest version before editing again.": "댓글이 변경되었습니다. 다시 편집하기 전에 최신 버전을 확인하세요.",
+  "Comment layers": "댓글 레이어",
+  "Sketch tools": "스케치 도구",
+  "Select a comment or draw first to erase.": "지우려면 먼저 댓글을 선택하거나 그리세요.",
+  "Done": "완료"
 }

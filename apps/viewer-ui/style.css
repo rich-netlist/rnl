@@ -267,7 +267,30 @@ body[data-background="dark"] .net-labels { --net-label-color: #a8a8a8; --net-lab
 /* View > Show Comment Marks (comment-marks.js): the marks of the comments, in one colour of their own, no style rule of the drawing */
 .comment-marks, .comment-link { --comment-color: #7048e8; --comment-fill: rgba(112, 72, 232, 0.12); }
 body[data-background="dark"] :is(.comment-marks, .comment-link) { --comment-color: #9775fa; --comment-fill: rgba(151, 117, 250, 0.18); }
+:is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .comment-card, .sketch-toolbar, .sketch-swatch, .comment-layer-chip)[data-layer="purple"], .comment-card.comment-sketch[data-layer="purple"] { --comment-color: #7048e8; --comment-fill: rgba(112, 72, 232, 0.12); --card-accent: #7048e8; }
+:is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .comment-card, .sketch-toolbar, .sketch-swatch, .comment-layer-chip)[data-layer="red"], .comment-card.comment-sketch[data-layer="red"] { --comment-color: #d6334c; --comment-fill: rgba(214, 51, 76, 0.12); --card-accent: #d6334c; }
+:is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .comment-card, .sketch-toolbar, .sketch-swatch, .comment-layer-chip)[data-layer="orange"], .comment-card.comment-sketch[data-layer="orange"] { --comment-color: #d96b00; --comment-fill: rgba(217, 107, 0, 0.12); --card-accent: #d96b00; }
+:is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .comment-card, .sketch-toolbar, .sketch-swatch, .comment-layer-chip)[data-layer="blue"], .comment-card.comment-sketch[data-layer="blue"] { --comment-color: #0b7285; --comment-fill: rgba(11, 114, 133, 0.12); --card-accent: #0b7285; }
+:is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .comment-card, .sketch-toolbar, .sketch-swatch, .comment-layer-chip)[data-layer="green"], .comment-card.comment-sketch[data-layer="green"] { --comment-color: #2b8a3e; --comment-fill: rgba(43, 138, 62, 0.12); --card-accent: #2b8a3e; }
+body[data-background="dark"] :is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .sketch-toolbar, .sketch-swatch)[data-layer="purple"] { --comment-color: #9775fa; --comment-fill: rgba(151, 117, 250, 0.18); --card-accent: #9775fa; }
+body[data-background="dark"] :is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .sketch-toolbar, .sketch-swatch)[data-layer="red"] { --comment-color: #ff6b7f; --comment-fill: rgba(255, 107, 127, 0.18); --card-accent: #ff6b7f; }
+body[data-background="dark"] :is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .sketch-toolbar, .sketch-swatch)[data-layer="orange"] { --comment-color: #ffa94d; --comment-fill: rgba(255, 169, 77, 0.18); --card-accent: #ffa94d; }
+body[data-background="dark"] :is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .sketch-toolbar, .sketch-swatch)[data-layer="blue"] { --comment-color: #3bc9db; --comment-fill: rgba(59, 201, 219, 0.18); --card-accent: #3bc9db; }
+body[data-background="dark"] :is(.comment-marks, .comment-link, .comment-anchor-highlight, .comment, .comment-badge, .sketch-toolbar, .sketch-swatch)[data-layer="green"] { --comment-color: #69db7c; --comment-fill: rgba(105, 219, 124, 0.18); --card-accent: #69db7c; }
+@media (prefers-color-scheme: dark) {
+  :is(.comment-card, .comment-layer-chip)[data-layer="purple"], .comment-card.comment-sketch[data-layer="purple"] { --comment-color: #9775fa; --card-accent: #9775fa; }
+  :is(.comment-card, .comment-layer-chip)[data-layer="red"], .comment-card.comment-sketch[data-layer="red"] { --comment-color: #ff6b7f; --card-accent: #ff6b7f; }
+  :is(.comment-card, .comment-layer-chip)[data-layer="orange"], .comment-card.comment-sketch[data-layer="orange"] { --comment-color: #ffa94d; --card-accent: #ffa94d; }
+  :is(.comment-card, .comment-layer-chip)[data-layer="blue"], .comment-card.comment-sketch[data-layer="blue"] { --comment-color: #3bc9db; --card-accent: #3bc9db; }
+  :is(.comment-card, .comment-layer-chip)[data-layer="green"], .comment-card.comment-sketch[data-layer="green"] { --comment-color: #69db7c; --card-accent: #69db7c; }
+  .comment-card.comment-sketch > button[data-flag="canFinish"]:not(:disabled) { color: #111317; }
+}
 .comment-marks path, .comment-marks rect, .comment-marks circle, .comment-marks ellipse { fill: none; stroke: var(--comment-color); stroke-width: 1.6px; }
+.comment-marks path[stroke-linecap="round"] { stroke-width: 2.2px; }
+.comment-marks g.comment.sketch-selected path, .comment-marks g.comment.sketch-selected rect, .comment-marks g.comment.sketch-selected circle, .comment-marks g.comment.sketch-selected ellipse { stroke-width: 2.8px; }
+.comment-marks.comment-sketch-draft path, .comment-marks.comment-sketch-live path { stroke-width: 2.2px; stroke-linecap: round; stroke-linejoin: round; }
+.comment-marks .sketch-eraser-cursor { fill: rgba(128, 128, 138, 0.14); stroke: var(--fg, #555); stroke-width: 1.25px; stroke-dasharray: 3 3; }
+body[data-background="dark"] .comment-marks .sketch-eraser-cursor { stroke: #d8dce6; fill: rgba(255, 255, 255, 0.12); }
 .comment-marks .fill { fill: var(--comment-fill); }
 .comment-marks path.head { fill: var(--comment-color); stroke-width: 1px; }
 .comment-marks text { fill: var(--comment-color); stroke: none; }
@@ -309,6 +332,8 @@ body[data-background="dark"] :is(.comment-marks, .comment-link) { --comment-colo
 .comment-marks .comment-badge { pointer-events: all; cursor: pointer; }
 .comment-marks .comment-badge path { fill: var(--comment-color); stroke: #fff; stroke-width: 1.2px; stroke-linejoin: round; vector-effect: none; }
 .comment-marks .comment-badge text { fill: #fff; font-size: 10px; font-weight: 700; font-family: system-ui, sans-serif; }
+body[data-background="dark"] .comment-marks .comment-badge path { stroke: var(--drawing-background); }
+body[data-background="dark"] .comment-marks .comment-badge text { fill: #111317; }
 .comment-marks .comment-badge.resolved { opacity: 0.45; }
 .comment-marks .comment-badge:hover path, .comment-marks .comment-badge.focus path, .comment-marks .comment-badge.active path { stroke: var(--comment-color); stroke-width: 2px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
 .usage-overlays, .constraint-box { --usage-label-bg: white; --usage-btn: #f2f2f5; --usage-btn-hover: #ffffff; --usage-btn-down: #d9d9e0; --usage-btn-line: #8a8a94; --usage-btn-line-hover: #4a4a54; }
@@ -341,7 +366,7 @@ body[data-background="dark"] .usage-overlays, body[data-background="dark"] .cons
 /* the Comments view (comments-panel.js) and the floating card (comment-float.js): a card to a thread (comment-card.js) */
 .comments-pane {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   background: var(--bg);
 }
@@ -356,6 +381,14 @@ body[data-background="dark"] .usage-overlays, body[data-background="dark"] .cons
 .comments-me input { flex: 1; min-width: 0; max-width: 16em; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; }
 .comments-me input:hover { border-color: var(--line); }
 .comments-me input:focus { outline: none; border-color: var(--accent); }
+.comments-layers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.comment-layer-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--comment-color) 42%, var(--line)); border-radius: 999px; background: color-mix(in srgb, var(--comment-color) 11%, transparent); color: var(--fg); font: inherit; font-size: 11.5px; line-height: 1.35; cursor: pointer; }
+.comment-layer-chip:hover { background: color-mix(in srgb, var(--comment-color) 18%, transparent); }
+.comment-layer-chip:focus-visible { outline: 2px solid var(--comment-color); outline-offset: 1px; }
+.comment-layer-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--comment-color); box-sizing: border-box; }
+.comment-layer-chip.off { border-color: var(--line); background: transparent; color: var(--muted); opacity: 0.65; }
+.comment-layer-chip.off .comment-layer-dot { background: transparent; border: 1.5px solid var(--comment-color); }
+.comment-layer-chip.off .comment-layer-name { text-decoration: line-through; }
 .comment-me { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .comment-name-prompt { margin: 8px 0 2px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--card-accent) 9%, transparent); font-size: 12px; line-height: 1.4; }
 .comment-name-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
@@ -421,6 +454,20 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 .composer-head .comment-name-input:focus { outline: none; border-color: var(--card-accent); }
 .comment-card.composer .comment-about { margin: 4px 0 0 30px; }
 .comment-card.composer .comment-box { margin-left: 0; }
+.comment-card.comment-sketch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-color: var(--card-accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-accent) 45%, transparent), 0 2px 8px rgba(0, 0, 0, 0.08); cursor: default; }
+.comment-card.comment-sketch > strong { flex: 1 1 auto; font-size: 13px; color: var(--card-accent); }
+.comment-card.comment-sketch > select { flex: 0 0 auto; max-width: 100%; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.comment-card.comment-sketch > select:focus { outline: none; border-color: var(--card-accent); }
+.comment-card.comment-sketch > textarea { flex: 1 0 100%; box-sizing: border-box; width: 100%; min-height: 54px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; line-height: 1.4; resize: vertical; }
+.comment-card.comment-sketch > textarea:focus { outline: none; border-color: var(--card-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--card-accent) 22%, transparent); }
+.comment-card.comment-sketch > .comment-target, .comment-card.comment-sketch > div:not(.comment-error) { flex: 1 0 100%; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.comment-card.comment-sketch > button[data-flag] { flex: 0 1 auto; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.comment-card.comment-sketch > button[data-flag]:hover:not(:disabled) { background: var(--hover); }
+.comment-card.comment-sketch > button[data-flag="canFinish"] { margin-left: auto; border-color: var(--card-accent); background: var(--card-accent); color: #fff; font-weight: 600; }
+.comment-card.comment-sketch > button[data-flag="canFinish"]:hover:not(:disabled) { filter: brightness(1.06); }
+.comment-card.comment-sketch > button[data-flag]:disabled { opacity: 0.45; cursor: default; }
+.comment-card.comment-sketch > .comment-error { flex: 1 0 100%; margin-top: 0; }
+.comment-card.comment-sketch > .comment-error:empty { display: none; }
 
 /* the small menu of a card's "…", Sort and Filter */
 .comment-menu { position: fixed; z-index: 60; min-width: 150px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); font-size: 13px; }
@@ -433,8 +480,48 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 /* the floating card over the drawing: no dimming, the drawing stays in use */
 /* the comment tools (comment-tools.js): a crosshair, what to do at the top of the drawing, and the mark drawn, dashed */
 .canvas.comment-tool, .canvas.comment-tool.over-object { cursor: crosshair; touch-action: none; }
+.canvas.sketch-eraser, .canvas.sketch-eraser.over-object { cursor: cell; }
 .comment-tool-hint { position: absolute; z-index: 25; top: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 999px; background: var(--comment-color, #7048e8); color: #fff; font-size: 12.5px; line-height: 1.4; text-align: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); pointer-events: none; }
 .comment-tool-hint[hidden] { display: none; }
+.sketch-toolbar { position: absolute; z-index: 28; top: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 20px); display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
+.sketch-toolbar[hidden] { display: none; }
+.sketch-toolbar-row { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter: blur(8px); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14); }
+.sketch-toolbar-sep { width: 1px; height: 18px; margin: 0 2px; background: var(--line); flex: none; }
+.sketch-btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; flex: none; }
+.sketch-btn svg { width: 16px; height: 16px; }
+.sketch-btn:hover:not(:disabled) { background: var(--hover); }
+.sketch-btn[aria-pressed="true"] { border-color: color-mix(in srgb, var(--comment-color) 55%, transparent); background: color-mix(in srgb, var(--comment-color) 16%, transparent); color: var(--comment-color); }
+.sketch-btn:disabled { opacity: 0.36; cursor: not-allowed; }
+.sketch-swatches { display: flex; align-items: center; gap: 6px; padding: 0 3px; }
+.sketch-swatch { width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%; background: var(--comment-color); cursor: pointer; flex: none; transition: transform 0.1s ease; }
+.sketch-swatch:hover:not(:disabled) { transform: scale(1.12); }
+.sketch-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.8px var(--comment-color); transform: scale(1.08); }
+.sketch-swatch:focus-visible, .sketch-btn:focus-visible, .sketch-done:focus-visible, .sketch-cancel:focus-visible { outline: 2px solid var(--comment-color); outline-offset: 1px; }
+.sketch-done { padding: 4px 12px; border: 1px solid var(--comment-color); border-radius: 6px; background: var(--comment-color); color: #fff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.sketch-done:hover:not(:disabled) { filter: brightness(1.06); }
+.sketch-done:disabled { border-color: var(--line); background: var(--hover); color: var(--muted); font-weight: 500; cursor: default; }
+.sketch-cancel { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sketch-cancel:hover:not(:disabled) { background: var(--hover); }
+.sketch-cancel:disabled { opacity: 0.45; cursor: default; }
+.sketch-toolbar-note { pointer-events: auto; max-width: 100%; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 96%, transparent); color: var(--muted); font-size: 11.5px; line-height: 1.35; text-align: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
+.sketch-toolbar-note.error { border-color: color-mix(in srgb, var(--error) 45%, var(--line)); color: var(--error); }
+.sketch-toolbar-note[hidden] { display: none; }
+body[data-background="dark"] .sketch-toolbar {
+  --panel: #23252c;
+  --tab: #2c2f38;
+  --hover: #353944;
+  --line: rgba(255, 255, 255, 0.15);
+  --fg: #e9ecef;
+  --muted: #a6abb8;
+}
+body[data-background="dark"] .sketch-toolbar-row { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+body[data-background="dark"] .sketch-done:not(:disabled) { color: #111317; }
+@media (max-width: 600px) {
+  .sketch-toolbar { top: 6px; max-width: calc(100% - 12px); }
+  .sketch-toolbar-row { padding: 4px; gap: 3px; }
+  .sketch-toolbar-sep { display: none; }
+  .sketch-done, .sketch-cancel { padding: 4px 8px; font-size: 12px; }
+}
 .comment-marks.comment-draft path, .comment-marks.comment-draft rect, .comment-marks.comment-draft circle { stroke-dasharray: 5 3; stroke-width: 2px; }
 .comment-marks.comment-draft path.head, .comment-marks.comment-draft .comment-point path { stroke-dasharray: none; }
 .comment-floats { position: absolute; inset: 0; z-index: 30; pointer-events: none; }

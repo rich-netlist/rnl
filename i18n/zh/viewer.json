@@ -1025,5 +1025,9 @@
   "Discard unfinished sketches?": "放弃未完成的手绘草稿？",
   "Add text, undo the erasure or delete the comment explicitly.": "请添加文字、撤销擦除或手动删除评论。",
   "Too many sketch points or marks.": "手绘点数或标记数过多。",
-  "The comment changed. Check the latest version before editing again.": "评论已变更，请核对最新版本后再编辑。"
+  "The comment changed. Check the latest version before editing again.": "评论已变更，请核对最新版本后再编辑。",
+  "Comment layers": "评论图层",
+  "Sketch tools": "手绘工具",
+  "Select a comment or draw first to erase.": "请先选中评论或开始绘制后再擦除。",
+  "Done": "完成"
 }
