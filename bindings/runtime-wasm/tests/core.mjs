@@ -951,3 +951,48 @@ test("incomplete projections warn against replacing the comment body", async () 
     worker.terminate();
   }
 });
+
+test("header edits preserve incomplete strokes and still reject a new error", async () => {
+  const body = "{ @LINE {" + "(1,2) ".repeat(4097) + "}; @LINE {(7,8) (9,10)} }\n";
+  const source = core.commentFile("amp.sp", "spice") + '* @RNL(type="comment", id="ink", text="A") ' + body;
+  const worker = startCore();
+  try {
+    for (const api of [core, worker]) {
+      let text = source;
+      for (const op of [
+        { op: "set-status", status: "resolved" },
+        { op: "edit-text", text: "a longer note ".repeat(20) },
+        { op: "update-comment", layer: "orange", text: "B" },
+        { op: "set-status", status: "open" },
+      ]) {
+        const result = await api.editComments(commenting(text, { ...op, id: "ink" }, 1));
+        assert.equal(result.id, "ink");
+        assert.ok(result.text.endsWith(body));
+        text = result.text;
+      }
+      assert.match(text, /layer="orange"/);
+      assert.doesNotMatch(text, /status=/);
+      const bad = { op: "update-comment", id: "ink", layer: "orange " };
+      await assert.rejects(async () => api.editComments(commenting(text, bad, 1)), e => e.code === "RNL8417");
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
+test("an existing point overrun in a subcircuit leaves a different level editable", () => {
+  const line = "@LINE {" + "(1,2) ".repeat(4096) + "}";
+  const full = ('* @RNL(type="comment") { ' + Array(8).fill(line).join("; ") + " }\n").repeat(8);
+  const entry = "/w/large.sp";
+  const source = '* large\nR1 a b 1k\n* @RNL(type="comment", id="top", text="A") {}\n' +
+    '.subckt cell a b\nR2 a b 1k\n* @RNL(type="comment", id="inner", text="B") {}\n' +
+    full + '* @RNL(type="comment") { @LINE {(0,0) (1,1)} }\n.ends\n.end\n';
+  const request = id => ({
+    entry, files: { [entry]: source }, stamp: { seconds: 1796812285, seed: 1 },
+    edit_comments: { op: "update-comment", id, marks: ["@LINE {(2,3) (4,5)}"] },
+  });
+  const result = core.editComments(request("top"));
+  assert.match(result.text, /@LINE \{\(2,3\) \(4,5\)\}/);
+  assert.equal(result.text.slice(result.text.indexOf(".subckt")), source.slice(source.indexOf(".subckt")));
+  assert.throws(() => core.editComments(request("inner")), e => e.code === "RNL8417");
+});

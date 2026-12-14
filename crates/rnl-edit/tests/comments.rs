@@ -609,3 +609,93 @@ fn a_replacement_uses_only_origins_of_the_record_file() {
     let (text, _) = edit(&files, path, &change, 42).unwrap();
     assert!(text.contains("@LINE {(0, 0) (1, 2)}") && text.contains("text=\"review\""), "{text}");
 }
+
+#[test]
+fn header_edits_keep_an_incomplete_body_even_when_the_head_wraps() {
+    let entry = "/w/amp.sp.comment.rnl";
+    let long = "(1,2) ".repeat(4097);
+    let body = format!("{{ @LINE {{{long}}};\n*   @LINE {{(7,8) (9,10)}}\n* }}\n");
+    let mut text = format!(
+        "{}* @RNL(type=\"comment\", id=\"ink\", text=\"原稿\") {body}",
+        comment_file("amp.sp", "spice").unwrap()
+    );
+    for op in [
+        CommentOp::SetStatus { id: "ink".into(), status: "resolved".into() },
+        CommentOp::EditText { id: "ink".into(), text: "notes ".repeat(80) },
+        CommentOp::UpdateComment {
+            id: "ink".into(),
+            text: Some("updated".into()),
+            layer: Some("red".into()),
+            marks: None,
+            marks_at: None,
+        },
+        CommentOp::SetStatus { id: "ink".into(), status: "open".into() },
+    ] {
+        let (new, id) = edit(&files(&text), entry, &op, 1).unwrap();
+        assert_eq!(id, "ink");
+        assert!(new.ends_with(&body));
+        assert!(new.contains("modified="));
+        text = new;
+    }
+    assert!(text.contains("layer=\"red\"") && text.contains("text=\"updated\"") && !text.contains("status="));
+    let status = CommentOp::SetStatus { id: "ink".into(), status: "resolved".into() };
+    let duplicate = format!("{text}* @RNL(type=\"comment\", id=\"ink\", text=\"duplicate\") {{}}\n");
+    assert_eq!(code(edit(&files(&duplicate), entry, &status, 1)), codes::WRITEBACK_COMMENT_UNREAD.to_string());
+    let blank = CommentOp::EditText { id: "ink".into(), text: String::new() };
+    let only_long = text.replace(";\n*   @LINE {(7,8) (9,10)}", "");
+    assert_eq!(code(edit(&files(&only_long), entry, &blank, 1)), codes::EDIT_FIELD_MISSING.to_string());
+    let invalid = CommentOp::UpdateComment {
+        id: "ink".into(),
+        text: None,
+        layer: Some(" red".into()),
+        marks: None,
+        marks_at: None,
+    };
+    assert_eq!(code(edit(&files(&text), entry, &invalid, 1)), codes::WRITEBACK_COMMENT_UNREAD.to_string());
+    let replace = CommentOp::UpdateComment {
+        id: "ink".into(),
+        text: None,
+        layer: None,
+        marks: Some(vec![format!("@LINE {{{long}}}")]),
+        marks_at: None,
+    };
+    assert_eq!(code(edit(&files(&text), entry, &replace, 1)), codes::WRITEBACK_COMMENT_UNREAD.to_string());
+}
+
+#[test]
+fn a_mark_edit_must_respect_the_budget_of_each_affected_level_only() {
+    let entry = "/w/amp.sp";
+    let line = format!("@LINE {{{}}}", "(1,2) ".repeat(4096));
+    let full = format!("* @RNL(type=\"comment\") {{ {} }}\n", [line.as_str(); 8].join("; ")).repeat(8);
+    let source = format!(
+        "* amp\n* @RNL(type=\"header\") {{ @VERSION(\"0.4\") }}\n\
+        R1 a b 1k\n* @RNL(type=\"comment\", id=\"top\", text=\"change\") {{}}\n\
+        .subckt cell a b\nR2 a b 1k\n* @RNL(type=\"comment\", id=\"first\", text=\"first\") {{}}\n\
+        {full}* @RNL(type=\"comment\", id=\"last\") {{ @LINE {{(0,0) (1,1)}} }}\n.ends\n.end\n"
+    );
+    let change = |id: &str| CommentOp::UpdateComment {
+        id: id.into(),
+        text: None,
+        layer: None,
+        marks: Some(vec!["@LINE {(1,2) (3,4)}".into()]),
+        marks_at: None,
+    };
+    let provider = MemoryProvider::new().with(entry, &source);
+    let (updated, _) = edit(&provider, entry, &change("top"), 1).unwrap();
+    assert!(updated.contains("@LINE {(1,2) (3,4)}"));
+    assert_eq!(updated.split_once(".subckt").unwrap().1, source.split_once(".subckt").unwrap().1);
+    // The first comment still fits, but adding to it displaces a later comment.
+    assert_eq!(code(edit(&provider, entry, &change("first"), 1)), codes::WRITEBACK_COMMENT_UNREAD.to_string());
+    let at_limit = source.replace("* @RNL(type=\"comment\", id=\"last\") { @LINE {(0,0) (1,1)} }\n", "");
+    assert_eq!(
+        code(edit(&MemoryProvider::new().with(entry, &at_limit), entry, &change("first"), 1)),
+        codes::WRITEBACK_COMMENT_UNREAD.to_string()
+    );
+    let status = CommentOp::SetStatus { id: "last".into(), status: "resolved".into() };
+    assert!(edit(&provider, entry, &status, 1).unwrap().0.contains("status=\"resolved\""));
+    let scoped = source.replace("id=\"top\"", "id=\"top\", scope=\"cell\"");
+    assert_eq!(
+        code(edit(&MemoryProvider::new().with(entry, &scoped), entry, &change("top"), 1)),
+        codes::WRITEBACK_COMMENT_UNREAD.to_string()
+    );
+}
