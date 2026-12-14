@@ -1024,5 +1024,9 @@
   "Discard unfinished sketches?": "¿Descartar los bocetos sin terminar?",
   "Add text, undo the erasure or delete the comment explicitly.": "Añade texto, deshaz el borrado o elimina el comentario de forma explícita.",
   "Too many sketch points or marks.": "Demasiados puntos o marcas en el boceto.",
-  "The comment changed. Check the latest version before editing again.": "El comentario cambió. Revisa la última versión antes de volver a editarlo."
+  "The comment changed. Check the latest version before editing again.": "El comentario cambió. Revisa la última versión antes de volver a editarlo.",
+  "Comment layers": "Capas de comentarios",
+  "Sketch tools": "Herramientas de boceto",
+  "Select a comment or draw first to erase.": "Selecciona un comentario o dibuja primero para borrar.",
+  "Done": "Listo"
 }

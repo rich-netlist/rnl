@@ -1024,5 +1024,9 @@
   "Discard unfinished sketches?": "Abandonner les croquis inachevés ?",
   "Add text, undo the erasure or delete the comment explicitly.": "Ajoutez du texte, annulez le gommage ou supprimez le commentaire explicitement.",
   "Too many sketch points or marks.": "Trop de points ou de marques dans le croquis.",
-  "The comment changed. Check the latest version before editing again.": "Le commentaire a changé. Vérifiez la dernière version avant de le modifier à nouveau."
+  "The comment changed. Check the latest version before editing again.": "Le commentaire a changé. Vérifiez la dernière version avant de le modifier à nouveau.",
+  "Comment layers": "Calques de commentaires",
+  "Sketch tools": "Outils de croquis",
+  "Select a comment or draw first to erase.": "Sélectionnez un commentaire ou dessinez d’abord pour gommer.",
+  "Done": "Terminé"
 }

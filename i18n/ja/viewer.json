@@ -1024,5 +1024,9 @@
   "Discard unfinished sketches?": "未完成のスケッチを破棄しますか？",
   "Add text, undo the erasure or delete the comment explicitly.": "テキストを追加するか、消去を元に戻すか、コメントを明示的に削除してください。",
   "Too many sketch points or marks.": "スケッチの点またはマークが多すぎます。",
-  "The comment changed. Check the latest version before editing again.": "コメントが変更されました。再編集する前に最新版を確認してください。"
+  "The comment changed. Check the latest version before editing again.": "コメントが変更されました。再編集する前に最新版を確認してください。",
+  "Comment layers": "コメントレイヤー",
+  "Sketch tools": "スケッチツール",
+  "Select a comment or draw first to erase.": "消去するには先にコメントを選択するか描画してください。",
+  "Done": "完了"
 }

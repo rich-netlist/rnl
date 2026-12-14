@@ -9,7 +9,9 @@
 // every zoom: a click on it or on a mark opens the thread (drawing.js tells of the click, comment-float.js opens it).
 
 import { setCheck } from "./commands.js";
-import { activeThread, drawnComments, MAX_THREADS, shownThreads, targetObject } from "./comments.js";
+import { activeThread, drawnComments, layerVisible, MAX_THREADS, shownThreads, targetObject } from "./comments.js";
+import { sketchState } from "./comment-sketch.js";
+import { isSketchComment, layerKey, marksBounds } from "./sketch-geometry.js";
 import { current, doc } from "./state.js";
 import { clamp, load, save, svgElement } from "./util.js";
 
@@ -33,6 +35,9 @@ const cardResize = new ResizeObserver((entries) => {
 let draft = null; // a mark being drawn with a comment tool, or waiting for its words (comment-tools.js), in scene units
 let draftLayer = null;
 let draftSvg = null;
+let sketchPreview = null; // live pen stroke or eraser preview from comment-tools.js
+let sketchDraftLayer = null;
+let sketchLiveLayer = null;
 
 /** Whether the comments' marks are drawn. */
 export const commentMarksShown = () => shown;
@@ -74,6 +79,10 @@ function showFocus() {
 
 window.addEventListener("comments-changed", () => { revision++; });
 window.addEventListener("comment-thread-active", showFocus);
+window.addEventListener("sketch-changed", () => {
+  revision++;
+  if (draftSvg) paintCommentMarks(draftSvg, projection);
+});
 
 const BUBBLE = "M-8 -9h16a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-4 3v-3h-4a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z";
 
@@ -135,13 +144,18 @@ function isPoint(mark) {
 }
 
 function badgePlace(thread, level, marked) {
+  const layer = layerKey(thread.root.layer);
   const shape = anchorShape(thread, level);
   const first = marked.get(thread.root);
   const mark = first?.marks.find((m) => m.points.length);
-  if (!mark) return shape;
+  if (!mark) return shape ? { ...shape, layer } : null;
+  if (!shape && isSketchComment(first)) {
+    const b = first.bounds ?? marksBounds(first.marks, first.origin);
+    if (b) return { x: b[2] * level.scale, y: -b[3] * level.scale, corner: true, layer };
+  }
   const [dx, dy] = mark.points[0];
   const x = (first.origin[0] + dx) * level.scale, y = -(first.origin[1] + dy) * level.scale;
-  return { ...(shape ?? { x, y }), point: isPoint(mark) ? [x, y] : null };
+  return { ...(shape ?? { x, y }), point: isPoint(mark) ? [x, y] : null, layer };
 }
 
 // Draw a separate highlight so opening a badge does not replace the user's selection.
@@ -149,9 +163,9 @@ function highlightAnchor(id, item) {
   item.highlight?.remove();
   item.highlight = null;
   if (!layer || !item.place) return;
-  const { box, wires, pins } = item.place;
+  const { box, wires, pins, layer: colorLayer } = item.place;
   if (!box && !wires && !pins) return;
-  const highlight = svgElement("g", { class: "comment-anchor-highlight", "data-anchor-thread": id });
+  const highlight = svgElement("g", { class: "comment-anchor-highlight", "data-anchor-thread": id, "data-layer": colorLayer ?? "purple" });
   item.highlight = highlight;
   if (box) {
     const [left, top, right, bottom] = box;
@@ -225,7 +239,10 @@ export function positionLink(id) {
     dy ? (box[3] - box[1]) / (2 * Math.abs(dy)) : Infinity,
   ) : 0;
   if (gap >= 1) return;
-  item.link = svgElement("line", { class: "comment-link", "data-anchor-thread": id, x1: a, y1: b, x2: x + dx * gap, y2: y + dy * gap });
+  item.link = svgElement("line", {
+    class: "comment-link", "data-anchor-thread": id, "data-layer": item.place.layer ?? "purple",
+    x1: a, y1: b, x2: x + dx * gap, y2: y + dy * gap,
+  });
   drawn[0].prepend(item.link);
 }
 
@@ -233,6 +250,7 @@ export function positionLink(id) {
 function badge(thread, place) {
   const g = svgElement("g", { class: thread.resolved ? "comment-badge resolved" : "comment-badge" });
   g.dataset.thread = thread.root.id ?? "";
+  g.dataset.layer = place.layer ?? layerKey(thread.root.layer);
   g.append(svgElement("path", { d: BUBBLE }));
   const count = svgElement("text", { x: 0, y: -1.5, "text-anchor": "middle", "dominant-baseline": "central" });
   count.textContent = String(thread.comments.length);
@@ -251,6 +269,7 @@ export function paintCommentMarks(svg, view = null) {
   zoom = view?.k ?? 1;
   draftSvg = svg;
   paintDraft();
+  paintSketchDraft();
   const level = doc?.levels[current];
   if (!svg || !shown || !level?.comments?.length) {
     layer?.remove();
@@ -270,11 +289,20 @@ export function paintCommentMarks(svg, view = null) {
     badges = [];
     const font = svg.getAttribute("font-family");
     if (font) layer.setAttribute("font-family", font);
+    const sketch = sketchState();
+    const sel = sketch.exactSelection;
+    const isSketchTarget = (c) => !!sel && c.id === sel.id && doc.files[c.file_index]?.path === sel.file;
     const marked = new Map(); // a thread's first comment -> its first comment drawn (threadsOf makes new threads each call)
     for (const { thread, comment: c } of drawnComments(level, floating).drawn) {
-      const g = svgElement("g", { class: thread.resolved ? "comment resolved" : "comment" });
+      if (!marked.has(thread.root)) marked.set(thread.root, c);
+      // While editing an existing comment's sketch, the draft layer replaces its original strokes.
+      if (sketch.mode === "edit" && isSketchTarget(c)) continue;
+      const cls = (thread.resolved ? "comment resolved" : "comment")
+        + (sketch.mode === "selected" && isSketchTarget(c) ? " sketch-selected" : "");
+      const g = svgElement("g", { class: cls });
       g.dataset.comment = c.id ?? "";
       g.dataset.thread = thread.root.id ?? "";
+      g.dataset.layer = layerKey(c.layer);
       for (const mark of c.marks) {
         for (const el of markElements(mark, c.origin, level.scale)) {
           g.append(el);
@@ -287,7 +315,6 @@ export function paintCommentMarks(svg, view = null) {
         }
       }
       layer.append(g);
-      if (!marked.has(thread.root)) marked.set(thread.root, c);
     }
     const marks = layer.childElementCount;
     const atPosition = new Map();
@@ -324,11 +351,12 @@ export function paintCommentMarks(svg, view = null) {
   if (!layer) return;
   // the badges keep their size on the screen at every zoom
   for (const { element, place } of badges) {
-    const { x, y, point, shift } = place;
+    const { x, y, point, shift, corner } = place;
     // Leave the crosshair exposed only when the centred badge would cover it.
     const overlaps = point && Math.abs((point[0] - x) * zoom - shift) < 20 && Math.abs(point[1] - y) * zoom < 18;
-    const offset = overlaps ? (point[1] < y ? 20 : -20) / zoom : 0;
-    element.setAttribute("transform", `translate(${x + shift / zoom} ${y + offset}) scale(${1 / zoom})`);
+    const dx = corner ? (shift + 10) / zoom : shift / zoom;
+    const dy = corner ? -10 / zoom : overlaps ? (point[1] < y ? 20 : -20) / zoom : 0;
+    element.setAttribute("transform", `translate(${x + dx} ${y + dy}) scale(${1 / zoom})`);
   }
   if (previousZoom !== zoom) scalePoints(layer);
   if (layer.parentNode !== svg) svg.insertBefore(layer, svg.querySelector(":scope > .current-overlays"));
@@ -341,6 +369,60 @@ export function paintCommentMarks(svg, view = null) {
 export function setCommentDraft(mark) {
   draft = mark;
   paintDraft();
+}
+
+/** Live pen stroke or eraser preview managed by comment-tools.js. */
+export function setSketchPreview(next) {
+  sketchPreview = next;
+  paintSketchDraft();
+}
+
+function paintSketchDraft() {
+  const level = doc?.levels[current];
+  sketchDraftLayer?.remove();
+  sketchDraftLayer = null;
+  sketchLiveLayer?.remove();
+  sketchLiveLayer = null;
+  if (!draftSvg || !level) return;
+
+  const state = sketchState();
+  const erasing = sketchPreview?.kind === "eraser";
+  const draftMarks = erasing ? sketchPreview.marks : (state.mode === "new" || state.mode === "edit") && layerVisible(state.layer) ? state.marks : null;
+  const draftOrigin = erasing ? sketchPreview.origin : state.origin;
+  const draftColorLayer = layerKey(erasing ? sketchPreview.layer : state.layer);
+  if (draftMarks?.length && draftOrigin) {
+    sketchDraftLayer = svgElement("g", { class: "comment-marks comment-sketch-draft", "data-layer": draftColorLayer });
+    for (const mark of draftMarks) {
+      for (const el of markElements(mark, draftOrigin, level.scale)) sketchDraftLayer.append(el);
+    }
+    draftSvg.append(sketchDraftLayer);
+  }
+
+  if (sketchPreview?.kind === "pen" && sketchPreview.points?.length) {
+    sketchLiveLayer = svgElement("g", { class: "comment-marks comment-sketch-live", "data-layer": layerKey(sketchPreview.layer) });
+    const pts = sketchPreview.points.map(([x, y]) => [x * level.scale, -y * level.scale]);
+    const pathData = pts.length === 1
+      ? `M${pts[0][0]} ${pts[0][1]} L${pts[0][0]} ${pts[0][1]}`
+      : `M${pts.map((q) => q.join(" ")).join(" L")}`;
+    const el = svgElement("path", {
+      d: pathData,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "vector-effect": "non-scaling-stroke",
+    });
+    sketchLiveLayer.append(el);
+    draftSvg.append(sketchLiveLayer);
+  } else if (erasing && sketchPreview.cursor) {
+    sketchLiveLayer = svgElement("g", { class: "comment-marks comment-sketch-live" });
+    const [cx, cy] = [sketchPreview.cursor[0] * level.scale, -sketchPreview.cursor[1] * level.scale];
+    const ring = svgElement("circle", {
+      class: "sketch-eraser-cursor",
+      cx, cy, r: sketchPreview.radius * level.scale,
+      "vector-effect": "non-scaling-stroke",
+    });
+    sketchLiveLayer.append(ring);
+    draftSvg.append(sketchLiveLayer);
+  }
 }
 
 function paintDraft() {
@@ -395,11 +477,17 @@ export function markElements(mark, origin, scale) {
     if (fill) el.setAttribute("class", fill);
     return el;
   };
+  const strokeShape = (name, attrs) => {
+    const el = shape(name, attrs);
+    if (["butt", "round", "square"].includes(p.cap)) el.setAttribute("stroke-linecap", p.cap);
+    if (["miter", "round", "bevel"].includes(p.join)) el.setAttribute("stroke-linejoin", p.join);
+    return el;
+  };
   const out = [];
   switch (mark.kind) {
     case "LINE":
       if (pts.length >= 2) {
-        out.push(shape("path", { d: `M${pts.map((q) => q.join(" ")).join(" L")}` }));
+        out.push(strokeShape("path", { d: `M${pts.map((q) => q.join(" ")).join(" L")}` }));
         out.push(...arrows(p, pts, pts[1], pts[pts.length - 2], scale));
       }
       break;
@@ -433,7 +521,7 @@ export function markElements(mark, origin, scale) {
     case "ARC":
       if (pts.length >= 3) {
         const arc = arcPath(pts[0], pts[1], pts[2]);
-        out.push(shape("path", { d: arc.d }));
+        out.push(strokeShape("path", { d: arc.d }));
         out.push(...arrows(p, pts, arc.startFrom, arc.endFrom, scale));
       }
       break;
@@ -441,7 +529,7 @@ export function markElements(mark, origin, scale) {
       if (pts.length >= 4) {
         let d = `M${pts[0].join(" ")}`;
         for (let i = 1; i + 2 < pts.length; i += 3) d += ` C${pts[i].join(" ")} ${pts[i + 1].join(" ")} ${pts[i + 2].join(" ")}`;
-        out.push(shape("path", { d }));
+        out.push(strokeShape("path", { d }));
         const differs = (q, tip) => q[0] !== tip[0] || q[1] !== tip[1];
         const start = pts.slice(1).find((q) => differs(q, pts[0])) ?? pts[1];
         const end = pts.slice(0, -1).reverse().find((q) => differs(q, pts[pts.length - 1])) ?? pts[pts.length - 2];

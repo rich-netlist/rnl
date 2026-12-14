@@ -6,17 +6,25 @@ import { m } from "./i18n.js";
 // page draws the texts with go into the image, so that a PNG, which the page makes from the SVG,
 // has the texts of the SVG and of the drawing on screen.
 import { darkColour, isDark } from "./background.js";
+import { markElements } from "./comment-marks.js";
+import { targetObject } from "./comments.js";
 import { inform, modal } from "./dialog.js";
+import { objectBox } from "./drawing.js";
 import { changes } from "./edits.js";
 import { note } from "./editor.js";
 import { currentSource, isLoading } from "./open.js";
 import { previewShown } from "./solve.js";
 import { shell } from "./shell.js";
 import { FRAME_STEP, frameSteps, TITLE_ROW, titleRows } from "./frame-layout.js";
+import { layerColor, layerFill, marksBounds } from "./sketch-geometry.js";
 import { current, doc } from "./state.js";
 import { overlayChoices } from "./usages.js";
 import { flylinesShown } from "./flylines.js";
 import { addNetLabels, netLabelsShown } from "./net-labels.js";
+import { svgElement } from "./util.js";
+
+/** Advertises comment-overlay and context-crop export support to commands.js. */
+export const supportsCommentExport = true;
 
 /** A PNG is drawn at twice the SVG's size, and no side longer than this many pixels. */
 export const PNG_SCALE = 2;
@@ -188,6 +196,225 @@ async function levelSvg() {
   return svg;
 }
 
+function commentKey(c, index) {
+  return c.id ?? `${c.file}:${c.line}:${index + 1}`;
+}
+
+function threadNumbers(comments) {
+  const ids = new Map();
+  comments.forEach((c, k) => {
+    if (c.id != null) ids.set(`${c.file}\0${c.id}`, k);
+  });
+  const numbers = new Array(comments.length).fill(0);
+  for (let start = 0; start < comments.length; start++) {
+    if (numbers[start] !== 0) continue;
+    let k = start;
+    const chain = [];
+    while (numbers[k] === 0) {
+      numbers[k] = start + 1;
+      chain.push(k);
+      const c = comments[k];
+      const parent = c.reply != null ? ids.get(`${c.file}\0${c.reply}`) : undefined;
+      if (parent === undefined) {
+        numbers[k] = k + 1;
+        break;
+      }
+      k = parent;
+    }
+    for (const i of chain) numbers[i] = numbers[k];
+  }
+  return numbers;
+}
+
+function unionBox(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+}
+
+function growBox([x0, y0, x1, y1], pad) {
+  return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+
+function setSvgWindow(svg, [x0, y0, x1, y1]) {
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (![x0, y0, w, h].every(Number.isFinite) || w <= 0 || h <= 0) {
+    throw new Error("invalid comment window");
+  }
+  svg.setAttribute("viewBox", `${x0} ${y0} ${w} ${h}`);
+  svg.setAttribute("width", String(Math.ceil(w)));
+  svg.setAttribute("height", String(Math.ceil(h)));
+  const backdrop = svg.querySelector("rect.backdrop");
+  if (backdrop) {
+    backdrop.setAttribute("x", String(x0));
+    backdrop.setAttribute("y", String(y0));
+    backdrop.setAttribute("width", String(w));
+    backdrop.setAttribute("height", String(h));
+  }
+}
+
+function styleExportedMark(el, ink, fill) {
+  if (el.classList.contains("comment-point")) {
+    el.querySelector(".point-hit")?.remove();
+    const at = el.getAttribute("data-at");
+    if (at) el.setAttribute("transform", `translate(${at})`);
+    for (const p of el.querySelectorAll("path")) {
+      p.setAttribute("stroke", ink);
+      p.setAttribute("stroke-width", "2");
+      p.setAttribute("stroke-linecap", "round");
+      p.setAttribute("fill", "none");
+    }
+    for (const c of el.querySelectorAll("circle")) {
+      c.setAttribute("fill", ink);
+      c.setAttribute("stroke", "none");
+    }
+    return;
+  }
+  el.removeAttribute("vector-effect");
+  if (el.tagName === "text") {
+    el.setAttribute("fill", ink);
+    el.setAttribute("stroke", "none");
+  } else if (el.classList.contains("head")) {
+    el.setAttribute("fill", ink);
+    el.setAttribute("stroke", "none");
+  } else {
+    el.setAttribute("stroke", ink);
+    el.setAttribute("fill", el.classList.contains("fill") ? fill : "none");
+  }
+}
+
+/** Compose committed comment overlays onto an exported SVG when shell.commentSvg is absent. */
+async function fallbackCommentSvg(options) {
+  const svg = await levelSvg();
+  const level = doc.levels[current];
+  const comments = level.comments ?? [];
+  const wantedLayer = options.layer === "purple" ? "default" : options.layer;
+  const matched = [];
+  comments.forEach((c, index) => {
+    if (options.thread !== undefined && commentKey(c, index) !== options.thread) return;
+    if (wantedLayer !== undefined && (c.layer ?? "default") !== wantedLayer) return;
+    matched.push({ c, index });
+  });
+  if (options.thread !== undefined) {
+    if (matched.length === 0) throw new Error(`no comment matches ${options.thread}`);
+    if (matched.length > 1) throw new Error(`comment ${options.thread} has multiple matches`);
+  }
+  const crop = options.crop === "context";
+  const dark = isDark();
+  const paper = getComputedStyle(document.body).getPropertyValue("--drawing-background").trim() || (dark ? "#17191d" : "#ffffff");
+  const scale = level.scale;
+  const numbers = threadNumbers(comments);
+  const overlay = svgElement("g", { class: "comment-export-overlay" });
+  let region = null;
+
+  for (const { c, index } of matched) {
+    const ink = layerColor(c.layer, dark);
+    const fill = layerFill(c.layer, dark);
+    const sceneBounds = c.bounds ?? (c.origin ? marksBounds(c.marks, c.origin) : null);
+    const markBox = sceneBounds ? [sceneBounds[0] * scale, -sceneBounds[3] * scale, sceneBounds[2] * scale, -sceneBounds[1] * scale] : null;
+    let anchorPx = null;
+    if (crop || !markBox) {
+      const k = targetObject(doc, level.host, c.target);
+      const box = objectBox(k);
+      if (box) anchorPx = [box.x0, box.y0, box.x1, box.y1];
+      else if (c.origin && c.target && !c.target.startsWith("&")) {
+        const ax = c.origin[0] * scale, ay = -c.origin[1] * scale;
+        anchorPx = [ax, ay, ax, ay];
+      }
+    }
+    const primary = markBox ?? anchorPx;
+    if (!primary) continue;
+    if (anchorPx) region = unionBox(region, anchorPx);
+    region = unionBox(region, primary);
+
+    const g = svgElement("g", {
+      class: "comment",
+      "data-comment": commentKey(c, index),
+      "data-layer": c.layer ?? "default",
+      stroke: ink,
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      fill: "none",
+    });
+    if (c.origin) {
+      for (const mark of c.marks) {
+        for (const el of markElements(mark, c.origin, scale)) {
+          styleExportedMark(el, ink, fill);
+          g.append(el);
+        }
+      }
+    }
+    overlay.append(g);
+
+    const label = String(numbers[index]);
+    const bw = Math.max(18, label.length * 7 + 10);
+    const bh = 16;
+    const bx = primary[0];
+    const by = primary[1] - 12 - bh / 2;
+    const tag = svgElement("g", { class: "comment-number" });
+    tag.append(svgElement("rect", { x: bx, y: by, width: bw, height: bh, rx: "8", fill: ink, stroke: paper, "stroke-width": "1.5" }));
+    const num = svgElement("text", {
+      x: bx + bw / 2, y: by + bh / 2,
+      fill: "#ffffff", "font-size": "10", "font-weight": "700", "font-family": "system-ui, sans-serif",
+      "text-anchor": "middle", "dominant-baseline": "central", stroke: "none",
+    });
+    num.textContent = label;
+    tag.append(num);
+    overlay.append(tag);
+    region = unionBox(region, [bx, by, bx + bw, by + bh]);
+  }
+
+  if (!region) {
+    if (crop) throw new Error("the selected comment has no drawable marks or located anchor to crop");
+    return svg;
+  }
+  let windowBox = region;
+  if (!crop) {
+    const vb = (svg.getAttribute("viewBox") || "").split(/\s+/).map(Number);
+    if (vb.length === 4 && vb.every(Number.isFinite)) {
+      windowBox = unionBox(windowBox, [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]]);
+    }
+  }
+  setSvgWindow(svg, growBox(windowBox, crop ? 4 * scale : 4));
+  svg.append(overlay);
+  return svg;
+}
+
+/** The SVG of the level shown with committed comment overlays and optional context crop. */
+async function commentLevelSvg(options) {
+  if (typeof shell.commentSvg !== "function") return fallbackCommentSvg(options);
+  const level = doc.levels[current];
+  const filterLayer = options.layer === "purple" ? "default" : options.layer;
+  const request = {
+    level: level.title,
+    host: level.host,
+    dark: isDark(),
+    ...(options.thread !== undefined ? { id: options.thread } : {}),
+    ...(filterLayer !== undefined ? { layer: filterLayer } : {}),
+    ...(options.crop !== undefined ? { crop: options.crop } : {}),
+  };
+  const images = await shell.commentSvg(doc, request, previewShown());
+  const hit = Array.isArray(images)
+    ? (images.find((im) => im.host === level.host && im.level === level.title) ?? images[0])
+    : null;
+  if (!hit?.svg) {
+    if (options.thread !== undefined || options.crop !== undefined) {
+      throw new Error(options.thread ? `no comment matches ${options.thread}` : "No matching comment image.");
+    }
+    return levelSvg();
+  }
+  const parsed = new DOMParser().parseFromString(hit.svg, "image/svg+xml");
+  const svg = parsed.documentElement;
+  if (svg.nodeName !== "svg") throw new Error(m("No drawing is available for this level."));
+  // Core returns the bare base SVG without a backdrop when no comment had drawable marks.
+  if (!svg.querySelector("rect.backdrop")) return levelSvg();
+  if (!flylinesShown()) for (const el of svg.querySelectorAll("g.flyline")) el.remove();
+  await embeddedFonts(svg);
+  return svg;
+}
+
 /** The PNG of `svg`, drawn by the browser at PNG_SCALE times its size. */
 async function rasterize(svg) {
   const width = Number.parseFloat(svg.getAttribute("width")) || Number.parseFloat(svg.getAttribute("viewBox")?.split(/\s+/)[2]);
@@ -232,26 +459,35 @@ async function waitUntilLoaded() {
 }
 
 /** File > Export Image > Export SVG (`kind` "svg") or Export PNG ("png"). */
-export async function exportImage(kind) {
-  if (!shell.exportSvg || !shell.saveImage || busy || modal()) return;
+export async function exportImage(kind, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const includeComments = Boolean(opts.comments || opts.thread || opts.layer || opts.crop);
+  if (opts.thread === "" || opts.layer === ""
+      || (opts.crop !== undefined && (opts.crop !== "context" || !opts.thread))
+      || (opts.comments === false && (opts.thread || opts.layer || opts.crop))) {
+    throw new Error("Use a comment thread for a context crop and enable comment overlays.");
+  }
+  if ((!shell.exportSvg && !(includeComments && shell.commentSvg)) || !shell.saveImage || busy || modal()) return;
   const title = kind === "png" ? m("Export PNG") : m("Export SVG");
   busy = true;
   try {
     if (isLoading()) await waitUntilLoaded();
     if (modal()) return;
     if (!doc || !doc.levels[current]?.svg) {
+      if (includeComments) throw new Error(m("Open a netlist first."));
       await inform({ title, paragraphs: [m("Open a netlist first.")] });
       return;
     }
     note(m("Drawing the image…"), 0);
     const name = imageName(kind);
-    const svg = await levelSvg();
+    const svg = includeComments ? await commentLevelSvg(opts) : await levelSvg();
     const blob = kind === "png" ? await rasterize(svg)
       : new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(svg)}\n`], { type: "image/svg+xml" });
     const saved = await shell.saveImage(name, blob, kind);
     note(saved ? m`Exported ${saved}.` : "");
   } catch (error) {
     note("");
+    if (includeComments) throw error;
     await inform({ title, paragraphs: [m`Could not export the image: ${error.message || error}`] });
   } finally {
     busy = false;
