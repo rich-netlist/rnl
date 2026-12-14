@@ -70,7 +70,10 @@
     pout: '%p_out', pbias: '%p_bias', grp: '%amp_group' };
   var STYLES = ['bare', 'en', 'zh'];
   var FILES = { bare: 'ota5t-review-bare.sp', en: 'ota5t-review.sp', zh: 'ota5t-review-zh.sp', eda: 'ota5t-review-eda.sp' };
-  var PACKAGES = '; @USE-PACKAGE(name="eda-symbol", version="0.2"); @USE-PACKAGE(name="eda-style", version="0.2")';
+  var PACKAGES = [
+    '*   @USE-PACKAGE(name="eda-symbol", version="0.2");',
+    '*   @USE-PACKAGE(name="eda-style", version="0.2");'
+  ];
 
   /* The lines of the file as the panel shows them; r is what a line is about (devices and display objects, the notes of
      a statement as ov:…, the usage a statement makes as u:%name, or frame for one that makes none), dev a line of the
@@ -98,8 +101,13 @@
     add('h0', '* Five-transistor OTA');
     add('h1', '.model nch nmos level=1 vto=0.5 kp=100u lambda=0.05');
     add('h2', '.model pch pmos level=1 vto=-0.5 kp=100u lambda=0.05');
-    add('h3', '* @RNL(type="header") { ' + (k === 2 ? '@VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4"); @USE-ALIASES(name="alias-zh", version="0.4")' : '@VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4")') + (look === 'eda' ? PACKAGES : '') + '}', '', look === 'eda' ? { cls: 'is-diff' } : null);
-    add('h4', '.subckt ota5t inp inn out vdd vss vbias', 'P_INP P_INN P_OUT P_BIAS');
+    add('h3', '* @RNL(type="header") {');
+    add('h4', '*   @VERSION("0.4");');
+    add('h5', '*   @USE-PACKAGE(name="rnl-std-all", version="0.4");');
+    if (k === 2) add('h6', '*   @USE-ALIASES(name="alias-zh", version="0.4");');
+    if (look === 'eda') PACKAGES.forEach(function (t, i) { add('hp' + i, t, '', { cls: 'is-diff' }); });
+    add('h7', '* }');
+    add('h8', '.subckt ota5t inp inn out vdd vss vbias', 'P_INP P_INN P_OUT P_BIAS');
     dev('M1', 'M1 x    inp   tail vss nch W=2u L=0.5u');
     dev('M2', 'M2 out  inn   tail vss nch W=2u L=0.5u');
     dev('M3', 'M3 x    x     vdd  vdd pch W=4u L=0.5u');

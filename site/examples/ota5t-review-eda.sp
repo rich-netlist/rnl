@@ -1,7 +1,12 @@
 * Five-transistor OTA
 .model nch nmos level=1 vto=0.5 kp=100u lambda=0.05
 .model pch pmos level=1 vto=-0.5 kp=100u lambda=0.05
-* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="rnl-std-all", version="0.4"); @USE-PACKAGE(name="eda-symbol", version="0.2"); @USE-PACKAGE(name="eda-style", version="0.2")}
+* @RNL(type="header") {
+*   @VERSION("0.4");
+*   @USE-PACKAGE(name="rnl-std-all", version="0.4");
+*   @USE-PACKAGE(name="eda-symbol", version="0.2");
+*   @USE-PACKAGE(name="eda-style", version="0.2");
+* }
 .subckt ota5t inp inn out vdd vss vbias
 M1 x    inp   tail vss nch W=2u L=0.5u
 M2 out  inn   tail vss nch W=2u L=0.5u
