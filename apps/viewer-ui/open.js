@@ -10,17 +10,17 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 // only, in the context of its entry (visit-source.js), with the outline of the whole document.
 
 import { form, inform, modal } from "./dialog.js";
-import { sourceOpened } from "./pool.js";
+import { sourceClosed, sourceOpened } from "./pool.js";
 import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
 import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
-import { confirmLeave, pendingSave } from "./editor.js";
+import { confirmLeave, note, pendingSave, resetEditing } from "./editor.js";
 import { shell } from "./shell.js";
-import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
+import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setCurrent, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
 import { clearDrawing, fit, notice, showLevel, view } from "./drawing.js";
 import { renderHierarchy, rootPath } from "./hierarchy.js";
 import { setProblems } from "./panels.js";
-import { problemsToCome, renderDiagnostics } from "./problems.js";
-import { noteShown, shownUnchecked } from "./file-checks.js";
+import { clearDiagnostics, problemsToCome, renderDiagnostics } from "./problems.js";
+import { noteShown, shownUnchecked, stopChecking } from "./file-checks.js";
 import { startLevel, uncalledRoots } from "./roots.js";
 import { clearSelection, select } from "./selection.js";
 import { endPreview, previewKind, previewOnOpen, previewing, rebuildingConstraints, solve, solving } from "./solve.js";
@@ -271,6 +271,48 @@ export function adoptSource(source) {
 /** Whether a source is being read. */
 export function isLoading() {
   return loading || restoring > 0;
+}
+
+/**
+ * Close the currently open document and restore the initial "no file open" state.
+ * Confirms unsaved changes first unless `confirmed` is true; `beforeClose`, if given,
+ * runs after confirmation and may return false to cancel closing.
+ */
+export async function closeDocument({ confirmed = false, beforeClose = null } = {}) {
+  while (pendingSave) await pendingSave;
+  if (loading || restoring > 0 || solving() || modal()) return false;
+  const opened = lastSource;
+  const shown = doc;
+  if (!opened && !shown) return false;
+  const operation = beginOpenOperation();
+  if (!confirmed && !(await confirmLeave(m("close the file"), operation.signal))) return false;
+  if (operation.signal.aborted || loading || restoring > 0 || solving() || lastSource !== opened || doc !== shown) return false;
+  if (beforeClose && (await beforeClose()) === false) return false;
+  if (operation.signal.aborted || lastSource !== opened || doc !== shown) return false;
+  endPreview();
+  stopChecking();
+  lastSource = null;
+  resetBuffers(null);
+  setDoc(null);
+  setCurrent(0);
+  setExpanded(new Set(["0"]));
+  setViewCache(new Map());
+  resetEditing();
+  note("");
+  watchShown(null);
+  titleName(null);
+  $("search").value = "";
+  if ($("constraints-filter")) $("constraints-filter").value = "";
+  clearDrawing();
+  clearSource(m("No file is open."));
+  clearSelection();
+  setEnabled("descend-new-window", false);
+  renderHierarchy();
+  clearDiagnostics();
+  sourceClosed();
+  window.dispatchEvent(new Event("document-shown"));
+  window.dispatchEvent(new Event("open-finished"));
+  return true;
 }
 
 /**

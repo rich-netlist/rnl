@@ -29,10 +29,11 @@ let automatic = false;
 /** The name of a file of the document shown that changed and is still to be read again, once the page is free to. */
 let waiting = null;
 
-/** The files of the Document `d`, now shown, are those the shell is to look at. */
+/** The files of the Document `d`, now shown, are those the shell is to look at; null clears them. */
 export function watchShown(d) {
-  if (!shell.watchFiles || !d) return;
-  shell.watchFiles(d.files.map((f) => sourcePath(d, f)));
+  if (!d) waiting = null;
+  if (!shell.watchFiles) return;
+  shell.watchFiles(d ? d.files.map((f) => sourcePath(d, f)) : []);
 }
 
 /** Whether a file that changed on disk is read again at once (File › Reload Changed Files Automatically). */

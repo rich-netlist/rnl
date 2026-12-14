@@ -177,7 +177,7 @@ setDefaultFormats((source) => Object.fromEntries(formats.get(workspaceId(source)
  * or one of files that are not on a disk or among those the page was given. Paths are as the shell names the files
  * (source-path.js). The window event `comment-files-changed` follows each change.
  */
-export const commentFiles = () => foundWorkspace === workspaceId(currentSource()) ? found : NONE;
+export const commentFiles = () => doc && foundWorkspace === workspaceId(currentSource()) ? found : NONE;
 
 /** The netlist that `d`, a comment file shown, includes beside it, the one its name names first: `{ path, name }`, or null. */
 function netlistOf(d) {
@@ -261,6 +261,13 @@ window.addEventListener("document-shown", () => {
     const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
     // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
     watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
+  }
+  if (!doc) {
+    ++looks;
+    found = NONE;
+    foundWorkspace = null;
+    window.dispatchEvent(new Event("comment-files-changed"));
+    return;
   }
   refreshCommentFiles();
 });

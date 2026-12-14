@@ -101,8 +101,8 @@ function enter(scope, opened) {
  * go back to the user's own for a file of none, and bring them back for a file of one again.
  */
 export function displayFollows(path) {
-  if (!path || active?.has(path)) return;
-  const scope = [...scopes.values()].find((s) => s.keys.size && s.has(path)) || null;
+  if (path && active?.has(path)) return;
+  const scope = path ? [...scopes.values()].find((s) => s.keys.size && s.has(path)) || null : null;
   if (active && !scope) restoreOwn();
   active = null;
   if (scope) enter(scope, false);

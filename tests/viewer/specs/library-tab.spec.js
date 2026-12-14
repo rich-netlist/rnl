@@ -67,8 +67,10 @@ for (const platform of ["desktop", "web"]) {
     await expect(files(page).locator(".lib-toggle")).toHaveAttribute("aria-expanded", "false");
     await expect(files(page).locator(".pool-row")).toHaveCount(2);
     await files(page).locator(".lib-toggle").click();
-    await viewer.build(() => files(page).getByRole("button", { name: "Exclude drop.sp", exact: true }).click());
-    await expect(page.locator("#level-name")).toHaveText("01-rc-lowpass.sp");
+    await files(page).getByRole("button", { name: "Exclude drop.sp", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.viewer.doc)).toBeNull();
+    await expect(page.locator("#level-name")).toHaveText("");
+    await expect(page.locator("#empty")).toBeVisible();
     await expect(files(page).locator(".current")).toHaveCount(0);
     await builtin(page).locator(".lib-toggle").click();
     await expect(builtin(page).locator(".pool-badge")).toHaveText("read only");

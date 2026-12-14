@@ -98,6 +98,7 @@
   "Save As only saves the top-level netlist file. To save changes to an included file in place, use File › Save.": "Enregistrer sous n’enregistre que le fichier de netlist de premier niveau. Pour enregistrer sur place les modifications d’un fichier inclus, utilisez Fichier › Enregistrer.",
   "Changes Not Saved": "Modifications non enregistrées",
   "Don't Save": "Ne pas enregistrer",
+  "close the file": "fermer le fichier",
   "close the window": "fermer la fenêtre",
   "Back to {0}": "Retour à {0}",
   "Full Viewer": "Visionneuse complète",

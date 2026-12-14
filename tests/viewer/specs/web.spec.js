@@ -1798,7 +1798,7 @@ async function pasteText(page, text) {
   return opened(page, () => page.locator("dialog.dialog").getByRole("button", { name: "Load", exact: true }).click());
 }
 
-test("opened web files join Files once; Exclude keeps the root open and removes package lookup", async ({ page }) => {
+test("opened web files join Files once; Exclude closes the open root and removes package lookup", async ({ page }) => {
   await start(page);
   const pkg = { name: "custom.rnl", mimeType: "text/plain", buffer: Buffer.from(
     '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme-open", version="1.0") }\n@RNL { $acme = @DEFINE-STYLE(linewidth=1) {} }\n') };
@@ -1812,11 +1812,20 @@ test("opened web files join Files once; Exclude keeps the root open and removes 
   await page.locator("#tab-files").click();
   await opened(page, () => page.getByRole("button", { name: "Open custom.rnl", exact: true }).click());
   await page.locator("#tab-files").click();
-  const excluded = await opened(page, () => page.getByRole("button", { name: "Exclude custom.rnl", exact: true }).click());
-  expect(excluded.name).toBe("custom.rnl");
+  await page.getByRole("button", { name: "Exclude custom.rnl", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.viewer.doc)).toBeNull();
+  await expect(page.locator("#empty")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open custom.rnl", exact: true })).toHaveCount(0);
   const missing = await opened(page, () => page.getByRole("button", { name: "Open top.sp", exact: true }).click());
   expect(missing.diagnostics.some((d) => d.message.includes("acme-open 1.0 cannot be found"))).toBe(true);
+  // Excluding a non-current package file keeps top.sp open and rebuilds it without package lookup.
+  const restored = await opened(page, () => page.locator("#include-input").setInputFiles(pkg));
+  expect(restored.diagnostics.some((d) => d.message.includes("acme-open 1.0 cannot be found"))).toBe(false);
+  await page.locator("#tab-files").click();
+  const rebuilt = await opened(page, () => page.getByRole("button", { name: "Exclude custom.rnl", exact: true }).click());
+  expect(rebuilt.name).toBe("top.sp");
+  expect(rebuilt.diagnostics.some((d) => d.message.includes("acme-open 1.0 cannot be found"))).toBe(true);
+  await expect(page.getByRole("button", { name: "Open custom.rnl", exact: true })).toHaveCount(0);
 });
 
 test("temporary package is absent from include and USE-PACKAGE lookup; applied text survives switching", async ({ page }) => {

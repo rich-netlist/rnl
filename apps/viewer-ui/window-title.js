@@ -7,8 +7,7 @@ let name = null;
 let dirty = false;
 
 function show() {
-  if (name === null) return;
-  const title = `${dirty ? "● " : ""}${name} - RNL Viewer`;
+  const title = name === null ? "RNL Viewer" : `${dirty ? "● " : ""}${name} - RNL Viewer`;
   if (shell?.setTitle) shell.setTitle(title);
   else document.title = title;
 }
