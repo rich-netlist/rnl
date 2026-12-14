@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title><en>RNL tools · Rich Netlist</en></title>
-<meta name="description" content="<en>The Rich Netlist (RNL) viewers and command-line tools: open a SPICE or Spectre netlist in the browser, or download the desktop viewer and CLI for Windows, Linux and macOS.</en>">
+<meta name="description" content="<en>The Rich Netlist (RNL) viewers and command-line tools: open a SPICE or Spectre netlist in the browser, or download the desktop viewer, VS Code extension and CLI for Windows, Linux and macOS.</en>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="{{font-href}}">
@@ -30,6 +30,7 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10"/><path d="M18 10a6 6 0 0 1-6 6H8"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1.2-4.4L16 4.8l3.2 3.2L8.4 18.8z"/><path d="M13.8 7l3.2 3.2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4.5h16v11.5h-9l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/></symbol>
   <symbol id="i-solver" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M6.5 10v4.5a3 3 0 0 0 3 3H14"/><path d="M18 3v5M15.5 5.5h5"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></symbol>
@@ -82,8 +83,8 @@
       <div class="hero-copy">
         <p class="eyebrow"><span>RICH NETLIST · TOOLKIT</span><span class="chip chip-ok"><en>Edits text · solves</en></span></p>
         <h1 id="tools-title" class="tour-h1"><en>Tools</en></h1>
-        <p class="thesis"><en>Open a netlist in your browser, or download the viewer for Windows, Linux or macOS</en></p>
-        <p class="lead"><en>Two viewers draw SPICE and Spectre netlists with RNL records as schematics, edit their text, and solve layouts as a preview without changing your files. Use the web viewer in your browser, or install the desktop viewer to work directly with files on disk.</en></p>
+        <p class="thesis"><en>Open a netlist in your browser, download the desktop viewer, or install the VS Code extension</en></p>
+        <p class="lead"><en>The RNL viewers draw SPICE and Spectre netlists with RNL records as schematics, edit their text, support review comments, and solve layouts as a preview without changing your files. Use the web viewer in your browser, install the desktop viewer to work directly with files on disk, or add the VS Code extension to view schematics beside your editor.</en></p>
         <div class="cta">
           <a class="btn btn-primary" href="../viewer/" target="_blank" rel="noopener"><svg class="ico"><use href="#i-globe"/></svg><en>Open the web viewer</en></a>
           <a class="btn" href="#desktop"><svg class="ico"><use href="#i-download"/></svg><en>Download the desktop viewer</en></a>
@@ -93,7 +94,7 @@
         <div class="tb-main"><dt><en>Tool</en></dt><dd>RNL Viewer</dd></div>
         <div><dt><en>Reads</en></dt><dd><en>SPICE and Spectre netlists with RNL records</en></dd></div>
         <div><dt><en>Web</en></dt><dd><en>Modern browsers · nothing to install</en></dd></div>
-        <div><dt><en>Desktop</en></dt><dd><!--release--><span class="mono">{{viewer-version}}</span> · Windows 10/11 x64<!--/release--><!--linux-release--> · Linux x86_64<!--/linux-release--><!--macos-release--> · macOS arm64 / x86_64<!--/macos-release--><!--no-release--><en>Windows 10/11 x64 · coming soon</en><!--/no-release--></dd></div>
+        <div><dt><en>Desktop</en></dt><dd><!--release--><span class="mono">{{viewer-version}}</span> · Windows 10/11 x64<!--/release--><!--linux-release--> · Linux x86_64<!--/linux-release--><!--macos-release--> · macOS arm64 / x86_64<!--/macos-release--><!--vscode-release--> · VS Code<!--/vscode-release--><!--no-release--><en>Windows 10/11 x64 · coming soon</en><!--/no-release--></dd></div>
         <div><dt><en>Language</en></dt><dd>RNL 0.4</dd></div>
         <div><dt><en>License</en></dt><dd><en>MIT · fonts OFL-1.1</en></dd></div>
       </dl>
@@ -122,13 +123,13 @@
     <header class="sheet-head">
       <p class="sheet-no"><en>01 · Viewers</en></p>
       <h2><en>Open a netlist, see the schematic <span class="mk">Nothing is written until you save</span></en></h2>
-      <p class="lead"><en>Both viewers share one interface and one Rust core, drawing each circuit level beside the netlist text, diagnostics and hierarchy. Every panel, overlay and shortcut is documented in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md">viewer UI README</a>.</en></p>
+      <p class="lead"><en>Every viewer shares one interface and one Rust core, drawing each circuit level beside the netlist text, diagnostics and hierarchy. Every panel, overlay and shortcut is documented in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/viewer-ui/README.md">viewer UI README</a>.</en></p>
     </header>
 
     <div class="facts tools-facts four">
       <div class="fact">
         <h3><svg class="ico"><use href="#i-eye"/></svg><en>Inspect every level</en></h3>
-        <p><en>Pan and zoom each schematic level. Press <code>E</code> to open the selected subcircuit and <code>Ctrl+E</code> to go up to the parent level. Jump to any level directly from the instance tree or subcircuit index.</en></p>
+        <p><en>Pan and zoom each schematic level. Press <code>E</code> to open the selected subcircuit and <code>Ctrl+E</code> to go up to the parent level. Jump to any level from the hierarchy, or press <code>M</code> for Minimal Mode.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-link"/></svg><en>Drawing and text, linked</en></h3>
@@ -136,27 +137,27 @@
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-pencil"/></svg><en>Edit, apply, save</en></h3>
-        <p><en>Press <code>Ctrl+Q</code> to edit the netlist in place. Press <code>Ctrl+Enter</code> to apply your changes and redraw the schematic. Save with <code>Ctrl+S</code>: the desktop viewer writes back to disk, and the web viewer downloads the file.</en></p>
+        <p><en>Press <code>Ctrl+Q</code> to edit the netlist in place, <code>Ctrl+Enter</code> to apply and redraw, or <code>Ctrl+Shift+Backspace</code> to discard pending edits. Save with <code>Ctrl+S</code>: the desktop and VS Code viewers write to disk, and the web viewer downloads the file.</en></p>
       </div>
       <div class="fact" id="solve">
         <h3><svg class="ico"><use href="#i-solver"/></svg><en>Solve</en></h3>
-        <p><en>Press <code>F9</code> to place components that have no position yet and route their nets. The result appears as a preview without changing your files, and either viewer can save a solved copy. Settings are in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs.</en></p>
+        <p><en>Press <code>F9</code> to place components that have no position yet and route their nets. The result appears as a preview without changing your files, and every viewer can save a solved copy (<code>Ctrl+Shift+S</code>). Settings are in the <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md">desktop</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/web/README.md#solving-in-the-browser">web</a> READMEs.</en></p>
       </div>
       <div class="fact">
-        <h3><svg class="ico"><use href="#i-layers"/></svg><en>Structures at a glance</en></h3>
-        <p><en>Press <code>Ctrl+R</code> to show or hide frames for declared structures, such as a differential pair or current mirror, with their roles labeled. The Usage panel (<code>5</code>) groups them by definition, giving each usage its own color and visibility checkbox.</en></p>
+        <h3><svg class="ico"><use href="#i-layers"/></svg><en>Structures and currents</en></h3>
+        <p><en>Press <code>Ctrl+R</code> to show or hide frames for declared structures, such as a differential pair or current mirror, with their roles labeled; the Usage panel (<code>5</code>) groups them by definition. Press <code>Shift+R</code> to toggle current-direction arrows independently.</en></p>
       </div>
       <div class="fact">
-        <h3><svg class="ico"><use href="#i-arrow"/></svg><en>Current directions</en></h3>
-        <p><en>Press <code>Shift+R</code> to draw arrows for the current directions declared in RNL records. They are off by default and toggle independently of usage frames. The viewer remembers your choice.</en></p>
+        <h3><svg class="ico"><use href="#i-chat"/></svg><en>Review with comments</en></h3>
+        <p><en>Comments are written into a comment file beside the netlist by default, or into the netlist itself, and draw nothing of the circuit. Press <code>C</code> to comment on the selection, or draw a rectangle (<code>R</code>), an arrow (<code>A</code>) or a point (<code>P</code>) on the schematic. The Comments panel (<code>8</code>) lists threads to reply to, resolve, edit or delete.</en></p>
       </div>
       <div class="fact">
         <h3><svg class="ico"><use href="#i-check"/></svg><en>Check the wiring</en></h3>
         <p><en>Press <code>L</code> to show flylines: thin dashed lines linking parts of a net not yet joined by a wire. Press <code>N</code> to show each net’s name on the drawing. Hover over any instance or net to see its name.</en></p>
       </div>
       <div class="fact">
-        <h3><svg class="ico"><use href="#i-list"/></svg><en>Seven side panels, one key each</en></h3>
-        <p><en>Press <code>1</code> to <code>7</code> to open the seven side panels: Library, Netlist, Hierarchy, Symbol, Usage, Not drawn and Solve. Any of these keys also expands the side panel if it is collapsed.</en></p>
+        <h3><svg class="ico"><use href="#i-list"/></svg><en>Eight side panels, one key each</en></h3>
+        <p><en>Press <code>1</code> to <code>8</code> to open the eight side panels: Library, Netlist, Hierarchy, Symbol, Usage, Not drawn, Solve and Comments. Any of these keys also expands the side panel if it is collapsed.</en></p>
       </div>
     </div>
   </div>
@@ -179,7 +180,7 @@
 
     <h3 class="sub-h"><en>Try a sample</en></h3>
     <ol class="tour-map samples">
-      <li><a href="../viewer/?url=samples/site/cases/{{viewer-tour}}" target="_blank" rel="noopener"><span class="n">01</span><b><en ctx=sample>Five-transistor OTA with bias</en></b><span><en>An interactive viewer tour: notes on the schematic walk through usages, current directions, subcircuit navigation, flylines, net names, side panels 1–7, Solve and Constraints.</en></span></a></li>
+      <li><a href="../viewer/?url=samples/site/cases/{{viewer-tour}}" target="_blank" rel="noopener"><span class="n">01</span><b><en ctx=sample>Five-transistor OTA with bias</en></b><span><en>An interactive viewer tour: notes on the schematic walk through usages, current directions, subcircuit navigation, flylines, net names, side panels 1–8 (including Comments), Solve and Constraints.</en></span></a></li>
     </ol>
     <p class="samples-more"><en>For more circuits, see the <a href="gallery.html">circuit gallery</a>.</en></p>
 
@@ -299,6 +300,21 @@
       </ul>
     </div>
 <!--/packages-release-->
+<!--vscode-release-->
+    <div class="panel dl" id="vscode">
+      <div class="ph"><svg class="ico"><use href="#i-term"/></svg><span class="ph-title">RNL Viewer {{viewer-version}} · <en>VS Code extension</en></span><span class="ph-right"><a class="chip" href="https://github.com/rich-netlist/rnl/blob/main/apps/vscode/README.md"><en>Extension README</en></a></span></div>
+      <ul class="dl-list">
+        <li>
+          <a class="dl-file" href="https://github.com/rich-netlist/rnl/releases/download/{{viewer-tag}}/RNL-Viewer-{{viewer-version}}-vscode.vsix"><svg class="ico"><use href="#i-download"/></svg><span><b><en>RNL Viewer for VS Code</en></b><code>RNL-Viewer-{{viewer-version}}-vscode.vsix</code></span></a>
+          <p><en>Open a netlist and its schematic side by side in VS Code and compatible editors; the drawing redraws when the file changes on disk. Universal VSIX with the public packages bundled offline. Choose <b>Extensions: Install from VSIX…</b> or run <code>code --install-extension RNL-Viewer-{{viewer-version}}-vscode.vsix</code>.</en></p>
+        </li>
+      </ul>
+    </div>
+<!--/vscode-release-->
+<!--serve-release-->
+    <h3 class="sub-h" id="serve"><en>Viewer in an agent’s browser panel</en></h3>
+    <p><en>See the schematic beside your chat. Start the desktop viewer with <code>--serve --no-browser --reload-on-change</code> and the absolute path to your netlist, then open the first address it prints in the agent’s browser panel; the drawing follows changes on disk. Use <code>rnl-viewer</code> with the Windows installer or Debian package, the executable inside the macOS app, or the Linux AppImage itself; on older or headless Linux, run <code>rnl-viewer-local</code> with the same options and omit <code>--serve</code>. Add <code>--agent-control</code> to let an agent run viewer commands from a shell, or <code>--minimal</code> to start in Minimal Mode; see <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md#serve-mode">Serve mode</a> and <a href="https://github.com/rich-netlist/rnl/blob/main/apps/desktop/README.md#agent-control-in-the-desktop-window">Agent control</a>.</en></p>
+<!--/serve-release-->
 
 <!--no-release-->
     <div class="panel dl dl-soon">
@@ -392,6 +408,7 @@
       <span class="lbl"><en>App shells</en></span>
       <a class="chip" href="#web"><svg class="ico"><use href="#i-globe"/></svg><en>Web viewer · WebAssembly</en></a>
       <a class="chip" href="#desktop"><svg class="ico"><use href="#i-monitor"/></svg><en>Desktop viewer · Tauri 2</en></a>
+      <!--vscode-release--><a class="chip" href="#vscode"><svg class="ico"><use href="#i-term"/></svg><en>VS Code extension</en></a><!--/vscode-release-->
       <span class="chip"><svg class="ico"><use href="#i-phone"/></svg><en>Mobile browsers</en></span>
     </div>
   </div>

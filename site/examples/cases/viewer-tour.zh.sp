@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{返回上一层}\\按 \textbf{Ctrl+E} 或 \textbf{Backspace}\\回到上级原理图", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{查看本层}\\按 \textbf{4}：查看符号\\按 \textbf{Ctrl+R} / \textbf{Shift+R}：用例与电流方向", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:90ab158d4bc684cb.1c63ae7e763c927d", numbering="cbdf9cd72063f79c") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:90ab158d4bc684cb.f23bccf49b6a93ef", circuit="d8f2ee19e5887167", numbering="cbdf9cd72063f79c") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -94,9 +94,9 @@ CL out vss 1p
 *   #XBIAS::position @TEXT("\textbf{飞线}\\按 \textbf{L}：显示飞线\\以虚线连起 vbias、vdd、vss", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #CL::position @TEXT("\textbf{网络}\\按 \textbf{N}：显示网络名（或悬停查看）\\点击导线或引脚以高亮所在网络", dx=5, dy=1, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{求解与约束}\\按 \textbf{7} > 约束：点击任一项框选对象\\按 \textbf{F9}：预览求解布局", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
-*   #M5::position @TEXT("\textbf{侧边栏（1-7 键）：}1 资源库 | 2 网表 | 3 层级 | 4 符号 | 5 用例 | 6 未绘制 | 7 求解\\全部快捷键：\textbf{帮助 > 键盘快捷键}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
+*   #M5::position @TEXT("\textbf{侧边栏（1-8 键）：}1 资源库 | 2 网表 | 3 层级 | 4 符号 | 5 用例 | 6 未绘制 | 7 求解 | 8 评论\\评论：\textbf{C} / \textbf{R} / \textbf{A} / \textbf{P}  ·  极简模式：\textbf{M}  ·  全部快捷键：\textbf{帮助 > 键盘快捷键}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:887d585f78ace9b6.1b274615ad8f2e23", numbering="a85e5665946499dd") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:59fc23cfa3b60c37.4ba2ac937ebd3bc7", circuit="b74f26b2ecb2aa32", numbering="5713e2fb1226f970") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

@@ -4,7 +4,7 @@ Copyright 2026 many-question and the contributors of the RNL project, <https://g
 
 | Files | Licence | Why |
 | --- | --- | --- |
-| `SKILL.md`, `references/tools.md`, `LICENSE.md` | [MIT](LICENSES/MIT.txt) | The project's default, for code, configuration and the documents that describe the tools |
+| `SKILL.md`, `references/tools.md`, `references/comments.md`, `references/good-drawings.md`, `LICENSE.md` | [MIT](LICENSES/MIT.txt) | The project's default, for code, configuration and the documents that describe the tools |
 | `references/language.md` | [CC-BY-4.0](LICENSES/CC-BY-4.0.txt) | The short version of the language standard, whose text is under CC-BY-4.0. Reuse it with attribution: "RNL language standard 0.4, the RNL project, <https://github.com/rich-netlist/rnl>", and say what you changed |
 | `references/packages.md`, `examples/*` | [CC0-1.0](LICENSES/CC0-1.0.txt) | Data: written from the standard packages, which are CC0-1.0, and examples in the manner of the project's examples and test corpora |
 

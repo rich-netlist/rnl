@@ -21,7 +21,7 @@
 .agents-page .dl-list p a code { color: var(--signal); }
 
 @media (max-width: 860px) {
-  .cmd-grid, .agents-page .tools-four { grid-template-columns: 1fr; }
+  .cmd-grid, .agents-page .tools-four { grid-template-columns: minmax(0, 1fr); }
   .agent-box { flex-direction: column; }
 }
 

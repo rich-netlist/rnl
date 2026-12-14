@@ -117,7 +117,7 @@
   "Packages": "パッケージ",
   "How every symbol is drawn, and the text that defines it": "すべてのシンボルの描画結果と定義の原文",
   "Tools": "ツール",
-  "The web and desktop viewers, and the whole toolchain": "Webビューア、デスクトップビューア、およびツールチェーン全体",
+  "The web, desktop and VS Code viewers, the CLI and the whole toolchain": "Webビューア、デスクトップビューア、VS Codeビューア、CLI、およびツールチェーン全体",
   "For agents": "エージェント向け",
   "The skill package, llms.txt and how to use them": "スキルパッケージ、llms.txtとその使い方",
   "Sources": "出典・資料",
@@ -127,7 +127,7 @@
   "the gallery": "パッケージギャラリー",
   ", every symbol as drawn and the text that defines it": "（描画されたすべてのシンボルと定義の原文）",
   "Tools:": "ツール：",
-  "the web and desktop viewers": "Webビューアとデスクトップビューア",
+  "the web, desktop and VS Code viewers": "Webビューア、デスクトップビューア、VS Codeビューア",
   "Roadmap:": "ロードマップ：",
   "; the runtime and layout solver live in <code>crates/</code> in this repository": "、ランタイムとレイアウトソルバーはこのリポジトリの<code>crates/</code>にあります",
   "The circuit source file for the AI era": "AI時代の回路ソースファイル",
@@ -239,6 +239,6 @@
   "Early syntax draft (superseded by the language standards that followed; kept in the Git history):": "初期構文草案（後続の言語標準により置き換え済み、Git履歴に保存）：",
   "Current language: <a href=\"spec/0.4/\">language standard 0.4</a> (<code>spec/rnl-0.4.md</code>, also as PDF and Markdown downloads); this site’s <a href=\"language.html\">language tour</a> follows it": "現在の言語：<a href=\"spec/0.4/\">言語標準 0.4</a>（<code>spec/rnl-0.4.md</code>、PDFおよびMarkdownのダウンロードも可能）。本サイトの<a href=\"language.html\">言語ツアー</a>もこれに準拠しています",
   "Language standard 0.4; <a href=\"tools.html\">a preview toolkit</a>; a solver for automatic layout": "言語標準 0.4、<a href=\"tools.html\">プレビュー版ツールキット</a>、自動レイアウトのためのソルバー",
-  "The language is released as standard 0.4; <a href=\"tools.html\">the web and desktop viewers</a> read, draw and edit netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.": "言語は言語標準0.4としてリリースされ、<a href=\"tools.html\">Webビューアとデスクトップビューア</a>でネットリストの読み込み・描画・編集が行えます。ソルバーは、ファイルで位置が指定されていないオブジェクトを配置します。以下は直近のリリース済みマイルストーンであり、タイムライン全体にはすべてのリリース済みマイルストーンが掲載されています。",
-  "For viewing schematics and editing netlist text, yes: the <a href=\"tools.html\">viewers</a> open netlists with RNL in the browser or on Windows, Linux and macOS, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in the web and desktop viewers shows the result in the window. Drag-and-drop editing is not yet available.": "回路図の閲覧とネットリストのテキスト編集については今すぐ使えます。<a href=\"tools.html\">ビューア</a>を使ってブラウザまたはWindows、Linux、macOS上でRNL付きネットリストを開き、配置済みオブジェクトを描画したり、テキストを編集して再描画したりできます。位置のないオブジェクトはソルバーが配置します。<code>rnl solve</code>は求解したファイルを書き出し、Webビューアとデスクトップビューアの［求解］（F9）は結果をウィンドウに表示します。ドラッグ＆ドロップによる編集にはまだ対応していません。"
+  "The language is released as standard 0.4; <a href=\"tools.html\">the web, desktop and VS Code viewers</a> read, draw, edit and review netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.": "言語は言語標準0.4としてリリースされ、<a href=\"tools.html\">Webビューア、デスクトップビューア、VS Codeビューア</a>でネットリストの読み込み・描画・編集・レビューが行えます。ソルバーは、ファイルで位置が指定されていないオブジェクトを配置します。以下は直近のリリース済みマイルストーンであり、タイムライン全体にはすべてのリリース済みマイルストーンが掲載されています。",
+  "For viewing schematics, reviewing with comments and editing netlist text, yes: the <a href=\"tools.html\">viewers</a> open netlists in the browser, on Windows, Linux and macOS, or in VS Code, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in every viewer shows the result in the window. Drag-and-drop editing is not yet available.": "回路図の閲覧、コメントによるレビュー、ネットリストのテキスト編集については今すぐ使えます。<a href=\"tools.html\">ビューア</a>を使ってブラウザ、Windows・Linux・macOS、またはVS Code上でネットリストを開き、配置済みオブジェクトを描画したり、テキストを編集して再描画したりできます。位置のないオブジェクトはソルバーが配置します。<code>rnl solve</code>は求解したファイルを書き出し、各ビューアの［求解］（F9）は結果をウィンドウに表示します。ドラッグ＆ドロップによる編集にはまだ対応していません。"
 }

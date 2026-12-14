@@ -26,14 +26,17 @@ a release candidate's, does not count), or from --viewer-version. The parts of a
 as 0.1.0) and {{viewer-tag}} (viewer-v0.1.0) filled in; the parts between <!--no-release--> and
 <!--/no-release--> are kept when there is none. The build checks that these blocks close and do not
 nest, and that the fields are only used in <!--release-->, <!--linux-release-->, <!--macos-release-->,
-<!--packages-release-->, <!--local-release--> or <!--local-packages-release--> blocks.
+<!--packages-release-->, <!--local-release-->, <!--local-packages-release-->, <!--vscode-release--> or
+<!--serve-release--> blocks.
 Linux download blocks are kept only when the selected tag contains tauri.linux.conf.json with both
 Linux bundle targets; <!--no-linux-release--> is kept otherwise, including for older Windows-only tags.
 The <!--packages-release--> block, the downloads with the public packages, is kept only when the selected tag has
 scripts/bundle_packages.py, which the release that carries them runs. The <!--local-release--> blocks, the local
 viewer for older Linux among the Linux downloads, are kept only when the Linux ones are and the selected tag has
 apps/local/ci/package.sh, which packs it; the <!--local-packages-release--> block, the local viewer with the public
-packages, only when they are and that script makes that archive.
+packages, only when they are and that script makes that archive. The <!--vscode-release--> blocks are kept only
+when the selected tag has apps/vscode/package.json and its viewer-release workflow packages the VSIX; the
+<!--serve-release--> block is kept only when the selected tag has apps/desktop/src/serve.rs.
 
 Output (site/dist/ by default, ignored by Git), for each page in PAGES:
     zh/index.html, zh/language.html, zh/tools.html, zh/packages.html, zh/assets/, zh/*-standalone.html   Chinese
@@ -142,8 +145,8 @@ VIEWER_TAG = re.compile(r"viewer-v(\d+)\.(\d+)\.(\d+)")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 # The parts of a page kept with a release of the desktop viewer, or without one, and the fields
 # filled in from the release.
-RELEASE = re.compile(r"<!--((?:no-)?(?:(?:linux|macos|packages|local|local-packages)-)?release)-->(.*?)<!--/\1-->", re.S)
-RELEASE_MARK = re.compile(r"<!--/?(?:no-)?(?:(?:linux|macos|packages|local|local-packages)-)?release-->")
+RELEASE = re.compile(r"<!--((?:no-)?(?:(?:linux|macos|packages|local|local-packages|vscode|serve)-)?release)-->(.*?)<!--/\1-->", re.S)
+RELEASE_MARK = re.compile(r"<!--/?(?:no-)?(?:(?:linux|macos|packages|local|local-packages|vscode|serve)-)?release-->")
 FIELD = re.compile(r"\{\{(viewer-[a-z-]+)\}\}")
 FIELDS = ("viewer-version", "viewer-tag")
 TIMELINE = "{{timeline}}"
@@ -373,7 +376,8 @@ def check_release(text, name):
             errors.append("%s:%d: {{%s}} is not a field; the fields are %s"
                           % (name, line_of(text, m.start()), m.group(1), ", ".join("{{%s}}" % f for f in FIELDS)))
     kept = RELEASE.sub(lambda m: blank(m) if m.group(1) in ("release", "linux-release", "macos-release", "packages-release",
-                                                             "local-release", "local-packages-release") else m.group(0), text)
+                                                             "local-release", "local-packages-release", "vscode-release",
+                                                             "serve-release") else m.group(0), text)
     for m in FIELD.finditer(kept):
         if m.group(1) == "viewer-tour":
             continue
@@ -381,7 +385,8 @@ def check_release(text, name):
     return errors
 
 
-def release(text, version, linux=False, macos=False, packages=False, local=False, local_packages=False):
+def release(text, version, linux=False, macos=False, packages=False, local=False, local_packages=False,
+            vscode=False, serve=False):
     """Keep the release blocks that apply to `version`, None for no release, with the fields filled in."""
     with_release = version is not None
     local = with_release and linux and local
@@ -391,7 +396,9 @@ def release(text, version, linux=False, macos=False, packages=False, local=False
                "macos-release": with_release and macos, "no-macos-release": not (with_release and macos),
                "packages-release": with_release and packages, "no-packages-release": not (with_release and packages),
                "local-release": local, "no-local-release": not local,
-               "local-packages-release": local_packages, "no-local-packages-release": not local_packages}
+               "local-packages-release": local_packages, "no-local-packages-release": not local_packages,
+               "vscode-release": with_release and vscode, "no-vscode-release": not (with_release and vscode),
+               "serve-release": with_release and serve, "no-serve-release": not (with_release and serve)}
     text = RELEASE.sub(lambda m: m.group(2) if enabled[m.group(1)] else "", text)
     if not with_release:
         return text
@@ -566,6 +573,34 @@ def has_local_packages_release(version):
         script = subprocess.run(["git", "show", f"viewer-v{version}:apps/local/ci/package.sh"],
                                 cwd=ROOT, capture_output=True, text=True, check=True)
         return "-with-packages.tar.gz" in script.stdout
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def has_vscode_release(version):
+    """Older tags must not acquire a link to the VS Code extension, which was never built for them: only a tag
+    that has apps/vscode/package.json and whose viewer-release workflow packages the VSIX has it."""
+    if version is None:
+        return False
+    try:
+        subprocess.run(["git", "cat-file", "-e", f"viewer-v{version}:apps/vscode/package.json"],
+                       cwd=ROOT, capture_output=True, check=True)
+        workflow = subprocess.run(["git", "show", f"viewer-v{version}:.github/workflows/viewer-release.yml"],
+                                  cwd=ROOT, capture_output=True, text=True, check=True)
+        return "-vscode.vsix" in workflow.stdout
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def has_serve_release(version):
+    """Older tags must not advertise desktop serve mode, which was added after 0.6.4: only a tag that has
+    apps/desktop/src/serve.rs has it."""
+    if version is None:
+        return False
+    try:
+        subprocess.run(["git", "cat-file", "-e", f"viewer-v{version}:apps/desktop/src/serve.rs"],
+                       cwd=ROOT, capture_output=True, check=True)
+        return True
     except (OSError, subprocess.CalledProcessError):
         return False
 
@@ -933,7 +968,8 @@ def coverage(files, code):
     return found
 
 
-def build_language(files, index, version, linux=False, macos=False, packages=False, local=False, local_packages=False):
+def build_language(files, index, version, linux=False, macos=False, packages=False, local=False, local_packages=False,
+                   vscode=False, serve=False):
     """Return {relative path: text} for one language, including the standalone pages. Both kinds
     of release block are checked for Chinese before the ones that do not apply are dropped. A page
     less translated than site_i18n.SHOWN_IN_ENGLISH_BELOW is shown in English, with the scripts only
@@ -965,7 +1001,7 @@ def build_language(files, index, version, linux=False, macos=False, packages=Fal
         errors += check_leaks(text, "%s (%s)" % (path, code), code)
     if errors:
         raise BuildError("\n".join(errors))
-    out = {path: release(text, version, linux, macos, packages, local, local_packages) for path, text in out.items()}
+    out = {path: release(text, version, linux, macos, packages, local, local_packages, vscode, serve) for path, text in out.items()}
     for page, single in PAGES.items():
         out[page] = out[page].replace("<!doctype html>\n", "<!doctype html>\n" + NOTICE, 1)
         if single:
@@ -1127,10 +1163,12 @@ def build(version=None, incubating=False, online=False):
     packages = has_packages_release(version)
     local = has_local_release(version)
     local_packages = has_local_packages_release(version)
+    vscode = has_vscode_release(version)
+    serve = has_serve_release(version)
     for index, (code, prefix) in enumerate(LANGS):
         if code not in I18N.published and not incubating:
             continue
-        for path, text in build_language(files, index, version, linux, macos, packages, local, local_packages).items():
+        for path, text in build_language(files, index, version, linux, macos, packages, local, local_packages, vscode, serve).items():
             result[prefix + path] = text
         # Brand images are copied verbatim; only prose and scripts need localization.
         for path in sorted((SRC / "assets").rglob("*")):

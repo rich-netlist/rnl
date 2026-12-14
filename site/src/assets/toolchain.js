@@ -51,7 +51,7 @@
         '<en>Same input and same work budget give exactly the same result</en>'
       ],
       form: '<en>rnl-solver (pure Rust, compiles to WASM)</en>',
-      st: ['chip chip-ok', '<en>In the CLI and both viewers</en>']
+      st: ['chip chip-ok', '<en>In the CLI and the viewers</en>']
     },
     render: {
       nm: '<en>Renderer</en>', sub: 'Renderer',
@@ -74,7 +74,7 @@
         '<en>Edit the text and draw it again on Apply; a file is written only on Save, which on the web is a download</en>',
         '<en>No built-in component library; symbols come from the standard package and RNL libraries</en>'
       ],
-      form: '<en>apps/web and apps/desktop, sharing the page apps/viewer-ui</en>',
+      form: '<en>apps/web, apps/desktop, apps/local and apps/vscode, sharing apps/viewer-ui</en>',
       st: ['chip chip-ok', '<en>Since 0.1 · edits and solves</en>']
     },
     editor: {

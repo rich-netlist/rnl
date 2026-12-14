@@ -122,6 +122,10 @@ needs the original release approval. A new version needs a new reviewed tag and 
 
 ## Other lines
 
+RNL 0.4 revision 3 was released on 2026-12-13. Core 0.6.6 was released on 2026-12-13
+and `@rich-netlist/runtime@0.6.6` on 2026-12-13 with the npm dist-tag `latest`.
+Viewer 0.6.5 was released on 2026-12-13, including the universal VS Code extension.
+
 Viewer publication retains `--latest=false` and its own release notes. Standard publication
 also uses `--latest=false` with its existing `spec-*` tags and files. To download a Viewer,
 select its latest `viewer-v*` release rather than the repository's latest endpoint. The

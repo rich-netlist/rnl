@@ -36,7 +36,7 @@ Mb vbias vbias vss vss nch W=8u L=1u
 *   #Rref::position @TEXT("\textbf{親レベルへ戻る}\\\textbf{Ctrl+E} または \textbf{Backspace}\\で上位階層へ戻る", dx=10, dy=2, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #Mb::position @TEXT("\textbf{この階層を確認}\\\textbf{4}: シンボルを表示\\\textbf{Ctrl+R} / \textbf{Shift+R}: 適用と電流方向", dx=10, dy=-1, halign="start", valign="middle") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:4f6b7f93b826b094.d37671b8bc861f44", numbering="efebe197e4bd0a59") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:4f6b7f93b826b094.a5e1dfc145e79155", circuit="d8f2ee19e5887167", numbering="efebe197e4bd0a59") {
 *   %ground_stub_Mb_s = $GROUND_STUB @ATTACH(gap=3) #Mb::s;
 *   %supply_stub_Rref_p = $SUPPLY_STUB @ATTACH(gap=3) #Rref::p;
 *   %rt1 = (0, 5);
@@ -94,9 +94,9 @@ CL out vss 1p
 *   #XBIAS::position @TEXT("\textbf{フライライン}\\\textbf{L}: フライラインを表示\\未配線ネット (vbias, vdd, vss)", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
 *   #CL::position @TEXT("\textbf{ネット}\\\textbf{N}: ネット名を表示（ホバーでも表示）\\配線やピンをクリックしてネットを強調", dx=5, dy=1, halign="start", valign="middle") => @SET-STYLE $guide;
 *   #M5::position @TEXT("\textbf{求解と制約}\\\textbf{7} > 制約: クリックで対象を枠表示\\\textbf{F9}: プレビューとして求解", dx=0, dy=-10, halign="middle", valign="top") => @SET-STYLE $guide;
-*   #M5::position @TEXT("\textbf{サイドパネル (1-7):} 1 ライブラリ | 2 ネットリスト | 3 階層 | 4 シンボル\\5 適用オブジェクト | 6 未描画 | 7 求解  -  \textbf{ヘルプ > キーボードショートカット}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
+*   #M5::position @TEXT("\textbf{サイドパネル (1-8):} 1 ライブラリ | 2 ネットリスト | 3 階層 | 4 シンボル\\5 適用オブジェクト | 6 未描画 | 7 求解 | 8 コメント\\コメント: \textbf{C}/\textbf{R}/\textbf{A}/\textbf{P}  ·  ミニマルモード: \textbf{M}  ·  \textbf{ヘルプ > キーボードショートカット}", dx=0, dy=-17, halign="middle", valign="top") => @SET-STYLE $guide
 * }
-* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:26ff87e8848130cb.c8e7cbd715d9ad71", numbering="e79a71b3f5379c69") {
+* @RNL(type="generated", priority="high", author="rnl-solver 0.1", hash="sig2:7e4380b74d3be410.394f88c9f3fdb9af", circuit="b74f26b2ecb2aa32", numbering="6310c1013e3668f6") {
 *   %ground_stub_XBIAS_vss = $GROUND_STUB @ATTACH(gap=3) #XBIAS::vss;
 *   %ground_stub_M5_s = $GROUND_STUB @ATTACH(gap=3) #M5::s;
 *   %ground_stub_CL_n = $GROUND_STUB @ATTACH(gap=3) #CL::n;

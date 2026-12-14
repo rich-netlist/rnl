@@ -613,7 +613,7 @@ M5 tail vbias vss vss nch W=4u L=1u
     <header class="sheet-head">
       <p class="sheet-no"><en>06 · Status</en></p>
       <h2><en>Where things stand</en></h2>
-      <p class="lead"><en>The language is released as standard 0.4; <a href="tools.html">the web and desktop viewers</a> read, draw and edit netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.</en></p>
+      <p class="lead"><en>The language is released as standard 0.4; <a href="tools.html">the web, desktop and VS Code viewers</a> read, draw, edit and review netlists, and the solver places the objects a file leaves without a position. Below are the latest released milestones; the full timeline lists every released milestone.</en></p>
     </header>
     <div class="status-grid">
       <ol class="tl">
@@ -651,7 +651,7 @@ M5 tail vbias vss vss nch W=4u L=1u
         </details>
         <details>
           <summary><en>Can I use it now?</en><svg class="ico"><use href="#i-next"/></svg></summary>
-          <p><en>For viewing schematics and editing netlist text, yes: the <a href="tools.html">viewers</a> open netlists with RNL in the browser or on Windows, Linux and macOS, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in the web and desktop viewers shows the result in the window. Drag-and-drop editing is not yet available.</en></p>
+          <p><en>For viewing schematics, reviewing with comments and editing netlist text, yes: the <a href="tools.html">viewers</a> open netlists in the browser, on Windows, Linux and macOS, or in VS Code, draw placed objects, and let you edit the text and re-render. Objects without a position are placed by the solver: <code>rnl solve</code> writes the solved files, and Solve (F9) in every viewer shows the result in the window. Drag-and-drop editing is not yet available.</en></p>
         </details>
       </div>
     </div>
@@ -669,7 +669,7 @@ M5 tail vbias vss vss nch W=4u L=1u
       <li><a href="language.html"><span class="n">→</span><b><en>Language tour</en></b><span><en>What the language looks like, nine sections and a few examples, all hands-on</en></span></a></li>
       <li><a href="{{spec-root}}"><span class="n">→</span><b><en>Standard</en></b><span><en>The formal text, with a short guide and the principles</en></span></a></li>
       <li><a href="packages.html"><span class="n">→</span><b><en>Packages</en></b><span><en>How every symbol is drawn, and the text that defines it</en></span></a></li>
-      <li><a href="tools.html"><span class="n">→</span><b><en>Tools</en></b><span><en>The web and desktop viewers, and the whole toolchain</en></span></a></li>
+      <li><a href="tools.html"><span class="n">→</span><b><en>Tools</en></b><span><en>The web, desktop and VS Code viewers, the CLI and the whole toolchain</en></span></a></li>
       <li><a href="agents.html"><span class="n">→</span><b><en>For agents</en></b><span><en>The skill package, llms.txt and how to use them</en></span></a></li>
     </ol>
   </div>
@@ -692,7 +692,7 @@ M5 tail vbias vss vss nch W=4u L=1u
         <li><en>Current language: <a href="spec/0.4/">language standard 0.4</a> (<code>spec/rnl-0.4.md</code>, also as PDF and Markdown downloads); this site’s <a href="language.html">language tour</a> follows it</en></li>
         <li><en>Toolchain architecture: </en><a href="https://github.com/rich-netlist/rnl/blob/main/docs/rnl-toolchain-architecture.md"><code>docs/rnl-toolchain-architecture.md</code></a></li>
         <li><en>Standard packages: </en><a href="packages.html"><en>the gallery</en></a><en>, every symbol as drawn and the text that defines it</en></li>
-        <li><en>Tools: </en><a href="tools.html"><en>the web and desktop viewers</en></a></li>
+        <li><en>Tools: </en><a href="tools.html"><en>the web, desktop and VS Code viewers</en></a></li>
         <li><en>Roadmap: </en><a href="https://github.com/rich-netlist/rnl/blob/main/docs/roadmap.md"><code>docs/roadmap.md</code></a><en>; the runtime and layout solver live in <code>crates/</code> in this repository</en></li>
         <li><a href="translation.html">{{nav-translation}}</a></li>
       </ul>
