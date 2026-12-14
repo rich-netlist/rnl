@@ -102,15 +102,18 @@ test("a paired Include has an owner before the first open and loses it when excl
   await expect.poll(owner).toBeNull();
 });
 
-test("excluding a borrowed sidecar keeps an open reading but detaches it from the netlist", async ({ page }) => {
+test("excluding a borrowed sidecar closes it when open and detaches it from the netlist", async ({ page }) => {
   await open(page, netlist("1k"));
   await include(page, review("OLD"));
   await present(page);
   await change(page, () => page.locator("#comment-bar").getByRole("button", { name: "Open Comment File" }).click());
   await command(page, "panel-files");
-  await change(page, () => row(page).getByRole("button", { name: "Exclude " + side }).click());
-  expect(await page.evaluate(() => window.viewer.doc.files[0].text)).toContain("OLD only");
-  await change(page, () => page.locator("#comment-bar").getByRole("button", { name: "Open main.sp" }).click());
+  await row(page).getByRole("button", { name: "Exclude " + side }).click();
+  await expect.poll(() => page.evaluate(() => window.viewer.doc)).toBeNull();
+  await expect(row(page)).toHaveCount(0);
+  await expect(page.locator("#empty")).toBeVisible();
+  await expect(page.locator("#comment-bar")).toBeHidden();
+  await change(page, () => page.locator('.pool-row[data-path="/main.sp"] .pool-open').click());
   await expect.poll(() => target(page)).toMatchObject({ exists: false, path });
 });
 

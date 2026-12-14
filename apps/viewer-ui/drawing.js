@@ -178,7 +178,17 @@ export function clearDrawing(message) {
   svg = null;
   overlay = null;
   view = null;
-  setText($("empty"), message);
+  if (message === undefined) {
+    $("empty").replaceChildren();
+    append(
+      $("empty"),
+      m("Open a SPICE or Spectre netlist with File › Open File (Ctrl+O)."),
+      document.createElement("br"),
+      m("Drag to move the view, scroll to zoom, click a symbol or a wire to find it in the netlist."),
+    );
+  } else {
+    setText($("empty"), message);
+  }
   $("empty").hidden = false;
   showUnplacedBar(null);
   setPath([]);

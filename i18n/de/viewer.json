@@ -98,6 +98,7 @@
   "Save As only saves the top-level netlist file. To save changes to an included file in place, use File › Save.": "„Speichern unter“ speichert nur die oberste Netzlistendatei. Um Änderungen an einer eingebundenen Datei an ihrem Speicherort zu sichern, verwenden Sie Datei › Speichern.",
   "Changes Not Saved": "Ungespeicherte Änderungen",
   "Don't Save": "Nicht speichern",
+  "close the file": "die Datei schließen",
   "close the window": "das Fenster schließen",
   "Back to {0}": "Zurück zu {0}",
   "Full Viewer": "Vollständiger Viewer",

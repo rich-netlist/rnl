@@ -98,6 +98,7 @@
   "Save As only saves the top-level netlist file. To save changes to an included file in place, use File › Save.": "Guardar como solo guarda el archivo de netlist de nivel superior. Para guardar los cambios de un archivo incluido en su ubicación, usa Archivo › Guardar.",
   "Changes Not Saved": "Cambios sin guardar",
   "Don't Save": "No guardar",
+  "close the file": "cerrar el archivo",
   "close the window": "cerrar la ventana",
   "Back to {0}": "Volver a {0}",
   "Full Viewer": "Visor completo",

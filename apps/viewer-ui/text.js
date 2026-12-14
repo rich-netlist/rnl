@@ -132,6 +132,7 @@ export function clearSource(message) {
   fileViews = [];
   lineOwners = [];
   sourceTrail = [];
+  fileShown = 0;
   fileName.hidden = true;
   $("source-file").hidden = true;
   if (sourceContext) {

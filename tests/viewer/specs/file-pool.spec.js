@@ -19,16 +19,24 @@ for (const platform of ["desktop", "web"]) {
     await viewer.build(() => page.getByRole("button", { name: "Open 01.sp", exact: true }).click());
     await expect(page.locator("#level-name")).toHaveText("01-rc-lowpass.sp");
     await page.locator("#tab-files").click();
-    await viewer.build(() => page.getByRole("button", { name: "Exclude 01.sp", exact: true }).click());
+    await page.getByRole("button", { name: "Exclude 01.sp", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.viewer.doc)).toBeNull();
     expect(await page.evaluate(() => window.fakeShell.pool)).toHaveLength(1);
-    await expect(page.locator("#level-name")).toHaveText("01-rc-lowpass.sp");
+    await expect(page.locator("#level-name")).toHaveText("");
+    await expect(page.locator("#empty")).toBeVisible();
     await expect(page.getByRole("button", { name: "Exclude 01.sp", exact: true })).toHaveCount(0);
+    await viewer.build(() => page.getByRole("button", { name: "Open 04-hierarchy", exact: true }).click());
+    await page.locator("#tab-files").click();
     await page.evaluate(() => {
       window.fakeShell.includes = ["a.sp", "b.rnl"].map((name) => ({ path: "/folder/" + name, name, source: { name: "04-hierarchy", fixture: "04-hierarchy" } }));
     });
     await viewer.build(() => page.locator("#include-folder").click());
     expect(await viewer.calls("include")).toEqual([["file"], ["folder"]]);
     expect((await page.evaluate(() => window.fakeShell.pool)).slice(1)).toEqual(["/folder/a.sp", "/folder/b.rnl"]);
+    // Excluding a non-current Library file keeps the opened file open and rebuilds it.
+    await viewer.build(() => page.getByRole("button", { name: "Exclude a.sp", exact: true }).click());
+    await expect(page.locator("#level-name")).toHaveText("04-hierarchy.sp");
+    expect((await page.evaluate(() => window.fakeShell.pool)).slice(1)).toEqual(["/folder/b.rnl"]);
     const builtin = page.locator('[data-group="builtin"]');
     await expect(builtin.locator(".lib-toggle")).toHaveAttribute("aria-expanded", "false");
     await builtin.locator(".lib-toggle").click();

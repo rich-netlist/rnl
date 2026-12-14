@@ -98,6 +98,7 @@
   "Save As only saves the top-level netlist file. To save changes to an included file in place, use File › Save.": "［名前を付けて保存］はトップレベルのネットリストファイルのみを保存します。インクルードされたファイルへの変更を元の場所に保存するには、［ファイル］›［保存］を使用してください。",
   "Changes Not Saved": "未保存の変更",
   "Don't Save": "保存しない",
+  "close the file": "ファイルを閉じます",
   "close the window": "ウィンドウを閉じます",
   "Back to {0}": "{0} に戻る",
   "Full Viewer": "通常表示",

@@ -112,6 +112,15 @@ export function clearEditors() {
   refreshEditing();
 }
 
+/** Exit edit mode and remove all editor text boxes, as when closing the document. */
+export function resetEditing() {
+  editing = false;
+  setCheck("toggle-edit", false);
+  positions.clear();
+  source.classList.remove("editing");
+  clearEditors();
+}
+
 /** A file's text box with the numbers of its lines beside it. */
 function makeEditor(path, name) {
   const el = document.createElement("div");

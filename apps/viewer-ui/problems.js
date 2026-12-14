@@ -161,6 +161,33 @@ export function renderDiagnostics(list) {
   refresh();
 }
 
+/** Reset the problems list to the initial "no file open" state. */
+export function clearDiagnostics() {
+  ++renderVersion;
+  coming = false;
+  given = [];
+  diagnosticList = [];
+  hints = [];
+  hintsOf = undefined;
+  filter = null;
+  others = null;
+  cancelAnimationFrame(frame);
+  frame = 0;
+  more = null;
+  shown = 0;
+  rows = [];
+  firstOutdated = null;
+  ul.replaceChildren();
+  const li = document.createElement("li");
+  li.className = "nothing";
+  setText(li, m("No file is open."));
+  append(ul, li);
+  $("counts").replaceChildren();
+  const scope = $("problems-scope");
+  scope.replaceChildren();
+  scope.hidden = true;
+}
+
 /**
  * The problems of the Document shown come with the rest of its reading (open.js `restShown`): the list is emptied, and
  * made once, when renderDiagnostics gives them.

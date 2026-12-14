@@ -98,6 +98,7 @@
   "Save As only saves the top-level netlist file. To save changes to an included file in place, use File › Save.": "“另存为”仅保存顶层网表文件。若要将对引入文件的变更保存回原位置，请使用“文件 › 保存”。",
   "Changes Not Saved": "变更尚未保存",
   "Don't Save": "不保存",
+  "close the file": "关闭文件",
   "close the window": "关闭窗口",
   "Back to {0}": "返回 {0}",
   "Full Viewer": "完整 Viewer",

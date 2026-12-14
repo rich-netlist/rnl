@@ -5,7 +5,7 @@ import { solving, previewing } from "./solve.js";
 import { inform, modal, offer } from "./dialog.js";
 import { setCheck } from "./commands.js";
 import { changes, rebaseSource } from "./edits.js";
-import { currentSource, isLoading, openSource } from "./open.js";
+import { closeDocument, currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { shell } from "./shell.js";
 import { navigate } from "./navigation.js";
@@ -207,6 +207,16 @@ export async function sourceOpened(source, doc, add, applied = false) {
       }
     }
   }
+  render();
+}
+
+/** The document shown was closed: clear its active Library highlight, formats, includes and manifest bar. */
+export function sourceClosed() {
+  currentPath = null;
+  shownFormats = new Map();
+  shownIncludes = [];
+  showManifestBar(null);
+  displayFollows(null);
   render();
 }
 
@@ -563,9 +573,50 @@ function manifestRow({ library, current, opened }) {
   return row;
 }
 
+/** Whether `item` is the Library row for the document currently open. */
+function isCurrentItem(item) {
+  const opened = currentSource();
+  if (!opened || currentPath === null) return false;
+  const itemUnit = unitOf(item.source);
+  const currentUnit = unitOf(opened);
+  if (itemUnit || currentUnit) return sameUnit(itemUnit, currentUnit) && item.path === currentPath;
+  return item.path === currentPath;
+}
+
+async function excludeItem(item) {
+  if (changing || isLoading() || solving() || modal()) return false;
+  if (!isCurrentItem(item)) return update(() => { items = items.filter((i) => i !== item); });
+  changing = true;
+  try {
+    return await closeDocument({
+      beforeClose: async () => {
+        if (!items.includes(item)) return false;
+        const previous = items;
+        $("library-groups").setAttribute("aria-busy", "true");
+        try {
+          items = items.filter((i) => i !== item);
+          await syncPool();
+          return true;
+        } catch (e) {
+          items = previous;
+          throw e;
+        } finally {
+          $("library-groups").setAttribute("aria-busy", "false");
+        }
+      },
+    });
+  } catch (e) {
+    render();
+    await inform({ title: m("Library"), paragraphs: [String(e)] });
+    return false;
+  } finally {
+    changing = false;
+  }
+}
+
 function fileActions(row, item) {
   append(row, formatChip(item.path, item.name, item.source),
-    button(m("Exclude"), () => update(() => { items = items.filter((i) => i !== item); }), m`Exclude ${item.name}`));
+    button(m("Exclude"), () => { void excludeItem(item); }, m`Exclude ${item.name}`));
 }
 
 function showIncludesAfter(row) {
