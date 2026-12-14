@@ -380,7 +380,7 @@ La présente norme ne définit pas comment un solveur choisit parmi les position
 
 **Tests de conformité.** Ils vérifient les erreurs, avec leurs emplacements et la portée de chaque échec, ainsi que la scène résultante. Les avertissements peuvent être vérifiés comme attentes facultatives ; les indications ne sont pas vérifiées (7.6).
 
-<!-- translated from en/ch02.md sha256:eda9211f9c79 -->
+<!-- translated from en/ch02.md sha256:37d7c952b823 -->
 ## 2 Incorporation dans l’hôte
 
 ### 2.1 Analyse en deux étapes
@@ -548,6 +548,7 @@ Les champs entre les parenthèses de `@RNL(…)` s’appliquent à chaque instru
 | `time` | Quand, une heure ISO 8601 en UTC, telle que `"2026-12-07T10:02Z"` | non |
 | `status` | `"open"` (par défaut) ou `"resolved"` : l’état de ce seul commentaire | non |
 | `reply` | L’`id` du commentaire auquel il répond | non |
+| `layer` | Le calque de commentaire, tel que `"red"`, `"orange"`, `"green"` ou `"blue"` ; `"default"` (par défaut) est le calque de commentaire par défaut (2.10) | non |
 
 - **type** : les valeurs sont fixes, et chacune a un comportement défini.
   - `"authored"`, par défaut : écrit à la main, par un éditeur ou par une importation.
@@ -568,9 +569,10 @@ Les champs entre les parenthèses de `@RNL(…)` s’appliquent à chaque instru
   - Un champ inconnu ne donne qu’un avertissement et est ignoré ; il n’affecte ni l’enregistrement ni les autres champs. Cela laisse place à des extensions ultérieures. Lorsque l’avertissement est émis, il doit nommer le nom de champ le plus proche. Note : en conséquence, un champ mal orthographié qui affecterait l’interprétation (tel que `priorty="low"`) ne reçoit qu’un avertissement, et l’enregistrement prend effet avec la priorité `"normal"` ; les champs de cette sorte ajoutés ultérieurement s’appuient sur la version (16.1) pour signaler aux anciens outils qu’ils sont dépassés.
   - Un champ connu mal écrit (une mauvaise valeur, `numbering` dans un enregistrement dont `type` n’est pas `"generated"` ou qui comporte `scope`, ou le champ écrit deux fois) est une erreur, et le champ est traité comme non écrit : `priority` revient à `"normal"`, `type` à `"authored"`, et les métadonnées sont écartées. L’exception est un `scope` dont la cible est introuvable : les instructions de l’enregistrement n’ont aucun niveau dans lequel être résolues et échouent toutes (2.6). Un champ donné par position est une erreur et est ignoré.
   - Ce sont des erreurs, et le champ est traité comme non écrit :
-    - `text`, `anchor`, `id`, `by`, `time`, `status` ou `reply` dans un enregistrement dont le `type` n’est pas `"comment"` ;
+    - `text`, `anchor`, `id`, `by`, `time`, `status`, `reply` ou `layer` dans un enregistrement dont le `type` n’est pas `"comment"` ;
     - `priority`, `numbering`, `circuit`, `language` ou `hash` dans un enregistrement de commentaire.
   - Un `status` qui n’est ni `"open"` ni `"resolved"` est une erreur et est traité comme `"open"`.
+  - Un `layer` vide, comportant des espaces blancs en tête ou en fin, ou contenant des caractères de contrôle est une erreur et est traité comme non écrit.
   - Un `circuit` dans un enregistrement dont le `type` n’est pas `"generated"`, ou qui ne compte pas 16 chiffres hexadécimaux, est une erreur, et le champ est traité comme non écrit.
 - Les enregistrements n’ont pas d’identifiants, sauf les enregistrements de commentaire (2.10), qui portent un `id` afin que les réponses puissent y renvoyer.
 - Les outils retrouvent leurs propres enregistrements par `type`, `author` et les clés des instructions (5.8).
@@ -627,27 +629,32 @@ Une netlist Spectre qui écrit `ahdl_include "vco.va"` et `I1 (ctl out vdd 0) vc
 *   @RECTANGLE {(-2, -3) (10, 6)};
 * }
 * @RNL(type="comment", reply="k3f9", by="agent", time="2026-12-07T10:20Z", status="resolved", text="Changed W to 2u") {}
+* @RNL(type="comment", layer="red", id="n8c2", by="reviewer", time="2026-12-07T10:25Z") {
+*   @LINE(cap="round", join="round") {(4, 2) (6, 3) (9, 2)};
+*   @LINE(cap="round", join="round") {(8, 4) (9, 2) (7, 1)};
+* }
 ```
 
-- **Ce que c’est.** Un enregistrement de commentaire contient une remarque sur un objet d’un niveau, ou sur le niveau, écrite par une personne ou par un outil. Ses mots sont dans `text`, et son corps contient des marques dessinées près de ce sur quoi elle porte. Une remarque qui ne porte pas sur le dessin s’écrit dans un commentaire ordinaire de l’hôte.
+- **Ce que c’est.** Un enregistrement de commentaire contient une remarque sur un objet d’un niveau, ou sur le niveau, écrite par une personne ou par un outil. Il comporte des mots dans `text`, des marques dans son corps dessinées près de ce sur quoi elle porte, ou les deux. Une remarque qui ne porte pas sur le dessin s’écrit dans un commentaire ordinaire de l’hôte.
 - **Corps.**
   - Il ne contient que des graphismes : TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC et BEZIER, avec leurs paramètres de style (13.3, 13.4), à des coordonnées littérales.
+  - Les traits à main levée s’écrivent sous forme de polylignes LINE ou de courbes BEZIER (9.2.5), à raison d’une instruction par trait. Il n’existe pas d’ERASE : l’effacement supprime ou scinde les segments touchés, de sorte que l’enregistrement ne contient que les traits restants (chapitre 17).
   - Il ne renvoie à aucun objet : aucune référence hôte, aucun nom en `$` ou en `%`, aucun `_` pour une coordonnée et aucun `${…}` dans un TEXT.
   - Toute autre instruction est une erreur, et cette instruction n’est pas dessinée ; les autres marques de l’enregistrement le sont.
-  - Le corps peut être vide : le commentaire est alors son seul texte.
+  - Le corps peut être vide lorsque `text` est écrit (le commentaire est alors son seul texte), et `text` peut être omis ou vide lorsque le corps contient des marques, comme pour une note à main levée ; une réponse comporte `text`.
 - **Où les marques sont dessinées.** Les coordonnées du corps sont des décalages depuis l’endroit où l’ancre est dessinée ; elles suivent sa translation, non sa rotation ni sa symétrie :
   - une instance, un faisceau, une broche, ou une borne qui a une broche : depuis son origine ;
   - une utilisation dessinée avec un symbole (un port, une masse, une étiquette) : depuis son point propre, l’origine de son symbole, où qu’un solveur l’ait placée ;
   - une utilisation sans symbole, telle que `%dp1` : depuis son objet principal, l’objet qui remplit son premier rôle (1.4 objet principal, 13.6), et ainsi de suite vers le bas lorsque c’est aussi une utilisation ; un net à cet endroit donne des coordonnées absolues ;
   - un point que le niveau nomme, tel que `%j1` : depuis sa position ; un graphique que le niveau nomme, tel que `%box1` : depuis son premier point ; un texte que le niveau nomme, ou le texte de clé d’un objet, tel que `#M1::name` : depuis le point où il est dessiné ;
-  - un net, ou aucun `anchor` (le niveau) : coordonnées absolues.
+  - un net, ou aucun `anchor` (le niveau) : coordonnées absolues, les coordonnées de scène du niveau (11.7).
 - **Une ancre sans position** dans la lecture (pas encore placée, ou une borne sans broche) : les marques ne sont pas dessinées, et une indication le dit. Elles ne sont jamais dessinées à des coordonnées absolues à la place, de sorte qu’un nouveau symbole ou une nouvelle résolution ne déplace pas un commentaire ailleurs.
 - **Une ancre introuvable** (supprimée ou renommée) : le commentaire est conservé, ses marques ne sont pas dessinées, et une indication le dit. Les outils le montrent comme un commentaire sans cible, avec son `anchor` tel qu’écrit. Un `scope` introuvable est également une indication, non une erreur (2.6).
 - **Neutre.** Un enregistrement de commentaire n’est pas interprété comme du RNL du niveau :
   - il ne crée aucun objet, ne lie aucun nom, n’énonce aucun fait et ne prend aucun numéro (5.9) ;
   - il n’est pas une entrée du solveur, ni de son `circuit` ou de son `hash` (chapitre 17) ;
   - supprimer tous les enregistrements de commentaire laisse le dessin tel qu’il était.
-- **Son propre calque.** Ses marques sont dessinées sur un calque à part, au-dessus du dessin. Aucune règle ne les sélectionne, et aucune règle de style ne les modifie (10, 11). Un export du dessin les omet.
+- **Calques de commentaire.** Ses marques sont dessinées au-dessus du dessin, sur le calque de commentaire que nomme `layer`, ou sur le calque de commentaire par défaut lorsque `layer` est omis ou vaut `"default"`. Les noms prédéfinis standard sont `"default"`, `"red"`, `"orange"`, `"green"` et `"blue"`, qu’une visionneuse affiche dans des couleurs adaptées à son arrière-plan et peut afficher ou masquer par calque ; tout autre nom valide constitue un calque de commentaire à part entière. Les marques laissent `linecolor` non écrit afin que leur couleur suive `layer`. Les calques de commentaire sont distincts des couches de dessin de LAYER (11.6) : aucune règle ne sélectionne ces marques, aucune règle de style ne les modifie (10, 11), et un export du dessin les omet.
 - **Conservé.** Tout outil conserve les enregistrements de commentaire tels quels lorsqu’il écrit un fichier, où qu’ils soient : dans un niveau qu’il résout, dans un fichier qu’il fait passer à une autre version (16.1), dans un niveau qu’il réécrit. Un enregistrement de commentaire n’est jamais `type="generated"` ; le solveur n’en lit ni n’en écrit aucun.
 - **Fils de discussion.** Un commentaire répond à un autre par `reply`, en nommant son `id`. `status` est celui du commentaire dans lequel il est écrit ; la manière dont une visionneuse montre l’état d’un fil lui appartient. Les commentaires sont ordonnés par `time`, puis par le texte.
 
