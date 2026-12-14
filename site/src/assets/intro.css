@@ -562,12 +562,12 @@ button.hero-logo { padding: 3px; box-sizing: border-box; border: 0; background: 
 }
 
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 44px; }
-.fact { padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); display: grid; gap: 10px; align-content: start; }
+.fact { min-width: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); display: grid; gap: 10px; align-content: start; }
 .fact h3 { margin: 0; font: 700 17px var(--f-body); display: flex; align-items: center; gap: 10px; }
 .fact h3 .ico { color: var(--markup); }
-.fact p { font-size: 15px; color: var(--ink-2); }
-.fact code { font-size: 13px; color: var(--markup); background: var(--markup-2); padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
-@media (max-width: 860px) { .facts { grid-template-columns: 1fr; } }
+.fact p { font-size: 15px; color: var(--ink-2); overflow-wrap: break-word; }
+.fact code { font-size: 13px; color: var(--markup); background: var(--markup-2); padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+@media (max-width: 860px) { .facts { grid-template-columns: minmax(0, 1fr); } }
 
 .isnot { margin-top: 32px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .isnot h3 { margin: 0 6px 0 0; font: 700 15px var(--f-body); color: var(--ink-2); }
@@ -1748,7 +1748,7 @@ html[lang="zh-CN"] .tour-h1 { font-family: var(--f-body); font-weight: 900; lett
   .rv-code .cl .tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .rv-legend { grid-template-columns: 1fr; }
   .rv-item { grid-template-columns: 1fr; gap: 2px; }
-  .facts.four, .facts.five, .eco { grid-template-columns: 1fr; }
+  .facts.four, .facts.five, .eco { grid-template-columns: minmax(0, 1fr); }
 }
 
 {{locale-css}}
