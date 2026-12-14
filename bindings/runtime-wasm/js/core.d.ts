@@ -559,6 +559,8 @@ export interface CommentSummary {
     target: string | null;
     origin: [number, number] | null;
     bounds: [number, number, number, number] | null;
+    /** Marks, points or parameters were omitted. Do not use the projection to replace the body. */
+    incomplete?: boolean;
     mark_count: number;
     point_count: number;
     length: number;

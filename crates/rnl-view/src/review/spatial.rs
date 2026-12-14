@@ -222,14 +222,18 @@ fn about(doc: &Document, index: &Index<'_>, c: &Comment, k: usize, thread: usize
     for (name, m) in candidates.into_iter().take(n) {
         groups[m.relation].push(json!({"ref":name,"kind":m.kind,"distance":m.distance,"evidence":m.evidence}));
     }
-    json!({
+    let mut row = json!({
         "thread":thread,"file":c.file,"file_index":c.file_index,"line":c.line,"id":key(c,k),"scope":c.scope,
         "status":if c.resolved {"resolved"} else {"open"},"by":c.by,"time":c.time,"modified":c.modified,
         "layer":c.layer.as_deref().unwrap_or("default"),"text":c.text,"reply":c.reply,
         "anchor":c.anchor,"target":c.target,"origin":c.origin,"bounds":c.bounds,"mark_count":c.marks.len(),
         "point_count":c.marks.iter().map(|m|m.points.len()).sum::<usize>(),"length":length,
         "explicit_anchor":explicit,"intersects":groups[0],"encloses":groups[1],"nearby":groups[2],"truncated":truncated
-    })
+    });
+    if c.incomplete {
+        row["incomplete"] = Value::Bool(true);
+    }
+    row
 }
 
 /// The compact, level-grouped inspection, without the marks' point arrays.

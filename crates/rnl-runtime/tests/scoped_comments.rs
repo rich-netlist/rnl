@@ -69,6 +69,8 @@ fn scoped_comments_and_diagnostics_follow_the_levels_a_reading_gives() {
     assert_eq!(per_file::level_differences(&whole, &part, inner), Vec::<String>::new());
     let comments = &part.model.levels[0].comments;
     assert_eq!(comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Marked", "Missing anchor"]);
+    assert!(!comments[0].incomplete);
+    assert!(comments[1].incomplete);
     assert_eq!(comments[0].origin, Some((0., 0.)));
     assert_eq!(comments[0].marks[0].points, [(1., 2.), (3., 4.)]);
     assert_eq!(comments[1].file, "notes.inc");

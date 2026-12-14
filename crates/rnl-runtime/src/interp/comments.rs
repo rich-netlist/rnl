@@ -25,6 +25,7 @@ pub(crate) struct PendingComment {
     scope: Option<String>,
     head: CommentHead,
     marks: Vec<CommentMark>,
+    incomplete: bool,
 }
 
 /// The levels a comment is about, or its own level when its scope has no match.
@@ -63,18 +64,21 @@ impl Interp<'_> {
         let tu = self.text_unit(u, Some(rec));
         let pkg = self.units[u].pkg().to_string();
         let mut marks = Vec::new();
+        let mut incomplete = false;
         let mut count = 0;
         for m in ast.body.iter().flat_map(|b| b.members.iter()) {
             if let Some(err) = &m.error {
+                incomplete = true;
                 let loc = self.recs[rec].loc(m.error_pos);
                 self.diag_in(Severity::Error, err.code, err.message.clone(), Some(loc), &pkg);
                 self.note_failed(Some(rec), m.start, m.end, false);
                 continue;
             }
-            match self.mark(m, tu, rec, &pkg) {
+            match self.mark(m, tu, rec, &pkg, &mut incomplete) {
                 Ok(mark) => {
                     count += mark.points.len();
                     if marks.len() == MAX_MARKS || count > MAX_COMMENT_POINTS {
+                        incomplete = true;
                         self.mark_error(rec, m.start, codes::COMMENT_BODY_STATEMENT,
                             format!("a comment exceeds {MAX_MARKS} marks or {MAX_COMMENT_POINTS} points; the remaining marks are omitted (1.6, 2.10)"), &pkg);
                         break;
@@ -82,6 +86,7 @@ impl Interp<'_> {
                     marks.push(mark);
                 }
                 Err(NotAMark { off, what }) => {
+                    incomplete = true;
                     let loc = self.recs[rec].loc(off);
                     let message = format!(
                         "{what}: the body of a comment holds only TEXT, LINE, RECTANGLE, CIRCLE, ELLIPSE, ARC and BEZIER at literal coordinates, and refers to no object; this statement is not drawn (2.10)"
@@ -91,7 +96,14 @@ impl Interp<'_> {
                 }
             }
         }
-        self.comments.push(PendingComment { rec, targets, scope: scope.map(str::to_owned), head: head.clone(), marks });
+        self.comments.push(PendingComment {
+            rec,
+            targets,
+            scope: scope.map(str::to_owned),
+            head: head.clone(),
+            marks,
+            incomplete,
+        });
     }
 
     /// Resolve scope in the full host tree. Only check a comment's body if this reading gives
@@ -116,7 +128,14 @@ impl Interp<'_> {
     /// A statement of a comment's body as a mark: one graphic, at literal points, with literal
     /// parameters. A parameter written wrong is left out of the mark, with the error a statement of
     /// the level would give.
-    fn mark(&mut self, m: &Member, tu: UnitId, rec: RecId, pkg: &str) -> Result<CommentMark, NotAMark> {
+    fn mark(
+        &mut self,
+        m: &Member,
+        tu: UnitId,
+        rec: RecId,
+        pkg: &str,
+        incomplete: &mut bool,
+    ) -> Result<CommentMark, NotAMark> {
         if let Some(bind) = m.binds.first() {
             return Err(NotAMark { off: bind.off, what: "it binds a name".into() });
         }
@@ -132,7 +151,7 @@ impl Interp<'_> {
         };
         let mut points = Vec::new();
         for arg in &segment.args {
-            literal_points(&arg.obj, &mut points)?;
+            literal_points(&arg.obj, &mut points, incomplete)?;
         }
         if kind == "TEXT" && points.len() != 1 {
             return Err(NotAMark { off: segment.start, what: "a TEXT is written at one point".into() });
@@ -218,6 +237,11 @@ impl Interp<'_> {
                 self.mark_error(rec, call.start, codes::PARAM_GRAPHIC_WIDTH_HEIGHT, message, pkg);
                 params.retain(|(p, _)| p != "width" && p != "height");
             }
+        }
+        // A mark can survive a rejected parameter. Compare the values themselves rather
+        // than counting diagnostics, which can be shared by repeated readings of a record.
+        if let Some(written) = &call.params {
+            *incomplete |= written.positional.len() + written.named.len() != params.len() + usize::from(text.is_some());
         }
         Ok(CommentMark { kind, points, text, params })
     }
@@ -385,6 +409,7 @@ impl Interp<'_> {
             scope: c.scope.clone(),
             modified: c.head.modified.clone(),
             over_budget: !keep,
+            incomplete: c.incomplete || !keep,
             id: c.head.id.clone(),
             reply: c.head.reply.clone(),
             by: c.head.by.clone(),
@@ -573,7 +598,7 @@ const MAX_COMMENT_POINTS: usize = 32768;
 const MAX_LEVEL_POINTS: usize = 262144;
 
 /// Flatten literal point sets in source order, without recursion or copying the syntax tree.
-fn literal_points(obj: &ObjExpr, out: &mut Vec<Pt>) -> Result<(), NotAMark> {
+fn literal_points(obj: &ObjExpr, out: &mut Vec<Pt>, incomplete: &mut bool) -> Result<(), NotAMark> {
     let mut pending = vec![obj];
     while let Some(obj) = pending.pop() {
         match obj {
@@ -599,6 +624,8 @@ fn literal_points(obj: &ObjExpr, out: &mut Vec<Pt>) -> Result<(), NotAMark> {
             }
             ObjExpr::Set(set) => {
                 for m in set.members.iter().rev() {
+                    // A recovered member has no segments, even when its siblings supply valid points.
+                    *incomplete |= m.error.is_some();
                     if let Some(bind) = m.binds.first() {
                         return Err(NotAMark { off: bind.off, what: "it binds a name".into() });
                     }

@@ -155,6 +155,10 @@ pub struct Level {
 #[derive(Serialize, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Comment {
+    /// True when marks, points or parameters were omitted. Do not replace the body from this projection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub incomplete: bool,
     /// The named comment layer; absent on the default layer.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -632,6 +636,7 @@ fn comment(
         })
         .collect();
     Comment {
+        incomplete: c.incomplete,
         layer: c.layer.clone(),
         modified: c.modified.clone(),
         scope: c.scope.clone(),

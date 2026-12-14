@@ -398,13 +398,40 @@ fn long_strokes_and_many_marks_have_bounded_readings() {
     let comments = &r.model.levels[0].comments;
     assert_eq!(comments.len(), 9);
     assert_eq!(comments[7].marks.len(), 8);
+    assert!(!comments[7].incomplete);
     assert!(comments[8].marks.is_empty());
+    assert!(comments[8].incomplete);
     assert!(r.diagnostics().iter().any(|d| d.message.contains("262144")));
     drop(r);
     for (body, count) in [(line(4097), 0), (format!("{full}; {}", line(2)), 8), (vec![line(2); 1025].join("; "), 1024)]
     {
         let r = read(&PLAIN.replace(".end", &(record(&body) + ".end")), false);
         assert_eq!(r.model.levels[0].comments[0].marks.len(), count);
+        assert!(r.model.levels[0].comments[0].incomplete);
         assert!(r.diagnostics().iter().any(|d| d.code == codes::COMMENT_BODY_STATEMENT));
+    }
+}
+
+#[test]
+fn incomplete_only_marks_the_record_that_lost_body_data() {
+    for bad in [
+        "#R1 @PLACE(0, 0)",
+        "@LINE {(1, 2) (3, $Y)}",
+        "@LINE {(1, 2); (3, $Y); (4, 5)}",
+        "@LINE(unknown=1) {(0, 0) (1, 1)}",
+        "@LINE(arrow=\"bad\") {(0, 0) (1, 1)}",
+        "@LINE(arrow=\"end\", arrow=\"start\") {(0, 0) (1, 1)}",
+        "(0, 0) @RECTANGLE(width=1)",
+    ] {
+        let text = format!(
+            "* @RNL(type=\"comment\", text=\"A\") {{ {bad}; @LINE {{(0, 0) (1, 1)}} }}\n\
+            * @RNL(type=\"comment\", text=\"B\", anchor=\"#gone\") {{ (1, 2) @TEXT(\"label\") }}\n.end"
+        );
+        let r = read(&PLAIN.replace(".end", &text), false);
+        let comments = &r.model.levels[0].comments;
+        assert_eq!(comments.len(), 2, "{bad}");
+        assert!(comments[0].incomplete, "{bad}: {:?}", comments[0]);
+        assert!(!comments[0].marks.is_empty());
+        assert!(!comments[1].incomplete, "{bad}");
     }
 }

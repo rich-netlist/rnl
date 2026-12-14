@@ -417,6 +417,10 @@ export type LevelHint = {
  */
 export type Comment = {
   /**
+   * True when marks, points or parameters were omitted. Do not replace the body from this projection.
+   */
+  incomplete?: boolean,
+  /**
    * The named comment layer; absent on the default layer.
    */
   layer?: string,

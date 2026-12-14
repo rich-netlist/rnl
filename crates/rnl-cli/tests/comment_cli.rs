@@ -406,3 +406,33 @@ R1 a b 1k
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("green") && !out.contains("same01"));
 }
+
+#[test]
+fn a_summary_warns_when_the_short_stroke_is_only_part_of_the_comment() {
+    let d = dir("incomplete");
+    let long = "(1,2) ".repeat(4097);
+    let text = format!(
+        "* @RNL(type=\"comment\", id=\"ink\", text=\"A\") {{ @LINE {{{long}}}; @LINE {{(1,2) (3,4)}} }}\n\
+        * @RNL(type=\"comment\", id=\"ok\", text=\"B\") {{ @LINE {{(1,2) (3,4)}} }}\n.end"
+    );
+    std::fs::write(d.join("amp.sp"), AMP.replace(".end", &text)).unwrap();
+    for summary in [false, true] {
+        let mut args = vec!["comments", "amp.sp", "--json"];
+        if summary {
+            args.push("--summary");
+        }
+        let (code, out, err) = rnl(&d, &args);
+        assert_eq!(code, 0, "{err}");
+        let rows: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let comments = &rows[0]["comments"];
+        assert_eq!(comments[0]["id"], "ink");
+        assert_eq!(comments[0]["incomplete"], true);
+        assert!(comments[1].get("incomplete").is_none());
+        if summary {
+            assert_eq!(comments[0]["mark_count"], 1);
+            assert_eq!(comments[0]["point_count"], 2);
+        } else {
+            assert_eq!(comments[0]["marks"].as_array().unwrap().len(), 1);
+        }
+    }
+}
