@@ -209,3 +209,90 @@ test("desktop fallback (without shell.commentSvg) exports committed comments wit
   expect(fbPng.red).toBe(0);
   expect(fbPng.green).toBe(0);
 });
+
+test("solve preview exports and lists comments committed during preview, not the stale solve snapshot", async ({ page }) => {
+  test.setTimeout(120000);
+  const solvable = `* rc-solve-preview
+* @RNL(type="header") { @VERSION("0.4") }
+V1 in 0 DC 1
+R1 in out 1k
+C1 out 0 1u
+* @RNL(type="comment", id="ink-red", anchor="#R1", layer="red", text="recolor in preview") {
+*   @LINE(cap="round", join="round") {(-1, 2) (1, 2)};
+* }
+.end
+`;
+  await page.route("https://rich-netlist.github.io/rnl-packages/**", (route) => route.abort());
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator("#menubar")).toBeVisible();
+  await page.locator("#file-input").setInputFiles({ name: "rc-preview.sp", mimeType: "text/plain", buffer: Buffer.from(solvable) });
+  await page.waitForFunction(() => window.viewer.doc && !document.body.classList.contains("busy"));
+  await page.evaluate(async () => {
+    window.sketch = await import("./comment-sketch.js");
+    window.solve = await import("./solve.js");
+    const { shell } = await import("./shell.js");
+    shell.agentPath = async (p) => p;
+    shell.agentChoose = () => {};
+    shell.agentChosen = () => ({ used: true, exists: null });
+  });
+
+  // Enter Solve preview.
+  await page.keyboard.press("F9");
+  await page.waitForFunction(() => document.body.classList.contains("preview") && !document.body.classList.contains("solving"), null, { timeout: 90000 });
+  expect(await page.evaluate(() => window.solve.previewShown())).toBe(true);
+
+  // Initial Solve preview export still reflects the solved layout and original red comment.
+  const beforeSvg = (await runExport(page, "export-svg", { path: "before.svg", comments: true })).bytes.toString();
+  expect(beforeSvg).toContain('data-comment="ink-red"');
+  expect(beforeSvg).toContain("#d6334c");
+
+  // 1. Recolor ink-red -> green and finish while staying in Solve preview.
+  const recolored = await page.evaluate(async () => {
+    const c = window.viewer.doc.levels[0].comments.find((item) => item.id === "ink-red");
+    window.sketch.selectSketch(c);
+    window.sketch.setSketchLayer("green");
+    return window.sketch.finishSketch();
+  });
+  expect(recolored).toBe(true);
+  expect(await page.evaluate(() => window.solve.previewShown())).toBe(true);
+
+  // 2. Add a brand-new blue sketch comment while still in Solve preview.
+  const added = await page.evaluate(async () => {
+    window.sketch.setSketchLayer("blue");
+    window.sketch.beginStroke("pen");
+    window.sketch.finishStroke([{ kind: "LINE", points: [[2, 4], [6, 4]], text: null, params: { cap: "round", join: "round" } }]);
+    return window.sketch.finishSketch();
+  });
+  expect(added).toBe(true);
+  expect(await page.evaluate(() => window.solve.previewShown())).toBe(true);
+
+  // 3. list-comments sees both the recolored green comment and the newly added blue comment with fresh bounds.
+  const listed = await page.evaluate(() => window.rnlViewer.run("list-comments", {}));
+  expect(listed.ok).toBe(true);
+  const byId = Object.fromEntries(listed.result.comments.map((c) => [c.id, c]));
+  expect(byId["ink-red"]).toMatchObject({ id: "ink-red", layer: "green" });
+  const addedComment = listed.result.comments.find((c) => c.id !== "ink-red");
+  expect(addedComment).toMatchObject({ layer: "blue", mark_count: 1, bounds: expect.any(Array) });
+
+  // 4. Full comment export uses the updated preview snapshot (green + blue, no stale red).
+  const afterSvg = (await runExport(page, "export-svg", { path: "after.svg", comments: true })).bytes.toString();
+  expect(afterSvg).toContain('data-comment="ink-red"');
+  expect(afterSvg).toContain(`data-comment="${addedComment.id}"`);
+  expect(afterSvg).toContain("#2b8a3e");
+  expect(afterSvg).toContain("#0b7285");
+  expect(afterSvg).not.toContain("#d6334c");
+
+  // 5. Context crop by the newly added comment's ID succeeds for both SVG and PNG.
+  const cropSvg = (await runExport(page, "export-svg", {
+    path: "preview-crop.svg", comments: true, thread: addedComment.id, crop: "context",
+  })).bytes.toString();
+  expect(cropSvg).toContain(`data-comment="${addedComment.id}"`);
+  expect(cropSvg).not.toContain('data-comment="ink-red"');
+  expect(cropSvg).toContain("#0b7285");
+
+  const cropPng = await countPixels(page, (await runExport(page, "export-png", {
+    path: "preview-crop.png", comments: true, thread: addedComment.id, crop: "context",
+  })).bytes);
+  expect(cropPng.blue).toBeGreaterThan(20);
+  expect(cropPng.red).toBe(0);
+});

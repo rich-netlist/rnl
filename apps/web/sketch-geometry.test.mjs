@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildStrokeMark,
   countMarkPoints,
+  cubicAt,
   eraseMarks,
   isSketchComment,
   layerColor,
@@ -171,4 +172,40 @@ test("marksBounds and isSketchComment compute accurate scene bounds including Be
   assert.equal(isSketchComment({ marks: [bez] }), true);
   assert.equal(isSketchComment({ marks: [{ kind: "LINE", points: [[0, 0], [1, 1]], params: { arrow: "end" } }] }), false);
   assert.equal(isSketchComment({ marks: [{ kind: "LINE", points: [[0, 0], [1, 1]], params: { cap: "round", join: "round" } }] }), true);
+});
+
+test("eraseMarks adapts @BEZIER hit testing at high zoom without false chord hits or output subdivision", () => {
+  const p0 = [0, 0], p1 = [0, 20], p2 = [20, 20], p3 = [20, 0];
+  const bezier = Object.freeze({
+    kind: "BEZIER",
+    points: Object.freeze([
+      Object.freeze(p0), Object.freeze(p1), Object.freeze(p2), Object.freeze(p3),
+      Object.freeze([25, -5]), Object.freeze([30, -5]), Object.freeze([35, 0]),
+    ]),
+    text: null,
+    params: Object.freeze({ cap: "round", join: "round" }),
+  });
+
+  // High zoom (scale=14, view.k=40 => 560 px/unit, 10px eraser => radius ~ 0.01786 units).
+  const pxPerUnit = 14 * 40;
+  const radius = 10 / pxPerUnit;
+  // Old fixed 20-step chord between t=0.45 and t=0.50 deviates by >20px from the true curve at t=0.475.
+  const c0 = cubicAt(p0, p1, p2, p3, 0.45);
+  const c1 = cubicAt(p0, p1, p2, p3, 0.50);
+  const chordMid = [(c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2];
+  const truePoint = cubicAt(p0, p1, p2, p3, 0.475);
+  assert.ok(Math.hypot(truePoint[0] - chordMid[0], truePoint[1] - chordMid[1]) * pxPerUnit > 15);
+
+  // Clicking on the off-curve 20-step chord midpoint must NOT erase the cubic.
+  const falseCheck = eraseMarks([bezier], [chordMid], radius);
+  assert.equal(falseCheck.changed, false);
+  assert.equal(falseCheck.marks[0], bezier);
+
+  // Clicking on the true curve point hits precisely and removes only the first cubic,
+  // preserving the exact original 4 control points of the surviving second cubic.
+  const hit = eraseMarks([bezier], [truePoint], radius);
+  assert.equal(hit.changed, true);
+  assert.equal(hit.marks.length, 1);
+  assert.equal(hit.marks[0].kind, "BEZIER");
+  assert.deepEqual(hit.marks[0].points, [[20, 0], [25, -5], [30, -5], [35, 0]]);
 });

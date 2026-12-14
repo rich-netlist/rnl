@@ -402,3 +402,75 @@ test("navigation works while pen is active: wheel, middle pan, right box-zoom, 2
   await expect(page.locator("#sketch-toolbar")).toBeHidden();
   expect(await page.evaluate(() => window.sketch.sketchState().mode)).toBe("idle");
 });
+
+test("two-finger touch pan/zoom works when eraser cannot erase and stays smooth across lift-one re-touch", async ({ page }) => {
+  await open(page, simple);
+  const viewBox = () => page.evaluate(() => document.querySelector("#canvas > svg").getAttribute("viewBox").split(/\s+/).map(Number));
+  const center = await page.evaluate(() => {
+    const r = document.getElementById("canvas").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+
+  // 1. Eraser active with no erasable target (canErase === false): two-finger pinch still zooms and pans.
+  await page.evaluate(() => window.viewer.command("comment-eraser"));
+  await expect(page.locator('#sketch-toolbar [data-sketch-tool="eraser"]')).toBeDisabled();
+  const vb0 = await viewBox();
+
+  await page.evaluate(({ cx, cy }) => {
+    const canvas = document.getElementById("canvas");
+    const ev = (type, id, x, y, buttons = 1) => new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: id, pointerType: "touch", button: 0, buttons, clientX: x, clientY: y,
+    });
+    canvas.dispatchEvent(ev("pointerdown", 201, cx - 25, cy));
+    canvas.dispatchEvent(ev("pointermove", 201, cx - 20, cy));
+    canvas.dispatchEvent(ev("pointerdown", 202, cx + 25, cy));
+    canvas.dispatchEvent(ev("pointermove", 201, cx - 80, cy));
+    canvas.dispatchEvent(ev("pointermove", 202, cx + 80, cy));
+  }, { cx: center.x, cy: center.y });
+
+  const vb1 = await viewBox();
+  expect(vb1[2]).toBeLessThan(vb0[2] * 0.7);
+
+  // 2. Lift second finger, pan with first, then put a new second finger down and pinch back out.
+  await page.evaluate(({ cx, cy }) => {
+    const canvas = document.getElementById("canvas");
+    const ev = (type, id, x, y, buttons = 1) => new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: id, pointerType: "touch", button: 0, buttons, clientX: x, clientY: y,
+    });
+    canvas.dispatchEvent(ev("pointerup", 202, cx + 80, cy, 0));
+    canvas.dispatchEvent(ev("pointermove", 201, cx - 60, cy + 20));
+    canvas.dispatchEvent(ev("pointerdown", 203, cx + 80, cy + 20));
+    canvas.dispatchEvent(ev("pointermove", 201, cx - 20, cy + 20));
+    canvas.dispatchEvent(ev("pointermove", 203, cx + 20, cy + 20));
+    canvas.dispatchEvent(ev("pointerup", 201, cx - 20, cy + 20, 0));
+    canvas.dispatchEvent(ev("pointerup", 203, cx + 20, cy + 20, 0));
+  }, { cx: center.x, cy: center.y });
+
+  const vb2 = await viewBox();
+  expect(vb2[2]).toBeGreaterThan(vb1[2] * 1.3);
+  expect(await page.evaluate(() => window.sketch.sketchState().mode)).toBe("idle");
+
+  // 3. With Pen active, lifting one finger and putting a second finger back down must not start a stray stroke.
+  await page.locator('#sketch-toolbar [data-sketch-tool="pen"]').click();
+  await page.evaluate(({ cx, cy }) => {
+    const canvas = document.getElementById("canvas");
+    const ev = (type, id, x, y, buttons = 1) => new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: id, pointerType: "touch", button: 0, buttons, clientX: x, clientY: y,
+    });
+    canvas.dispatchEvent(ev("pointerdown", 301, cx - 30, cy));
+    canvas.dispatchEvent(ev("pointermove", 301, cx - 25, cy));
+    canvas.dispatchEvent(ev("pointerdown", 302, cx + 30, cy));
+    canvas.dispatchEvent(ev("pointermove", 301, cx - 70, cy));
+    canvas.dispatchEvent(ev("pointermove", 302, cx + 70, cy));
+    canvas.dispatchEvent(ev("pointerup", 302, cx + 70, cy, 0));
+    canvas.dispatchEvent(ev("pointerdown", 303, cx + 70, cy));
+    canvas.dispatchEvent(ev("pointermove", 303, cx + 30, cy));
+    canvas.dispatchEvent(ev("pointerup", 301, cx - 70, cy, 0));
+    canvas.dispatchEvent(ev("pointerup", 303, cx + 30, cy, 0));
+  }, { cx: center.x, cy: center.y });
+
+  expect(await page.evaluate(() => window.sketch.sketchState().marks)).toHaveLength(0);
+  // After all fingers lift, a normal single-finger pen stroke works again.
+  await dispatchStroke(page, [[2, 2], [6, 2]], { pointerId: 304, pointerType: "touch" });
+  expect(await page.evaluate(() => window.sketch.sketchState().marks)).toHaveLength(1);
+});

@@ -69,6 +69,7 @@ const layersBar = $("comments-layers");
 let tool = null; // the tool on, or null
 let press = null; // the press being drawn
 let drawn = null; // the mark drawn and waiting for its words: { statement, mark, level }, or null
+const activeTouches = new Map(); // live canvas touch pointers while a sketch tool is active: id -> { pointerId, clientX, clientY }
 const touchNav = new Set(); // touch pointer IDs handed off to drawing.js for two-finger navigation
 
 /** The tool on: "rectangle", "arrow", "point", "pen", "eraser", or null. */
@@ -281,9 +282,9 @@ function renderSketchToolbar() {
 
 penBarButton?.addEventListener("click", () => toggleCommentTool("pen"));
 
-function cancelActiveSketchStroke() {
+function cancelActiveSketchStroke(releaseCapture = true) {
   if (!press || !isSketchTool(press.kind)) return;
-  if (canvas.hasPointerCapture(press.id)) {
+  if (releaseCapture && canvas.hasPointerCapture(press.id)) {
     try { canvas.releasePointerCapture(press.id); } catch { /* capture already lost */ }
   }
   press = null;
@@ -328,6 +329,8 @@ export function stopTool() {
   }
   setCheck(COMMAND[tool], false);
   tool = null;
+  activeTouches.clear();
+  touchNav.clear();
   canvas.classList.remove("comment-tool", "sketch-pen", "sketch-eraser");
   hint.hidden = true;
   renderSketchToolbar();
@@ -384,16 +387,24 @@ canvas.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch" && touchNav.has(e.pointerId)) return;
 
   if (isSketchTool(tool)) {
-    // A second finger cancels any unlifted touch stroke and hands both fingers to two-finger pan/zoom.
-    if (e.pointerType === "touch" && press?.pointerType === "touch" && e.pointerId !== press.id) {
-      const first = { pointerId: press.id, clientX: press.lastClient.x, clientY: press.lastClient.y };
-      cancelActiveSketchStroke();
-      touchNav.add(first.pointerId);
-      touchNav.add(e.pointerId);
-      handoffTouch([first, { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY }]);
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      return;
+    if (e.pointerType === "touch") {
+      const point = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY };
+      activeTouches.set(e.pointerId, point);
+      // Already in multi-touch navigation (e.g. one finger lifted, second returns): pass straight to drawing.js.
+      if (touchNav.size > 0) {
+        touchNav.add(e.pointerId);
+        return;
+      }
+      // Second finger lands (whether a stroke is active or pen/eraser was blocked): cancel any stroke and hand off all active fingers.
+      if (activeTouches.size >= 2) {
+        if (press?.pointerType === "touch") cancelActiveSketchStroke(false);
+        const incoming = [...activeTouches.values()].filter((p) => !touchNav.has(p.pointerId));
+        for (const p of incoming) touchNav.add(p.pointerId);
+        handoffTouch(incoming);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
     }
     // Middle button pans and right button box-zooms in drawing.js.
     if (e.button === 1 || e.button === 2) return;
@@ -479,6 +490,10 @@ canvas.addEventListener("pointerdown", (e) => {
 
 // a move goes on to the drawing, which says where the pointer is; the press is the tool's, so it pans nothing
 canvas.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch" && activeTouches.has(e.pointerId)) {
+    activeTouches.set(e.pointerId, { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY });
+    if (touchNav.has(e.pointerId)) return;
+  }
   if (!press || e.pointerId !== press.id) return;
   if (isSketchTool(press.kind)) {
     press.lastClient = { x: e.clientX, y: e.clientY };
@@ -520,7 +535,10 @@ document.addEventListener("pointermove", (e) => {
 });
 
 canvas.addEventListener("pointerup", (e) => {
-  if (e.pointerType === "touch" && touchNav.delete(e.pointerId)) return;
+  if (e.pointerType === "touch") {
+    activeTouches.delete(e.pointerId);
+    if (touchNav.delete(e.pointerId)) return;
+  }
   if (!press || e.pointerId !== press.id) return;
   e.stopImmediatePropagation();
   if (isSketchTool(press.kind)) {
@@ -580,7 +598,10 @@ canvas.addEventListener("pointerup", (e) => {
 
 for (const type of ["pointercancel", "lostpointercapture"]) {
   canvas.addEventListener(type, (e) => {
-    if (e.pointerType === "touch" && touchNav.delete(e.pointerId)) return;
+    if (e.pointerType === "touch") {
+      activeTouches.delete(e.pointerId);
+      if (touchNav.delete(e.pointerId)) return;
+    }
     if (!press || e.pointerId !== press.id) return;
     e.stopImmediatePropagation();
     if (isSketchTool(press.kind)) {
@@ -624,11 +645,23 @@ window.addEventListener("keydown", (e) => {
 
 // another level puts the tool and the mark away; the same level read again, as after a change, keeps the mark
 window.addEventListener("viewer-level", () => {
+  activeTouches.clear();
   touchNav.clear();
   stopTool();
   if (drawn && drawn.level !== levelKey()) clearDrawnMark();
   renderSketchToolbar();
 });
+window.addEventListener("blur", () => {
+  activeTouches.clear();
+  touchNav.clear();
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  window.addEventListener(type, (e) => {
+    if (e.pointerType !== "touch") return;
+    activeTouches.delete(e.pointerId);
+    touchNav.delete(e.pointerId);
+  });
+}
 window.addEventListener("document-shown", renderSketchToolbar);
 window.addEventListener("sketch-changed", renderSketchToolbar);
 window.addEventListener("comments-changed", () => {

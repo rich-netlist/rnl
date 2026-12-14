@@ -252,32 +252,43 @@ function segmentHitsTrail(a, b, trail, radius) {
   return false;
 }
 
-function cubicHitsTrail(p0, p1, p2, p3, trail, radius, steps = 20) {
-  const minX = Math.min(p0[0], p1[0], p2[0], p3[0]) - radius;
-  const maxX = Math.max(p0[0], p1[0], p2[0], p3[0]) + radius;
-  const minY = Math.min(p0[1], p1[1], p2[1], p3[1]) - radius;
-  const maxY = Math.max(p0[1], p1[1], p2[1], p3[1]) + radius;
-  let trailNear = false;
-  for (let j = 0; j < trail.length; j++) {
-    const [tx, ty] = trail[j];
-    if (tx >= minX && tx <= maxX && ty >= minY && ty <= maxY) {
-      trailNear = true;
-      break;
-    }
-    if (j + 1 < trail.length) {
-      const [ux, uy] = trail[j + 1];
-      if (!(Math.max(tx, ux) < minX || Math.min(tx, ux) > maxX || Math.max(ty, uy) < minY || Math.min(ty, uy) > maxY)) {
-        trailNear = true;
-        break;
-      }
-    }
+function cubicHitsTrail(p0, p1, p2, p3, trail, radius) {
+  if (!trail.length) return false;
+  let tMinX = Infinity, tMinY = Infinity, tMaxX = -Infinity, tMaxY = -Infinity;
+  for (const [tx, ty] of trail) {
+    if (tx < tMinX) tMinX = tx;
+    if (tx > tMaxX) tMaxX = tx;
+    if (ty < tMinY) tMinY = ty;
+    if (ty > tMaxY) tMaxY = ty;
   }
-  if (!trailNear) return false;
-  let prev = p0;
-  for (let i = 1; i <= steps; i++) {
-    const next = i === steps ? p3 : cubicAt(p0, p1, p2, p3, i / steps);
-    if (segmentHitsTrail(prev, next, trail, radius)) return true;
-    prev = next;
+  // Adaptive De Casteljau hit-test only (output keeps exact original 4 control points).
+  // A cubic's distance to chord (a, d) is bounded by 0.75 * max(dist(b, ad), dist(c, ad)),
+  // so tol = 0.1 * radius keeps chord deviation <= 0.075 * radius (~0.75px at 10px eraser).
+  const tol = Math.max(1e-4, radius * 0.1);
+  const tolSq = tol * tol;
+  const MAX_DEPTH = 12;
+  const stack = [[p0, p1, p2, p3, 0]];
+  while (stack.length) {
+    const [a, b, c, d, depth] = stack.pop();
+    const minX = Math.min(a[0], b[0], c[0], d[0]) - radius;
+    const maxX = Math.max(a[0], b[0], c[0], d[0]) + radius;
+    if (maxX < tMinX || minX > tMaxX) continue;
+    const minY = Math.min(a[1], b[1], c[1], d[1]) - radius;
+    const maxY = Math.max(a[1], b[1], c[1], d[1]) + radius;
+    if (maxY < tMinY || minY > tMaxY) continue;
+
+    if (depth >= MAX_DEPTH
+        || Math.max(pointToSegmentDistSq(b, a, d), pointToSegmentDistSq(c, a, d)) <= tolSq) {
+      if (segmentHitsTrail(a, d, trail, radius)) return true;
+      continue;
+    }
+    const ab = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    const bc = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
+    const cd = [(c[0] + d[0]) * 0.5, (c[1] + d[1]) * 0.5];
+    const abc = [(ab[0] + bc[0]) * 0.5, (ab[1] + bc[1]) * 0.5];
+    const bcd = [(bc[0] + cd[0]) * 0.5, (bc[1] + cd[1]) * 0.5];
+    const mid = [(abc[0] + bcd[0]) * 0.5, (abc[1] + bcd[1]) * 0.5];
+    stack.push([mid, bcd, cd, d, depth + 1], [a, ab, abc, mid, depth + 1]);
   }
   return false;
 }
