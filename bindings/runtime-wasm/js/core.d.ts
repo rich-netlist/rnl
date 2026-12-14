@@ -519,6 +519,58 @@ export interface Replaced {
   added: number;
 }
 
+export interface CommentFilter {
+  id?: string;
+  source?: string;
+  level?: string;
+  host?: number;
+  layer?: string;
+}
+export interface CommentPicture extends CommentFilter {
+  /** Requires an unambiguous id. */
+  crop?: "context";
+  dark?: boolean;
+}
+export interface CommentCandidate {
+  ref: string;
+  kind: string;
+  distance: number | null;
+  evidence: string;
+}
+export interface CommentSummary {
+  level: string;
+  host: number;
+  comments: Array<{
+    /** Thread number shown on the corresponding drawing. */
+    thread: number;
+    id: string;
+    file: string;
+    file_index: number | null;
+    line: number;
+    scope: string | null;
+    status: "open" | "resolved";
+    by: string | null;
+    time: string | null;
+    modified: string | null;
+    layer: string;
+    text: string;
+    reply: string | null;
+    anchor: string | null;
+    target: string | null;
+    origin: [number, number] | null;
+    bounds: [number, number, number, number] | null;
+    mark_count: number;
+    point_count: number;
+    length: number;
+    explicit_anchor: CommentCandidate | null;
+    intersects: CommentCandidate[];
+    encloses: CommentCandidate[];
+    nearby: CommentCandidate[];
+    truncated: boolean;
+  }>;
+}
+export interface CommentSvg { level: string; host: number; svg: string }
+
 /**
  * A change to the comment records (2.10) of a file, at the user's request. A new comment goes at the
  * end of its level, a reply after the last record of the level that holds the comment it answers; a
@@ -534,7 +586,8 @@ export type CommentOp =
       /** `anchor=`: what the comment is about, a reference such as `#M1`; the level itself when omitted. */
       anchor?: string;
       /** The words, with `\n` for a line break, which the record writes `\\`. */
-      text: string;
+      text?: string;
+      layer?: string;
       by?: string;
       /** The marks of its body, each a statement such as `@RECTANGLE {(-2, -3) (10, 6)}`. */
       marks?: string[];
@@ -546,6 +599,8 @@ export type CommentOp =
        */
       marks_at?: "anchor" | "scene";
     }
+  /** Omit to preserve, use [] to erase marks or "" to clear text or reset the layer. */
+  | { op: "update-comment"; id: string; text?: string; layer?: string; marks?: string[]; marks_at?: "anchor" | "scene" }
   | { op: "reply"; to: string; text: string; by?: string }
   | { op: "set-status"; id: string; status: "open" | "resolved" }
   | { op: "edit-text"; id: string; text: string }
@@ -681,6 +736,8 @@ export interface Core {
    * request is not one (RNL8603).
    */
   editComments(request: EditCommentsRequest | string): Commented;
+  commentSummary(request: Request, filter?: CommentFilter): CommentSummary[];
+  commentSvg(request: Request, options?: CommentPicture): CommentSvg[];
   /**
    * The text of a new comment file for the netlist `source`, a path from the comment file: a title,
    * the include of the source and the header record. Throws as `editComments` does.
@@ -710,6 +767,7 @@ export interface Core {
   respond(
     request:
       | Request
+      | (Request & { comment_summary: CommentFilter } | Request & { comment_svg: CommentPicture })
       | (Request & { prepare_save: true })
       | WriteRequest
       | ReplaceRecordsRequest
@@ -734,6 +792,8 @@ export interface Core {
     | { written: Written }
     | { prepared: string }
     | { replaced: Replaced }
+    | { comment_summary: CommentSummary[] }
+    | { comment_svg: CommentSvg[] }
     | { commented: Commented }
     | { comment_file: string }
     | { catalog: Catalog }
@@ -771,6 +831,7 @@ export function loadCore(wasm: string | URL | Response | BufferSource | WebAssem
 /** A request as the JSON text the core reads. */
 export function requestText(
   request:
+    | (Request & { comment_summary: CommentFilter } | Request & { comment_svg: CommentPicture })
     | Request
     | WriteRequest
     | ReplaceRecordsRequest

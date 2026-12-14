@@ -23,6 +23,7 @@ mod pin_attachments;
 mod pin_objects;
 mod primitive;
 mod reading_cache;
+pub mod review;
 pub use overlays::{CurrentArrow, OverlayOptions, OverlayStyle, UsageFrame, UsageMode};
 mod snapshot;
 #[cfg(test)]
@@ -1695,7 +1696,7 @@ R1 p q 1k
         let l = level(&MemoryProvider::new().with("a.sp", text));
         let comment = serde_json::json!({
             "id": "k3f9ab", "reply": null, "by": "reviewer", "time": null, "resolved": false, "text": "Why 1k?",
-            "anchor": "#R1", "target": "#R1", "origin": [3.0, 4.0],
+            "anchor": "#R1", "target": "#R1", "origin": [3.0, 4.0], "bounds": [1.0, 1.0, 13.0, 10.0],
             "marks": [{"kind": "RECTANGLE", "points": [[-2.0, -3.0], [10.0, 6.0]], "text": null, "params": {"fill": "none"}}],
             "file": "a.sp", "file_index": 0, "line": 4
         });

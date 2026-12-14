@@ -28,9 +28,11 @@ pub(crate) struct CommentArgs {
     pub text: Option<String>,
     pub scope: Option<String>,
     pub anchor: Option<String>,
+    pub layer: Option<String>,
     pub by: Option<String>,
     /// `--mark GRAPHIC`, in order.
     pub marks: Vec<String>,
+    clear_marks: bool,
     /// `--marks-at anchor|scene`: where the points of the marks are.
     pub marks_at: Option<String>,
     /// The options given, as written.
@@ -40,11 +42,17 @@ pub(crate) struct CommentArgs {
 impl CommentArgs {
     /// Take `option`, with its value from `rest`: true when it is one of these.
     pub fn take(&mut self, option: &str, rest: &mut impl Iterator<Item = String>) -> Result<bool, Said> {
+        if option == "--clear-marks" {
+            self.given.push("--clear-marks");
+            self.clear_marks = true;
+            return Ok(true);
+        }
         let (name, what): (&'static str, &str) = match option {
             "--into" => ("--into", "--into needs the file the comment is written into"),
             "--text" => ("--text", "--text needs the words of the comment"),
             "--scope" => ("--scope", "--scope needs a subcircuit name"),
             "--anchor" => ("--anchor", "--anchor needs a reference, such as #M1"),
+            "--layer" => ("--layer", "--layer needs a layer name"),
             "--by" => ("--by", "--by needs a name"),
             "--mark" => ("--mark", "--mark needs a graphic, such as '@RECTANGLE {(-2, -3) (10, 6)}'"),
             "--marks-at" => ("--marks-at", "--marks-at needs anchor or scene"),
@@ -56,6 +64,7 @@ impl CommentArgs {
             "--text" => self.text = Some(value),
             "--scope" => self.scope = Some(value),
             "--anchor" => self.anchor = Some(value),
+            "--layer" => self.layer = Some(value),
             "--by" => self.by = Some(value),
             "--marks-at" => self.marks_at = Some(value),
             _ => self.marks.push(value),
@@ -123,6 +132,8 @@ impl CommentArgs {
                 "--into" => &["add", "reply", "resolve", "reopen", "edit", "delete"],
                 "--text" => &["add", "reply", "edit"],
                 "--by" => &["add", "reply"],
+                "--clear-marks" => &["edit"],
+                "--layer" | "--mark" | "--marks-at" => &["add", "edit"],
                 "--out" => &["new"],
                 _ => &["add"],
             };
@@ -131,11 +142,23 @@ impl CommentArgs {
                 return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, text));
             }
         }
+        if self.clear_marks && (!self.marks.is_empty() || self.marks_at.is_some()) {
+            return Err(Said::new(
+                codes::CLI_COMMENT_ARGS,
+                "--clear-marks cannot be combined with --mark or --marks-at",
+            ));
+        }
         let needed: &[(&str, bool, &str)] = match action {
             "new" => &[("--out FILE", out, "the comment file it writes")],
             "add" | "reply" | "edit" => &[
                 ("--into FILE", self.into.is_some(), "the file the comment is written into"),
-                ("--text TEXT", self.text.is_some(), "the words of the comment"),
+                (
+                    "--text TEXT",
+                    self.text.is_some()
+                        || !self.marks.is_empty()
+                        || (action == "edit" && (self.layer.is_some() || self.clear_marks)),
+                    "the words of the comment",
+                ),
             ],
             _ => &[("--into FILE", self.into.is_some(), "the file that holds the comment")],
         };
@@ -158,6 +181,7 @@ impl CommentArgs {
                 level: None,
                 scope: self.scope.clone(),
                 anchor: self.anchor.clone(),
+                layer: self.layer.clone(),
                 text,
                 by: self.by.clone(),
                 marks: self.marks.clone(),
@@ -166,6 +190,15 @@ impl CommentArgs {
             "reply" => CommentOp::Reply { to: id, text, by: self.by.clone() },
             "resolve" => CommentOp::SetStatus { id, status: "resolved".into() },
             "reopen" => CommentOp::SetStatus { id, status: "open".into() },
+            "edit" if self.clear_marks || self.layer.is_some() || !self.marks.is_empty() || self.marks_at.is_some() => {
+                CommentOp::UpdateComment {
+                    id,
+                    text: self.text.clone(),
+                    layer: self.layer.clone(),
+                    marks: (self.clear_marks || !self.marks.is_empty()).then(|| self.marks.clone()),
+                    marks_at: self.marks_at.clone(),
+                }
+            }
             "edit" => CommentOp::EditText { id, text },
             _ => CommentOp::DeleteComment { id },
         }

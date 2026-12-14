@@ -4,6 +4,10 @@ import type {
   Catalog,
   CatalogRequest,
   Commented,
+  CommentFilter,
+  CommentPicture,
+  CommentSummary,
+  CommentSvg,
   Document,
   DrawingsRequest,
   EditCommentsRequest,
@@ -32,6 +36,10 @@ export type {
   CatalogRequest,
   CommentOp,
   Commented,
+  CommentFilter,
+  CommentPicture,
+  CommentSummary,
+  CommentSvg,
   Document,
   DrawingsRequest,
   EditCommentsRequest,
@@ -123,6 +131,8 @@ export interface CoreWorker {
    * `diagnosticName`, as `editComments` of core.js throws.
    */
   editComments(request: EditCommentsRequest): Promise<Commented>;
+  commentSummary(request: Request, filter?: CommentFilter): Promise<CommentSummary[]>;
+  commentSvg(request: Request, options?: CommentPicture): Promise<CommentSvg[]>;
   /** The text of a new comment file for the netlist `source`, a path from the comment file. */
   commentFile(source: string, dialect: "spice" | "spectre"): Promise<string>;
   /** List the symbols, definitions and sets of the packages the core has. */

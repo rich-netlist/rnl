@@ -233,16 +233,16 @@ impl OverlayOptions {
     }
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;")
 }
-fn rect(b: [f64; 4]) -> String {
+pub(crate) fn rect(b: [f64; 4]) -> String {
     format!("x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"", b[0], b[1], b[2] - b[0], b[3] - b[1])
 }
 fn label_width(s: &str) -> f64 {
     s.chars().map(|c| rnl_render::Face::REGULAR.advance(c).unwrap_or(1.0) * 13.0).sum()
 }
-fn attribute(svg: &mut String, name: &str, value: &str) -> Result<(), String> {
+pub(crate) fn attribute(svg: &mut String, name: &str, value: &str) -> Result<(), String> {
     let header_end = svg.find('>').ok_or(INVALID)?;
     if let Some(start) = svg[..header_end].find(&format!("{name}=\"")) {
         let from = start + name.len() + 2;
@@ -254,11 +254,18 @@ fn attribute(svg: &mut String, name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 const INVALID: &str = "invalid SVG";
-fn badge(s: &str, at: [f64; 2], color: &str, class: &str, centered: bool) -> (String, [f64; 4]) {
+pub(crate) fn badge(
+    s: &str,
+    at: [f64; 2],
+    color: &str,
+    class: &str,
+    centered: bool,
+    paper: &str,
+) -> (String, [f64; 4]) {
     let width = label_width(s);
     let x = at[0] - if centered { width / 2.0 } else { 0.0 };
     let b = [x - 4.0, at[1] - 9.0, x + width + 4.0, at[1] + 9.0];
-    (format!("<g class=\"{class}\"><rect {} rx=\"3\" fill=\"#ffffff\" fill-opacity=\"0.75\"/><text x=\"{}\" y=\"{}\" textLength=\"{width}\" lengthAdjust=\"spacingAndGlyphs\" text-anchor=\"{}\" fill=\"{color}\" font-size=\"13\" font-family=\"system-ui, sans-serif\" dominant-baseline=\"central\">{}</text></g>", rect(b), at[0], at[1], if centered { "middle" } else { "start" }, esc(s)), b)
+    (format!("<g class=\"{class}\"><rect {} rx=\"3\" fill=\"{paper}\" fill-opacity=\"0.75\"/><text x=\"{}\" y=\"{}\" textLength=\"{width}\" lengthAdjust=\"spacingAndGlyphs\" text-anchor=\"{}\" fill=\"{color}\" font-size=\"13\" font-family=\"system-ui, sans-serif\" dominant-baseline=\"central\">{}</text></g>", rect(b), at[0], at[1], if centered { "middle" } else { "start" }, esc(s)), b)
 }
 
 /// Export a level with optional overlays. Disabled options return the original SVG bytes.
@@ -288,14 +295,14 @@ pub fn svg(level: &Level, options: &OverlayOptions) -> Result<String, String> {
         let _ = write!(over, "<g class=\"usage-frame\" data-usage=\"{}\"><rect {} fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-dasharray=\"{dashes}\" stroke-linecap=\"round\" rx=\"10\"/>", u.object, rect(f.bounds), options.style.width);
         let title = usage_title(u.kind, &u.definition, &u.id);
         if f.title_width + 16.0 <= f.bounds[2] - f.bounds[0] {
-            let (s, b) = badge(&title, f.title, color, "usage-title", false);
+            let (s, b) = badge(&title, f.title, color, "usage-title", false, "#ffffff");
             over.push_str(&s);
             bounds.push(b);
         }
         if options.roles {
             for (role, at) in u.roles.iter().zip(&f.roles) {
                 if let Some(at) = at {
-                    let (s, b) = badge(&role.name, *at, color, "usage-role-label", true);
+                    let (s, b) = badge(&role.name, *at, color, "usage-role-label", true, "#ffffff");
                     over.push_str(&s);
                     bounds.push(b);
                 }

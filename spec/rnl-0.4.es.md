@@ -3330,7 +3330,7 @@ Nota: de otro modo, las reglas generadoras de un paquete, como el relleno de tie
 - Para desactivar temporalmente una sentencia, enciérrese entre `/* … */`.
 - **Ida y vuelta.** RNL no garantiza que un dibujo permanezca igual tras cualquier exportación a RNL y reimportación (Principios 1); un exportador puede optar por escribir RNL exacto a nivel de coordenadas (Principios 3). Esta versión no define qué es el RNL exacto ni criterios para recorridos de ida y vuelta.
 
-<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
+<!-- translated from en/annex-a.md sha256:d9d7304944e9 -->
 ## Anexo A Firmas de las palabras clave (normativo)
 
 Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3); donde ambos difieran, se trata de una errata. Enumera qué admite y qué devuelve cada palabra clave; su significado se encuentra en la sección indicada en la última columna.
@@ -3363,6 +3363,7 @@ Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3)
 | `time` | cadena | — | no |
 | `status` | `"open"`, `"resolved"` | `"open"` | no |
 | `reply` | cadena | — | no |
+| `layer` | cadena | — | no |
 
 ### A.2 Registros de encabezado y paquetes
 

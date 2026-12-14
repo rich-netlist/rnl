@@ -55,6 +55,7 @@ fn code(result: Result<(String, String), Failure>) -> String {
 
 fn add(anchor: Option<&str>, text: &str, marks: &[&str]) -> CommentOp {
     CommentOp::AddComment {
+        layer: None,
         level: None,
         scope: None,
         anchor: anchor.map(str::to_string),
@@ -255,6 +256,7 @@ fn a_comment_goes_at_the_end_of_its_level_or_names_a_subcircuit_with_scope() {
     // in the netlist itself, a comment in the subcircuit goes before its .ends
     let files = files("");
     let at = |level: Option<&str>, scope: Option<&str>| CommentOp::AddComment {
+        layer: None,
         level: level.map(str::to_string),
         scope: scope.map(str::to_string),
         anchor: Some("#R1".into()),
@@ -360,6 +362,7 @@ fn ops_are_read_from_json() {
     assert_eq!(
         op,
         CommentOp::AddComment {
+            layer: None,
             level: None,
             scope: None,
             anchor: Some("#M1".into()),
@@ -378,7 +381,7 @@ fn ops_are_read_from_json() {
 fn add_in_scene(anchor: Option<&str>, marks: &[&str]) -> CommentOp {
     match add(anchor, "here", marks) {
         CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => {
-            CommentOp::AddComment { level, scope, anchor, text, by, marks, marks_at: Some("scene".into()) }
+            CommentOp::AddComment { level, scope, anchor, layer: None, text, by, marks, marks_at: Some("scene".into()) }
         }
         _ => unreachable!(),
     }
@@ -406,9 +409,16 @@ fn marks_in_the_coordinates_of_the_level_are_written_as_offsets_from_the_anchor(
     assert_eq!(drawn, [(8.0, 18.0), (16.5, 24.0), (12.0, 26.0)]);
     // "anchor", the default, writes them as they are
     let op = match add_in_scene(Some("#M1"), &marks) {
-        CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => {
-            CommentOp::AddComment { level, scope, anchor, text, by, marks, marks_at: Some("anchor".into()) }
-        }
+        CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => CommentOp::AddComment {
+            level,
+            scope,
+            anchor,
+            layer: None,
+            text,
+            by,
+            marks,
+            marks_at: Some("anchor".into()),
+        },
         _ => unreachable!(),
     };
     let (text, _) = edit(&files, "/w/amp.sp", &op, 1).unwrap();
@@ -440,7 +450,7 @@ fn marks_in_the_coordinates_of_the_level_need_an_anchor_with_a_position() {
     // a place other than anchor or scene is refused
     let op = match add_in_scene(Some("#M1"), &[]) {
         CommentOp::AddComment { level, scope, anchor, text, by, marks, .. } => {
-            CommentOp::AddComment { level, scope, anchor, text, by, marks, marks_at: Some("page".into()) }
+            CommentOp::AddComment { level, scope, anchor, layer: None, text, by, marks, marks_at: Some("page".into()) }
         }
         _ => unreachable!(),
     };
@@ -506,4 +516,96 @@ fn a_mark_that_does_not_read_is_refused_with_the_reader_s_error() {
             other => panic!("not refused: {other:?}"),
         }
     }
+}
+
+#[test]
+fn an_ink_update_keeps_identity_metadata_and_replies_in_place() {
+    let path = "/w/amp.sp.comment.rnl";
+    let source = comment_file("amp.sp", "spice").unwrap();
+    let ink = ["@LINE {(1, 2) (2, 3) (3, 4)}", "@BEZIER {(1, 1) (2, 1) (2, 2) (3, 2)}"];
+    let op: CommentOp = serde_json::from_value(serde_json::json!({
+        "op":"add-comment","anchor":"#M1","layer":"red","by":"Pat","marks":ink
+    }))
+    .unwrap();
+    let (added, id) = edit(&files(&source), path, &op, 5).unwrap();
+    assert!(!added.contains("text="));
+    assert!(added.contains("layer=\"red\""));
+    assert!(added.contains(&format!("*   {};\n*   {}", ink[0], ink[1])));
+    let extension = added.replace("layer=\"red\"", "layer=\"red\", extra=\"preserved\", data=[1, 2]");
+    let reply = CommentOp::Reply { to: id.clone(), text: "OK".into(), by: None };
+    let (thread, reply_id) = edit(&files(&extension), path, &reply, 6).unwrap();
+    let status = |status: &str| CommentOp::SetStatus { id: id.clone(), status: status.into() };
+    let (resolved, _) = edit(&files(&thread), path, &status("resolved"), 7).unwrap();
+    let update: CommentOp = serde_json::from_value(serde_json::json!({
+        "op":"update-comment","id":id,"text":"move","layer":"blue","marks":["@LINE {(1, 2) (2, 3)}"],"marks_at":"scene"
+    }))
+    .unwrap();
+    let (changed, same) = edit_at(&files(&resolved), path, &update, 8, "2026-12-10T11:33Z").unwrap();
+    assert_eq!(same, id);
+    for expected in [
+        "by=\"Pat\"",
+        "layer=\"blue\"",
+        "status=\"resolved\"",
+        "extra=\"preserved\"",
+        "data=[1, 2]",
+        "time=\"2026-12-09T10:31Z\"",
+        "modified=\"2026-12-10T11:33Z\"",
+        "text=\"move\"",
+        "@LINE {(1, 2) (2, 3)}",
+    ] {
+        assert!(changed.contains(expected), "{expected}: {changed}");
+    }
+    assert!(!changed.contains("@BEZIER"));
+    assert_eq!(changed.split("reply=").last(), resolved.split("reply=").last());
+    assert!(changed.contains(&reply_id));
+    let (reopened, _) = edit(&files(&changed), path, &status("open"), 9).unwrap();
+    let (edited, _) =
+        edit(&files(&reopened), path, &CommentOp::EditText { id: id.clone(), text: "".into() }, 10).unwrap();
+    assert!(edited.contains("layer=\"blue\"") && edited.contains("@LINE {(1, 2) (2, 3)}"));
+    let erase =
+        CommentOp::UpdateComment { id: id.clone(), text: None, layer: None, marks: Some(vec![]), marks_at: None };
+    assert!(edit(&files(&edited), path, &erase, 11).is_err());
+    let (empty, _) = edit(&files(&reopened), path, &erase, 12).unwrap();
+    assert!(!empty.contains("@LINE") && empty.contains("text=\"move\""));
+    let reset = CommentOp::UpdateComment { id, text: None, layer: Some("".into()), marks: None, marks_at: None };
+    let (default, _) = edit(&files(&edited), path, &reset, 13).unwrap();
+    assert!(!default.contains("layer=") && default.contains("@LINE"));
+}
+
+#[test]
+fn scene_strokes_on_a_moved_anchor_are_replaced_atomically() {
+    let path = "/w/amp.sp";
+    let source = AMP.replace("@PLACE(0, 0)", "@PLACE(10, 20)");
+    let (added, id) =
+        edit(&MemoryProvider::new().with(path, &source), path, &add(Some("#M1"), "", &["@LINE {(0,0) (1,1)}"]), 1)
+            .unwrap();
+    let op = |marks: Vec<String>| CommentOp::UpdateComment {
+        id: id.clone(),
+        text: Some("".into()),
+        layer: Some("green".into()),
+        marks: Some(marks),
+        marks_at: Some("scene".into()),
+    };
+    let files = MemoryProvider::new().with(path, &added);
+    let (changed, _) = edit(&files, path, &op(vec!["@LINE {(11,22) (12,23)}".into()]), 2).unwrap();
+    assert!(changed.contains("@LINE {(1, 2) (2, 3)}"), "{changed}");
+    assert!(!changed.contains("text="));
+    assert!(edit(&files, path, &op(vec!["@LINE {(1,2) (3,4)}".into(), "bare".into()]), 3).is_err());
+}
+
+#[test]
+fn a_replacement_uses_only_origins_of_the_record_file() {
+    let path = "/w/amp.sp.comment.rnl";
+    let main="* review\n.include \"child.sp\"\n* @RNL(type=\"comment\",id=\"same01\",anchor=\"#R1\",text=\"review\") {}\n.end\n";
+    let child="* source\nR1 a b 1k\n* @RNL { #R1 @PLACE(5,9) }\n* @RNL(type=\"comment\",id=\"same01\",text=\"child\") {}\n.end\n";
+    let files = MemoryProvider::new().with(path, main).with("/w/child.sp", child);
+    let change = CommentOp::UpdateComment {
+        id: "same01".into(),
+        text: None,
+        marks: Some(vec!["@LINE {(5,9) (6,11)}".into()]),
+        layer: None,
+        marks_at: Some("scene".into()),
+    };
+    let (text, _) = edit(&files, path, &change, 42).unwrap();
+    assert!(text.contains("@LINE {(0, 0) (1, 2)}") && text.contains("text=\"review\""), "{text}");
 }

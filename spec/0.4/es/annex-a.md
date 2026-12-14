@@ -1,4 +1,4 @@
-<!-- translated from en/annex-a.md sha256:169d54fa69ab -->
+<!-- translated from en/annex-a.md sha256:d9d7304944e9 -->
 ## Anexo A Firmas de las palabras clave (normativo)
 
 Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3); donde ambos difieran, se trata de una errata. Enumera qué admite y qué devuelve cada palabra clave; su significado se encuentra en la sección indicada en la última columna.
@@ -31,6 +31,7 @@ Este anexo se genera a partir de la lista de palabras `rnl-words-0.4.json` (5.3)
 | `time` | cadena | — | no |
 | `status` | `"open"`, `"resolved"` | `"open"` | no |
 | `reply` | cadena | — | no |
+| `layer` | cadena | — | no |
 
 ### A.2 Registros de encabezado y paquetes
 

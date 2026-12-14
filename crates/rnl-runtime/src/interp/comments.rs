@@ -22,6 +22,7 @@ const MARKS: [&str; 7] = ["TEXT", "LINE", "RECTANGLE", "CIRCLE", "ELLIPSE", "ARC
 pub(crate) struct PendingComment {
     rec: RecId,
     targets: CommentTargets,
+    scope: Option<String>,
     head: CommentHead,
     marks: Vec<CommentMark>,
 }
@@ -62,6 +63,7 @@ impl Interp<'_> {
         let tu = self.text_unit(u, Some(rec));
         let pkg = self.units[u].pkg().to_string();
         let mut marks = Vec::new();
+        let mut count = 0;
         for m in ast.body.iter().flat_map(|b| b.members.iter()) {
             if let Some(err) = &m.error {
                 let loc = self.recs[rec].loc(m.error_pos);
@@ -70,7 +72,15 @@ impl Interp<'_> {
                 continue;
             }
             match self.mark(m, tu, rec, &pkg) {
-                Ok(mark) => marks.push(mark),
+                Ok(mark) => {
+                    count += mark.points.len();
+                    if marks.len() == MAX_MARKS || count > MAX_COMMENT_POINTS {
+                        self.mark_error(rec, m.start, codes::COMMENT_BODY_STATEMENT,
+                            format!("a comment exceeds {MAX_MARKS} marks or {MAX_COMMENT_POINTS} points; the remaining marks are omitted (1.6, 2.10)"), &pkg);
+                        break;
+                    }
+                    marks.push(mark);
+                }
                 Err(NotAMark { off, what }) => {
                     let loc = self.recs[rec].loc(off);
                     let message = format!(
@@ -81,7 +91,7 @@ impl Interp<'_> {
                 }
             }
         }
-        self.comments.push(PendingComment { rec, targets, head: head.clone(), marks });
+        self.comments.push(PendingComment { rec, targets, scope: scope.map(str::to_owned), head: head.clone(), marks });
     }
 
     /// Resolve scope in the full host tree. Only check a comment's body if this reading gives
@@ -291,7 +301,12 @@ impl Interp<'_> {
     /// the level as drawn, with a hint where the anchor, or a scope, is not found or the anchor has
     /// no position (2.6, 2.10).
     pub(crate) fn place_comments(&mut self, model: &mut Model) {
+        if self.comments.is_empty() {
+            return;
+        }
+        let mut points = vec![0usize; self.doc.levels.len()];
         for c in std::mem::take(&mut self.comments) {
+            let count: usize = c.marks.iter().map(|m| m.points.len()).sum();
             let ast = self.parse(c.rec);
             let field_off = |name: &str| {
                 ast.header.as_ref().and_then(|h| h.named.iter().find(|n| n.name == name)).map_or(0, |n| n.off)
@@ -305,7 +320,8 @@ impl Interp<'_> {
                     );
                     self.sink.hint(codes::COMMENT_SCOPE_NOT_FOUND, message, loc);
                     if let Some(view) = model.levels.iter_mut().find(|v| v.level == *level) {
-                        view.comments.push(self.comment_view(&c, Located::NotFound));
+                        let keep = self.comment_budget(&mut points[*level], count, c.rec);
+                        view.comments.push(self.comment_view(&c, Located::NotFound, keep));
                     }
                     continue;
                 }
@@ -336,7 +352,8 @@ impl Interp<'_> {
                     }
                     _ => {}
                 }
-                let comment = self.comment_view(&c, located);
+                let keep = self.comment_budget(&mut points[d], count, c.rec);
+                let comment = self.comment_view(&c, located, keep);
                 model.levels[k].comments.push(comment);
             }
         }
@@ -346,7 +363,17 @@ impl Interp<'_> {
         }
     }
 
-    fn comment_view(&self, c: &PendingComment, located: Located) -> CommentView {
+    fn comment_budget(&mut self, used: &mut usize, count: usize, rec: RecId) -> bool {
+        if *used + count > MAX_LEVEL_POINTS {
+            self.mark_error(rec, 0, codes::COMMENT_BODY_STATEMENT,
+                format!("comment marks exceed {MAX_LEVEL_POINTS} points on this level; the comment is kept without marks (1.6, 2.10)"), "");
+            return false;
+        }
+        *used += count;
+        true
+    }
+
+    fn comment_view(&self, c: &PendingComment, located: Located, keep: bool) -> CommentView {
         let (target, origin) = match located {
             Located::NotFound => (None, None),
             Located::Found { target, origin } => ((!target.is_empty()).then_some(target), origin),
@@ -354,6 +381,10 @@ impl Interp<'_> {
         let loc = self.rec_loc(Some(c.rec), 0);
         let (file, line) = loc.map_or((String::new(), 0), |l| (l.file, l.line));
         CommentView {
+            layer: c.head.layer.clone(),
+            scope: c.scope.clone(),
+            modified: c.head.modified.clone(),
+            over_budget: !keep,
             id: c.head.id.clone(),
             reply: c.head.reply.clone(),
             by: c.head.by.clone(),
@@ -363,7 +394,7 @@ impl Interp<'_> {
             anchor: c.head.anchor.clone(),
             target,
             origin,
-            marks: c.marks.clone(),
+            marks: if keep { c.marks.clone() } else { Vec::new() },
             file,
             line,
         }
@@ -536,38 +567,56 @@ impl Interp<'_> {
     }
 }
 
-/// The points of an argument of a mark, each a literal point: a point, or a set of them.
+const MAX_MARK_POINTS: usize = 4096;
+const MAX_MARKS: usize = 1024;
+const MAX_COMMENT_POINTS: usize = 32768;
+const MAX_LEVEL_POINTS: usize = 262144;
+
+/// Flatten literal point sets in source order, without recursion or copying the syntax tree.
 fn literal_points(obj: &ObjExpr, out: &mut Vec<Pt>) -> Result<(), NotAMark> {
-    match obj {
-        ObjExpr::Point(p) => match (&p.x, &p.y) {
-            (Coord::Num(x), Coord::Num(y)) => {
-                out.push((*x, *y));
-                Ok(())
-            }
-            (Coord::Free, _) | (_, Coord::Free) => {
-                Err(NotAMark { off: p.start, what: "`_` is not a literal coordinate".into() })
-            }
-            _ => Err(NotAMark { off: p.start, what: "a coordinate is a parameter of a definition".into() }),
-        },
-        ObjExpr::Set(set) => {
-            for m in &set.members {
-                if let Some(bind) = m.binds.first() {
-                    return Err(NotAMark { off: bind.off, what: "it binds a name".into() });
+    let mut pending = vec![obj];
+    while let Some(obj) = pending.pop() {
+        match obj {
+            ObjExpr::Point(p) => {
+                if out.len() == MAX_MARK_POINTS {
+                    return Err(NotAMark {
+                        off: p.start,
+                        what: format!("a mark exceeds {MAX_MARK_POINTS} points (1.6)"),
+                    });
                 }
-                for s in &m.segments {
-                    if let Some(call) = &s.call {
+                match (&p.x, &p.y) {
+                    (Coord::Num(x), Coord::Num(y)) if x.is_finite() && y.is_finite() => out.push((*x, *y)),
+                    (Coord::Free, _) | (_, Coord::Free) => {
+                        return Err(NotAMark { off: p.start, what: "`_` is not a literal coordinate".into() })
+                    }
+                    _ => {
                         return Err(NotAMark {
-                            off: call.start,
-                            what: "a point of a mark is written as a literal".into(),
-                        });
-                    }
-                    for arg in &s.args {
-                        literal_points(&arg.obj, out)?;
+                            off: p.start,
+                            what: "a coordinate is a parameter of a definition or is non-finite".into(),
+                        })
                     }
                 }
             }
-            Ok(())
+            ObjExpr::Set(set) => {
+                for m in set.members.iter().rev() {
+                    if let Some(bind) = m.binds.first() {
+                        return Err(NotAMark { off: bind.off, what: "it binds a name".into() });
+                    }
+                    for s in m.segments.iter().rev() {
+                        if let Some(call) = &s.call {
+                            return Err(NotAMark {
+                                off: call.start,
+                                what: "a point of a mark is written as a literal".into(),
+                            });
+                        }
+                        pending.extend(s.args.iter().rev().map(|a| &a.obj));
+                    }
+                }
+            }
+            ObjExpr::Ref(r) => {
+                return Err(NotAMark { off: r.start, what: format!("{} refers to an object", r.text()) })
+            }
         }
-        ObjExpr::Ref(r) => Err(NotAMark { off: r.start, what: format!("{} refers to an object", r.text()) }),
     }
+    Ok(())
 }

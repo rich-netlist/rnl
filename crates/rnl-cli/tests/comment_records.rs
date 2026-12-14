@@ -354,3 +354,57 @@ fn a_graphic_or_a_text_as_an_anchor_draws_the_marks_from_its_own_point() {
     assert_eq!(by_text("key text").origin, Some(label.anchor));
     assert_ne!(label.anchor, (0.0, 0.0));
 }
+
+#[test]
+fn comment_layers_are_metadata_and_only_apply_to_comments() {
+    let with = |fields: &str| {
+        PLAIN.replace(".end", &format!("* @RNL(type=\"comment\", {fields}) {{ @LINE {{(0,0) (1,1)}} }}\n.end"))
+    };
+    let plain = read(PLAIN, true);
+    for layer in ["default", "red", "bias-check", "blue"] {
+        let r = read(&with(&format!("layer=\"{layer}\", modified=\"now\"")), true);
+        assert!(shown(&r).is_empty(), "{:?}", shown(&r));
+        let c = &r.model.levels[0].comments[0];
+        assert_eq!(c.layer.as_deref(), (layer != "default").then_some(layer));
+        assert_eq!(c.modified.as_deref(), Some("now"));
+        assert_eq!(
+            rnl_runtime::problem::input_digest(&plain.problems[0]),
+            rnl_runtime::problem::input_digest(&r.problems[0])
+        );
+    }
+    for (fields, code) in [
+        ("layer=\"\"", codes::RECORD_HEADER_FIELD_BAD_VALUE),
+        ("layer=\"red \"", codes::RECORD_HEADER_FIELD_BAD_VALUE),
+        ("layer=\"r\ted\"", codes::RECORD_HEADER_FIELD_BAD_VALUE),
+        ("layer=1", codes::RECORD_HEADER_FIELD_NOT_STRING),
+        ("layer=\"red\", layer=\"blue\"", codes::RECORD_HEADER_FIELD_TWICE),
+    ] {
+        let r = read(&with(fields), false);
+        assert!(r.diagnostics().iter().any(|d| d.code == code), "{fields}: {:?}", shown(&r));
+        assert!(r.model.levels[0].comments[0].layer.is_none());
+    }
+    let r = read(&PLAIN.replace("@RNL {", "@RNL(layer=\"green\") {"), false);
+    assert!(r.diagnostics().iter().any(|d| d.code == codes::RECORD_HEADER_COMMENT_FIELD));
+}
+
+#[test]
+fn long_strokes_and_many_marks_have_bounded_readings() {
+    let line = |n| format!("@LINE {{{}}}", "(1,2) ".repeat(n));
+    let record = |body: &str| format!("* @RNL(type=\"comment\",layer=\"green\") {{ {body} }}\n");
+    let exact = line(4096);
+    let full = [exact.as_str(); 8].join("; ");
+    let text = PLAIN.replace(".end", &(record(&full).repeat(8) + &record(&line(2)) + ".end"));
+    let r = read(&text, false);
+    let comments = &r.model.levels[0].comments;
+    assert_eq!(comments.len(), 9);
+    assert_eq!(comments[7].marks.len(), 8);
+    assert!(comments[8].marks.is_empty());
+    assert!(r.diagnostics().iter().any(|d| d.message.contains("262144")));
+    drop(r);
+    for (body, count) in [(line(4097), 0), (format!("{full}; {}", line(2)), 8), (vec![line(2); 1025].join("; "), 1024)]
+    {
+        let r = read(&PLAIN.replace(".end", &(record(&body) + ".end")), false);
+        assert_eq!(r.model.levels[0].comments[0].marks.len(), count);
+        assert!(r.diagnostics().iter().any(|d| d.code == codes::COMMENT_BODY_STATEMENT));
+    }
+}

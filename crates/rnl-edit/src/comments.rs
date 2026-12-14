@@ -7,7 +7,7 @@
 //! own text, as any new record does ([`record_line`]), in the comment carrier of the file, in the
 //! standard form (4.3), its lines at most [`LINE`] characters long; a file without a header record
 //! gets one first, which stays the first record of the file (2.8). A comment that is changed keeps
-//! its place, its marks and its `time`; its head is written anew in the standard form, with
+//! its place, its `time` and any marks it does not replace; its head is written anew in the standard form, with
 //! `modified=`, the time of the last change (2.8), set to the caller's time.
 //!
 //! The file is read again with the change, and nothing is written unless the comment reads back
@@ -49,7 +49,10 @@ pub enum CommentOp {
         #[serde(default)]
         anchor: Option<String>,
         /// The words; a line break in them is written `\\`.
+        #[serde(default)]
         text: String,
+        #[serde(default)]
+        layer: Option<String>,
         /// `by=`: who wrote it.
         #[serde(default)]
         by: Option<String>,
@@ -75,6 +78,14 @@ pub enum CommentOp {
     SetStatus { id: String, status: String },
     /// New words for a comment; `modified=` is set to the caller's time.
     EditText { id: String, text: String },
+    /// Omitted fields stay as written. An empty layer resets it; an empty marks list erases the drawing.
+    UpdateComment {
+        id: String,
+        text: Option<String>,
+        layer: Option<String>,
+        marks: Option<Vec<String>>,
+        marks_at: Option<String>,
+    },
     /// Take a comment out of its file, with its thread: every comment record of the file that
     /// answers it, or answers one of those, and so on.
     DeleteComment { id: String },
@@ -131,20 +142,8 @@ pub fn edit_comments(
     // the marks of a new comment, as many as it reads back with
     let mut given = None;
     let (id, text, lines) = match op {
-        CommentOp::AddComment { level, scope, anchor, text: words, by, marks, marks_at } => {
-            let scene = match marks_at.as_deref() {
-                None | Some("anchor") => false,
-                Some("scene") => true,
-                Some(other) => {
-                    return Err(refused(
-                        codes::EDIT_FIELD_INVALID,
-                        format!("marks_at `{other}` is not anchor or scene (2.10)"),
-                    ))
-                }
-            };
-            for mark in marks {
-                read_mark(mark)?;
-            }
+        CommentOp::AddComment { level, scope, anchor, text: words, by, layer, marks, marks_at } => {
+            let scene = validate_marks(marks, marks_at.as_deref())?;
             given = Some(marks.len());
             let level = level_of(&doc, &file, level.as_deref())?;
             let id = new_id(stamp.seed, &ids(&doc));
@@ -152,17 +151,18 @@ pub fn edit_comments(
                 ("type", Some("comment".to_string())),
                 ("scope", scope.clone()),
                 ("anchor", anchor.clone()),
+                ("layer", layer.clone().filter(|v| !matches!(v.as_str(), "default" | "purple"))),
                 ("id", Some(id.clone())),
                 ("by", by.clone()),
                 ("time", Some(stamp.time.clone())),
-                ("text", Some(words_of(words)?)),
+                ("text", if !marks.is_empty() && words.trim().is_empty() { None } else { Some(words_of(words)?) }),
             ];
             let head = written_fields(&fields);
             let (mut new, mut lines) = add(&doc, &file, &text, level, &head, marks, &reread)?;
             if scene && !marks.is_empty() {
                 // where the anchor is drawn, as the file reads with the comment, and the marks
                 // written again as offsets from it
-                let (x, y) = origin(&reread(&new)?, &id, anchor.as_deref())?;
+                let (x, y) = origin(&reread(&new)?, &file, &id, anchor.as_deref())?;
                 if (x, y) != (0.0, 0.0) {
                     let marks = marks.iter().map(|m| shifted(m, (-x, -y))).collect::<Result<Vec<_>, _>>()?;
                     (new, lines) = add(&doc, &file, &text, level, &head, &marks, &reread)?;
@@ -200,14 +200,39 @@ pub fn edit_comments(
             };
             let (_, rec) = comment(&doc, &file, id)?;
             let modified = Some(quote(&stamp.time));
-            let (text, lines) = change(&doc, &file, &text, rec, &[("status", value), ("modified", modified)])?;
+            let (text, lines) = change(&doc, &file, &text, rec, &[("status", value), ("modified", modified)], None)?;
             (id.clone(), text, lines)
         }
         CommentOp::EditText { id, text: words } => {
-            let value = Some(quote(&words_of(words)?));
             let (_, rec) = comment(&doc, &file, id)?;
-            let modified = Some(quote(&stamp.time));
-            let (text, lines) = change(&doc, &file, &text, rec, &[("text", value), ("modified", modified)])?;
+            let fields = [("text", optional_words(words)?), ("modified", Some(quote(&stamp.time)))];
+            let (text, lines) = change(&doc, &file, &text, rec, &fields, None)?;
+            (id.clone(), text, lines)
+        }
+        CommentOp::UpdateComment { id, text: words, layer, marks, marks_at } => {
+            let (_, rec) = comment(&doc, &file, id)?;
+            let old = head_of(rec)?;
+            if (words.is_none() && layer.is_none() && marks.is_none()) || (marks_at.is_some() && marks.is_none()) {
+                return Err(refused(codes::EDIT_FIELD_MISSING, "give text, layer or marks; marks_at needs marks"));
+            }
+            let mut fields = vec![("modified", Some(quote(&stamp.time)))];
+            if let Some(layer) = layer {
+                fields.push(("layer", (!matches!(layer.as_str(), "" | "default" | "purple")).then(|| quote(layer))));
+            }
+            if let Some(words) = words {
+                fields.push(("text", optional_words(words)?));
+            }
+            let moved;
+            let mut replacement = marks.as_deref();
+            if let Some(marks) = replacement {
+                given = Some(marks.len());
+                if validate_marks(marks, marks_at.as_deref())? && !marks.is_empty() {
+                    let (x, y) = origin(&reread(&text)?, &file, id, old.get("anchor").and_then(string))?;
+                    moved = marks.iter().map(|m| shifted(m, (-x, -y))).collect::<Result<Vec<_>, _>>()?;
+                    replacement = Some(&moved);
+                }
+            }
+            let (text, lines) = change(&doc, &file, &text, rec, &fields, replacement)?;
             (id.clone(), text, lines)
         }
         CommentOp::DeleteComment { id } => {
@@ -253,6 +278,28 @@ pub fn edit_comments(
             ),
         ));
     }
+    if given.is_some() && read.model.levels.iter().any(|level| level.comments.iter().any(|c| c.over_budget)) {
+        return Err(refused(
+            codes::WRITEBACK_COMMENT_UNREAD,
+            "a drawing level exceeds its comment point budget (1.6, 2.10)",
+        ));
+    }
+    if matches!(op, CommentOp::UpdateComment { .. } | CommentOp::EditText { .. }) {
+        for c in read
+            .model
+            .levels
+            .iter()
+            .flat_map(|l| &l.comments)
+            .filter(|c| c.file == file && c.id.as_deref() == Some(id.as_str()))
+        {
+            if c.text.trim().is_empty() && (c.marks.is_empty() || c.reply.is_some()) {
+                return Err(refused(
+                    codes::EDIT_FIELD_MISSING,
+                    "a comment needs text or marks; a reply needs text (2.10)",
+                ));
+            }
+        }
+    }
     // each mark given is drawn as one: none is a statement the reader takes for no mark, such as an
     // alias of another keyword
     if let Some(given) = given {
@@ -261,7 +308,7 @@ pub fn edit_comments(
             .levels
             .iter()
             .flat_map(|l| &l.comments)
-            .filter(|c| c.id.as_deref() == Some(id.as_str()))
+            .filter(|c| c.file == file && c.id.as_deref() == Some(id.as_str()))
             .map(|c| c.marks.len())
             .collect();
         if let Some(&marks) = read.iter().find(|&&n| n != given) {
@@ -276,6 +323,20 @@ pub fn edit_comments(
     Ok(CommentWritten { path, text, id, replies })
 }
 
+fn validate_marks(marks: &[String], marks_at: Option<&str>) -> Result<bool, Failure> {
+    let scene = match marks_at {
+        None | Some("anchor") => false,
+        Some("scene") => true,
+        Some(other) => {
+            return Err(refused(codes::EDIT_FIELD_INVALID, format!("marks_at `{other}` is not anchor or scene (2.10)")))
+        }
+    };
+    for mark in marks {
+        read_mark(mark)?;
+    }
+    Ok(scene)
+}
+
 /// Refuse the mark `mark` unless it reads as one statement of RNL, a graphic: not free text alone,
 /// as a member of free text is empty (3.3, 4.1), and not two statements. That it is one of the
 /// graphics of a comment's body, at literal points, is for the reading of the record (2.10).
@@ -283,7 +344,7 @@ fn read_mark(mark: &str) -> Result<(), Failure> {
     let ast = rnl_runtime::syntax::parse_record(&format!("@RNL {{ {mark} }}"));
     let error = match (&ast.error, &ast.body) {
         (Some((error, _)), _) => Some(error.message.clone()),
-        (None, Some(body)) => body.members.iter().find_map(|m| member_error(m)),
+        (None, Some(body)) => body.members.iter().find_map(|m| mark_points(m, |_| {}).err()),
         (None, None) => Some("it has no body".to_string()),
     };
     if let Some(message) = error {
@@ -305,15 +366,25 @@ fn read_mark(mark: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The first error of a statement that does not read, its own or one in its sets.
-fn member_error(m: &rnl_runtime::syntax::Member) -> Option<String> {
-    if let Some(error) = &m.error {
-        return Some(error.message.clone());
+/// Inspect nested point sets on the heap, both on validation and coordinate conversion.
+fn mark_points<'a>(
+    m: &'a rnl_runtime::syntax::Member,
+    mut visit: impl FnMut(&'a rnl_runtime::syntax::Point),
+) -> Result<(), String> {
+    let mut stack = vec![m];
+    while let Some(member) = stack.pop() {
+        if let Some(error) = &member.error {
+            return Err(error.message.clone());
+        }
+        for arg in member.segments.iter().flat_map(|s| &s.args).rev() {
+            match &arg.obj {
+                ObjExpr::Point(p) => visit(p),
+                ObjExpr::Set(set) => stack.extend(set.members.iter().rev().map(|m| m.as_ref())),
+                ObjExpr::Ref(_) => {}
+            }
+        }
     }
-    m.segments.iter().flat_map(|s| &s.args).find_map(|arg| match &arg.obj {
-        ObjExpr::Set(set) => set.members.iter().find_map(|m| member_error(m)),
-        _ => None,
-    })
+    Ok(())
 }
 
 /// The text of a comment file for the netlist `source`, a file name beside it, in `dialect`,
@@ -377,6 +448,10 @@ pub fn utc_minute(seconds: i64) -> String {
 
 fn refused(code: Code, message: impl Into<String>) -> Failure {
     Failure::Refused(Refused { code, message: message.into() })
+}
+
+fn optional_words(words: &str) -> Result<Option<String>, Failure> {
+    Ok(if words.trim().is_empty() { None } else { Some(quote(&words_of(words)?)) })
 }
 
 /// The words of a comment as `text=` holds them: a line break is `\\` (2.10, 13.6).
@@ -542,14 +617,19 @@ fn record(head: &[(String, String)], marks: &[String], marker: &str) -> Result<S
 /// Where the marks of the comment `id`, as the file `read` reads with it, start: where its anchor is
 /// drawn. Refused when the anchor is not found or has no position, or the comment is about levels
 /// where it is drawn in different places (2.6, 2.10).
-fn origin(read: &rnl_runtime::Interpretation, id: &str, anchor: Option<&str>) -> Result<(f64, f64), Failure> {
+fn origin(
+    read: &rnl_runtime::Interpretation,
+    file: &str,
+    id: &str,
+    anchor: Option<&str>,
+) -> Result<(f64, f64), Failure> {
     let what = anchor.map_or_else(|| "the level".to_string(), |a| format!("the anchor {a}"));
     let listed: Vec<Option<(f64, f64)>> = read
         .model
         .levels
         .iter()
         .flat_map(|l| &l.comments)
-        .filter(|c| c.id.as_deref() == Some(id))
+        .filter(|c| c.file == file && c.id.as_deref() == Some(id))
         .map(|c| c.origin)
         .collect();
     let refuse = |why: &str| {
@@ -588,7 +668,7 @@ fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
     let mut points = Vec::new();
     for m in &body.members {
         // a point the reader cannot read, such as `(10, $Y)`, is an error of its member
-        points_of(m, &mut points).map_err(|message| {
+        mark_points(m, |p|points.push(p)).map_err(|message| {
             refused(
                 codes::EDIT_FIELD_INVALID,
                 format!(
@@ -619,28 +699,6 @@ fn shifted(mark: &str, by: (f64, f64)) -> Result<String, Failure> {
     let end = chars.len() - " }".chars().count();
     out.extend(&chars[at..end]);
     Ok(out)
-}
-
-/// The points written in a statement, in its sets too; a reference is not one.
-/// The error of a statement that does not read, its own or one in its sets.
-fn points_of(m: &rnl_runtime::syntax::Member, out: &mut Vec<rnl_runtime::syntax::Point>) -> Result<(), String> {
-    if let Some(error) = &m.error {
-        return Err(error.message.clone());
-    }
-    for s in &m.segments {
-        for arg in &s.args {
-            match &arg.obj {
-                ObjExpr::Point(p) => out.push(p.clone()),
-                ObjExpr::Set(set) => {
-                    for m in &set.members {
-                        points_of(m, out)?;
-                    }
-                }
-                ObjExpr::Ref(_) => {}
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The lines a change writes, the first and the last, 1-based.
@@ -683,6 +741,18 @@ fn add(
     Ok((new, Some((at, at + count - 1))))
 }
 
+// Keep extension values even when this core does not interpret their fields.
+fn header_value(value: &Value) -> String {
+    match value {
+        Value::Str(s) => quote(s),
+        Value::Num { text, .. } => text.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Word(w) => w.clone(),
+        Value::Hole(w) => format!("?{w}"),
+        Value::Arr(a) => format!("[{}]", a.iter().map(header_value).collect::<Vec<_>>().join(", ")),
+    }
+}
+
 /// Write the record `rec` again with each field of `set` given its value, or left out when None.
 fn change(
     doc: &HostDocument,
@@ -690,23 +760,13 @@ fn change(
     text: &str,
     rec: &Record,
     set: &[(&str, Option<String>)],
+    marks: Option<&[String]>,
 ) -> Result<Written, Failure> {
     let params = head_of(rec)?;
     let mut head: Vec<(String, String)> = Vec::new();
     for named in &params.named {
-        let value = match &named.value {
-            Value::Str(s) => quote(s),
-            Value::Num { text, .. } => text.clone(),
-            Value::Bool(b) => b.to_string(),
-            Value::Word(w) => w.clone(),
-            Value::Arr(_) | Value::Hole(_) => {
-                return Err(refused(
-                    codes::WRITEBACK_COMMENT_UNREAD,
-                    format!("the comment is not changed: its field `{}` is not a string (2.10)", named.name),
-                ))
-            }
-        };
-        head.push((named.name.clone(), value));
+        let name = if named.quoted { quote(&named.name) } else { named.name.clone() };
+        head.push((name, header_value(&named.value)));
     }
     for (name, value) in set {
         let at = head.iter().position(|(n, _)| n == name);
@@ -723,12 +783,20 @@ fn change(
             (None, None) => {}
         }
     }
+    const ORDER: [&str; 10] = ["type", "scope", "anchor", "reply", "layer", "id", "by", "time", "status", "modified"];
+    head.sort_by_key(|(n, _)| ORDER.iter().position(|k| k == n).unwrap_or(ORDER.len() + usize::from(n == "text")));
+    let line = rec.lines.0;
+    let marker = carrier_in_mode(doc, file, line, carrier(doc, file, text));
+    if let Some(marks) = marks {
+        let new = record(&head, marks, marker)?;
+        let count = new.lines().count() as u32;
+        let text = rnl_runtime::writeback::rewrite_record(doc, file, text, rec, Some(&new));
+        return Ok((text, Some((line, line + count - 1))));
+    }
     // the body as it is written, from its `{`; the head ends at a character, not a byte
     let end = rec.text.char_indices().nth(params.end).map_or(rec.text.len(), |(byte, _)| byte);
     let body = rec.text[end..].trim_start();
     let fields: Vec<String> = head.iter().map(|(name, value)| format!("{name}={value}")).collect();
-    let line = rec.lines.0;
-    let marker = carrier_in_mode(doc, file, line, carrier(doc, file, text));
     let width = LINE.saturating_sub(marker.len() + 1);
     let mut first = wrap(&format!("@RNL({})", fields.join(", ")), width, 2);
     if first.iter().any(|l| l.chars().count() > width) {

@@ -860,3 +860,61 @@ test("cold buildFile with include_std on a subcircuit unit and deep language con
     worker.terminate();
   }
 });
+
+test("a layer and its strokes are updated together and inspected on demand", async () => {
+  const worker = startCore();
+  try {
+    for (const api of [core, worker]) {
+      const source = await api.commentFile("amp.sp", "spice");
+      const add = { op: "add-comment", layer: "red", anchor: "#M1", marks: ["@LINE {(0,0) (1,1)}", "@LINE {(2,3) (4,5)}"] };
+      const { id, text } = await api.editComments(commenting(source, add, 1));
+      assert.ok(!text.includes("text="));
+      const op = { op: "update-comment", id, layer: "blue", text: "Routing", marks: ["@LINE {(-2,0) (2,0)}"] };
+      const result = await api.editComments(commenting(text, op, 2));
+      const { entry, files } = commenting(result.text, op, 2);
+      const input = { entry, files, svg: false };
+      const [c] = (await api.build(input)).levels[0].comments;
+      assert.equal(c.id, id);
+      assert.equal(c.layer, "blue");
+      assert.equal(c.text, "Routing");
+      assert.ok(c.modified);
+      assert.deepEqual(c.bounds, [-2, 0, 2, 0]);
+      const [level] = await api.commentSummary(input, { id });
+      const [summary] = level.comments;
+      assert.equal(summary.thread, 1);
+      assert.equal(summary.point_count, 2);
+      assert.equal(summary.length, 4);
+      assert.equal(summary.explicit_anchor.ref, "#M1");
+      assert.ok(!("marks" in summary));
+      const [image] = await api.commentSvg(input, { id, crop: "context", dark: true });
+      assert.match(image.svg, /data-layer="blue"/);
+      assert.match(image.svg, /#3bc9db/);
+      assert.match(image.svg, /class="comment-number"><rect [^>]+fill="#17191d"/);
+      assert.deepEqual(await api.commentSummary(input, { layer: "red" }), []);
+      await assert.rejects(async () => api.commentSvg(input, { id: "missing", crop: "context" }), /no comment matches/);
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
+test("long flat strokes are bounded in a Worker with standard packages enabled", async () => {
+  const worker = startCore();
+  try {
+    for (const n of [4096, 4097]) {
+      const mark = "@LINE {" + "(1,2) ".repeat(n) + "}";
+      const op = { op: "add-comment", marks: [mark], layer: "green", marks_at: "scene" };
+      const req = { ...commenting(core.commentFile("amp.sp", "spice"), op, 4), include_std: true };
+      if (n > 4096) {
+        await assert.rejects(worker.editComments(req), /4096/);
+      } else {
+        const { text, id } = await worker.editComments(req);
+        const { files, entry } = commenting(text, op, 4);
+        const rows = await worker.commentSummary({ files, entry, include_std: true }, { id });
+        assert.equal(rows[0].comments[0].point_count, n);
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
+});

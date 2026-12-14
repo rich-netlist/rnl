@@ -416,6 +416,22 @@ export type LevelHint = {
  * A comment record of a level ([`Level::comments`], 2.10).
  */
 export type Comment = {
+  /**
+   * The named comment layer; absent on the default layer.
+   */
+  layer?: string,
+  /**
+   * The subcircuit scope as written, if any.
+   */
+  scope?: string,
+  /**
+   * Last change time as written.
+   */
+  modified?: string,
+  /**
+   * Absolute mark bounds [min x, min y, max x, max y] in scene units, y up, when drawable.
+   */
+  bounds?: [number, number, number, number],
   id: string | null,
   /**
    * The `id` of the comment it answers.

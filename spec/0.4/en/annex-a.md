@@ -30,6 +30,7 @@ This annex is generated from the word list `rnl-words-0.4.json` (5.3); where the
 | `time` | string | — | no |
 | `status` | `"open"`, `"resolved"` | `"open"` | no |
 | `reply` | string | — | no |
+| `layer` | string | — | no |
 
 ### A.2 Header records and packages
 

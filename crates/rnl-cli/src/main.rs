@@ -116,6 +116,12 @@ render options:
   --net-names         write the name of each connected part of every net over the drawing, as a
                       viewer's View > Show Net Names does: grey, in a group of class \"net-labels\"
 render options for inspection (all disabled by default):
+  --comments          overlay numbered comment marks
+  --comment ID        draw only this comment; --crop context frames its marks and anchor
+  --layer NAME        overlay this comment layer (default, red, orange, blue, green or a custom name)
+  --dark              use dark paper for a comment overlay
+  --level TITLE       select a drawing level; --host N uses its zero-based host index
+  --source FILE       restrict comments to the record file shown by comments
   --usages MODE       usage frames: semantic (no drawing of their own) or all
   --currents          show in/out terminal currents, including explicit subcircuit port symbols
   --usage-roles       show role labels on enabled usage frames
@@ -167,6 +173,9 @@ replace-records options (FILE may have RNL records already; -o DIR or --in-place
   the file declares a language version that is not interpreted, and where the records given do not
   read: the netlist is read again with them, and an error in their lines refuses
 comments options:
+  --summary           show counts, bounds and nearby objects instead of point arrays
+  --id ID             select one comment; --source FILE and --host N disambiguate records and levels
+  --layer NAME        select one comment layer
   --level TITLE       only the level with this title: a subcircuit name, or the file name
   --json              print the comments of each level as JSON, as rnl view gives them
   each comment is a line: its id · open or resolved · what it is about and where that is drawn ·
@@ -177,7 +186,7 @@ knows no name for a comment file and writes only where it is told):
   rnl comment new SOURCE --out FILE   write a new comment file for the netlist SOURCE: a title, the
                                       include of SOURCE and a header record; FILE that is there
                                       already is not changed
-  rnl comment add --into FILE --text TEXT [--level TITLE] [--scope SUBCKT] [--anchor REF]
+  rnl comment add --into FILE [--text TEXT] [--layer NAME] [--level TITLE] [--scope SUBCKT] [--anchor REF]
                   [--by NAME] [--mark GRAPHIC]… [--marks-at anchor|scene]   add a comment at the
                                       end of the level, the file level by default; --mark,
                                       repeatable, is a graphic of its body, its points offsets from
@@ -185,7 +194,7 @@ knows no name for a comment file and writes only where it is told):
                                       coordinates, made offsets from where the anchor is drawn
   rnl comment reply ID --into FILE --text TEXT [--by NAME]
   rnl comment resolve ID --into FILE  and rnl comment reopen ID --into FILE
-  rnl comment edit ID --into FILE --text TEXT
+  rnl comment edit ID --into FILE [--text TEXT] [--layer NAME] [--mark GRAPHIC … | --clear-marks] [--marks-at anchor|scene]
   rnl comment delete ID --into FILE   the comment goes, with the replies of its thread
   FILE is written over, in the encoding it was read in, and only the comment's lines change. A new
   comment has a new id and the time, UTC to the minute; resolve, reopen and edit set modified. It
@@ -195,7 +204,17 @@ knows no name for a comment file and writes only where it is told):
   does not read"
 );
 
+#[derive(Default)]
+struct ReviewArgs {
+    filter: rnl_view::review::Filter,
+    summary: bool,
+    marks: bool,
+    crop: bool,
+    dark: bool,
+}
+
 struct Args {
+    review: ReviewArgs,
     overlays: rnl_view::OverlayOptions,
     command: String,
     file: PathBuf,
@@ -375,6 +394,7 @@ fn parse_args() -> Result<Args, Said> {
     let mut parts = None;
     let mut packages = Vec::new();
     let mut all_versions = false;
+    let mut review = ReviewArgs::default();
     let mut overlays = rnl_view::OverlayOptions::default();
     let mut overlay_args = false;
     let mut encoding = None;
@@ -386,6 +406,24 @@ fn parse_args() -> Result<Args, Said> {
             written_options.push(a.clone());
         }
         match a.as_str() {
+            "--summary" => review.summary = true,
+            "--comments" => review.marks = true,
+            "--dark" => review.dark = true,
+            "--comment" | "--id" => review.filter.id = Some(it.next().ok_or_else(|| needs("give a comment id"))?),
+            "--layer" if command != "comment" => {
+                review.filter.layer = Some(it.next().ok_or_else(|| needs("--layer needs a name"))?)
+            }
+            "--source" => review.filter.source = Some(it.next().ok_or_else(|| needs("--source needs a file"))?),
+            "--host" => {
+                review.filter.host =
+                    Some(it.next().and_then(|n| n.parse().ok()).ok_or_else(|| needs("--host needs a level index"))?)
+            }
+            "--crop" => {
+                if it.next().as_deref() != Some("context") {
+                    return Err(needs("--crop takes context"));
+                }
+                review.crop = true;
+            }
             "--usages" => {
                 overlay_args = true;
                 overlays.usages = match it.next().as_deref() {
@@ -500,9 +538,21 @@ fn parse_args() -> Result<Args, Said> {
     }
     for option in &written_options {
         let commands: &[&str] = match option.as_str() {
-            "--level" => {
-                &["problem", "solve", "preview", "explain", "groups", "replace-records", "comments", "comment"]
-            }
+            "--level" => &[
+                "problem",
+                "solve",
+                "preview",
+                "explain",
+                "groups",
+                "replace-records",
+                "comments",
+                "comment",
+                "render",
+            ],
+            "--summary" | "--id" => &["comments"],
+            "--comments" | "--comment" | "--crop" | "--dark" => &["render"],
+            "--layer" => &["comment", "comments", "render"],
+            "--source" | "--host" => &["comments", "render"],
             "--parts" => &["snapshot"],
             "--author" => &["write"],
             "--report" => &["solve"],
@@ -598,7 +648,16 @@ fn parse_args() -> Result<Args, Said> {
     } else {
         formats.into_iter().map(|(path, name)| (format_path(&path, &file), name)).collect()
     };
+    if review.crop && review.filter.id.is_none() {
+        return Err(needs("--crop context needs --comment ID"));
+    }
+    review.filter.level = level.clone();
+    review.marks |= review.filter.id.is_some() || review.filter.layer.is_some() || review.filter.source.is_some();
+    if review.dark && !review.marks {
+        return Err(needs("--dark needs --comments, --comment or --layer"));
+    }
     Ok(Args {
+        review,
         overlays,
         command,
         file,
@@ -1079,22 +1138,44 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             Ok(ExitCode::SUCCESS)
         }
         "render" => {
-            let r = interpret(args, &provider)?;
-            let overlays = if args.overlays.usages != rnl_view::UsageMode::None || args.overlays.currents {
-                Some(rnl_view::build(
-                    &args.file.to_string_lossy(),
-                    &provider,
-                    &BuildOptions {
-                        dialect: args.dialect.clone(),
-                        formats: args.formats.clone(),
-                        runtime: options_in(args, &input),
-                        flylines: args.flylines,
-                        ..BuildOptions::default()
-                    },
-                )?)
-            } else {
-                None
-            };
+            let reading = rnl_view::read_noting(
+                &input.entry,
+                input.dialect.as_deref(),
+                &input.formats,
+                input.provider(),
+                &options_in(args, &input),
+            )?;
+            let r = &reading.interpretation;
+            let overlays =
+                if args.review.marks || args.overlays.usages != rnl_view::UsageMode::None || args.overlays.currents {
+                    Some(rnl_view::build_taking(
+                        &args.file.to_string_lossy(),
+                        &provider,
+                        &BuildOptions {
+                            dialect: args.dialect.clone(),
+                            formats: args.formats.clone(),
+                            runtime: options_in(args, &input),
+                            flylines: args.flylines,
+                            ..BuildOptions::default()
+                        },
+                        &[&reading],
+                    )?)
+                } else {
+                    None
+                };
+            let selected = overlays
+                .as_ref()
+                .filter(|_| args.review.marks)
+                .map(|doc| rnl_view::review::select(doc, &args.review.filter))
+                .transpose()?;
+            if (args.review.filter.level.is_some() || args.review.filter.host.is_some())
+                && !r.model.levels.iter().any(|lv| {
+                    args.level.as_ref().is_none_or(|n| n == &lv.title)
+                        && args.review.filter.host.is_none_or(|n| n == lv.level)
+                })
+            {
+                return Err(needs("no matching drawing level"));
+            }
             let out = args.out.clone().ok_or_else(|| Said::new(codes::CLI_NEEDS_OUT, "render needs -o DIR"))?;
             if !args.fonts.is_empty() && !args.png {
                 return Err(Said::new(
@@ -1116,6 +1197,15 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             let titles: Vec<&str> = r.model.levels.iter().map(|lv| lv.title.as_str()).collect();
             let names = level_file_names(&stem, &titles, suffix);
             for (k, lv) in r.model.levels.iter().enumerate() {
+                if args.level.as_ref().is_some_and(|n| n != &lv.title)
+                    || args.review.filter.host.is_some_and(|n| n != lv.level)
+                {
+                    continue;
+                }
+                let selection = selected.as_ref().and_then(|all| all.iter().find(|s| s.level.host == lv.level));
+                if args.review.filter.id.is_some() && selection.is_none() {
+                    continue;
+                }
                 let render = rnl_render::RenderOptions {
                     flylines: args.flylines,
                     net_names: args.net_names,
@@ -1132,6 +1222,10 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                         }
                     }
                     None => rnl_render::svg(lv, &render),
+                };
+                let svg = match (&overlays, selection) {
+                    (Some(d), Some(s)) => rnl_view::review::svg(d, s, svg, args.review.crop, args.review.dark)?,
+                    _ => svg,
                 };
                 let name = &names[k];
                 if let Some(fonts) = &fonts {
@@ -1175,7 +1269,29 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 constraints: false,
                 bind: None,
             };
-            let doc = rnl_view::build(&input.entry, input.provider(), &options)?;
+            let mut doc = rnl_view::build(&input.entry, input.provider(), &options)?;
+            if args.review.summary || args.review.marks || args.review.filter.host.is_some() {
+                let selected = rnl_view::review::select(&doc, &args.review.filter)?;
+                if args.review.summary {
+                    let rows = rnl_view::review::summary(&doc, &selected);
+                    if args.json {
+                        println!("{}", serde_json::to_string(&rows).unwrap());
+                    } else {
+                        rnl_cli::comments::print_summary(&rows);
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+                let keep: BTreeMap<_, _> = selected.into_iter().map(|s| (s.level.host, s.indices)).collect();
+                doc.levels.retain_mut(|lv| {
+                    let Some(indices) = keep.get(&lv.host) else { return false };
+                    lv.comments = std::mem::take(&mut lv.comments)
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| indices.binary_search(&i).is_ok().then_some(c))
+                        .collect();
+                    true
+                });
+            }
             let level = args.level.as_deref();
             if args.json {
                 let json = rnl_cli::comments::json(&doc, level)?;
