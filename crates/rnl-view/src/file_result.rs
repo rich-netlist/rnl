@@ -19,7 +19,7 @@ use crate::{AutoIncludeCandidate, BoundTo, Document, InspectedSymbol};
 
 /// The version of the shape of [`FileResult`] and of what its hashes are made of: a viewer that
 /// keeps results drops those of another version.
-pub const FILE_RESULT_FORMAT: u32 = 2;
+pub const FILE_RESULT_FORMAT: u32 = 3;
 
 /// The reading of one file of a document in the context of its entry ([`crate::build_file`]): the
 /// Document of the file's levels, with the subcircuits they instantiate and what it depends on.

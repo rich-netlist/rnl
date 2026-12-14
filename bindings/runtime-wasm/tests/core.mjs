@@ -918,3 +918,36 @@ test("long flat strokes are bounded in a Worker with standard packages enabled",
     worker.terminate();
   }
 });
+
+test("incomplete projections warn against replacing the comment body", async () => {
+  const short = "@LINE {(1,2) (3,4)}";
+  const long = "@LINE {" + "(1,2) ".repeat(4097) + "}";
+  const entry = "/w/ink.sp";
+  const files = {
+    [entry]: [
+      "* ink", "R1 a b 1k",
+      `* @RNL(type="comment", id="long", text="A") { ${long}; ${short} }`,
+      `* @RNL(type="comment", id="bad", text="B") { @FOO {}; ${short} }`,
+      '* @RNL(type="comment", id="param", text="C") { @LINE(arrow="bad") {(1,2) (3,4)} }',
+      `* @RNL(type="comment", id="ok", text="D") { ${short} }`,
+      ".end", "",
+    ].join("\n"),
+  };
+  const worker = startCore();
+  try {
+    for (const api of [core, worker]) {
+      const request = { entry, files, svg: false };
+      const doc = await api.build(request);
+      const file = await api.buildFile({ ...request, file: "ink.sp", cache: true });
+      const rows = await api.commentSummary(request);
+      for (const list of [doc.levels[0].comments, file.levels[0].comments, rows[0].comments]) {
+        assert.deepEqual(list.map(c => c.id), ["long", "bad", "param", "ok"]);
+        assert.deepEqual(list.map(c => c.incomplete), [true, true, true, undefined]);
+        assert.ok(!("incomplete" in list[3]));
+        assert.deepEqual(list.map(c => c.mark_count ?? c.marks.length), [1, 1, 1, 1]);
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
+});

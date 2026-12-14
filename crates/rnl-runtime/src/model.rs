@@ -433,6 +433,8 @@ pub struct LevelView {
 /// A comment record of a level (2.10).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommentView {
+    /// Some marks, points or parameters were omitted. Do not replace the body from this projection.
+    pub incomplete: bool,
     /// This projection did not fit in its level. A write must not displace another comment's marks.
     pub over_budget: bool,
     pub layer: Option<String>,
