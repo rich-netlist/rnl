@@ -1024,6 +1024,7 @@
   "Discard": "捨棄",
   "Discard unfinished sketches?": "捨棄未完成的手繪草稿？",
   "Add text, undo the erasure or delete the comment explicitly.": "請新增文字、復原擦除或手動刪除評論。",
+  "Some graphics or parameters are missing from this view. Edit the source file to change this sketch.": "目前檢視未完整顯示此評論的圖形或參數。請直接編輯原始檔來修改手繪。",
   "Too many sketch points or marks.": "手繪點數或標記數過多。",
   "The comment changed. Check the latest version before editing again.": "評論已變更，請核對最新版本後再編輯。",
   "Comment layers": "評論圖層",

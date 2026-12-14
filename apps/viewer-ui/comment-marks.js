@@ -144,7 +144,7 @@ function isPoint(mark) {
 }
 
 function badgePlace(thread, level, marked) {
-  const layer = layerKey(thread.root.layer);
+  const layer = layerKey(thread.comments[0].layer);
   const shape = anchorShape(thread, level);
   const first = marked.get(thread.root);
   const mark = first?.marks.find((m) => m.points.length);
@@ -250,13 +250,13 @@ export function positionLink(id) {
 function badge(thread, place) {
   const g = svgElement("g", { class: thread.resolved ? "comment-badge resolved" : "comment-badge" });
   g.dataset.thread = thread.root.id ?? "";
-  g.dataset.layer = place.layer ?? layerKey(thread.root.layer);
+  g.dataset.layer = place.layer ?? layerKey(thread.comments[0].layer);
   g.append(svgElement("path", { d: BUBBLE }));
   const count = svgElement("text", { x: 0, y: -1.5, "text-anchor": "middle", "dominant-baseline": "central" });
   count.textContent = String(thread.comments.length);
   g.append(count);
   const title = svgElement("title", {});
-  title.textContent = `${thread.root.anchor ?? ""} ${thread.root.text.slice(0, 80)}`.trim();
+  title.textContent = `${thread.root.anchor ?? ""} ${thread.comments[0].text.slice(0, 80)}`.trim();
   g.append(title);
   badges.push({ element: g, place });
   return g;

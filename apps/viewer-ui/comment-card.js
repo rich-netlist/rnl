@@ -286,7 +286,7 @@ function entryMenu(c, thread, card, entry) {
 
 /** The thread open again: every resolved comment of it opened, one at a time. */
 async function reopen(thread, card) {
-  for (const c of thread.comments.filter((x) => x.resolved && x.id !== null)) {
+  for (const c of (thread.allComments ?? thread.comments).filter((x) => x.resolved && x.id !== null)) {
     if (!(await write(card, { op: { op: "set-status", id: c.id, status: "open" }, file: c.file }))) return;
   }
 }
@@ -351,7 +351,7 @@ export function threadCard(thread, { open = false, close = null } = {}) {
   top.append(aboutLine(thread));
   if (close) top.append(button(m("Close"), close, "comment-close", CLOSE));
   card.append(top, ...hints(thread));
-  thread.comments.forEach((c, i) => card.append(commentEntry(c, thread, card, { reply: i > 0 })));
+  for (const c of thread.comments) card.append(commentEntry(c, thread, card, { reply: c !== thread.root }));
   if (open && thread.root.id !== null) {
     const root = thread.root;
     const { box } = wordsBox(card, `reply:${draftId(root)}`, {

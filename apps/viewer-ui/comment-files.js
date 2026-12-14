@@ -292,6 +292,8 @@ function seed() {
   return (high & 0x1fffff) * 2 ** 32 + low;
 }
 
+export const incompleteSketchMessage = () => m("Some graphics or parameters are missing from this view. Edit the source file to change this sketch.");
+
 // Check the full projection as well as its input, including fields the view
 // does not expose. Even a record with the same ID can have changed on reload.
 export function matchesComment({ file, id, record, source }) {
@@ -315,8 +317,12 @@ export async function writeComment({ op, file, level, marks, expected, person = 
   if (!doc || !shell.editComments) throw new Error("No document is shown, or its shell writes no comments.");
   if (isLoading()) throw new Error(m("The document is being read. Try again once it is shown."));
   const shown = doc;
-  if (op?.op === "update-comment" && (!expected || expected.file !== file || expected.id !== op.id || !matchesComment(expected))) {
-    throw new Error(m("The comment changed. Check the latest version before editing again."));
+  if (op?.op === "update-comment") {
+    if (!expected || expected.file !== file || expected.id !== op.id || !matchesComment(expected)) {
+      throw new Error(m("The comment changed. Check the latest version before editing again."));
+    }
+    // The verified record must be complete even for an empty replacement list.
+    if (op.marks !== undefined && JSON.parse(expected.record).incomplete === true) throw new Error(incompleteSketchMessage());
   }
   const add = op?.op === "add-comment";
   let aim = null;

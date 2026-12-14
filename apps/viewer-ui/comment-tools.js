@@ -232,7 +232,7 @@ function renderSketchToolbar() {
   setAttr(barRefs.pen, "title", m("Sketch pen"));
   setAttr(barRefs.pen, "aria-label", m("Sketch pen"));
   barRefs.pen.setAttribute("aria-pressed", String(tool === "pen"));
-  barRefs.pen.disabled = state.saving;
+  barRefs.pen.disabled = state.saving || state.incomplete;
 
   const eraserBlocked = !state.canErase;
   const eraserTitle = eraserBlocked ? m("Select a comment or draw first to erase.") : m("Sketch eraser");
@@ -245,7 +245,7 @@ function renderSketchToolbar() {
     setAttr(b, "title", labels[name]);
     setAttr(b, "aria-label", labels[name]);
     b.setAttribute("aria-pressed", String(activeLayer === name));
-    b.disabled = state.saving;
+    b.disabled = state.saving || state.incomplete;
   }
 
   setAttr(barRefs.undo, "title", m("Undo"));

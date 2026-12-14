@@ -1024,6 +1024,7 @@
   "Discard": "Descartar",
   "Discard unfinished sketches?": "¿Descartar los bocetos sin terminar?",
   "Add text, undo the erasure or delete the comment explicitly.": "Añade texto, deshaz el borrado o elimina el comentario de forma explícita.",
+  "Some graphics or parameters are missing from this view. Edit the source file to change this sketch.": "Faltan gráficos o parámetros en esta vista. Para cambiar el boceto, edita el archivo de origen.",
   "Too many sketch points or marks.": "Demasiados puntos o marcas en el boceto.",
   "The comment changed. Check the latest version before editing again.": "El comentario cambió. Revisa la última versión antes de volver a editarlo.",
   "Comment layers": "Capas de comentarios",

@@ -1024,6 +1024,7 @@
   "Discard": "Verwerfen",
   "Discard unfinished sketches?": "Unfertige Skizzen verwerfen?",
   "Add text, undo the erasure or delete the comment explicitly.": "Text hinzufügen, das Radieren rückgängig machen oder den Kommentar ausdrücklich löschen.",
+  "Some graphics or parameters are missing from this view. Edit the source file to change this sketch.": "In dieser Ansicht fehlen Grafiken oder Parameter. Ändern Sie diese Skizze direkt in der Quelldatei.",
   "Too many sketch points or marks.": "Zu viele Skizzenpunkte oder Markierungen.",
   "The comment changed. Check the latest version before editing again.": "Der Kommentar wurde geändert. Vor der weiteren Bearbeitung die neueste Version prüfen.",
   "Comment layers": "Kommentarebenen",

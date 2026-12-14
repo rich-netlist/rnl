@@ -1,8 +1,8 @@
 // One in-memory transaction per drawing level. The canvas owns hit testing and
 // sampling; only Finish changes a record. Never infer edit rights from a thread.
 import { commentName, MAX_WRITE, write } from "./comment-actions.js";
-import { matchesComment } from "./comment-files.js";
-import { commentLayer, layerVisible, levelKey, shownThreads } from "./comments.js";
+import { incompleteSketchMessage, matchesComment } from "./comment-files.js";
+import { commentDocumentKey, commentLayer, layerVisible, levelKey, shownThreads } from "./comments.js";
 import { m } from "./i18n.js";
 import { isLoading } from "./open.js";
 import { shell } from "./shell.js";
@@ -41,9 +41,9 @@ const readMarks = (marks) => Object.freeze(marks.map(readMark));
 function draft(c) {
   const marks = c ? readMarks(c.marks) : empty;
   return {
-    key: levelKey(),
+    key: levelKey(), document: commentDocumentKey(),
     base: c && {
-      id: c.id, file: pathOf(c), reply: c.reply, layer: c.layer,
+      incomplete: c.incomplete === true, id: c.id, file: pathOf(c), reply: c.reply, layer: c.layer,
       record: JSON.stringify(c), source: doc.files[c.file_index].text,
     },
     origin: c ? c.origin && Object.freeze([...c.origin]) : Object.freeze([0, 0]),
@@ -55,16 +55,18 @@ function draft(c) {
 export function sketchState() {
   const key = levelKey();
   const d = drafts.get(key);
-  const ready = d && !saving && !stroke && !isLoading();
+  const incomplete = d?.base?.incomplete === true;
+  const ready = d && !incomplete && !saving && !stroke && !isLoading();
   const blank = d && (!d.marks.length || d.base?.reply) && !d.text.trim();
   return {
     key, revision, mode: !d ? "idle" : !d.base ? "new" : d.editing ? "edit" : "selected",
     exactSelection: d?.base ? { file: d.base.file, id: d.base.id } : null,
     origin: d ? d.origin : [0, 0], marks: d?.marks ?? empty, text: d?.text ?? "", layer: (d?.layer ?? penLayer) || "purple",
-    saving, canFinish: !!ready && d.editing && !blank && d.text.length <= MAX_WRITE,
+    saving, incomplete, canFinish: !!ready && d.editing && !blank && d.text.length <= MAX_WRITE,
     canErase: !!ready && !!d.origin && layerVisible(d.layer) && d.marks.some((x) => ["LINE", "BEZIER"].includes(x.kind)),
     canUndo: !!ready && !!d.undo.length, canRedo: !!ready && !!d.redo.length,
-    error: String(d?.error || (blank && d.base && d.editing ? m("Add text, undo the erasure or delete the comment explicitly.") : "")),
+    error: incomplete ? String(incompleteSketchMessage())
+      : String(d?.error || (blank && d.base && d.editing ? m("Add text, undo the erasure or delete the comment explicitly.") : "")),
   };
 }
 
@@ -87,7 +89,7 @@ export function beginStroke(kind = "pen") {
   if (kind === "eraser" && !sketchState().canErase) return false;
   const key = levelKey();
   const d = drafts.get(key) ?? draft(null);
-  if (saving || !d.origin || !layerVisible(d.layer) || (d.base && !matchesComment(d.base))) return false;
+  if (saving || d.base?.incomplete || !d.origin || !layerVisible(d.layer) || (d.base && !matchesComment(d.base))) return false;
   stroke = { d, editing: d.editing };
   drafts.set(key, d);
   d.editing = true;
@@ -144,7 +146,7 @@ export const redoSketch = () => move("redo", "undo");
 
 function change(field, value) {
   const d = drafts.get(levelKey());
-  if (!d || saving || stroke || d[field] === value) return;
+  if (!d || d.base?.incomplete || saving || stroke || d[field] === value) return;
   d[field] = value;
   d.editing = true;
   d.error = "";
@@ -180,7 +182,10 @@ function literal(value) {
   return typeof value === "string" ? '"' + value.replaceAll('"', '""') + '"' : String(value);
 }
 function statement({ kind, points, text, params }) {
-  const args = Object.entries(params).map(([name, value]) => name + "=" + literal(value));
+  const stroke = kind === "LINE" || kind === "BEZIER";
+  const args = Object.entries(params)
+    .filter(([name]) => !stroke || name.toLowerCase() !== "linecolor")
+    .map(([name, value]) => name + "=" + literal(value));
   if (text != null) args.unshift(literal(text));
   const head = "@" + kind + (args.length ? "(" + args.join(", ") + ")" : "");
   const coords = points.map(([x, y]) => "(" + x + ", " + y + ")").join(" ");
@@ -216,7 +221,17 @@ export async function finishSketch() {
   }
 }
 
-export const hasSketchDrafts = () => [...drafts.values()].some((d) => d.editing);
+export function hasSketchDrafts(owner = undefined) {
+  return [...drafts.values()].some((d) => d.editing && (owner === undefined || d.document === owner));
+}
+
+// Called only after the library successfully removed the entry. clearDrawing
+// then emits viewer-level, which stops tools and closes the sketch toolbar.
+export function discardDocumentSketches(owner) {
+  if (stroke?.d.document === owner) stroke = null;
+  for (const [key, d] of drafts) if (d.document === owner) drafts.delete(key);
+  changed();
+}
 window.addEventListener("beforeunload", (e) => {
   if (!shell?.onCloseRequested && hasSketchDrafts()) {
     e.preventDefault();

@@ -9,7 +9,9 @@ import { append, m, setAttr, setText, tr } from "./i18n.js";
 // saved. A shell that reads the file shown alone (`shell.perFile`) is asked for the file of the source
 // only, in the context of its entry (visit-source.js), with the outline of the whole document.
 
-import { form, inform, modal } from "./dialog.js";
+import { commentDocumentKey } from "./comments.js";
+import { discardDocumentSketches, hasSketchDrafts, sketchState } from "./comment-sketch.js";
+import { decide, form, inform, modal } from "./dialog.js";
 import { sourceClosed, sourceOpened } from "./pool.js";
 import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
 import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
@@ -284,11 +286,19 @@ export async function closeDocument({ confirmed = false, beforeClose = null } = 
   const opened = lastSource;
   const shown = doc;
   if (!opened && !shown) return false;
+  if (sketchState().saving) return false;
   const operation = beginOpenOperation();
+  const owner = commentDocumentKey();
+  // Ask about sketches first so cancelling here never saves or discards netlist edits.
+  if (hasSketchDrafts(owner) && !await decide({
+    signal: operation.signal, title: m("Discard unfinished sketches?"), paragraphs: [], action: tr("Discard"),
+  })) return false;
+  if (operation.signal.aborted) return false;
   if (!confirmed && !(await confirmLeave(m("close the file"), operation.signal))) return false;
   if (operation.signal.aborted || loading || restoring > 0 || solving() || lastSource !== opened || doc !== shown) return false;
   if (beforeClose && (await beforeClose()) === false) return false;
   if (operation.signal.aborted || lastSource !== opened || doc !== shown) return false;
+  discardDocumentSketches(owner);
   endPreview();
   stopChecking();
   lastSource = null;

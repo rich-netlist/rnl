@@ -1024,6 +1024,7 @@
   "Discard": "破棄",
   "Discard unfinished sketches?": "未完成のスケッチを破棄しますか？",
   "Add text, undo the erasure or delete the comment explicitly.": "テキストを追加するか、消去を元に戻すか、コメントを明示的に削除してください。",
+  "Some graphics or parameters are missing from this view. Edit the source file to change this sketch.": "この表示には一部の図形またはパラメーターが含まれていません。スケッチを変更するにはソースファイルを編集してください。",
   "Too many sketch points or marks.": "スケッチの点またはマークが多すぎます。",
   "The comment changed. Check the latest version before editing again.": "コメントが変更されました。再編集する前に最新版を確認してください。",
   "Comment layers": "コメントレイヤー",
