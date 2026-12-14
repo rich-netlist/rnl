@@ -33,8 +33,8 @@
         {
           "label": "Export Ima&ge",
           "items": [
-            { "id": "export-svg", "label": "Export &SVG...", "agent": { "args": { "path": "path", "overwrite": "boolean?" } } },
-            { "id": "export-png", "label": "Export &PNG...", "agent": { "args": { "path": "path", "overwrite": "boolean?" } } }
+            { "id": "export-svg", "label": "Export &SVG...", "agent": { "args": { "path": "path", "overwrite": "boolean?", "comments": "boolean?", "thread": "string?", "layer": "string?", "crop": "string?" } } },
+            { "id": "export-png", "label": "Export &PNG...", "agent": { "args": { "path": "path", "overwrite": "boolean?", "comments": "boolean?", "thread": "string?", "layer": "string?", "crop": "string?" } } }
           ]
         },
         "-",
@@ -161,11 +161,14 @@
     }
   ],
   "shortcuts": [
+    { "id": "comment-pen", "label": "Sketch pen", "with": "editComments", "check": true, "agent": "person" },
+    { "id": "comment-eraser", "label": "Sketch eraser", "with": "editComments", "check": true, "agent": "person" },
     { "id": "toggle-netlist", "label": "Show Side Panel", "keys": ["Ctrl+B"], "agent": "run" },
     { "id": "toggle-problems", "label": "Show Problems", "keys": ["Ctrl+Shift+M"], "agent": "run" },
     { "id": "save-comment-copy", "label": "Save Comment Copy", "with": "editComments", "agent": "person" }
   ],
   "agent": [
+    { "id": "list-comments", "label": "List comments", "agent": { "args": { "offset": "any?", "limit": "any?", "layer": "string?", "id": "string?", "source": "string?" } } },
     { "id": "go-level", "label": "Show Circuit", "agent": { "args": { "name": "string" } } },
     { "id": "select", "label": "Select", "agent": { "args": { "name": "string", "kind": "string?" } } },
     { "id": "find", "label": "Find in Netlist", "agent": { "args": { "text": "string" } } },

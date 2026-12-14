@@ -5,8 +5,9 @@ import { m, tr } from "../i18n.js";
 // makes the outline and the reading of one file with the core (reading.rs), and keeps nothing of them but the drawings
 // of the reading shown. What is kept, and when it holds, is the page's.
 
+import { hasSketchDrafts } from "../comment-sketch.js";
 import { flushSettings, load } from "../util.js";
-import { decide, inform, modal } from "../dialog.js";
+import { decide, inform, modal, offer } from "../dialog.js";
 import { chooseEntry, listedText, sayListedInPart } from "../incoming.js";
 import { sourcePath } from "../source-path.js";
 import { fileFormats } from "../formats.js";
@@ -24,6 +25,16 @@ const tauri = window.__TAURI__;
 // headers)
 const invoke = (cmd, args, options) => tauri.core.invoke(cmd, args, options);
 const choice = agentChoice();
+// Native close requests reach the page only while set_dirty is true.
+let dirtyFiles = false;
+let closeGuard = false;
+function syncCloseGuard() {
+  const dirty = dirtyFiles || hasSketchDrafts();
+  if (dirty === closeGuard) return;
+  closeGuard = dirty;
+  invoke("set_dirty", { dirty }).catch(() => {});
+}
+
 let queued = false;
 let wakeControl = null;
 
@@ -442,7 +453,8 @@ export default {
       invoke("agent_save_as", { source: source.path || null, to, text: saved.text, encoding, overwrite })));
   },
   setDirty(dirty) {
-    invoke("set_dirty", { dirty }).catch(() => {});
+    dirtyFiles = dirty;
+    syncCloseGuard();
   },
   // a file of the document shown that changed on disk (disk-changes.js): the app looks at those the page gives it
   watchFiles(paths) {
@@ -509,7 +521,13 @@ export default {
     return { source: file(read.entry), items: read.pool.map((path) => ({ path, name: path, source: file(path) })) };
   },
   onCloseRequested(handler) {
-    tauri.event.listen("close-requested", () => handler());
+    window.addEventListener("sketch-changed", syncCloseGuard);
+    tauri.event.listen("close-requested", async () => {
+      if (hasSketchDrafts() && !await offer({
+        title: m("Discard unfinished sketches?"), paragraphs: [], action: m("Discard"),
+      })) return;
+      handler();
+    });
   },
   quit() {
     invoke("quit").catch(() => {});

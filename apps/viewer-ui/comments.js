@@ -14,6 +14,17 @@ export const MAX_THREADS = 2000; // threads listed in the panel
 export const MAX_MARKS = 5000; // marks drawn on the layer
 export const MAX_TEXT = 2000; // characters of a comment's text shown before "Show all"
 
+export const COMMENT_LAYERS = ["purple", "red", "orange", "blue", "green"];
+const hidden = new Set();
+export const commentLayer = (name) => COMMENT_LAYERS.includes(name) ? name : "purple";
+export const layerVisible = (name) => !hidden.has(commentLayer(name));
+
+export function setLayerVisible(name, visible) {
+  if (visible) hidden.delete(commentLayer(name));
+  else hidden.add(commentLayer(name));
+  window.dispatchEvent(new Event("comments-changed"));
+}
+
 const STATUSES = ["open", "resolved", "all"];
 let status = "open"; // the threads listed and drawn: the open ones, the resolved ones, or all
 let active = null; // the first comment's id of the thread picked, in the panel or on the drawing
@@ -62,12 +73,12 @@ export function setActiveThread(id) {
  * The comments whose marks are drawn on a level, with their threads, in order, up to `MAX_MARKS` marks: a comment whose
  * marks would go past it is left out whole, and `skipped` counts the marks left out.
  */
-export function drawnComments(level, pinned) {
+export function drawnComments(level) {
   const drawn = [];
   let count = 0, skipped = 0;
-  for (const thread of shownThreads(level, pinned)) {
+  for (const thread of shownThreads(level)) {
     for (const comment of thread.comments) {
-      if (!comment.origin || !comment.marks.length) continue;
+      if (!layerVisible(comment.layer) || !comment.origin || !comment.marks.length) continue;
       if (count + comment.marks.length > MAX_MARKS) {
         skipped += comment.marks.length;
         continue;
@@ -121,9 +132,9 @@ export function threadsOf(level) {
 }
 
 /** The threads shown, as the status filter says: the open ones, the resolved ones, or all. */
-export function shownThreads(level, pinned) {
-  const all = threadsOf(level);
-  return status === "all" ? all : all.filter((t) => t.resolved === (status === "resolved") || pinned?.has(t.root.id));
+export function shownThreads(level) {
+  return threadsOf(level).filter((t) => layerVisible(t.root.layer)
+    && (status === "all" || t.resolved === (status === "resolved")));
 }
 
 /**

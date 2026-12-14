@@ -40,13 +40,13 @@ import { toggleNetLabels } from "./net-labels.js";
 import { toggleCommentMarks } from "./comment-marks.js";
 import { isMinimal, setMinimal } from "./minimal.js";
 import { commentOnSelection } from "./comment-actions.js";
-import { toggleCommentTool } from "./comment-tools.js";
+import { toggleCommentTool, TOOLS as COMMENT_TOOLS } from "./comment-tools.js";
 import { toggleLayout } from "./layout-frame.js";
 import { toggleSkeletonSymbols, toggleSkeletonWires } from "./skeleton-lines.js";
 import { netlistColors } from "./netlist-colors.js";
 import { downloadManifest, openManifest, openProject, saveProject } from "./project.js";
 import { openLibraryFolder } from "./library-open.js";
-import { exportImage } from "./export-image.js";
+import * as images from "./export-image.js";
 import { $ } from "./util.js";
 import { nativeMenus, nativeOs } from "./native-menu.js";
 
@@ -166,8 +166,12 @@ export function runCommand(id, options = {}) {
     case "open-library": return openLibraryFolder();
     case "save-as": return saveAs();
     case "save-comment-copy": return saveCommentCopy(options);
-    case "export-svg": return exportImage("svg");
-    case "export-png": return exportImage("png");
+    case "export-svg":
+    case "export-png":
+      if ((options.comments || options.thread || options.layer || options.crop) && !images.supportsCommentExport) {
+        throw new Error("This viewer cannot export comment overlays.");
+      }
+      return images.exportImage(id.slice(7), options);
     case "save-utf8": return save(false, "utf8");
     case "save-as-utf8": return saveAs("utf8");
     case "file-associations": return fileAssociations();
@@ -215,6 +219,8 @@ export function runCommand(id, options = {}) {
     case "comment-selection": return commentOnSelection();
     case "comment-rectangle": return toggleCommentTool("rectangle");
     case "comment-arrow": return toggleCommentTool("arrow");
+    case "comment-pen": return toggleCommentTool("pen");
+    case "comment-eraser": return toggleCommentTool("eraser");
     case "comment-point": return toggleCommentTool("point");
     case "shortcuts": inform({ title: m("Keyboard Shortcuts"), paragraphs: [
       m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}${m(" 8: Comments.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
@@ -303,7 +309,8 @@ export function isChecked(id) {
 
 // Solve and Respace act on the level shown: not on one written in a file of an earlier version, which the core does not read
 const SOLVES_SHOWN = new Set(["solve", "solve-respace"]);
-export const isEnabled = (id) => SOLVES_SHOWN.has(id) ? !oldLevelShown() : id === "check-all-files" ? canCheckAll() : id === "panel-hide" ? !$("app").classList.contains("sidebar-hidden") : id === "find-text" ? !!doc && !editing : id === "discard-edits" ? editing : id === "edit-params" ? canEditParams() : id !== "descend-new-window" || canOpen(selected);
+export const isEnabled = (id) => id === "comment-pen" || id === "comment-eraser" ? COMMENT_TOOLS.includes(id.slice(8))
+  : SOLVES_SHOWN.has(id) ? !oldLevelShown() : id === "check-all-files" ? canCheckAll() : id === "panel-hide" ? !$("app").classList.contains("sidebar-hidden") : id === "find-text" ? !!doc && !editing : id === "discard-edits" ? editing : id === "edit-params" ? canEditParams() : id !== "descend-new-window" || canOpen(selected);
 export function setEnabled(id, on) {
   enabled.set(id, on);
   shell?.setEnabled?.(id, on);
