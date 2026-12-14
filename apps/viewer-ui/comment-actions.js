@@ -90,7 +90,7 @@ export function repliesTo(c, thread) {
   let grew = true;
   while (grew) {
     grew = false;
-    for (const x of thread.comments) {
+    for (const x of thread.allComments ?? thread.comments) {
       if (x === c || found.has(x) || x.reply === null) continue;
       if (x.reply === c.id || [...found].some((y) => y.id === x.reply)) {
         found.add(x);

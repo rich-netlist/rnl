@@ -1024,6 +1024,7 @@
   "Discard": "放弃",
   "Discard unfinished sketches?": "放弃未完成的手绘草稿？",
   "Add text, undo the erasure or delete the comment explicitly.": "请添加文字、撤销擦除或手动删除评论。",
+  "Some graphics or parameters are missing from this view. Edit the source file to change this sketch.": "当前视图未完整显示此评论的图形或参数。请直接编辑源文件来修改手绘。",
   "Too many sketch points or marks.": "手绘点数或标记数过多。",
   "The comment changed. Check the latest version before editing again.": "评论已变更，请核对最新版本后再编辑。",
   "Comment layers": "评论图层",

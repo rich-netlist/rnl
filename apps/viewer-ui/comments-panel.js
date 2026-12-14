@@ -339,7 +339,7 @@ function renderSketch() {
     layers.add(new Option(state.layer, state.layer));
   }
   layers.value = state.layer;
-  area.disabled = layers.disabled = state.saving;
+  area.disabled = layers.disabled = state.saving || state.incomplete;
   const change = box.querySelector(".comment-change");
   if (change) change.disabled = state.saving;
   for (const b of box.querySelectorAll("[data-flag]")) b.disabled = state.saving || !!b.dataset.flag && !state[b.dataset.flag];

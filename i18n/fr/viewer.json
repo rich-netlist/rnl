@@ -1024,6 +1024,7 @@
   "Discard": "Abandonner",
   "Discard unfinished sketches?": "Abandonner les croquis inachevés ?",
   "Add text, undo the erasure or delete the comment explicitly.": "Ajoutez du texte, annulez le gommage ou supprimez le commentaire explicitement.",
+  "Some graphics or parameters are missing from this view. Edit the source file to change this sketch.": "Certains graphiques ou paramètres manquent dans cette vue. Pour modifier le croquis, modifiez le fichier source.",
   "Too many sketch points or marks.": "Trop de points ou de marques dans le croquis.",
   "The comment changed. Check the latest version before editing again.": "Le commentaire a changé. Vérifiez la dernière version avant de le modifier à nouveau.",
   "Comment layers": "Calques de commentaires",

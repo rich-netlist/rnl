@@ -114,7 +114,7 @@ test("an intervening edit blocks a stale sketch and leaves it recoverable", asyn
 });
 
 test("visibility applies to pinned cards and clears an inactive erase selection", async ({ page }) => {
-  await open(page);
+  await open(page, drawing.replace('reply="ink"', 'reply="ink", layer="red"'));
   const floating = page.locator('.comment-float[data-thread="ink"]');
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "ink" } }));
@@ -291,4 +291,107 @@ test("finishing a panel post cannot steal a later badge selection", async ({ pag
   await page.evaluate(() => window.releasePost());
   await expect(card).toHaveCount(0);
   await expect(page.locator('#comments-list .open[data-thread="ink"]')).toHaveCount(1);
+});
+
+test("a partial projection cannot replace the original strokes or block another record", async ({ page }) => {
+  const long = "@LINE {" + "(1,2) ".repeat(4097) + "}";
+  const input = drawing.replace("R1 a", `* @RNL(type="comment", id="long", text="A") { ${long}; @LINE {(0,0) (1,1)} }
+R1 a`);
+  await open(page, input);
+  const row = (await list(page, { id: "long" })).result.comments[0];
+  expect(row).toMatchObject({ incomplete: true, mark_count: 1 });
+  await page.locator('#comments-list [data-comment="long"] .comment-more-button').click();
+  await page.locator(".comment-menu").getByText("Sketch…").click();
+  await expect(page.locator(".comment-sketch .comment-error")).toContainText("Edit the source file");
+  expect(await page.evaluate(async () => {
+    const s = window.sketch;
+    return [s.sketchState().canErase, s.beginStroke("pen"), s.beginStroke("eraser"), s.finishStroke([]), await s.finishSketch()];
+  })).toEqual([false, false, false, false, false]);
+  // Exercise the persistence boundary independently of the disabled controls.
+  await expect(page.evaluate(async () => {
+    const source = window.viewer.doc.files[0];
+    const c = window.viewer.doc.levels[0].comments.find(c => c.id === "long");
+    await (await import("./comment-files.js")).writeComment({
+      file: source.path, op: { op: "update-comment", id: c.id, marks: [] },
+      expected: { file: source.path, id: c.id, record: JSON.stringify(c), source: source.text },
+    });
+  })).rejects.toThrow(/Edit the source file/);
+  expect(await page.evaluate(() => window.viewer.doc.files[0].text)).toBe(input);
+  const saved = await page.evaluate(async () => {
+    const s = window.sketch;
+    s.cancelSketch();
+    s.selectSketch(window.viewer.doc.levels[0].comments.find(c => c.id === "ink"));
+    const marks = s.sketchState().marks;
+    if (!s.beginStroke() || !s.finishStroke([...marks, { kind: "LINE", points: [[2, 3], [3, 4]] }])) return false;
+    if (!s.beginStroke("eraser") || !s.finishStroke(s.sketchState().marks.slice(1))) return false;
+    return s.finishSketch();
+  });
+  expect(saved).toBe(true);
+  expect(await page.evaluate(() => window.viewer.doc.files[0].text)).toContain(long);
+  expect((await list(page, { id: "ink" })).result.comments[0].point_count).toBe(2);
+});
+
+test("layer visibility filters individual records but keeps full thread actions", async ({ page }) => {
+  await open(page, drawing.replace('reply="ink", text="checking") {}',
+    'reply="ink", layer="blue", text="checking") { @LINE {(1,0) (2,1)} }')
+    .replace(".end", "* @RNL { #R1 @PLACE(0,0) }\n.end"));
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "ink" } })));
+  const badge = page.locator('#canvas .comment-badge[data-thread="ink"]');
+  const card = page.locator('.comment-float[data-thread="ink"]');
+  const toggle = (layer, on) => page.evaluate(([name, visible]) => window.comments.setLayerVisible(name, visible), [layer, on]);
+  const check = async (ids, color) => {
+    for (const selector of ["#comments-list .comment-entry", ".comment-float .comment-entry", "#canvas g.comment"]) {
+      await expect.poll(() => page.locator(selector).evaluateAll(els => els.map(el => el.dataset.comment))).toEqual(ids);
+    }
+    await expect(badge.locator("text")).toHaveText(String(ids.length));
+    await expect(badge).toHaveAttribute("data-layer", color);
+  };
+  await check(["ink", "answer"], "red");
+  await toggle("blue", false);
+  await check(["ink"], "red");
+  await expect(card).not.toContainText("checking");
+  expect(await page.evaluate(async () => {
+    const [t] = window.comments.shownThreads(window.viewer.doc.levels[0]);
+    return (await import("./comment-actions.js")).repliesTo(t.root, t).length;
+  })).toBe(1);
+  await toggle("blue", true);
+  await toggle("red", false);
+  await check(["answer"], "blue");
+  await expect(card).toContainText("checking");
+  await toggle("blue", false);
+  await expect(card).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
+  await toggle("blue", true);
+  await check(["answer"], "blue");
+  await toggle("red", true);
+  await toggle("blue", false);
+  await card.locator(".comment-more-button").click();
+  await page.locator(".comment-menu").getByText("Delete", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete the comment" });
+  await expect(dialog).toContainText("1 replies");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.viewer.doc.levels[0].comments ?? [])).toEqual([]);
+});
+
+test("replacing sketch strokes drops only their old line colors", async ({ page }) => {
+  const input = drawing.replace("@LINE {", `(4,3) @CIRCLE(radius=2, linecolor="#123456");
+*   @BEZIER(linecolor="#999999") {(0,0) (1,1) (2,1) (3,0)};
+*   @LINE(linecolor="#999999", arrow="end", linewidth=0.2) {`);
+  await open(page, input);
+  const result = await page.evaluate(async () => {
+    const s = window.sketch;
+    const ink = () => window.viewer.doc.levels[0].comments.find(c => c.id === "ink");
+    const before = ink().marks;
+    s.selectSketch(ink());
+    s.beginStroke();
+    s.finishStroke([...before, { kind: "LINE", points: [[2, 1], [3, 4]], params: { LineColor: "#999999" } }]);
+    const saved = await s.finishSketch();
+    return { saved, before, after: ink().marks, text: window.viewer.doc.files[0].text, error: s.sketchState().error };
+  });
+  expect(result.saved, result.error).toBe(true);
+  expect(result.before[0].params.linecolor).toBe("#123456");
+  expect(result.after[0]).toEqual(result.before[0]);
+  expect(result.after[2].params).toMatchObject({ arrow: "end", linewidth: 0.2 });
+  expect(result.text).not.toContain("#999999");
+  expect(result.text).toContain("#123456");
 });

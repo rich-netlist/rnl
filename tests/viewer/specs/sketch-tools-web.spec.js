@@ -3,6 +3,7 @@
 // (light/dark + custom fallback + layer filters), exact segment-splitting eraser (LINE and BEZIER,
 // scope-guarded, stylus tail eraser, zero coordinate drift), and canvas navigation while active.
 
+import { Fingers } from "../mobile.js";
 import { expect, test } from "../viewer.js";
 
 test.skip(!process.env.RNL_WEB_URL, "the web site is not built");
@@ -474,3 +475,49 @@ test("two-finger touch pan/zoom works when eraser cannot erase and stays smooth 
   await dispatchStroke(page, [[2, 2], [6, 2]], { pointerId: 304, pointerType: "touch" });
   expect(await page.evaluate(() => window.sketch.sketchState().marks)).toHaveLength(1);
 });
+
+for (const erased of [false, true]) {
+  test(`native touch keeps eraser navigation after lifting one finger (${erased ? "erased last stroke" : "no target"})`, async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "Requires native multi-touch through CDP");
+    const fingers = new Fingers(page, browserName);
+    await fingers.setUp();
+    await open(page);
+    if (erased) {
+      await page.evaluate(() => {
+        window.sketch.beginStroke();
+        window.sketch.finishStroke([{ kind: "LINE", points: [[2, 1], [4, 1]] }]);
+      });
+    }
+    await page.evaluate(() => window.viewer.command("comment-eraser"));
+    if (erased) {
+      await fingers.press(await screenAt(page, 3, 1));
+      await fingers.lift();
+    }
+    const state = () => page.evaluate(() => window.sketch.sketchState());
+    const before = await state();
+    expect(before).toMatchObject({ mode: erased ? "new" : "idle", canErase: false, marks: [] });
+    const box = await page.locator("#canvas > svg").boundingBox();
+    const point = (dx, dy = 0) => ({ x: box.x + box.width / 2 + dx, y: box.y + box.height / 2 + dy });
+    const view = () => page.locator("#canvas > svg").evaluate(svg => {
+      const { x, width } = svg.viewBox.baseVal;
+      return { x, width };
+    });
+    const start = await view();
+    await fingers.press(point(-55));
+    await fingers.move(point(-30));
+    await fingers.press(point(30));
+    await fingers.move(point(-90), point(90));
+    const zoom = await view();
+    expect(zoom.width).toBeLessThan(start.width * 0.7);
+    await fingers.lift(1);
+    await fingers.move(point(-55, 25));
+    const pan = await view();
+    expect(pan.x).toBeLessThan(zoom.x);
+    expect(pan.width).toBeCloseTo(zoom.width);
+    await fingers.press(point(85, 25));
+    await fingers.move(point(-22, 25), point(22, 25));
+    await fingers.lift();
+    expect((await view()).width).toBeGreaterThan(pan.width * 1.3);
+    expect(await state()).toMatchObject({ mode: before.mode, marks: [], canUndo: before.canUndo, revision: before.revision });
+  });
+}

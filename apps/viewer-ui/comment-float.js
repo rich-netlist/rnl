@@ -252,7 +252,7 @@ function refresh() {
   if (!doc) return positions.clear();
   const saved = positions.get(scope);
   if (!saved) return;
-  const visible = new Set(shownThreads(doc.levels[current]).map((t) => t.root));
+  const visible = new Map(shownThreads(doc.levels[current]).map((t) => [t.root, t]));
   const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.root.id, t]));
   for (const [id, state] of saved) {
     const thread = threads.get(id);
@@ -261,7 +261,7 @@ function refresh() {
       saved.delete(id);
       continue;
     }
-    if (visible.has(thread.root)) renderThread(thread, state);
+    if (visible.has(thread.root)) renderThread(visible.get(thread.root), state);
     else if (cards.has(id)) detach(id);
   }
   if (!saved.size) positions.delete(scope);

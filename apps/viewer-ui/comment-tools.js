@@ -232,7 +232,7 @@ function renderSketchToolbar() {
   setAttr(barRefs.pen, "title", m("Sketch pen"));
   setAttr(barRefs.pen, "aria-label", m("Sketch pen"));
   barRefs.pen.setAttribute("aria-pressed", String(tool === "pen"));
-  barRefs.pen.disabled = state.saving;
+  barRefs.pen.disabled = state.saving || state.incomplete;
 
   const eraserBlocked = !state.canErase;
   const eraserTitle = eraserBlocked ? m("Select a comment or draw first to erase.") : m("Sketch eraser");
@@ -245,7 +245,7 @@ function renderSketchToolbar() {
     setAttr(b, "title", labels[name]);
     setAttr(b, "aria-label", labels[name]);
     b.setAttribute("aria-pressed", String(activeLayer === name));
-    b.disabled = state.saving;
+    b.disabled = state.saving || state.incomplete;
   }
 
   setAttr(barRefs.undo, "title", m("Undo"));
@@ -388,6 +388,9 @@ canvas.addEventListener("pointerdown", (e) => {
 
   if (isSketchTool(tool)) {
     if (e.pointerType === "touch") {
+      // Own the first touch even when no stroke can start. Otherwise the SVG
+      // implicitly captures it until the second finger starts navigation.
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
       const point = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY };
       activeTouches.set(e.pointerId, point);
       // Already in multi-touch navigation (e.g. one finger lifted, second returns): pass straight to drawing.js.
@@ -598,6 +601,7 @@ canvas.addEventListener("pointerup", (e) => {
 
 for (const type of ["pointercancel", "lostpointercapture"]) {
   canvas.addEventListener(type, (e) => {
+    if (type === "lostpointercapture" && e.target !== canvas) return;
     if (e.pointerType === "touch") {
       activeTouches.delete(e.pointerId);
       if (touchNav.delete(e.pointerId)) return;

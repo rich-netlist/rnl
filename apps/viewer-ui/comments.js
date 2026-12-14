@@ -51,14 +51,22 @@ export function setThreadStatus(value, { persist = true } = {}) {
 /** The thread picked, by its first comment's id; null for none. */
 export const activeThread = () => active !== null && activeLevel === levelKey() ? active : null;
 
+// The shell may fill in entry.path after the first viewer-level event. Use the
+// document's stable entry path for all levels, including included definitions.
+function documentIdentity() {
+  const entry = entrySource(currentSource());
+  return [workspaceId(entry), entry?.url, doc.path];
+}
+
+export const commentDocumentKey = () => doc ? JSON.stringify(documentIdentity()) : null;
+
 // A solve may read the entire entry while the regular view reads just one file.
 // Identify the definition on the level itself, independent of the reading mode.
 export function levelKey() {
   if (!doc) return null;
-  const entry = entrySource(currentSource());
   const level = doc.levels[current];
   const definition = doc.files[level?.lines?.[0]]?.path ?? doc.file ?? doc.files[0]?.path;
-  return JSON.stringify([workspaceId(entry), entry?.url, doc.path, definition, level?.kind, level?.title ?? current]);
+  return JSON.stringify([...documentIdentity(), definition, level?.kind, level?.title ?? current]);
 }
 
 /** Pick a thread, by its first comment's id, or none: its card opens and its marks stand out. */
@@ -78,7 +86,7 @@ export function drawnComments(level) {
   let count = 0, skipped = 0;
   for (const thread of shownThreads(level)) {
     for (const comment of thread.comments) {
-      if (!layerVisible(comment.layer) || !comment.origin || !comment.marks.length) continue;
+      if (!comment.origin || !comment.marks.length) continue;
       if (count + comment.marks.length > MAX_MARKS) {
         skipped += comment.marks.length;
         continue;
@@ -133,8 +141,14 @@ export function threadsOf(level) {
 
 /** The threads shown, as the status filter says: the open ones, the resolved ones, or all. */
 export function shownThreads(level) {
-  return threadsOf(level).filter((t) => layerVisible(t.root.layer)
-    && (status === "all" || t.resolved === (status === "resolved")));
+  const shown = [];
+  for (const thread of threadsOf(level)) {
+    if (status !== "all" && thread.resolved !== (status === "resolved")) continue;
+    // Keep the real root for identity and replies, and all records for destructive actions.
+    const comments = thread.comments.filter((c) => layerVisible(c.layer));
+    if (comments.length) shown.push({ ...thread, allComments: thread.comments, comments });
+  }
+  return shown;
 }
 
 /**
