@@ -105,6 +105,7 @@ const SETTINGS = {
 
 /** The commands that only an agent runs (the table's `agent` list), by id: what each does with its arguments. */
 const AGENT_ONLY = {
+  "list-comments": listComments,
   /** Show a circuit by its name, as the subcircuit index does. */
   "go-level": async ({ name }) => {
     if (!doc) return failure("not-found", "No netlist is open.");
@@ -258,6 +259,14 @@ async function runNow(id, args) {
   if (modal() || isLoading() || solving()) {
     return failure("busy", modal() ? "A dialog is open for the person." : isLoading() ? "A netlist is being read." : "A solve is running.");
   }
+  const image = {};
+  if (id === "export-svg" || id === "export-png") {
+    for (const key of ["comments", "thread", "layer", "crop"]) if (args[key] !== undefined) image[key] = args[key];
+    if (image.thread === "" || image.layer === "" || (image.crop !== undefined && (image.crop !== "context" || !image.thread))
+        || (image.comments === false && (image.thread || image.layer))) {
+      return failure("invalid-args", "Use a comment thread for a context crop and enable comment overlays.");
+    }
+  }
   const own = AGENT_ONLY[id];
   if (!own && !isEnabled(id)) return failure("disabled", `${plain(item.label)} cannot be run now.`);
   let checked = null; // the path the shell checked, as the program resolves it
@@ -288,7 +297,7 @@ async function runNow(id, args) {
     shell.agentChoose(checked, args.overwrite === true);
     let result, chosen;
     try {
-      result = await runCommand(id);
+      result = await runCommand(id, image);
     } finally {
       chosen = shell.agentChosen();
     }
@@ -447,4 +456,41 @@ async function controlAnswer(request) {
   if (request?.state) return { ok: true, result: state() };
   if (request?.list) return { ok: true, result: commands() };
   return run(request?.command, request?.args ?? {});
+}
+
+// The core rebuilds the entire entry. Its indices need not match a one-file
+// reading. Join only unambiguous projections and keep the displayed metadata.
+async function listComments({ offset = 0, limit = 50, id, layer, source }) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200) {
+    return failure("invalid-args", "Use a nonnegative offset and a limit of 1 to 200.");
+  }
+  const shown = doc;
+  const level = shown?.levels[current];
+  if (!level) return failure("not-found", "No circuit is shown.");
+  const records = (level.comments ?? []).map((c, i) => c.id == null ? { ...c, id: `${c.file}:${c.line}:${i + 1}` } : c);
+  const all = records.filter((c) => (id === undefined || c.id === id)
+    && (source === undefined || c.file === source) && (layer === undefined || (c.layer ?? "default") === layer));
+  const page = all.slice(offset, offset + limit);
+  const rows = new Map();
+  const key = (c) => JSON.stringify([c.file, c.line, c.id, c.origin, c.bounds ?? null]);
+  if (page.length && shell.commentSummary) {
+    const groups = await shell.commentSummary(shown, { level: level.title }, previewShown());
+    for (const group of groups) for (const row of group.comments) {
+      const k = key(row);
+      rows.set(k, rows.has(k) ? null : row);
+    }
+  }
+  if (shown !== doc || level !== doc.levels[current]) return failure("busy", "The circuit changed.");
+  const comments = [];
+  let size = 0;
+  for (const { marks, resolved, ...c } of page) {
+    const context = rows.get(key(c));
+    const item = { ...context, ...c, layer: c.layer ?? "default", status: resolved ? "resolved" : "open",
+      mark_count: marks.length, point_count: marks.reduce((n, mark) => n + mark.points.length, 0) };
+    size += JSON.stringify(item).length;
+    if (size > 95000 && comments.length) break;
+    comments.push(item);
+  }
+  const result = json({ level: level.title, host: level.host, total: all.length, offset, comments });
+  return result ? done(result) : failure("failed", "This comment exceeds the agent response size limit.");
 }

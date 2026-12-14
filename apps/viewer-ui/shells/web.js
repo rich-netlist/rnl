@@ -1376,6 +1376,18 @@ function sourceAt(source, full, f) {
     } };
 }
 
+// Share the exact displayed reading with comment inspection and image export.
+function imageRequest(shown, preview) {
+  // a solve's preview is drawn again from the files the solve wrote, over those it read, as the desktop does
+  const solved = preview && lastSolved && builtRequests.get(lastBuilt);
+  const request = solved
+    ? { ...lastSolved.request, files: { ...lastSolved.request.files, ...lastSolved.written } }
+    : builtRequests.get(shown);
+  const worker = solved ? core : candidates.get(shown) ?? core;
+  if (!request || !worker) throw new Error("This document was not loaded in this page. Reopen the file and export again.");
+  return { request, worker };
+}
+
 /** @type {import("../shell.js").Shell} */
 export default {
   platform: "web",
@@ -2070,18 +2082,20 @@ export default {
   projectSource,
   projectOutline,
   commentTargets,
+  async commentSummary(shown, filter, preview) {
+    const { request, worker } = imageRequest(shown, preview);
+    return worker.commentSummary(request, filter);
+  },
+  async commentSvg(shown, options, preview) {
+    const { request, worker } = imageRequest(shown, preview);
+    return worker.commentSvg(request, options);
+  },
   /**
    * The SVG of `levels[level]` of `doc`, the Document shown, with `overlays` (File > Export Image):
    * the core builds its request again, with the files it was built from, on the core that holds it.
    */
   async exportSvg({ doc: shown, level, title, overlays, preview }) {
-    // a solve's preview is drawn again from the files the solve wrote, over those it read, as the desktop does
-    const solved = preview && lastSolved && builtRequests.get(lastBuilt);
-    const request = solved
-      ? { ...lastSolved.request, files: { ...lastSolved.request.files, ...lastSolved.written } }
-      : builtRequests.get(shown);
-    const worker = solved ? core : candidates.get(shown) ?? core;
-    if (!request || !worker) throw new Error("This document was not loaded in this page. Reopen the file and export again.");
+    const { request, worker } = imageRequest(shown, preview);
     // a reading of one file is read again as one
     const built = request.file === undefined ? await worker.build({ ...request, lazy_unplaced: false, overlays })
       : await worker.buildFile({ ...request, lazy_unplaced: false, overlays });

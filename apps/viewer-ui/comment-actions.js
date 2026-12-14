@@ -66,19 +66,20 @@ export function showError(card, words) {
 export async function write(card, request) {
   if (busy) return false;
   busy = true;
-  card.classList.add("busy");
-  const controls = [...card.querySelectorAll("button, textarea, input")].filter((b) => !b.disabled);
+  card?.classList.add("busy");
+  const controls = [...(card?.querySelectorAll("button, textarea, input") ?? [])].filter((b) => !b.disabled);
   for (const b of controls) b.disabled = true;
-  card.querySelector(".comment-error")?.remove();
+  card?.querySelector(".comment-error")?.remove();
   try {
     // what was written, `{ id, path, replies }`; nothing when the document changed meanwhile
     return (await writeComment({ ...request, person: true })) ?? false;
   } catch (e) {
+    if (!card) throw e;
     showError(card, e?.message || String(e));
     return false;
   } finally {
     busy = false;
-    card.classList.remove("busy");
+    card?.classList.remove("busy");
     for (const b of controls) b.disabled = false;
   }
 }

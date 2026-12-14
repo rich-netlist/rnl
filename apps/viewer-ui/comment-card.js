@@ -10,7 +10,8 @@ import { clearDrawnMark, drawnMark } from "./comment-tools.js";
 import { levelKey, MAX_TEXT } from "./comments.js";
 import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
-import { setPane } from "./panels.js";
+import { selectSketch, sketchState } from "./comment-sketch.js";
+import { setPane, showPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { span } from "./util.js";
 
@@ -255,7 +256,7 @@ function commentEntry(c, thread, card, { reply }) {
     }, "comment-show-all");
     entry.append(head, text, more);
   } else {
-    text.textContent = c.text;
+    setText(text, c.text || (c.marks.length ? m("Sketch") : ""));
     entry.append(head, text);
   }
   if (hasDraft(`edit:${draftId(c)}`)) editEntry(c, card, entry, false);
@@ -265,6 +266,11 @@ function commentEntry(c, thread, card, { reply }) {
 /** The "…" menu of one comment. */
 function entryMenu(c, thread, card, entry) {
   const items = [{ label: m("Edit"), run: () => editEntry(c, card, entry) }];
+  if (c.file_index != null && ["idle", "selected"].includes(sketchState().mode)) {
+    items.push({ label: m("Sketch…"), run: () => {
+      if (selectSketch(c)) showPane("comments");
+    } });
+  }
   if (c === thread.root) {
     items.push(thread.resolved
       ? { label: m("Reopen"), run: () => reopen(thread, card) }
@@ -362,6 +368,14 @@ export function threadCard(thread, { open = false, close = null } = {}) {
 const baseName = (path) => path.split(/[\\/]/).pop();
 
 /** Refresh the current destination and the choice offered in an open composer. */
+export function targetRow() {
+  const where = document.createElement("div");
+  where.className = "comment-target";
+  where.append(span("comment-target-label", ""), button(m("Change…"), chooseCommentTarget, "comment-change"));
+  showTarget(where);
+  return where;
+}
+
 function showTarget(where) {
   const target = commentTarget();
   const label = where.querySelector(".comment-target-label");
@@ -374,7 +388,7 @@ function showTarget(where) {
 }
 
 window.addEventListener("comment-target-changed", () => {
-  for (const where of document.querySelectorAll(".composer .comment-target")) showTarget(where);
+  for (const where of document.querySelectorAll(".composer .comment-target, .comment-sketch .comment-target")) showTarget(where);
 });
 
 /** Who the user is in a card's head: their name, or "Anonymous" when they have none. */
@@ -451,11 +465,7 @@ export function composerCard({ draft: { about, key }, post, close }) {
     placeholder: m("Add a comment…"), action: m("Post"), rows: 3, cancel: close, cancelButton: false,
     submit: (text) => post(text),
   });
-  const where = document.createElement("div");
-  where.className = "comment-target";
-  where.append(span("comment-target-label", ""), button(m("Change…"), chooseCommentTarget, "comment-change"));
-  showTarget(where);
-  foot.prepend(where);
+  foot.prepend(targetRow());
   card.append(head, aboutLine, box);
   if (!nameAsked()) head.after(namePrompt());
   card.addEventListener("keydown", (e) => {

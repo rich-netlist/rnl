@@ -3,7 +3,7 @@
 import { addComment } from "./comment-actions.js";
 import { closeMenu, composerCard, isSaveKey, newDraft, threadCard } from "./comment-card.js";
 import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
-import { activeThread, levelKey, setActiveThread, targetObject, threadsOf } from "./comments.js";
+import { activeThread, levelKey, setActiveThread, targetObject, shownThreads, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
 import { hideTip } from "./hover.js";
 import { current, doc } from "./state.js";
@@ -199,7 +199,7 @@ function renderThread(thread, saved) {
 
 function openThread(id, fromPanel = false) {
   if (cards.has(id)) return raise(id);
-  const thread = threadsOf(doc?.levels[current]).find((t) => t.root.id === id);
+  const thread = shownThreads(doc?.levels[current]).find((t) => t.root.id === id);
   if (!thread) return;
   if (!positions.has(scope)) positions.set(scope, new Map());
   const saved = { file: thread.root.file, scroll: 0 };
@@ -252,6 +252,7 @@ function refresh() {
   if (!doc) return positions.clear();
   const saved = positions.get(scope);
   if (!saved) return;
+  const visible = new Set(shownThreads(doc.levels[current]).map((t) => t.root));
   const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.root.id, t]));
   for (const [id, state] of saved) {
     const thread = threads.get(id);
@@ -260,7 +261,8 @@ function refresh() {
       saved.delete(id);
       continue;
     }
-    renderThread(thread, state);
+    if (visible.has(thread.root)) renderThread(thread, state);
+    else if (cards.has(id)) detach(id);
   }
   if (!saved.size) positions.delete(scope);
   if (cards.size && !stack.querySelector("#comment-float")) raise([...cards.keys()].at(-1));
@@ -273,3 +275,4 @@ window.addEventListener("comment-compose", (e) => {
 window.addEventListener("comment-mark-clicked", (e) => openThread(e.detail.thread, e.detail.fromPanel));
 window.addEventListener("viewer-level", refresh);
 window.addEventListener("language-changed", refresh);
+window.addEventListener("comments-changed", refresh);

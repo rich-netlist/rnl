@@ -35,6 +35,9 @@ rnl comment resolve k3f9ab --into amp.sp
   | `by` | Who wrote it |
   | `time` | When, in UTC, such as `"2026-12-07T10:02Z"` |
   | `status` | `"open"`, the default, or `"resolved"`: the state of this comment alone |
+  | `layer` | One name for the whole sketch. Omit for the default purple. The Viewer also offers red, orange, blue and green. Other names keep their spelling and appear in purple. |
+  | `scope` | The subcircuit of the included netlist the comment belongs to |
+  | `modified` | Time of the latest edit |
   | `reply` | The `id` of the comment it answers |
 
 - **A long text** is written in pieces, one string a line: inside the brackets, strings separated only by white space and comments are one string, joined as they are (3.7). Each piece is closed on its own line. Only a string written as a value is in pieces, never a quoted name.
@@ -50,11 +53,11 @@ Use Core 0.6.6 or later for the comment commands. They give a new `id` and the t
 ```text
 rnl comments FILE [--level TITLE] [--json]
 rnl comment new SOURCE --out FILE
-rnl comment add --into FILE --text TEXT [--level TITLE] [--scope SUBCKT] [--anchor REF] [--by NAME] [--mark GRAPHIC]…
+rnl comment add --into FILE [--text TEXT] [--layer NAME] [--level TITLE] [--scope SUBCKT] [--anchor REF] [--by NAME] [--mark GRAPHIC]…
 rnl comment reply ID --into FILE --text TEXT [--by NAME]
 rnl comment resolve ID --into FILE
 rnl comment reopen ID --into FILE
-rnl comment edit ID --into FILE --text TEXT
+rnl comment edit ID --into FILE [--text TEXT] [--layer NAME] [--mark GRAPHIC … | --clear-marks] [--marks-at anchor|scene]
 rnl comment delete ID --into FILE
 ```
 
@@ -67,11 +70,25 @@ rnl comment delete ID --into FILE
 
 After a change, check the file as after any other ([tools.md](tools.md)): a comment that does not read is an error of the file.
 
+## Reading a sketch
+
+Start with the actual file containing the review. Check the installed tools for sketch support.
+
+```sh
+rnl comments amp.sp.comment.rnl --summary --json
+rnl render amp.sp.comment.rnl -o review --comments
+rnl render amp.sp.comment.rnl -o detail --comment k3f9ab --crop context --png
+```
+
+Read the words, layer, anchor and bounds first. Coordinates are in scene units with y increasing upwards. Nearby objects, intersections and enclosures are hints. Confirm the intended object in the crop before acting. Use the source file and level to disambiguate IDs. Ask for the raw points with `rnl comments FILE --id ID --json` only if needed. An SVG crop retains the underlying drawing. Use PNG to share just the cropped view.
+
+A sketch may have no words. Keep all its strokes together and set the layer on the record. Editing marks replaces the complete list. Omit marks to preserve them. After changing the netlist, check the result, read the latest review again and reply in its original file. Resolve the original only when the request is satisfied.
+
 ## In the viewers
 
 The desktop, local, web and VS Code viewers show and edit the current circuit's comments.
 
-- **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. They are never part of an exported image.
+- **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. Normal image exports omit marks.
 - **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
 - **A new comment.** Edit › Comment on Selection (key C) writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it.
 - **The name** a person's comments go with is set in the panel, *Commenting as*; left empty, their comments have no `by`.
@@ -99,3 +116,14 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
   ```
 - Outside a solved preview, the comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Check the returned path and `window.rnlViewer.state().edits.unsaved`. If the Viewer returns `waiting: true`, let the user answer the dialog. On refusal or a null result, check the current document and existing thread before retrying.
 - To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page rereads an external change when it can do so safely. A preview or pending edits can defer the reload.
+
+
+### Sketches and agent inspection
+
+In viewers with the pen enabled, the first stroke starts a private draft. Add optional words in Comments and use **Finish** once for the sketch. **Sketch…** on an individual record selects it for further drawing. The eraser acts only within that selection or draft. It removes whole touched segments, keeping the remaining vertices and Bézier control points. Undo or add words if the last stroke is gone. Deletion is separate. Finish or cancel drafts before closing the viewer.
+
+```js
+await window.rnlViewer.run("list-comments", { offset: 0, limit: 20 });
+```
+
+The same read-only command works through `--agent-control`. It lists the displayed circuit independent of visibility filters and excludes pending sketches and raw points. Filter by `source`, `id` or `layer` (use `default` for an omitted layer). Advance the offset by the number returned until reaching `total`. Spatial details depend on the host. In hosts with overlay export enabled, `export-png` and `export-svg` accept `comments: true`, an optional layer or thread ID and `crop: "context"` for a thread, subject to the usual output path checks. If unavailable, use the CLI on the saved file.

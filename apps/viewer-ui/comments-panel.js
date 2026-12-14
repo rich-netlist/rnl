@@ -6,11 +6,15 @@ import { m, setText } from "./i18n.js";
 // its thread's marks on the drawing (comment-marks.js); picking it opens it, with a box to reply at its foot, selects
 // what it is about and shows its marks; a click on a badge or a mark on the drawing picks its card here.
 
-import { addComment, commentName, setCommentName } from "./comment-actions.js";
+import { addComment, MAX_WRITE, commentName, setCommentName } from "./comment-actions.js";
 import { command, isChecked } from "./commands.js";
-import { composerCard, newDraft, popMenu, threadCard } from "./comment-card.js";
+import { composerCard, isSaveKey, newDraft, popMenu, targetRow, threadCard } from "./comment-card.js";
 import { commentCardOpen, commentMarksShown, focusCommentMarks } from "./comment-marks.js";
-import { activeThread, drawnComments, levelKey, MAX_MARKS, MAX_THREADS, setActiveThread, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf } from "./comments.js";
+import { cancelSketch, finishSketch, redoSketch, setSketchLayer, setSketchText, sketchState, undoSketch } from "./comment-sketch.js";
+import {
+  activeThread, COMMENT_LAYERS, drawnComments, layerVisible, levelKey, MAX_MARKS, MAX_THREADS, setActiveThread,
+  setLayerVisible, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf,
+} from "./comments.js";
 import { objectBox, showBox, showSelection } from "./drawing.js";
 import { select } from "./selection.js";
 import { current, doc } from "./state.js";
@@ -58,6 +62,7 @@ export function renderComments() {
   if (document.activeElement !== nameBox) nameBox.value = commentName();
   const keep = list.scrollTop;
   list.replaceChildren();
+  renderSketch();
   if (composing) list.append(composer(composing));
   const all = threadsOf(level);
   let threads = shownThreads(level).filter(found).filter((t) => !authors || t.comments.some((c) => authors.has(c.by ?? "")));
@@ -67,14 +72,15 @@ export function renderComments() {
   }
   // the open threads, as the tab counts them, and all of them; and how many a search or a name filter leaves
   const open = all.filter((t) => !t.resolved).length;
+  const filtered = query || authors || COMMENT_LAYERS.some((name) => !layerVisible(name));
   const counts = m`${open} open · ${all.length} comments`;
-  setText($("comments-count"), query || authors ? m`${counts} · ${threads.length} shown` : counts);
-  $("comments-filter").classList.toggle("on", threadStatus() !== "open" || !!authors);
-  if (!threads.length && !composing) {
+  setText($("comments-count"), filtered ? m`${counts} · ${threads.length} shown` : counts);
+  $("comments-filter").classList.toggle("on", threadStatus() !== "open" || !!filtered);
+  if (!threads.length && !list.firstChild) {
     const empty = document.createElement("p");
     empty.className = "comments-empty";
     setText(empty, !all.length ? m("This level has no comments. Select an object and press C to comment on it.")
-      : query || authors ? m("No comment matches.") : threadStatus() === "open" ? m("Every thread of this level is resolved.") : m("No comment matches."));
+      : filtered ? m("No comment matches.") : threadStatus() === "open" ? m("Every thread of this level is resolved.") : m("No comment matches."));
     list.append(empty);
     return;
   }
@@ -113,10 +119,12 @@ function composer(draft) {
       renderComments();
     },
     post: async (text) => {
+      const picked = activeThread();
       const done = await addComment(made.card, draft, text);
       if (!done) return false;
       if (composing === draft) composing = null;
-      setActiveThread(done.id);
+      // A badge picked while the write was pending stays in front.
+      if (activeThread() === picked) setActiveThread(done.id);
       renderComments();
       return true;
     },
@@ -219,6 +227,10 @@ $("comments-filter").addEventListener("click", (e) => {
     { label: m("Resolved"), checked: status === "resolved", run: () => setThreadStatus("resolved") },
     { label: m("All"), checked: status === "all", run: () => setThreadStatus("all") },
     "-",
+    ...COMMENT_LAYERS.map((name) => ({
+      label: layerLabels()[name], checked: layerVisible(name), run: () => setLayerVisible(name, !layerVisible(name)),
+    })),
+    "-",
     { label: m("Everyone"), checked: !authors, run: () => { authors = null; renderComments(); } },
     ...names.map((name) => ({
       label: name || m("No name"), checked: !!authors?.has(name),
@@ -259,3 +271,78 @@ window.addEventListener("viewer-level", () => {
 });
 window.addEventListener("comments-changed", renderComments);
 window.addEventListener("language-changed", renderComments);
+
+function layerLabels() {
+  return { purple: m("Purple"), red: m("Red"), orange: m("Orange"), blue: m("Blue"), green: m("Green") };
+}
+
+// Keep the textarea mounted while the user types or draws.
+function renderSketch() {
+  if (pane.hidden) return;
+  const state = sketchState();
+  let box = list.querySelector(".comment-sketch");
+  if (state.mode === "idle") {
+    box?.remove();
+    return;
+  }
+  const key = JSON.stringify([state.key, state.exactSelection]);
+  if (box?.dataset.key !== key) {
+    box?.remove();
+    box = document.createElement("section");
+    box.className = "comment-card comment-sketch";
+    box.dataset.key = key;
+    const heading = document.createElement("strong");
+    setText(heading, m("Sketch"));
+    const area = document.createElement("textarea");
+    area.maxLength = MAX_WRITE;
+    area.placeholder = m("Optional comment");
+    area.addEventListener("input", () => setSketchText(area.value));
+    area.addEventListener("keydown", (e) => {
+      if (!isSaveKey(e)) e.stopPropagation();
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+        e.preventDefault();
+        finishSketch();
+      }
+    });
+    const layers = document.createElement("select");
+    layers.setAttribute("aria-label", m("Sketch layer"));
+    for (const [name, label] of Object.entries(layerLabels())) layers.add(new Option(label, name));
+    layers.addEventListener("change", () => setSketchLayer(layers.value));
+    box.append(heading, layers, area);
+    if (!state.exactSelection) box.append(targetRow());
+    else {
+      const into = document.createElement("div");
+      setText(into, m`Into ${state.exactSelection.file}`);
+      box.append(into);
+    }
+    for (const [label, run, flag] of [
+      [m("Undo"), undoSketch, "canUndo"], [m("Redo"), redoSketch, "canRedo"],
+      [m("Finish"), finishSketch, "canFinish"], [m("Cancel"), cancelSketch, ""],
+    ]) {
+      const button = document.createElement("button");
+      button.dataset.flag = flag;
+      setText(button, label);
+      button.addEventListener("click", run);
+      box.append(button);
+    }
+    const error = document.createElement("div");
+    error.className = "comment-error";
+    error.setAttribute("role", "alert");
+    box.append(error);
+    list.prepend(box);
+    list.scrollTop = 0;
+  }
+  const area = box.querySelector("textarea");
+  if (area.value !== state.text) area.value = state.text;
+  const layers = box.querySelector("select");
+  if (!COMMENT_LAYERS.includes(state.layer) && ![...layers.options].some((o) => o.value === state.layer)) {
+    layers.add(new Option(state.layer, state.layer));
+  }
+  layers.value = state.layer;
+  area.disabled = layers.disabled = state.saving;
+  const change = box.querySelector(".comment-change");
+  if (change) change.disabled = state.saving;
+  for (const b of box.querySelectorAll("[data-flag]")) b.disabled = state.saving || !!b.dataset.flag && !state[b.dataset.flag];
+  setText(box.querySelector(".comment-error"), state.error);
+}
+window.addEventListener("sketch-changed", renderSketch);

@@ -285,9 +285,16 @@ function seed() {
   return (high & 0x1fffff) * 2 ** 32 + low;
 }
 
+// Check the full projection as well as its input, including fields the view
+// does not expose. Even a record with the same ID can have changed on reload.
+export function matchesComment({ file, id, record, source }) {
+  const found = (doc?.levels[current]?.comments ?? []).filter((c) => c.id === id && doc.files[c.file_index]?.path === file);
+  return found.length === 1 && JSON.stringify(found[0]) === record && doc.files[found[0].file_index].text === source;
+}
+
 /**
  * Make one change to the comment records, at the user's request: `op`, one of the core's comment ops without `level`,
- * `scope` or a stamp (`{ op: "add-comment", anchor, text, by }`, `reply`, `set-status`, `edit-text`, `delete-comment`);
+ * `scope` or a stamp. For `update-comment`, `expected` pins the record and its input file to the start of the edit.
  * `file`, for a change to a comment there is, the file it is in (`Comment.file`, or its path); `level`, for a new
  * comment, the index in `doc.levels` of the level it is about, the one shown when left out; `marks`, a new comment's
  * marks. A new comment goes into the target's file (`commentTarget`). A person confirms the target the first time and
@@ -297,10 +304,13 @@ function seed() {
  * and the replies deleted with it; null when nothing was written, as the document changed meanwhile. Rejects with the
  * core's refusal as it is, an Error with `code` and `diagnosticName`, or with an Error that says why nothing was written.
  */
-export async function writeComment({ op, file, level, marks, person = false } = {}) {
+export async function writeComment({ op, file, level, marks, expected, person = false } = {}) {
   if (!doc || !shell.editComments) throw new Error("No document is shown, or its shell writes no comments.");
   if (isLoading()) throw new Error(m("The document is being read. Try again once it is shown."));
   const shown = doc;
+  if (op?.op === "update-comment" && (!expected || expected.file !== file || expected.id !== op.id || !matchesComment(expected))) {
+    throw new Error(m("The comment changed. Check the latest version before editing again."));
+  }
   const add = op?.op === "add-comment";
   let aim = null;
   if (add) {
@@ -325,6 +335,7 @@ export async function writeComment({ op, file, level, marks, person = false } = 
   // a comment file not shown: it is made when it is not there, shown, and the comment written into it
   if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks, person);
   const target = add ? shown.files.find((f) => f.path === aim?.path)
+    : op?.op === "update-comment" ? shown.files.find((f) => f.path === file)
     : shown.files.find((f) => f.name === file) ?? shown.files.find((f) => f.path === file);
   if (!target) throw new Error(`${file} is not a file of the document shown.`);
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
@@ -425,7 +436,10 @@ async function write(shown, path, change, person, again = false) {
   if (!writable && !canCopy) throw readOnly();
   const stamp = { seconds: Math.floor(Date.now() / 1000), seed: seed() };
   if (writable && previewShown()) return writePreviewComment(shown, target, change, stamp);
-  const done = await shell.editComments({ source, doc: shown, file: path, op: change, stamp, edits: changes(true) });
+  // An atomic sketch edit must use the exact version shown, even if the shell would read from disk.
+  const edits = changes(true);
+  if (change.op === "update-comment") edits[path] ??= target.text;
+  const done = await shell.editComments({ source, doc: shown, file: path, op: change, stamp, edits });
   if (doc !== shown || isLoading()) return null;
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
   const result = { id: done.id, path, replies: done.replies };
@@ -452,7 +466,7 @@ async function write(shown, path, change, person, again = false) {
   const reread = () => openSource(opened, true, undefined, true, null, null, false, { oneLine: true, keepDirty: true });
   if (saved?.changed?.length) {
     // A retry must start from the new disk text. Keep any edits made while the save was in flight.
-    if (again || dirtyPaths().length) throw new Error(m`${baseName(target.name)} changed on disk while the comment was written, so it was not written.`);
+    if (change.op === "update-comment" || again || dirtyPaths().length) throw new Error(m`${baseName(target.name)} changed on disk while the comment was written, so it was not written.`);
     if (!(await reread()) || !doc?.files.some((f) => f.path === path)) return null;
     return write(doc, path, change, person, true);
   }
