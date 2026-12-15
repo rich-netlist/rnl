@@ -122,6 +122,13 @@ fn request(port: u16, method: &str, path: &str, host: &str, headers: &str, data:
     response
 }
 
+fn auth_headers() -> String {
+    format!(
+        "X-RNL: 1\r\nX-RNL-Panel-Key: {}\r\nX-RNL-Panel-Nonce: {NONCE}\r\n",
+        server::hmac(KEY.as_bytes(), format!("request:{NONCE}").as_bytes())
+    )
+}
+
 #[test]
 fn the_panel_serves_only_the_site_and_one_authenticated_transaction() {
     let (_guard, dir) = test_dir("panel-http");
@@ -133,10 +140,7 @@ fn the_panel_serves_only_the_site_and_one_authenticated_transaction() {
     opts.site = Site::Directory(dir);
     let handle = std::thread::spawn(move || server::serve(listener, opts, port, json!({"id":"test","op":"pull"})));
     let _idle = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    let auth = format!(
-        "X-RNL: 1\r\nX-RNL-Panel-Key: {}\r\nX-RNL-Panel-Nonce: {NONCE}\r\n",
-        server::hmac(KEY.as_bytes(), format!("request:{NONCE}").as_bytes())
-    );
+    let auth = auth_headers();
     let proof = format!("X-RNL-Panel-Proof: {}", server::hmac(KEY.as_bytes(), NONCE.as_bytes()));
     let ask = |method: &str, path: &str, headers: &str, data: &str| {
         request(port, method, path, "localhost:8080", headers, data)
@@ -155,9 +159,17 @@ fn the_panel_serves_only_the_site_and_one_authenticated_transaction() {
         assert!(request(port, "GET", job, host, &auth, "").starts_with("HTTP/1.1 403"));
     }
     assert!(ask("OPTIONS", job, &auth, "").starts_with("HTTP/1.1 403"));
+    let duplicate_host = get(job, &format!("{auth}Host: localhost:8080\r\n"));
+    assert!(duplicate_host.starts_with("HTTP/1.1 400") && !duplicate_host.contains("X-RNL-Panel-Proof"));
     for bad in [
         String::new(),
         format!("{auth}Origin: http://localhost:1234\r\n"),
+        format!("{auth}Origin: http://[::1]:8080\r\n"),
+        format!("{auth}Origin: http://127.0.0.1:8080\r\n"),
+        format!("{auth}Origin: http://localhost:8080\r\nOrigin: http://localhost:8080\r\n"),
+        format!("{auth}Sec-Fetch-Site: cross-site\r\n"),
+        format!("{auth}Sec-Fetch-Site: same-site\r\n"),
+        format!("{auth}Sec-Fetch-Site: same-origin\r\nSec-Fetch-Site: same-origin\r\n"),
         format!("{auth}Origin: https://other\r\n"),
         format!("{auth}X-RNL: 1\r\n"),
         auth.replace(NONCE, "short"),
@@ -168,13 +180,13 @@ fn the_panel_serves_only_the_site_and_one_authenticated_transaction() {
         assert!(
             reply.starts_with("HTTP/1.1 403")
                 && !reply.contains("Access-Control-Allow-Origin")
-                && !reply.contains(&proof)
+                && !reply.contains("X-RNL-Panel-Proof")
         );
     }
     let done = "/panel/result";
     let result = r#"{"id":"test","ok":true,"result":{"files":[],"pendingCount":0}}"#;
     assert!(ask("POST", done, &auth, result).starts_with("HTTP/1.1 409"));
-    let first = get(job, &format!("{auth}Origin: http://[::1]:8080\r\n"));
+    let first = get(job, &format!("{auth}Origin: http://LOCALHOST:8080\r\nSec-Fetch-Site: same-origin\r\n"));
     assert!(first.starts_with("HTTP/1.1 200") && first.contains(&proof) && first.contains("X-RNL-Panel: 1"));
     let again = get(job, &auth);
     assert!(again.starts_with("HTTP/1.1 204") && again.contains(&proof));
@@ -182,6 +194,47 @@ fn the_panel_serves_only_the_site_and_one_authenticated_transaction() {
     let ack = ask("POST", done, &auth, result);
     assert!(ack.starts_with("HTTP/1.1 200") && ack.contains(&proof) && ack.contains("\"ack\":false"));
     handle.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_concurrent_update_during_pull_is_not_acknowledged_or_overwritten() {
+    let (_guard, dir) = test_dir("panel-race");
+    let path = dir.join("out");
+    fs::write(&path, b"original").unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut opts = options("--panel-pull", &["--port", "8080"]).unwrap();
+    opts.out = Some(path.clone());
+    let (ready, wait) = std::sync::mpsc::channel();
+    let (done, resume) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        files::BEFORE_PUBLISH.set(Some(Box::new(move || {
+            ready.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+        })));
+        server::serve(listener, opts, port, json!({"id":"test","op":"pull"}))
+    });
+    let auth = format!("{}Origin: http://127.0.0.1:8080\r\nSec-Fetch-Site: same-origin\r\n", auth_headers());
+    let host = "127.0.0.1:8080";
+    let alias = request(port, "GET", "/panel/job", host, &auth.replace("127.0.0.1", "[::1]"), "");
+    assert!(alias.starts_with("HTTP/1.1 403") && !alias.contains("X-RNL-Panel-Proof"));
+    assert!(request(port, "GET", "/panel/job", host, &auth, "").starts_with("HTTP/1.1 200"));
+    let writer = std::thread::spawn(move || {
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        fs::write(path, b"EXTERNAL UPDATE").unwrap();
+        done.send(()).unwrap();
+    });
+    let body = json!({"id":"test","ok":true,"result":{"files":[
+        {"path":"/notes", "text":"proposed", "baseHash":hex(&sha256(b"original"))}
+    ]}});
+    let ack = request(port, "POST", "/panel/result", host, &auth, &body.to_string());
+    writer.join().unwrap();
+    assert!(ack.starts_with("HTTP/1.1 409"));
+    let reply: Value = serde_json::from_str(ack.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(reply, json!({"ok":false,"ack":false,"error":"file changed on disk"}));
+    assert_eq!(handle.join().unwrap().unwrap_err()["code"], "conflict");
+    assert_eq!(fs::read(dir.join("out")).unwrap(), b"EXTERNAL UPDATE");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
 }
 
 #[test]

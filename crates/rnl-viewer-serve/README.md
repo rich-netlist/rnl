@@ -9,7 +9,13 @@ Use `rnl-viewer-local` or `rnl-viewer --serve` with a matching panel page. The f
 
 Push waits 60 seconds by default, pull and exec 15. Override with `--timeout SEC`. Push supplies a snapshot of the entry, local includes, its comment files and local packages. The panel has no live file routes. Use only trusted static assets with `--site DIR`. There is no server-side session file. The URL fragment contains the key and can appear in browser history and screenshots.
 
+For an existing file, a pull without `--force` checks the original SHA-256 before encoding, writes and syncs a temporary file beside the destination, then checks the destination's type and hash again before renaming. If the check fails, the page keeps its edits. The conditional save refuses files it cannot safely replace, including Unix files with extended attributes it cannot preserve. It never truncates the destination or falls back to an in-place write.
+
+On Unix the file lock is advisory. A non-cooperating writer can still change the file or replace its name in the short interval between the final check and the OS rename.
+
 ## Page contract
+
+Use the same loopback host spelling and port for the page and its requests, including when forwarding a port. If present, `Origin` must match the HTTP origin of `Host` and `Sec-Fetch-Site` must be `same-origin`. Each header may occur only once.
 
 Each request to `/panel/job` or `/panel/result` sends `X-RNL: 1`, a fresh URL-safe `X-RNL-Panel-Nonce`, and `X-RNL-Panel-Key` containing HMAC-SHA256 of `request:` followed by that nonce. Use the key as ASCII bytes. Check `X-RNL-Panel: 1` and `X-RNL-Panel-Proof` (HMAC-SHA256 of the nonce alone) before acting on a response. Both digests are lowercase hexadecimal. The challenge proves possession of the key. It does not encrypt or sign the body.
 

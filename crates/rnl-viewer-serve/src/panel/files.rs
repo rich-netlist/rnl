@@ -114,6 +114,11 @@ pub(super) fn collect(file: &Path) -> Result<(String, String, Vec<Source>), Stri
 
 pub(super) const CONFLICT: &str = "file changed on disk";
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
 fn write(path: &Path, bytes: &[u8], create_only: bool) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(_) if create_only => return Err(CONFLICT.into()),
@@ -156,7 +161,19 @@ pub(super) fn save_comment(path: &Path, file: &Value, force: bool) -> Result<(us
         _ => return Err("unknown comment encoding".into()),
     };
     let bytes = codec::encode(original, text, codec::OutputEncoding::Preserve)?;
-    write(path, &bytes, !force && created)?;
+    drop(old);
+    if force || created {
+        write(path, &bytes, !force)?;
+    } else {
+        let staged = atomic::Staged::prepare(path, &bytes).map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        if let Some(run) = BEFORE_PUBLISH.take() {
+            run();
+        }
+        if !staged.publish_if(file["baseHash"].as_str().ok_or(CONFLICT)?).map_err(|e| e.to_string())? {
+            return Err(CONFLICT.into());
+        }
+    }
     Ok((bytes.len(), hex(&sha256(&bytes))))
 }
 

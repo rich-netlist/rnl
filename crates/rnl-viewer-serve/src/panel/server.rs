@@ -48,13 +48,16 @@ fn port(host: &str) -> Option<u16> {
     (p.len() <= 5 && p.bytes().all(|c| c.is_ascii_digit())).then(|| p.parse().ok())?
 }
 
-fn authorized(request: &Request, host_port: u16, key: &str) -> Option<String> {
+fn authorized(request: &Request, host: &str, key: &str) -> Option<String> {
     let unique = |name: &str| {
         let mut values = request.headers.iter().filter(|(n, _)| n == name);
         let (_, value) = values.next()?;
         values.next().is_none().then_some(value.as_str())
     };
-    if request.header("origin").is_some() && port(unique("origin")?.strip_prefix("http://")?) != Some(host_port) {
+    if request.header("origin").is_some() && !unique("origin")?.strip_prefix("http://")?.eq_ignore_ascii_case(host) {
+        return None;
+    }
+    if request.header("sec-fetch-site").is_some() && unique("sec-fetch-site")? != "same-origin" {
         return None;
     }
     let nonce = unique("x-rnl-panel-nonce")?;
@@ -126,7 +129,8 @@ impl Server {
         };
         let req = &head.request;
         let unread = head.has_unread_body();
-        let Some(host) = req.header("host").and_then(port) else {
+        // read_head requires exactly one Host. Match that authority, including any forwarded port.
+        let Some(host) = req.header("host").filter(|h| port(h).is_some()) else {
             return reply(&mut stream, Response::error(403, "invalid Host"), unread);
         };
         if req.method == "OPTIONS" {

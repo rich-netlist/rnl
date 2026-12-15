@@ -124,6 +124,101 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
+/// A conditional replacement never falls back to creating or overwriting the destination in place.
+/// Dropping a staged file without publishing it discards the new bytes.
+pub struct Staged<'a> {
+    path: &'a Path,
+    temp: PathBuf,
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        if !self.temp.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.temp);
+        }
+    }
+}
+
+impl<'a> Staged<'a> {
+    /// Finish the slow part of a save before checking the original again.
+    pub fn prepare(path: &'a Path, bytes: &[u8]) -> Result<Self> {
+        let old = std::fs::symlink_metadata(path)?;
+        if !old.is_file() {
+            return Err(Error::new(ErrorKind::InvalidInput, "expected a regular file"));
+        }
+        std::fs::OpenOptions::new().write(true).open(path)?;
+        let dir = path.parent().ok_or_else(|| Error::new(ErrorKind::InvalidInput, "no output directory"))?;
+        let (temp, file) = create_temp(dir)?;
+        let staged = Self { path, temp };
+        let mut file = file;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{fchown, MetadataExt};
+            if has_extended_attributes(path) {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "cannot safely replace a file with extended attributes",
+                ));
+            }
+            let new = file.metadata()?;
+            if (old.uid(), old.gid()) != (new.uid(), new.gid()) {
+                fchown(&file, Some(old.uid()), Some(old.gid()))?;
+            }
+        }
+        file.set_permissions(old.permissions())?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(staged)
+    }
+
+    /// Compare the raw bytes on the open file and check the name again before rename. Other
+    /// writers can still replace the name between the last metadata check and the system call.
+    pub fn publish_if(mut self, base_hash: &str) -> Result<bool> {
+        use rnl_runtime::numbering::{hex, sha256};
+        let regular = || match std::fs::symlink_metadata(self.path) {
+            Ok(m) => Ok(m.is_file().then_some(m)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        let Some(old) = regular()? else { return Ok(false) };
+        let mut access = std::fs::OpenOptions::new();
+        access.read(true).write(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Share reads and deletion (needed for rename), excluding writers during the check.
+            access.share_mode(1 | 4);
+        }
+        let file = access.open(self.path)?;
+        #[cfg(unix)]
+        file.try_lock()?;
+        let mut bytes = Vec::new();
+        let limit = rnl_runtime::source::MOST_FILE_BYTES;
+        (&file).take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > limit || hex(&sha256(&bytes)) != base_hash {
+            return Ok(false);
+        }
+        let Some(now) = regular()? else { return Ok(false) };
+        if old.len() != now.len() || old.modified()? != now.modified()? {
+            return Ok(false);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (old.dev(), old.ino()) != (now.dev(), now.ino()) {
+                return Ok(false);
+            }
+        }
+        std::fs::rename(&self.temp, self.path)?;
+        self.temp.clear();
+        #[cfg(unix)]
+        if let Some(dir) = self.path.parent().and_then(|dir| std::fs::File::open(dir).ok()) {
+            let _ = dir.sync_all();
+        }
+        Ok(true)
+    }
+}
+
 /// Replace the file by a new one that has the same owner, group and mode: Ok(true) when it is, Ok(false) when that cannot
 /// be done without changing something of the file (nothing is left of the attempt), and an error when it fails for another
 /// reason, such as a disk that is full.
@@ -665,6 +760,50 @@ mod tests {
         let mut file = Failing { data: b"ab".to_vec(), room: 100, fail_sync: false, syncs: 0 };
         overwrite(&mut file, b"longer than it was\n").unwrap();
         assert_eq!(file.data, b"longer than it was\n");
+    }
+
+    #[test]
+    fn staged_updates_do_not_publish_over_a_missing_or_replaced_target() {
+        use rnl_runtime::numbering::{hex, sha256};
+        let dir = Dir::new("staged");
+        let path = dir.file("notes");
+        let hash = hex(&sha256(b"original"));
+        for kind in ["changed", "deleted", "directory", "replacement"] {
+            std::fs::write(&path, b"original").unwrap();
+            let staged = Staged::prepare(&path, b"proposed").unwrap();
+            assert_eq!(std::fs::read(&staged.temp).unwrap(), b"proposed");
+            if kind != "changed" {
+                std::fs::remove_file(&path).unwrap();
+            }
+            match kind {
+                "deleted" => {}
+                "directory" => std::fs::create_dir(&path).unwrap(),
+                _ => std::fs::write(&path, b"external").unwrap(),
+            }
+            assert!(!staged.publish_if(&hash).unwrap());
+            match kind {
+                "deleted" => assert!(!path.exists()),
+                "directory" => std::fs::remove_dir(&path).unwrap(),
+                _ => {
+                    assert_eq!(std::fs::read(&path).unwrap(), b"external");
+                    std::fs::remove_file(&path).unwrap();
+                }
+            }
+            assert!(dir.names().is_empty());
+        }
+        #[cfg(unix)]
+        {
+            let other = dir.file("other");
+            std::fs::write(&other, b"original").unwrap();
+            std::fs::write(&path, b"original").unwrap();
+            let staged = Staged::prepare(&path, b"proposed").unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&other, &path).unwrap();
+            assert!(!staged.publish_if(&hash).unwrap());
+            assert!(path.is_symlink());
+            assert_eq!(std::fs::read(&other).unwrap(), b"original");
+            assert_eq!(dir.names().len(), 2);
+        }
     }
 
     #[test]
