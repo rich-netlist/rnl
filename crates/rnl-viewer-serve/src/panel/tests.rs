@@ -98,6 +98,27 @@ fn pull_writes_only_the_chosen_file_and_reports_the_new_hash_even_when_kept() {
 }
 
 #[test]
+fn a_busy_or_missing_pull_target_is_a_conflict_but_a_missing_folder_is_not() {
+    let (_guard, dir) = test_dir("panel-busy");
+    let path = dir.join("notes");
+    let change = json!({"text":"proposed", "baseHash":hex(&sha256(b"original"))});
+    let failure = |p: &Path| files::save_comment(p, &change, false).unwrap_err();
+    assert_ne!(failure(&path.join("missing")), files::CONFLICT);
+    assert_eq!(failure(&path), files::CONFLICT);
+    fs::create_dir(&path).unwrap();
+    assert_eq!(failure(&path), files::CONFLICT);
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, b"original").unwrap();
+    let writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    #[cfg(unix)]
+    writer.try_lock().unwrap();
+    assert_eq!(failure(&path), files::CONFLICT);
+    drop(writer);
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}
+
+#[test]
 fn exports_check_padding_before_touching_the_destination() {
     let (_guard, dir) = test_dir("panel-export");
     let path = dir.join("image.png");

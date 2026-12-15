@@ -139,11 +139,15 @@ fn write(path: &Path, bytes: &[u8], create_only: bool) -> Result<(), String> {
 pub(super) fn save_comment(path: &Path, file: &Value, force: bool) -> Result<(usize, String), String> {
     let text = file["text"].as_str().ok_or("missing comment text")?;
     let created = file["created"].as_bool() == Some(true);
-    let old = match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() => Some(read_bounded(path).map_err(|e| e.to_string())?),
-        Ok(_) => return Err("the output must be a regular file".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
+    let old = if !force && !created {
+        atomic::Staged::read_original(path).map_err(|e| e.to_string())?
+    } else {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if m.is_file() => Some(read_bounded(path).map_err(|e| e.to_string())?),
+            Ok(_) => return Err("the output must be a regular file".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        }
     };
     if !force {
         match &old {
@@ -165,7 +169,7 @@ pub(super) fn save_comment(path: &Path, file: &Value, force: bool) -> Result<(us
     if force || created {
         write(path, &bytes, !force)?;
     } else {
-        let staged = atomic::Staged::prepare(path, &bytes).map_err(|e| e.to_string())?;
+        let staged = atomic::Staged::prepare(path, &bytes).map_err(|e| e.to_string())?.ok_or(CONFLICT)?;
         #[cfg(test)]
         if let Some(run) = BEFORE_PUBLISH.take() {
             run();

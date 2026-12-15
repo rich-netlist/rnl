@@ -9,9 +9,9 @@ Use `rnl-viewer-local` or `rnl-viewer --serve` with a matching panel page. The f
 
 Push waits 60 seconds by default, pull and exec 15. Override with `--timeout SEC`. Push supplies a snapshot of the entry, local includes, its comment files and local packages. The panel has no live file routes. Use only trusted static assets with `--site DIR`. There is no server-side session file. The URL fragment contains the key and can appear in browser history and screenshots.
 
-For an existing file, a pull without `--force` checks the original SHA-256 before encoding, writes and syncs a temporary file beside the destination, then checks the destination's type and hash again before renaming. If the check fails, the page keeps its edits. The conditional save refuses files it cannot safely replace, including Unix files with extended attributes it cannot preserve. It never truncates the destination or falls back to an in-place write.
+For an existing file, a pull without `--force` checks the original SHA-256 before encoding, writes and syncs a temporary file beside the destination, then checks the destination's type, permissions and hash again before renaming. If the check fails, the page keeps its edits. The conditional save refuses files it cannot safely replace, including Linux and macOS files with extended attributes it cannot preserve. It never truncates the destination or falls back to an in-place write.
 
-On Unix the file lock is advisory. A non-cooperating writer can still change the file or replace its name in the short interval between the final check and the OS rename.
+On Unix the file lock is advisory. On Windows the open handle excludes other writers but allows renames. On both systems a non-cooperating process can still replace the name or write to a replacement in the short interval between the final check and completion of the OS rename.
 
 ## Page contract
 

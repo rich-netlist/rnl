@@ -129,6 +129,7 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<()> {
 pub struct Staged<'a> {
     path: &'a Path,
     temp: PathBuf,
+    original: std::fs::Metadata,
 }
 
 impl Drop for Staged<'_> {
@@ -139,17 +140,41 @@ impl Drop for Staged<'_> {
     }
 }
 
-impl<'a> Staged<'a> {
-    /// Finish the slow part of a save before checking the original again.
-    pub fn prepare(path: &'a Path, bytes: &[u8]) -> Result<Self> {
-        let old = std::fs::symlink_metadata(path)?;
-        if !old.is_file() {
-            return Err(Error::new(ErrorKind::InvalidInput, "expected a regular file"));
+// Only apply this to the existing destination. Failures staging the new bytes are I/O errors.
+fn existing_target<T>(path: &Path, result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e)
+            if e.kind() == ErrorKind::NotFound
+                && path.parent().is_some_and(|d| d.as_os_str().is_empty() || d.is_dir()) =>
+        {
+            Ok(None)
         }
-        std::fs::OpenOptions::new().write(true).open(path)?;
+        #[cfg(windows)]
+        Err(e) if e.raw_os_error() == Some(32) => Ok(None), // ERROR_SHARING_VIOLATION
+        Err(e) => Err(e),
+    }
+}
+
+impl<'a> Staged<'a> {
+    /// Read the expected destination for a conditional save, distinguishing conflicts from I/O errors.
+    pub fn read_original(path: &Path) -> Result<Option<Vec<u8>>> {
+        if !existing_target(path, std::fs::symlink_metadata(path))?.is_some_and(|m| m.is_file()) {
+            return Ok(None);
+        }
+        existing_target(path, crate::read_bounded(path))
+    }
+
+    /// Finish the slow part of a save before checking the original again. None means a conflict.
+    pub fn prepare(path: &'a Path, bytes: &[u8]) -> Result<Option<Self>> {
+        let Some(old) = existing_target(path, std::fs::symlink_metadata(path))? else { return Ok(None) };
+        if !old.is_file() || existing_target(path, std::fs::OpenOptions::new().write(true).open(path))?.is_none() {
+            return Ok(None);
+        }
         let dir = path.parent().ok_or_else(|| Error::new(ErrorKind::InvalidInput, "no output directory"))?;
         let (temp, file) = create_temp(dir)?;
-        let staged = Self { path, temp };
+        let staged = Self { path, temp, original: old };
+        let old = &staged.original;
         let mut file = file;
         #[cfg(unix)]
         {
@@ -168,17 +193,27 @@ impl<'a> Staged<'a> {
         file.set_permissions(old.permissions())?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        Ok(staged)
+        Ok(Some(staged))
+    }
+
+    fn matches_original(&self, m: &std::fs::Metadata) -> bool {
+        let same = m.is_file() && m.permissions() == self.original.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let identity = |m: &std::fs::Metadata| (m.dev(), m.ino(), m.uid(), m.gid());
+            same && identity(m) == identity(&self.original)
+        }
+        #[cfg(not(unix))]
+        same
     }
 
     /// Compare the raw bytes on the open file and check the name again before rename. Other
     /// writers can still replace the name between the last metadata check and the system call.
     pub fn publish_if(mut self, base_hash: &str) -> Result<bool> {
         use rnl_runtime::numbering::{hex, sha256};
-        let regular = || match std::fs::symlink_metadata(self.path) {
-            Ok(m) => Ok(m.is_file().then_some(m)),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+        let regular = || -> Result<_> {
+            Ok(existing_target(self.path, std::fs::symlink_metadata(self.path))?.filter(|m| self.matches_original(m)))
         };
         let Some(old) = regular()? else { return Ok(false) };
         let mut access = std::fs::OpenOptions::new();
@@ -189,25 +224,30 @@ impl<'a> Staged<'a> {
             // Share reads and deletion (needed for rename), excluding writers during the check.
             access.share_mode(1 | 4);
         }
-        let file = access.open(self.path)?;
+        let Some(file) = existing_target(self.path, access.open(self.path))? else { return Ok(false) };
+        let opened = file.metadata()?;
+        if !self.matches_original(&opened) {
+            return Ok(false);
+        }
         #[cfg(unix)]
-        file.try_lock()?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
         let mut bytes = Vec::new();
         let limit = rnl_runtime::source::MOST_FILE_BYTES;
         (&file).take(limit as u64 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > limit || hex(&sha256(&bytes)) != base_hash {
             return Ok(false);
         }
+        #[cfg(unix)]
+        if has_extended_attributes(self.path) {
+            return Ok(false);
+        }
         let Some(now) = regular()? else { return Ok(false) };
         if old.len() != now.len() || old.modified()? != now.modified()? {
             return Ok(false);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (old.dev(), old.ino()) != (now.dev(), now.ino()) {
-                return Ok(false);
-            }
         }
         std::fs::rename(&self.temp, self.path)?;
         self.temp.clear();
@@ -768,9 +808,14 @@ mod tests {
         let dir = Dir::new("staged");
         let path = dir.file("notes");
         let hash = hex(&sha256(b"original"));
+        assert!(Staged::prepare(&path, b"proposed").unwrap().is_none());
+        assert!(Staged::prepare(&path.join("missing"), b"proposed").is_err());
+        std::fs::create_dir(&path).unwrap();
+        assert!(Staged::prepare(&path, b"proposed").unwrap().is_none());
+        std::fs::remove_dir(&path).unwrap();
         for kind in ["changed", "deleted", "directory", "replacement"] {
             std::fs::write(&path, b"original").unwrap();
-            let staged = Staged::prepare(&path, b"proposed").unwrap();
+            let staged = Staged::prepare(&path, b"proposed").unwrap().unwrap();
             assert_eq!(std::fs::read(&staged.temp).unwrap(), b"proposed");
             if kind != "changed" {
                 std::fs::remove_file(&path).unwrap();
@@ -793,10 +838,21 @@ mod tests {
         }
         #[cfg(unix)]
         {
+            use std::os::unix::fs::PermissionsExt;
             let other = dir.file("other");
             std::fs::write(&other, b"original").unwrap();
             std::fs::write(&path, b"original").unwrap();
-            let staged = Staged::prepare(&path, b"proposed").unwrap();
+            let stage = || Staged::prepare(&path, b"proposed").unwrap().unwrap();
+            let staged = stage();
+            assert!(!staged.matches_original(&std::fs::metadata(&other).unwrap()));
+            std::fs::rename(&other, &path).unwrap();
+            assert!(!staged.publish_if(&hash).unwrap());
+            let staged = stage();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode ^ 0o100)).unwrap();
+            assert!(!staged.publish_if(&hash).unwrap());
+            std::fs::write(&other, b"original").unwrap();
+            let staged = stage();
             std::fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink(&other, &path).unwrap();
             assert!(!staged.publish_if(&hash).unwrap());
