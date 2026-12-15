@@ -94,6 +94,8 @@ async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toStr
     pendingResults: new Map(),
     jobRequests: [],
     resultRequests: [],
+    staticRequests: [],
+    serveStatic: true,
     rawKeyLeaks: 0,
     nextJobId: 1,
   };
@@ -180,6 +182,12 @@ async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toStr
 
     let rel = decodeURIComponent(url.pathname);
     if (rel === "/") rel = "/index.html";
+    state.staticRequests.push(rel);
+    if (!state.serveStatic) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
     const filePath = resolve(distDir, rel.slice(1));
     if (!filePath.startsWith(distDir) || !existsSync(filePath) || !statSync(filePath).isFile()) {
       res.writeHead(404);
@@ -238,9 +246,10 @@ async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toStr
   };
 }
 
-async function openPanel(page, bridge, { waitCache = false } = {}) {
+async function openPanel(page, bridge, { waitCache = false, query = "" } = {}) {
   await page.route("https://rich-netlist.github.io/rnl-packages/**", (route) => route.abort());
-  await page.goto(bridge.url, { waitUntil: "domcontentloaded" });
+  const target = query ? `${bridge.origin}/?shell=panel&${query}#k=${bridge.key}` : bridge.url;
+  await page.goto(target, { waitUntil: "domcontentloaded" });
   await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
   await expect(page.locator("#panel-sync-button")).toBeVisible();
   if (waitCache) {
@@ -331,7 +340,10 @@ test("silently ignores unverified or impostor /panel/job responses and stays cal
     await bridge.stop();
     await page.locator("#panel-sync-button").click();
     await expect(page.locator("#panel-sync-popover")).toBeVisible();
-    await page.locator("#panel-sync-now").click();
+    await expect(page.locator("#panel-sync-now")).toHaveCount(0);
+    await expect(page.locator("#panel-sync-download")).toBeVisible();
+    await expect(page.locator("#panel-sync-copy")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.locator("body")).toHaveAttribute("data-panel-status", "offline");
     await expect(page.locator("dialog.dialog[open]")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(/Failed to fetch/i);
@@ -698,7 +710,7 @@ test("passive second tab adopts consecutive pending edits and defers polling whi
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await pageB.locator("#panel-sync-button").click();
-    await pageB.locator("#panel-sync-now").click();
+    await expect(pageB.locator("#panel-sync-now")).toHaveCount(0);
     await pageB.waitForTimeout(300);
     expect(bridge.state.jobRequests).toHaveLength(0);
 
@@ -742,9 +754,9 @@ test("passive second tab adopts consecutive pending edits and defers polling whi
       window.dispatchEvent(new Event("focus"));
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    // Clicking Cancel on the sketch toolbar dismissed the popover; reopen it and click Sync now.
+    // Clicking Cancel on the sketch toolbar dismissed the popover; reopen it and dispatch focus to trigger probeNow.
     await pageB.locator("#panel-sync-button").click();
-    await pageB.locator("#panel-sync-now").click();
+    await pageB.evaluate(() => window.dispatchEvent(new Event("focus")));
     await pageB.waitForTimeout(200);
     expect(bridge.state.jobRequests).toHaveLength(0);
 
@@ -947,7 +959,9 @@ test("expands comment mark tools horizontally, handles shortcuts and collapse, a
       { id: "minimal-comment-rectangle", label: "Rectangle (R)", title: "Rectangle (R)" },
       { id: "minimal-comment-arrow", label: "Arrow (A)", title: "Arrow (A)" },
       { id: "minimal-comment-point", label: "Point (P)", title: "Point (P)" },
+      { id: "minimal-comment-clear", label: "Delete all comments", title: "Delete all comments" },
     ]);
+    await expect(page.locator("#minimal-comment-clear")).toBeDisabled();
     const flyoutBox = await flyout.boundingBox();
     const rectBox = await page.locator("#minimal-comment-rectangle").boundingBox();
     const arrowBox = await page.locator("#minimal-comment-arrow").boundingBox();
@@ -1067,5 +1081,502 @@ test("expands comment mark tools horizontally, handles shortcuts and collapse, a
     await expect(syncPopover).toBeVisible();
   } finally {
     await bridge.stop();
+  }
+});
+
+test("uses Unsynced changes (N) copy without Sync now, and clears all comments only after confirmation", async ({ page }) => {
+  await page.setViewportSize({ width: 520, height: 600 });
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const trigger = page.locator("#minimal-comment-tools");
+    const flyout = page.locator("#minimal-comment-flyout");
+    const clearBtn = page.locator("#minimal-comment-clear");
+    await trigger.click();
+    await expect(clearBtn).toBeDisabled();
+    await expect(clearBtn).not.toHaveAttribute("aria-pressed");
+    await page.keyboard.press("Escape");
+
+    expect((await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "one", by: "a" }))).ok).toBe(true);
+    expect((await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "two", by: "a" }))).ok).toBe(true);
+    await expect(page.locator("#panel-sync-button")).toHaveAttribute("aria-label", "Unsynced changes (2)");
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover .panel-sync-status")).toHaveText("Unsynced changes (2)");
+    await expect(page.locator("#panel-sync-now")).toHaveCount(0);
+    await expect(page.locator("#panel-sync-download")).toBeEnabled();
+    await expect(page.locator("#panel-sync-copy")).toBeEnabled();
+    await page.keyboard.press("Escape");
+
+    // With comments present, #minimal-comment-clear is enabled and reachable via keyboard Tab.
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await expect(clearBtn).toBeEnabled();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    await expect(clearBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#panel-sync-button")).toBeFocused();
+
+    // Cancel keeps both comments; Delete all removes them and disables the button again.
+    await expect(flyout).toBeVisible();
+    await clearBtn.click();
+    await expect(flyout).toBeHidden();
+    const dialog = page.getByRole("dialog", { name: "Delete all comments" });
+    await expect(dialog).toContainText("Delete all 2 comments on this level? Their records are taken out of the file.");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).length)).toBe(2);
+
+    await trigger.click();
+    await clearBtn.click();
+    await dialog.getByRole("button", { name: "Delete all", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).length)).toBe(0);
+    await trigger.click();
+    await expect(clearBtn).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    // Singular confirmation wording for 1 comment.
+    expect((await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "solo", by: "a" }))).ok).toBe(true);
+    await trigger.click();
+    await clearBtn.click();
+    await expect(dialog).toContainText("Delete 1 comment on this level? Its record is taken out of the file.");
+    await dialog.getByRole("button", { name: "Delete all", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).length)).toBe(0);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("supports focus, set-view, fit, and state().view in scene units without altering selection", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 480 });
+  const cameraNetlist = `* panel-camera
+* @RNL(type="header") { @VERSION("0.4") }
+M1 out inp 0 0 nch
+R2 far 0 2k
+* @RNL {
+*   #M1 @PLACE(0, 0);
+*   #R2 @PLACE(40, 20)
+* }
+.end
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/cam.sp",
+      includeStd: true,
+      files: [{ path: "/work/cam.sp", text: cameraNetlist, baseHash: sha256(cameraNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const run = (cmd, args = {}) => page.evaluate(([c, a]) => window.rnlViewer.run(c, a), [cmd, args]);
+    const st = () => page.evaluate(() => window.rnlViewer.state());
+
+    const initial = (await st()).view;
+    expect(initial).toMatchObject({ units: "scene" });
+    expect(initial.bounds).toHaveLength(4);
+    expect(initial.center).toHaveLength(2);
+    expect(initial.zoom).toBeCloseTo(initial.fitZoom, 6);
+    expect(initial.bounds[0]).toBeLessThan(initial.bounds[2]);
+    expect(initial.bounds[1]).toBeLessThan(initial.bounds[3]);
+
+    // focus zooms in on M1 without changing selected.
+    const f1 = await run("focus", { name: "M1" });
+    expect(f1.ok).toBe(true);
+    expect(f1.result.units).toBe("scene");
+    expect(f1.result.zoom).toBeGreaterThan(initial.fitZoom);
+    expect(Math.abs(f1.result.center[0])).toBeLessThan(6);
+    expect(Math.abs(f1.result.center[1])).toBeLessThan(6);
+    expect((await st()).selected).toBeNull();
+
+    // select inp, then focus R2: selection must remain inp.
+    expect((await run("select", { name: "inp" })).ok).toBe(true);
+    const f2 = await run("focus", { name: "R2" });
+    expect(f2.ok).toBe(true);
+    expect(f2.result.center[0]).toBeGreaterThan(30);
+    expect(f2.result.center[1]).toBeGreaterThan(10);
+    expect((await st()).selected).toMatchObject({ name: "inp", kind: "net" });
+
+    // focus error cases.
+    expect(await run("focus", { name: "NO_SUCH" })).toMatchObject({ ok: false, reason: "not-found" });
+    expect(await run("focus", { name: "M1", zoom: 2, factor: 2 })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("focus", { name: "M1", zoom: 0 })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("focus", { name: "M1", padding: -1 })).toMatchObject({ ok: false, reason: "invalid-args" });
+
+    // set-view: center, zoom, factor, reversed bounds, degenerate zero-area bounds.
+    const svCenter = await run("set-view", { center: [10, 5] });
+    expect(svCenter.ok).toBe(true);
+    expect(svCenter.result.center[0]).toBeCloseTo(10, 5);
+    expect(svCenter.result.center[1]).toBeCloseTo(5, 5);
+    expect(svCenter.result.zoom).toBeCloseTo(f2.result.zoom, 6);
+
+    const svZoom = await run("set-view", { zoom: 3 });
+    expect(svZoom.ok).toBe(true);
+    expect(svZoom.result.zoom).toBeCloseTo(3, 6);
+    expect(svZoom.result.center[0]).toBeCloseTo(10, 5);
+    expect(svZoom.result.center[1]).toBeCloseTo(5, 5);
+
+    const svFactor = await run("set-view", { factor: 0.5 });
+    expect(svFactor.ok).toBe(true);
+    expect(svFactor.result.zoom).toBeCloseTo(1.5, 6);
+
+    const svBounds = await run("set-view", { bounds: [20, 10, 0, 0], padding: 20 });
+    expect(svBounds.ok).toBe(true);
+    expect(svBounds.result.center[0]).toBeCloseTo(10, 5);
+    expect(svBounds.result.center[1]).toBeCloseTo(5, 5);
+    expect(svBounds.result.bounds[0]).toBeLessThanOrEqual(0.01);
+    expect(svBounds.result.bounds[1]).toBeLessThanOrEqual(0.01);
+    expect(svBounds.result.bounds[2]).toBeGreaterThanOrEqual(19.99);
+    expect(svBounds.result.bounds[3]).toBeGreaterThanOrEqual(9.99);
+
+    const svPoint = await run("set-view", { bounds: [5, 5, 5, 5] });
+    expect(svPoint.ok).toBe(true);
+    expect(Number.isFinite(svPoint.result.zoom)).toBe(true);
+    expect(svPoint.result.center[0]).toBeCloseTo(5, 5);
+    expect(svPoint.result.center[1]).toBeCloseTo(5, 5);
+
+    // set-view invalid argument combinations.
+    for (const bad of [
+      {},
+      { center: [0, 0], bounds: [0, 0, 1, 1] },
+      { bounds: [0, 0, 1, 1], zoom: 2 },
+      { bounds: [0, 0, 1, 1], factor: 2 },
+      { zoom: 2, factor: 2 },
+      { center: [1] },
+      { bounds: [1, 2, 3] },
+      { zoom: -1 },
+      { factor: 0 },
+      { padding: -5, bounds: [0, 0, 1, 1] },
+    ]) {
+      expect(await run("set-view", bad)).toMatchObject({ ok: false, reason: "invalid-args" });
+    }
+    expect(await page.evaluate(() => window.rnlViewer.run("set-view", { zoom: Number.NaN }))).toMatchObject({ ok: false, reason: "invalid-args" });
+
+    // fit returns null and resets zoom to fitZoom.
+    expect(await run("fit")).toEqual({ ok: true, result: null });
+    const afterFit = (await st()).view;
+    expect(afterFit.zoom).toBeCloseTo(afterFit.fitZoom, 6);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("supports delete-comment and clear-comments with ambiguity checks, filters, and idempotency", async ({ page }) => {
+  const top = `* panel-comments
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+* @RNL { #R1 @PLACE(0, 0) }
+.include "a.comment.rnl"
+.include "b.comment.rnl"
+.end
+`;
+  const fileA = `* comments-a
+* @RNL(type="comment", id="dup", anchor="#R1", text="from-a") {}
+* @RNL(type="comment", id="red1", anchor="#R1", layer="red", text="red-note") {}
+* @RNL(type="comment", id="res1", anchor="#R1", status="resolved", text="done-note") {}
+`;
+  const fileB = `* comments-b
+* @RNL(type="comment", id="dup", anchor="#R1", text="from-b") {}
+* @RNL(type="comment", id="keep1", anchor="#R1", text="default-open") {}
+* @RNL(type="comment", id="rep1", reply="keep1", text="reply-to-keep") {}
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [
+        { path: "/work/top.sp", text: top, baseHash: sha256(top) },
+        { path: "/work/a.comment.rnl", text: fileA, baseHash: sha256(fileA) },
+        { path: "/work/b.comment.rnl", text: fileB, baseHash: sha256(fileB) },
+      ],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const run = (cmd, args = {}) => page.evaluate(([c, a]) => window.rnlViewer.run(c, a), [cmd, args]);
+    const list = () => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => ({ id: c.id, file: c.file, text: c.text })));
+
+    expect(await list()).toHaveLength(6);
+    expect(await run("delete-comment", { id: "" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("delete-comment", { id: "missing" })).toMatchObject({ ok: false, reason: "not-found" });
+
+    // Duplicate id across files requires source to disambiguate.
+    const amb = await run("delete-comment", { id: "dup" });
+    expect(amb).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(amb.message).toContain("source");
+
+    const sourceA = (await list()).find((c) => c.text === "from-a").file;
+    const delA = await run("delete-comment", { id: "dup", source: sourceA });
+    expect(delA).toMatchObject({ ok: true, result: { id: "dup", replies: 0 } });
+    expect((await list()).map((c) => c.text).sort()).toEqual(["default-open", "done-note", "from-b", "red-note", "reply-to-keep"]);
+
+    expect(await run("clear-comments", { status: "bogus" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("clear-comments", { layer: "" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("clear-comments", { source: "" })).toMatchObject({ ok: false, reason: "invalid-args" });
+
+    const clrRed = await run("clear-comments", { layer: "red" });
+    expect(clrRed).toMatchObject({ ok: true, result: { deleted: 1, replies: 0, skipped: 0, remaining: 0 } });
+    expect((await list()).map((c) => c.text).sort()).toEqual(["default-open", "done-note", "from-b", "reply-to-keep"]);
+
+    const clrResolved = await run("clear-comments", { status: "resolved" });
+    expect(clrResolved).toMatchObject({ ok: true, result: { deleted: 1, replies: 0, skipped: 0, remaining: 0 } });
+    expect((await list()).map((c) => c.text).sort()).toEqual(["default-open", "from-b", "reply-to-keep"]);
+
+    const clrAll = await run("clear-comments", {});
+    expect(clrAll).toMatchObject({ ok: true, result: { deleted: 2, replies: 1, skipped: 0, remaining: 0 } });
+    expect(await list()).toEqual([]);
+
+    // Idempotent when empty.
+    const clrEmpty = await run("clear-comments", {});
+    expect(clrEmpty).toMatchObject({ ok: true, result: { deleted: 0, replies: 0, skipped: 0, remaining: 0 } });
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("rejects filtered clear-comments with unmatched same-file replies and guards against active sketch drafts", async ({ page }) => {
+  const guarded = `* panel-guarded-comments
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+* @RNL { #R1 @PLACE(0, 0) }
+* @RNL(type="comment", id="resSolo", anchor="#R1", status="resolved", text="solo-resolved") {}
+* @RNL(type="comment", id="resParent", anchor="#R1", status="resolved", text="parent-resolved") {}
+* @RNL(type="comment", id="openChild", reply="resParent", text="child-open") {}
+* @RNL(type="comment", id="redParent", anchor="#R1", layer="red", text="parent-red") {}
+* @RNL(type="comment", id="defChild", reply="redParent", text="child-default") {}
+.end
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: guarded, baseHash: sha256(guarded) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const run = (cmd, args = {}) => page.evaluate(([c, a]) => window.rnlViewer.run(c, a), [cmd, args]);
+    const ids = () => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => c.id).sort());
+    const allIds = ["defChild", "openChild", "redParent", "resParent", "resSolo"];
+    expect(await ids()).toEqual(allIds);
+
+    // Filtered clear must reject the entire batch without deleting even resSolo when a same-file reply does not match.
+    const badStatus = await run("clear-comments", { status: "resolved" });
+    expect(badStatus).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await ids()).toEqual(allIds);
+
+    const badLayer = await run("clear-comments", { layer: "red" });
+    expect(badLayer).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await ids()).toEqual(allIds);
+
+    // While a sketch draft is active, agent delete-comment and clear-comments both return busy and delete nothing.
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("b");
+    await dispatchStroke(page, [[2, 2], [6, 2]]);
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+    expect(await run("delete-comment", { id: "resSolo" })).toMatchObject({ ok: false, reason: "busy" });
+    expect(await run("clear-comments", {})).toMatchObject({ ok: false, reason: "busy" });
+    expect(await ids()).toEqual(allIds);
+
+    // Cancelling the sketch draft lifts the guard.
+    await page.locator('#sketch-toolbar [data-sketch-action="cancel"]').click();
+    await expect(page.locator("#sketch-toolbar")).toBeHidden();
+    expect(await run("delete-comment", { id: "resSolo" })).toMatchObject({ ok: true, result: { id: "resSolo", replies: 0 } });
+    expect(await run("clear-comments", {})).toMatchObject({ ok: true, result: { deleted: 2, replies: 2, skipped: 0, remaining: 0 } });
+    expect(await ids()).toEqual([]);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("rejects filtered clear-comments when a same-file reply lives on another level", async ({ page }) => {
+  const crossLevel = `* panel-cross-level-comments
+* @RNL(type="header") { @VERSION("0.4") }
+.subckt child a b
+R2 a b 2k
+* @RNL { #R2 @PLACE(0, 0) }
+* @RNL(type="comment", id="subReply", reply="topCross", status="resolved", text="reply-in-subckt") {}
+.ends child
+X1 a 0 child
+R1 a 0 1k
+* @RNL { #X1 @PLACE(0, 0); #R1 @PLACE(10, 0) }
+* @RNL(type="comment", id="resSolo", anchor="#R1", status="resolved", text="solo-resolved") {}
+* @RNL(type="comment", id="topCross", anchor="#R1", status="resolved", text="cross-parent") {}
+.end
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: crossLevel, baseHash: sha256(crossLevel) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const run = (cmd, args = {}) => page.evaluate(([c, a]) => window.rnlViewer.run(c, a), [cmd, args]);
+    const byLevel = () => page.evaluate(() => window.viewer.doc.levels.map((l) => (l.comments ?? []).map((c) => c.id).sort()));
+    const allIds = () => page.evaluate(() => window.viewer.doc.levels.flatMap((l) => l.comments ?? []).map((c) => c.id).sort());
+    expect(await byLevel()).toEqual([["resSolo", "topCross"], ["subReply"]]);
+
+    // Even when the reply on another level matches status/layer, filtered clear must reject with 0 deletions.
+    expect(await run("clear-comments", { status: "resolved" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("clear-comments", { layer: "default" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await allIds()).toEqual(["resSolo", "subReply", "topCross"]);
+
+    // Unfiltered clear still deletes the top-level comments and core removes the same-file cross-level reply with them.
+    expect(await run("clear-comments", {})).toMatchObject({ ok: true, result: { deleted: 2, replies: 1, skipped: 0, remaining: 0 } });
+    expect(await allIds()).toEqual([]);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, keeps it offline, and avoids warm storms on edits", async ({ browser }) => {
+  const bridge1 = await startMockBridge();
+  const ctx1 = await browser.newContext({ locale: "en-US" });
+  const bridge2 = await startMockBridge();
+  const ctx2 = await browser.newContext({ locale: "en-US" });
+  try {
+    // 1. Explicit ?lang=zh-CN loads Chinese on first paint, survives offline reload, and shows 有未同步的操作(1).
+    const p1 = await ctx1.newPage();
+    await openPanel(p1, bridge1, { waitCache: true, query: "lang=zh-CN" });
+    await expect(p1.locator("html")).toHaveAttribute("lang", "zh-CN");
+    const push1 = await bridge1.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(push1.ok).toBe(true);
+    await expect(p1.locator("#canvas > svg")).toBeVisible();
+    await expect(p1.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
+    expect((await p1.evaluate(() => window.rnlViewer.run("comment-selection", { text: "zh-note", by: "a" }))).ok).toBe(true);
+    await expect(p1.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(1)");
+
+    // Stop server and reload offline: zh-CN and the unsynced comment survive.
+    await bridge1.stop();
+    await p1.reload({ waitUntil: "domcontentloaded" });
+    await expect(p1.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(p1.locator("#canvas > svg")).toBeVisible();
+    await expect(p1.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(1)");
+
+    // 2. ?lang=zh short tag also resolves to zh-CN.
+    const pShort = await ctx2.newPage();
+    await openPanel(pShort, bridge2, { query: "lang=zh" });
+    await expect(pShort.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await pShort.close();
+
+    // 3. Precedence: job.systemLang (without persisting) < saved < job.lang, plus zero warm messages on offline edits.
+    const p2 = await ctx2.newPage();
+    await openPanel(p2, bridge2, { waitCache: true });
+    await expect(p2.locator("html")).toHaveAttribute("lang", "en");
+
+    expect((await bridge2.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      systemLang: "ja",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    })).ok).toBe(true);
+    await expect(p2.locator("html")).toHaveAttribute("lang", "ja");
+    expect(await p2.evaluate(() => localStorage.getItem("language"))).toBeNull();
+
+    expect((await bridge2.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      lang: "de",
+      systemLang: "fr",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    })).ok).toBe(true);
+    await expect(p2.locator("html")).toHaveAttribute("lang", "de");
+    expect(await p2.evaluate(() => JSON.parse(localStorage.getItem("language")))).toBe("de");
+
+    // Saved "de" beats a later systemLang "fr".
+    expect((await bridge2.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      systemLang: "fr",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    })).ok).toBe(true);
+    await expect(p2.locator("html")).toHaveAttribute("lang", "de");
+
+    // Explicit job.lang "zh_CN" (underscore) overrides saved "de" and warms zh-CN.json before responding.
+    expect((await bridge2.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      lang: "zh_CN",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    })).ok).toBe(true);
+    await expect(p2.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
+
+    // Offline comment edits must NOT trigger warmCache postMessages.
+    await bridge2.stop();
+    await p2.evaluate(() => {
+      window.__warmMessages = 0;
+      const orig = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function (msg, ...rest) {
+        if (msg?.type === "warm") window.__warmMessages += 1;
+        return orig.call(this, msg, ...rest);
+      };
+    });
+    for (let i = 1; i <= 5; i++) {
+      expect((await p2.evaluate((n) => window.rnlViewer.run("comment-selection", { text: `edit-${n}`, by: "a" }), i)).ok).toBe(true);
+    }
+    await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(5)");
+    expect(await p2.evaluate(() => window.__warmMessages)).toBe(0);
+
+    // Offline reload keeps the job.lang-selected zh-CN catalog.
+    await p2.reload({ waitUntil: "domcontentloaded" });
+    await expect(p2.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(5)");
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
+
+    // Changing language offline flips panelCache to pending; reconnecting to a siteless pull server must NOT warm/404.
+    await p2.evaluate(async () => {
+      window.__warmMessages = 0;
+      const orig = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function (msg, ...rest) {
+        if (msg?.type === "warm") window.__warmMessages += 1;
+        return orig.call(this, msg, ...rest);
+      };
+      const { setLanguage } = await import("./i18n.js");
+      await setLanguage("en", { persist: false });
+    });
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-cache", "pending");
+
+    bridge2.state.serveStatic = false;
+    bridge2.state.staticRequests.length = 0;
+    await bridge2.resume();
+    await p2.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const pullRes = await bridge2.enqueue({ op: "pull", keep: false }, { resultStatus: 200, resultBody: { ok: true, ack: true } });
+    expect(pullRes.ok).toBe(true);
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-pending", "0");
+    await p2.waitForTimeout(300);
+    expect(await p2.evaluate(() => window.__warmMessages)).toBe(0);
+    expect(bridge2.state.staticRequests).toEqual([]);
+  } finally {
+    await ctx1.close().catch(() => {});
+    await ctx2.close().catch(() => {});
+    await bridge1.stop();
+    await bridge2.stop();
   }
 });

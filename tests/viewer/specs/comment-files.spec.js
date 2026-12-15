@@ -104,6 +104,31 @@ test("desktop: a file another program changed is read again and the change made 
   expect((await page.evaluate(() => window.fakeShell.writes)).length).toBe(1);
 });
 
+test("desktop: retryOnChange false and clear-comments pin the shown text and do not retry on disk change", async ({ page, viewer }) => {
+  await viewer.open("comments-04", { platform: "desktop" });
+  const [entry] = await paths(page);
+  const name = entry.split(/[\\/]/).pop();
+  const shownText = await page.evaluate(() => window.viewer.doc.files[0].text);
+  const expectedError = `${name} changed on disk while the comment was written, so it was not written.`;
+
+  await page.evaluate((n) => { window.fakeShell.changedOnDisk = [n]; }, name);
+  expect(await write(page, { op: { op: "add-comment", text: "Pinned" }, retryOnChange: false })).toEqual({
+    error: expectedError, code: null, name: null,
+  });
+  expect((await viewer.calls("editComments")).length).toBe(1);
+  expect(await page.evaluate((p) => window.fakeShell.commentEdits[0][p], entry)).toBe(shownText);
+  expect(await page.evaluate(() => window.fakeShell.writes)).toEqual([]);
+  expect(await viewer.builds()).toBe(1);
+
+  await page.evaluate((n) => { window.fakeShell.changedOnDisk = [n]; }, name);
+  const cleared = await page.evaluate(() => window.rnlViewer.run("clear-comments", { status: "resolved" }));
+  expect(cleared).toMatchObject({ ok: false, reason: "failed", message: expectedError });
+  expect((await viewer.calls("editComments")).length).toBe(2);
+  expect(await page.evaluate((p) => window.fakeShell.commentEdits[1][p], entry)).toBe(shownText);
+  expect(await page.evaluate(() => window.fakeShell.writes)).toEqual([]);
+  expect(await viewer.builds()).toBe(1);
+});
+
 test("desktop: a file with changes not saved takes the comment as one more, applied and not saved", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy", { platform: "desktop" });
   const [entry] = await paths(page);

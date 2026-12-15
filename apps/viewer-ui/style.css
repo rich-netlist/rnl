@@ -2216,7 +2216,8 @@ body.viewer-panel[data-background="dark"] :is(.canvas-toolbar, .canvas-path) {
 }
 body.viewer-panel[data-background="dark"] .empty { color: #a6abb8; }
 body.viewer-panel .canvas-toolbar > button:disabled,
-body.viewer-panel .minimal-comment-wrap > button:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
+body.viewer-panel .minimal-comment-wrap > button:disabled,
+body.viewer-panel #minimal-comment-clear:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
 body.viewer-panel :is(#minimal-comment-pen, #minimal-comment-tools, #minimal-comment-flyout button)[aria-pressed="true"] {
   background: var(--accent, #2f6feb);
   border-color: var(--accent, #2f6feb);
@@ -2230,11 +2231,15 @@ body.viewer-panel .minimal-comment-flyout {
   right: calc(100% + 4px);
   display: flex;
   flex-direction: row;
+  align-items: center;
   gap: 4px;
   z-index: 20;
 }
 body.viewer-panel .minimal-comment-flyout button { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14); }
 body.viewer-panel[data-background="dark"] .minimal-comment-flyout button { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
+body.viewer-panel .minimal-comment-sep { width: 1px; height: 18px; background: var(--line); flex: none; }
+body.viewer-panel .minimal-comment-clear:hover:not(:disabled),
+body.viewer-panel .minimal-comment-clear:focus-visible:not(:disabled) { color: var(--error); }
 body.viewer-panel .minimal-comment-flyout[hidden] { display: none; }
 @media (max-height: 260px) {
   body.viewer-panel .minimal-comment-flyout { top: calc(100% + 4px); right: 0; }

@@ -66,6 +66,12 @@ export function languageFor(wanted = "") {
   }
   return found;
 }
+
+function resolveLanguageTag(raw) {
+  if (typeof raw !== "string") return null;
+  const tag = raw.trim().replaceAll("_", "-");
+  return tag ? languageFor(tag)?.code ?? null : null;
+}
 /** Whether a text is in a catalog, and so shown translated in some language. */
 const translatable = (key) => known ? known.has(key) : Object.values(catalogs).some((catalog) => typeof catalog[key] === "string");
 
@@ -167,7 +173,11 @@ export async function startI18n(shell, saved, save) {
   } catch {
     known = null;
   }
-  const wanted = languages.some((l) => l.code === saved) ? saved : preferredLanguage(systemLanguages);
+  const urlLang = typeof location !== "undefined" ? new URLSearchParams(location.search).get("lang") : null;
+  const pick = () => resolveLanguageTag(urlLang)
+    ?? (languages.some((l) => l.code === saved) ? saved : null)
+    ?? preferredLanguage(systemLanguages);
+  const wanted = pick();
   const failed = [];
   await Promise.all(languages.slice(1).filter((l) => !known || l.code === wanted).map(async (l) => {
     try {
@@ -182,21 +192,21 @@ export async function startI18n(shell, saved, save) {
     unavailable = `The interface could not load ${failed.map((l) => l.english || l.name).join(", ")}; it is offered in the other languages.`;
   }
   if (!languages.length || languages[0].code !== english.code) languages = [english, ...languages.filter((l) => l.code !== english.code)];
-  language = languages.some((l) => l.code === saved) ? saved : preferredLanguage(systemLanguages);
+  language = pick();
   bindStatic();
   refresh();
   return unavailable;
 }
 
 /** Serialize language changes (and the native menu drawn again, commands.js) and settings writes when users switch quickly. */
-export function setLanguage(next) {
+export function setLanguage(next, { persist: shouldPersist = true } = {}) {
   if (!languages.some((l) => l.code === next)) return Promise.reject(new Error("Unsupported UI language"));
   const change = async () => {
     // the catalog of a language is read when it is first chosen
     if (next !== languages[0].code) await catalogOf(next);
     language = next;
     refresh();
-    await persist?.(next);
+    if (shouldPersist) await persist?.(next);
   };
   switching = switching.catch(() => {}).then(change);
   return switching;

@@ -120,7 +120,7 @@ export const PANEL_COMMANDS = new Set([
   "descend", "ascend",
   "comment-selection", "comment-rectangle", "comment-arrow", "comment-point", "comment-pen", "comment-eraser",
   "export-svg", "export-png",
-  "list-comments", "go-level", "select", "find", "set-setting",
+  "list-comments", "delete-comment", "clear-comments", "go-level", "select", "focus", "set-view", "find", "set-setting",
 ]);
 
 const isPanelCommand = (id) => typeof id === "string" && (PANEL_COMMANDS.has(id) || id.startsWith("language-"));

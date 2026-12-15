@@ -210,6 +210,7 @@ test("panel-sw.js uses network-first with refresh online and cache fallback offl
 });
 
 test("panel-sw.js warmUrls revalidates with no-cache, keeps cache on network error, and reports missing CORE_PRECACHE", async () => {
+  let clock = 1000;
   let version = "v1";
   let behavior = () => new Response(`${version}`, { status: 200 });
   const cacheModes = [];
@@ -217,7 +218,7 @@ test("panel-sw.js warmUrls revalidates with no-cache, keeps cache on network err
     const url = typeof input === "string" ? input : input.url;
     cacheModes.push(init?.cache ?? null);
     return behavior(new URL(url).pathname);
-  });
+  }, { now: () => clock });
 
   // Initial warm with optional fonts/fonts.css returning 404 still succeeds because all core assets are cached.
   behavior = (pathname) => pathname === "/fonts/fonts.css"
@@ -234,11 +235,14 @@ test("panel-sw.js warmUrls revalidates with no-cache, keeps cache on network err
   const cache = env.cacheStores.get(PANEL_CACHE_VERSION);
   assert.equal(await cache.get("http://127.0.0.1:4321/main.js").clone().text(), "v2:/main.js");
 
-  // Network error on warm keeps existing cached v2 entries and stays ok.
+  // Network error on warm keeps existing cached v2 entries, engages cooldown, and stays ok.
   behavior = () => { throw new TypeError("ECONNREFUSED"); };
   const rOff = await env.dispatchWarm([]);
   assert.deepEqual(rOff, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
   assert.equal(await cache.get("http://127.0.0.1:4321/main.js").clone().text(), "v2:/main.js");
+
+  // Advance past the offline cooldown so the next warm probes again.
+  clock += 6000;
 
   // HTTP 500 on a required core asset fails warm and does NOT overwrite the cached copy.
   behavior = (pathname) => pathname === "/core/core.js"
@@ -564,4 +568,130 @@ test("panel-sw.js warmUrls fails ready check when a required modulepreload URL c
     ["http://127.0.0.1:4321/state.js"],
   );
   assert.deepEqual(r3, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+});
+
+test("panel-sw.js warmUrls caps concurrency at 4, skips cached and uncached entries during offline cooldown, and enforces header/body timeouts", async () => {
+  let clock = 1000;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetches = [];
+  const resolvers = [];
+  let mode = "gate"; // "gate" | "offline" | "hang" | "hang-body"
+  let timers = [];
+  let aborted = 0;
+  const env = makeSwEnv(
+    async (input, init) => {
+      const pathname = new URL(typeof input === "string" ? input : input.url).pathname;
+      fetches.push(pathname);
+      if (mode === "offline") throw new TypeError("ECONNREFUSED");
+      if (mode === "hang") {
+        init?.signal?.addEventListener("abort", () => { aborted += 1; });
+        return new Promise(() => {});
+      }
+      if (mode === "hang-body") {
+        init?.signal?.addEventListener("abort", () => { aborted += 1; });
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: new Headers({ "Content-Type": "text/javascript" }),
+          arrayBuffer: () => new Promise(() => {}),
+        };
+      }
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => resolvers.push(resolve));
+      inFlight -= 1;
+      return new Response(`ok:${pathname}`, { status: 200 });
+    },
+    {
+      now: () => clock,
+      setTimeoutImpl: (fn, ms) => {
+        const id = timers.length + 1;
+        timers.push({ id, fn, ms, cleared: false });
+        return id;
+      },
+      clearTimeoutImpl: (id) => {
+        const t = timers.find((x) => x.id === id);
+        if (t) t.cleared = true;
+      },
+    },
+  );
+
+  // Concurrency stays <= 4 across many URLs and all timers are cleared on success.
+  const extras = Array.from({ length: 12 }, (_, i) => `extra-${i}.js`);
+  const warmPromise = env.dispatchWarm(extras);
+  for (let tick = 0; tick < 100; tick++) {
+    await new Promise((r) => setImmediate(r));
+    while (resolvers.length) resolvers.shift()();
+    if (fetches.length >= 26 && inFlight === 0) break;
+  }
+  const r1 = await warmPromise;
+  assert.deepEqual(r1, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.ok(maxInFlight >= 2 && maxInFlight <= 4, `expected 2..4 in flight, got ${maxInFlight}`);
+  assert.ok(timers.length > 0 && timers.every((t) => t.cleared && t.ms === 4000));
+
+  // Offline warm fails on at most the initial 4 in-flight workers, engages cooldown, and skips remaining cached URLs.
+  mode = "offline";
+  fetches.length = 0;
+  timers = [];
+  const rOff = await env.dispatchWarm(extras);
+  assert.deepEqual(rOff, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.ok(fetches.length >= 1 && fetches.length <= 4, `expected <=4 probes, got ${fetches.length}`);
+  assert.ok(timers.every((t) => t.cleared && t.ms === 2000));
+
+  // A second warm inside the cooldown makes zero fetches for both cached and uncached URLs.
+  fetches.length = 0;
+  const rCool = await env.dispatchWarm(extras);
+  assert.deepEqual(rCool, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.deepEqual(fetches, []);
+  const rMiss = await env.dispatchWarm(["brand-new.js"], ["brand-new.js"]);
+  assert.deepEqual(rMiss, { ok: false, failed: ["brand-new.js"], cache: PANEL_CACHE_VERSION });
+  assert.deepEqual(fetches, []);
+  const rMissOpt = await env.dispatchWarm(["opt-new.js"]);
+  assert.deepEqual(rMissOpt, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.deepEqual(fetches, []);
+
+  // Hanging fetch headers after cooldown abort on the 2000ms timer, set cooldown, and preserve cached entries.
+  clock += 6000;
+  mode = "hang";
+  fetches.length = 0;
+  timers = [];
+  aborted = 0;
+  const hangPromise = env.dispatchWarm([]);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(timers.length, 4);
+  assert.ok(timers.every((t) => t.ms === 2000 && !t.cleared));
+  for (const t of timers) t.fn();
+  const rHang = await hangPromise;
+  assert.deepEqual(rHang, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.equal(aborted, 4);
+  assert.equal(fetches.length, 4);
+  assert.ok(timers.every((t) => t.cleared));
+
+  // Hanging response body after 200 headers stays under the timeout, aborts, engages cooldown, and keeps cached entries.
+  clock += 6000;
+  mode = "hang-body";
+  fetches.length = 0;
+  timers = [];
+  aborted = 0;
+  const bodyHangPromise = env.dispatchWarm([]);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(timers.length, 4);
+  assert.ok(timers.every((t) => t.ms === 2000 && !t.cleared));
+  for (const t of timers) t.fn();
+  const rBodyHang = await bodyHangPromise;
+  assert.deepEqual(rBodyHang, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.equal(aborted, 4);
+  assert.equal(fetches.length, 4);
+  assert.ok(timers.every((t) => t.cleared));
+  fetches.length = 0;
+  assert.deepEqual(await env.dispatchWarm(["after-body-hang.js"], ["after-body-hang.js"]), {
+    ok: false,
+    failed: ["after-body-hang.js"],
+    cache: PANEL_CACHE_VERSION,
+  });
+  assert.deepEqual(fetches, []);
+  const cache = env.cacheStores.get(PANEL_CACHE_VERSION);
+  assert.equal(await cache.get("http://127.0.0.1:4321/main.js").clone().text(), "ok:/main.js");
 });

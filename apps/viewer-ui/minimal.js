@@ -1,11 +1,14 @@
 // A session view of the full viewer. The page retains its Document, view, panels and preferences.
 import { canvasPath, canvasToolbar, paintCanvasPath, stopCanvasGestures } from "./canvas-tools.js";
 import { command, isChecked, setCheck } from "./commands.js";
-import { modal } from "./dialog.js";
-import { m, setAttr } from "./i18n.js";
+import { clearLevelComments, isCommentBusy } from "./comment-actions.js";
+import { TRASH } from "./comment-card.js";
+import { hasSketchDrafts, sketchState } from "./comment-sketch.js";
+import { decide, inform, modal } from "./dialog.js";
+import { m, setAttr, tr } from "./i18n.js";
 import { showMenuBar } from "./menubar.js";
 import { shell } from "./shell.js";
-import { doc } from "./state.js";
+import { current, doc } from "./state.js";
 import { $, svgElement } from "./util.js";
 
 const COMMENT_BUBBLE = "M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 13 11.5H7l-3.5 2.5v-2.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5z";
@@ -98,11 +101,53 @@ function addControls() {
       return [id, button];
     });
 
+    const sep = document.createElement("span");
+    sep.className = "minimal-comment-sep";
+    sep.setAttribute("aria-hidden", "true");
+    const clearButton = document.createElement("button");
+    clearButton.type = "button";
+    clearButton.id = "minimal-comment-clear";
+    clearButton.className = "minimal-comment-clear";
+    setAttr(clearButton, "title", m("Delete all comments"));
+    setAttr(clearButton, "aria-label", m("Delete all comments"));
+    clearButton.innerHTML = TRASH;
+    clearButton.disabled = true;
+    clearButton.addEventListener("click", async () => {
+      closeFlyout();
+      const count = (doc?.levels[current]?.comments ?? []).filter((c) => c.id !== null).length;
+      if (!count) return;
+      if (hasSketchDrafts() || sketchState().saving) {
+        await inform({ title: m("Delete all comments"), paragraphs: [m("Finish or cancel the sketch draft before deleting comments.")] });
+        return;
+      }
+      if (isCommentBusy()) {
+        await inform({ title: m("Delete all comments"), paragraphs: [m("Another comment change is in progress. Try again in a moment.")] });
+        return;
+      }
+      const answer = await decide({
+        title: m("Delete all comments"),
+        paragraphs: [count === 1
+          ? m("Delete 1 comment on this level? Its record is taken out of the file.")
+          : m`Delete all ${count} comments on this level? Their records are taken out of the file.`],
+        action: tr("Delete all"),
+      });
+      if (answer !== "Delete all") return;
+      try {
+        await clearLevelComments({ person: true });
+      } catch (error) {
+        await inform({ title: m("Delete all comments"), paragraphs: [error?.message || String(error)] });
+      } finally {
+        $("canvas").focus({ preventScroll: true });
+      }
+    });
+    flyout.append(sep, clearButton);
+
     const syncMarkButtons = () => {
       for (const [id, button] of markButtons) {
         button.disabled = !doc;
         button.setAttribute("aria-pressed", String(isChecked(id)));
       }
+      clearButton.disabled = !(doc?.levels[current]?.comments?.some((c) => c.id !== null));
     };
 
     trigger.addEventListener("click", () => {
@@ -152,6 +197,7 @@ function addControls() {
       }
     };
     window.addEventListener("command-check", syncTools);
+    window.addEventListener("comments-changed", syncTools);
     window.addEventListener("document-shown", syncTools);
     window.addEventListener("viewer-level", syncTools);
     syncTools();

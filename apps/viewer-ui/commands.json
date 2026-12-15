@@ -169,8 +169,12 @@
   ],
   "agent": [
     { "id": "list-comments", "label": "List comments", "agent": { "args": { "offset": "any?", "limit": "any?", "layer": "string?", "id": "string?", "source": "string?" } } },
+    { "id": "delete-comment", "label": "Delete Comment", "with": "editComments", "agent": { "args": { "id": "string", "source": "string?" } } },
+    { "id": "clear-comments", "label": "Clear Comments", "with": "editComments", "agent": { "args": { "source": "string?", "layer": "string?", "status": "string?" } } },
     { "id": "go-level", "label": "Show Circuit", "agent": { "args": { "name": "string" } } },
     { "id": "select", "label": "Select", "agent": { "args": { "name": "string", "kind": "string?" } } },
+    { "id": "focus", "label": "Focus Object", "agent": { "args": { "name": "string", "kind": "string?", "padding": "number?", "zoom": "number?", "factor": "number?" } } },
+    { "id": "set-view", "label": "Set View", "agent": { "args": { "center": "any?", "bounds": "any?", "padding": "number?", "zoom": "number?", "factor": "number?" } } },
     { "id": "find", "label": "Find in Netlist", "agent": { "args": { "text": "string" } } },
     { "id": "set-setting", "label": "Change Setting", "agent": { "args": { "key": "string", "value": "any" } } }
   ]
