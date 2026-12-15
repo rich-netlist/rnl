@@ -43,7 +43,7 @@ on:
   workflow_dispatch:
     inputs:
       cjk_only:
-        description: "Only run focused CJK and language probes (regular PR runs always test the full page)"
+        description: "Only run focused CJK and language probes"
         type: boolean
         default: false
 
@@ -61,57 +61,183 @@ env:
   CARGO_BUILD_JOBS: 4
 
 jobs:
-  page:
+  build:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: tests/viewer
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download and verify locked public packages
-        working-directory: ${{ github.workspace }}
-        run: python scripts/packages.py download
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download locked packages and prepare the offline catalog
+        run: |
+          python scripts/packages.py download
+          python scripts/packages.py fixture
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Install Playwright
-        run: npm ci
-      # The browsers and their system packages: cached, with a time limit and one retry from another mirror
-      # (the Ubuntu mirror stalled for most of an hour several times on 2026-10-23, 24 and 26).
-      - name: Install the browsers and what they need
-        timeout-minutes: 25
-        uses: ./.github/actions/install-playwright
-        with:
-          working-directory: tests/viewer
-      - name: Write the pinned fonts and isolate system font coverage
-        working-directory: ${{ github.workspace }}
+      - name: Build the fonts and site with samples
+        env:
+          RNL_PACKAGE_FIXTURE: ${{ github.workspace }}/.rnl-packages/fixture
         run: |
-          sudo apt-get install -y fonts-dejavu-core
           pip install fonttools==4.58.0 brotli==1.2.0
           python scripts/fonts.py web
-          echo "FONTCONFIG_FILE=$GITHUB_WORKSPACE/apps/desktop/tests/fontconfig-no-cjk.conf" >> "$GITHUB_ENV"
-          echo "RNL_NO_SYSTEM_CJK=1" >> "$GITHUB_ENV"
-          FONTCONFIG_FILE="$GITHUB_WORKSPACE/apps/desktop/tests/fontconfig-no-cjk.conf" fc-list :lang=zh | tee "$RUNNER_TEMP/system-cjk-fonts.txt"
-          test ! -s "$RUNNER_TEMP/system-cjk-fonts.txt"
-      # the web server builds the web viewer's site and serves it; the global setup builds the rnl
-      # command and writes the fixtures
-      - name: Test the page and the web viewer in Chromium and WebKit, on a desktop and on a phone
-        env:
-          CJK_ONLY: ${{ inputs.cjk_only }}
+          node apps/web/build.mjs --samples
+      - name: Build the native command and fake shell fixtures
         run: |
-          if [ "$CJK_ONLY" = true ]; then
+          mkdir -p target/viewer-fixtures
+          node --input-type=module <<'JS'
+          import { copyFileSync } from "node:fs";
+          import { buildRnl, writeFixtures } from "./tests/viewer/fixtures.js";
+          const rnl = buildRnl();
+          writeFixtures(rnl, "target/viewer-fixtures");
+          copyFileSync(rnl, "target/viewer-rnl");
+          JS
+          # Preserve the executable bit and the hidden package cache. Web tests
+          # read the locked versions directly as well as the offline catalog.
+          tar -cf viewer-page.tar apps/web/dist apps/viewer-ui/fonts .rnl-packages target/viewer-rnl target/viewer-fixtures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viewer-page-build
+          path: viewer-page.tar
+          retention-days: 1
+
+  chromium:
+    needs: build
+    if: ${{ !inputs.cjk_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      BROWSERS: chromium
+      SHARD: ${{ matrix.shard }}
+      SHARDS: 4
+    steps: &browser-steps
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: viewer-page-build
+      - name: Restore the site, fonts, packages and test inputs
+        run: |
+          tar -xf viewer-page.tar
+          test -x target/viewer-rnl
+          echo "RNL_BIN=$GITHUB_WORKSPACE/target/viewer-rnl" >> "$GITHUB_ENV"
+          echo "RNL_FIXTURES_DIR=$GITHUB_WORKSPACE/target/viewer-fixtures" >> "$GITHUB_ENV"
+          echo "RNL_PACKAGE_FIXTURE=$GITHUB_WORKSPACE/.rnl-packages/fixture" >> "$GITHUB_ENV"
+          echo "RNL_WEB_PREBUILT=1" >> "$GITHUB_ENV"
+      - run: npm ci
+        working-directory: tests/viewer
+      - uses: ./.github/actions/install-playwright
+        timeout-minutes: 25
+        with:
+          working-directory: tests/viewer
+          browsers: ${{ env.BROWSERS }}
+      - name: Isolate system font coverage
+        shell: bash
+        run: |
+          sudo apt-get install -y fonts-dejavu-core
+          export FONTCONFIG_FILE="$GITHUB_WORKSPACE/apps/desktop/tests/fontconfig-no-cjk.conf"
+          echo "FONTCONFIG_FILE=$FONTCONFIG_FILE" >> "$GITHUB_ENV"
+          echo "RNL_NO_SYSTEM_CJK=1" >> "$GITHUB_ENV"
+          fc-list :lang=zh | tee "$RUNNER_TEMP/system-cjk-fonts.txt"
+          test ! -s "$RUNNER_TEMP/system-cjk-fonts.txt"
+      - name: Test the page
+        working-directory: tests/viewer
+        shell: bash
+        run: |
+          if [[ "$GITHUB_JOB" == cjk ]]; then
             npx playwright test specs/cjk.spec.js specs/i18n.spec.js --project chromium --project webkit --workers 2
-          else
-            npx playwright test --project chromium --project webkit --project mobile-chromium --project mobile-webkit --workers 2
+            exit 0
           fi
+          specs=()
+          if [[ "$GITHUB_JOB" == webkit-pr ]]; then
+            # Positional filters apply to both projects. Include all phone specs.
+            while IFS= read -r spec || [[ -n "$spec" ]]; do
+              [[ -z "$spec" || "$spec" == \#* ]] && continue
+              [[ -f "$spec" ]] || { echo "Missing WebKit spec: $spec"; exit 1; }
+              specs+=("$spec")
+            done < webkit-pr-specs.txt
+            (( ${#specs[@]} > 0 ))
+            specs+=(specs/mobile*.spec.js)
+          fi
+          RNL_WEB=1 npx playwright test "${specs[@]}" --project "$BROWSERS" --project "mobile-$BROWSERS" --shard="$SHARD/$SHARDS" --workers 2
       - name: Keep browser evidence and font transfer sizes
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: viewer-page-report
+          name: viewer-page-report-${{ github.job }}-${{ env.SHARD || 1 }}
           path: |
             tests/viewer/playwright-report/
             tests/viewer/test-results/
           retention-days: 14
+
+  webkit-pr:
+    needs: build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      BROWSERS: webkit
+      SHARD: ${{ matrix.shard }}
+      SHARDS: 2
+    steps: *browser-steps
+
+  webkit:
+    needs: build
+    if: github.event_name != 'pull_request' && !inputs.cjk_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      BROWSERS: webkit
+      SHARD: ${{ matrix.shard }}
+      SHARDS: 6
+    steps: *browser-steps
+
+  cjk:
+    needs: build
+    if: inputs.cjk_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BROWSERS: chromium webkit
+    steps: *browser-steps
+
+  page:
+    name: page
+    if: always()
+    needs: [build, cjk, chromium, webkit-pr, webkit]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every job selected for this run
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          CJK_ONLY: ${{ inputs.cjk_only }}
+        run: |
+          python - <<'PY'
+          import json, os
+          if os.environ["CJK_ONLY"] == "true":
+              required = {"build", "cjk"}
+          elif os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              required = {"build", "chromium", "webkit-pr"}
+          else:
+              required = {"build", "chromium", "webkit"}
+          results = {job: info["result"] for job, info in json.loads(os.environ["RESULTS"]).items()}
+          print(results)
+          if any(results.get(job) != "success" for job in required) or any(
+              result not in ("success", "skipped") for result in results.values()
+          ):
+              raise SystemExit(1)
+          PY
