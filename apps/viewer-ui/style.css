@@ -427,10 +427,21 @@ body[data-background="dark"] .comment-card { --card-accent: #9775fa; }
 .comment-head .comment-state { flex: none; }
 .comment-text { margin: 3px 0 0 30px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
 .comment-entry.reply .comment-text { margin-left: 30px; }
-.comment-more-button, .comment-close { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.comment-body { display: flex; align-items: flex-end; gap: 8px; margin: 3px 0 0 30px; }
+.comment-body-main { flex: 1 1 auto; min-width: 0; }
+.comment-body-main .comment-text,
+.comment-entry.reply .comment-body-main .comment-text,
+.comment-body-main .comment-show-all,
+.comment-entry .comment-body-main .comment-box { margin-left: 0; }
+.comment-body-main .comment-text { margin-top: 0; }
+.comment-body-main .comment-box { margin-top: 5px; }
+.comment-more-button, .comment-close, .comment-delete-button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
 .comment-more-button svg { width: 16px; height: 16px; fill: currentColor; }
 .comment-close svg { width: 14px; height: 14px; }
+.comment-delete-button svg { width: 15px; height: 15px; }
+.comment-delete-button[hidden] { display: none; }
 .comment-more-button:hover, .comment-close:hover { background: var(--hover); color: var(--fg); }
+.comment-delete-button:hover, .comment-delete-button:focus-visible { background: var(--hover); color: var(--error); }
 .comment-card:not(:hover):not(:focus-within):not(.open) .comment-more-button { opacity: 0; }
 @media (hover: none) { .comment-card .comment-more-button { opacity: 1 !important; } }
 .comment-show-all { margin-left: 30px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; cursor: pointer; }
@@ -2204,11 +2215,26 @@ body.viewer-panel[data-background="dark"] :is(.canvas-toolbar, .canvas-path) {
   --muted: #a6abb8;
 }
 body.viewer-panel[data-background="dark"] .empty { color: #a6abb8; }
-body.viewer-panel .canvas-toolbar > button:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
-body.viewer-panel :is(#minimal-comment-pen, #minimal-comment-eraser)[aria-pressed="true"] {
+body.viewer-panel .canvas-toolbar > button:disabled,
+body.viewer-panel .minimal-comment-wrap > button:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
+body.viewer-panel :is(#minimal-comment-pen, #minimal-comment-tools, #minimal-comment-flyout button)[aria-pressed="true"] {
   background: var(--accent, #2f6feb);
   border-color: var(--accent, #2f6feb);
   color: #fff;
+}
+body.viewer-panel .minimal-comment-wrap { position: relative; }
+body.viewer-panel .minimal-comment-flyout {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 4px);
+  display: flex;
+  flex-direction: row;
+  gap: 4px;
+  z-index: 20;
+}
+body.viewer-panel .minimal-comment-flyout[hidden] { display: none; }
+@media (max-height: 260px) {
+  body.viewer-panel .minimal-comment-flyout { top: calc(100% + 4px); right: 0; }
 }
 body.viewer-panel .panel-sync-wrap { position: relative; }
 body.viewer-panel .panel-sync-button {

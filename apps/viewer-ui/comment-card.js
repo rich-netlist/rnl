@@ -90,6 +90,7 @@ function button(label, run, cls = "", glyph = null) {
 
 export const MORE = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>';
 export const CLOSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+export const TRASH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.25h11M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25M4.25 4.25l.7 8.4a1.25 1.25 0 0 0 1.24 1.1h3.62a1.25 1.25 0 0 0 1.24-1.1l.7-8.4M6.75 7v4.25M9.25 7v4.25" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 let openMenu = null;
 
@@ -230,7 +231,7 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
 export const hasDraft = (key) => draftsByLevel.get(levelKey())?.has(key) ?? false;
 
 /** One comment of a card: who and when, a "…" menu, its words. */
-function commentEntry(c, thread, card, { reply }) {
+function commentEntry(c, thread, card, { reply, inlineDelete = false }) {
   const entry = document.createElement("div");
   entry.className = "comment-entry" + (reply ? " reply" : "");
   entry.dataset.comment = c.id ?? "";
@@ -244,28 +245,41 @@ function commentEntry(c, thread, card, { reply }) {
   when.title = shownTime(c.time);
   append(head, who, when);
   if (c.resolved && reply) append(head, span("comment-state", m("resolved")));
+  const hasInlineDelete = inlineDelete && c.id !== null;
   if (c.id !== null) {
-    head.append(button(m("More actions"), (e) => popMenu(e.currentTarget, entryMenu(c, thread, card, entry)), "comment-more-button", MORE));
+    head.append(button(m("More actions"), (e) => popMenu(e.currentTarget, entryMenu(c, thread, card, entry, { inlineDelete: hasInlineDelete })), "comment-more-button", MORE));
   }
   const text = document.createElement("div");
   text.className = "comment-text";
+  let more = null;
   if (c.text.length > MAX_TEXT) {
     text.textContent = c.text.slice(0, MAX_TEXT) + "…";
-    const more = button(m("Show all"), () => {
+    more = button(m("Show all"), () => {
       text.textContent = c.text;
       more.remove();
     }, "comment-show-all");
-    entry.append(head, text, more);
   } else {
     setText(text, c.text || (c.marks.length ? m("Sketch") : ""));
+  }
+  if (hasInlineDelete) {
+    const body = document.createElement("div");
+    body.className = "comment-body";
+    const main = document.createElement("div");
+    main.className = "comment-body-main";
+    main.append(text);
+    if (more) main.append(more);
+    body.append(main, button(m("Delete"), () => removeThread(c, thread, card), "comment-delete-button", TRASH));
+    entry.append(head, body);
+  } else {
     entry.append(head, text);
+    if (more) entry.append(more);
   }
   if (hasDraft(`edit:${draftId(c)}`)) editEntry(c, card, entry, false);
   return entry;
 }
 
 /** The "…" menu of one comment. */
-function entryMenu(c, thread, card, entry) {
+function entryMenu(c, thread, card, entry, { inlineDelete = false } = {}) {
   const items = [{ label: m("Edit"), run: () => editEntry(c, card, entry) }];
   if (c.file_index != null && ["idle", "selected"].includes(sketchState().mode)) {
     items.push({ label: m("Sketch…"), run: () => {
@@ -281,7 +295,7 @@ function entryMenu(c, thread, card, entry) {
     setPane("netlist");
     revealLine(c.file_index, c.line, true);
   } });
-  items.push("-", { label: m("Delete"), danger: true, run: () => removeThread(c, thread, card) });
+  if (!inlineDelete) items.push("-", { label: m("Delete"), danger: true, run: () => removeThread(c, thread, card) });
   return items;
 }
 
@@ -296,9 +310,11 @@ async function reopen(thread, card) {
 function editEntry(c, card, entry, focus = true) {
   const text = entry.querySelector(".comment-text");
   if (!text || entry.querySelector(".comment-box")) return;
+  const del = entry.querySelector(".comment-delete-button");
   const restore = () => {
     edit.box.remove();
     text.hidden = false;
+    if (del) del.hidden = false;
   };
   const edit = wordsBox(card, `edit:${draftId(c)}`, {
     initial: c.text, placeholder: m("Edit the comment"), action: m("Save"), rows: 3, cancel: restore,
@@ -306,6 +322,7 @@ function editEntry(c, card, entry, focus = true) {
       : write(card, { op: { op: "edit-text", id: c.id, text: words }, file: c.file }),
   });
   text.hidden = true;
+  if (del) del.hidden = true;
   text.after(edit.box);
   if (focus) edit.area.focus();
 }
@@ -342,9 +359,9 @@ function hints(thread) {
 
 /**
  * The card of a thread: what it is about, its comments, and, when `open`, a box to reply to it at its foot. `close`,
- * when given, puts a × in its head.
+ * when given, puts a × in its head. `inlineDelete` moves Delete out of each entry's "…" menu to its bottom-right corner.
  */
-export function threadCard(thread, { open = false, close = null } = {}) {
+export function threadCard(thread, { open = false, close = null, inlineDelete = false } = {}) {
   const card = document.createElement("div");
   card.className = "comment-card" + (thread.resolved ? " resolved" : "") + (open ? " open" : "");
   card.dataset.thread = thread.root.id ?? "";
@@ -354,7 +371,7 @@ export function threadCard(thread, { open = false, close = null } = {}) {
   top.append(aboutLine(thread));
   if (close) top.append(button(m("Close"), close, "comment-close", CLOSE));
   card.append(top, ...hints(thread));
-  for (const c of thread.comments) card.append(commentEntry(c, thread, card, { reply: c !== thread.root }));
+  for (const c of thread.comments) card.append(commentEntry(c, thread, card, { reply: c !== thread.root, inlineDelete }));
   if (open && thread.root.id !== null) {
     const root = thread.root;
     const { box } = wordsBox(card, `reply:${draftId(root)}`, {

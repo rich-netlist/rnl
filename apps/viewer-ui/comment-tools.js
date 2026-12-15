@@ -628,6 +628,8 @@ for (const type of ["click", "dblclick"]) {
 window.addEventListener("keydown", (e) => {
   if (modal()) return;
   if (e.key === "Escape" && (tool || sketchState().mode === "selected")) {
+    // Let the panel comment-tool flyout handle Escape first so dismissing it keeps the active tool.
+    if ($("minimal-comment-flyout")?.hidden === false) return;
     if (!tool && e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
     if (sketchState().mode === "selected") cancelSketch();
     e.preventDefault();

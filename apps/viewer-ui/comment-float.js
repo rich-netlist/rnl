@@ -186,7 +186,7 @@ function renderThread(thread, saved) {
   const key = focused?.closest(".comment-box")?.dataset.key;
   const scroll = existing ? card.scrollTop : saved.scroll;
   const selection = key ? [focused.selectionStart, focused.selectionEnd] : null;
-  card.replaceChildren(threadCard(thread, { open: true, close: () => close(id) }));
+  card.replaceChildren(threadCard(thread, { open: true, close: () => close(id), inlineDelete: true }));
   if (!existing) {
     setCommentCard(id, card);
     if (saved.left !== undefined) move(card, saved.left, saved.top);
