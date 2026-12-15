@@ -65,8 +65,10 @@ fn token(s: &str) -> bool {
 
 fn language_tag(s: &str) -> Option<String> {
     let tag = s.trim();
-    ((1..=32).contains(&tag.len()) && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-        .then(|| tag.replace('_', "-"))
+    (tag.as_bytes().first()?.is_ascii_alphanumeric()
+        && tag.len() <= 32
+        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then(|| tag.replace('_', "-"))
 }
 
 #[cfg(any(unix, test))]

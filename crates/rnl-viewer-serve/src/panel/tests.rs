@@ -67,13 +67,14 @@ fn push_keeps_the_explicit_language_separate_from_the_host_locale() {
 
 #[test]
 fn lang_is_checked_and_only_accepted_on_push() {
-    for bad in ["", " ", "zh CN", "en&x", "#en", "a?b", "x/y", "..", "中文", &"a".repeat(33)] {
+    for bad in ["", " ", "zh CN", "en&x", "#en", "a?b", "x/y", "..", "中文", "-x", "_x", &"a".repeat(33)] {
         assert!(options("--panel-push", &["--lang", bad, "x.sp"]).is_err(), "{bad:?}");
     }
     for tag in ["a", "es_419", &"a".repeat(32)] {
         assert!(options("--panel-push", &["--lang", tag, "x.sp"]).is_ok());
     }
     assert!(options("--panel-push", &["x.sp", "--lang"]).is_err());
+    assert!(options("--panel-push", &["--lang", "--no-browser", "x.sp"]).is_err());
     assert!(options("--panel-pull", &["--port", "8123", "--lang", "zh-CN"]).is_err());
     assert!(options("--panel-exec", &["--port", "8123", "show", "--lang", "zh-CN"]).is_err());
 }
