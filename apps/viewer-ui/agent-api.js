@@ -238,7 +238,12 @@ const AGENT_ONLY = {
    */
   "comment-selection": async ({ text, anchor, by, marks }) => {
     if (!doc) return failure("not-found", "No netlist is open.");
-    return done(json(await commentOnSelection({ text, anchor, by, marks })));
+    try {
+      return done(json(await commentOnSelection({ text, anchor, by, marks })));
+    } catch (error) {
+      if (error?.reason === "busy") return failure("busy", error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   },
   /** Change one of the settings of `SETTINGS`. */
   "set-setting": async ({ key, value }) => {

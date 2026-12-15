@@ -510,15 +510,23 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
   where `bounds` is `[x0, y0, x1, y1]` and mutually exclusive with `center`,
   `zoom` and `factor`), or `fit` (resets to the full level; returns `null`).
 - **Deleting comments.** Call `delete-comment` (`{ id, source? }`) to remove one
-  persisted comment on the current level without prompting (pass `source` when
-  multiple files share an `id`; returns `{ id, path, replies }`), or
+  persisted comment on the current level together with its same-file reply chain
+  without prompting (pass `source` when multiple files share an `id`; returns
+  `{ id, path, replies }`, where `replies` counts the deleted replies), or
   `clear-comments` (`{ source?, layer?, status? }`, where `status` is `"open"`
   or `"resolved"` and `"default"` matches records without a layer) to remove all
-  matching persisted comments and return `{ level, deleted, replies, skipped, remaining }`
-  (idempotent when none match). When `layer` or `status` is set, `clear-comments`
-  refuses with `invalid-args` (deleting nothing) if any matching record has an
-  unmatched same-file reply; both commands return `busy` while a sketch draft or
-  another comment write is active.
+  matching persisted comments and their same-file reply chains and return
+  `{ level, deleted, replies, skipped, remaining }` (idempotent when none match).
+  When `layer` or `status` is set, `clear-comments` checks all levels of the open
+  document before starting and refuses with `invalid-args` (deleting nothing) if
+  any matching record has a same-file reply outside the current level's filtered
+  set (including a reply on another level); it also rechecks before each write
+  and does not retry a write if the file changes on disk (if an external change
+  interrupts a batch mid-way, the error message includes how many comments were
+  deleted). `comment-selection` shares the same comment write lock and returns
+  `busy` while another comment write or clear is in progress; `delete-comment`
+  and `clear-comments` also return `busy` while a sketch draft is being edited or
+  saved.
 
 **Wait for the user when a dialog opens.** Reloading or opening a file can ask
 whether to discard unsaved edits. A reply with `waiting: true` gives the

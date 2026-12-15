@@ -1402,6 +1402,50 @@ R1 a 0 1k
   }
 });
 
+test("rejects filtered clear-comments when a same-file reply lives on another level", async ({ page }) => {
+  const crossLevel = `* panel-cross-level-comments
+* @RNL(type="header") { @VERSION("0.4") }
+.subckt child a b
+R2 a b 2k
+* @RNL { #R2 @PLACE(0, 0) }
+* @RNL(type="comment", id="subReply", reply="topCross", status="resolved", text="reply-in-subckt") {}
+.ends child
+X1 a 0 child
+R1 a 0 1k
+* @RNL { #X1 @PLACE(0, 0); #R1 @PLACE(10, 0) }
+* @RNL(type="comment", id="resSolo", anchor="#R1", status="resolved", text="solo-resolved") {}
+* @RNL(type="comment", id="topCross", anchor="#R1", status="resolved", text="cross-parent") {}
+.end
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: crossLevel, baseHash: sha256(crossLevel) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const run = (cmd, args = {}) => page.evaluate(([c, a]) => window.rnlViewer.run(c, a), [cmd, args]);
+    const byLevel = () => page.evaluate(() => window.viewer.doc.levels.map((l) => (l.comments ?? []).map((c) => c.id).sort()));
+    const allIds = () => page.evaluate(() => window.viewer.doc.levels.flatMap((l) => l.comments ?? []).map((c) => c.id).sort());
+    expect(await byLevel()).toEqual([["resSolo", "topCross"], ["subReply"]]);
+
+    // Even when the reply on another level matches status/layer, filtered clear must reject with 0 deletions.
+    expect(await run("clear-comments", { status: "resolved" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await run("clear-comments", { layer: "default" })).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await allIds()).toEqual(["resSolo", "subReply", "topCross"]);
+
+    // Unfiltered clear still deletes the top-level comments and core removes the same-file cross-level reply with them.
+    expect(await run("clear-comments", {})).toMatchObject({ ok: true, result: { deleted: 2, replies: 1, skipped: 0, remaining: 0 } });
+    expect(await allIds()).toEqual([]);
+  } finally {
+    await bridge.stop();
+  }
+});
+
 test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, keeps it offline, and avoids warm storms on edits", async ({ browser }) => {
   const bridge1 = await startMockBridge();
   const ctx1 = await browser.newContext({ locale: "en-US" });

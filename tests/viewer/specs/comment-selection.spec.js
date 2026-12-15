@@ -203,6 +203,74 @@ for (const platform of ["desktop", "web"]) {
   });
 }
 
+test("agent comment-selection shares the comment write lock with delete-comment and clear-comments", async ({ page, viewer }) => {
+  await viewer.open("comments-04", { platform: "desktop" });
+  const outcome = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { commentOnSelection, deleteCommentRecord, isCommentBusy } = await import("./comment-actions.js");
+    const entry = window.viewer.doc.files[0].path;
+    const orig = shell.editComments.bind(shell);
+    let editCalls = 0;
+    let release = null;
+    let entered = null;
+    const holdNext = () => {
+      const gate = new Promise((r) => { release = r; });
+      const started = new Promise((r) => { entered = r; });
+      shell.editComments = async (...args) => {
+        editCalls += 1;
+        entered();
+        await gate;
+        return orig(...args);
+      };
+      return started;
+    };
+    try {
+      const delStarted = holdNext();
+      const del = deleteCommentRecord({ id: "c4", file: entry, person: false });
+      await delStarted;
+      const busyDuringDelete = isCommentBusy();
+      const addWhileDeleting = await window.rnlViewer.run("comment-selection", { text: "blocked", anchor: "#R1" });
+      const callsDuringDelete = editCalls;
+      shell.editComments = orig;
+      release();
+      await del;
+      const busyAfterDelete = isCommentBusy();
+
+      const addStarted = holdNext();
+      const add = commentOnSelection({ text: "holding", anchor: "#R1" });
+      await addStarted;
+      const busyDuringAdd = isCommentBusy();
+      const delWhileAdding = await window.rnlViewer.run("delete-comment", { id: "c4" });
+      const clearWhileAdding = await window.rnlViewer.run("clear-comments", {});
+      const callsDuringAdd = editCalls;
+      shell.editComments = orig;
+      release();
+      await add;
+      const busyAfterAdd = isCommentBusy();
+
+      const afterAdd = await window.rnlViewer.run("comment-selection", { text: "after", anchor: "#R1" });
+      return {
+        busyDuringDelete, addWhileDeleting, callsDuringDelete, busyAfterDelete,
+        busyDuringAdd, delWhileAdding, clearWhileAdding, callsDuringAdd, busyAfterAdd,
+        afterAdd,
+      };
+    } finally {
+      shell.editComments = orig;
+      release?.();
+    }
+  });
+  expect(outcome.busyDuringDelete).toBe(true);
+  expect(outcome.addWhileDeleting).toMatchObject({ ok: false, reason: "busy" });
+  expect(outcome.callsDuringDelete).toBe(1);
+  expect(outcome.busyAfterDelete).toBe(false);
+  expect(outcome.busyDuringAdd).toBe(true);
+  expect(outcome.delWhileAdding).toMatchObject({ ok: false, reason: "busy" });
+  expect(outcome.clearWhileAdding).toMatchObject({ ok: false, reason: "busy" });
+  expect(outcome.callsDuringAdd).toBe(2);
+  expect(outcome.busyAfterAdd).toBe(false);
+  expect(outcome.afterAdd).toMatchObject({ ok: true });
+});
+
 test("in a narrow window the card is a sheet at the foot of the drawing, still not modal", async ({ page, viewer }) => {
   await page.setViewportSize({ width: 420, height: 760 });
   await viewer.open("comments-04", { platform: "web" });
