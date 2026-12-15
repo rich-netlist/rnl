@@ -278,17 +278,106 @@ function inkExtent() {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : extent;
 }
 
-export function fit() {
-  cancelGesture();
-  if (!svg) return;
+const cleanZero = (n) => (n === 0 ? 0 : n);
+
+function fitMetrics() {
   const { w, h } = canvasSize();
   const style = getComputedStyle(canvas);
   const padding = parseFloat(style.getPropertyValue("--fit-margin"));
   const margin = Number.isFinite(padding) ? Math.max(0, padding) : FIT_MARGIN;
   const box = style.getPropertyValue("--fit-content").trim() === "1" ? inkExtent() : extent;
-  const k = clamp(Math.min((w - 2 * margin) / box.w, (h - 2 * margin) / box.h), MIN_ZOOM, MAX_ZOOM);
+  const k = clamp(Math.min((w - 2 * margin) / (box.w || 1), (h - 2 * margin) / (box.h || 1)), MIN_ZOOM, MAX_ZOOM);
+  return { box, w, h, k };
+}
+
+/** The zoom multiplier `fit()` would apply for the current canvas size; null with no drawing. */
+export function fitScale() {
+  return svg && extent ? fitMetrics().k : null;
+}
+
+/** Default CSS-pixel padding used when focusing an object so it stays framed with surrounding context. */
+export function focusPadding() {
+  const { w, h } = canvasSize();
+  const minSide = Math.min(w, h);
+  const half = Math.max(0, Math.floor(minSide / 2) - 1);
+  return Math.min(half, Math.max(FIT_MARGIN, Math.round(minSide * 0.15)));
+}
+
+export function fit() {
+  cancelGesture();
+  if (!svg) return;
+  const { box, w, h, k } = fitMetrics();
   view = { k, x: box.x - (w / k - box.w) / 2, y: box.y - (h / k - box.h) / 2 };
   apply();
+}
+
+/** The current viewport in scene units (y up); null when no drawing is shown. */
+export function viewState() {
+  if (!svg || !view || !(scale > 0)) return null;
+  const { w, h } = canvasSize();
+  const x0 = cleanZero(view.x / scale);
+  const x1 = cleanZero((view.x + w / view.k) / scale);
+  const y0 = cleanZero(-(view.y + h / view.k) / scale);
+  const y1 = cleanZero(-view.y / scale);
+  return {
+    center: [cleanZero((x0 + x1) / 2), cleanZero((y0 + y1) / 2)],
+    bounds: [x0, y0, x1, y1],
+    zoom: view.k,
+    fitZoom: fitScale(),
+    minZoom: MIN_ZOOM,
+    maxZoom: MAX_ZOOM,
+    units: "scene",
+  };
+}
+
+/**
+ * Center the view on a drawing-unit box (y down), zooming in or out to fit within `padding` CSS pixels
+ * unless an explicit `zoom` or relative `factor` is provided.
+ */
+export function fitDrawingBox({ x0, y0, x1, y1 }, { padding, zoom, factor, pointFallbackZoom } = {}) {
+  if (!svg || !view || !(scale > 0)) return null;
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const bw = maxX - minX;
+  const bh = maxY - minY;
+  let k;
+  if (zoom !== undefined) {
+    k = zoom;
+  } else if (factor !== undefined) {
+    k = view.k * factor;
+  } else if (bw === 0 && bh === 0) {
+    k = pointFallbackZoom ?? Math.max(view.k, (fitScale() ?? view.k) * 2);
+  } else {
+    const { w, h } = canvasSize();
+    const pad = padding === undefined ? FIT_MARGIN : padding;
+    const availW = Math.max(1, w - 2 * pad);
+    const availH = Math.max(1, h - 2 * pad);
+    k = Math.min(bw > 0 ? availW / bw : Infinity, bh > 0 ? availH / bh : Infinity);
+  }
+  showView({ center: [(minX + maxX) / 2, (minY + maxY) / 2], scale: k });
+  return viewState();
+}
+
+/** Fit a scene-unit bounding box `[x0, y0, x1, y1]` (y up), zooming in or out as needed. */
+export function fitSceneBox([x0, y0, x1, y1], options = {}) {
+  if (!svg || !view || !(scale > 0)) return null;
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  return fitDrawingBox({ x0: minX * scale, y0: -maxY * scale, x1: maxX * scale, y1: -minY * scale }, options);
+}
+
+/** Update the viewport center (scene units, y up) and/or zoom (absolute `zoom` or relative `factor`). */
+export function setSceneView({ center, zoom, factor } = {}) {
+  if (!svg || !view || !(scale > 0)) return null;
+  const currentCenter = viewCentre();
+  const target = center ? [center[0] * scale, -center[1] * scale] : currentCenter.center;
+  const k = zoom !== undefined ? zoom : factor !== undefined ? view.k * factor : view.k;
+  showView({ center: target, scale: k });
+  return viewState();
 }
 
 /**

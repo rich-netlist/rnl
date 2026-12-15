@@ -26,7 +26,9 @@ import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "
 import { current, doc, path, selected } from "./state.js";
 import { isMinimal } from "./minimal.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
-import { commentOnSelection } from "./comment-actions.js";
+import { clearLevelComments, commentOnSelection } from "./comment-actions.js";
+import { writeComment } from "./comment-files.js";
+import { fitDrawingBox, fitSceneBox, focusPadding, objectBox, setSceneView, viewState } from "./drawing.js";
 import { load } from "./util.js";
 
 /** The most places `find` gives. */
@@ -124,12 +126,90 @@ const AGENT_ONLY = {
   /** Select an object by its name, of the circuit shown first, as a click on its name in the text does. */
   select: async ({ name, kind }) => {
     if (!doc) return failure("not-found", "No netlist is open.");
-    const host = doc.levels[current]?.host;
-    const matching = doc.objects.map((o, i) => [o, i]).filter(([o]) => o.name === name && (kind === undefined || o.kind === kind));
-    const found = matching.find(([o]) => o.level === host) ?? matching[0];
+    const found = findObject(name, kind);
     if (!found) return failure("not-found", `No object is named ${name}${kind === undefined ? "" : ` (${kind})`}.`);
     await select(found[1], "source");
     return done();
+  },
+  /** Center and frame an object on the current circuit without changing the selection. */
+  focus: async ({ name, kind, padding, zoom, factor }) => {
+    if (zoom !== undefined && factor !== undefined) return failure("invalid-args", "Pass either zoom or factor, not both.");
+    if (zoom !== undefined && !(zoom > 0)) return failure("invalid-args", "The zoom must be greater than 0.");
+    if (factor !== undefined && !(factor > 0)) return failure("invalid-args", "The factor must be greater than 0.");
+    if (padding !== undefined && padding < 0) return failure("invalid-args", "The padding must be nonnegative.");
+    if (!doc) return failure("not-found", "No netlist is open.");
+    const level = doc.levels[current];
+    if (!level || !viewState()) return failure("not-found", "No drawing is shown.");
+    const found = findObject(name, kind);
+    if (!found || found[0].level !== level.host) {
+      return failure("not-found", `No object is named ${name}${kind === undefined ? "" : ` (${kind})`}.`);
+    }
+    const idx = found[1];
+    let box = objectBox(idx);
+    if (!box && (found[0].kind === "usage" || found[0].kind === "group")) {
+      const bounds = level.usages?.find((u) => u.object === idx)?.frame?.bounds;
+      if (Array.isArray(bounds) && bounds.length === 4 && bounds.every((n) => ofType(n, "number"))) {
+        box = { x0: bounds[0], y0: bounds[1], x1: bounds[2], y1: bounds[3] };
+      }
+    }
+    if (!box) return failure("not-found", `The object ${name} is not placed on this drawing.`);
+    return done(fitDrawingBox(box, { padding: padding === undefined ? focusPadding() : padding, zoom, factor }));
+  },
+  /** Move or zoom the viewport using scene coordinates (y up) and absolute or relative zoom. */
+  "set-view": async ({ center, bounds, padding, zoom, factor }) => {
+    if (center === undefined && bounds === undefined && zoom === undefined && factor === undefined) {
+      return failure("invalid-args", "Pass at least one of center, bounds, zoom or factor.");
+    }
+    if (center !== undefined && bounds !== undefined) return failure("invalid-args", "Pass either center or bounds, not both.");
+    if (zoom !== undefined && factor !== undefined) return failure("invalid-args", "Pass either zoom or factor, not both.");
+    if (bounds !== undefined && (zoom !== undefined || factor !== undefined)) {
+      return failure("invalid-args", "Pass either bounds or zoom/factor, not both.");
+    }
+    if (padding !== undefined && padding < 0) return failure("invalid-args", "The padding must be nonnegative.");
+    if (zoom !== undefined && !(zoom > 0)) return failure("invalid-args", "The zoom must be greater than 0.");
+    if (factor !== undefined && !(factor > 0)) return failure("invalid-args", "The factor must be greater than 0.");
+    if (center !== undefined && !(Array.isArray(center) && center.length === 2 && center.every((n) => ofType(n, "number")))) {
+      return failure("invalid-args", "The center must be an array of two finite numbers [x, y].");
+    }
+    if (bounds !== undefined && !(Array.isArray(bounds) && bounds.length === 4 && bounds.every((n) => ofType(n, "number")))) {
+      return failure("invalid-args", "The bounds must be an array of four finite numbers [x0, y0, x1, y1].");
+    }
+    if (!doc) return failure("not-found", "No netlist is open.");
+    if (!viewState()) return failure("not-found", "No drawing is shown.");
+    if (bounds !== undefined) return done(fitSceneBox(bounds, { padding }));
+    return done(setSceneView({ center, zoom, factor }));
+  },
+  /** Delete a single comment on the current circuit without prompting. */
+  "delete-comment": async ({ id, source }) => {
+    if (id === "") return failure("invalid-args", "The comment id is empty.");
+    if (source !== undefined && source === "") return failure("invalid-args", "The comment source is empty.");
+    const level = doc?.levels[current];
+    if (!level) return failure("not-found", "No circuit is shown.");
+    const matches = (level.comments ?? []).filter((c) => c.id === id && (source === undefined || c.file === source));
+    if (matches.length === 0) return failure("not-found", `No comment has id ${id}${source === undefined ? "" : ` in ${source}`}.`);
+    if (matches.length > 1) {
+      return failure("invalid-args", `More than one comment has id ${id}; pass source to pick one.`);
+    }
+    const match = matches[0];
+    const res = await writeComment({ op: { op: "delete-comment", id: match.id }, file: match.file, person: false });
+    if (!res) return failure("failed", "The comment was not deleted because the document changed.");
+    return done({ id: res.id, path: res.path, replies: res.replies });
+  },
+  /** Delete all matching persisted comments on the current circuit without prompting. */
+  "clear-comments": async ({ source, layer, status }) => {
+    if (source !== undefined && source === "") return failure("invalid-args", "The comment source is empty.");
+    if (layer !== undefined && layer === "") return failure("invalid-args", "The comment layer is empty.");
+    if (status !== undefined && status !== "open" && status !== "resolved") {
+      return failure("invalid-args", "The status must be open or resolved.");
+    }
+    if (!doc?.levels[current]) return failure("not-found", "No circuit is shown.");
+    try {
+      return done(await clearLevelComments({ source, layer, status, person: false }));
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      const count = typeof error?.deleted === "number" && error.deleted > 0 ? ` (${error.deleted} deleted)` : "";
+      return failure("failed", `${text}${count}`);
+    }
   },
   /** The places of a text in the files of the netlist: each `{ file, line, column }`, counted from 1. */
   find: async ({ text }) => {
@@ -172,6 +252,13 @@ const AGENT_ONLY = {
   },
 };
 
+function findObject(name, kind) {
+  if (!doc) return null;
+  const host = doc.levels[current]?.host;
+  const matching = doc.objects.map((o, i) => [o, i]).filter(([o]) => o.name === name && (kind === undefined || o.kind === kind));
+  return matching.find(([o]) => o.level === host) ?? matching[0] ?? null;
+}
+
 const done = (result = null) => ({ ok: true, result });
 const failure = (reason, message) => ({ ok: false, reason, message });
 const settingKeys = () => Object.keys(SETTINGS).filter((key) => !SETTINGS[key].offered || SETTINGS[key].offered());
@@ -187,10 +274,11 @@ function entryOf(id) {
 /** What a command takes: `{ name: type }`, a type with "?" when it may be left out; null for none. */
 const argsOf = (item) => (item.agent !== null && typeof item.agent === "object" ? item.agent.args : null);
 
-/** Whether `value` is of `type`: "string", "boolean", "path" (a string not empty) or "any". */
+/** Whether `value` is of `type`: "string", "number" (finite), "boolean", "path" (a string not empty) or "any". */
 function ofType(value, type) {
   if (type === "any") return value !== undefined;
   if (type === "path") return typeof value === "string" && value !== "";
+  if (type === "number") return typeof value === "number" && Number.isFinite(value);
   return typeof value === type;
 }
 
@@ -342,6 +430,7 @@ function state() {
     circuit: level?.title ?? null,
     path: doc ? path.map((s) => ({ circuit: s.title || doc.levels[s.level]?.title || null, via: s.via })) : [],
     selected: object ? { name: object.name, kind: object.kind, circuit: object.level_title } : null,
+    view: viewState(),
     problems: doc ? problemCounts() : {},
     edits: { unsaved: dirtyPaths(), unapplied: unappliedPaths() },
     solve: { running: solving(), preview: previewShown() },

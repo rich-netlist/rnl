@@ -10,7 +10,7 @@ import { decodeText } from "../core/client.js";
 import { modal } from "../dialog.js";
 import { refreshEditing } from "../editor.js";
 import { markSaved } from "../edits.js";
-import { m, setAttr, setText } from "../i18n.js";
+import { languageFor, locale, m, setAttr, setLanguage, setText } from "../i18n.js";
 import { currentSource } from "../open.js";
 import {
   applyPanelSetting,
@@ -157,6 +157,18 @@ let pendingAutoInclude = null;
 let persistQueue = Promise.resolve();
 let swReadyPromise = Promise.resolve(null);
 let warming = null;
+let warmedLocale = null;
+let hasPushed = false;
+let applyingPushLanguage = false;
+let i18nReadyDone = false;
+let resolveI18nReady = null;
+const i18nReady = new Promise((resolve) => {
+  resolveI18nReady = () => {
+    if (i18nReadyDone) return;
+    i18nReadyDone = true;
+    resolve();
+  };
+});
 let copyFeedbackTimer = null;
 
 let syncWrap = null;
@@ -165,7 +177,6 @@ let syncBadge = null;
 let syncPopover = null;
 let syncStatusLine = null;
 let syncDetailLine = null;
-let syncNowButton = null;
 let syncDownloadButton = null;
 let syncCopyButton = null;
 let syncFeedbackLine = null;
@@ -414,7 +425,7 @@ function renderSyncUi() {
   if (kind === "missing-key") label = m("Missing session key");
   else if (kind === "conflict") label = m("Sync conflict — comments kept");
   else if (storageError && pending > 0) label = m("Storage error — keep tab open");
-  else if (kind === "pending") label = pending === 1 ? m("1 unsynced comment") : m`${pending} unsynced comments`;
+  else if (kind === "pending") label = m`Unsynced changes (${pending})`;
   else if (kind === "connected") label = m("Connected");
   else label = m("Offline — ready for comments");
 
@@ -451,14 +462,19 @@ function renderSyncUi() {
 
   const files = exportableFiles();
   const hasExport = files.length > 0;
-  syncNowButton.disabled = !rawKey;
   syncDownloadButton.disabled = !hasExport;
   syncCopyButton.disabled = !hasExport;
 }
 
 function setStatus(next) {
+  const prev = status;
   status = next;
   renderSyncUi();
+  if (next === "connected" && prev !== "connected" && i18nReadyDone && !applyingPushLanguage && !openingPush
+    && warmedLocale !== null && warmedLocale !== locale() && !warming && document.body.dataset.panelCache !== "ready"
+    && document.body.dataset.panelCache !== "unavailable") {
+    void warmCache(4000);
+  }
 }
 
 function closePopover() {
@@ -506,15 +522,6 @@ function mountPanelControls(toolbar) {
   const actions = document.createElement("div");
   actions.className = "panel-sync-actions";
 
-  syncNowButton = document.createElement("button");
-  syncNowButton.type = "button";
-  syncNowButton.id = "panel-sync-now";
-  setText(syncNowButton, m("Sync now"));
-  syncNowButton.addEventListener("click", () => {
-    setFeedback("");
-    void probeNow();
-  });
-
   syncDownloadButton = document.createElement("button");
   syncDownloadButton.type = "button";
   syncDownloadButton.id = "panel-sync-download";
@@ -542,7 +549,7 @@ function mountPanelControls(toolbar) {
   syncFeedbackLine.hidden = true;
   syncFeedbackLine.setAttribute("aria-live", "polite");
 
-  actions.append(syncNowButton, syncDownloadButton, syncCopyButton);
+  actions.append(syncDownloadButton, syncCopyButton);
   syncPopover.append(syncStatusLine, syncDetailLine, actions, syncFeedbackLine);
   syncWrap.append(syncButton, syncPopover);
   toolbar.append(syncWrap);
@@ -577,9 +584,16 @@ function mountPanelControls(toolbar) {
   renderSyncUi();
 }
 
-function collectWarmUrls() {
+function collectWarmUrls(curLocale = locale()) {
   const urls = new Set(STATIC_WARM_URLS);
   const requiredUrls = new Set();
+  if (curLocale && curLocale !== "en") {
+    for (const rel of ["locales/languages.json", "locales/keys.json", `locales/${curLocale}.json`]) {
+      const href = new URL(rel, location.href).href;
+      urls.add(href);
+      requiredUrls.add(href);
+    }
+  }
   for (const link of document.querySelectorAll('link[rel="modulepreload"], link[rel="preload"], link[rel="stylesheet"], link[rel="icon"]')) {
     if (!link.href) continue;
     urls.add(link.href);
@@ -618,7 +632,8 @@ function warmCache(budgetMs = 4000) {
     : Promise.resolve();
   const next = gate.then(async () => {
     const left = Math.max(0, deadline - Date.now());
-    const { urls, requiredUrls } = collectWarmUrls();
+    const curLocale = locale();
+    const { urls, requiredUrls } = collectWarmUrls(curLocale);
     const result = await warmServiceWorker({
       serviceWorker: navigator.serviceWorker,
       registrationPromise: swReadyPromise,
@@ -627,7 +642,12 @@ function warmCache(budgetMs = 4000) {
       budgetMs: left,
       expectedCache: PANEL_CACHE_VERSION,
     });
-    document.body.dataset.panelCache = result.status;
+    if (result.status === "ready") {
+      warmedLocale = curLocale;
+      document.body.dataset.panelCache = locale() === curLocale ? "ready" : "pending";
+    } else {
+      document.body.dataset.panelCache = result.status;
+    }
     return result;
   });
   warming = next.catch(() => {});
@@ -642,7 +662,7 @@ function registerServiceWorker() {
   document.body.dataset.panelCache = "pending";
   return navigator.serviceWorker.register("./panel-sw.js", { scope: "./" })
     .then((reg) => {
-      void navigator.serviceWorker.ready.then(() => {
+      void Promise.all([navigator.serviceWorker.ready, i18nReady]).then(() => {
         if (!warming && document.body.dataset.panelCache !== "ready") void warmCache(4000);
       }).catch(() => {});
       return reg;
@@ -714,6 +734,37 @@ async function postResult(payload, { allowStatus = [200] } = {}) {
   }
 }
 
+function matchLanguage(raw) {
+  if (typeof raw !== "string") return null;
+  const tag = raw.trim().replaceAll("_", "-");
+  return tag ? languageFor(tag)?.code ?? null : null;
+}
+
+async function applyPushLanguage(job) {
+  const urlLang = matchLanguage(new URLSearchParams(location.search).get("lang"));
+  const jobLang = matchLanguage(job?.lang);
+  const jobSystemLang = matchLanguage(job?.systemLang);
+  const savedLang = load("language", null);
+  let target = null;
+  let persist = false;
+  if (jobLang) {
+    target = jobLang;
+    persist = true;
+  } else if (!urlLang && savedLang === null && jobSystemLang) {
+    target = jobSystemLang;
+    persist = false;
+  }
+  if (!target || (target === locale() && (!persist || savedLang === target))) return;
+  applyingPushLanguage = true;
+  try {
+    await setLanguage(target, { persist });
+  } catch {
+    // Keep the current language if the requested catalog cannot be loaded.
+  } finally {
+    applyingPushLanguage = false;
+  }
+}
+
 async function handlePush(job) {
   if (modal()) {
     await postResult({ id: job.id, ok: false, reason: "busy", error: "A dialog is open in the panel." });
@@ -759,9 +810,12 @@ async function handlePush(job) {
   conflictMessage = "";
   syncBeforeUnload();
   const saved = await persistSnapshot({ filesChanged: true });
+  await applyPushLanguage(job);
+  const needsWarm = !hasPushed || document.body.dataset.panelCache !== "ready" || warmedLocale !== locale();
+  hasPushed = true;
   // Wait for Service Worker activation + cache warming within one unified 4s budget before
   // posting `ok: true`, because the short-lived `--panel-push` process exits immediately after.
-  await warmCache(4000);
+  if (needsWarm) await warmCache(4000);
   if (!saved.ok && saved.reason === "stale") {
     await postResult({ id: job.id, ok: false, reason: "stale", error: "Another tab updated this panel session." });
     return;
@@ -1159,8 +1213,14 @@ window.addEventListener("viewer-level", () => {
     void persistLevel(state.entryVpath, title);
   }
 });
-window.addEventListener("open-finished", () => {
-  if (!openingPush) void warmCache();
+window.addEventListener("language-changed", () => {
+  const first = !i18nReadyDone;
+  resolveI18nReady?.();
+  if (first) return;
+  if (locale() !== warmedLocale) {
+    if (document.body.dataset.panelCache === "ready") document.body.dataset.panelCache = "pending";
+    if (!applyingPushLanguage && !openingPush && started && status === "connected") void warmCache(4000);
+  }
 });
 
 const {
@@ -1351,6 +1411,7 @@ export default {
   onCommand() {},
   onAgentControl(handler) {
     controlHandler = handler;
+    resolveI18nReady?.();
     void (async () => {
       await keyReady;
       if (state?.level && doc) await goLevelIfNeeded(state.level);

@@ -1,6 +1,6 @@
 // What an agent may do with each command of the table (apps/viewer-ui/commands.json, `agent`): every command says it,
 // so that a command added to a menu is not offered to agents, or kept from them, by chance. "run": as a person runs it;
-// `{ "args": { name: type } }`: with these arguments in place of a dialog, a type "string", "boolean", "path" or "any",
+// `{ "args": { name: type } }`: with these arguments in place of a dialog, a type "string", "number", "boolean", "path" or "any",
 // with "?" when it may be left out; "person": only a person runs it. The table's `agent` list has the commands that only
 // an agent runs, which no menu shows; their ids are none of the menus'.
 import { test } from 'node:test';
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const table = JSON.parse(readFileSync(new URL('../viewer-ui/commands.json', import.meta.url), 'utf8'));
-const TYPES = new Set(['string', 'boolean', 'path', 'any']);
+const TYPES = new Set(['string', 'number', 'boolean', 'path', 'any']);
 
 /** The commands of `items`, those of their submenus too. */
 function* commandsIn(items) {

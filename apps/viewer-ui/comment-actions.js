@@ -11,6 +11,7 @@ import { m, setText } from "./i18n.js";
 // words and the anchor and nothing is asked.
 
 import { writeComment } from "./comment-files.js";
+import { hasSketchDrafts, sketchState } from "./comment-sketch.js";
 import { clearDrawnMark, drawnMark } from "./comment-tools.js";
 import { decide } from "./dialog.js";
 import { current, doc, selected } from "./state.js";
@@ -112,6 +113,77 @@ export async function removeThread(c, thread, card) {
     action: "Delete",
   });
   if (answer === "Delete") await write(card, { op: { op: "delete-comment", id: c.id }, file: c.file });
+}
+
+/** Whether a comment write or batch clear is currently in progress. */
+export const isCommentBusy = () => busy;
+
+/**
+ * Delete matching persisted comments (`id !== null`) on the current level, always preferring roots within
+ * each file and re-reading `doc` after every write because deleting a record removes its same-file replies.
+ */
+export async function clearLevelComments({ source, layer, status, person = false } = {}) {
+  const startLevel = doc?.levels[current];
+  if (!startLevel) throw new Error("No circuit is shown.");
+  if (person && (hasSketchDrafts() || sketchState().saving)) {
+    throw new Error(m("Finish or cancel the sketch draft before deleting comments."));
+  }
+  if (busy) {
+    throw new Error(person ? m("Another comment change is in progress. Try again in a moment.") : "Another comment change is in progress.");
+  }
+  const matches = (c) => (source === undefined || c.file === source)
+    && (layer === undefined || (c.layer ?? "default") === layer)
+    && (status === undefined || (status === "resolved" ? Boolean(c.resolved) : !c.resolved));
+  const fileKey = (c) => c.file_index ?? c.file;
+  const levelTitle = startLevel.title;
+  const levelHost = startLevel.host;
+  const initial = (startLevel.comments ?? []).filter(matches);
+  const initialDeletable = initial.filter((c) => c.id !== null);
+  const initialSkipped = initial.length - initialDeletable.length;
+  if (!initialDeletable.length) {
+    return { level: levelTitle, deleted: 0, replies: 0, skipped: initialSkipped, remaining: initial.length };
+  }
+  const maxSteps = initialDeletable.length;
+  let deleted = 0;
+  let replies = 0;
+  const attach = (error) => {
+    if (error && typeof error === "object") {
+      error.deleted = deleted;
+      error.replies = replies;
+    }
+    return error;
+  };
+  busy = true;
+  try {
+    for (let step = 0; step < maxSteps; step++) {
+      const lv = doc?.levels[current];
+      if (!lv || lv.host !== levelHost || lv.title !== levelTitle) {
+        throw attach(new Error("Could not delete all comments because the circuit changed."));
+      }
+      const deletable = (lv.comments ?? []).filter((c) => c.id !== null && matches(c));
+      if (!deletable.length) break;
+      const target = deletable.find((c) => !c.reply
+        || !deletable.some((p) => p !== c && fileKey(p) === fileKey(c) && p.id === c.reply)) ?? deletable[0];
+      let res;
+      try {
+        res = await writeComment({ op: { op: "delete-comment", id: target.id }, file: target.file, person });
+      } catch (error) {
+        throw attach(error);
+      }
+      if (!res) throw attach(new Error("Could not delete all comments because the document changed."));
+      deleted += 1;
+      replies += Number(res.replies) || 0;
+    }
+    const after = (doc?.levels[current]?.comments ?? []).filter(matches);
+    const skipped = after.filter((c) => c.id === null).length;
+    const remaining = after.length;
+    if (remaining > skipped) {
+      throw attach(new Error("Stopped deleting comments after reaching the step limit."));
+    }
+    return { level: levelTitle, deleted, replies, skipped, remaining };
+  } finally {
+    busy = false;
+  }
 }
 
 /**

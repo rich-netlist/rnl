@@ -501,6 +501,21 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
 - **“Show usages.”** Find `toggle-usages` and read its `checked` flag. If it is
   enabled and unchecked, run its ID, then check the list again to verify the
   overlay is on.
+- **Camera and viewport.** Read `window.rnlViewer.state().view` (scene units,
+  y up: `{ center: [x, y], bounds: [x0, y0, x1, y1], zoom, fitZoom, minZoom, maxZoom, units: "scene" }`,
+  or `null` when nothing is drawn). Call `focus` (`{ name, kind?, padding?, zoom?, factor? }`)
+  to frame a placed object or usage/group on the current circuit without
+  changing `selected` (`padding` in CSS pixels; `zoom` and `factor` are mutually
+  exclusive and `> 0`), `set-view` (`{ center?, bounds?, padding?, zoom?, factor? }`,
+  where `bounds` is `[x0, y0, x1, y1]` and mutually exclusive with `center`,
+  `zoom` and `factor`), or `fit` (resets to the full level; returns `null`).
+- **Deleting comments.** Call `delete-comment` (`{ id, source? }`) to remove one
+  persisted comment on the current level without prompting (pass `source` when
+  multiple files share an `id`; returns `{ id, path, replies }`), or
+  `clear-comments` (`{ source?, layer?, status? }`, where `status` is `"open"`
+  or `"resolved"` and `"default"` matches records without a layer) to remove all
+  matching persisted comments and return `{ level, deleted, replies, skipped, remaining }`
+  (idempotent when none match).
 
 **Wait for the user when a dialog opens.** Reloading or opening a file can ask
 whether to discard unsaved edits. A reply with `waiting: true` gives the
@@ -586,7 +601,7 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    return `204`) and post `/panel/result`, and exits on completion or timeout
    (60 seconds for push, 15 seconds for pull and exec; override with `--timeout SEC`).
    Pass `--panel-*` as the **first argument** after the program or `--serve`:
-   - `rnl-viewer-local --panel-push [--port P] [--key K] [--level NAME] [--no-browser] [--site DIR] [--include-std] [--auto-include] [--timeout SEC] FILE`
+   - `rnl-viewer-local --panel-push [--port P] [--key K] [--level NAME] [--lang TAG] [--no-browser] [--site DIR] [--include-std] [--auto-include] [--timeout SEC] FILE`
    - `rnl-viewer-local --panel-pull --port P [--key K] [--out FILE] [--force] [--keep] [--timeout SEC]`
    - `rnl-viewer-local --panel-exec --port P [--key K] [--out FILE] [--timeout SEC] COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`
    - Pass the session key via `RNL_PANEL_KEY` instead of `--key` when avoiding command-line exposure, and pass `--port P --no-browser` when pushing an update to an already-open tab.
@@ -608,8 +623,15 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    and unsynced comments/sketches keyed by origin and session key. Reloading the
    panel (`F5`) offline restores them. Press `B` for the sketch pen, `X` for the
    sketch eraser (`C` is not bound to commenting), or click an existing sketch
-   to select it and keep drawing on it; the sync status indicator lets the user
-   inspect pending edits or download/copy the `.comment.rnl` text at any time.
+   to select it and keep drawing on it; the comment-mark flyout also includes a
+   confirmation-gated **Delete all comments** button for the current level. The
+   sync status indicator shows pending count (`Unsynced changes (N)`), polls
+   automatically (and probes on focus/visibility or opening the popover), and
+   lets the user download or copy the `.comment.rnl` text at any time. Append
+   `&lang=<TAG>` (for example `zh-CN`, `zh`, `en`) to the panel URL or pass
+   `--lang TAG` to `--panel-push` to choose the UI language explicitly (ahead of
+   the saved preference, host `systemLang`, and browser language); the active
+   non-English locale catalog is cached for offline reloads.
 4. The browser panel has **no disk-write permission** and no server-side session
    file. Run `--panel-pull` to retrieve unsynced comment files as JSON, or pass
    `--out FILE` to write at most one changed file (a page-supplied path never

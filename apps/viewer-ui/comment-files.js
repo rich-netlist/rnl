@@ -357,7 +357,7 @@ export async function writeComment({ op, file, level, marks, expected, person = 
   if (aim?.kind === "comment-file" && aim.path !== shown.files[0].path) return writeInto(shown, aim, op, level ?? current, marks, person);
   const target = add ? shown.files.find((f) => f.path === aim?.path)
     : op?.op === "update-comment" ? shown.files.find((f) => f.path === file)
-    : shown.files.find((f) => f.name === file) ?? shown.files.find((f) => f.path === file);
+    : shown.files.find((f) => f.path === file) ?? shown.files.find((f) => f.name === file);
   if (!target) throw new Error(`${file} is not a file of the document shown.`);
   if (unappliedPaths().length) throw new Error(m("Apply or discard the changes in the netlist first."));
   const change = { ...op };

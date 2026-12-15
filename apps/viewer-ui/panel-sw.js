@@ -6,6 +6,8 @@
 const CACHE_PREFIX = "rnl-panel-";
 const CACHE = `${CACHE_PREFIX}v3`;
 const NETWORK_TIMEOUT_MS = 2000;
+const WARM_UNCACHED_TIMEOUT_MS = 4000;
+const WARM_CONCURRENCY = 4;
 const OFFLINE_COOLDOWN_MS = 5000;
 let offlineUntil = 0;
 const STATIC_EXT = /\.(?:html|js|mjs|css|wasm|json|woff2?|ttf|otf|svg|png|ico|txt|rnl|sp|scs|inc)$/i;
@@ -118,35 +120,43 @@ async function warmUrls(urls, { includeCore = true, requiredUrls = [] } = {}) {
     }
   }
 
-  await Promise.allSettled([...targets.entries()].map(async ([key, fetchHref]) => {
-    const required = requiredKeys.has(key);
-    let response;
-    try {
-      response = await fetch(fetchHref, { cache: "no-cache" });
-      offlineUntil = 0;
-    } catch {
-      // Network failure (offline): retain existing cached copy when present; fail if absent.
-      if (required) {
-        try {
-          if (!(await cache.match(key))) failedSet.add(requiredKeys.get(key));
-        } catch {
-          failedSet.add(requiredKeys.get(key));
-        }
-      }
-      return;
-    }
-    if (response && response.ok) {
+  const entries = [...targets.entries()];
+  let cursor = 0;
+  const workerCount = Math.min(WARM_CONCURRENCY, entries.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < entries.length) {
+      const [key, fetchHref] = entries[cursor++];
+      const required = requiredKeys.has(key);
+      let cached = null;
+      try { cached = (await cache.match(key)) || null; } catch { cached = null; }
+      if (cached && Date.now() < offlineUntil) continue;
+      const budget = startFetchTimeout(null, cached ? NETWORK_TIMEOUT_MS : WARM_UNCACHED_TIMEOUT_MS);
+      let response;
       try {
-        await cache.put(key, response.clone());
+        const init = budget.controller ? { cache: "no-cache", signal: budget.controller.signal } : { cache: "no-cache" };
+        response = await budget.race(fetch(fetchHref, init));
+        offlineUntil = 0;
       } catch {
-        // Cache write failure (e.g. QuotaExceededError): fail required entries even if an older
-        // cached copy exists so callers never mistake partial/stale cache state for ready.
-        if (required) failedSet.add(requiredKeys.get(key));
+        offlineUntil = Date.now() + OFFLINE_COOLDOWN_MS;
+        // Network failure (offline): retain existing cached copy when present; fail if absent.
+        if (required && !cached) failedSet.add(requiredKeys.get(key));
+        continue;
+      } finally {
+        budget.clear();
       }
-      return;
+      if (response && response.ok) {
+        try {
+          await cache.put(key, response.clone());
+        } catch {
+          // Cache write failure (e.g. QuotaExceededError): fail required entries even if an older
+          // cached copy exists so callers never mistake partial/stale cache state for ready.
+          if (required) failedSet.add(requiredKeys.get(key));
+        }
+        continue;
+      }
+      // HTTP error (e.g. 404/500): do not overwrite an existing copy, and report required failures.
+      if (required) failedSet.add(requiredKeys.get(key));
     }
-    // HTTP error (e.g. 404/500): do not overwrite an existing copy, and report required failures.
-    if (required) failedSet.add(requiredKeys.get(key));
   }));
 
   for (const [key, rel] of requiredKeys) {
