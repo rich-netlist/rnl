@@ -105,6 +105,7 @@ async function start() {
   await startPool();
   startPreload();
   if (!shell.nativeMenu) showMenuBar(true);
+  if (shell.panel) setText($("empty"), shell.emptyMessage?.() ?? m("Waiting for circuit…"));
   if (new URLSearchParams(location.search).get("minimal") === "1" || await shell.startMinimal?.()) setMinimal(true);
   if (shell.onOpen) await shell.onOpen((source) => openChosen(source));
   if (shell.onCloseRequested) shell.onCloseRequested(closeRequested);
