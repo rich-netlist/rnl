@@ -4,7 +4,7 @@
 // excluding /panel/* bridge endpoints and dynamic APIs.
 
 const CACHE_PREFIX = "rnl-panel-";
-const CACHE = `${CACHE_PREFIX}v2`;
+const CACHE = `${CACHE_PREFIX}v3`;
 const NETWORK_TIMEOUT_MS = 2000;
 const OFFLINE_COOLDOWN_MS = 5000;
 let offlineUntil = 0;

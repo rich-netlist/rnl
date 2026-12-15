@@ -902,7 +902,11 @@ async function handleExec(job) {
     await syncWorkspacePool(true);
     if (changed) {
       localEditSeq += 1;
-      await persistSnapshot({ filesChanged: true });
+      const saved = await persistSnapshot({ filesChanged: true });
+      if (saved && !saved.ok && saved.reason === "stale") {
+        await postResult({ id: job.id, ok: false, reason: "stale", error: saved.error || "Another tab updated this panel session." });
+        return;
+      }
     }
   }
   await postResult({ id: job.id, ok: true, result: answer.result ?? null });
@@ -972,6 +976,7 @@ async function pollOnce() {
   let ranJob = false;
   try {
     const { nonce, headers } = await makePanelHeaders(cryptoKey);
+    if (!started || !cryptoKey || remoteSyncNeeded || remoteSyncRunning || storageError?.reason === "stale") return;
     const response = await fetch(jobUrl(), { method: "GET", headers, cache: "no-store" });
     // Verify HMAC-SHA256(KEY, nonce) before reading the body, running any job, or posting results.
     const verified = await verifyPanelResponse(response, cryptoKey, nonce, { allowStatus: [200, 204] });
@@ -1117,7 +1122,9 @@ window.addEventListener("sketch-changed", () => {
 window.addEventListener("dialog-shown", () => {
   const openDialog = [...document.querySelectorAll("dialog.dialog[open]")].at(-1);
   openDialog?.addEventListener("close", () => {
-    if (remoteSyncNeeded && !remoteSyncRunning && !isBusyForRemoteSync()) void flushRemoteSync();
+    setTimeout(() => {
+      if (remoteSyncNeeded && !remoteSyncRunning && !isBusyForRemoteSync()) void flushRemoteSync();
+    }, 0);
   }, { once: true });
 });
 

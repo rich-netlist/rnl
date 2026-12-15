@@ -602,7 +602,7 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    HMAC-SHA256 using a fresh per-request nonce (`X-RNL-Panel-Nonce`); the raw
    `KEY` is never sent on the wire.
 3. The panel stays usable while no backend is running: a panel-scoped Service
-   Worker (`rnl-panel-v2`, network-first for panel/worker static assets while
+   Worker (`rnl-panel-v3`, network-first for panel/worker static assets while
    leaving non-panel tabs and `/panel/*` untouched) caches its static viewer
    assets, and IndexedDB stores the pushed circuit, current subcircuit level,
    and unsynced comments/sketches keyed by origin and session key. Reloading the

@@ -415,6 +415,7 @@ test("offline sketch auto-creates .comment.rnl, survives reload via SW + Indexed
     expect(pushRes.ok).toBe(true);
     await expect(page.locator("#canvas > svg")).toBeVisible();
     await expect(page.locator("body")).toHaveAttribute("data-panel-cache", "ready");
+    expect(await page.evaluate(() => caches.keys())).toContain("rnl-panel-v3");
     // Give the post-open warm pass a moment to settle any newly loaded modules.
     await page.waitForTimeout(300);
 
@@ -814,7 +815,90 @@ R1 in out 1k
     });
     expect(storedAfter).toBe("true");
     expect(await hasHelper()).toBe(true);
+
+    // If another tab advances the stored rev before set-setting persists, report stale instead of ok.
+    await page.evaluate(async (key) => {
+      const { snapshotStorageKey } = await import("./panel-protocol.js");
+      const storageKey = snapshotStorageKey(location.origin, key);
+      await new Promise((resolve, reject) => {
+        const req = indexedDB.open("rnl-panel-store", 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("snapshots", "readwrite");
+          const store = tx.objectStore("snapshots");
+          const getReq = store.get(storageKey);
+          getReq.onsuccess = () => {
+            const rec = getReq.result;
+            rec.rev = (rec.rev || 0) + 10;
+            store.put(rec, storageKey);
+          };
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    }, bridge.key);
+    const staleRes = await bridge.enqueue({
+      op: "exec",
+      command: "set-setting",
+      args: { key: "include-std", value: false },
+    });
+    expect(staleRes.ok).toBe(false);
+    expect(staleRes.reason).toBe("stale");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-storage", "failed");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-storage-reason", "stale");
   } finally {
+    await bridge.stop();
+  }
+});
+
+test("closing a modal dialog with Escape flushes deferred remote sync and resumes polling", async ({ page, context }) => {
+  const bridge = await startMockBridge();
+  let pageB = null;
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    pageB = await context.newPage();
+    await openPanel(pageB, bridge);
+    await expect(pageB.locator("#canvas > svg")).toBeVisible();
+
+    // Open a native modal dialog on tab B so dialog-shown hooks close before dialog.js finish().
+    await pageB.evaluate(async () => {
+      const { inform } = await import("./dialog.js");
+      void inform({ title: "Notice", paragraphs: ["Wait"] });
+    });
+    await expect(pageB.locator("dialog.dialog[open]")).toHaveCount(1);
+
+    // Tab A commits a comment while tab B's dialog is open, broadcasts, then closes.
+    const c1 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "during-modal", by: "a" }));
+    expect(c1.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await pageB.waitForTimeout(150);
+    await page.close();
+
+    // Wait for any in-flight poll on tab B to finish; deferred sync keeps polling paused.
+    await pageB.waitForTimeout(150);
+    bridge.state.jobRequests.length = 0;
+    await pageB.waitForTimeout(300);
+    expect(bridge.state.jobRequests).toHaveLength(0);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "0");
+
+    // Dismiss the dialog natively via Escape (no focus/sync-now click); sync and polling must resume.
+    await pageB.keyboard.press("Escape");
+    await expect(pageB.locator("dialog.dialog[open]")).toHaveCount(0);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
+  } finally {
+    await pageB?.close().catch(() => {});
     await bridge.stop();
   }
 });

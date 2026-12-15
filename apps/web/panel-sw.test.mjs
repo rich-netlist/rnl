@@ -259,13 +259,16 @@ test("panel-sw.js warmUrls revalidates with no-cache, keeps cache on network err
   const rCold = await coldEnv.dispatchWarm([]);
   assert.deepEqual(rCold, { ok: false, failed: ["core/rnl_runtime_wasm.wasm"], cache: PANEL_CACHE_VERSION });
 
-  // Activate prunes stale rnl-panel-v1 cache while preserving rnl-panel-v2 and unrelated caches.
+  // Activate prunes stale rnl-panel-v1/v2 caches while preserving rnl-panel-v3 and unrelated caches.
+  assert.equal(PANEL_CACHE_VERSION, "rnl-panel-v3");
   env.cacheStores.set("rnl-panel-v1", new Map());
+  env.cacheStores.set("rnl-panel-v2", new Map());
   env.cacheStores.set("other-app-v1", new Map());
   await env.dispatchLifecycle("activate");
   assert.equal(env.claimed, true);
   assert.equal(env.cacheStores.has("rnl-panel-v1"), false);
-  assert.equal(env.cacheStores.has("rnl-panel-v2"), true);
+  assert.equal(env.cacheStores.has("rnl-panel-v2"), false);
+  assert.equal(env.cacheStores.has("rnl-panel-v3"), true);
   assert.equal(env.cacheStores.has("other-app-v1"), true);
 });
 

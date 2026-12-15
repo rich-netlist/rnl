@@ -9,7 +9,7 @@ export const PANEL_PROOF_HEADER = "X-RNL-Panel-Proof";
 export const PANEL_CSRF_HEADER = "X-RNL";
 
 /** Expected Service Worker cache name; must stay in sync with `CACHE` in `panel-sw.js`. */
-export const PANEL_CACHE_VERSION = "rnl-panel-v2";
+export const PANEL_CACHE_VERSION = "rnl-panel-v3";
 
 /** Maximum exported image blob size allowed over the JSON /panel/result bridge (24 MiB raw => ~32 MiB base64). */
 export const MAX_PANEL_EXPORT_BYTES = 24 * 1024 * 1024;
