@@ -234,6 +234,7 @@ function commentEntry(c, thread, card, { reply }) {
   const entry = document.createElement("div");
   entry.className = "comment-entry" + (reply ? " reply" : "");
   entry.dataset.comment = c.id ?? "";
+  entry.dataset.fileIndex = c.file_index ?? "";
   const head = document.createElement("div");
   head.className = "comment-head";
   head.append(avatar(c.by));

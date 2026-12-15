@@ -6,7 +6,7 @@ import { m, setText } from "./i18n.js";
 // name written with a comment is the user's, set in the Comments panel, which may stay empty: anonymous, no `by`. The
 // first time a person writes a comment, its card asks for it once (comment-card.js); an agent's writes never ask.
 //
-// Comment on Selection (Edit menu, key C) asks for a new comment's card about the object selected, or the level when
+// Comment on Selection (Edit menu or Comments panel) asks for a new comment's card about the object selected, or the level when
 // none is: over the drawing, or in the Comments panel when it is open (comment-float.js); an agent's command gives the
 // words and the anchor and nothing is asked.
 

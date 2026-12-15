@@ -901,8 +901,6 @@
   "Skip": "Passer",
   "Add a comment…": "Ajouter un commentaire…",
   "Into {0}": "Dans {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "Ce niveau n’a pas de commentaires. Sélectionnez un objet et appuyez sur C pour le commenter.",
-  "Comment on Selection (C)": "Commenter la sélection (C)",
   "Open Comment Files Directly": "Ouvrir directement les fichiers de commentaires",
   "Comment files": "Fichiers de commentaires",
   "Comments on {0}.": "Commentaires sur {0}.",
@@ -1030,5 +1028,10 @@
   "Comment layers": "Calques de commentaires",
   "Sketch tools": "Outils de croquis",
   "Select a comment or draw first to erase.": "Sélectionnez un commentaire ou dessinez d’abord pour gommer.",
-  "Done": "Terminé"
+  "Done": "Terminé",
+  "This level has no comments. Select an object and click + to comment on it.": "Ce niveau ne contient aucun commentaire. Sélectionnez un objet et cliquez sur + pour le commenter.",
+  "B: Sketch pen. X: Sketch eraser.": "B : Crayon de croquis. X : Gomme de croquis.",
+  "The local viewer server is not reachable. Restart it before saving.": "Le serveur local de la visionneuse est inaccessible. Redémarrez-le avant d’enregistrer.",
+  "Sketch pen (B)": "Crayon de croquis (B)",
+  "Sketch eraser (X)": "Gomme de croquis (X)"
 }

@@ -901,8 +901,6 @@
   "Skip": "건너뛰기",
   "Add a comment…": "댓글 추가…",
   "Into {0}": "저장 위치: {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "이 레벨에는 댓글이 없습니다. 객체를 선택하고 C를 눌러 댓글을 다세요.",
-  "Comment on Selection (C)": "선택 항목에 댓글 (C)",
   "Open Comment Files Directly": "코멘트 파일 바로 열기",
   "Comment files": "코멘트 파일",
   "Comments on {0}.": "{0}에 대한 코멘트입니다.",
@@ -1030,5 +1028,10 @@
   "Comment layers": "댓글 레이어",
   "Sketch tools": "스케치 도구",
   "Select a comment or draw first to erase.": "지우려면 먼저 댓글을 선택하거나 그리세요.",
-  "Done": "완료"
+  "Done": "완료",
+  "This level has no comments. Select an object and click + to comment on it.": "이 계층에는 댓글이 없습니다. 객체를 선택하고 +를 눌러 댓글을 작성하세요.",
+  "B: Sketch pen. X: Sketch eraser.": "B: 스케치 펜. X: 스케치 지우개.",
+  "The local viewer server is not reachable. Restart it before saving.": "로컬 뷰어 서버에 연결할 수 없습니다. 저장하기 전에 서버를 다시 시작하세요.",
+  "Sketch pen (B)": "스케치 펜 (B)",
+  "Sketch eraser (X)": "스케치 지우개 (X)"
 }

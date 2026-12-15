@@ -1,5 +1,6 @@
 // Each open thread has its own card. Keep only positions and stacking order for
 // other levels, and reconstruct their cards from the latest reading on return.
+import { pickSketch } from "./comment-sketch.js";
 import { addComment } from "./comment-actions.js";
 import { closeMenu, composerCard, isSaveKey, newDraft, threadCard } from "./comment-card.js";
 import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
@@ -197,16 +198,22 @@ function renderThread(thread, saved) {
   }
 }
 
-function openThread(id, fromPanel = false) {
-  if (cards.has(id)) return raise(id);
-  const thread = shownThreads(doc?.levels[current]).find((t) => t.root.id === id);
+function openThread({ thread: id, threadFile, fromPanel, commentId, fileIndex }) {
+  const thread = shownThreads(doc?.levels[current]).find((t) => t.root.id === id
+    && (threadFile === undefined || String(t.root.file_index ?? "") === threadFile));
   if (!thread) return;
-  if (!positions.has(scope)) positions.set(scope, new Map());
-  const saved = { file: thread.root.file, scroll: 0 };
-  positions.get(scope).set(id, saved);
-  renderThread(thread, saved);
+  if (cards.has(id) && positions.get(scope)?.get(id)?.file !== thread.root.file) close(id, false);
+  const existing = cards.has(id);
+  if (!existing) {
+    if (!positions.has(scope)) positions.set(scope, new Map());
+    const saved = { file: thread.root.file, scroll: 0 };
+    positions.get(scope).set(id, saved);
+    renderThread(thread, saved);
+  }
   raise(id);
-  if (!fromPanel && !panelOpen()) cards.get(id).querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
+  // Pick after the panel has selected the anchor. Keep B and X on the canvas.
+  if (pickSketch(thread, commentId, fileIndex ? Number(fileIndex) : null)) canvas.focus({ preventScroll: true });
+  else if (!existing && !fromPanel && !panelOpen()) cards.get(id).querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
 }
 
 function openNew(about, object) {
@@ -272,7 +279,7 @@ window.addEventListener("comment-compose", (e) => {
   if (panelOpen()) window.dispatchEvent(new CustomEvent("comment-compose-panel", { detail: e.detail }));
   else openNew(e.detail.about, e.detail.object);
 });
-window.addEventListener("comment-mark-clicked", (e) => openThread(e.detail.thread, e.detail.fromPanel));
+window.addEventListener("comment-mark-clicked", (e) => openThread(e.detail));
 window.addEventListener("viewer-level", refresh);
 window.addEventListener("language-changed", refresh);
 window.addEventListener("comments-changed", refresh);

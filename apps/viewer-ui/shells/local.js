@@ -15,13 +15,22 @@ import { machineShell } from "./machine.js";
 import { chooseOnServer } from "../server-files.js";
 import { inform } from "../dialog.js";
 
+async function localFetch(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(m("The local viewer server is not reachable. Restart it before saving."), { cause: error });
+  }
+}
+
 /**
  * The program's own API, as the page of the program may call it: with the header it asks of every request that does
  * anything (the key of the session goes with every request: local-key.js). `body` is sent as JSON, `bytes` as they are.
  */
 async function api(path, { method = "GET", body, bytes } = {}) {
   const type = bytes !== undefined ? "application/octet-stream" : body !== undefined ? "application/json" : null;
-  const response = await fetch(new URL(path, location.href), {
+  const response = await localFetch(new URL(path, location.href), {
     method: bytes !== undefined ? "POST" : method,
     cache: "no-store",
     credentials: "same-origin",
@@ -47,7 +56,7 @@ const address = (path) => new URL(`f${encodePath(path)}`, location.href).href;
  * why, 404 when the file is not there and 403 when it is not below an allowed folder.
  */
 async function file(path, again) {
-  const response = await fetch(address(path), { cache: again ? "reload" : "no-store", credentials: "same-origin" });
+  const response = await localFetch(address(path), { cache: again ? "reload" : "no-store", credentials: "same-origin" });
   if (response.ok) {
     const real = response.headers.get("X-RNL-Path");
     return { bytes: await response.arrayBuffer(), ...(real ? { path: decodeURIComponent(real) } : {}) };
@@ -58,7 +67,7 @@ async function file(path, again) {
 
 /** `text` as bytes in the encoding of the file of the machine at `path`, as Save writes it. */
 async function encodeLike(path, text) {
-  const response = await fetch(new URL("api/encode-like", location.href), {
+  const response = await localFetch(new URL("api/encode-like", location.href), {
     method: "POST", cache: "no-store", credentials: "same-origin",
     headers: { "X-RNL": "1", "Content-Type": "application/json" }, body: JSON.stringify({ path, text }),
   });

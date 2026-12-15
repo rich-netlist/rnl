@@ -510,6 +510,26 @@ test("an agent's first comment waits for a folder refresh that supersedes the fi
   }
 });
 
+test("an unreachable local server leaves the draft available for another save", async ({ page }) => {
+  const file = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(file, "utf8");
+  await open(page);
+  await page.evaluate(async () => {
+    const { setText, textOf } = await import("./edits.js");
+    setText("top.sp", textOf("top.sp").replace("R1 a b 1k", "R1 a b 2k"));
+    await (await import("./open.js")).applyEdits();
+  });
+  await page.route("**/api/save", route => route.abort("failed"), { times: 1 });
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("The local viewer server is not reachable. Restart it before saving.");
+  expect(readFileSync(file, "utf8")).toBe(original);
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toContain("top.sp");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain("R1 a b 2k");
+});
+
 test("preview comments keep applied edits and the original Save conflict check", async ({ page }) => {
   const file = join(work, "proj", "sim", "top.sp");
   const original = readFileSync(file, "utf8");
@@ -522,7 +542,7 @@ test("preview comments keep applied edits and the original Save conflict check",
   await page.keyboard.press("F9");
   await expect(page.locator("#preview-badge")).toBeVisible();
   await page.evaluate(() => window.viewer.command("panel-hide"));
-  await page.keyboard.press("c");
+  await page.evaluate(() => window.viewer.command("comment-selection"));
   const composer = page.locator("#comment-float .composer");
   await composer.getByRole("button", { name: "Skip" }).click();
   await expect(composer.locator(".comment-target-label")).toHaveText("Into top.sp (unsaved)");

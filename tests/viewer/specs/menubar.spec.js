@@ -84,7 +84,7 @@ test.describe("on the web", () => {
           "", "Download FileCtrl+S", "Download Project...", "Download Manifest...", "Export Image", "Export SVG...", "Export PNG...",
         ],
       },
-      { title: "Edit", letter: "E", items: ["Edit TextCtrl+Q", "Apply and Exit EditingCtrl+Enter", "Discard ChangesCtrl+Shift+Backspace", "Find in Netlist...Ctrl+F", "", "Open SubcircuitE", "Open Subcircuit in New WindowShift+E", "Up to Parent LevelCtrl+E", "Subcircuit Parameters...", "", "Comment on Selection...C", "Comment with a RectangleR", "Comment with an ArrowA", "Comment with a PointP"] },
+      { title: "Edit", letter: "E", items: ["Edit TextCtrl+Q", "Apply and Exit EditingCtrl+Enter", "Discard ChangesCtrl+Shift+Backspace", "Find in Netlist...Ctrl+F", "", "Open SubcircuitE", "Open Subcircuit in New WindowShift+E", "Up to Parent LevelCtrl+E", "Subcircuit Parameters...", "", "Comment on Selection...", "Comment with a RectangleR", "Comment with an ArrowA", "Comment with a PointP"] },
       {
         title: "View",
         letter: "V",

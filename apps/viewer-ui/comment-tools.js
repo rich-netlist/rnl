@@ -229,13 +229,13 @@ function renderSketchToolbar() {
   setAttr(sketchBar, "aria-label", m("Sketch tools"));
   setAttr(barRefs.swatchesWrap, "aria-label", m("Sketch layer"));
 
-  setAttr(barRefs.pen, "title", m("Sketch pen"));
+  setAttr(barRefs.pen, "title", m("Sketch pen (B)"));
   setAttr(barRefs.pen, "aria-label", m("Sketch pen"));
   barRefs.pen.setAttribute("aria-pressed", String(tool === "pen"));
   barRefs.pen.disabled = state.saving || state.incomplete;
 
   const eraserBlocked = !state.canErase;
-  const eraserTitle = eraserBlocked ? m("Select a comment or draw first to erase.") : m("Sketch eraser");
+  const eraserTitle = eraserBlocked ? m("Select a comment or draw first to erase.") : m("Sketch eraser (X)");
   setAttr(barRefs.eraser, "title", eraserTitle);
   setAttr(barRefs.eraser, "aria-label", m("Sketch eraser"));
   barRefs.eraser.setAttribute("aria-pressed", String(tool === "eraser"));
@@ -625,7 +625,9 @@ for (const type of ["click", "dblclick"]) {
 }
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && tool) {
+  if (e.key === "Escape" && (tool || sketchState().mode === "selected")) {
+    if (!tool && e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (sketchState().mode === "selected") cancelSketch();
     e.preventDefault();
     e.stopImmediatePropagation();
     stopTool();

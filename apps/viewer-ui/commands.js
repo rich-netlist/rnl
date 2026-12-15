@@ -225,6 +225,7 @@ export function runCommand(id, options = {}) {
     case "shortcuts": inform({ title: m("Keyboard Shortcuts"), paragraphs: [
       m`${m`${m("1: Library. 2: Netlist. 3: Hierarchy. 4: Symbol. 5: Usage. 6: Not drawn.")}${m(" 7: Solve.")}${m(" 8: Comments.")}`}${m(" These keys also expand a collapsed side panel; they do not run while typing.")}`,
       m("Ctrl+R: Show Usages. Shift+R: Show Current Directions. F5: Reload the netlist."),
+      m("B: Sketch pen. X: Sketch eraser."),
       m("G: Show Grid. L: Show Flylines. N: Show Net Names. These keys do not run while typing."),
       m("E or Enter: Open Subcircuit. Ctrl+E or Backspace: Up to Parent Level."),
       m("Shift+E or Shift+Enter: Open Subcircuit in New Window. Hold Shift during any circuit navigation to open its target in a new window."),
@@ -485,7 +486,7 @@ document.addEventListener("keydown", (e) => {
   if (e.shiftKey && ctrl && e.key.toLowerCase() === "e") id = "ascend";
   if (id) {
     e.preventDefault();
-    if (id === "toggle-minimal" && e.repeat) return;
+    if (e.repeat && ["toggle-minimal", "comment-pen", "comment-eraser"].includes(id)) return;
     note(e, `ran ${id}`);
     command(id, { newWindow: e.shiftKey });
   } else {

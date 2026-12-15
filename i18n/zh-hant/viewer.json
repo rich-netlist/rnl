@@ -901,8 +901,6 @@
   "Skip": "略過",
   "Add a comment…": "新增評論…",
   "Into {0}": "寫入 {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "本層還沒有評論。選取一個物件，按 C 即可評論。",
-  "Comment on Selection (C)": "評論所選物件 (C)",
   "Open Comment Files Directly": "直接開啟評論檔案",
   "Comment files": "評論檔案",
   "Comments on {0}.": "關於 {0} 的評論。",
@@ -1030,5 +1028,10 @@
   "Comment layers": "評論圖層",
   "Sketch tools": "手繪工具",
   "Select a comment or draw first to erase.": "請先選取評論或開始繪製後再擦除。",
-  "Done": "完成"
+  "Done": "完成",
+  "This level has no comments. Select an object and click + to comment on it.": "本層尚無評論。選取物件後，按一下 + 即可評論。",
+  "B: Sketch pen. X: Sketch eraser.": "B：手繪筆。X：手繪橡皮擦。",
+  "The local viewer server is not reachable. Restart it before saving.": "無法連線至本機檢視器伺服器。請先重新啟動伺服器再儲存。",
+  "Sketch pen (B)": "手繪筆 (B)",
+  "Sketch eraser (X)": "手繪橡皮擦 (X)"
 }

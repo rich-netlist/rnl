@@ -90,6 +90,7 @@ export function selectSketch(c) {
   const key = levelKey();
   const old = drafts.get(key);
   if (stroke || old?.editing || locked()) return false;
+  if (!c && !old) return true;
   if (c) {
     if (!c.id || !level()?.comments?.includes(c) || !pathOf(c) || !visible(c)) return false;
     const next = draft(c);
@@ -98,6 +99,17 @@ export function selectSketch(c) {
   } else drafts.delete(key);
   changed();
   return true;
+}
+
+// A mark or list entry identifies an exact record. A badge represents the
+// whole thread, so prefer its visible root or a single unambiguous sketch.
+export function pickSketch(thread, commentId, fileIndex) {
+  const ink = thread.comments.filter((c) => c.marks.some((mark) => mark.kind === "LINE" || mark.kind === "BEZIER"));
+  const c = commentId !== undefined ? ink.find((item) => item.id === commentId && item.file_index === fileIndex)
+    : ink.includes(thread.root) ? thread.root : ink.length === 1 ? ink[0] : null;
+  if (shell?.editComments && c?.id && c.incomplete !== true && c.origin && selectSketch(c)) return true;
+  selectSketch(null);
+  return false;
 }
 
 export function beginStroke(kind = "pen") {

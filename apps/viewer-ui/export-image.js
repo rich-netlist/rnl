@@ -377,7 +377,7 @@ async function fallbackCommentSvg(options) {
       windowBox = unionBox(windowBox, [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]]);
     }
   }
-  setSvgWindow(svg, growBox(windowBox, crop ? 4 * scale : 4));
+  setSvgWindow(svg, growBox(windowBox, crop ? 8 * scale : 4));
   svg.append(overlay);
   return svg;
 }

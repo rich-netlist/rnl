@@ -201,6 +201,16 @@ test("desktop fallback (without shell.commentSvg) exports committed comments wit
   expect(fbSvg).not.toContain("#2b8a3e");
   expect(fbSvg).not.toContain("sketch-toolbar");
   expect(viewBoxOf(fbSvg)[2]).toBeLessThan(fullVb[2] * 0.7);
+  const left = await page.evaluate(async () => {
+    const { doc, current } = await import("./state.js");
+    const { targetObject } = await import("./comments.js");
+    const { objectBox } = await import("./drawing.js");
+    const level = doc.levels[current];
+    const red = level.comments.find(c => c.id === "ink-red");
+    const anchor = objectBox(targetObject(doc, level.host, red.target));
+    return Math.min(red.bounds[0] * level.scale, anchor.x0) - 8 * level.scale;
+  });
+  expect(viewBoxOf(fbSvg)[0]).toBeCloseTo(left, 5);
 
   const fbPng = await countPixels(page, (await runExport(page, "export-png", {
     path: "fallback-blue.png", comments: true, layer: "blue",

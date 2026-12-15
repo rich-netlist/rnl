@@ -250,6 +250,7 @@ export function positionLink(id) {
 function badge(thread, place) {
   const g = svgElement("g", { class: thread.resolved ? "comment-badge resolved" : "comment-badge" });
   g.dataset.thread = thread.root.id ?? "";
+  g.dataset.threadFile = thread.root.file_index ?? "";
   g.dataset.layer = place.layer ?? layerKey(thread.comments[0].layer);
   g.append(svgElement("path", { d: BUBBLE }));
   const count = svgElement("text", { x: 0, y: -1.5, "text-anchor": "middle", "dominant-baseline": "central" });
@@ -301,7 +302,9 @@ export function paintCommentMarks(svg, view = null) {
         + (sketch.mode === "selected" && isSketchTarget(c) ? " sketch-selected" : "");
       const g = svgElement("g", { class: cls });
       g.dataset.comment = c.id ?? "";
+      g.dataset.fileIndex = c.file_index ?? "";
       g.dataset.thread = thread.root.id ?? "";
+      g.dataset.threadFile = thread.root.file_index ?? "";
       g.dataset.layer = layerKey(c.layer);
       for (const mark of c.marks) {
         for (const el of markElements(mark, c.origin, level.scale)) {

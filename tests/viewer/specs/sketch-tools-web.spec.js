@@ -521,3 +521,84 @@ for (const erased of [false, true]) {
     expect(await state()).toMatchObject({ mode: before.mode, marks: [], canUndo: before.canUndo, revision: before.revision });
   });
 }
+
+test("picking ink, its badge or its card edits the existing record and leaves drafts alone", async ({ page }) => {
+  await open(page, overlapping);
+  const state = () => page.evaluate(() => window.sketch.sketchState());
+  const toolbar = page.locator("#sketch-toolbar");
+  const pick = page.locator('#comments-list [data-comment="target"] .comment-text');
+  await pick.click();
+  expect(await state()).toMatchObject({ mode: "selected", exactSelection: { id: "target" }, layer: "red", canErase: true });
+  await expect(toolbar.locator('[data-sketch-layer="red"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(toolbar.locator('[data-sketch-tool="eraser"]')).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(toolbar).toBeHidden();
+  await page.locator('.comment-float[data-thread="target"] .comment-close').click();
+  await page.locator('#canvas .comment-badge[data-thread="target"]').click();
+  expect((await state()).mode).toBe("selected");
+  await toolbar.locator('[data-sketch-action="cancel"]').click();
+  await expect(toolbar).toBeHidden();
+  await pick.click();
+  await page.locator("#canvas").click({ position: { x: 9, y: 12 } });
+  await expect(toolbar).toBeHidden();
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+  await pick.click();
+  await page.keyboard.press("b");
+  await dispatchStroke(page, [[3, -2], [4, -2]]);
+  expect(await state()).toMatchObject({ mode: "edit", exactSelection: { id: "target" } });
+  await page.locator('#comments-list [data-comment="keep"] .comment-text').click();
+  expect((await state()).exactSelection.id).toBe("target");
+  await toolbar.locator('[data-sketch-layer="green"]').click();
+  await toolbar.locator('[data-sketch-action="finish"]').click();
+  await expect.poll(async () => (await state()).mode).toBe("idle");
+  const records = await page.evaluate(() => window.viewer.doc.levels[0].comments);
+  expect(records).toHaveLength(2);
+  const edited = records.find(c => c.id === "target");
+  expect(edited.layer).toBe("green");
+  expect(edited.marks).toHaveLength(4);
+});
+
+test("a stroke hit selects the exact reply and X erases only its segments", async ({ page }) => {
+  const text = simple.replace(".end", `* @RNL(type="comment", id="root", text="root") { @LINE {(0,1) (5,1)} }
+* @RNL(type="comment", id="blue", reply="root", text="reply", layer="blue") { @LINE {(8,1) (11,1) (14,1)} }
+* @RNL(type="comment", id="words", text="plain") {}
+.end`);
+  await open(page, text);
+  const state = () => page.evaluate(() => window.sketch.sketchState());
+  const p = await screenAt(page, 10, 1);
+  await page.mouse.move(p.x, p.y);
+  expect((await state()).mode).toBe("idle");
+  await page.mouse.click(p.x, p.y);
+  expect(await state()).toMatchObject({ mode: "selected", exactSelection: { id: "blue" }, canErase: true });
+  await page.locator('#comments-list [data-comment="words"] .comment-text').click();
+  expect(await state()).toMatchObject({ mode: "idle", canErase: false });
+  await page.locator('#comments-list [data-comment="blue"] .comment-text').click();
+  await page.keyboard.press("x");
+  await dispatchStroke(page, [[10, 1]]);
+  expect((await state()).marks[0].points).toEqual([[11, 1], [14, 1]]);
+  await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+  await expect.poll(async () => (await state()).mode).toBe("idle");
+  const records = await page.evaluate(() => window.viewer.doc.levels[0].comments);
+  expect(records.find(c => c.id === "root").marks[0].points).toEqual([[0, 1], [5, 1]]);
+  expect(records.find(c => c.id === "blue").marks[0].points).toEqual([[11, 1], [14, 1]]);
+});
+
+test("the canvas keeps keyboard focus for ink, and picking a device leaves it clean", async ({ page }) => {
+  await open(page, overlapping);
+  await page.evaluate(() => window.viewer.command("panel-hide"));
+  const badge = page.locator('#canvas .comment-badge[data-thread="target"]');
+  await badge.click();
+  await expect(page.locator("#canvas")).toBeFocused();
+  await page.keyboard.press("b");
+  await expect(page.locator("#canvas")).toHaveClass(/sketch-pen/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#sketch-toolbar")).toBeHidden();
+  await badge.click();
+  const p = await screenAt(page, 0, 0);
+  await page.mouse.click(p.x, p.y);
+  await expect(page.locator("#selection b")).toHaveText("R1");
+  await expect(page.locator("#sketch-toolbar")).toBeHidden();
+  await page.keyboard.press("b");
+  await dispatchStroke(page, [[3, 1], [4, 1]]);
+  expect(await page.evaluate(() => window.sketch.sketchState())).toMatchObject({ mode: "new", exactSelection: null });
+});

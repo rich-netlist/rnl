@@ -79,7 +79,7 @@ export function renderComments() {
   if (!threads.length && !list.firstChild) {
     const empty = document.createElement("p");
     empty.className = "comments-empty";
-    setText(empty, !all.length ? m("This level has no comments. Select an object and press C to comment on it.")
+    setText(empty, !all.length ? m("This level has no comments. Select an object and click + to comment on it.")
       : filtered ? m("No comment matches.") : threadStatus() === "open" ? m("Every thread of this level is resolved.") : m("No comment matches."));
     list.append(empty);
     return;
@@ -143,7 +143,7 @@ function card(thread, level) {
   el.addEventListener("pointerleave", () => focusCommentMarks(null));
   el.addEventListener("click", (e) => {
     if (e.target.closest("button, a, textarea, input, .comment-box")) return;
-    pick(thread, level);
+    pick(thread, level, e.target.closest(".comment-entry")?.dataset);
   });
   el.addEventListener("keydown", (e) => {
     if (e.target !== el) return;
@@ -156,9 +156,13 @@ function card(thread, level) {
 }
 
 /** Pick a thread: open its card, select what it is about, and bring its marks into view, or else the object. */
-function pick(thread, level) {
+function pick(thread, level, entry) {
   const id = thread.root.id;
-  const show = () => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: id, fromPanel: true } }));
+  const detail = {
+    thread: id, threadFile: String(thread.root.file_index ?? ""), fromPanel: true,
+    commentId: entry?.comment, fileIndex: entry?.fileIndex,
+  };
+  const show = () => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail }));
   if (commentCardOpen(id)) return show();
   const target = targetObject(doc, level.host, thread.target);
   if (target !== null) select(target, "list");

@@ -901,8 +901,6 @@
   "Skip": "Überspringen",
   "Add a comment…": "Kommentar hinzufügen…",
   "Into {0}": "In {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "Diese Ebene hat keine Kommentare. Wählen Sie ein Objekt aus und drücken Sie C, um es zu kommentieren.",
-  "Comment on Selection (C)": "Kommentar zur Auswahl (C)",
   "Open Comment Files Directly": "Kommentardateien direkt öffnen",
   "Comment files": "Kommentardateien",
   "Comments on {0}.": "Kommentare zu {0}.",
@@ -1030,5 +1028,10 @@
   "Comment layers": "Kommentarebenen",
   "Sketch tools": "Skizzenwerkzeuge",
   "Select a comment or draw first to erase.": "Zuerst einen Kommentar auswählen oder zeichnen, um zu radieren.",
-  "Done": "Fertig"
+  "Done": "Fertig",
+  "This level has no comments. Select an object and click + to comment on it.": "Auf dieser Ebene gibt es keine Kommentare. Zum Kommentieren ein Objekt auswählen und auf + klicken.",
+  "B: Sketch pen. X: Sketch eraser.": "B: Freihandstift. X: Freihandradierer.",
+  "The local viewer server is not reachable. Restart it before saving.": "Der lokale Viewer-Server ist nicht erreichbar. Starten Sie ihn vor dem Speichern neu.",
+  "Sketch pen (B)": "Freihandstift (B)",
+  "Sketch eraser (X)": "Freihandradierer (X)"
 }

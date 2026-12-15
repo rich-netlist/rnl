@@ -17,6 +17,7 @@ import { boxAt, hitsAt, nameOf, objectsOf } from "./hits.js";
 import { hideTip, hoverNamesOn, hoverRolesOn, showTip } from "./hover.js";
 import { roleNote } from "./usage-table.js";
 import { closePicker, openPicker } from "./picker.js";
+import { selectSketch } from "./comment-sketch.js";
 import { clearSelection, select } from "./selection.js";
 import { canOpen, descend, updatePath } from "./subcircuits.js";
 import { hideParams, updateParams } from "./params.js";
@@ -466,11 +467,13 @@ export function objectBox(k) {
 /** A click, or a tap, at the event's point: select what is there, or ask which, or clear the selection. */
 function clickAt(e) {
   // a comment's badge or mark (comment-marks.js): its thread opens
-  const thread = document.elementFromPoint(e.clientX, e.clientY)?.closest(".comment-marks [data-thread]")?.dataset.thread;
-  if (thread) {
-    window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread } }));
+  const mark = document.elementFromPoint(e.clientX, e.clientY)?.closest(".comment-marks [data-thread]")?.dataset;
+  if (mark?.thread) {
+    const detail = { thread: mark.thread, threadFile: mark.threadFile, commentId: mark.comment, fileIndex: mark.fileIndex };
+    window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail }));
     return;
   }
+  selectSketch(null);
   const { hits, blocked } = hitsAt(doc && doc.levels[current], view, canvasPoint(e), { flylines: flylinesShown() });
   const objects = hits.length ? objectsOf(hits) : !blocked ? usagesAt(canvasPoint(e)) : [];
   if (e.shiftKey && objects.some((o) => canOpen(o))) return; // Shift-double-click leaves this viewer unchanged

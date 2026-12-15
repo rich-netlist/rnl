@@ -86,3 +86,38 @@ test("in a text box only keys with Ctrl count", async ({ page, viewer }) => {
   await page.keyboard.press("Control+B");
   await expect(page.locator("#sidebar")).toBeHidden();
 });
+
+test("B and X toggle sketch tools only outside text controls and C no longer composes", async ({ page }) => {
+  const canvas = page.locator("#canvas");
+  const tool = () => page.evaluate(async () => (await import("./comment-tools.js")).commentTool());
+  await page.keyboard.press("c");
+  await expect(page.locator(".composer")).toHaveCount(0);
+  await page.keyboard.press("b");
+  await expect(canvas).toHaveClass(/sketch-pen/);
+  await page.keyboard.press("b");
+  expect(await tool()).toBeNull();
+  await page.keyboard.press("x");
+  await expect(canvas).toHaveClass(/sketch-eraser/);
+  await page.keyboard.press("x");
+  expect(await tool()).toBeNull();
+  const hidden = () => page.locator("#app").evaluate(el => el.classList.contains("sidebar-hidden"));
+  const before = await hidden();
+  await page.keyboard.press("Control+b");
+  expect(await hidden()).toBe(!before);
+  expect(await tool()).toBeNull();
+  await page.keyboard.press("Control+b");
+  for (const tag of ["input", "textarea", "div"]) {
+    await page.evaluate(tag => {
+      const el = document.createElement(tag);
+      if (tag === "div") el.contentEditable = "true";
+      document.body.append(el);
+      el.focus();
+    }, tag);
+    await page.keyboard.type("bx");
+    expect(await tool()).toBeNull();
+    expect(await page.evaluate(() => document.activeElement.value ?? document.activeElement.textContent)).toBe("bx");
+  }
+  await page.evaluate(() => window.viewer.command("shortcuts"));
+  await expect(page.getByRole("dialog")).toContainText("B: Sketch pen. X: Sketch eraser.");
+  await expect(page.getByRole("dialog")).not.toContainText("Comment on Selection");
+});

@@ -21,12 +21,12 @@ async function openClosed(page, viewer, platform) {
 
 for (const platform of ["desktop", "web"]) {
   test.describe(`on the ${platform}`, () => {
-    test("C with the panel closed opens a card beside the selection, not modal; the first time it asks for a name, which Skip leaves out", async ({ page, viewer }) => {
+    test("Comment on Selection with the panel closed opens a card beside the selection, not modal; the first time it asks for a name, which Skip leaves out", async ({ page, viewer }) => {
       await openClosed(page, viewer, platform);
       // The centre now opens the badge. Click the exposed part of the symbol beside it.
       const right = await viewer.point(122, 0);
       await page.mouse.click(right.x, right.y);
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await expect(float(page)).toBeVisible();
       await expect(float(page)).toHaveAttribute("aria-modal", "false");
       await expect(page.locator("dialog[open]")).toHaveCount(0);
@@ -50,14 +50,14 @@ for (const platform of ["desktop", "web"]) {
       await expect.poll(() => ops(viewer)).toEqual([{ op: "add-comment", anchor: "#R2", text: "first line\nsecond line" }]);
       await page.keyboard.press("Escape");
       await viewer.click("R1");
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await expect(float(page).locator(".comment-name-prompt")).toHaveCount(0);
     });
 
     test("the name given in the question is written with the comment and kept in the panel; Escape and × close the card", async ({ page, viewer }) => {
       await openClosed(page, viewer, platform);
       await page.locator("#canvas").click({ position: { x: 5, y: 5 } });
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await expect(float(page).locator(".comment-anchor")).toHaveText("This level");
       await float(page).getByRole("textbox", { name: "Your name" }).fill("reviewer two");
       await float(page).getByRole("button", { name: "Save" }).click();
@@ -69,11 +69,11 @@ for (const platform of ["desktop", "web"]) {
       await expect(page.locator("#comments-name")).toHaveValue("reviewer two");
       await page.evaluate(() => window.viewer.command("panel-hide"));
       // Escape closes the card, and × does
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await expect(words(page)).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(float(page)).toBeHidden();
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await float(page).getByRole("button", { name: "Close" }).click();
       await expect(float(page)).toBeHidden();
     });
@@ -111,11 +111,11 @@ for (const platform of ["desktop", "web"]) {
       await expect(page.locator('#canvas .comment-badge.resolved[data-thread="c1"] text')).toHaveText("3");
     });
 
-    test("with the panel open, C puts the new comment's card at the top of the list, and a badge picks its card there", async ({ page, viewer }) => {
+    test("with the panel open, Comment on Selection puts the new comment's card at the top of the list, and a badge picks its card there", async ({ page, viewer }) => {
       await viewer.open("comments-04", { platform });
       await page.evaluate(() => window.viewer.command("panel-comments"));
       await viewer.click("R1");
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await expect(float(page)).toBeHidden();
       const composer = page.locator("#comments-list .comment-card.composer");
       await expect(composer).toHaveCount(1);
@@ -127,7 +127,7 @@ for (const platform of ["desktop", "web"]) {
       await page.locator('#canvas .comment-badge[data-thread="c4"]').click();
       await expect(float(page)).toBeVisible();
       await expect(page.locator('#comments-list .comment-card.open[data-thread="c4"]')).toHaveCount(1);
-      // the bar's button asks as C does
+      // the bar's button asks as the menu does
       await page.locator("#comments-new").click();
       await expect(composer).toHaveCount(1);
     });
@@ -137,7 +137,7 @@ for (const platform of ["desktop", "web"]) {
       await page.evaluate(() => {
         window.fakeShell.commentFail = { message: "RNL8411 writeback-comment-refused: no", code: "RNL8411", diagnosticName: "writeback-comment-refused" };
       });
-      await page.keyboard.press("c");
+      await page.evaluate(() => window.viewer.command("comment-selection"));
       await float(page).getByRole("button", { name: "Skip" }).click();
       await words(page).fill("kept words");
       await words(page).press("Control+Enter");
@@ -207,7 +207,7 @@ test("in a narrow window the card is a sheet at the foot of the drawing, still n
   await page.setViewportSize({ width: 420, height: 760 });
   await viewer.open("comments-04", { platform: "web" });
   await page.evaluate(() => window.viewer.command("panel-hide"));
-  await page.keyboard.press("c");
+  await page.evaluate(() => window.viewer.command("comment-selection"));
   await expect(float(page)).toHaveClass(/\bsheet\b/);
   const sheet = await float(page).boundingBox();
   const canvas = await page.locator("#canvas").boundingBox();

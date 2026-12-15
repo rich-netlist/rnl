@@ -300,6 +300,8 @@ R1 a`);
   await open(page, input);
   const row = (await list(page, { id: "long" })).result.comments[0];
   expect(row).toMatchObject({ incomplete: true, mark_count: 1 });
+  await page.locator('#comments-list [data-comment="long"] .comment-text').click();
+  expect(await state(page)).toMatchObject({ mode: "idle", canErase: false });
   await page.locator('#comments-list [data-comment="long"] .comment-more-button').click();
   await page.locator(".comment-menu").getByText("Sketch…").click();
   await expect(page.locator(".comment-sketch .comment-error")).toContainText("Edit the source file");

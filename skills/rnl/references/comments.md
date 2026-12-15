@@ -90,7 +90,7 @@ The desktop, local, web and VS Code viewers show and edit the current circuit's 
 
 - **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. Normal image exports omit marks.
 - **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
-- **A new comment.** Edit › Comment on Selection (key C) writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it.
+- **A new comment.** Edit › Comment on Selection or the **+** button in Comments writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it.
 - **The name** a person's comments go with is set in the panel, *Commenting as*; left empty, their comments have no `by`.
 
 **When posting a comment**, check its target. Outside a solve preview the desktop, local and VS Code viewers can write a clean, writable file immediately. With unsaved edits or a web download, check the draft and save it explicitly.
@@ -120,7 +120,7 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
 
 ### Sketches and agent inspection
 
-In viewers with the pen enabled, the first stroke starts a private draft. Add optional words in Comments and use **Finish** once for the sketch. **Sketch…** on an individual record selects it for further drawing. The eraser acts only within that selection or draft. It removes whole touched segments, keeping the remaining vertices and Bézier control points. Undo or add words if the last stroke is gone. Deletion is separate. Finish or cancel drafts before closing the viewer.
+In viewers with the pen enabled, the first stroke starts a private draft. Add optional words in Comments and use **Finish** once for the sketch. Click a stroke, its badge or its entry in Comments to select an editable sketch. Press **B** to draw or **X** to erase. **Sketch…** also selects an individual record. Press **Esc** before making changes to leave the selection and start a separate sketch. The eraser acts only within that selection or draft. It removes whole touched segments, keeping the remaining vertices and Bézier control points. Undo or add words if the last stroke is gone. Deletion is separate. Finish or cancel drafts before closing the viewer.
 
 ```js
 await window.rnlViewer.run("list-comments", { offset: 0, limit: 20 });

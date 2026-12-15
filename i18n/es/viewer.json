@@ -901,8 +901,6 @@
   "Skip": "Omitir",
   "Add a comment…": "Añadir un comentario…",
   "Into {0}": "En {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "Este nivel no tiene comentarios. Seleccione un objeto y pulse C para comentarlo.",
-  "Comment on Selection (C)": "Comentar la selección (C)",
   "Open Comment Files Directly": "Abrir directamente los archivos de comentarios",
   "Comment files": "Archivos de comentarios",
   "Comments on {0}.": "Comentarios sobre {0}.",
@@ -1030,5 +1028,10 @@
   "Comment layers": "Capas de comentarios",
   "Sketch tools": "Herramientas de boceto",
   "Select a comment or draw first to erase.": "Selecciona un comentario o dibuja primero para borrar.",
-  "Done": "Listo"
+  "Done": "Listo",
+  "This level has no comments. Select an object and click + to comment on it.": "Este nivel no tiene comentarios. Selecciona un objeto y pulsa + para comentarlo.",
+  "B: Sketch pen. X: Sketch eraser.": "B: Lápiz de boceto. X: Borrador de boceto.",
+  "The local viewer server is not reachable. Restart it before saving.": "El servidor local del visor no está disponible. Reinícialo antes de guardar.",
+  "Sketch pen (B)": "Lápiz de boceto (B)",
+  "Sketch eraser (X)": "Borrador de boceto (X)"
 }

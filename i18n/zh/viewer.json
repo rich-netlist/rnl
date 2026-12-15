@@ -902,8 +902,6 @@
   "Skip": "跳过",
   "Add a comment…": "添加评论…",
   "Into {0}": "写入 {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "本层还没有评论。选中一个对象，按 C 即可评论。",
-  "Comment on Selection (C)": "评论所选对象 (C)",
   "Open Comment Files Directly": "直接打开评论文件",
   "Comment files": "评论文件",
   "Comments on {0}.": "关于 {0} 的评论。",
@@ -1030,5 +1028,10 @@
   "Comment layers": "评论图层",
   "Sketch tools": "手绘工具",
   "Select a comment or draw first to erase.": "请先选中评论或开始绘制后再擦除。",
-  "Done": "完成"
+  "Done": "完成",
+  "This level has no comments. Select an object and click + to comment on it.": "本层还没有评论。选中对象后，点击 + 即可评论。",
+  "B: Sketch pen. X: Sketch eraser.": "B：手绘笔。X：手绘橡皮。",
+  "The local viewer server is not reachable. Restart it before saving.": "无法连接本地查看器服务器。请先重启服务器再保存。",
+  "Sketch pen (B)": "手绘笔 (B)",
+  "Sketch eraser (X)": "手绘橡皮 (X)"
 }
