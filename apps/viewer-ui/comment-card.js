@@ -323,14 +323,15 @@ function aboutLine(thread) {
   return line;
 }
 
-/** The hints of a thread: an anchor with no position, a reply to a comment not on this level. */
+/** The hints of a thread: an anchor with no position, a missing or ambiguous reply target. */
 function hints(thread) {
   const root = thread.root;
   const out = [];
   if (root.anchor !== null && root.target !== null && root.origin === null && thread.comments.some((c) => c.marks.length)) {
     out.push(m`${root.anchor} has no position yet, so the marks of this thread are not drawn.`);
   }
-  if (thread.orphan) out.push(m`It answers ${root.reply}, which is not on this level.`);
+  if (thread.ambiguous) out.push(m`It answers ${root.reply}, which matches more than one comment on this level.`);
+  else if (thread.orphan) out.push(m`It answers ${root.reply}, which is not on this level.`);
   return out.map((text) => {
     const note = document.createElement("div");
     note.className = "comment-hint";

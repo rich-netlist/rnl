@@ -855,6 +855,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "另有 {0} 个线程未列出：面板最多列出 {1} 个。",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 个标记未绘制：每个层级最多绘制 {1} 个。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} 还没有位置，因此不绘制此线程的标记。",
+  "It answers {0}, which matches more than one comment on this level.": "本层有多条评论的 ID 为 {0}，无法确定回复对象。",
   "It answers {0}, which is not on this level.": "它回复的 {0} 不在此层级上。",
   "The document is being read. Try again once it is shown.": "正在读取文档，显示后再试。",
   "Save Comment Copy": "保存评论副本",

@@ -146,7 +146,11 @@ export function threadsOf(level) {
     const first = root(c);
     if (!threads.has(first)) {
       const target = first.target ?? (groups.has(first.anchor) ? first.anchor : null);
-      threads.set(first, { key: recordKey(first), root: first, target, comments: [], resolved: false, orphan: first.reply != null && !parent(first) });
+      const orphan = first.reply != null && !parent(first);
+      threads.set(first, {
+        key: recordKey(first), root: first, target, comments: [], resolved: false,
+        orphan, ambiguous: orphan && byId.has(first.reply),
+      });
     }
     const thread = threads.get(first);
     thread.comments.push(c);

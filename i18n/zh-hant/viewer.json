@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "另有 {0} 個討論串未列出：面板最多列出 {1} 個。",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 個標記未繪製：每個層級最多繪製 {1} 個。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} 還沒有位置，因此不繪製此討論串的標記。",
+  "It answers {0}, which matches more than one comment on this level.": "此層級有多則評論的 ID 為 {0}，無法確定回覆對象。",
   "It answers {0}, which is not on this level.": "它回覆的 {0} 不在此層級上。",
   "The document is being read. Try again once it is shown.": "正在讀取文件，顯示後再試。",
   "Save Comment Copy": "儲存評論副本",

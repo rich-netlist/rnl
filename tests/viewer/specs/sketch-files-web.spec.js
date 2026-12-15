@@ -431,7 +431,15 @@ R2 b 0 2k
   const b = page.locator('#comments-list [data-thread="r"]').filter({ hasText: "B root" });
   await expect(a).not.toContainText("B sketch");
   await expect(b).toContainText("B sketch");
-  await expect(page.locator('#comments-list [data-thread="unique"]')).toContainText("sidecar reply");
+  const unique = page.locator('#comments-list [data-thread="unique"]');
+  await expect(unique).toContainText("sidecar reply");
+  // The sidecar reply is visible here, but deleting the netlist record cannot remove it.
+  await unique.locator('[data-comment="unique"] .comment-more-button').click();
+  await page.locator(".comment-menu").getByText("Delete", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete the comment" });
+  await expect(dialog).toContainText("Its record is taken out of the file.");
+  await expect(dialog).not.toContainText("replies are deleted");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   const badges = page.locator('#canvas .comment-badge[data-thread="r"]');
   await expect(badges).toHaveCount(2);
   await badges.filter({ hasText: "A root" }).click();
@@ -461,13 +469,23 @@ R2 b 0 2k
 
 test("ambiguous external replies stay orphaned and missing file indices use file names", async ({ page }) => {
   await open(page);
-  const groups = await page.evaluate(() => {
-    const root = file => ({ id: "r", file, reply: null });
-    const reply = file => ({ id: "s", file, reply: "r" });
-    return window.comments.threadsOf({ comments: [root("a"), root("b"), reply("b"), reply("c")] })
-      .map(t => [t.root.file, t.comments.length, t.orphan]);
+  const groups = await page.evaluate(async () => {
+    const { threadCard } = await import("./comment-card.js");
+    const [sample] = window.viewer.doc.levels[0].comments;
+    const root = file => ({ ...sample, id: "r", file, file_index: null, reply: null });
+    const reply = (file, id) => ({ ...root(file), id: "s", reply: id });
+    const comments = [root("a"), root("b"), reply("b", "r"), reply("c", "r"), reply("d", "absent")];
+    return window.comments.threadsOf({ comments }).map(t => {
+      const card = threadCard(t, { open: false });
+      return [t.root.file, t.comments.length, t.orphan, t.ambiguous, card.querySelector(".comment-hint")?.textContent];
+    });
   });
-  expect(groups).toEqual([["a", 1, false], ["b", 2, false], ["c", 1, true]]);
+  expect(groups).toEqual([
+    ["a", 1, false, false, undefined],
+    ["b", 2, false, false, undefined],
+    ["c", 1, true, true, "It answers r, which matches more than one comment on this level."],
+    ["d", 1, true, false, "It answers absent, which is not on this level."],
+  ]);
 });
 
 test("publishing a floating comment opens its new sidecar thread", async ({ page }) => {

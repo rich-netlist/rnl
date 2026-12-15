@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "ほかに {0} 件のスレッドは表示していません。パネルに表示するのは {1} 件までです。",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 個の印は描画していません。1 つのレベルに描画するのは {1} 個までです。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} にはまだ位置がないため、このスレッドの印は描画されません。",
+  "It answers {0}, which matches more than one comment on this level.": "返信先の {0} に一致するコメントがこの階層に複数あります。",
   "It answers {0}, which is not on this level.": "返信先の {0} はこのレベルにありません。",
   "The document is being read. Try again once it is shown.": "ドキュメントを読み込み中です。表示されてからもう一度試してください。",
   "Save Comment Copy": "コメント付きコピーを保存",

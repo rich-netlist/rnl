@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "{0} weitere Threads sind nicht aufgeführt: Der Bereich listet {1}.",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} Markierungen sind nicht gezeichnet: Die Zeichnung zeigt höchstens {1} pro Ebene.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} hat noch keine Position, daher sind die Markierungen dieses Threads nicht gezeichnet.",
+  "It answers {0}, which matches more than one comment on this level.": "Die Antwort bezieht sich auf {0}. Mehrere Kommentare auf dieser Ebene haben diese ID.",
   "It answers {0}, which is not on this level.": "Er antwortet auf {0}, der nicht auf dieser Ebene ist.",
   "The document is being read. Try again once it is shown.": "Das Dokument wird gerade gelesen. Versuchen Sie es erneut, sobald es angezeigt wird.",
   "Save Comment Copy": "Kommentarkopie speichern",

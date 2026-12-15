@@ -84,14 +84,15 @@ export async function write(card, request) {
   }
 }
 
-/** The comments that answer `c` in its thread, and those that answer them, each once. */
+/** Deleting a record follows replies only within its file, even across hidden layers. */
 export function repliesTo(c, thread) {
+  const file = c.file_index ?? c.file;
   const found = new Set();
   let grew = true;
   while (grew) {
     grew = false;
     for (const x of thread.allComments ?? thread.comments) {
-      if (x === c || found.has(x) || x.reply === null) continue;
+      if ((x.file_index ?? x.file) !== file || x === c || found.has(x) || x.reply === null) continue;
       if (x.reply === c.id || [...found].some((y) => y.id === x.reply)) {
         found.add(x);
         grew = true;

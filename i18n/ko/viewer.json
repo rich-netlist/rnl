@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "스레드 {0}개는 표시하지 않았습니다. 패널에는 {1}개까지 표시합니다.",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "표시 {0}개는 그리지 않았습니다. 한 레벨에 {1}개까지 그립니다.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0}에 아직 위치가 없어 이 스레드의 표시를 그리지 않습니다.",
+  "It answers {0}, which matches more than one comment on this level.": "이 계층에 답글 대상인 {0}과 일치하는 댓글이 여러 개 있습니다.",
   "It answers {0}, which is not on this level.": "답하는 대상 {0}이(가) 이 레벨에 없습니다.",
   "The document is being read. Try again once it is shown.": "문서를 읽는 중입니다. 표시된 후 다시 시도하세요.",
   "Save Comment Copy": "코멘트 사본 저장",
