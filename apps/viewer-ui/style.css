@@ -2222,6 +2222,7 @@ body.viewer-panel :is(#minimal-comment-pen, #minimal-comment-tools, #minimal-com
   border-color: var(--accent, #2f6feb);
   color: #fff;
 }
+body.viewer-panel .canvas-toolbar:has(#minimal-comment-flyout:not([hidden]), #panel-sync-popover:not([hidden])) { z-index: 35; }
 body.viewer-panel .minimal-comment-wrap { position: relative; }
 body.viewer-panel .minimal-comment-flyout {
   position: absolute;
@@ -2232,9 +2233,12 @@ body.viewer-panel .minimal-comment-flyout {
   gap: 4px;
   z-index: 20;
 }
+body.viewer-panel .minimal-comment-flyout button { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14); }
+body.viewer-panel[data-background="dark"] .minimal-comment-flyout button { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
 body.viewer-panel .minimal-comment-flyout[hidden] { display: none; }
 @media (max-height: 260px) {
   body.viewer-panel .minimal-comment-flyout { top: calc(100% + 4px); right: 0; }
+  body.viewer-panel :is(.sketch-toolbar, .comment-tool-hint) { top: auto; bottom: 8px; }
 }
 body.viewer-panel .panel-sync-wrap { position: relative; }
 body.viewer-panel .panel-sync-button {

@@ -1019,6 +1019,52 @@ test("expands comment mark tools horizontally, handles shortcuts and collapse, a
     expect(shortFlyout.y).toBeGreaterThanOrEqual(shortTools.y + shortTools.height - 0.5);
     expect(Math.abs((shortFlyout.x + shortFlyout.width) - (shortTools.x + shortTools.width))).toBeLessThanOrEqual(2);
     expect(shortRect.x).toBeLessThan(shortPoint.x);
+
+    // At 300x240 with the sketch toolbar open, the toolbar stays clickable and all three mark tools are hit-testable.
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 300, height: 240 });
+    await page.keyboard.press("b");
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+    const sketchBox = await page.locator("#sketch-toolbar").boundingBox();
+    const tinyTools = await trigger.boundingBox();
+    expect(sketchBox.y).toBeGreaterThanOrEqual(tinyTools.y + tinyTools.height - 0.5);
+
+    for (const id of ["minimal-comment-rectangle", "minimal-comment-arrow", "minimal-comment-point"]) {
+      await trigger.click();
+      await expect(flyout).toBeVisible();
+      const zIndex = await page.locator(".canvas-toolbar").evaluate((el) => getComputedStyle(el).zIndex);
+      expect(Number(zIndex)).toBeGreaterThan(30);
+      await page.locator(`#${id}`).click();
+      await expect(flyout).toBeHidden();
+      await expect(trigger).toHaveAttribute("aria-pressed", "true");
+    }
+    const hintBox = await page.locator(".comment-tool-hint").boundingBox();
+    expect(hintBox.y).toBeGreaterThanOrEqual(tinyTools.y + tinyTools.height - 0.5);
+    await page.keyboard.press("Escape");
+
+    // Keyboard navigation keeps #minimal-comment-flyout and #panel-sync-popover mutually exclusive.
+    await page.setViewportSize({ width: 520, height: 600 });
+    const syncButton = page.locator("#panel-sync-button");
+    const syncPopover = page.locator("#panel-sync-popover");
+    await syncButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(syncPopover).toBeVisible();
+    await expect(flyout).toBeHidden();
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(syncPopover).toBeHidden();
+    await expect(syncButton).toHaveAttribute("aria-expanded", "false");
+    await expect(flyout).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    await expect(syncButton).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(flyout).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(syncPopover).toBeVisible();
   } finally {
     await bridge.stop();
   }

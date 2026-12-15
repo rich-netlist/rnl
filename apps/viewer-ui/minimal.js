@@ -110,7 +110,13 @@ function addControls() {
       const opening = flyout.hidden;
       flyout.hidden = !opening;
       trigger.setAttribute("aria-expanded", String(opening));
-      if (opening) syncMarkButtons();
+      if (opening) {
+        toolbar.dispatchEvent(new CustomEvent("panel-popover-open", { detail: { source: "comment" } }));
+        syncMarkButtons();
+      }
+    });
+    toolbar.addEventListener("panel-popover-open", (event) => {
+      if (event.detail?.source !== "comment") closeFlyout();
     });
 
     document.addEventListener("pointerdown", (event) => {
