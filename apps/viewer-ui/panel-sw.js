@@ -129,24 +129,38 @@ async function warmUrls(urls, { includeCore = true, requiredUrls = [] } = {}) {
       const required = requiredKeys.has(key);
       let cached = null;
       try { cached = (await cache.match(key)) || null; } catch { cached = null; }
-      if (cached && Date.now() < offlineUntil) continue;
+      if (Date.now() < offlineUntil) {
+        if (required && !cached) failedSet.add(requiredKeys.get(key));
+        continue;
+      }
       const budget = startFetchTimeout(null, cached ? NETWORK_TIMEOUT_MS : WARM_UNCACHED_TIMEOUT_MS);
       let response;
+      let body = null;
       try {
         const init = budget.controller ? { cache: "no-cache", signal: budget.controller.signal } : { cache: "no-cache" };
         response = await budget.race(fetch(fetchHref, init));
+        if (response && response.ok && response.status !== 0 && response.status !== 204 && response.status !== 205) {
+          body = await budget.race(response.arrayBuffer());
+        } else if (response && !response.ok) {
+          try { budget.controller?.abort(); } catch { /* ignore */ }
+        }
         offlineUntil = 0;
       } catch {
         offlineUntil = Date.now() + OFFLINE_COOLDOWN_MS;
-        // Network failure (offline): retain existing cached copy when present; fail if absent.
+        // Network failure (offline) or timeout (headers or body): retain existing cached copy when present; fail if absent.
         if (required && !cached) failedSet.add(requiredKeys.get(key));
         continue;
       } finally {
         budget.clear();
       }
       if (response && response.ok) {
+        if (response.status === 0 || response.status === 204 || response.status === 205) continue;
         try {
-          await cache.put(key, response.clone());
+          await cache.put(key, new Response(body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          }));
         } catch {
           // Cache write failure (e.g. QuotaExceededError): fail required entries even if an older
           // cached copy exists so callers never mistake partial/stale cache state for ready.

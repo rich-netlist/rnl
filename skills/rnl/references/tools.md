@@ -515,7 +515,10 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
   `clear-comments` (`{ source?, layer?, status? }`, where `status` is `"open"`
   or `"resolved"` and `"default"` matches records without a layer) to remove all
   matching persisted comments and return `{ level, deleted, replies, skipped, remaining }`
-  (idempotent when none match).
+  (idempotent when none match). When `layer` or `status` is set, `clear-comments`
+  refuses with `invalid-args` (deleting nothing) if any matching record has an
+  unmatched same-file reply; both commands return `busy` while a sketch draft or
+  another comment write is active.
 
 **Wait for the user when a dialog opens.** Reloading or opening a file can ask
 whether to discard unsaved edits. A reply with `waiting: true` gives the

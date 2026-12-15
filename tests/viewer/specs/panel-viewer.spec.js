@@ -94,6 +94,8 @@ async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toStr
     pendingResults: new Map(),
     jobRequests: [],
     resultRequests: [],
+    staticRequests: [],
+    serveStatic: true,
     rawKeyLeaks: 0,
     nextJobId: 1,
   };
@@ -180,6 +182,12 @@ async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toStr
 
     let rel = decodeURIComponent(url.pathname);
     if (rel === "/") rel = "/index.html";
+    state.staticRequests.push(rel);
+    if (!state.serveStatic) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
     const filePath = resolve(distDir, rel.slice(1));
     if (!filePath.startsWith(distDir) || !existsSync(filePath) || !statSync(filePath).isFile()) {
       res.writeHead(404);
@@ -1337,6 +1345,63 @@ R1 a 0 1k
   }
 });
 
+test("rejects filtered clear-comments with unmatched same-file replies and guards against active sketch drafts", async ({ page }) => {
+  const guarded = `* panel-guarded-comments
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+* @RNL { #R1 @PLACE(0, 0) }
+* @RNL(type="comment", id="resSolo", anchor="#R1", status="resolved", text="solo-resolved") {}
+* @RNL(type="comment", id="resParent", anchor="#R1", status="resolved", text="parent-resolved") {}
+* @RNL(type="comment", id="openChild", reply="resParent", text="child-open") {}
+* @RNL(type="comment", id="redParent", anchor="#R1", layer="red", text="parent-red") {}
+* @RNL(type="comment", id="defChild", reply="redParent", text="child-default") {}
+.end
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      files: [{ path: "/work/top.sp", text: guarded, baseHash: sha256(guarded) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const run = (cmd, args = {}) => page.evaluate(([c, a]) => window.rnlViewer.run(c, a), [cmd, args]);
+    const ids = () => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => c.id).sort());
+    const allIds = ["defChild", "openChild", "redParent", "resParent", "resSolo"];
+    expect(await ids()).toEqual(allIds);
+
+    // Filtered clear must reject the entire batch without deleting even resSolo when a same-file reply does not match.
+    const badStatus = await run("clear-comments", { status: "resolved" });
+    expect(badStatus).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await ids()).toEqual(allIds);
+
+    const badLayer = await run("clear-comments", { layer: "red" });
+    expect(badLayer).toMatchObject({ ok: false, reason: "invalid-args" });
+    expect(await ids()).toEqual(allIds);
+
+    // While a sketch draft is active, agent delete-comment and clear-comments both return busy and delete nothing.
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("b");
+    await dispatchStroke(page, [[2, 2], [6, 2]]);
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+    expect(await run("delete-comment", { id: "resSolo" })).toMatchObject({ ok: false, reason: "busy" });
+    expect(await run("clear-comments", {})).toMatchObject({ ok: false, reason: "busy" });
+    expect(await ids()).toEqual(allIds);
+
+    // Cancelling the sketch draft lifts the guard.
+    await page.locator('#sketch-toolbar [data-sketch-action="cancel"]').click();
+    await expect(page.locator("#sketch-toolbar")).toBeHidden();
+    expect(await run("delete-comment", { id: "resSolo" })).toMatchObject({ ok: true, result: { id: "resSolo", replies: 0 } });
+    expect(await run("clear-comments", {})).toMatchObject({ ok: true, result: { deleted: 2, replies: 2, skipped: 0, remaining: 0 } });
+    expect(await ids()).toEqual([]);
+  } finally {
+    await bridge.stop();
+  }
+});
+
 test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, keeps it offline, and avoids warm storms on edits", async ({ browser }) => {
   const bridge1 = await startMockBridge();
   const ctx1 = await browser.newContext({ locale: "en-US" });
@@ -1439,6 +1504,31 @@ test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, kee
     await p2.reload({ waitUntil: "domcontentloaded" });
     await expect(p2.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(5)");
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
+
+    // Changing language offline flips panelCache to pending; reconnecting to a siteless pull server must NOT warm/404.
+    await p2.evaluate(async () => {
+      window.__warmMessages = 0;
+      const orig = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function (msg, ...rest) {
+        if (msg?.type === "warm") window.__warmMessages += 1;
+        return orig.call(this, msg, ...rest);
+      };
+      const { setLanguage } = await import("./i18n.js");
+      await setLanguage("en", { persist: false });
+    });
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-cache", "pending");
+
+    bridge2.state.serveStatic = false;
+    bridge2.state.staticRequests.length = 0;
+    await bridge2.resume();
+    await p2.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const pullRes = await bridge2.enqueue({ op: "pull", keep: false }, { resultStatus: 200, resultBody: { ok: true, ack: true } });
+    expect(pullRes.ok).toBe(true);
+    await expect(p2.locator("body")).toHaveAttribute("data-panel-pending", "0");
+    await p2.waitForTimeout(300);
+    expect(await p2.evaluate(() => window.__warmMessages)).toBe(0);
+    expect(bridge2.state.staticRequests).toEqual([]);
   } finally {
     await ctx1.close().catch(() => {});
     await ctx2.close().catch(() => {});

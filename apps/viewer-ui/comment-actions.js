@@ -118,22 +118,46 @@ export async function removeThread(c, thread, card) {
 /** Whether a comment write or batch clear is currently in progress. */
 export const isCommentBusy = () => busy;
 
+const commentError = (reason, message) => Object.assign(new Error(message), { reason });
+
+function assertCanDeleteComments(person) {
+  if (hasSketchDrafts() || sketchState().saving) {
+    throw commentError("busy", person
+      ? m("Finish or cancel the sketch draft before deleting comments.")
+      : "A sketch draft is currently being edited or saved.");
+  }
+  if (busy) {
+    throw commentError("busy", person
+      ? m("Another comment change is in progress. Try again in a moment.")
+      : "Another comment change is in progress.");
+  }
+}
+
+/** Delete a single persisted comment while honoring active sketch drafts and the shared write lock. */
+export async function deleteCommentRecord({ id, file, person = false } = {}) {
+  assertCanDeleteComments(person);
+  busy = true;
+  try {
+    return await writeComment({ op: { op: "delete-comment", id }, file, person });
+  } finally {
+    busy = false;
+  }
+}
+
 /**
  * Delete matching persisted comments (`id !== null`) on the current level, always preferring roots within
  * each file and re-reading `doc` after every write because deleting a record removes its same-file replies.
+ * When filtered by `layer` or `status`, refuses without deleting if any matching record has an unmatched
+ * same-file reply.
  */
 export async function clearLevelComments({ source, layer, status, person = false } = {}) {
   const startLevel = doc?.levels[current];
   if (!startLevel) throw new Error("No circuit is shown.");
-  if (person && (hasSketchDrafts() || sketchState().saving)) {
-    throw new Error(m("Finish or cancel the sketch draft before deleting comments."));
-  }
-  if (busy) {
-    throw new Error(person ? m("Another comment change is in progress. Try again in a moment.") : "Another comment change is in progress.");
-  }
+  assertCanDeleteComments(person);
   const matches = (c) => (source === undefined || c.file === source)
     && (layer === undefined || (c.layer ?? "default") === layer)
     && (status === undefined || (status === "resolved" ? Boolean(c.resolved) : !c.resolved));
+  const filtered = layer !== undefined || status !== undefined;
   const fileKey = (c) => c.file_index ?? c.file;
   const levelTitle = startLevel.title;
   const levelHost = startLevel.host;
@@ -153,6 +177,20 @@ export async function clearLevelComments({ source, layer, status, person = false
     }
     return error;
   };
+  const checkRepliesMatch = (records, allComments) => {
+    if (!filtered) return;
+    const thread = { allComments: allComments ?? [] };
+    for (const record of records) {
+      const unmatched = repliesTo(record, thread).find((r) => !matches(r));
+      if (unmatched) {
+        throw attach(commentError(
+          "invalid-args",
+          `Cannot clear comment ${record.id} with the current filter because it has an unmatched same-file reply${unmatched.id ? ` (${unmatched.id})` : ""}; remove the filter or delete comments individually.`,
+        ));
+      }
+    }
+  };
+  checkRepliesMatch(initialDeletable, startLevel.comments);
   busy = true;
   try {
     for (let step = 0; step < maxSteps; step++) {
@@ -164,6 +202,7 @@ export async function clearLevelComments({ source, layer, status, person = false
       if (!deletable.length) break;
       const target = deletable.find((c) => !c.reply
         || !deletable.some((p) => p !== c && fileKey(p) === fileKey(c) && p.id === c.reply)) ?? deletable[0];
+      checkRepliesMatch([target], lv.comments);
       let res;
       try {
         res = await writeComment({ op: { op: "delete-comment", id: target.id }, file: target.file, person });

@@ -159,7 +159,6 @@ let swReadyPromise = Promise.resolve(null);
 let warming = null;
 let warmedLocale = null;
 let hasPushed = false;
-let applyingPushLanguage = false;
 let i18nReadyDone = false;
 let resolveI18nReady = null;
 const i18nReady = new Promise((resolve) => {
@@ -467,14 +466,8 @@ function renderSyncUi() {
 }
 
 function setStatus(next) {
-  const prev = status;
   status = next;
   renderSyncUi();
-  if (next === "connected" && prev !== "connected" && i18nReadyDone && !applyingPushLanguage && !openingPush
-    && warmedLocale !== null && warmedLocale !== locale() && !warming && document.body.dataset.panelCache !== "ready"
-    && document.body.dataset.panelCache !== "unavailable") {
-    void warmCache(4000);
-  }
 }
 
 function closePopover() {
@@ -650,7 +643,9 @@ function warmCache(budgetMs = 4000) {
     }
     return result;
   });
-  warming = next.catch(() => {});
+  let tracked;
+  tracked = next.catch(() => {}).finally(() => { if (warming === tracked) warming = null; });
+  warming = tracked;
   return next;
 }
 
@@ -755,13 +750,10 @@ async function applyPushLanguage(job) {
     persist = false;
   }
   if (!target || (target === locale() && (!persist || savedLang === target))) return;
-  applyingPushLanguage = true;
   try {
     await setLanguage(target, { persist });
   } catch {
     // Keep the current language if the requested catalog cannot be loaded.
-  } finally {
-    applyingPushLanguage = false;
   }
 }
 
@@ -1217,9 +1209,8 @@ window.addEventListener("language-changed", () => {
   const first = !i18nReadyDone;
   resolveI18nReady?.();
   if (first) return;
-  if (locale() !== warmedLocale) {
-    if (document.body.dataset.panelCache === "ready") document.body.dataset.panelCache = "pending";
-    if (!applyingPushLanguage && !openingPush && started && status === "connected") void warmCache(4000);
+  if (locale() !== warmedLocale && document.body.dataset.panelCache === "ready") {
+    document.body.dataset.panelCache = "pending";
   }
 });
 

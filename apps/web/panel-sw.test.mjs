@@ -570,13 +570,13 @@ test("panel-sw.js warmUrls fails ready check when a required modulepreload URL c
   assert.deepEqual(r3, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
 });
 
-test("panel-sw.js warmUrls caps concurrency at 4, skips cached entries during offline cooldown, and enforces timeouts", async () => {
+test("panel-sw.js warmUrls caps concurrency at 4, skips cached and uncached entries during offline cooldown, and enforces header/body timeouts", async () => {
   let clock = 1000;
   let inFlight = 0;
   let maxInFlight = 0;
   const fetches = [];
   const resolvers = [];
-  let mode = "gate"; // "gate" | "offline" | "hang"
+  let mode = "gate"; // "gate" | "offline" | "hang" | "hang-body"
   let timers = [];
   let aborted = 0;
   const env = makeSwEnv(
@@ -587,6 +587,16 @@ test("panel-sw.js warmUrls caps concurrency at 4, skips cached entries during of
       if (mode === "hang") {
         init?.signal?.addEventListener("abort", () => { aborted += 1; });
         return new Promise(() => {});
+      }
+      if (mode === "hang-body") {
+        init?.signal?.addEventListener("abort", () => { aborted += 1; });
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: new Headers({ "Content-Type": "text/javascript" }),
+          arrayBuffer: () => new Promise(() => {}),
+        };
       }
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
@@ -630,16 +640,19 @@ test("panel-sw.js warmUrls caps concurrency at 4, skips cached entries during of
   assert.ok(fetches.length >= 1 && fetches.length <= 4, `expected <=4 probes, got ${fetches.length}`);
   assert.ok(timers.every((t) => t.cleared && t.ms === 2000));
 
-  // A second warm inside the cooldown makes zero fetches for cached entries, while still probing an uncached URL.
+  // A second warm inside the cooldown makes zero fetches for both cached and uncached URLs.
   fetches.length = 0;
   const rCool = await env.dispatchWarm(extras);
   assert.deepEqual(rCool, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
   assert.deepEqual(fetches, []);
   const rMiss = await env.dispatchWarm(["brand-new.js"], ["brand-new.js"]);
   assert.deepEqual(rMiss, { ok: false, failed: ["brand-new.js"], cache: PANEL_CACHE_VERSION });
-  assert.deepEqual(fetches, ["/brand-new.js"]);
+  assert.deepEqual(fetches, []);
+  const rMissOpt = await env.dispatchWarm(["opt-new.js"]);
+  assert.deepEqual(rMissOpt, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.deepEqual(fetches, []);
 
-  // Hanging fetch after cooldown aborts on the 2000ms timer, sets cooldown, and preserves cached entries.
+  // Hanging fetch headers after cooldown abort on the 2000ms timer, set cooldown, and preserve cached entries.
   clock += 6000;
   mode = "hang";
   fetches.length = 0;
@@ -655,4 +668,30 @@ test("panel-sw.js warmUrls caps concurrency at 4, skips cached entries during of
   assert.equal(aborted, 4);
   assert.equal(fetches.length, 4);
   assert.ok(timers.every((t) => t.cleared));
+
+  // Hanging response body after 200 headers stays under the timeout, aborts, engages cooldown, and keeps cached entries.
+  clock += 6000;
+  mode = "hang-body";
+  fetches.length = 0;
+  timers = [];
+  aborted = 0;
+  const bodyHangPromise = env.dispatchWarm([]);
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(timers.length, 4);
+  assert.ok(timers.every((t) => t.ms === 2000 && !t.cleared));
+  for (const t of timers) t.fn();
+  const rBodyHang = await bodyHangPromise;
+  assert.deepEqual(rBodyHang, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+  assert.equal(aborted, 4);
+  assert.equal(fetches.length, 4);
+  assert.ok(timers.every((t) => t.cleared));
+  fetches.length = 0;
+  assert.deepEqual(await env.dispatchWarm(["after-body-hang.js"], ["after-body-hang.js"]), {
+    ok: false,
+    failed: ["after-body-hang.js"],
+    cache: PANEL_CACHE_VERSION,
+  });
+  assert.deepEqual(fetches, []);
+  const cache = env.cacheStores.get(PANEL_CACHE_VERSION);
+  assert.equal(await cache.get("http://127.0.0.1:4321/main.js").clone().text(), "ok:/main.js");
 });

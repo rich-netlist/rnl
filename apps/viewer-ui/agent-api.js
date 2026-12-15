@@ -26,8 +26,7 @@ import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "
 import { current, doc, path, selected } from "./state.js";
 import { isMinimal } from "./minimal.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
-import { clearLevelComments, commentOnSelection } from "./comment-actions.js";
-import { writeComment } from "./comment-files.js";
+import { clearLevelComments, commentOnSelection, deleteCommentRecord } from "./comment-actions.js";
 import { fitDrawingBox, fitSceneBox, focusPadding, objectBox, setSceneView, viewState } from "./drawing.js";
 import { load } from "./util.js";
 
@@ -191,9 +190,14 @@ const AGENT_ONLY = {
       return failure("invalid-args", `More than one comment has id ${id}; pass source to pick one.`);
     }
     const match = matches[0];
-    const res = await writeComment({ op: { op: "delete-comment", id: match.id }, file: match.file, person: false });
-    if (!res) return failure("failed", "The comment was not deleted because the document changed.");
-    return done({ id: res.id, path: res.path, replies: res.replies });
+    try {
+      const res = await deleteCommentRecord({ id: match.id, file: match.file, person: false });
+      if (!res) return failure("failed", "The comment was not deleted because the document changed.");
+      return done({ id: res.id, path: res.path, replies: res.replies });
+    } catch (error) {
+      const reason = error?.reason === "busy" || error?.reason === "invalid-args" ? error.reason : "failed";
+      return failure(reason, error instanceof Error ? error.message : String(error));
+    }
   },
   /** Delete all matching persisted comments on the current circuit without prompting. */
   "clear-comments": async ({ source, layer, status }) => {
@@ -206,9 +210,10 @@ const AGENT_ONLY = {
     try {
       return done(await clearLevelComments({ source, layer, status, person: false }));
     } catch (error) {
+      const reason = error?.reason === "busy" || error?.reason === "invalid-args" ? error.reason : "failed";
       const text = error instanceof Error ? error.message : String(error);
       const count = typeof error?.deleted === "number" && error.deleted > 0 ? ` (${error.deleted} deleted)` : "";
-      return failure("failed", `${text}${count}`);
+      return failure(reason, `${text}${count}`);
     }
   },
   /** The places of a text in the files of the netlist: each `{ file, line, column }`, counted from 1. */
