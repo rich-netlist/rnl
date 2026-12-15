@@ -13,12 +13,14 @@ import { markSaved } from "../edits.js";
 import { m, setAttr, setText } from "../i18n.js";
 import { currentSource } from "../open.js";
 import {
+  applyPanelSetting,
   applyPullAck,
   applyRemoteMetadata,
   buildPullFiles,
   bytesToBase64,
   createSnapshotStore,
   importPanelKey,
+  isOptionalWarmUrl,
   makePanelHeaders,
   MAX_PANEL_EXPORT_BYTES,
   mergePushSnapshot,
@@ -132,6 +134,7 @@ let workspaceFiles = new Map();
 let state = null; // { rev, entry, entryVpath, activeEntry, commentFile, commentVpath, level, includeStd, autoInclude, pendingCount, files: Map }
 let knownRev = null; // integer rev last loaded/committed by this tab, or null when no record existed
 let localEditSeq = 0; // monotonic counter incremented before local state mutations / queued snapshot saves
+let persistedEditSeq = 0; // last localEditSeq confirmed persisted to IndexedDB without intervening edits
 let storageError = null; // full-snapshot persistence error only: { reason, error } | null
 let levelStorageError = null; // level-only persistence error (never clears storageError)
 let remoteSyncNeeded = false; // deferred cross-tab sync while temporarily busy
@@ -145,9 +148,12 @@ let controlHandler = null;
 let activeCapture = null; // { used: boolean, file: { name, mime, base64 } | null, error: Error | null }
 let pollTimer = null;
 let polling = false;
+let pollWaitingSync = false;
 let reprobeWanted = false;
 let started = false;
 let openingPush = false;
+let applyingSettingCommand = false;
+let pendingAutoInclude = null;
 let persistQueue = Promise.resolve();
 let swReadyPromise = Promise.resolve(null);
 let warming = null;
@@ -201,9 +207,11 @@ function rebuildWorkspaceFiles(filesMap) {
 }
 
 function buildPoolPayload(baseItems = []) {
-  const autoInclude = state && typeof state.autoInclude === "boolean"
-    ? state.autoInclude
-    : load("auto-include", false) === true;
+  const autoInclude = typeof pendingAutoInclude === "boolean"
+    ? pendingAutoInclude
+    : (state && typeof state.autoInclude === "boolean"
+        ? state.autoInclude
+        : load("auto-include", false) === true);
   return selectWorkspacePoolItems(baseItems, {
     workspaceFiles: state ? workspaceFiles : null,
     entryVpath: state?.entryVpath ?? "",
@@ -263,8 +271,11 @@ function recordStorageResult(result) {
   return result;
 }
 
+const hasLocalDivergence = () => localEditSeq !== persistedEditSeq;
+
 function persistSnapshot({ filesChanged = false } = {}) {
   if (!storageKey) return Promise.resolve({ ok: false, reason: "unavailable", error: "Missing storage key." });
+  const targetSeq = localEditSeq;
   const payload = serializeSnapshot(state);
   const entryVpath = state?.entryVpath ?? null;
   const pendingCount = state?.pendingCount ?? 0;
@@ -273,6 +284,7 @@ function persistSnapshot({ filesChanged = false } = {}) {
     if (res.ok) {
       knownRev = res.rev;
       if (state) state.rev = res.rev;
+      if (localEditSeq === targetSeq) persistedEditSeq = targetSeq;
       broadcastUpdate({ rev: res.rev, prevRev: res.prevRev, levelOnly: false, entryVpath, pendingCount, filesChanged });
     }
     return recordStorageResult(res);
@@ -563,15 +575,28 @@ function mountPanelControls(toolbar) {
 
 function collectWarmUrls() {
   const urls = new Set(STATIC_WARM_URLS);
+  const requiredUrls = new Set();
   for (const link of document.querySelectorAll('link[rel="modulepreload"], link[rel="preload"], link[rel="stylesheet"], link[rel="icon"]')) {
-    if (link.href) urls.add(link.href);
+    if (!link.href) continue;
+    urls.add(link.href);
+    const rel = (link.getAttribute("rel") || "").toLowerCase().split(/\s+/);
+    if ((rel.includes("modulepreload") || rel.includes("stylesheet")) && !isOptionalWarmUrl(link.href, location.href)) {
+      requiredUrls.add(link.href);
+    }
+  }
+  for (const script of document.querySelectorAll("script[src]")) {
+    if (!script.src) continue;
+    urls.add(script.src);
+    if (!isOptionalWarmUrl(script.src, location.href)) {
+      requiredUrls.add(script.src);
+    }
   }
   if (typeof performance !== "undefined" && performance.getEntriesByType) {
     for (const entry of performance.getEntriesByType("resource")) {
       if (entry.name) urls.add(entry.name);
     }
   }
-  return [...urls];
+  return { urls: [...urls], requiredUrls: [...requiredUrls] };
 }
 
 function warmCache(budgetMs = 4000) {
@@ -589,10 +614,12 @@ function warmCache(budgetMs = 4000) {
     : Promise.resolve();
   const next = gate.then(async () => {
     const left = Math.max(0, deadline - Date.now());
+    const { urls, requiredUrls } = collectWarmUrls();
     const result = await warmServiceWorker({
       serviceWorker: navigator.serviceWorker,
       registrationPromise: swReadyPromise,
-      urls: collectWarmUrls(),
+      urls,
+      requiredUrls,
       budgetMs: left,
       expectedCache: PANEL_CACHE_VERSION,
     });
@@ -703,11 +730,14 @@ async function handlePush(job) {
   }
   const next = { ...merged.snapshot, rev: knownRev ?? 0, activeEntry: chooseActiveEntry(merged.snapshot) };
   const previous = state;
+  const prevSeq = localEditSeq;
+  const prevPersisted = persistedEditSeq;
   localEditSeq += 1;
   state = next;
   const opened = await openSnapshot(next);
   if (!opened) {
     state = previous;
+    if (localEditSeq === prevSeq + 1 && prevSeq === prevPersisted) persistedEditSeq = localEditSeq;
     if (previous) await openSnapshot(previous);
     else {
       workspaceFiles = new Map();
@@ -823,12 +853,22 @@ async function handleExec(job) {
     rawArgs.overwrite = true;
     activeCapture = { used: false, file: null, error: null };
   }
+  const isWorkspaceSetting = command === "set-setting"
+    && (rawArgs.key === "auto-include" || rawArgs.key === "include-std")
+    && typeof rawArgs.value === "boolean";
+  if (isWorkspaceSetting && state) applyWorkspaceSettings(state);
+  if (isWorkspaceSetting) {
+    applyingSettingCommand = true;
+    if (rawArgs.key === "auto-include") pendingAutoInclude = rawArgs.value;
+  }
   const capture = activeCapture;
   let answer;
   try {
     answer = await runViewerCommand(command, rawArgs);
   } finally {
     activeCapture = null;
+    applyingSettingCommand = false;
+    pendingAutoInclude = null;
   }
   if (wantsFile) {
     if (capture?.error) {
@@ -847,8 +887,23 @@ async function handleExec(job) {
     return;
   }
   if (!answer?.ok) {
+    if (isWorkspaceSetting && state) {
+      applyWorkspaceSettings(state);
+      await syncWorkspacePool(true);
+    }
     await postResult({ id: job.id, ok: false, reason: answer?.reason || "failed", error: answer?.message || "Command failed." });
     return;
+  }
+  if (isWorkspaceSetting && state) {
+    const field = rawArgs.key === "auto-include" ? "autoInclude" : "includeStd";
+    const actual = typeof answer.result?.[rawArgs.key] === "boolean" ? answer.result[rawArgs.key] : state[field];
+    const changed = applyPanelSetting(state, rawArgs.key, actual);
+    applyWorkspaceSettings(state);
+    await syncWorkspacePool(true);
+    if (changed) {
+      localEditSeq += 1;
+      await persistSnapshot({ filesChanged: true });
+    }
   }
   await postResult({ id: job.id, ok: true, result: answer.result ?? null });
 }
@@ -867,30 +922,52 @@ async function runJob(job) {
 
 function schedulePoll(delay) {
   clearTimeout(pollTimer);
-  if (!started || !cryptoKey || storageError?.reason === "stale") return;
+  if (!started || !cryptoKey || storageError?.reason === "stale" || remoteSyncNeeded || remoteSyncRunning) return;
   const wait = typeof delay === "number" ? delay : (document.visibilityState === "visible" ? POLL_VISIBLE_MS : POLL_HIDDEN_MS);
   pollTimer = setTimeout(() => { void pollOnce(); }, wait);
 }
 
 async function pollOnce() {
   if (!started || !cryptoKey) return;
-  if (polling) {
+  if (polling || pollWaitingSync) {
     reprobeWanted = true;
     return;
   }
-  if (remoteSyncRunning && remoteSyncPromise) {
-    await remoteSyncPromise;
-  } else if (remoteSyncNeeded && !isBusyForRemoteSync()) {
-    await flushRemoteSync();
+  if ((remoteSyncRunning && remoteSyncPromise) || (remoteSyncNeeded && !isBusyForRemoteSync())) {
+    pollWaitingSync = true;
+    try {
+      while ((remoteSyncRunning && remoteSyncPromise) || (remoteSyncNeeded && !isBusyForRemoteSync())) {
+        if (remoteSyncRunning && remoteSyncPromise) {
+          await remoteSyncPromise;
+        } else if (remoteSyncNeeded && !isBusyForRemoteSync()) {
+          await flushRemoteSync();
+        }
+      }
+    } finally {
+      pollWaitingSync = false;
+    }
+    if (!started || !cryptoKey || polling || storageError?.reason === "stale") {
+      if (storageError?.reason === "stale") {
+        clearTimeout(pollTimer);
+        setStatus("conflict");
+      }
+      return;
+    }
   }
-  // Pause claiming jobs while this tab has an unresolved multi-tab divergence conflict so it
-  // cannot race the fresher tab or submit stale baseHashes and trigger spurious 409s.
+  // Pause claiming jobs while this tab has an unresolved multi-tab divergence conflict or a
+  // deferred/running remote sync so it cannot steal the single queued job with stale state.
   if (storageError?.reason === "stale") {
     clearTimeout(pollTimer);
     setStatus("conflict");
     return;
   }
+  if (remoteSyncNeeded || remoteSyncRunning) {
+    clearTimeout(pollTimer);
+    reprobeWanted = false;
+    return;
+  }
   polling = true;
+  reprobeWanted = false;
   clearTimeout(pollTimer);
   let ranJob = false;
   try {
@@ -963,7 +1040,7 @@ function flushRemoteSync() {
       latest.activeEntry = chooseActiveEntry(latest, latest.activeEntry);
       if (knownRev !== null && latest.rev <= knownRev) continue;
 
-      const decision = reconcileRemoteSnapshot(state, latest, { filesChanged });
+      const decision = reconcileRemoteSnapshot(state, latest, { filesChanged, hasLocalDivergence: hasLocalDivergence() });
       if (decision.action === "merge-metadata") {
         // Update metadata in place and keep the existing `workspaceFiles` Map reference intact.
         applyRemoteMetadata(state, latest);
@@ -1021,6 +1098,9 @@ function flushRemoteSync() {
   } finally {
     remoteSyncRunning = false;
     remoteSyncPromise = null;
+  }
+  if (!remoteSyncNeeded && storageError?.reason !== "stale" && !polling && !pollWaitingSync) {
+    schedulePoll(0);
   }
   })();
   return remoteSyncPromise;
@@ -1126,7 +1206,12 @@ export default {
       return { viewer: null, core: null, commit: null, corePage: true };
     }
   },
+  reader(source, edits, options) {
+    if (state && !applyingSettingCommand) applyWorkspaceSettings(state);
+    return web.reader(source, edits, options);
+  },
   setPool(items, reload = false, refresh = []) {
+    if (state && !applyingSettingCommand) applyWorkspaceSettings(state);
     const planned = buildPoolPayload(items);
     return web.setPool(planned.items, reload, refresh, planned.searched);
   },
@@ -1162,6 +1247,7 @@ export default {
     return toVirtualPath(netlistPath) === state.entryVpath ? state.commentVpath : null;
   },
   async createFile(source, path, text) {
+    if (state && !applyingSettingCommand) applyWorkspaceSettings(state);
     await web.createFile(source, path, text);
     if (!state) return;
     const vpath = toVirtualPath(path);
@@ -1207,6 +1293,7 @@ export default {
     }
     const level = currentLevelTitle();
     if (level) state.level = level;
+    if (!applyingSettingCommand) applyWorkspaceSettings(state);
     // Clear edits.js dirty flag against the updated in-memory workspace File while keeping
     // our own `pendingCount` and `beforeunload` warning active until `pull` is acknowledged.
     markSaved([{ path, text }], true);

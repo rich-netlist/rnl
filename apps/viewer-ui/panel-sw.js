@@ -75,21 +75,41 @@ function coreKeyMap() {
 /**
  * Revalidate and store cacheable same-origin assets using `cache: "no-cache"` so online sessions
  * pick up updated builds rather than sticking on stale cache entries. On a network error, an
- * existing cached copy is preserved. Returns `{ ok, failed }` reporting whether every required
- * `CORE_PRECACHE` asset is verified in cache (and did not fail with an HTTP error).
+ * existing cached copy is preserved. Returns `{ ok, failed, cache }` reporting whether every
+ * required asset (`CORE_PRECACHE` plus any same-origin `requiredUrls`) is verified in cache
+ * (and did not fail with an HTTP error or cache write failure).
  */
-async function warmUrls(urls, { includeCore = true } = {}) {
+async function warmUrls(urls, { includeCore = true, requiredUrls = [] } = {}) {
   const cache = await caches.open(CACHE);
-  const coreKeys = coreKeyMap();
+  const scopePath = scopeUrl().pathname;
+  const requiredKeys = includeCore ? coreKeyMap() : new Map();
+  const extraRequired = Array.isArray(requiredUrls) ? requiredUrls : [];
+  for (const raw of extraRequired) {
+    try {
+      const url = new URL(raw, self.registration.scope);
+      if (url.origin !== self.location.origin || isExcludedPath(url.pathname)) continue;
+      const isIndex = url.pathname === scopePath || url.pathname.endsWith("/index.html");
+      if (!isIndex && !STATIC_EXT.test(url.pathname)) continue;
+      const key = isIndex ? indexKey() : canonicalKey(url);
+      if (!requiredKeys.has(key)) {
+        const label = isIndex
+          ? "index.html"
+          : (url.pathname.startsWith(scopePath) ? url.pathname.slice(scopePath.length) : url.pathname);
+        requiredKeys.set(key, label);
+      }
+    } catch {
+      // Ignore malformed URLs.
+    }
+  }
   const failedSet = new Set();
   const targets = new Map();
-  const list = includeCore ? [...CORE_PRECACHE, ...urls] : [...urls];
+  const list = includeCore ? [...CORE_PRECACHE, ...extraRequired, ...urls] : [...extraRequired, ...urls];
 
   for (const raw of list) {
     try {
       const url = new URL(raw, self.registration.scope);
       if (url.origin !== self.location.origin || isExcludedPath(url.pathname)) continue;
-      const isIndex = url.pathname === scopeUrl().pathname || url.pathname.endsWith("/index.html");
+      const isIndex = url.pathname === scopePath || url.pathname.endsWith("/index.html");
       if (!isIndex && !STATIC_EXT.test(url.pathname)) continue;
       const key = isIndex ? indexKey() : canonicalKey(url);
       if (!targets.has(key)) targets.set(key, isIndex ? indexKey() : url.href);
@@ -99,7 +119,7 @@ async function warmUrls(urls, { includeCore = true } = {}) {
   }
 
   await Promise.allSettled([...targets.entries()].map(async ([key, fetchHref]) => {
-    const required = coreKeys.has(key);
+    const required = requiredKeys.has(key);
     let response;
     try {
       response = await fetch(fetchHref, { cache: "no-cache" });
@@ -108,9 +128,9 @@ async function warmUrls(urls, { includeCore = true } = {}) {
       // Network failure (offline): retain existing cached copy when present; fail if absent.
       if (required) {
         try {
-          if (!(await cache.match(key))) failedSet.add(coreKeys.get(key));
+          if (!(await cache.match(key))) failedSet.add(requiredKeys.get(key));
         } catch {
-          failedSet.add(coreKeys.get(key));
+          failedSet.add(requiredKeys.get(key));
         }
       }
       return;
@@ -121,15 +141,15 @@ async function warmUrls(urls, { includeCore = true } = {}) {
       } catch {
         // Cache write failure (e.g. QuotaExceededError): fail required entries even if an older
         // cached copy exists so callers never mistake partial/stale cache state for ready.
-        if (required) failedSet.add(coreKeys.get(key));
+        if (required) failedSet.add(requiredKeys.get(key));
       }
       return;
     }
     // HTTP error (e.g. 404/500): do not overwrite an existing copy, and report required failures.
-    if (required) failedSet.add(coreKeys.get(key));
+    if (required) failedSet.add(requiredKeys.get(key));
   }));
 
-  for (const [key, rel] of coreKeys) {
+  for (const [key, rel] of requiredKeys) {
     if (failedSet.has(rel)) continue;
     try {
       if (!(await cache.match(key))) failedSet.add(rel);
@@ -159,7 +179,7 @@ self.addEventListener("message", (event) => {
   if (!data || data.type !== "warm" || !Array.isArray(data.urls)) return;
   const reply = event.ports?.[0] ?? null;
   event.waitUntil(
-    warmUrls(data.urls, { includeCore: true })
+    warmUrls(data.urls, { includeCore: true, requiredUrls: Array.isArray(data.requiredUrls) ? data.requiredUrls : [] })
       .then((result) => reply?.postMessage(result))
       .catch(() => reply?.postMessage({ ok: false, failed: [...CORE_PRECACHE], cache: CACHE })),
   );
@@ -177,24 +197,33 @@ async function isNonPanelWindowClient(clientId) {
   }
 }
 
-function fetchWithTimeout(request, timeoutMs) {
+function startFetchTimeout(request, timeoutMs) {
   if (!(timeoutMs > 0) || typeof setTimeout !== "function") {
-    return fetch(request, { cache: "no-cache" });
+    return { controller: null, race: (promise) => promise, clear: () => {} };
   }
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   if (controller && request?.signal?.aborted) controller.abort();
   let timer = null;
-  const fetchPromise = fetch(request, controller ? { cache: "no-cache", signal: controller.signal } : { cache: "no-cache" });
   const timeoutPromise = new Promise((_, reject) => {
     timer = setTimeout(() => {
       try { controller?.abort(); } catch { /* ignore */ }
       reject(new Error("timeout"));
     }, timeoutMs);
   });
-  fetchPromise.catch(() => {});
-  return Promise.race([fetchPromise, timeoutPromise]).finally(() => {
-    if (timer !== null) clearTimeout(timer);
-  });
+  timeoutPromise.catch(() => {});
+  return {
+    controller,
+    race(promise) {
+      Promise.resolve(promise).catch(() => {});
+      return Promise.race([promise, timeoutPromise]);
+    },
+    clear() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
 }
 
 async function networkFirst(cacheKey, request, { probe = false } = {}) {
@@ -207,8 +236,31 @@ async function networkFirst(cacheKey, request, { probe = false } = {}) {
   if (!probe && cached && Date.now() < offlineUntil) {
     return cached;
   }
+  const budget = startFetchTimeout(request, cached ? NETWORK_TIMEOUT_MS : 0);
   try {
-    const response = await fetchWithTimeout(request, cached ? NETWORK_TIMEOUT_MS : 0);
+    const init = budget.controller ? { cache: "no-cache", signal: budget.controller.signal } : { cache: "no-cache" };
+    const response = await budget.race(fetch(request, init));
+    if (response && response.ok && response.status !== 0 && response.status !== 204 && response.status !== 205 && cached) {
+      const buf = await budget.race(response.arrayBuffer());
+      budget.clear();
+      offlineUntil = 0;
+      const bodyResponse = new Response(buf, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+      if (cache) {
+        try { await cache.put(cacheKey, bodyResponse.clone()); } catch { /* ignore cache quota errors */ }
+      }
+      return bodyResponse;
+    }
+    if (response && response.status >= 500 && cached) {
+      try { budget.controller?.abort(); } catch { /* ignore */ }
+      budget.clear();
+      offlineUntil = 0;
+      return cached;
+    }
+    budget.clear();
     offlineUntil = 0;
     if (response && response.ok) {
       if (cache) {
@@ -216,11 +268,9 @@ async function networkFirst(cacheKey, request, { probe = false } = {}) {
       }
       return response;
     }
-    if (response && response.status >= 500 && cached) {
-      return cached;
-    }
     return response || new Response("Offline", { status: 503, statusText: "Offline" });
   } catch {
+    budget.clear();
     if (!request?.signal?.aborted) offlineUntil = Date.now() + OFFLINE_COOLDOWN_MS;
     if (cached) return cached;
     return new Response("Offline", { status: 503, statusText: "Offline" });

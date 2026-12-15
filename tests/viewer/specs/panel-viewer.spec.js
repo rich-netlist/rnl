@@ -639,3 +639,182 @@ test("supports B/X sketch shortcuts, leaves C unbound, and clicks an existing sk
     await bridge.stop();
   }
 });
+
+test("passive second tab adopts consecutive pending edits and defers polling while busy or syncing", async ({ page, context }) => {
+  const bridge = await startMockBridge();
+  let pageB = null;
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    // Open a second tab on the same panel session; it restores the pushed snapshot from IndexedDB.
+    pageB = await context.newPage();
+    await openPanel(pageB, bridge);
+    await expect(pageB.locator("#canvas > svg")).toBeVisible();
+
+    // Tab A commits comment 1 -> passive tab B adopts it (pending=1, ok).
+    const c1 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "c1", by: "a" }));
+    expect(c1.ok).toBe(true);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+
+    // Tab A commits comment 2 -> passive tab B must replace cleanly (NOT go stale despite pendingCount > 0).
+    const c2 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "c2", by: "a" }));
+    expect(c2.ok).toBe(true);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "2");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-status", "pending");
+
+    // Start an unfinished sketch draft on tab B so remote sync must be deferred.
+    await pageB.locator("#minimal-comment-pen").click();
+    await dispatchStroke(pageB, [[2, 2], [6, 2]]);
+    await expect(pageB.locator("#canvas g.comment-sketch-draft path")).toHaveCount(1);
+
+    // Tab A commits comment 3, broadcasts to tab B, then closes so only tab B could poll.
+    const c3 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "c3", by: "a" }));
+    expect(c3.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "3");
+    await pageB.waitForTimeout(150);
+    await page.close();
+
+    // While tab B holds a draft and remoteSyncNeeded is true, it must NOT claim GET /panel/job.
+    // Wait briefly for any poll already in flight before the broadcast to settle.
+    await pageB.waitForTimeout(150);
+    bridge.state.jobRequests.length = 0;
+    await pageB.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await pageB.locator("#panel-sync-button").click();
+    await pageB.locator("#panel-sync-now").click();
+    await pageB.waitForTimeout(300);
+    expect(bridge.state.jobRequests).toHaveLength(0);
+
+    // Hold tab B's next IndexedDB get so concurrent focus/sync-now events exercise pollWaitingSync.
+    await pageB.evaluate(() => {
+      const origGet = IDBObjectStore.prototype.get;
+      let intercepted = false;
+      window.__idbHeld = false;
+      window.__releaseIdbGet = null;
+      IDBObjectStore.prototype.get = function (...args) {
+        const req = origGet.apply(this, args);
+        if (intercepted) return req;
+        intercepted = true;
+        IDBObjectStore.prototype.get = origGet;
+        let userOnSuccess = null;
+        let pendingEvent = null;
+        const origDesc = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess");
+        Object.defineProperty(req, "onsuccess", {
+          configurable: true,
+          get() { return userOnSuccess; },
+          set(fn) {
+            userOnSuccess = fn;
+            origDesc.set.call(req, function (ev) {
+              window.__idbHeld = true;
+              pendingEvent = ev;
+              window.__releaseIdbGet = () => {
+                window.__idbHeld = false;
+                userOnSuccess?.call(req, pendingEvent);
+              };
+            });
+          },
+        });
+        return req;
+      };
+    });
+
+    await pageB.locator('#sketch-toolbar [data-sketch-action="cancel"]').click();
+    await expect.poll(() => pageB.evaluate(() => window.__idbHeld)).toBe(true);
+
+    await pageB.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    // Clicking Cancel on the sketch toolbar dismissed the popover; reopen it and click Sync now.
+    await pageB.locator("#panel-sync-button").click();
+    await pageB.locator("#panel-sync-now").click();
+    await pageB.waitForTimeout(200);
+    expect(bridge.state.jobRequests).toHaveLength(0);
+
+    await pageB.evaluate(() => window.__releaseIdbGet?.());
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "3");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
+  } finally {
+    await pageB?.close().catch(() => {});
+    await bridge.stop();
+  }
+});
+
+test("set-setting auto-include updates session state, admits workspace .sp files, and overrides stale localStorage", async ({ page }) => {
+  const topWithHelper = `* panel-auto-include
+* @RNL(type="header") { @VERSION("0.4") }
+X1 a b helper
+* @RNL { #X1 @PLACE(0, 0) }
+.end
+`;
+  const helperFile = `* panel-helper
+.subckt helper in out
+R1 in out 1k
+* @RNL { #R1 @PLACE(0, 0) }
+.ends helper
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      autoInclude: false,
+      includeStd: true,
+      files: [
+        { path: "/work/top.sp", text: topWithHelper, baseHash: sha256(topWithHelper) },
+        { path: "/work/helper.sp", text: helperFile, baseHash: sha256(helperFile) },
+      ],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+    const hasHelper = () => page.evaluate(() => window.rnlViewer.state().files.some((f) => String(f).includes("helper.sp")));
+    expect(await hasHelper()).toBe(false);
+
+    const setRes = await bridge.enqueue({
+      op: "exec",
+      command: "set-setting",
+      args: { key: "auto-include", value: true },
+    });
+    expect(setRes.ok).toBe(true);
+    expect(setRes.result).toEqual({ "auto-include": true });
+    await expect.poll(hasHelper).toBe(true);
+    const goRes = await bridge.enqueue({ op: "exec", command: "go-level", args: { name: "helper" } });
+    expect(goRes.ok).toBe(true);
+    await expect(page.locator("#minimal-path")).toContainText("helper");
+
+    // Simulate another same-origin tab flipping localStorage back to false; the next edit restores session state.
+    await page.evaluate(async () => {
+      const { STORAGE_PREFIX } = await import("./storage-prefix.js");
+      localStorage.setItem(`${STORAGE_PREFIX}auto-include`, "false");
+    });
+    const noteRes = await bridge.enqueue({
+      op: "exec",
+      command: "comment-selection",
+      args: { text: "keep-auto-include", by: "tester" },
+    });
+    expect(noteRes.ok).toBe(true);
+    const storedAfter = await page.evaluate(async () => {
+      const { STORAGE_PREFIX } = await import("./storage-prefix.js");
+      return localStorage.getItem(`${STORAGE_PREFIX}auto-include`);
+    });
+    expect(storedAfter).toBe("true");
+    expect(await hasHelper()).toBe(true);
+  } finally {
+    await bridge.stop();
+  }
+});

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  applyPanelSetting,
   applyPullAck,
   applyRemoteMetadata,
   buildPullFiles,
@@ -15,6 +16,7 @@ import {
   deserializeSnapshot,
   importPanelKey,
   isLocalPackagePath,
+  isOptionalWarmUrl,
   makePanelHeaders,
   mergePushSnapshot,
   PANEL_CACHE_VERSION,
@@ -554,7 +556,7 @@ test("reconcileRemoteSnapshot and applyRemoteMetadata protect diverged text and 
       ["/w/b.comment.rnl", mkFile("/w/b.comment.rnl", "B", { pending: false, baseHash: "hb" })],
     ]),
   };
-  assert.deepEqual(reconcileRemoteSnapshot(localNewer, remoteOlder, { filesChanged: false }), { action: "stale" });
+  assert.deepEqual(reconcileRemoteSnapshot(localNewer, remoteOlder, { filesChanged: false, hasLocalDivergence: true }), { action: "stale" });
   const partial = applyRemoteMetadata(localNewer, remoteOlder);
   assert.deepEqual(partial, { updatedCount: 1, allMatched: false });
   assert.equal(localNewer.files.get("/w/a.comment.rnl").text, "Y");
@@ -575,7 +577,40 @@ test("reconcileRemoteSnapshot and applyRemoteMetadata protect diverged text and 
   };
   assert.deepEqual(reconcileRemoteSnapshot(localClean, remoteChanged, { filesChanged: false }), { action: "replace" });
   assert.deepEqual(reconcileRemoteSnapshot(null, remoteChanged, { filesChanged: false }), { action: "replace" });
-  assert.deepEqual(reconcileRemoteSnapshot(localNewer, remoteChanged, { filesChanged: true }), { action: "stale" });
+  assert.deepEqual(reconcileRemoteSnapshot(localNewer, remoteChanged, { filesChanged: true, hasLocalDivergence: true }), { action: "stale" });
+
+  // 5. Passive tab B already adopted tab A's comment 1 (pendingCount: 1, hasLocalDivergence: false).
+  //    When tab A commits comment 2 (rev 2, pendingCount: 2), B must replace cleanly (NOT go stale).
+  const tabBAdopted1 = {
+    rev: 1, entryVpath: "/w/top.sp", activeEntry: "/w/top.comment.rnl", pendingCount: 1,
+    files: new Map([
+      ["/w/top.sp", mkFile("/w/top.sp", "top")],
+      ["/w/top.comment.rnl", mkFile("/w/top.comment.rnl", "C1", { pending: true, created: true })],
+    ]),
+  };
+  const tabACommit2 = {
+    rev: 2, entryVpath: "/w/top.sp", activeEntry: "/w/top.comment.rnl", pendingCount: 2,
+    files: new Map([
+      ["/w/top.sp", mkFile("/w/top.sp", "top")],
+      ["/w/top.comment.rnl", mkFile("/w/top.comment.rnl", "C1\nC2", { pending: true, created: true })],
+    ]),
+  };
+  assert.deepEqual(
+    reconcileRemoteSnapshot(tabBAdopted1, tabACommit2, { filesChanged: true, hasLocalDivergence: false }),
+    { action: "replace" },
+  );
+  // 6. If tab B has an unpersisted/failed local edit, it must still be marked stale.
+  assert.deepEqual(
+    reconcileRemoteSnapshot(tabBAdopted1, tabACommit2, { filesChanged: true, hasLocalDivergence: true }),
+    { action: "stale" },
+  );
+  // 7. Workspace setting change with identical file texts must replace rather than merge-metadata.
+  const localSettings = { ...localClean, autoInclude: false, includeStd: true };
+  const remoteSettings = { ...localClean, rev: 2, autoInclude: true, includeStd: true };
+  assert.deepEqual(
+    reconcileRemoteSnapshot(localSettings, remoteSettings, { filesChanged: false, hasLocalDivergence: false }),
+    { action: "replace" },
+  );
 });
 
 test("warmServiceWorker waits for activation when active is null, prefers upgrades, and checks cache version", async () => {
@@ -694,6 +729,57 @@ test("warmServiceWorker waits for activation when active is null, prefers upgrad
     budgetMs: 1000,
   });
   assert.deepEqual(splitRes, { status: "ready", failed: [], cache: PANEL_CACHE_VERSION });
+
+  // 9. Delayed registrationPromise: ready resolves early to stale v1 while registrationPromise
+  //    resolves later with installing v2 -> waits within budget and finishes ready (not partial).
+  let v2cListener = null;
+  const receivedMsgs = [];
+  const newV2c = {
+    state: "installing",
+    addEventListener(type, fn) { if (type === "statechange") v2cListener = fn; },
+    removeEventListener(type, fn) { if (type === "statechange" && v2cListener === fn) v2cListener = null; },
+    postMessage(msg, ports) {
+      receivedMsgs.push(msg);
+      ports[0].postMessage({ ok: true, failed: [], cache: PANEL_CACHE_VERSION });
+    },
+  };
+  let resolveDelayedReg;
+  const delayedRegPromise = new Promise((r) => { resolveDelayedReg = r; });
+  setTimeout(() => {
+    resolveDelayedReg({ active: oldV1, waiting: null, installing: newV2c });
+    setTimeout(() => { newV2c.state = "activated"; v2cListener?.(); }, 15);
+  }, 30);
+  const delayedRes = await warmServiceWorker({
+    serviceWorker: { ready: Promise.resolve({ active: oldV1, waiting: null, installing: null }) },
+    registrationPromise: delayedRegPromise,
+    urls: ["index.html", "state.js"],
+    requiredUrls: ["state.js"],
+    budgetMs: 1000,
+  });
+  assert.deepEqual(delayedRes, { status: "ready", failed: [], cache: PANEL_CACHE_VERSION });
+  assert.deepEqual(receivedMsgs, [{ type: "warm", urls: ["index.html", "state.js"], requiredUrls: ["state.js"] }]);
+
+  // 10. Delayed registrationPromise resolving to an already-activated new v2 -> retries and succeeds.
+  const activeV2d = {
+    state: "activated",
+    postMessage(_m, ports) { ports[0].postMessage({ ok: true, failed: [], cache: PANEL_CACHE_VERSION }); },
+  };
+  const alreadyActiveRes = await warmServiceWorker({
+    serviceWorker: { ready: Promise.resolve({ active: oldV1, waiting: null, installing: null }) },
+    registrationPromise: new Promise((r) => setTimeout(() => r({ active: activeV2d, waiting: null, installing: null }), 20)),
+    urls: ["index.html"],
+    budgetMs: 1000,
+  });
+  assert.deepEqual(alreadyActiveRes, { status: "ready", failed: [], cache: PANEL_CACHE_VERSION });
+
+  // 11. Delayed registrationPromise that never settles within budget -> pending (not partial).
+  const pendingRegRes = await warmServiceWorker({
+    serviceWorker: { ready: Promise.resolve({ active: oldV1, waiting: null, installing: null }) },
+    registrationPromise: new Promise(() => {}),
+    urls: ["index.html"],
+    budgetMs: 60,
+  });
+  assert.deepEqual(pendingRegRes, { status: "pending", failed: [] });
 });
 
 test("planWorkspacePool exposes local .rnl packages without adding netlists to pool when autoInclude is false", () => {
@@ -776,6 +862,43 @@ test("selectWorkspacePoolItems filters workspace baseItems through planWorkspace
 
   // No active workspace: keeps builtins only.
   assert.deepEqual(selectWorkspacePoolItems(baseItems, { workspaceFiles: null }), { items: [builtin], searched: [] });
+
+  // P2-4: applyPanelSetting keeps snapshot.autoInclude/includeStd in sync so pool filtering admits .sp.
+  const snap = { autoInclude: false, includeStd: true };
+  assert.equal(applyPanelSetting(snap, "auto-include", false), false);
+  assert.equal(applyPanelSetting(snap, "auto-include", "true"), false);
+  assert.equal(applyPanelSetting(snap, "unknown", true), false);
+  assert.equal(applyPanelSetting(snap, "auto-include", true), true);
+  assert.equal(snap.autoInclude, true);
+  assert.equal(applyPanelSetting(snap, "include-std", false), true);
+  assert.equal(snap.includeStd, false);
+  const afterSetting = selectWorkspacePoolItems(baseItems, {
+    workspaceFiles: ws,
+    entryVpath: "/D:/work/top.sp",
+    autoInclude: snap.autoInclude,
+    makeItem,
+  });
+  assert.deepEqual(afterSetting.items.map((x) => x.path), on.items.map((x) => x.path));
+  assert.ok(afterSetting.items.some((x) => x.path === "/D:/work/helper.sp"));
+});
+
+test("isOptionalWarmUrl excludes cross-origin, solver, font, and icon assets from required warm URLs", () => {
+  const base = "http://127.0.0.1:4321/?shell=panel#k=abc";
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/state.js", base), false);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/dialog.js", base), false);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/style.css", base), false);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/startup.js", base), false);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/core/client.js", base), false);
+
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/fonts/fonts.css", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/fonts/noto-sans-sc-400-latin.woff2", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/icons/favicon-32.png", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/icons/favicon.svg", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/solver.json", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/solver-worker.js", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/core/solver.js", base), true);
+  assert.equal(isOptionalWarmUrl("http://127.0.0.1:4321/core/rnl_solver_wasm.wasm", base), true);
+  assert.equal(isOptionalWarmUrl("https://other.example/state.js", base), true);
 });
 
 const wasmDir = new URL("../../bindings/runtime-wasm/dist/", import.meta.url);

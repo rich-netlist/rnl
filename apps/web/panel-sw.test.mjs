@@ -88,12 +88,12 @@ function makeSwEnv(fetchImpl, { shouldFailPut = () => false, now = () => Date.no
     return { responded, response };
   }
 
-  async function dispatchWarm(urls) {
+  async function dispatchWarm(urls, requiredUrls) {
     let reply = null;
     const waited = [];
     const port = { postMessage(msg) { reply = structuredClone(msg); } };
     const event = {
-      data: { type: "warm", urls },
+      data: requiredUrls === undefined ? { type: "warm", urls } : { type: "warm", urls, requiredUrls },
       ports: [port],
       waitUntil(p) { waited.push(Promise.resolve(p)); },
     };
@@ -417,4 +417,148 @@ test("panel-sw.js aborts a hanging fetch and falls back to cache only when a cac
   await new Promise((r) => setImmediate(r));
   assert.equal(timers.length, 0);
   void uncachedPending;
+});
+
+test("panel-sw.js covers cached response body reads with the 2s timeout, handles body interruption, and survives cache.put errors", async () => {
+  let clock = 1000;
+  let mode = "seed"; // "seed" | "hang-body" | "drop-body" | "v2" | "500"
+  let failPut = false;
+  let abortedCount = 0;
+  let fetchCount = 0;
+  let timers = [];
+  const env = makeSwEnv(
+    async (input, init) => {
+      fetchCount += 1;
+      const pathname = new URL(typeof input === "string" ? input : input.url).pathname;
+      init?.signal?.addEventListener("abort", () => { abortedCount += 1; });
+      if (mode === "seed") return new Response(`v1:${pathname}`, { status: 200, headers: { "Content-Type": "text/javascript" } });
+      if (mode === "hang-body") {
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: new Headers({ "Content-Type": "text/javascript" }),
+          arrayBuffer: () => new Promise(() => {}),
+        };
+      }
+      if (mode === "drop-body") {
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: new Headers({ "Content-Type": "text/javascript" }),
+          arrayBuffer: () => Promise.reject(new TypeError("premature close")),
+        };
+      }
+      if (mode === "500") return new Response("boom", { status: 500 });
+      return new Response(`v2:${pathname}`, { status: 200, headers: { "Content-Type": "text/javascript" } });
+    },
+    {
+      shouldFailPut: () => failPut,
+      now: () => clock,
+      setTimeoutImpl: (fn, ms) => {
+        const id = timers.length + 1;
+        timers.push({ id, fn, ms, cleared: false });
+        return id;
+      },
+      clearTimeoutImpl: (id) => {
+        const t = timers.find((x) => x.id === id);
+        if (t) t.cleared = true;
+      },
+    },
+  );
+  env.clientsMap.set("panel-win", { id: "panel-win", type: "window", url: "http://127.0.0.1:4321/?shell=panel#k=abc" });
+
+  // Seed cache.
+  const seeded = await env.dispatchFetch({ url: "http://127.0.0.1:4321/main.js", clientId: "panel-win" });
+  assert.equal(await seeded.response.text(), "v1:/main.js");
+
+  // 1. 200 headers arrive, then body hangs -> timer stays active, firing it aborts and falls back to v1 + engages cooldown.
+  mode = "hang-body";
+  timers = [];
+  abortedCount = 0;
+  const hangReq = env.dispatchFetch({ url: "http://127.0.0.1:4321/main.js", clientId: "panel-win" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].cleared, false);
+  timers[0].fn();
+  const hangRes = await hangReq;
+  assert.equal(abortedCount, 1);
+  assert.equal(hangRes.response.status, 200);
+  assert.equal(await hangRes.response.text(), "v1:/main.js");
+
+  // Cooldown is active right after stalled body.
+  const callsBeforeCooldown = fetchCount;
+  const coolRes = await env.dispatchFetch({ url: "http://127.0.0.1:4321/main.js", clientId: "panel-win" });
+  assert.equal(await coolRes.response.text(), "v1:/main.js");
+  assert.equal(fetchCount, callsBeforeCooldown);
+
+  // 2. 200 headers arrive, then body stream fails -> clears timer and falls back to v1.
+  clock += 6000;
+  mode = "drop-body";
+  timers = [];
+  const dropRes = await env.dispatchFetch({ url: "http://127.0.0.1:4321/main.js", clientId: "panel-win" });
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].cleared, true);
+  assert.equal(dropRes.response.status, 200);
+  assert.equal(await dropRes.response.text(), "v1:/main.js");
+
+  // 3. 500 with cached copy -> aborts request, clears timer, returns v1 without cooldown.
+  clock += 6000;
+  mode = "500";
+  timers = [];
+  abortedCount = 0;
+  const err500 = await env.dispatchFetch({ url: "http://127.0.0.1:4321/main.js", clientId: "panel-win" });
+  assert.equal(abortedCount, 1);
+  assert.equal(timers[0].cleared, true);
+  assert.equal(await err500.response.text(), "v1:/main.js");
+
+  // 4. Complete 200 body + cache.put throws -> returns complete v2 response and preserves v1 in cache.
+  mode = "v2";
+  failPut = true;
+  timers = [];
+  const putFailRes = await env.dispatchFetch({ url: "http://127.0.0.1:4321/main.js", clientId: "panel-win" });
+  assert.equal(timers[0].cleared, true);
+  assert.equal(putFailRes.response.status, 200);
+  assert.equal(await putFailRes.response.text(), "v2:/main.js");
+  assert.equal(putFailRes.response.headers.get("content-type"), "text/javascript");
+});
+
+test("panel-sw.js warmUrls fails ready check when a required modulepreload URL cannot be cached", async () => {
+  let failPutPath = null;
+  let status404Path = null;
+  const env = makeSwEnv(
+    async (input) => {
+      const pathname = new URL(typeof input === "string" ? input : input.url).pathname;
+      if (pathname === status404Path) return new Response("missing", { status: 404 });
+      return new Response(`ok:${pathname}`, { status: 200 });
+    },
+    { shouldFailPut: (k) => Boolean(failPutPath && k.endsWith(failPutPath)) },
+  );
+
+  // Required modulepreload cache.put failure -> ok: false.
+  failPutPath = "/state.js";
+  const r1 = await env.dispatchWarm(
+    ["http://127.0.0.1:4321/state.js", "http://127.0.0.1:4321/fonts/fonts.css"],
+    ["http://127.0.0.1:4321/state.js"],
+  );
+  assert.equal(r1.ok, false);
+  assert.deepEqual(r1.failed, ["state.js"]);
+  assert.equal(r1.cache, PANEL_CACHE_VERSION);
+
+  // Required modulepreload 404 -> ok: false.
+  failPutPath = null;
+  status404Path = "/dialog.js";
+  const r2 = await env.dispatchWarm(["http://127.0.0.1:4321/dialog.js"], ["http://127.0.0.1:4321/dialog.js"]);
+  assert.equal(r2.ok, false);
+  assert.deepEqual(r2.failed, ["dialog.js"]);
+
+  // Required module succeeds while optional font 404s -> ok: true.
+  status404Path = "/fonts/fonts.css";
+  const r3 = await env.dispatchWarm(
+    ["http://127.0.0.1:4321/state.js", "http://127.0.0.1:4321/fonts/fonts.css"],
+    ["http://127.0.0.1:4321/state.js"],
+  );
+  assert.deepEqual(r3, { ok: true, failed: [], cache: PANEL_CACHE_VERSION });
 });

@@ -413,16 +413,20 @@ export function selectWorkspacePoolItems(baseItems = [], {
 
 /**
  * Decide how to reconcile a newer `remote` snapshot loaded from IndexedDB against `local`.
- * - `"replace"`: `local` is empty, or has no pending edits and files/entry changed.
- * - `"merge-metadata"`: same `entryVpath` and `activeEntry`, `!filesChanged`, and identical `text`
- *   across every file in `local` and `remote` (only `baseHash`/`created`/`pending`/`rev` differ).
- *   Callers update metadata in place and retain the existing `workspaceFiles` Map reference.
- * - `"stale"`: `local` has pending edits and `remote` differs in entry, file set, or file text.
+ * - `"replace"`: `local` is empty, or this tab has no unpersisted local divergence
+ *   (`hasLocalDivergence !== true`) while entry, settings, files, or text changed.
+ * - `"merge-metadata"`: same `entryVpath`, `activeEntry`, and workspace settings (`autoInclude`,
+ *   `includeStd`), `!filesChanged`, and identical `text` across every file in `local` and `remote`
+ *   (only `baseHash`/`created`/`pending`/`rev` differ). Callers update metadata in place and
+ *   retain the existing `workspaceFiles` Map reference.
+ * - `"stale"`: `hasLocalDivergence === true` (this tab has an in-flight or failed local edit)
+ *   and `remote` differs in entry, settings, file set, or file text.
  */
-export function reconcileRemoteSnapshot(local, remote, { filesChanged = false } = {}) {
+export function reconcileRemoteSnapshot(local, remote, { filesChanged = false, hasLocalDivergence = false } = {}) {
   if (!remote) return { action: "ignore" };
   if (!local) return { action: "replace" };
   const sameEntry = remote.entryVpath === local.entryVpath && remote.activeEntry === local.activeEntry;
+  const sameSettings = remote.autoInclude === local.autoInclude && remote.includeStd === local.includeStd;
   let allTextsMatch = sameEntry && local.files.size === remote.files.size;
   if (allTextsMatch) {
     for (const [vpath, live] of local.files) {
@@ -433,9 +437,38 @@ export function reconcileRemoteSnapshot(local, remote, { filesChanged = false } 
       }
     }
   }
-  if (sameEntry && !filesChanged && allTextsMatch) return { action: "merge-metadata" };
-  if ((local.pendingCount ?? 0) === 0) return { action: "replace" };
-  return { action: "stale" };
+  if (sameEntry && sameSettings && !filesChanged && allTextsMatch) return { action: "merge-metadata" };
+  if (hasLocalDivergence === true) return { action: "stale" };
+  return { action: "replace" };
+}
+
+/**
+ * Apply a boolean workspace setting (`auto-include` or `include-std`) to a panel snapshot.
+ * Returns `true` when the snapshot field actually changed.
+ */
+export function applyPanelSetting(snapshot, key, value) {
+  if (!snapshot || typeof value !== "boolean") return false;
+  const field = key === "auto-include" ? "autoInclude" : key === "include-std" ? "includeStd" : null;
+  if (!field || snapshot[field] === value) return false;
+  snapshot[field] = value;
+  return true;
+}
+
+const OPTIONAL_WARM_PATH = /(?:^|\/)(?:fonts|icons)\/|(?:^|\/)(?:fonts\.css|solver\.json|solver-worker\.js|solver\.js|rnl_solver_wasm\.wasm)$|\.(?:woff2?|ttf|otf|ico|png|svg|jpe?g|webp|gif)$/i;
+
+/**
+ * Return `true` when `rawUrl` is cross-origin, malformed, or an optional asset (fonts, icons,
+ * solver metadata/scripts/WASM) that must not be treated as startup-required for `panelCache=ready`.
+ */
+export function isOptionalWarmUrl(rawUrl, baseUrl) {
+  try {
+    const base = new URL(baseUrl);
+    const url = new URL(rawUrl, base);
+    if (url.origin !== base.origin) return true;
+    return OPTIONAL_WARM_PATH.test(url.pathname);
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -714,14 +747,17 @@ function withTimeout(promise, ms) {
   });
 }
 
-async function sendWarmMessage(worker, urls, timeoutMs, MessageChannelCtor) {
+async function sendWarmMessage(worker, urls, requiredUrls, timeoutMs, MessageChannelCtor) {
   let channel = null;
   try {
     channel = new MessageChannelCtor();
     const replyPromise = new Promise((resolve) => {
       channel.port1.onmessage = (event) => resolve(event?.data ?? null);
     });
-    worker.postMessage({ type: "warm", urls }, [channel.port2]);
+    const message = Array.isArray(requiredUrls) && requiredUrls.length > 0
+      ? { type: "warm", urls, requiredUrls }
+      : { type: "warm", urls };
+    worker.postMessage(message, [channel.port2]);
     const replied = await withTimeout(replyPromise, timeoutMs);
     return { timedOut: replied.timedOut, value: replied.value, error: false };
   } catch {
@@ -750,6 +786,7 @@ export async function warmServiceWorker({
   serviceWorker,
   registrationPromise = null,
   urls = [],
+  requiredUrls = [],
   budgetMs = 4000,
   expectedCache = PANEL_CACHE_VERSION,
   MessageChannelCtor = globalThis.MessageChannel,
@@ -762,6 +799,20 @@ export async function warmServiceWorker({
   const remaining = () => Math.max(0, deadline - now());
   const regs = new Set();
 
+  let regSettled = !registrationPromise;
+  const trackedRegPromise = registrationPromise
+    ? Promise.resolve(registrationPromise)
+        .then((reg) => {
+          regSettled = true;
+          if (reg) regs.add(reg);
+          return reg;
+        })
+        .catch(() => {
+          regSettled = true;
+          return null;
+        })
+    : null;
+
   const resolveFromReg = async (reg) => {
     if (reg) regs.add(reg);
     const { worker, pending } = selectPreferredWorker(reg);
@@ -772,11 +823,11 @@ export async function warmServiceWorker({
 
   const activePromise = (async () => {
     const candidates = [];
-    if (registrationPromise) {
-      candidates.push(Promise.resolve(registrationPromise).then((reg) => {
+    if (trackedRegPromise) {
+      candidates.push(trackedRegPromise.then((reg) => {
         if (!reg) return serviceWorker.controller ?? null;
         return resolveFromReg(reg);
-      }).catch(() => serviceWorker.controller ?? null));
+      }));
     }
     if (serviceWorker.ready) {
       candidates.push(Promise.resolve(serviceWorker.ready).then((reg) => {
@@ -793,10 +844,19 @@ export async function warmServiceWorker({
   let worker = waited.value;
   if (!worker) return { status: "unavailable", failed: [] };
 
+  const findUpgrade = (regList) => {
+    for (const reg of regList) {
+      const cand = reg?.waiting || reg?.installing || null;
+      if (cand && cand !== worker) return cand;
+      if (reg?.active && reg.active !== worker) return reg.active;
+    }
+    return null;
+  };
+
   for (let attempt = 0; attempt < 2; attempt++) {
     const left = remaining();
     if (left <= 0) return { status: "pending", failed: [] };
-    const replied = await sendWarmMessage(worker, urls, left, MessageChannelCtor);
+    const replied = await sendWarmMessage(worker, urls, requiredUrls, left, MessageChannelCtor);
     if (replied.error) return { status: "unavailable", failed: [] };
     if (replied.timedOut) return { status: "pending", failed: [] };
     const data = replied.value;
@@ -804,12 +864,11 @@ export async function warmServiceWorker({
       return { status: "ready", failed: [], cache: data.cache };
     }
     const cacheMismatch = data?.cache !== expectedCache;
-    let upgrade = null;
-    if (cacheMismatch) {
-      for (const reg of regs) {
-        const cand = reg?.waiting || reg?.installing || null;
-        if (cand && cand !== worker) { upgrade = cand; break; }
-      }
+    let upgrade = cacheMismatch ? findUpgrade(regs) : null;
+    if (cacheMismatch && !upgrade && attempt === 0 && trackedRegPromise && !regSettled) {
+      const regWait = await withTimeout(trackedRegPromise, remaining());
+      if (regWait.timedOut) return { status: "pending", failed: [] };
+      if (regWait.value) upgrade = findUpgrade([regWait.value, ...regs]);
     }
     if (upgrade && attempt === 0) {
       const nextWait = await withTimeout(waitForWorkerActivation(upgrade), remaining());
