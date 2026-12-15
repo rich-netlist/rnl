@@ -272,7 +272,7 @@ function frame(title, text, action, cancel = true, others = []) {
     const no = document.createElement("button");
     no.type = "button";
     setText(no, m(typeof cancel === "string" ? cancel : "Cancel"));
-    no.addEventListener("click", () => el.close());
+    no.addEventListener("click", () => dismiss());
     append(buttons, no);
   }
   let result = null;
@@ -282,7 +282,7 @@ function frame(title, text, action, cancel = true, others = []) {
     setText(other, m(label));
     other.addEventListener("click", () => {
       result = label;
-      el.close();
+      dismiss();
     });
     append(buttons, other);
   }
@@ -299,7 +299,7 @@ function frame(title, text, action, cancel = true, others = []) {
         const a = await answer();
         if (a === undefined) return;
         result = a;
-        el.close();
+        dismiss();
       } finally {
         answering = false;
         ok.disabled = false;
@@ -335,6 +335,8 @@ function frame(title, text, action, cancel = true, others = []) {
         resolve(result);
       };
       el.addEventListener("close", finish, { once: true });
+      // Button actions must release focus and the modal guard before another
+      // shortcut arrives. The native close event can wait until the next frame.
       dismiss = () => { el.close(); finish(); };
     });
   }

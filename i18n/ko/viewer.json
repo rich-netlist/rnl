@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "스레드 {0}개는 표시하지 않았습니다. 패널에는 {1}개까지 표시합니다.",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "표시 {0}개는 그리지 않았습니다. 한 레벨에 {1}개까지 그립니다.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0}에 아직 위치가 없어 이 스레드의 표시를 그리지 않습니다.",
+  "It answers {0}, which matches more than one comment on this level.": "이 계층에 답글 대상인 {0}과 일치하는 댓글이 여러 개 있습니다.",
   "It answers {0}, which is not on this level.": "답하는 대상 {0}이(가) 이 레벨에 없습니다.",
   "The document is being read. Try again once it is shown.": "문서를 읽는 중입니다. 표시된 후 다시 시도하세요.",
   "Save Comment Copy": "코멘트 사본 저장",
@@ -901,8 +902,6 @@
   "Skip": "건너뛰기",
   "Add a comment…": "댓글 추가…",
   "Into {0}": "저장 위치: {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "이 레벨에는 댓글이 없습니다. 객체를 선택하고 C를 눌러 댓글을 다세요.",
-  "Comment on Selection (C)": "선택 항목에 댓글 (C)",
   "Open Comment Files Directly": "코멘트 파일 바로 열기",
   "Comment files": "코멘트 파일",
   "Comments on {0}.": "{0}에 대한 코멘트입니다.",
@@ -1030,5 +1029,10 @@
   "Comment layers": "댓글 레이어",
   "Sketch tools": "스케치 도구",
   "Select a comment or draw first to erase.": "지우려면 먼저 댓글을 선택하거나 그리세요.",
-  "Done": "완료"
+  "Done": "완료",
+  "This level has no comments. Select an object and click + to comment on it.": "이 계층에는 댓글이 없습니다. 객체를 선택하고 +를 눌러 댓글을 작성하세요.",
+  "B: Sketch pen. X: Sketch eraser.": "B: 스케치 펜. X: 스케치 지우개.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "로컬 뷰어 서버에 연결할 수 없습니다. 다시 시도하거나 저장하지 않은 변경 사항을 복사할 수 있도록 이 탭을 열어 두세요. 서버가 다시 시작된 경우 새 URL을 여세요.",
+  "Sketch pen (B)": "스케치 펜 (B)",
+  "Sketch eraser (X)": "스케치 지우개 (X)"
 }

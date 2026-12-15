@@ -175,8 +175,13 @@ for (const disabled of [true, false]) {
         expect(result).toMatchObject({ ok: true, used: true });
         expect(readFileSync(top, "utf8")).toBe(original);
       } else {
-        await page.evaluate(() => window.viewer.command("save"));
-        await expect(page.locator("#note")).toContainText("Saved");
+        // Read the acknowledgement at completion, before a later disk
+        // notification can replace the shared status line.
+        const result = await page.evaluate(async () => {
+          const saved = await (await import("./commands.js")).runCommand("save");
+          return { saved, note: document.querySelector("#note").textContent, unsaved: window.viewer.edits.unsaved };
+        });
+        expect(result).toEqual({ saved: true, note: expect.stringContaining("Saved"), unsaved: [] });
       }
       const saved = readFileSync(to, "utf8");
       if (disabled) expect(saved).toBe(draft);
@@ -510,6 +515,40 @@ test("an agent's first comment waits for a folder refresh that supersedes the fi
   }
 });
 
+test("a temporary network interruption leaves the draft available for retry in the same session", async ({ page }) => {
+  const file = join(work, "proj", "sim", "top.sp");
+  const original = readFileSync(file, "utf8");
+  await open(page);
+  await page.evaluate(async () => {
+    const { setText, textOf } = await import("./edits.js");
+    setText("top.sp", textOf("top.sp").replace("R1 a b 1k", "R1 a b 2k"));
+    await (await import("./open.js")).applyEdits();
+  });
+  let attempts = 0;
+  await page.route("**/api/save", route => ++attempts === 1 ? route.abort("failed") : route.continue());
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.");
+  expect(readFileSync(file, "utf8")).toBe(original);
+  expect(await page.evaluate(() => window.viewer.edits.unsaved)).toContain("top.sp");
+  // Hold the native close event past the real retry keystroke. A button
+  // closing the dialog must have released both focus and the modal guard.
+  await dialog.evaluate(el => {
+    const hold = event => event.stopImmediatePropagation();
+    el.addEventListener("close", hold, true);
+    window.releaseClose = () => {
+      el.removeEventListener("close", hold, true);
+      el.dispatchEvent(new Event("close"));
+    };
+  });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.keyboard.press("Control+s");
+  await page.evaluate(() => window.releaseClose());
+  await expect.poll(() => readFileSync(file, "utf8")).toContain("R1 a b 2k");
+  expect(attempts).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.viewer.edits.unsaved)).toEqual([]);
+});
+
 test("preview comments keep applied edits and the original Save conflict check", async ({ page }) => {
   const file = join(work, "proj", "sim", "top.sp");
   const original = readFileSync(file, "utf8");
@@ -520,9 +559,10 @@ test("preview comments keep applied edits and the original Save conflict check",
     await (await import("./open.js")).applyEdits();
   });
   await page.keyboard.press("F9");
+  await page.waitForFunction(() => !document.body.classList.contains("solving"));
   await expect(page.locator("#preview-badge")).toBeVisible();
   await page.evaluate(() => window.viewer.command("panel-hide"));
-  await page.keyboard.press("c");
+  await page.evaluate(() => window.viewer.command("comment-selection"));
   const composer = page.locator("#comment-float .composer");
   await composer.getByRole("button", { name: "Skip" }).click();
   await expect(composer.locator(".comment-target-label")).toHaveText("Into top.sp (unsaved)");

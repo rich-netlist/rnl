@@ -7,7 +7,7 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 
 import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
 import { clearDrawnMark, drawnMark } from "./comment-tools.js";
-import { levelKey, MAX_TEXT } from "./comments.js";
+import { levelKey, MAX_TEXT, recordKey } from "./comments.js";
 import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
 import { selectSketch, sketchState } from "./comment-sketch.js";
@@ -234,6 +234,7 @@ function commentEntry(c, thread, card, { reply }) {
   const entry = document.createElement("div");
   entry.className = "comment-entry" + (reply ? " reply" : "");
   entry.dataset.comment = c.id ?? "";
+  entry.dataset.recordKey = recordKey(c);
   const head = document.createElement("div");
   head.className = "comment-head";
   head.append(avatar(c.by));
@@ -322,14 +323,15 @@ function aboutLine(thread) {
   return line;
 }
 
-/** The hints of a thread: an anchor with no position, a reply to a comment not on this level. */
+/** The hints of a thread: an anchor with no position, a missing or ambiguous reply target. */
 function hints(thread) {
   const root = thread.root;
   const out = [];
   if (root.anchor !== null && root.target !== null && root.origin === null && thread.comments.some((c) => c.marks.length)) {
     out.push(m`${root.anchor} has no position yet, so the marks of this thread are not drawn.`);
   }
-  if (thread.orphan) out.push(m`It answers ${root.reply}, which is not on this level.`);
+  if (thread.ambiguous) out.push(m`It answers ${root.reply}, which matches more than one comment on this level.`);
+  else if (thread.orphan) out.push(m`It answers ${root.reply}, which is not on this level.`);
   return out.map((text) => {
     const note = document.createElement("div");
     note.className = "comment-hint";
@@ -346,6 +348,7 @@ export function threadCard(thread, { open = false, close = null } = {}) {
   const card = document.createElement("div");
   card.className = "comment-card" + (thread.resolved ? " resolved" : "") + (open ? " open" : "");
   card.dataset.thread = thread.root.id ?? "";
+  card.dataset.threadKey = thread.key;
   const top = document.createElement("div");
   top.className = "comment-card-top";
   top.append(aboutLine(thread));

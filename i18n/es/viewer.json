@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "No se listan {0} hilos más: el panel lista {1}.",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "No se dibujan {0} marcas: el dibujo muestra como máximo {1} por nivel.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} aún no tiene posición, así que las marcas de este hilo no se dibujan.",
+  "It answers {0}, which matches more than one comment on this level.": "Responde a {0}, que coincide con más de un comentario de este nivel.",
   "It answers {0}, which is not on this level.": "Responde a {0}, que no está en este nivel.",
   "The document is being read. Try again once it is shown.": "Se está leyendo el documento. Vuelva a intentarlo cuando se muestre.",
   "Save Comment Copy": "Guardar copia con comentarios",
@@ -901,8 +902,6 @@
   "Skip": "Omitir",
   "Add a comment…": "Añadir un comentario…",
   "Into {0}": "En {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "Este nivel no tiene comentarios. Seleccione un objeto y pulse C para comentarlo.",
-  "Comment on Selection (C)": "Comentar la selección (C)",
   "Open Comment Files Directly": "Abrir directamente los archivos de comentarios",
   "Comment files": "Archivos de comentarios",
   "Comments on {0}.": "Comentarios sobre {0}.",
@@ -1030,5 +1029,10 @@
   "Comment layers": "Capas de comentarios",
   "Sketch tools": "Herramientas de boceto",
   "Select a comment or draw first to erase.": "Selecciona un comentario o dibuja primero para borrar.",
-  "Done": "Listo"
+  "Done": "Listo",
+  "This level has no comments. Select an object and click + to comment on it.": "Este nivel no tiene comentarios. Selecciona un objeto y pulsa + para comentarlo.",
+  "B: Sketch pen. X: Sketch eraser.": "B: Lápiz de boceto. X: Borrador de boceto.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "No se puede acceder al servidor local del visor. Mantén esta pestaña abierta para volver a intentarlo o copiar los cambios sin guardar. Si el servidor se reinició, abre su nueva URL.",
+  "Sketch pen (B)": "Lápiz de boceto (B)",
+  "Sketch eraser (X)": "Borrador de boceto (X)"
 }

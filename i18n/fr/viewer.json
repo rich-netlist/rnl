@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "{0} fils de plus ne sont pas listés : le panneau en liste {1}.",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} marques ne sont pas dessinées : le dessin en montre au plus {1} par niveau.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} n’a pas encore de position, les marques de ce fil ne sont donc pas dessinées.",
+  "It answers {0}, which matches more than one comment on this level.": "Cette réponse vise {0}, qui correspond à plusieurs commentaires de ce niveau.",
   "It answers {0}, which is not on this level.": "Il répond à {0}, qui n’est pas à ce niveau.",
   "The document is being read. Try again once it is shown.": "Le document est en cours de lecture. Réessayez une fois qu'il est affiché.",
   "Save Comment Copy": "Enregistrer une copie avec le commentaire",
@@ -901,8 +902,6 @@
   "Skip": "Passer",
   "Add a comment…": "Ajouter un commentaire…",
   "Into {0}": "Dans {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "Ce niveau n’a pas de commentaires. Sélectionnez un objet et appuyez sur C pour le commenter.",
-  "Comment on Selection (C)": "Commenter la sélection (C)",
   "Open Comment Files Directly": "Ouvrir directement les fichiers de commentaires",
   "Comment files": "Fichiers de commentaires",
   "Comments on {0}.": "Commentaires sur {0}.",
@@ -1030,5 +1029,10 @@
   "Comment layers": "Calques de commentaires",
   "Sketch tools": "Outils de croquis",
   "Select a comment or draw first to erase.": "Sélectionnez un commentaire ou dessinez d’abord pour gommer.",
-  "Done": "Terminé"
+  "Done": "Terminé",
+  "This level has no comments. Select an object and click + to comment on it.": "Ce niveau ne contient aucun commentaire. Sélectionnez un objet et cliquez sur + pour le commenter.",
+  "B: Sketch pen. X: Sketch eraser.": "B : Crayon de croquis. X : Gomme de croquis.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "Le serveur local de la visionneuse est inaccessible. Gardez cet onglet ouvert pour réessayer ou copier les modifications non enregistrées. Si le serveur a redémarré, ouvrez sa nouvelle URL.",
+  "Sketch pen (B)": "Crayon de croquis (B)",
+  "Sketch eraser (X)": "Gomme de croquis (X)"
 }

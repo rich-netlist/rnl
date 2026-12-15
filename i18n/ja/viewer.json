@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "ほかに {0} 件のスレッドは表示していません。パネルに表示するのは {1} 件までです。",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 個の印は描画していません。1 つのレベルに描画するのは {1} 個までです。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} にはまだ位置がないため、このスレッドの印は描画されません。",
+  "It answers {0}, which matches more than one comment on this level.": "返信先の {0} に一致するコメントがこの階層に複数あります。",
   "It answers {0}, which is not on this level.": "返信先の {0} はこのレベルにありません。",
   "The document is being read. Try again once it is shown.": "ドキュメントを読み込み中です。表示されてからもう一度試してください。",
   "Save Comment Copy": "コメント付きコピーを保存",
@@ -901,8 +902,6 @@
   "Skip": "スキップ",
   "Add a comment…": "コメントを追加…",
   "Into {0}": "書き込み先: {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "このレベルにはコメントがありません。オブジェクトを選択して C を押すとコメントできます。",
-  "Comment on Selection (C)": "選択項目にコメント (C)",
   "Open Comment Files Directly": "コメントファイルを直接開く",
   "Comment files": "コメントファイル",
   "Comments on {0}.": "{0} へのコメント。",
@@ -1030,5 +1029,10 @@
   "Comment layers": "コメントレイヤー",
   "Sketch tools": "スケッチツール",
   "Select a comment or draw first to erase.": "消去するには先にコメントを選択するか描画してください。",
-  "Done": "完了"
+  "Done": "完了",
+  "This level has no comments. Select an object and click + to comment on it.": "この階層にはコメントがありません。対象を選択して + をクリックするとコメントできます。",
+  "B: Sketch pen. X: Sketch eraser.": "B：手描きペン。X：手描き消しゴム。",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "ローカルのビューアーサーバーに接続できません。再試行や未保存の変更のコピーができるよう、このタブは開いたままにしてください。サーバーが再起動した場合は新しい URL を開いてください。",
+  "Sketch pen (B)": "手描きペン (B)",
+  "Sketch eraser (X)": "手描き消しゴム (X)"
 }

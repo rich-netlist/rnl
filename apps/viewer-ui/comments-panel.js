@@ -12,7 +12,7 @@ import { composerCard, isSaveKey, newDraft, popMenu, targetRow, threadCard } fro
 import { commentCardOpen, commentMarksShown, focusCommentMarks } from "./comment-marks.js";
 import { cancelSketch, finishSketch, redoSketch, setSketchLayer, setSketchText, sketchState, undoSketch } from "./comment-sketch.js";
 import {
-  activeThread, COMMENT_LAYERS, drawnComments, layerVisible, levelKey, MAX_MARKS, MAX_THREADS, setActiveThread,
+  activeThread, COMMENT_LAYERS, drawnComments, layerVisible, levelKey, MAX_MARKS, MAX_THREADS, postedThreadKey, setActiveThread,
   setLayerVisible, setThreadStatus, shownThreads, targetObject, threadStatus, threadsOf,
 } from "./comments.js";
 import { objectBox, showBox, showSelection } from "./drawing.js";
@@ -79,7 +79,7 @@ export function renderComments() {
   if (!threads.length && !list.firstChild) {
     const empty = document.createElement("p");
     empty.className = "comments-empty";
-    setText(empty, !all.length ? m("This level has no comments. Select an object and press C to comment on it.")
+    setText(empty, !all.length ? m("This level has no comments. Select an object and click + to comment on it.")
       : filtered ? m("No comment matches.") : threadStatus() === "open" ? m("Every thread of this level is resolved.") : m("No comment matches."));
     list.append(empty);
     return;
@@ -124,7 +124,7 @@ function composer(draft) {
       if (!done) return false;
       if (composing === draft) composing = null;
       // A badge picked while the write was pending stays in front.
-      if (activeThread() === picked) setActiveThread(done.id);
+      if (activeThread() === picked) setActiveThread(postedThreadKey(done));
       renderComments();
       return true;
     },
@@ -134,16 +134,15 @@ function composer(draft) {
 
 /** The card of a thread in the list; the one picked is open, with a box to reply. */
 function card(thread, level) {
-  const open = thread.root.id !== null && thread.root.id === activeThread();
+  const open = thread.root.id !== null && thread.key === activeThread();
   const el = threadCard(thread, { open });
   el.tabIndex = 0;
   el.setAttribute("role", "listitem");
-  const ids = thread.comments.map((c) => c.id ?? "");
-  el.addEventListener("pointerenter", () => focusCommentMarks(ids));
+  el.addEventListener("pointerenter", () => focusCommentMarks(thread.key));
   el.addEventListener("pointerleave", () => focusCommentMarks(null));
   el.addEventListener("click", (e) => {
     if (e.target.closest("button, a, textarea, input, .comment-box")) return;
-    pick(thread, level);
+    pick(thread, level, e.target.closest(".comment-entry")?.dataset);
   });
   el.addEventListener("keydown", (e) => {
     if (e.target !== el) return;
@@ -156,10 +155,13 @@ function card(thread, level) {
 }
 
 /** Pick a thread: open its card, select what it is about, and bring its marks into view, or else the object. */
-function pick(thread, level) {
+function pick(thread, level, entry) {
   const id = thread.root.id;
-  const show = () => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: id, fromPanel: true } }));
-  if (commentCardOpen(id)) return show();
+  const detail = {
+    thread: id, threadKey: thread.key, fromPanel: true, recordKey: entry?.recordKey,
+  };
+  const show = () => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail }));
+  if (commentCardOpen(thread.key)) return show();
   const target = targetObject(doc, level.host, thread.target);
   if (target !== null) select(target, "list");
   const box = marksBox(thread);
@@ -174,10 +176,9 @@ function pick(thread, level) {
 
 /** The box, in the drawing's pixels, of the marks and the badge of a thread drawn now; null when none is. */
 function marksBox(thread) {
-  const ids = new Set(thread.comments.map((c) => c.id ?? ""));
   let box = null;
   for (const g of document.querySelectorAll("#canvas g.comment-marks > g.comment")) {
-    if (!ids.has(g.dataset.comment)) continue;
+    if (g.dataset.threadKey !== thread.key) continue;
     const { x, y, width, height } = g.getBBox();
     box = box
       ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x + width), y1: Math.max(box.y1, y + height) }
@@ -262,7 +263,7 @@ window.addEventListener("comment-compose-panel", (e) => {
 window.addEventListener("comment-thread-active", () => {
   renderComments();
   const id = activeThread();
-  if (id !== null) list.querySelector(`.comment-card[data-thread="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+  if (id !== null) list.querySelector(`.comment-card[data-thread-key="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
 });
 // another level drops a new comment's card; the same level read again, as after a change, keeps it
 window.addEventListener("viewer-level", () => {

@@ -855,6 +855,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "另有 {0} 个线程未列出：面板最多列出 {1} 个。",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 个标记未绘制：每个层级最多绘制 {1} 个。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} 还没有位置，因此不绘制此线程的标记。",
+  "It answers {0}, which matches more than one comment on this level.": "本层有多条评论的 ID 为 {0}，无法确定回复对象。",
   "It answers {0}, which is not on this level.": "它回复的 {0} 不在此层级上。",
   "The document is being read. Try again once it is shown.": "正在读取文档，显示后再试。",
   "Save Comment Copy": "保存评论副本",
@@ -902,8 +903,6 @@
   "Skip": "跳过",
   "Add a comment…": "添加评论…",
   "Into {0}": "写入 {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "本层还没有评论。选中一个对象，按 C 即可评论。",
-  "Comment on Selection (C)": "评论所选对象 (C)",
   "Open Comment Files Directly": "直接打开评论文件",
   "Comment files": "评论文件",
   "Comments on {0}.": "关于 {0} 的评论。",
@@ -1030,5 +1029,10 @@
   "Comment layers": "评论图层",
   "Sketch tools": "手绘工具",
   "Select a comment or draw first to erase.": "请先选中评论或开始绘制后再擦除。",
-  "Done": "完成"
+  "Done": "完成",
+  "This level has no comments. Select an object and click + to comment on it.": "本层还没有评论。选中对象后，点击 + 即可评论。",
+  "B: Sketch pen. X: Sketch eraser.": "B：手绘笔。X：手绘橡皮。",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "无法连接本地查看器服务器。请保留此标签页，以便重试或复制未保存的更改。如果服务器已重启，请打开新网址。",
+  "Sketch pen (B)": "手绘笔 (B)",
+  "Sketch eraser (X)": "手绘橡皮 (X)"
 }

@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "另有 {0} 個討論串未列出：面板最多列出 {1} 個。",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} 個標記未繪製：每個層級最多繪製 {1} 個。",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} 還沒有位置，因此不繪製此討論串的標記。",
+  "It answers {0}, which matches more than one comment on this level.": "此層級有多則評論的 ID 為 {0}，無法確定回覆對象。",
   "It answers {0}, which is not on this level.": "它回覆的 {0} 不在此層級上。",
   "The document is being read. Try again once it is shown.": "正在讀取文件，顯示後再試。",
   "Save Comment Copy": "儲存評論副本",
@@ -901,8 +902,6 @@
   "Skip": "略過",
   "Add a comment…": "新增評論…",
   "Into {0}": "寫入 {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "本層還沒有評論。選取一個物件，按 C 即可評論。",
-  "Comment on Selection (C)": "評論所選物件 (C)",
   "Open Comment Files Directly": "直接開啟評論檔案",
   "Comment files": "評論檔案",
   "Comments on {0}.": "關於 {0} 的評論。",
@@ -1030,5 +1029,10 @@
   "Comment layers": "評論圖層",
   "Sketch tools": "手繪工具",
   "Select a comment or draw first to erase.": "請先選取評論或開始繪製後再擦除。",
-  "Done": "完成"
+  "Done": "完成",
+  "This level has no comments. Select an object and click + to comment on it.": "本層尚無評論。選取物件後，按一下 + 即可評論。",
+  "B: Sketch pen. X: Sketch eraser.": "B：手繪筆。X：手繪橡皮擦。",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "無法連線至本機檢視器伺服器。請保留此分頁，以便重試或複製尚未儲存的變更。如果伺服器已重新啟動，請開啟新網址。",
+  "Sketch pen (B)": "手繪筆 (B)",
+  "Sketch eraser (X)": "手繪橡皮擦 (X)"
 }

@@ -2,8 +2,9 @@
 // sampling; only Finish changes a record. Never infer edit rights from a thread.
 import { commentName, MAX_WRITE, write } from "./comment-actions.js";
 import { incompleteSketchMessage, matchesComment } from "./comment-files.js";
-import { commentDocumentKey, commentLayer, layerVisible, levelKey, shownThreads } from "./comments.js";
+import { commentDocumentKey, commentLayer, layerVisible, levelKey, recordKey, shownThreads } from "./comments.js";
 import { m } from "./i18n.js";
+import { isSketchComment } from "./sketch-geometry.js";
 import { isLoading } from "./open.js";
 import { shell } from "./shell.js";
 import { current, doc } from "./state.js";
@@ -90,6 +91,7 @@ export function selectSketch(c) {
   const key = levelKey();
   const old = drafts.get(key);
   if (stroke || old?.editing || locked()) return false;
+  if (!c && !old) return true;
   if (c) {
     if (!c.id || !level()?.comments?.includes(c) || !pathOf(c) || !visible(c)) return false;
     const next = draft(c);
@@ -98,6 +100,17 @@ export function selectSketch(c) {
   } else drafts.delete(key);
   changed();
   return true;
+}
+
+// A mark or list entry identifies an exact record. A badge represents the
+// whole thread, so prefer its visible root or a single unambiguous sketch.
+export function pickSketch(thread, key) {
+  const ink = thread.comments.filter(isSketchComment);
+  const c = key !== undefined ? ink.find((item) => recordKey(item) === key)
+    : ink.includes(thread.root) ? thread.root : ink.length === 1 ? ink[0] : null;
+  if (shell?.editComments && c?.id && c.incomplete !== true && c.origin && selectSketch(c)) return true;
+  selectSketch(null);
+  return false;
 }
 
 export function beginStroke(kind = "pen") {

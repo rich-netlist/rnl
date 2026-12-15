@@ -6,7 +6,8 @@
 import { expect, test } from "../viewer.js";
 
 const marks = (page) => page.locator("#canvas g.comment-marks > g.comment");
-const cards = (page) => page.locator("#comments-list .comment-card");
+// The sketch editor can precede the thread cards when a stroke is selected.
+const cards = (page) => page.locator("#comments-list .comment-card[data-thread]");
 
 /** Choose an item of the Filter menu of the Comments view. */
 async function filter(page, label) {

@@ -66,7 +66,8 @@ test("only a selected record can be erased, with undo and one atomic update", as
   expect(await list(page, { offset: 1 })).toMatchObject({ result: { total: 2, comments: [{ id: "answer" }] } });
   expect(await list(page, { limit: 0 })).toMatchObject({ reason: "invalid-args" });
   expect(await page.evaluate(() => {
-    window.comments.setActiveThread("ink");
+    const [thread] = window.comments.threadsOf(window.viewer.doc.levels[0]);
+    window.comments.setActiveThread(thread.key);
     return window.sketch.beginStroke("eraser");
   })).toBe(false);
   await page.locator('#comments-list [data-comment="ink"] .comment-more-button').click();
@@ -300,6 +301,8 @@ R1 a`);
   await open(page, input);
   const row = (await list(page, { id: "long" })).result.comments[0];
   expect(row).toMatchObject({ incomplete: true, mark_count: 1 });
+  await page.locator('#comments-list [data-comment="long"] .comment-text').click();
+  expect(await state(page)).toMatchObject({ mode: "idle", canErase: false });
   await page.locator('#comments-list [data-comment="long"] .comment-more-button').click();
   await page.locator(".comment-menu").getByText("Sketch…").click();
   await expect(page.locator(".comment-sketch .comment-error")).toContainText("Edit the source file");
@@ -394,4 +397,106 @@ test("replacing sketch strokes drops only their old line colors", async ({ page 
   expect(result.after[2].params).toMatchObject({ arrow: "end", linewidth: 0.2 });
   expect(result.text).not.toContain("#999999");
   expect(result.text).toContain("#123456");
+});
+
+test("same-ID roots keep separate replies, selections, floating cards and connectors", async ({ page }) => {
+  await page.route("https://rich-netlist.github.io/rnl-packages/**", route => route.abort());
+  await page.goto(process.env.RNL_WEB_URL + "/index.html");
+  await expect(page.locator("#menubar")).toBeVisible();
+  const source = `* circuit
+R1 a 0 1k
+R2 b 0 2k
+* @RNL { #R1 @PLACE(0,0); #R2 @PLACE(16,0) }
+* @RNL(type="comment", id="r", anchor="#R2", text="B root") {}
+* @RNL(type="comment", id="s", reply="r", text="B sketch") { @LINE {(10,2) (12,2)} }
+* @RNL(type="comment", id="unique", text="netlist only") {}
+.end
+`;
+  const side = `* review
+.include "stage.sp"
+* @RNL(type="comment", id="r", anchor="#R1", text="A root") {}
+* @RNL(type="comment", id="child", reply="unique", text="sidecar reply") {}
+`;
+  const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  await page.locator("#file-input").setInputFiles([file("stage.sp", source), file("stage.sp.comment.rnl", side)]);
+  await page.locator("#comment-bar").getByRole("button", { name: "Open Comment File" }).click();
+  await page.waitForFunction(() => window.viewer.doc?.files[0].name.endsWith(".comment.rnl") && !document.body.classList.contains("busy"));
+  await page.evaluate(async () => {
+    window.sketch = await import("./comment-sketch.js");
+    window.comments = await import("./comments.js");
+    window.viewer.command("panel-comments");
+    window.viewer.command("fit");
+  });
+  const a = page.locator('#comments-list [data-thread="r"]').filter({ hasText: "A root" });
+  const b = page.locator('#comments-list [data-thread="r"]').filter({ hasText: "B root" });
+  await expect(a).not.toContainText("B sketch");
+  await expect(b).toContainText("B sketch");
+  const unique = page.locator('#comments-list [data-thread="unique"]');
+  await expect(unique).toContainText("sidecar reply");
+  // The sidecar reply is visible here, but deleting the netlist record cannot remove it.
+  await unique.locator('[data-comment="unique"] .comment-more-button').click();
+  await page.locator(".comment-menu").getByText("Delete", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete the comment" });
+  await expect(dialog).toContainText("Its record is taken out of the file.");
+  await expect(dialog).not.toContainText("replies are deleted");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const badges = page.locator('#canvas .comment-badge[data-thread="r"]');
+  await expect(badges).toHaveCount(2);
+  await badges.filter({ hasText: "A root" }).click();
+  expect((await state(page)).canErase).toBe(false);
+  await expect(a).toHaveClass(/open/);
+  await expect(b).not.toHaveClass(/open/);
+  await badges.filter({ hasText: "B root" }).click();
+  expect((await state(page)).exactSelection).toEqual({ file: "stage.sp", id: "s" });
+  await expect(b).toHaveClass(/open/);
+  await expect(a).not.toHaveClass(/open/);
+  await expect(page.locator("#canvas .comment-badge.active")).toHaveCount(1);
+  await expect(page.locator('.comment-float[data-thread="r"]')).toHaveCount(2);
+  await expect(page.locator('#canvas .comment-link[data-anchor-thread="r"]')).toHaveCount(2);
+  await a.locator(".comment-text").click();
+  expect((await state(page)).mode).toBe("idle");
+  await expect(page.locator("#comment-float")).toContainText("A root");
+  await expect(page.locator("#comment-float")).not.toContainText("B sketch");
+  await b.locator('[data-comment="s"] .comment-text').click();
+  expect(await page.evaluate(async () => {
+    window.sketch.setSketchLayer("green");
+    return window.sketch.finishSketch();
+  })).toBe(true);
+  const files = await page.evaluate(() => window.viewer.doc.files.map(f => [f.name, f.text]));
+  expect(files).toContainEqual(["stage.sp.comment.rnl", side]);
+  expect(files).toContainEqual(["stage.sp", expect.stringContaining('layer="green"')]);
+});
+
+test("ambiguous external replies stay orphaned and missing file indices use file names", async ({ page }) => {
+  await open(page);
+  const groups = await page.evaluate(async () => {
+    const { threadCard } = await import("./comment-card.js");
+    const [sample] = window.viewer.doc.levels[0].comments;
+    const root = file => ({ ...sample, id: "r", file, file_index: null, reply: null });
+    const reply = (file, id) => ({ ...root(file), id: "s", reply: id });
+    const comments = [root("a"), root("b"), reply("b", "r"), reply("c", "r"), reply("d", "absent")];
+    return window.comments.threadsOf({ comments }).map(t => {
+      const card = threadCard(t, { open: false });
+      return [t.root.file, t.comments.length, t.orphan, t.ambiguous, card.querySelector(".comment-hint")?.textContent];
+    });
+  });
+  expect(groups).toEqual([
+    ["a", 1, false, false, undefined],
+    ["b", 2, false, false, undefined],
+    ["c", 1, true, true, "It answers r, which matches more than one comment on this level."],
+    ["d", 1, true, false, "It answers absent, which is not on this level."],
+  ]);
+});
+
+test("publishing a floating comment opens its new sidecar thread", async ({ page }) => {
+  await open(page, main);
+  await page.evaluate(() => window.viewer.command("panel-hide"));
+  await page.evaluate(() => window.viewer.command("comment-selection"));
+  const words = page.locator("#comment-float .composer textarea");
+  await words.fill("new floating note");
+  await words.press("Control+Enter");
+  await page.getByRole("dialog", { name: "Where New Comments Go" }).getByRole("button", { name: "Choose" }).click();
+  await expect(page.locator("#comment-float .comment-text")).toHaveText("new floating note");
+  const id = await page.evaluate(() => window.viewer.doc.levels[0].comments[0].id);
+  await expect(page.locator("#comment-float")).toHaveAttribute("data-thread", id);
 });

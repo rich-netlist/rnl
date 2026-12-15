@@ -56,7 +56,7 @@
         { "id": "ascend", "label": "&Up to Parent Level", "keys": ["Ctrl+E", "Backspace"], "page": true, "agent": "run" },
         { "id": "edit-params", "label": "Subcircuit &Parameters...", "agent": "person" },
         "-",
-        { "id": "comment-selection", "label": "Co&mment on Selection...", "keys": ["C"], "page": true, "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?", "marks": "any?" } } },
+        { "id": "comment-selection", "label": "Co&mment on Selection...", "with": "editComments", "agent": { "args": { "text": "string", "anchor": "any?", "by": "string?", "marks": "any?" } } },
         { "id": "comment-rectangle", "label": "Comment with a Rec&tangle", "keys": ["R"], "check": true, "page": true, "with": "editComments", "agent": "person" },
         { "id": "comment-arrow", "label": "Comment with an A&rrow", "keys": ["A"], "check": true, "page": true, "with": "editComments", "agent": "person" },
         { "id": "comment-point", "label": "Comment with a P&oint", "keys": ["P"], "check": true, "page": true, "with": "editComments", "agent": "person" }
@@ -161,8 +161,8 @@
     }
   ],
   "shortcuts": [
-    { "id": "comment-pen", "label": "Sketch pen", "with": "editComments", "check": true, "agent": "person" },
-    { "id": "comment-eraser", "label": "Sketch eraser", "with": "editComments", "check": true, "agent": "person" },
+    { "id": "comment-pen", "label": "Sketch pen", "keys": ["B"], "page": true, "with": "editComments", "check": true, "agent": "person" },
+    { "id": "comment-eraser", "label": "Sketch eraser", "keys": ["X"], "page": true, "with": "editComments", "check": true, "agent": "person" },
     { "id": "toggle-netlist", "label": "Show Side Panel", "keys": ["Ctrl+B"], "agent": "run" },
     { "id": "toggle-problems", "label": "Show Problems", "keys": ["Ctrl+Shift+M"], "agent": "run" },
     { "id": "save-comment-copy", "label": "Save Comment Copy", "with": "editComments", "agent": "person" }

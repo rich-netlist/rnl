@@ -854,6 +854,7 @@
   "{0} more threads are not listed: the panel lists {1}.": "{0} weitere Threads sind nicht aufgeführt: Der Bereich listet {1}.",
   "{0} marks are not drawn: the drawing shows at most {1} on a level.": "{0} Markierungen sind nicht gezeichnet: Die Zeichnung zeigt höchstens {1} pro Ebene.",
   "{0} has no position yet, so the marks of this thread are not drawn.": "{0} hat noch keine Position, daher sind die Markierungen dieses Threads nicht gezeichnet.",
+  "It answers {0}, which matches more than one comment on this level.": "Die Antwort bezieht sich auf {0}. Mehrere Kommentare auf dieser Ebene haben diese ID.",
   "It answers {0}, which is not on this level.": "Er antwortet auf {0}, der nicht auf dieser Ebene ist.",
   "The document is being read. Try again once it is shown.": "Das Dokument wird gerade gelesen. Versuchen Sie es erneut, sobald es angezeigt wird.",
   "Save Comment Copy": "Kommentarkopie speichern",
@@ -901,8 +902,6 @@
   "Skip": "Überspringen",
   "Add a comment…": "Kommentar hinzufügen…",
   "Into {0}": "In {0}",
-  "This level has no comments. Select an object and press C to comment on it.": "Diese Ebene hat keine Kommentare. Wählen Sie ein Objekt aus und drücken Sie C, um es zu kommentieren.",
-  "Comment on Selection (C)": "Kommentar zur Auswahl (C)",
   "Open Comment Files Directly": "Kommentardateien direkt öffnen",
   "Comment files": "Kommentardateien",
   "Comments on {0}.": "Kommentare zu {0}.",
@@ -1030,5 +1029,10 @@
   "Comment layers": "Kommentarebenen",
   "Sketch tools": "Skizzenwerkzeuge",
   "Select a comment or draw first to erase.": "Zuerst einen Kommentar auswählen oder zeichnen, um zu radieren.",
-  "Done": "Fertig"
+  "Done": "Fertig",
+  "This level has no comments. Select an object and click + to comment on it.": "Auf dieser Ebene gibt es keine Kommentare. Zum Kommentieren ein Objekt auswählen und auf + klicken.",
+  "B: Sketch pen. X: Sketch eraser.": "B: Freihandstift. X: Freihandradierer.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "Der lokale Viewer-Server ist nicht erreichbar. Lassen Sie diesen Tab geöffnet, um es erneut zu versuchen oder ungespeicherte Änderungen zu kopieren. Öffnen Sie nach einem Serverneustart die neue URL.",
+  "Sketch pen (B)": "Freihandstift (B)",
+  "Sketch eraser (X)": "Freihandradierer (X)"
 }
