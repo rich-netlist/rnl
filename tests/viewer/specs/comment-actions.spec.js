@@ -130,5 +130,64 @@ for (const platform of ["desktop", "web"]) {
       await expect(page.locator(".comment-menu")).toHaveCount(0);
       await expect(more).toBeFocused();
     });
+
+    test("floating cards place Delete below the menu button, drop it from the menu, and hide it while editing", async ({ page, viewer }) => {
+      await openPanel(page, viewer, platform);
+      await page.locator("#comments-filter").click();
+      await page.locator(".comment-menu button", { hasText: /^All$/ }).click();
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "c1" } })));
+
+      const floatCard = page.locator("#comment-float");
+      await expect(floatCard).toBeVisible();
+      const entries = floatCard.locator(".comment-entry");
+      await expect(entries).toHaveCount(3);
+      for (let i = 0; i < 3; i++) {
+        const entry = entries.nth(i);
+        const more = entry.locator(".comment-more-button");
+        const del = entry.locator(".comment-delete-button");
+        const text = entry.locator(".comment-text");
+        await expect(del).toBeVisible();
+        await expect(del).toHaveAttribute("aria-label", "Delete");
+        const [moreBox, delBox, textBox] = await Promise.all([more.boundingBox(), del.boundingBox(), text.boundingBox()]);
+        expect(Math.abs((delBox.x + delBox.width) - (moreBox.x + moreBox.width))).toBeLessThanOrEqual(1.5);
+        expect(delBox.y).toBeGreaterThanOrEqual(moreBox.y + moreBox.height - 0.5);
+        expect(textBox.x + textBox.width).toBeLessThanOrEqual(delBox.x + 0.5);
+      }
+
+      // Neither root nor reply "…" menu in the floating card contains Delete or a trailing divider.
+      for (const i of [0, 1]) {
+        await entries.nth(i).locator(".comment-more-button").click();
+        await expect(page.locator(".comment-menu")).toBeVisible();
+        await expect(page.locator(".comment-menu button", { hasText: "Delete" })).toHaveCount(0);
+        await expect(page.locator(".comment-menu .comment-menu-line")).toHaveCount(0);
+        await page.keyboard.press("Escape");
+      }
+
+      // Editing hides only that entry's delete button and restores it on cancel.
+      await entries.nth(0).locator(".comment-more-button").click();
+      await page.locator(".comment-menu button", { hasText: "Edit" }).click();
+      await expect(entries.nth(0).locator(".comment-delete-button")).toBeHidden();
+      await expect(entries.nth(1).locator(".comment-delete-button")).toBeVisible();
+      await entries.nth(0).getByRole("textbox", { name: "Edit the comment" }).press("Escape");
+      await expect(entries.nth(0).locator(".comment-delete-button")).toBeVisible();
+
+      // Clicking the inline delete button triggers the confirmation dialog with the reply count.
+      await entries.nth(0).locator(".comment-delete-button").click();
+      const dialog = page.getByRole("dialog", { name: "Delete the comment" });
+      await expect(dialog).toContainText("Its 2 replies are deleted with it");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      expect((await ops(viewer)).length).toBe(0);
+      await entries.nth(0).locator(".comment-delete-button").click();
+      await dialog.getByRole("button", { name: "Delete" }).click();
+      await expect.poll(() => opsOnly(viewer)).toEqual([{ op: "delete-comment", id: "c1" }]);
+
+      // The sidebar list card keeps Delete inside its "…" menu with no inline delete button.
+      const listCard = card(page, "Tap here");
+      await expect(listCard.locator(".comment-delete-button")).toHaveCount(0);
+      await listCard.locator(".comment-more-button").click();
+      await expect(page.locator(".comment-menu .comment-menu-line")).toHaveCount(1);
+      await expect(page.locator(".comment-menu button", { hasText: "Delete" })).toHaveCount(1);
+      await page.keyboard.press("Escape");
+    });
   });
 }

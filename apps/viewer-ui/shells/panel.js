@@ -553,10 +553,14 @@ function mountPanelControls(toolbar) {
     syncPopover.hidden = !opening;
     syncButton.setAttribute("aria-expanded", String(opening));
     if (opening) {
+      toolbar.dispatchEvent(new CustomEvent("panel-popover-open", { detail: { source: "sync" } }));
       setFeedback("");
       renderSyncUi();
       void probeNow();
     }
+  });
+  toolbar.addEventListener("panel-popover-open", (event) => {
+    if (event.detail?.source !== "sync") closePopover();
   });
 
   document.addEventListener("pointerdown", (event) => {

@@ -368,8 +368,7 @@ test("layer visibility filters individual records but keeps full thread actions"
   await check(["answer"], "blue");
   await toggle("red", true);
   await toggle("blue", false);
-  await card.locator(".comment-more-button").click();
-  await page.locator(".comment-menu").getByText("Delete", { exact: true }).click();
+  await card.locator(".comment-entry").first().locator(".comment-delete-button").click();
   const dialog = page.getByRole("dialog", { name: "Delete the comment" });
   await expect(dialog).toContainText("1 replies");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();

@@ -283,7 +283,11 @@ test("preserves #k=, authenticates via HMAC without sending raw key, locks minim
     await expect(page.locator("#minimal-solve")).toHaveCount(0);
     await expect(page.locator("#minimal-comment-pen")).toBeVisible();
     await expect(page.locator("#minimal-comment-pen")).toBeDisabled();
-    await expect(page.locator("#minimal-comment-eraser")).toBeVisible();
+    await expect(page.locator("#minimal-comment-eraser")).toHaveCount(0);
+    await expect(page.locator("#minimal-comment-tools")).toBeVisible();
+    await expect(page.locator("#minimal-comment-tools")).toBeDisabled();
+    await expect(page.locator("#minimal-comment-tools")).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#minimal-comment-flyout")).toBeHidden();
 
     await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
     expect(bridge.state.rawKeyLeaks).toBe(0);
@@ -630,7 +634,7 @@ test("supports B/X sketch shortcuts, leaves C unbound, and clicks an existing sk
     await page.mouse.click(hit.x, hit.y);
     await expect(page.locator("#sketch-toolbar")).toBeVisible();
     await page.keyboard.press("x");
-    await expect(page.locator("#minimal-comment-eraser")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator('#sketch-toolbar [data-sketch-tool="eraser"]')).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#canvas")).toHaveClass(/\bsketch-eraser\b/);
     await dispatchStroke(page, [[5, 4]]);
     await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
@@ -899,6 +903,169 @@ test("closing a modal dialog with Escape flushes deferred remote sync and resume
     await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
   } finally {
     await pageB?.close().catch(() => {});
+    await bridge.stop();
+  }
+});
+
+test("expands comment mark tools horizontally, handles shortcuts and collapse, and places a point mark", async ({ page }) => {
+  await page.setViewportSize({ width: 520, height: 600 });
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const trigger = page.locator("#minimal-comment-tools");
+    const flyout = page.locator("#minimal-comment-flyout");
+    await expect(page.locator("#minimal-comment-eraser")).toHaveCount(0);
+    await expect(trigger).toBeDisabled();
+    await expect(flyout).toBeHidden();
+
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toHaveAttribute("aria-pressed", "false");
+    const penBox = await page.locator("#minimal-comment-pen").boundingBox();
+    const toolsBox = await trigger.boundingBox();
+    expect(toolsBox.y).toBeGreaterThanOrEqual(penBox.y + penBox.height - 0.5);
+
+    // Click expands horizontally to the left in Rectangle, Arrow, Point order.
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(flyout).toBeVisible();
+    const items = await flyout.locator("button").evaluateAll((els) => els.map((el) => ({
+      id: el.id,
+      label: el.getAttribute("aria-label"),
+      title: el.getAttribute("title"),
+    })));
+    expect(items).toEqual([
+      { id: "minimal-comment-rectangle", label: "Rectangle (R)", title: "Rectangle (R)" },
+      { id: "minimal-comment-arrow", label: "Arrow (A)", title: "Arrow (A)" },
+      { id: "minimal-comment-point", label: "Point (P)", title: "Point (P)" },
+    ]);
+    const flyoutBox = await flyout.boundingBox();
+    const rectBox = await page.locator("#minimal-comment-rectangle").boundingBox();
+    const arrowBox = await page.locator("#minimal-comment-arrow").boundingBox();
+    const pointBox = await page.locator("#minimal-comment-point").boundingBox();
+    expect(flyoutBox.x + flyoutBox.width).toBeLessThanOrEqual(toolsBox.x + 0.5);
+    expect(Math.abs(flyoutBox.y - toolsBox.y)).toBeLessThanOrEqual(2);
+    expect(rectBox.x + rectBox.width).toBeLessThanOrEqual(arrowBox.x + 0.5);
+    expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(pointBox.x + 0.5);
+    expect(Math.abs(rectBox.y - pointBox.y)).toBeLessThanOrEqual(1);
+
+    // Choosing Point closes the flyout, activates the tool, focuses the canvas, and clicking places a mark.
+    await page.locator("#minimal-comment-point").click();
+    await expect(flyout).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#canvas")).toBeFocused();
+    await expect(page.locator(".comment-tool-hint")).toBeVisible();
+    await page.locator("#canvas").click({ position: { x: 180, y: 180 } });
+    await expect(page.locator(".comment-float .composer textarea")).toBeVisible();
+    await page.locator(".comment-float .comment-close").click();
+    await expect(page.locator(".comment-float")).toHaveCount(0);
+    await expect(trigger).toHaveAttribute("aria-pressed", "false");
+
+    // R/A/P shortcuts work while closed and while open, collapsing an open flyout.
+    await page.keyboard.press("r");
+    await expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await trigger.click();
+    await expect(page.locator("#minimal-comment-rectangle")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#minimal-comment-arrow")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator("#minimal-comment-point")).toHaveAttribute("aria-pressed", "false");
+
+    await page.keyboard.press("a");
+    await expect(flyout).toBeHidden();
+    await trigger.click();
+    await expect(page.locator("#minimal-comment-arrow")).toHaveAttribute("aria-pressed", "true");
+
+    await page.keyboard.press("p");
+    await expect(flyout).toBeHidden();
+    await trigger.click();
+    await expect(page.locator("#minimal-comment-point")).toHaveAttribute("aria-pressed", "true");
+
+    // Escape closes the flyout without cancelling the active tool, returning focus to the trigger.
+    await page.keyboard.press("Escape");
+    await expect(flyout).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".comment-tool-hint")).toBeVisible();
+
+    // A second Escape cancels the active comment tool.
+    await page.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-pressed", "false");
+
+    // Clicking outside collapses the flyout.
+    await trigger.click();
+    await expect(flyout).toBeVisible();
+    await page.locator("#canvas").click({ position: { x: 80, y: 80 } });
+    await expect(flyout).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    // Under max-height: 260px the toolbar is horizontal and the flyout opens downward without overlap.
+    await page.setViewportSize({ width: 520, height: 240 });
+    await trigger.click();
+    await expect(flyout).toBeVisible();
+    const shortTools = await trigger.boundingBox();
+    const shortFlyout = await flyout.boundingBox();
+    const shortRect = await page.locator("#minimal-comment-rectangle").boundingBox();
+    const shortPoint = await page.locator("#minimal-comment-point").boundingBox();
+    expect(shortFlyout.y).toBeGreaterThanOrEqual(shortTools.y + shortTools.height - 0.5);
+    expect(Math.abs((shortFlyout.x + shortFlyout.width) - (shortTools.x + shortTools.width))).toBeLessThanOrEqual(2);
+    expect(shortRect.x).toBeLessThan(shortPoint.x);
+
+    // At 300x240 with the sketch toolbar open, the toolbar stays clickable and all three mark tools are hit-testable.
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 300, height: 240 });
+    await page.keyboard.press("b");
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+    const sketchBox = await page.locator("#sketch-toolbar").boundingBox();
+    const tinyTools = await trigger.boundingBox();
+    expect(sketchBox.y).toBeGreaterThanOrEqual(tinyTools.y + tinyTools.height - 0.5);
+
+    for (const id of ["minimal-comment-rectangle", "minimal-comment-arrow", "minimal-comment-point"]) {
+      await trigger.click();
+      await expect(flyout).toBeVisible();
+      const zIndex = await page.locator(".canvas-toolbar").evaluate((el) => getComputedStyle(el).zIndex);
+      expect(Number(zIndex)).toBeGreaterThan(30);
+      await page.locator(`#${id}`).click();
+      await expect(flyout).toBeHidden();
+      await expect(trigger).toHaveAttribute("aria-pressed", "true");
+    }
+    const hintBox = await page.locator(".comment-tool-hint").boundingBox();
+    expect(hintBox.y).toBeGreaterThanOrEqual(tinyTools.y + tinyTools.height - 0.5);
+    await page.keyboard.press("Escape");
+
+    // Keyboard navigation keeps #minimal-comment-flyout and #panel-sync-popover mutually exclusive.
+    await page.setViewportSize({ width: 520, height: 600 });
+    const syncButton = page.locator("#panel-sync-button");
+    const syncPopover = page.locator("#panel-sync-popover");
+    await syncButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(syncPopover).toBeVisible();
+    await expect(flyout).toBeHidden();
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(syncPopover).toBeHidden();
+    await expect(syncButton).toHaveAttribute("aria-expanded", "false");
+    await expect(flyout).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    await expect(syncButton).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(flyout).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(syncPopover).toBeVisible();
+  } finally {
     await bridge.stop();
   }
 });
