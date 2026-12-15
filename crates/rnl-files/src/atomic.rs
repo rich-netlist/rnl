@@ -112,6 +112,18 @@ fn create_temp(dir: &Path) -> Result<(PathBuf, std::fs::File)> {
     Err(last)
 }
 
+/// Publish a complete new file without replacing a name created in the meantime.
+/// Both names are in the same directory. Fail closed if the file system cannot link them.
+pub fn create(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| Error::new(ErrorKind::InvalidInput, "no output directory"))?;
+    let (temp, mut file) = create_temp(dir)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| std::fs::hard_link(&temp, path));
+    let _ = std::fs::remove_file(temp);
+    result
+}
+
 /// Replace the file by a new one that has the same owner, group and mode: Ok(true) when it is, Ok(false) when that cannot
 /// be done without changing something of the file (nothing is left of the attempt), and an error when it fails for another
 /// reason, such as a disk that is full.
@@ -653,6 +665,16 @@ mod tests {
         let mut file = Failing { data: b"ab".to_vec(), room: 100, fail_sync: false, syncs: 0 };
         overwrite(&mut file, b"longer than it was\n").unwrap();
         assert_eq!(file.data, b"longer than it was\n");
+    }
+
+    #[test]
+    fn creation_publishes_only_a_complete_new_name() {
+        let dir = Dir::new("create");
+        let file = dir.file("out");
+        create(&file, b"first").unwrap();
+        assert_eq!(create(&file, b"second").unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&file).unwrap(), b"first");
+        assert_eq!(std::fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]

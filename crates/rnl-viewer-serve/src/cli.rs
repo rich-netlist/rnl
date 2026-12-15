@@ -284,11 +284,16 @@ pub fn serve_as(mut program: Program, args: impl Iterator<Item = String>) {
     if let Some(also) = program.also.take() {
         assets::also_from(also);
     }
+    let mut args = args.peekable();
+    if args.peek().is_some_and(|arg| crate::panel::is_mode(arg)) {
+        std::process::exit(crate::panel::run(args, &program));
+    }
     let options = match parse(&program, args) {
         Ok(o) => o,
         Err(message) => {
             if message.is_empty() {
                 print!("{}", program.help);
+                crate::panel::help(program.name);
                 return;
             }
             eprintln!("{}: {message}", program.name);
@@ -321,7 +326,10 @@ const PORT_ATTEMPTS: usize = 16;
 
 /// Keep rejected listeners bound until selection finishes so the OS cannot immediately
 /// hand back the same port. Serve on the accepted listener without a second bind.
-fn viewer_listener<T>(port: u16, mut bind: impl FnMut(u16) -> Result<(T, u16), String>) -> Result<(T, u16), String> {
+pub(crate) fn viewer_listener<T>(
+    port: u16,
+    mut bind: impl FnMut(u16) -> Result<(T, u16), String>,
+) -> Result<(T, u16), String> {
     if port != 0 {
         return bind(port);
     }

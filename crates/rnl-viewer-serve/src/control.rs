@@ -473,6 +473,21 @@ pub enum ClientError {
     Unreachable(String),
 }
 
+/// A command argument shared by the control client and one-shot panel commands.
+pub(crate) fn argument(flag: &str, pair: &str) -> Result<(String, Value), String> {
+    let (key, text) = pair.split_once('=').ok_or_else(|| format!("{flag} takes KEY=VALUE"))?;
+    let given = if flag == "--json" {
+        serde_json::from_str(text).map_err(|e| format!("--json {key}: {e}"))?
+    } else {
+        match text {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => Value::String(text.to_string()),
+        }
+    };
+    Ok((key.to_string(), given))
+}
+
 /// The client of the control (`cli::control_client`): `args` are `URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`,
 /// `URL --list` or `URL --state`, with `--token TOKEN`, else `env_token` ($RNL_VIEWER_CONTROL). The answer, as JSON text,
 /// and whether the page did what it was asked: an answer `ok`, or a list or a state.
@@ -492,18 +507,8 @@ pub fn client(args: Vec<String>, env_token: Option<String>) -> Result<(String, b
             "--state" => state = true,
             "--token" => token = Some(value("--token")?),
             "--arg" | "--json" => {
-                let pair = value(&arg)?;
-                let (key, text) = pair.split_once('=').ok_or_else(|| usage(&format!("{arg} takes KEY=VALUE")))?;
-                let given = if arg == "--json" {
-                    serde_json::from_str(text).map_err(|e| usage(&format!("--json {key}: {e}")))?
-                } else {
-                    match text {
-                        "true" => Value::Bool(true),
-                        "false" => Value::Bool(false),
-                        _ => Value::String(text.to_string()),
-                    }
-                };
-                arguments.insert(key.to_string(), given);
+                let (key, given) = argument(&arg, &value(&arg)?).map_err(ClientError::Usage)?;
+                arguments.insert(key, given);
             }
             flag if flag.starts_with("--") => return Err(usage(&format!("{flag} is not an option of --control"))),
             id if command.is_none() => command = Some(id.to_string()),

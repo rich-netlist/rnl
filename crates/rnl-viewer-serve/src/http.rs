@@ -170,7 +170,10 @@ fn head_of(response: &Response, keep: bool) -> String {
     } else {
         head.push_str("Connection: close\r\n");
     }
-    head.push_str("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
+    if !response.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Cache-Control")) {
+        head.push_str("Cache-Control: no-store\r\n");
+    }
+    head.push_str("X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
     // (no page of another site may frame the program's: it would draw over what the user sees)
     head.push_str("Content-Security-Policy: frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n\r\n");
     head

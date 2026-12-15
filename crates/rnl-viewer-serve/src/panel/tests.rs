@@ -1,0 +1,197 @@
+use super::*;
+use crate::test_dir;
+use rnl_runtime::numbering::{hex, sha256};
+use std::fs;
+use std::io::Read;
+use std::net::TcpStream;
+
+const KEY: &str = "test_key-101";
+const NONCE: &str = "0123abcd4567ef89";
+
+fn options(mode: &str, args: &[&str]) -> Result<Options, String> {
+    parse(mode, args.iter().map(|s| s.to_string()), Some(KEY.into()))
+}
+
+#[test]
+fn a_panel_uses_explicit_inputs_and_the_same_command_arguments_as_control() {
+    for mode in ["--panel-exec", "--panel-pull"] {
+        assert!(options(mode, &[]).is_err());
+        assert!(parse(mode, ["--port".into(), "80".into()].into_iter(), None).is_err());
+        assert!(options(mode, &["--port", "80", "--key", "bad key!"]).is_err());
+    }
+    let o =
+        options("--panel-exec", &["--port", "1234", "show", "--arg", "a=true", "--json", "b=[1,2]", "--arg", "num=2"])
+            .unwrap();
+    let Task::Exec { command, args } = o.task else { panic!() };
+    assert_eq!(command, "show");
+    assert_eq!(json!(args), json!({"a":true,"b":[1,2],"num":"2"}));
+    assert_eq!(o.timeout, Duration::from_secs(15));
+    assert_eq!(o.key, KEY);
+    assert!(options("--panel-push", &["--settings", "settings", "x.sp"]).is_err());
+    assert!(options("--panel-push", &["--out", "out.sp", "x.sp"]).is_err());
+    let push = parse("--panel-push", ["x.sp".into()].into_iter(), None).unwrap();
+    assert_eq!(push.timeout, Duration::from_secs(60));
+    assert_eq!(push.port, 0);
+    assert!(token(&push.key) && (16..=24).contains(&push.key.len()));
+}
+
+#[test]
+fn snapshot_follows_includes_and_keeps_real_encodings_sidecars_and_only_local_packages() {
+    let (_guard, dir) = test_dir("panel");
+    let entry = dir.join("top.sp");
+    fs::write(&entry, "* title\n.include \"parts.inc\"\n.end\n").unwrap();
+    fs::write(dir.join("parts.inc"), ".include \"cell.scs\"\n").unwrap();
+    let raw = b"\xef\xbb\xbfsimulator lang=spectre\r\nR1 (a 0) resistor r=1k\r\n";
+    fs::write(dir.join("cell.scs"), raw).unwrap();
+    fs::write(dir.join("top.sp.comment.rnl"), b"* notes \xff\n.include \"top.sp\"\n").unwrap();
+    fs::write(dir.join("top.sp.lab.comment.rnl"), "* more\n.include \"top.sp\"\n").unwrap();
+    fs::write(dir.join("other.comment.rnl"), "* other\n").unwrap();
+    fs::write(dir.join("other.rnl"), "* not a package\n").unwrap();
+    fs::write(dir.join("local.rnl"), "@RNL(type=\"header\") { @PACKAGE(\"mine\") }\n").unwrap();
+    let (main, comment, list) = files::collect(&entry).unwrap();
+    assert_eq!(main, crate::files::page_path(&entry));
+    assert_eq!(comment, format!("{main}.comment.rnl"));
+    let files = json!(list);
+    let all = files.as_array().unwrap();
+    assert_eq!(all.len(), 6, "{files}");
+    assert_eq!(all[0]["path"], main);
+    let named = |name: &str| all.iter().find(|f| f["path"].as_str().unwrap().ends_with(name)).unwrap();
+    assert_eq!(named("/cell.scs")["encoding"], "utf-8-bom");
+    assert_eq!(named("/cell.scs")["baseHash"], hex(&sha256(raw)));
+    assert_eq!(named("/top.sp.comment.rnl")["encoding"], "latin-1");
+    assert_eq!(named("/local.rnl")["encoding"], "utf-8");
+    assert_eq!(named("/top.sp.lab.comment.rnl")["encoding"], "utf-8");
+}
+
+#[test]
+fn pull_writes_only_the_chosen_file_and_reports_the_new_hash_even_when_kept() {
+    let (_guard, dir) = test_dir("panel-save");
+    let target = dir.join("out");
+    let other = dir.join("never");
+    let task = Task::Pull { force: false, keep: true };
+    let mut ack = json!({"ack":false});
+    let mut one = json!({"path":other, "text":"hello", "created":true,"encoding":"utf-8-bom"});
+    let result = |f: &Value| json!({"files":[f],"pendingCount":1});
+    let save = |value, ack: &mut Value| task.finish(123, Some(&target), value, ack);
+    assert!(save(json!({"files":[]}), &mut ack).is_ok());
+    assert!(save(json!({"files":[one,one]}), &mut ack).is_err());
+    assert!(!target.exists());
+    let first = save(result(&one), &mut ack).unwrap();
+    assert_eq!(first["bytes"], 8);
+    let bytes = b"\xef\xbb\xbfhello";
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    let hash = hex(&sha256(bytes));
+    assert_eq!(ack["baseHashes"][other.to_str().unwrap()], hash);
+    assert_eq!(ack["ack"], false);
+    assert_eq!(save(result(&one), &mut ack).unwrap_err(), files::CONFLICT);
+    one["created"] = false.into();
+    one["baseHash"] = hash.into();
+    one["text"] = "next".into();
+    save(result(&one), &mut ack).unwrap();
+    fs::write(&target, "changed").unwrap();
+    assert_eq!(save(result(&one), &mut ack).unwrap_err(), files::CONFLICT);
+    assert_eq!(fs::read(&target).unwrap(), b"changed");
+    files::save_comment(&target, &one, true).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"\xef\xbb\xbfnext");
+    assert!(!other.exists());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}
+
+#[test]
+fn exports_check_padding_before_touching_the_destination() {
+    let (_guard, dir) = test_dir("panel-export");
+    let path = dir.join("image.png");
+    for (data, raw) in [("AA==", &[0u8][..]), ("+/8=", &[251, 255]), ("YWJj", b"abc")] {
+        let result = json!({"name":"elsewhere", "mime":"image/png","base64":data});
+        assert_eq!(files::export(&path, &result).unwrap(), raw.len());
+        assert_eq!(fs::read(&path).unwrap(), raw);
+    }
+    for bad in ["!", "=AAA", "A===", "AA==AA==", "AB==", "AAB=", "AAAA="] {
+        assert!(files::export(&path, &json!({"base64":bad})).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"abc");
+    }
+}
+
+fn request(port: u16, method: &str, path: &str, host: &str, headers: &str, data: &str) -> String {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{headers}Content-Length: {}\r\n\r\n{data}", data.len())
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+#[test]
+fn the_panel_serves_only_the_site_and_one_authenticated_transaction() {
+    let (_guard, dir) = test_dir("panel-http");
+    fs::write(dir.join("index.html"), "viewer").unwrap();
+    fs::write(dir.join("panel-sw.js"), "worker").unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut opts = options("--panel-pull", &["--port", "80", "--keep"]).unwrap();
+    opts.site = Site::Directory(dir);
+    let handle = std::thread::spawn(move || server::serve(listener, opts, port, json!({"id":"test","op":"pull"})));
+    let _idle = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let auth = format!(
+        "X-RNL: 1\r\nX-RNL-Panel-Key: {}\r\nX-RNL-Panel-Nonce: {NONCE}\r\n",
+        server::hmac(KEY.as_bytes(), format!("request:{NONCE}").as_bytes())
+    );
+    let proof = format!("X-RNL-Panel-Proof: {}", server::hmac(KEY.as_bytes(), NONCE.as_bytes()));
+    let ask = |method: &str, path: &str, headers: &str, data: &str| {
+        request(port, method, path, "localhost:8080", headers, data)
+    };
+    let get = |path: &str, headers: &str| ask("GET", path, headers, "");
+    assert!(get("/?shell=panel", "").ends_with("viewer"));
+    let sw = get("/panel-sw.js", "");
+    assert!(
+        sw.contains("Service-Worker-Allowed: /") && sw.contains("Cache-Control: no-cache") && !sw.contains("no-store")
+    );
+    for path in ["/api/open", "/api/write", "/api/save", "/f/a.sp", "/../Cargo.toml"] {
+        assert!(get(path, "").starts_with("HTTP/1.1 404"));
+    }
+    let job = "/panel/job";
+    for host in ["[::1]invalid", "other", "localhost:99999"] {
+        assert!(request(port, "GET", job, host, &auth, "").starts_with("HTTP/1.1 403"));
+    }
+    assert!(ask("OPTIONS", job, &auth, "").starts_with("HTTP/1.1 403"));
+    for bad in [
+        String::new(),
+        format!("{auth}Origin: http://localhost:1234\r\n"),
+        format!("{auth}Origin: https://other\r\n"),
+        format!("{auth}X-RNL: 1\r\n"),
+        auth.replace(NONCE, "short"),
+        auth.replace("X-RNL: 1", "X-RNL: 0"),
+        format!("X-RNL: 1\r\nX-RNL-Panel-Key: {KEY}\r\nX-RNL-Panel-Nonce: {NONCE}\r\n"),
+    ] {
+        let reply = get(job, &bad);
+        assert!(
+            reply.starts_with("HTTP/1.1 403")
+                && !reply.contains("Access-Control-Allow-Origin")
+                && !reply.contains(&proof)
+        );
+    }
+    let done = "/panel/result";
+    let result = r#"{"id":"test","ok":true,"result":{"files":[],"pendingCount":0}}"#;
+    assert!(ask("POST", done, &auth, result).starts_with("HTTP/1.1 409"));
+    let first = get(job, &format!("{auth}Origin: http://[::1]:8080\r\n"));
+    assert!(first.starts_with("HTTP/1.1 200") && first.contains(&proof) && first.contains("X-RNL-Panel: 1"));
+    let again = get(job, &auth);
+    assert!(again.starts_with("HTTP/1.1 204") && again.contains(&proof));
+    assert!(ask("POST", done, &auth, &result.replace("test", "wrong")).starts_with("HTTP/1.1 409"));
+    let ack = ask("POST", done, &auth, result);
+    assert!(ack.starts_with("HTTP/1.1 200") && ack.contains(&proof) && ack.contains("\"ack\":false"));
+    handle.join().unwrap().unwrap();
+}
+
+#[test]
+fn hmac_sha256_matches_rfc_4231_short_and_long_keys() {
+    assert_eq!(
+        server::hmac(&[0x0b; 20], b"Hi There"),
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+    assert_eq!(
+        server::hmac(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First"),
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+    );
+}

@@ -199,7 +199,7 @@ pub fn svg(doc: &Document, s: &Selection<'_>, mut base: String, crop: bool, dark
             }
         }
     }
-    b = grow(b, if crop { 4. * scale } else { 4. });
+    b = grow(b, if crop { 8. * scale } else { 4. });
     if !b.iter().all(|x| x.is_finite()) {
         return Err("comment bounds exceed the drawing range".into());
     }
@@ -229,4 +229,22 @@ pub fn svg(doc: &Document, s: &Selection<'_>, mut base: String, crop: bool, dark
     let end = base.rfind("</svg>").ok_or("invalid SVG")?;
     base.insert_str(end, &overlay);
     Ok(base)
+}
+
+#[cfg(test)]
+#[test]
+fn context_leaves_eight_scene_units_beyond_the_stroke() {
+    use rnl_runtime::source::MemoryProvider;
+
+    let files = MemoryProvider::new()
+        .with("ink.sp", "* ink\nR1 a 0 1k\n* @RNL(type=\"comment\", id=\"ink\") { @LINE {(0,0) (100,-10)} }\n.end\n");
+    let doc = crate::build("ink.sp", &files, &crate::BuildOptions::default()).unwrap();
+    let selected = super::select(&doc, &super::Filter::default()).unwrap();
+    let s = &selected[0];
+    let base = r#"<svg width="1" height="1" viewBox="0 0 1 1"></svg>"#;
+    let drawing = svg(&doc, s, base.into(), true, false).unwrap();
+    let view = drawing.split_once("viewBox=\"").unwrap().1.split('"').next().unwrap();
+    let b: Vec<f64> = view.split_whitespace().map(|n| n.parse().unwrap()).collect();
+    let bounds = s.level.comments[0].bounds.unwrap();
+    assert!(((b[0] + b[2]) / s.level.scale - bounds[2] - 8.).abs() < 1e-8);
 }
