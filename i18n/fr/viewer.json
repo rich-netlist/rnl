@@ -1031,7 +1031,7 @@
   "Done": "Terminé",
   "This level has no comments. Select an object and click + to comment on it.": "Ce niveau ne contient aucun commentaire. Sélectionnez un objet et cliquez sur + pour le commenter.",
   "B: Sketch pen. X: Sketch eraser.": "B : Crayon de croquis. X : Gomme de croquis.",
-  "The local viewer server is not reachable. Restart it before saving.": "Le serveur local de la visionneuse est inaccessible. Redémarrez-le avant d’enregistrer.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "Le serveur local de la visionneuse est inaccessible. Gardez cet onglet ouvert pour réessayer ou copier les modifications non enregistrées. Si le serveur a redémarré, ouvrez sa nouvelle URL.",
   "Sketch pen (B)": "Crayon de croquis (B)",
   "Sketch eraser (X)": "Gomme de croquis (X)"
 }

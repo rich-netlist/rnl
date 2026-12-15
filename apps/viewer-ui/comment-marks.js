@@ -9,7 +9,7 @@
 // every zoom: a click on it or on a mark opens the thread (drawing.js tells of the click, comment-float.js opens it).
 
 import { setCheck } from "./commands.js";
-import { activeThread, drawnComments, layerVisible, MAX_THREADS, shownThreads, targetObject } from "./comments.js";
+import { activeThread, drawnComments, layerVisible, MAX_THREADS, recordKey, shownThreads, targetObject } from "./comments.js";
 import { sketchState } from "./comment-sketch.js";
 import { isSketchComment, layerKey, marksBounds } from "./sketch-geometry.js";
 import { current, doc } from "./state.js";
@@ -22,7 +22,7 @@ let shown = true;
 let layer = null;
 let drawn = null; // what the layer was made for: [svg, doc, level, revision]
 let revision = 0; // changed when what is shown of the comments changes
-let focused = null; // the comment ids of the thread the panel points at
+let focused = null; // the key of the thread the panel points at
 let badges = []; // each badge and the geometry of the object it marks
 let zoom = 1;
 let projection = null;
@@ -30,7 +30,7 @@ let projection = null;
 const floating = new Map();
 let pendingPaint = false;
 const cardResize = new ResizeObserver((entries) => {
-  for (const { target } of entries) positionLink(target.dataset.thread);
+  for (const { target } of entries) positionLink(target.dataset.threadKey);
 });
 let draft = null; // a mark being drawn with a comment tool, or waiting for its words (comment-tools.js), in scene units
 let draftLayer = null;
@@ -58,9 +58,9 @@ export function toggleCommentMarks() {
   setCommentMarks(!shown);
 }
 
-/** Mark the thread of these comment ids as the one the panel points at; null for none. */
-export function focusCommentMarks(ids) {
-  focused = ids ? new Set(ids) : null;
+/** Mark the thread of this key as the one the panel points at; null for none. */
+export function focusCommentMarks(key) {
+  focused = key;
   showFocus();
 }
 
@@ -68,12 +68,12 @@ function showFocus() {
   if (!layer) return;
   const on = activeThread();
   for (const g of layer.querySelectorAll("g.comment")) {
-    g.classList.toggle("focus", !!focused && focused.has(g.dataset.comment));
-    g.classList.toggle("active", on !== null && g.dataset.thread === on);
+    g.classList.toggle("focus", focused === g.dataset.threadKey);
+    g.classList.toggle("active", on !== null && g.dataset.threadKey === on);
   }
   for (const { element: b } of badges) {
-    b.classList.toggle("focus", !!focused && focused.has(b.dataset.thread));
-    b.classList.toggle("active", on !== null && b.dataset.thread === on);
+    b.classList.toggle("focus", focused === b.dataset.threadKey);
+    b.classList.toggle("active", on !== null && b.dataset.threadKey === on);
   }
 }
 
@@ -165,7 +165,7 @@ function highlightAnchor(id, item) {
   if (!layer || !item.place) return;
   const { box, wires, pins, layer: colorLayer } = item.place;
   if (!box && !wires && !pins) return;
-  const highlight = svgElement("g", { class: "comment-anchor-highlight", "data-anchor-thread": id, "data-layer": colorLayer ?? "purple" });
+  const highlight = svgElement("g", { class: "comment-anchor-highlight", "data-anchor-thread": item.card.dataset.thread, "data-thread-key": id, "data-layer": colorLayer ?? "purple" });
   item.highlight = highlight;
   if (box) {
     const [left, top, right, bottom] = box;
@@ -199,7 +199,7 @@ export function setCommentCard(id, card) {
     floating.delete(id);
   }
   if (card) {
-    const place = badges.find((b) => b.element.dataset.thread === id)?.place;
+    const place = badges.find((b) => b.element.dataset.threadKey === id)?.place;
     const item = { card, place };
     floating.set(id, item);
     cardResize.observe(card);
@@ -240,7 +240,7 @@ export function positionLink(id) {
   ) : 0;
   if (gap >= 1) return;
   item.link = svgElement("line", {
-    class: "comment-link", "data-anchor-thread": id, "data-layer": item.place.layer ?? "purple",
+    class: "comment-link", "data-anchor-thread": item.card.dataset.thread, "data-thread-key": id, "data-layer": item.place.layer ?? "purple",
     x1: a, y1: b, x2: x + dx * gap, y2: y + dy * gap,
   });
   drawn[0].prepend(item.link);
@@ -250,7 +250,7 @@ export function positionLink(id) {
 function badge(thread, place) {
   const g = svgElement("g", { class: thread.resolved ? "comment-badge resolved" : "comment-badge" });
   g.dataset.thread = thread.root.id ?? "";
-  g.dataset.threadFile = thread.root.file_index ?? "";
+  g.dataset.threadKey = thread.key;
   g.dataset.layer = place.layer ?? layerKey(thread.comments[0].layer);
   g.append(svgElement("path", { d: BUBBLE }));
   const count = svgElement("text", { x: 0, y: -1.5, "text-anchor": "middle", "dominant-baseline": "central" });
@@ -302,9 +302,9 @@ export function paintCommentMarks(svg, view = null) {
         + (sketch.mode === "selected" && isSketchTarget(c) ? " sketch-selected" : "");
       const g = svgElement("g", { class: cls });
       g.dataset.comment = c.id ?? "";
-      g.dataset.fileIndex = c.file_index ?? "";
+      g.dataset.recordKey = recordKey(c);
       g.dataset.thread = thread.root.id ?? "";
-      g.dataset.threadFile = thread.root.file_index ?? "";
+      g.dataset.threadKey = thread.key;
       g.dataset.layer = layerKey(c.layer);
       for (const mark of c.marks) {
         for (const el of markElements(mark, c.origin, level.scale)) {
@@ -340,7 +340,7 @@ export function paintCommentMarks(svg, view = null) {
     }
     for (const item of floating.values()) item.place = null;
     for (const { element, place } of badges) {
-      const item = floating.get(element.dataset.thread);
+      const item = floating.get(element.dataset.threadKey);
       if (item) item.place = place;
     }
     if (!marks && !badges.length) layer = null;

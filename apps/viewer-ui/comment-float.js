@@ -4,7 +4,7 @@ import { pickSketch } from "./comment-sketch.js";
 import { addComment } from "./comment-actions.js";
 import { closeMenu, composerCard, isSaveKey, newDraft, threadCard } from "./comment-card.js";
 import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
-import { activeThread, levelKey, setActiveThread, targetObject, shownThreads, threadsOf } from "./comments.js";
+import { activeThread, levelKey, postedThreadKey, setActiveThread, targetObject, shownThreads, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
 import { hideTip } from "./hover.js";
 import { current, doc } from "./state.js";
@@ -16,8 +16,8 @@ const stack = document.createElement("div");
 stack.className = "comment-floats";
 canvas.append(stack);
 
-const positions = new Map(); // level -> thread ID -> { file, left, top, scroll }
-const cards = new Map(); // visible thread ID -> element; null is the single new-comment composer
+const positions = new Map(); // level -> thread key -> { file, left, top, scroll }
+const cards = new Map(); // visible thread key -> element; null is the single new-comment composer
 let scope = null;
 let composing = null; // the floating draft, independent of the one in the panel
 
@@ -72,7 +72,7 @@ function move(card, left, top) {
   const edge = 8;
   card.style.left = clamp(Math.round(left), edge, Math.max(edge, canvas.clientWidth - card.offsetWidth - edge)) + "px";
   card.style.top = clamp(Math.round(top), edge, Math.max(edge, canvas.clientHeight - card.offsetHeight - edge)) + "px";
-  if (card.dataset.thread) positionLink(card.dataset.thread);
+  if (card.dataset.thread) positionLink(card.dataset.threadKey);
 }
 
 // Try the four sides of the anchor and the remaining gaps beside existing cards.
@@ -123,10 +123,10 @@ function screenBox(element) {
 }
 
 function aboutBox(thread) {
-  const id = thread.root.id;
+  const id = thread.key;
   const bounds = anchorBox(id);
   if (bounds) return onScreen(bounds);
-  const badge = canvas.querySelector(`.comment-badge[data-thread="${CSS.escape(id)}"]`);
+  const badge = canvas.querySelector(`.comment-badge[data-thread-key="${CSS.escape(id)}"]`);
   if (badge) return screenBox(badge);
   const box = objectBox(targetObject(doc, doc.levels[current].host, thread.target));
   return box && onScreen(box);
@@ -138,10 +138,13 @@ const resize = new ResizeObserver(() => {
 });
 resize.observe(canvas);
 
-function makeCard(id) {
+function makeCard(id, rootId) {
   const card = document.createElement("div");
   card.className = "comment-float";
-  if (id !== null) card.dataset.thread = id;
+  if (id !== null) {
+    card.dataset.thread = rootId;
+    card.dataset.threadKey = id;
+  }
   card.setAttribute("role", "dialog");
   card.setAttribute("aria-modal", "false");
   cards.set(id, card);
@@ -176,9 +179,9 @@ function makeCard(id) {
 }
 
 function renderThread(thread, saved) {
-  const id = thread.root.id;
+  const id = thread.key;
   const existing = cards.get(id);
-  const card = existing ?? makeCard(id);
+  const card = existing ?? makeCard(id, thread.root.id);
   const focused = card.contains(document.activeElement) ? document.activeElement : null;
   const key = focused?.closest(".comment-box")?.dataset.key;
   const scroll = existing ? card.scrollTop : saved.scroll;
@@ -198,11 +201,12 @@ function renderThread(thread, saved) {
   }
 }
 
-function openThread({ thread: id, threadFile, fromPanel, commentId, fileIndex }) {
-  const thread = shownThreads(doc?.levels[current]).find((t) => t.root.id === id
-    && (threadFile === undefined || String(t.root.file_index ?? "") === threadFile));
-  if (!thread) return;
-  if (cards.has(id) && positions.get(scope)?.get(id)?.file !== thread.root.file) close(id, false);
+function openThread({ thread: rootId, threadKey, fromPanel, recordKey }) {
+  const matches = shownThreads(doc?.levels[current]).filter((t) => t.root.id === rootId
+    && (threadKey === undefined || t.key === threadKey));
+  if (matches.length !== 1) return;
+  const [thread] = matches;
+  const id = thread.key;
   const existing = cards.has(id);
   if (!existing) {
     if (!positions.has(scope)) positions.set(scope, new Map());
@@ -212,7 +216,7 @@ function openThread({ thread: id, threadFile, fromPanel, commentId, fileIndex })
   }
   raise(id);
   // Pick after the panel has selected the anchor. Keep B and X on the canvas.
-  if (pickSketch(thread, commentId, fileIndex ? Number(fileIndex) : null)) canvas.focus({ preventScroll: true });
+  if (pickSketch(thread, recordKey)) canvas.focus({ preventScroll: true });
   else if (!existing && !fromPanel && !panelOpen()) cards.get(id).querySelector(".comment-reply-box textarea")?.focus({ preventScroll: true });
 }
 
@@ -228,7 +232,7 @@ function openNew(about, object) {
       const done = await addComment(made.card, draft, text);
       if (!done) return false;
       if (cards.get(null) === card) close(null);
-      openThread(done.id);
+      openThread({ thread: done.id, threadKey: postedThreadKey(done) });
       return true;
     },
   });
@@ -260,7 +264,7 @@ function refresh() {
   const saved = positions.get(scope);
   if (!saved) return;
   const visible = new Map(shownThreads(doc.levels[current]).map((t) => [t.root, t]));
-  const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.root.id, t]));
+  const threads = new Map(threadsOf(doc.levels[current]).map((t) => [t.key, t]));
   for (const [id, state] of saved) {
     const thread = threads.get(id);
     if (!thread || thread.root.file !== state.file) {

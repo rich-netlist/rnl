@@ -120,7 +120,7 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
 
 ### Sketches and agent inspection
 
-In viewers with the pen enabled, the first stroke starts a private draft. Add optional words in Comments and use **Finish** once for the sketch. Click a stroke, its badge or its entry in Comments to select an editable sketch. Press **B** to draw or **X** to erase. **Sketch…** also selects an individual record. Press **Esc** before making changes to leave the selection and start a separate sketch. The eraser acts only within that selection or draft. It removes whole touched segments, keeping the remaining vertices and Bézier control points. Undo or add words if the last stroke is gone. Deletion is separate. Finish or cancel drafts before closing the viewer.
+In viewers with the pen enabled, the first stroke starts a private draft. Add optional words in Comments and use **Finish** once for the sketch. Click a stroke or its entry in Comments to select that exact record. A thread badge selects the visible root sketch first, otherwise the only visible sketch. If several sketches remain possible, it selects none. Press **B** to draw or **X** to erase. **Sketch…** also selects an individual record. Press **Esc** before making changes to leave the selection and start a separate sketch. The eraser acts only within that selection or draft. It removes whole touched segments, keeping the remaining vertices and Bézier control points. Undo or add words if the last stroke is gone. Deletion is separate. Finish or cancel drafts before closing the viewer.
 
 ```js
 await window.rnlViewer.run("list-comments", { offset: 0, limit: 20 });

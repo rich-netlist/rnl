@@ -7,7 +7,7 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 
 import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
 import { clearDrawnMark, drawnMark } from "./comment-tools.js";
-import { levelKey, MAX_TEXT } from "./comments.js";
+import { levelKey, MAX_TEXT, recordKey } from "./comments.js";
 import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
 import { selectSketch, sketchState } from "./comment-sketch.js";
@@ -234,7 +234,7 @@ function commentEntry(c, thread, card, { reply }) {
   const entry = document.createElement("div");
   entry.className = "comment-entry" + (reply ? " reply" : "");
   entry.dataset.comment = c.id ?? "";
-  entry.dataset.fileIndex = c.file_index ?? "";
+  entry.dataset.recordKey = recordKey(c);
   const head = document.createElement("div");
   head.className = "comment-head";
   head.append(avatar(c.by));
@@ -347,6 +347,7 @@ export function threadCard(thread, { open = false, close = null } = {}) {
   const card = document.createElement("div");
   card.className = "comment-card" + (thread.resolved ? " resolved" : "") + (open ? " open" : "");
   card.dataset.thread = thread.root.id ?? "";
+  card.dataset.threadKey = thread.key;
   const top = document.createElement("div");
   top.className = "comment-card-top";
   top.append(aboutLine(thread));

@@ -602,3 +602,24 @@ test("the canvas keeps keyboard focus for ink, and picking a device leaves it cl
   await dispatchStroke(page, [[3, 1], [4, 1]]);
   expect(await page.evaluate(() => window.sketch.sketchState())).toMatchObject({ mode: "new", exactSelection: null });
 });
+
+test("arrow clicks stay out of sketch mode and a modal gets Escape before a selected sketch", async ({ page }) => {
+  await open(page, simple.replace(".end", `* @RNL(type="comment", id="arrow", text="pointer") { @LINE(arrow="end") {(0,1) (6,1)} }
+* @RNL(type="comment", id="ink", text="note") { @LINE {(8,1) (12,1)} }
+.end`));
+  const mode = () => page.evaluate(() => window.sketch.sketchState().mode);
+  const p = await screenAt(page, 2, 1);
+  await page.mouse.click(p.x, p.y);
+  await expect(page.locator("#comment-float")).toContainText("pointer");
+  expect(await mode()).toBe("idle");
+  await page.locator('#comments-list [data-comment="ink"] .comment-text').click();
+  expect(await mode()).toBe("selected");
+  await page.evaluate(() => window.viewer.command("shortcuts"));
+  const modal = page.getByRole("dialog", { name: "Keyboard Shortcuts" });
+  await expect(modal).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).toBeHidden();
+  expect(await mode()).toBe("selected");
+  await page.keyboard.press("Escape");
+  expect(await mode()).toBe("idle");
+});

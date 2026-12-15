@@ -515,7 +515,7 @@ test("an agent's first comment waits for a folder refresh that supersedes the fi
   }
 });
 
-test("an unreachable local server leaves the draft available for another save", async ({ page }) => {
+test("a temporary network interruption leaves the draft available for retry in the same session", async ({ page }) => {
   const file = join(work, "proj", "sim", "top.sp");
   const original = readFileSync(file, "utf8");
   await open(page);
@@ -528,7 +528,7 @@ test("an unreachable local server leaves the draft available for another save", 
   await page.route("**/api/save", route => ++attempts === 1 ? route.abort("failed") : route.continue());
   await page.keyboard.press("Control+s");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("The local viewer server is not reachable. Restart it before saving.");
+  await expect(dialog).toContainText("The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.");
   expect(readFileSync(file, "utf8")).toBe(original);
   expect(await page.evaluate(() => window.viewer.edits.unsaved)).toContain("top.sp");
   // Hold the native close event past the real retry keystroke. A button

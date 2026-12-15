@@ -1031,7 +1031,7 @@
   "Done": "Fertig",
   "This level has no comments. Select an object and click + to comment on it.": "Auf dieser Ebene gibt es keine Kommentare. Zum Kommentieren ein Objekt auswählen und auf + klicken.",
   "B: Sketch pen. X: Sketch eraser.": "B: Freihandstift. X: Freihandradierer.",
-  "The local viewer server is not reachable. Restart it before saving.": "Der lokale Viewer-Server ist nicht erreichbar. Starten Sie ihn vor dem Speichern neu.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "Der lokale Viewer-Server ist nicht erreichbar. Lassen Sie diesen Tab geöffnet, um es erneut zu versuchen oder ungespeicherte Änderungen zu kopieren. Öffnen Sie nach einem Serverneustart die neue URL.",
   "Sketch pen (B)": "Freihandstift (B)",
   "Sketch eraser (X)": "Freihandradierer (X)"
 }

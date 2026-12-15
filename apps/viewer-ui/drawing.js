@@ -469,7 +469,7 @@ function clickAt(e) {
   // a comment's badge or mark (comment-marks.js): its thread opens
   const mark = document.elementFromPoint(e.clientX, e.clientY)?.closest(".comment-marks [data-thread]")?.dataset;
   if (mark?.thread) {
-    const detail = { thread: mark.thread, threadFile: mark.threadFile, commentId: mark.comment, fileIndex: mark.fileIndex };
+    const detail = { thread: mark.thread, threadKey: mark.threadKey, recordKey: mark.recordKey };
     window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail }));
     return;
   }

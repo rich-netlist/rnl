@@ -1031,7 +1031,7 @@
   "Done": "完成",
   "This level has no comments. Select an object and click + to comment on it.": "本層尚無評論。選取物件後，按一下 + 即可評論。",
   "B: Sketch pen. X: Sketch eraser.": "B：手繪筆。X：手繪橡皮擦。",
-  "The local viewer server is not reachable. Restart it before saving.": "無法連線至本機檢視器伺服器。請先重新啟動伺服器再儲存。",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "無法連線至本機檢視器伺服器。請保留此分頁，以便重試或複製尚未儲存的變更。如果伺服器已重新啟動，請開啟新網址。",
   "Sketch pen (B)": "手繪筆 (B)",
   "Sketch eraser (X)": "手繪橡皮擦 (X)"
 }

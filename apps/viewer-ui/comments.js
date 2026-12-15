@@ -27,7 +27,7 @@ export function setLayerVisible(name, visible) {
 
 const STATUSES = ["open", "resolved", "all"];
 let status = "open"; // the threads listed and drawn: the open ones, the resolved ones, or all
-let active = null; // the first comment's id of the thread picked, in the panel or on the drawing
+let active = null; // the root record key of the thread picked, in the panel or on the drawing
 
 let activeLevel = null;
 window.addEventListener("viewer-level", () => {
@@ -48,7 +48,7 @@ export function setThreadStatus(value, { persist = true } = {}) {
   window.dispatchEvent(new Event("comments-changed"));
 }
 
-/** The thread picked, by its first comment's id; null for none. */
+/** The thread picked, by its root record key; null for none. */
 export const activeThread = () => active !== null && activeLevel === levelKey() ? active : null;
 
 // The shell may fill in entry.path after the first viewer-level event. Use the
@@ -69,11 +69,11 @@ export function levelKey() {
   return JSON.stringify([...documentIdentity(), definition, level?.kind, level?.title ?? current]);
 }
 
-/** Pick a thread, by its first comment's id, or none: its card opens and its marks stand out. */
-export function setActiveThread(id) {
-  if (id === active && activeLevel === levelKey()) return;
+/** Pick a thread, by its root record key, or none: its card opens and its marks stand out. */
+export function setActiveThread(key) {
+  if (key === active && activeLevel === levelKey()) return;
   activeLevel = levelKey();
-  active = id ?? null;
+  active = key ?? null;
   window.dispatchEvent(new Event("comment-thread-active"));
 }
 
@@ -98,6 +98,17 @@ export function drawnComments(level) {
   return { drawn, skipped };
 }
 
+// IDs are local to one file. Keep the raw ID for the core and use the
+// composite key only inside the page, including on badge and card elements.
+export function recordKey(c, id = c.id) {
+  return JSON.stringify([c.file_index ?? c.file, id, id == null ? c.line : null]);
+}
+
+export function postedThreadKey({ path, id }) {
+  const file_index = doc?.files.findIndex((file) => file.path === path);
+  return file_index >= 0 ? recordKey({ file_index, id }) : null;
+}
+
 /**
  * The threads of a level: each comment that answers none of the level's comments starts one, and every comment that
  * answers it, or answers one of those, belongs to it. A reply whose comment is not found starts a thread of its own,
@@ -107,15 +118,22 @@ export function drawnComments(level) {
 export function threadsOf(level) {
   const comments = level?.comments ?? [];
   const byId = new Map();
-  for (const c of comments) if (c.id !== null && !byId.has(c.id)) byId.set(c.id, c);
+  const local = new Map();
+  for (const c of comments) {
+    if (c.id == null) continue;
+    local.set(recordKey(c), c);
+    // A sidecar may answer a netlist record, but never guess between files.
+    byId.set(c.id, byId.has(c.id) ? null : c);
+  }
+  const parent = (c) => c.reply == null ? null : local.get(recordKey(c, c.reply)) ?? byId.get(c.reply);
   // the first comment of its thread: followed up the replies, each once, so that a cycle ends
   const rootOf = new Map();
   const root = (c) => {
     if (rootOf.has(c)) return rootOf.get(c);
     const seen = new Set([c]);
     let at = c;
-    while (at.reply !== null && byId.has(at.reply) && !seen.has(byId.get(at.reply))) {
-      at = byId.get(at.reply);
+    for (let next = parent(at); next && !seen.has(next); next = parent(next)) {
+      at = next;
       seen.add(at);
     }
     rootOf.set(c, at);
@@ -128,7 +146,7 @@ export function threadsOf(level) {
     const first = root(c);
     if (!threads.has(first)) {
       const target = first.target ?? (groups.has(first.anchor) ? first.anchor : null);
-      threads.set(first, { root: first, target, comments: [], resolved: false, orphan: first.reply !== null && !byId.has(first.reply) });
+      threads.set(first, { key: recordKey(first), root: first, target, comments: [], resolved: false, orphan: first.reply != null && !parent(first) });
     }
     const thread = threads.get(first);
     thread.comments.push(c);

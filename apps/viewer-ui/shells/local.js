@@ -11,18 +11,13 @@ import { m } from "../i18n.js";
 // from `/f/<path>`, which the program serves below the folders it was told to allow; and the chooser of the machine's files,
 // the folders the program lists, in the list dialog of the page (server-files.js).
 
+import { localBytes, localIO, localJson } from "./local-response.js";
 import { machineShell } from "./machine.js";
 import { chooseOnServer } from "../server-files.js";
 import { inform } from "../dialog.js";
 
-async function localFetch(url, options) {
-  try {
-    return await fetch(url, options);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    throw new Error(m("The local viewer server is not reachable. Restart it before saving."), { cause: error });
-  }
-}
+const unavailable = () => m("The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.");
+const localFetch = (url, options) => localIO(() => fetch(url, options), unavailable);
 
 /**
  * The program's own API, as the page of the program may call it: with the header it asks of every request that does
@@ -37,12 +32,7 @@ async function api(path, { method = "GET", body, bytes } = {}) {
     headers: { "X-RNL": "1", ...(type ? { "Content-Type": type } : {}) },
     body: bytes !== undefined ? bytes : body === undefined ? undefined : JSON.stringify(body),
   });
-  let json = null;
-  try {
-    json = await response.json();
-  } catch {
-    // no JSON: the status says it
-  }
+  const json = await localJson(response, unavailable);
   if (!response.ok) throw new Error(json?.error ?? `the program answered ${response.status} ${response.statusText}`);
   return json;
 }
@@ -59,9 +49,9 @@ async function file(path, again) {
   const response = await localFetch(address(path), { cache: again ? "reload" : "no-store", credentials: "same-origin" });
   if (response.ok) {
     const real = response.headers.get("X-RNL-Path");
-    return { bytes: await response.arrayBuffer(), ...(real ? { path: decodeURIComponent(real) } : {}) };
+    return { bytes: await localBytes(response, unavailable), ...(real ? { path: decodeURIComponent(real) } : {}) };
   }
-  const why = response.status === 404 || response.status === 403 ? await response.json().then((j) => j.error, () => "") : "";
+  const why = response.status === 404 || response.status === 403 ? (await localJson(response, unavailable))?.error ?? "" : "";
   return { status: response.status, why };
 }
 
@@ -72,7 +62,7 @@ async function encodeLike(path, text) {
     headers: { "X-RNL": "1", "Content-Type": "application/json" }, body: JSON.stringify({ path, text }),
   });
   if (!response.ok) throw new Error(`the program answered ${response.status} ${response.statusText}`);
-  return new Uint8Array(await response.arrayBuffer());
+  return new Uint8Array(await localBytes(response, unavailable));
 }
 
 const shell = await machineShell({

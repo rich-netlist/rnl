@@ -1031,7 +1031,7 @@
   "Done": "完了",
   "This level has no comments. Select an object and click + to comment on it.": "この階層にはコメントがありません。対象を選択して + をクリックするとコメントできます。",
   "B: Sketch pen. X: Sketch eraser.": "B：手描きペン。X：手描き消しゴム。",
-  "The local viewer server is not reachable. Restart it before saving.": "ローカルのビューアーサーバーに接続できません。保存する前にサーバーを再起動してください。",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "ローカルのビューアーサーバーに接続できません。再試行や未保存の変更のコピーができるよう、このタブは開いたままにしてください。サーバーが再起動した場合は新しい URL を開いてください。",
   "Sketch pen (B)": "手描きペン (B)",
   "Sketch eraser (X)": "手描き消しゴム (X)"
 }

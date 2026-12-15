@@ -1031,7 +1031,7 @@
   "Done": "完成",
   "This level has no comments. Select an object and click + to comment on it.": "本层还没有评论。选中对象后，点击 + 即可评论。",
   "B: Sketch pen. X: Sketch eraser.": "B：手绘笔。X：手绘橡皮。",
-  "The local viewer server is not reachable. Restart it before saving.": "无法连接本地查看器服务器。请先重启服务器再保存。",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "无法连接本地查看器服务器。请保留此标签页，以便重试或复制未保存的更改。如果服务器已重启，请打开新网址。",
   "Sketch pen (B)": "手绘笔 (B)",
   "Sketch eraser (X)": "手绘橡皮 (X)"
 }

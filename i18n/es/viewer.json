@@ -1031,7 +1031,7 @@
   "Done": "Listo",
   "This level has no comments. Select an object and click + to comment on it.": "Este nivel no tiene comentarios. Selecciona un objeto y pulsa + para comentarlo.",
   "B: Sketch pen. X: Sketch eraser.": "B: Lápiz de boceto. X: Borrador de boceto.",
-  "The local viewer server is not reachable. Restart it before saving.": "El servidor local del visor no está disponible. Reinícialo antes de guardar.",
+  "The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.": "No se puede acceder al servidor local del visor. Mantén esta pestaña abierta para volver a intentarlo o copiar los cambios sin guardar. Si el servidor se reinició, abre su nueva URL.",
   "Sketch pen (B)": "Lápiz de boceto (B)",
   "Sketch eraser (X)": "Borrador de boceto (X)"
 }

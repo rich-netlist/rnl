@@ -4,6 +4,7 @@
 // and no floating popup. While Pen or Eraser is active, wheel zooms, middle button pans, right button
 // box-zooms, and a second touch finger cancels any unlifted stroke and hands off to pinch/pan.
 
+import { modal } from "./dialog.js";
 import { anchorOf } from "./comment-actions.js";
 import { setCommentDraft, setSketchPreview } from "./comment-marks.js";
 import {
@@ -625,6 +626,7 @@ for (const type of ["click", "dblclick"]) {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (modal()) return;
   if (e.key === "Escape" && (tool || sketchState().mode === "selected")) {
     if (!tool && e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
     if (sketchState().mode === "selected") cancelSketch();
