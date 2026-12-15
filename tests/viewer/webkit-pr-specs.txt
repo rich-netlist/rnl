@@ -1,0 +1,30 @@
+# Desktop WebKit on pull requests. CI also includes every mobile*.spec.js.
+# Fonts, localization, text metrics and layout
+specs/cjk.spec.js
+specs/i18n.spec.js
+specs/text.spec.js
+specs/virtual-text.spec.js
+specs/labels.spec.js
+specs/layout-table.spec.js
+specs/narrow-window.spec.js
+specs/minimal-mode.spec.js
+
+# SVG rendering, selection and sketch interaction
+specs/view.spec.js
+specs/view-improvements.spec.js
+specs/overlays.spec.js
+specs/selection-boxes.spec.js
+specs/sketch-tools-web.spec.js
+specs/sketch-files-web.spec.js
+
+# Clipboard, image export and downloads
+specs/clipboard.spec.js
+specs/export-image.spec.js
+specs/sketch-export-web.spec.js
+specs/standard-save-web.spec.js
+specs/project.spec.js
+
+# Embedding, automation and the full web viewer
+specs/embed.spec.js
+specs/api.spec.js
+specs/web.spec.js
