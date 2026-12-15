@@ -1,0 +1,904 @@
+// End-to-end tests for the ephemeral, offline-capable sidebar panel viewer (?shell=panel#k=<KEY>).
+// Runs against a standalone local mock bridge implementing the bidirectional HMAC-SHA256 contract
+// (/panel/job and /panel/result) that can stop and restart on the same loopback port.
+
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import http from "node:http";
+import { extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+
+const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+const distDir = join(root, "apps", "web", "dist");
+
+test.skip(!process.env.RNL_WEB_URL && !existsSync(join(distDir, "index.html")), "the web site is not built");
+
+const MIME = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".inc": "text/plain; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".rnl": "text/plain; charset=utf-8",
+  ".scs": "text/plain; charset=utf-8",
+  ".sp": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+const hmac = (key, msg) => createHmac("sha256", key).update(msg).digest("hex");
+const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+const hierarchicalNetlist = `* panel-hierarchy
+* @RNL(type="header") { @VERSION("0.4") }
+.subckt amp in out
+R1 in out 1k
+R2 out 0 2k
+* @RNL {
+*   #R1 @PLACE(0, 0);
+*   #R2 @PLACE(12, 0)
+* }
+.ends amp
+
+.subckt buf in out
+R3 in out 3k
+* @RNL {
+*   #R3 @PLACE(0, 0)
+* }
+.ends buf
+
+X1 a b amp
+X2 b c buf
+* @RNL {
+*   #X1 @PLACE(0, 0);
+*   #X2 @PLACE(14, 0)
+* }
+.end
+`;
+
+const simpleNetlist = `* panel-simple
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+R2 b 0 2k
+* @RNL {
+*   #R1 @PLACE(0, 0);
+*   #R2 @PLACE(12, 0)
+* }
+.end
+`;
+
+const otherNetlist = `* panel-other
+* @RNL(type="header") { @VERSION("0.4") }
+R9 x 0 9k
+* @RNL {
+*   #R9 @PLACE(0, 0)
+* }
+.end
+`;
+
+async function startMockBridge({ host = "127.0.0.1", key = randomBytes(16).toString("hex") } = {}) {
+  const state = {
+    key,
+    host,
+    port: 0,
+    server: null,
+    mode: "valid", // "valid" | "bad-proof" | "missing-header" | "wrong-key"
+    queue: [],
+    pendingResults: new Map(),
+    jobRequests: [],
+    resultRequests: [],
+    rawKeyLeaks: 0,
+    nextJobId: 1,
+  };
+
+  function proofHeaders(nonce) {
+    if (state.mode === "missing-header") return { "X-RNL-Panel-Proof": hmac(key, nonce) };
+    if (state.mode === "bad-proof") return { "X-RNL-Panel": "1", "X-RNL-Panel-Proof": hmac(key, "tampered") };
+    if (state.mode === "wrong-key") return { "X-RNL-Panel": "1", "X-RNL-Panel-Proof": hmac("impostor", nonce) };
+    return { "X-RNL-Panel": "1", "X-RNL-Panel-Proof": hmac(key, nonce) };
+  }
+
+  function verifyRequest(req) {
+    const rawHeaders = JSON.stringify(req.headers);
+    if (rawHeaders.includes(key)) state.rawKeyLeaks += 1;
+    const csrf = req.headers["x-rnl"];
+    const nonce = req.headers["x-rnl-panel-nonce"];
+    const auth = req.headers["x-rnl-panel-key"];
+    const ok = csrf === "1"
+      && typeof nonce === "string" && /^[0-9a-f]{32}$/.test(nonce)
+      && typeof auth === "string" && auth === hmac(key, `request:${nonce}`);
+    return { ok, nonce: typeof nonce === "string" ? nonce : "", auth: typeof auth === "string" ? auth : "" };
+  }
+
+  function handle(req, res) {
+    const url = new URL(req.url || "/", `http://${host}:${state.port}`);
+    if (req.method === "GET" && url.pathname === "/panel/job") {
+      const check = verifyRequest(req);
+      state.jobRequests.push({ ...check, headers: { ...req.headers } });
+      if (!check.ok && state.mode === "valid") {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "bad auth" }));
+        return;
+      }
+      const next = state.queue.shift();
+      if (!next) {
+        res.writeHead(204, proofHeaders(check.nonce));
+        res.end();
+        return;
+      }
+      if (next.waitResult) {
+        state.pendingResults.set(String(next.job.id), next);
+      }
+      res.writeHead(200, { "Content-Type": "application/json", ...proofHeaders(check.nonce) });
+      res.end(JSON.stringify(next.job));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/panel/result") {
+      const check = verifyRequest(req);
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let body = null;
+        try { body = JSON.parse(raw); } catch { body = null; }
+        state.resultRequests.push({ ...check, body });
+        if (!check.ok) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "bad auth" }));
+          return;
+        }
+        const entry = body ? state.pendingResults.get(String(body.id)) : null;
+        if (entry) {
+          state.pendingResults.delete(String(body.id));
+          entry.resolve(body);
+        }
+        const status = entry?.resultStatus ?? 200;
+        const reply = entry?.resultBody ?? { ok: true, ack: true };
+        const respond = () => {
+          res.writeHead(status, { "Content-Type": "application/json", ...proofHeaders(check.nonce) });
+          res.end(JSON.stringify(reply));
+        };
+        if (entry?.delayResponse) entry.delayResponse.then(respond);
+        else respond();
+      });
+      return;
+    }
+
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405);
+      res.end();
+      return;
+    }
+
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === "/") rel = "/index.html";
+    const filePath = resolve(distDir, rel.slice(1));
+    if (!filePath.startsWith(distDir) || !existsSync(filePath) || !statSync(filePath).isFile()) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    const content = readFileSync(filePath);
+    res.writeHead(200, {
+      "Content-Type": MIME[extname(filePath).toLowerCase()] || "application/octet-stream",
+      "Cache-Control": "no-cache",
+      ...(rel === "/panel-sw.js" ? { "Service-Worker-Allowed": "/" } : {}),
+    });
+    if (req.method === "HEAD") res.end();
+    else res.end(content);
+  }
+
+  async function listen(port) {
+    await new Promise((resolveListen, rejectListen) => {
+      const server = http.createServer(handle);
+      server.once("error", rejectListen);
+      server.listen(port, host, () => {
+        server.off("error", rejectListen);
+        state.server = server;
+        state.port = server.address().port;
+        resolveListen();
+      });
+    });
+  }
+
+  await listen(0);
+
+  return {
+    get url() { return `http://${host}:${state.port}/?shell=panel#k=${key}`; },
+    get origin() { return `http://${host}:${state.port}`; },
+    get port() { return state.port; },
+    key,
+    state,
+    enqueue(jobSpec, { resultStatus = 200, resultBody = { ok: true, ack: true }, waitResult = true, delayResponse = null } = {}) {
+      const job = { id: `job-${state.nextJobId++}`, ...jobSpec };
+      return new Promise((resolveResult) => {
+        state.queue.push({ job, resultStatus, resultBody, waitResult, delayResponse, resolve: resolveResult });
+        if (!waitResult) resolveResult(null);
+      });
+    },
+    async stop() {
+      if (!state.server) return;
+      const server = state.server;
+      state.server = null;
+      server.closeAllConnections?.();
+      await new Promise((resolveClose) => server.close(() => resolveClose()));
+    },
+    async resume() {
+      if (state.server) return;
+      await listen(state.port);
+    },
+  };
+}
+
+async function openPanel(page, bridge, { waitCache = false } = {}) {
+  await page.route("https://rich-netlist.github.io/rnl-packages/**", (route) => route.abort());
+  await page.goto(bridge.url, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
+  await expect(page.locator("#panel-sync-button")).toBeVisible();
+  if (waitCache) {
+    await expect(page.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
+  }
+}
+
+async function dispatchStroke(page, points) {
+  const screenPts = await page.evaluate(async (scenePts) => {
+    const { view } = await import("./drawing.js");
+    const scale = window.viewer.doc.levels[window.viewer.level].scale;
+    const rect = document.getElementById("canvas").getBoundingClientRect();
+    return scenePts.map(([sx, sy]) => ({
+      x: rect.left + (sx * scale - view.x) * view.k,
+      y: rect.top + (-sy * scale - view.y) * view.k,
+    }));
+  }, points);
+  await page.evaluate((pts) => {
+    const canvas = document.getElementById("canvas");
+    const make = (type, p, buttons) => new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 9, pointerType: "mouse", button: 0, buttons,
+      clientX: p.x, clientY: p.y, isPrimary: true,
+    });
+    canvas.dispatchEvent(make("pointerdown", pts[0], 1));
+    for (const p of pts.slice(1)) canvas.dispatchEvent(make("pointermove", p, 1));
+    canvas.dispatchEvent(make("pointerup", pts[pts.length - 1], 0));
+  }, screenPts);
+}
+
+test("preserves #k=, authenticates via HMAC without sending raw key, locks minimal UI, and works on localhost", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 700 });
+  const bridge = await startMockBridge({ host: "localhost" });
+  try {
+    await openPanel(page, bridge);
+    expect(await page.evaluate(() => location.hash)).toBe(`#k=${bridge.key}`);
+    await expect(page.locator("#empty")).toHaveText("Waiting for circuit…");
+    await expect(page.locator("#menubar")).toBeHidden();
+    await expect(page.locator("#sidebar")).toBeHidden();
+    await expect(page.locator("#minimal-full")).toHaveCount(0);
+    await expect(page.locator("#minimal-solve")).toHaveCount(0);
+    await expect(page.locator("#minimal-comment-pen")).toBeVisible();
+    await expect(page.locator("#minimal-comment-pen")).toBeDisabled();
+    await expect(page.locator("#minimal-comment-eraser")).toBeVisible();
+
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
+    expect(bridge.state.rawKeyLeaks).toBe(0);
+    for (const req of bridge.state.jobRequests) {
+      expect(req.ok).toBe(true);
+      expect(req.auth).not.toBe(bridge.key);
+    }
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "connected");
+
+    // Blocked shortcuts must not exit minimal mode or open dialogs/sidebars.
+    for (const key of ["m", "Control+o", "Control+q", "Control+s", "Control+b", "1", "2", "3", "7"]) {
+      await page.keyboard.press(key);
+    }
+    await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
+    await expect(page.locator("#sidebar")).toBeHidden();
+    await expect(page.locator("dialog.dialog[open]")).toHaveCount(0);
+    expect(await page.evaluate(() => location.hash)).toBe(`#k=${bridge.key}`);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("silently ignores unverified or impostor /panel/job responses and stays calm when offline", async ({ page }) => {
+  const bridge = await startMockBridge();
+  bridge.state.mode = "bad-proof";
+  await bridge.enqueue({
+    op: "push",
+    entry: "/work/top.sp",
+    files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+  }, { waitResult: false });
+
+  try {
+    await openPanel(page, bridge);
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(1);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "offline");
+    expect(await page.evaluate(() => window.viewer.doc)).toBeNull();
+    expect(bridge.state.resultRequests).toHaveLength(0);
+    expect(bridge.state.rawKeyLeaks).toBe(0);
+
+    // Stop server completely: no error dialog, no "Failed to fetch" banner.
+    await bridge.stop();
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toBeVisible();
+    await page.locator("#panel-sync-now").click();
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "offline");
+    await expect(page.locator("dialog.dialog[open]")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/Failed to fetch/i);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("push loads circuit & subcircuit level; exec runs commands and returns exported SVG/PNG with zero browser download", async ({ page }) => {
+  const bridge = await startMockBridge();
+  const downloads = [];
+  page.on("download", (d) => downloads.push(d));
+
+  try {
+    await openPanel(page, bridge);
+
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      level: "amp",
+      includeStd: true,
+      autoInclude: false,
+      files: [{ path: "/work/top.sp", text: hierarchicalNetlist, encoding: "utf-8", baseHash: sha256(hierarchicalNetlist) }],
+    });
+    expect(pushRes).toMatchObject({ ok: true, result: { entry: "/work/top.sp", level: "amp" } });
+    await expect(page.locator("#minimal-path")).toContainText("amp");
+    await expect(page.locator("#minimal-comment-pen")).toBeEnabled();
+
+    const darkRes = await bridge.enqueue({ op: "exec", command: "background-dark", args: {} });
+    expect(darkRes.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-background", "dark");
+
+    const blockedRes = await bridge.enqueue({ op: "exec", command: "toggle-minimal", args: {} });
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.reason).toBe("not-found");
+
+    const svgRes = await bridge.enqueue({ op: "exec", command: "export-svg", args: {}, wantsFile: true });
+    expect(svgRes.ok).toBe(true);
+    expect(svgRes.result.name).toMatch(/\.svg$/);
+    expect(svgRes.result.mime).toContain("image/svg+xml");
+    const svgText = Buffer.from(svgRes.result.base64, "base64").toString("utf8");
+    expect(svgText).toContain("<svg");
+
+    const pngRes = await bridge.enqueue({ op: "exec", command: "export-png", args: {}, wantsFile: true });
+    expect(pngRes.ok).toBe(true);
+    expect(pngRes.result.name).toMatch(/\.png$/);
+    expect(pngRes.result.mime).toBe("image/png");
+    const pngBytes = Buffer.from(pngRes.result.base64, "base64");
+    expect([...pngBytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    expect(downloads).toHaveLength(0);
+    expect(bridge.state.rawKeyLeaks).toBe(0);
+
+    // Offline reload with zero pending comments must not fire beforeunload and must restore level "amp".
+    await expect(page.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
+    await page.waitForTimeout(300);
+    await bridge.stop();
+    let sawDialog = false;
+    page.on("dialog", async (d) => { sawDialog = true; await d.accept(); });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#minimal-path")).toContainText("amp", { timeout: 15000 });
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "offline");
+    expect(sawDialog).toBe(false);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("offline sketch auto-creates .comment.rnl, survives reload via SW + IndexedDB, handles pull ack/conflict/keep, and supports escape hatch", async ({ page, browserName }) => {
+  const bridge = await startMockBridge();
+  const downloads = [];
+  page.on("download", (d) => downloads.push(d));
+
+  try {
+    await openPanel(page, bridge, { waitCache: true });
+
+    const topHash = sha256(simpleNetlist);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, encoding: "utf-8", baseHash: topHash }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+    await expect(page.locator("body")).toHaveAttribute("data-panel-cache", "ready");
+    expect(await page.evaluate(() => caches.keys())).toContain("rnl-panel-v3");
+    // Give the post-open warm pass a moment to settle any newly loaded modules.
+    await page.waitForTimeout(300);
+
+    // Go completely offline before drawing.
+    await bridge.stop();
+
+    await page.locator("#minimal-comment-pen").click();
+    await expect(page.locator("#minimal-comment-pen")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+
+    await dispatchStroke(page, [[2, 2], [4, 3.5], [7, 3.5], [9, 2]]);
+    await expect(page.locator("#canvas g.comment-sketch-draft path")).toHaveCount(1);
+    await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+
+    // Auto-commits without target chooser dialog or browser download.
+    await expect(page.locator("dialog.dialog[open]")).toHaveCount(0);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "pending");
+    await expect(page.locator("#panel-sync-badge")).toHaveText("1");
+    await expect(page.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+    expect(downloads).toHaveLength(0);
+    expect(await page.evaluate(() => typeof window.onbeforeunload)).toBe("function");
+
+    // Reload offline: beforeunload must veto/fire, then SW + IndexedDB restore drawing, fragment, and pending comment.
+    expect(await page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true);
+    let sawBeforeUnloadDialog = false;
+    const onDialog = async (dlg) => {
+      if (dlg.type() === "beforeunload") sawBeforeUnloadDialog = true;
+      await dlg.accept();
+    };
+    page.on("dialog", onDialog);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    page.off("dialog", onDialog);
+    if (browserName === "chromium") expect(sawBeforeUnloadDialog).toBe(true);
+
+    expect(await page.evaluate(() => location.hash)).toBe(`#k=${bridge.key}`);
+    await expect(page.locator("#app")).toHaveClass(/\bminimal\b/);
+    await expect(page.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1, { timeout: 15000 });
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(page.locator("body")).not.toContainText(/Failed to fetch/i);
+    await expect(page.locator("dialog.dialog[open]")).toHaveCount(0);
+
+    // Test escape hatch download & copy from the sync popover while offline.
+    await page.evaluate(() => {
+      window.__copiedText = null;
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async (t) => { window.__copiedText = t; } },
+      });
+    });
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toBeVisible();
+    await page.locator("#panel-sync-copy").click();
+    await expect.poll(() => page.evaluate(() => window.__copiedText)).toContain("@RNL");
+    await page.locator("#panel-sync-download").click();
+    await expect.poll(() => downloads.length).toBe(1);
+    expect(downloads[0].suggestedFilename()).toBe("top.comment.rnl");
+
+    // Resume short-lived backend on the exact same port.
+    await bridge.resume();
+
+    // Cross-entry push while pending must be rejected.
+    const crossPush = await bridge.enqueue({
+      op: "push",
+      entry: "/work/other.sp",
+      files: [{ path: "/work/other.sp", text: otherNetlist, baseHash: sha256(otherNetlist) }],
+    });
+    expect(crossPush.ok).toBe(false);
+    expect(crossPush.reason).toBe("pending-comments");
+
+    // pull with keep: true (ack: false) preserves pending without marking conflict.
+    const keepPull = await bridge.enqueue({ op: "pull", keep: true }, { resultStatus: 200, resultBody: { ok: true, ack: false } });
+    expect(keepPull.ok).toBe(true);
+    expect(keepPull.result.pendingCount).toBe(1);
+    expect(keepPull.result.files).toHaveLength(1);
+    expect(keepPull.result.files[0]).toMatchObject({
+      path: "/work/top.comment.rnl",
+      encoding: "utf-8",
+      created: true,
+    });
+    expect(keepPull.result.files[0].text).toContain("@LINE");
+    expect(keepPull.result.summary?.total).toBe(1);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "pending");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+
+    // pull with 409 conflict keeps pending intact and marks conflict with server message.
+    await bridge.enqueue({ op: "pull", keep: false }, {
+      resultStatus: 409,
+      resultBody: { ok: false, ack: false, error: "Target file changed on disk." },
+    });
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "conflict");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(page.locator("#panel-sync-popover")).toContainText("Target file changed on disk.");
+
+    // pull with 200 ack: true clears pending, clears conflict, and clears beforeunload.
+    const newHash = sha256(keepPull.result.files[0].text);
+    const okPull = await bridge.enqueue({ op: "pull", keep: false }, {
+      resultStatus: 200,
+      resultBody: { ok: true, ack: true, baseHashes: { "/work/top.comment.rnl": newHash } },
+    });
+    expect(okPull.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "0");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-status", "connected");
+    expect(await page.evaluate(() => window.onbeforeunload)).toBeNull();
+    expect(bridge.state.rawKeyLeaks).toBe(0);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("preserves pending comments created while a pull POST is in flight", async ({ page }) => {
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+
+    // Add first comment.
+    const c1 = await bridge.enqueue({ op: "exec", command: "comment-selection", args: { text: "first", by: "tester" } });
+    expect(c1.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+
+    // Start a pull whose POST response we hold open.
+    let releaseAck;
+    const delayResponse = new Promise((r) => { releaseAck = r; });
+    const pullPromise = bridge.enqueue({ op: "pull", keep: false }, {
+      resultStatus: 200,
+      resultBody: { ok: true, ack: true },
+      delayResponse,
+    });
+    const firstPull = await pullPromise;
+    expect(firstPull.result.files[0].text).toContain("first");
+
+    // While the ack is still in flight, edit the comment file again via the viewer API.
+    const c2 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "second", by: "tester" }));
+    expect(c2.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "2");
+
+    // Now release the stale ack: the file must stay pending because its live text changed.
+    releaseAck();
+    await page.waitForTimeout(300);
+    expect(Number(await page.locator("body").getAttribute("data-panel-pending"))).toBeGreaterThan(0);
+
+    // Subsequent pull must include "second" and then clear to 0.
+    const secondPull = await bridge.enqueue({ op: "pull", keep: false }, {
+      resultStatus: 200,
+      resultBody: { ok: true, ack: true },
+    });
+    expect(secondPull.result.files).toHaveLength(1);
+    expect(secondPull.result.files[0].text).toContain("second");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "0");
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("supports B/X sketch shortcuts, leaves C unbound, and clicks an existing sketch to continue drawing", async ({ page }) => {
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    await page.locator("#canvas").click({ position: { x: 10, y: 10 } });
+    // C is no longer bound to commenting.
+    await page.keyboard.press("c");
+    await expect(page.locator("#comment-float")).toBeHidden();
+    await expect(page.locator(".comment-float")).toHaveCount(0);
+
+    // B activates the sketch pen and draws the first stroke.
+    await page.keyboard.press("b");
+    await expect(page.locator("#minimal-comment-pen")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#canvas")).toHaveClass(/\bsketch-pen\b/);
+    await dispatchStroke(page, [[2, 2], [5, 2], [8, 2]]);
+    await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(page.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+
+    // Clicking the existing sketch selects it into edit mode while keeping focus on the canvas.
+    const hit = await page.evaluate(async () => {
+      const { view } = await import("./drawing.js");
+      const scale = window.viewer.doc.levels[window.viewer.level].scale;
+      const rect = document.getElementById("canvas").getBoundingClientRect();
+      return { x: rect.left + (5 * scale - view.x) * view.k, y: rect.top + (-2 * scale - view.y) * view.k };
+    });
+    await page.mouse.click(hit.x, hit.y);
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+    await expect(page.locator("#canvas")).toBeFocused();
+
+    // Press B to add a second stroke to the same sketch record, then finish.
+    await page.keyboard.press("b");
+    await expect(page.locator("#canvas")).toHaveClass(/\bsketch-pen\b/);
+    await dispatchStroke(page, [[2, 4], [8, 4]]);
+    await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+    await expect(page.locator("#sketch-toolbar")).toBeHidden();
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "2");
+    await expect(page.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+    const markCount = await page.evaluate(() => window.viewer.doc.levels[0].comments[0].marks.length);
+    expect(markCount).toBe(2);
+
+    // Select again and press X to activate the sketch eraser, then erase the second stroke.
+    await page.mouse.click(hit.x, hit.y);
+    await expect(page.locator("#sketch-toolbar")).toBeVisible();
+    await page.keyboard.press("x");
+    await expect(page.locator("#minimal-comment-eraser")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#canvas")).toHaveClass(/\bsketch-eraser\b/);
+    await dispatchStroke(page, [[5, 4]]);
+    await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+    await expect(page.locator("#sketch-toolbar")).toBeHidden();
+    expect(await page.evaluate(() => window.viewer.doc.levels[0].comments[0].marks.length)).toBe(1);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("passive second tab adopts consecutive pending edits and defers polling while busy or syncing", async ({ page, context }) => {
+  const bridge = await startMockBridge();
+  let pageB = null;
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    // Open a second tab on the same panel session; it restores the pushed snapshot from IndexedDB.
+    pageB = await context.newPage();
+    await openPanel(pageB, bridge);
+    await expect(pageB.locator("#canvas > svg")).toBeVisible();
+
+    // Tab A commits comment 1 -> passive tab B adopts it (pending=1, ok).
+    const c1 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "c1", by: "a" }));
+    expect(c1.ok).toBe(true);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+
+    // Tab A commits comment 2 -> passive tab B must replace cleanly (NOT go stale despite pendingCount > 0).
+    const c2 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "c2", by: "a" }));
+    expect(c2.ok).toBe(true);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "2");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-status", "pending");
+
+    // Start an unfinished sketch draft on tab B so remote sync must be deferred.
+    await pageB.locator("#minimal-comment-pen").click();
+    await dispatchStroke(pageB, [[2, 2], [6, 2]]);
+    await expect(pageB.locator("#canvas g.comment-sketch-draft path")).toHaveCount(1);
+
+    // Tab A commits comment 3, broadcasts to tab B, then closes so only tab B could poll.
+    const c3 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "c3", by: "a" }));
+    expect(c3.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "3");
+    await pageB.waitForTimeout(150);
+    await page.close();
+
+    // While tab B holds a draft and remoteSyncNeeded is true, it must NOT claim GET /panel/job.
+    // Wait briefly for any poll already in flight before the broadcast to settle.
+    await pageB.waitForTimeout(150);
+    bridge.state.jobRequests.length = 0;
+    await pageB.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await pageB.locator("#panel-sync-button").click();
+    await pageB.locator("#panel-sync-now").click();
+    await pageB.waitForTimeout(300);
+    expect(bridge.state.jobRequests).toHaveLength(0);
+
+    // Hold tab B's next IndexedDB get so concurrent focus/sync-now events exercise pollWaitingSync.
+    await pageB.evaluate(() => {
+      const origGet = IDBObjectStore.prototype.get;
+      let intercepted = false;
+      window.__idbHeld = false;
+      window.__releaseIdbGet = null;
+      IDBObjectStore.prototype.get = function (...args) {
+        const req = origGet.apply(this, args);
+        if (intercepted) return req;
+        intercepted = true;
+        IDBObjectStore.prototype.get = origGet;
+        let userOnSuccess = null;
+        let pendingEvent = null;
+        const origDesc = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess");
+        Object.defineProperty(req, "onsuccess", {
+          configurable: true,
+          get() { return userOnSuccess; },
+          set(fn) {
+            userOnSuccess = fn;
+            origDesc.set.call(req, function (ev) {
+              window.__idbHeld = true;
+              pendingEvent = ev;
+              window.__releaseIdbGet = () => {
+                window.__idbHeld = false;
+                userOnSuccess?.call(req, pendingEvent);
+              };
+            });
+          },
+        });
+        return req;
+      };
+    });
+
+    await pageB.locator('#sketch-toolbar [data-sketch-action="cancel"]').click();
+    await expect.poll(() => pageB.evaluate(() => window.__idbHeld)).toBe(true);
+
+    await pageB.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    // Clicking Cancel on the sketch toolbar dismissed the popover; reopen it and click Sync now.
+    await pageB.locator("#panel-sync-button").click();
+    await pageB.locator("#panel-sync-now").click();
+    await pageB.waitForTimeout(200);
+    expect(bridge.state.jobRequests).toHaveLength(0);
+
+    await pageB.evaluate(() => window.__releaseIdbGet?.());
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "3");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
+  } finally {
+    await pageB?.close().catch(() => {});
+    await bridge.stop();
+  }
+});
+
+test("set-setting auto-include updates session state, admits workspace .sp files, and overrides stale localStorage", async ({ page }) => {
+  const topWithHelper = `* panel-auto-include
+* @RNL(type="header") { @VERSION("0.4") }
+X1 a b helper
+* @RNL { #X1 @PLACE(0, 0) }
+.end
+`;
+  const helperFile = `* panel-helper
+.subckt helper in out
+R1 in out 1k
+* @RNL { #R1 @PLACE(0, 0) }
+.ends helper
+`;
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      autoInclude: false,
+      includeStd: true,
+      files: [
+        { path: "/work/top.sp", text: topWithHelper, baseHash: sha256(topWithHelper) },
+        { path: "/work/helper.sp", text: helperFile, baseHash: sha256(helperFile) },
+      ],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+    const hasHelper = () => page.evaluate(() => window.rnlViewer.state().files.some((f) => String(f).includes("helper.sp")));
+    expect(await hasHelper()).toBe(false);
+
+    const setRes = await bridge.enqueue({
+      op: "exec",
+      command: "set-setting",
+      args: { key: "auto-include", value: true },
+    });
+    expect(setRes.ok).toBe(true);
+    expect(setRes.result).toEqual({ "auto-include": true });
+    await expect.poll(hasHelper).toBe(true);
+    const goRes = await bridge.enqueue({ op: "exec", command: "go-level", args: { name: "helper" } });
+    expect(goRes.ok).toBe(true);
+    await expect(page.locator("#minimal-path")).toContainText("helper");
+
+    // Simulate another same-origin tab flipping localStorage back to false; the next edit restores session state.
+    await page.evaluate(async () => {
+      const { STORAGE_PREFIX } = await import("./storage-prefix.js");
+      localStorage.setItem(`${STORAGE_PREFIX}auto-include`, "false");
+    });
+    const noteRes = await bridge.enqueue({
+      op: "exec",
+      command: "comment-selection",
+      args: { text: "keep-auto-include", by: "tester" },
+    });
+    expect(noteRes.ok).toBe(true);
+    const storedAfter = await page.evaluate(async () => {
+      const { STORAGE_PREFIX } = await import("./storage-prefix.js");
+      return localStorage.getItem(`${STORAGE_PREFIX}auto-include`);
+    });
+    expect(storedAfter).toBe("true");
+    expect(await hasHelper()).toBe(true);
+
+    // If another tab advances the stored rev before set-setting persists, report stale instead of ok.
+    await page.evaluate(async (key) => {
+      const { snapshotStorageKey } = await import("./panel-protocol.js");
+      const storageKey = snapshotStorageKey(location.origin, key);
+      await new Promise((resolve, reject) => {
+        const req = indexedDB.open("rnl-panel-store", 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("snapshots", "readwrite");
+          const store = tx.objectStore("snapshots");
+          const getReq = store.get(storageKey);
+          getReq.onsuccess = () => {
+            const rec = getReq.result;
+            rec.rev = (rec.rev || 0) + 10;
+            store.put(rec, storageKey);
+          };
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    }, bridge.key);
+    const staleRes = await bridge.enqueue({
+      op: "exec",
+      command: "set-setting",
+      args: { key: "include-std", value: false },
+    });
+    expect(staleRes.ok).toBe(false);
+    expect(staleRes.reason).toBe("stale");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-storage", "failed");
+    await expect(page.locator("body")).toHaveAttribute("data-panel-storage-reason", "stale");
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("closing a modal dialog with Escape flushes deferred remote sync and resumes polling", async ({ page, context }) => {
+  const bridge = await startMockBridge();
+  let pageB = null;
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: simpleNetlist, baseHash: sha256(simpleNetlist) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    pageB = await context.newPage();
+    await openPanel(pageB, bridge);
+    await expect(pageB.locator("#canvas > svg")).toBeVisible();
+
+    // Open a native modal dialog on tab B so dialog-shown hooks close before dialog.js finish().
+    await pageB.evaluate(async () => {
+      const { inform } = await import("./dialog.js");
+      void inform({ title: "Notice", paragraphs: ["Wait"] });
+    });
+    await expect(pageB.locator("dialog.dialog[open]")).toHaveCount(1);
+
+    // Tab A commits a comment while tab B's dialog is open, broadcasts, then closes.
+    const c1 = await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "during-modal", by: "a" }));
+    expect(c1.ok).toBe(true);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await pageB.waitForTimeout(150);
+    await page.close();
+
+    // Wait for any in-flight poll on tab B to finish; deferred sync keeps polling paused.
+    await pageB.waitForTimeout(150);
+    bridge.state.jobRequests.length = 0;
+    await pageB.waitForTimeout(300);
+    expect(bridge.state.jobRequests).toHaveLength(0);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "0");
+
+    // Dismiss the dialog natively via Escape (no focus/sync-now click); sync and polling must resume.
+    await pageB.keyboard.press("Escape");
+    await expect(pageB.locator("dialog.dialog[open]")).toHaveCount(0);
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await expect(pageB.locator("body")).toHaveAttribute("data-panel-storage", "ok");
+    await expect.poll(() => bridge.state.jobRequests.length).toBeGreaterThan(0);
+  } finally {
+    await pageB?.close().catch(() => {});
+    await bridge.stop();
+  }
+});

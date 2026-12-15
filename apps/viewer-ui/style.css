@@ -2191,4 +2191,101 @@ body.viewer-minimal:not(.embed) > .statusbar {
   #app.minimal .canvas-toolbar { flex-direction: row; }
   #minimal-path { top: 44px; max-width: calc(100% - 16px); }
   #app.minimal .solve-progress-host { top: 76px; }
+  body.viewer-panel .panel-sync-popover { top: calc(100% + 8px); bottom: auto; right: 0; }
 }
+
+/* Ephemeral sidebar panel viewer (?shell=panel#k=<KEY>). */
+body.viewer-panel[data-background="dark"] :is(.canvas-toolbar, .canvas-path) {
+  --panel: #23252c;
+  --tab: #2c2f38;
+  --hover: #353944;
+  --line: rgba(255, 255, 255, 0.15);
+  --fg: #e9ecef;
+  --muted: #a6abb8;
+}
+body.viewer-panel[data-background="dark"] .empty { color: #a6abb8; }
+body.viewer-panel .canvas-toolbar > button:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
+body.viewer-panel :is(#minimal-comment-pen, #minimal-comment-eraser)[aria-pressed="true"] {
+  background: var(--accent, #2f6feb);
+  border-color: var(--accent, #2f6feb);
+  color: #fff;
+}
+body.viewer-panel .panel-sync-wrap { position: relative; }
+body.viewer-panel .panel-sync-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+body.viewer-panel .panel-sync-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #868e96;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 8%, transparent);
+}
+body.viewer-panel .panel-sync-button[data-status="connected"] .panel-sync-dot { background: #2b8a3e; }
+body.viewer-panel .panel-sync-button[data-status="pending"] .panel-sync-dot { background: #e67700; }
+body.viewer-panel .panel-sync-button[data-status="conflict"] .panel-sync-dot,
+body.viewer-panel .panel-sync-button[data-status="missing-key"] .panel-sync-dot,
+body.viewer-panel[data-panel-storage="failed"] .panel-sync-dot { background: #c92a2a; }
+body.viewer-panel[data-background="dark"] .panel-sync-button[data-status="connected"] .panel-sync-dot { background: #51cf66; }
+body.viewer-panel[data-background="dark"] .panel-sync-button[data-status="pending"] .panel-sync-dot { background: #fcc419; }
+body.viewer-panel[data-background="dark"] .panel-sync-button[data-status="conflict"] .panel-sync-dot,
+body.viewer-panel[data-background="dark"] .panel-sync-button[data-status="missing-key"] .panel-sync-dot,
+body.viewer-panel[data-background="dark"][data-panel-storage="failed"] .panel-sync-dot { background: #ff6b6b; }
+body.viewer-panel .panel-sync-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #e67700;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+body.viewer-panel .panel-sync-button[data-status="conflict"] .panel-sync-badge { background: #c92a2a; }
+body.viewer-panel .panel-sync-badge[hidden] { display: none; }
+body.viewer-panel .panel-sync-popover {
+  position: absolute;
+  bottom: 0;
+  right: calc(100% + 8px);
+  z-index: 20;
+  width: min(260px, calc(100vw - 56px));
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  line-height: 1.4;
+}
+body.viewer-panel[data-background="dark"] .panel-sync-popover { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+body.viewer-panel .panel-sync-popover[hidden] { display: none; }
+body.viewer-panel .panel-sync-status { margin: 0; font-weight: 600; }
+body.viewer-panel .panel-sync-detail { margin: 4px 0 0; color: var(--muted); word-break: break-word; }
+body.viewer-panel .panel-sync-detail.panel-sync-warning { color: #c92a2a; }
+body.viewer-panel[data-background="dark"] .panel-sync-detail.panel-sync-warning { color: #ff8787; }
+body.viewer-panel .panel-sync-actions { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+body.viewer-panel .canvas-toolbar .panel-sync-popover button {
+  width: 100%;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  text-align: left;
+  background: var(--tab, var(--panel));
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+body.viewer-panel .canvas-toolbar .panel-sync-popover button:hover:not(:disabled) { background: var(--hover); }
+body.viewer-panel .canvas-toolbar .panel-sync-popover button:disabled { opacity: 0.45; cursor: default; }
+body.viewer-panel .panel-sync-feedback { margin: 6px 0 0; font-size: 11px; color: var(--muted); }

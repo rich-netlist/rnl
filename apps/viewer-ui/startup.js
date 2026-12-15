@@ -8,7 +8,8 @@ import { nativeStartup, openEventsReady, startupPainted, startupVersion } from "
 // the last usable request. Run it once the initial layout is visible.
 const panelKeys = new Set();
 function rememberPanelKey(event) {
-  if (!document.body.classList.contains("starting") || new URLSearchParams(location.search).get("embed") === "1") return;
+  const params = new URLSearchParams(location.search);
+  if (!document.body.classList.contains("starting") || params.get("embed") === "1" || params.get("shell") === "panel") return;
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !/^[1-8]$/.test(event.key)) return;
   if (!(event.target instanceof Element) || event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog')) return;

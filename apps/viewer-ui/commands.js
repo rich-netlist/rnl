@@ -110,6 +110,21 @@ window.addEventListener("language-changed", languageChecks);
 /** The commands that the web shell's canvas-only mode (`shell.embed`) runs: none of the others. */
 export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend-new-window", "ascend"];
 
+/** The commands allowed in the ephemeral sidebar panel shell (`shell.panel`). */
+export const PANEL_COMMANDS = new Set([
+  "fit", "zoom-in", "zoom-out",
+  "background-light", "background-dark",
+  "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes",
+  "toggle-hover-names", "toggle-hover-roles",
+  "toggle-usages", "toggle-currents", "toggle-origins", "toggle-flylines", "toggle-net-labels", "toggle-comment-marks",
+  "descend", "ascend",
+  "comment-selection", "comment-rectangle", "comment-arrow", "comment-point", "comment-pen", "comment-eraser",
+  "export-svg", "export-png",
+  "list-comments", "go-level", "select", "find", "set-setting",
+]);
+
+const isPanelCommand = (id) => typeof id === "string" && (PANEL_COMMANDS.has(id) || id.startsWith("language-"));
+
 /**
  * The commands that start something that goes on after `command` gives back: a dialog for the person, a solve, a
  * reading. `command` gives nothing for them, so that the menus, the keys and `window.viewer.command` (whose callers,
@@ -139,6 +154,7 @@ export function command(id, options = {}) {
 export function runCommand(id, options = {}) {
   if (!isEnabled(id)) return;
   if (shell?.embed && !EMBED_COMMANDS.includes(id)) return;
+  if (shell?.panel && !isPanelCommand(id)) return;
   const language = uiLanguages().find((l) => `language-${l.lang}` === id);
   if (language) return setLanguage(language.code).catch(error =>
     inform({ title: m("Language"), paragraphs: [m`Could not change language: ${error.message || error}`] }));
@@ -328,6 +344,7 @@ window.addEventListener("viewer-level", () => {
  * solver, Exit where the shell can quit); one that names `unless` is not offered where the shell has that capability.
  */
 function offered(item) {
+  if (shell?.panel && !isPanelCommand(item.id)) return false;
   const here = (!item.platforms || item.platforms.includes(shell.platform)) && (item.with === undefined || !!shell[item.with]);
   return here && !(item.unless !== undefined && !!shell[item.unless]) && (!item.windowsOnly || /Win/.test(navigator.platform));
 }
@@ -470,7 +487,7 @@ document.addEventListener("keydown", (e) => {
     return note(e, "panned");
   }
   let id = null;
-  if (e.key === "F5") id = "reload"; // re-read the file, not the page
+  if (e.key === "F5" && !shell?.panel) id = "reload"; // re-read the file, not the page
   else if (e.key === "Escape" && !typing) {
     clearSelection();
     e.preventDefault();

@@ -574,6 +574,55 @@ disk, and can redraw when files change. For a one-off SVG, use `rnl render`.
 5. **Stop it when the work is done**, by its process id (or Ctrl-C in its
    terminal), so that programs do not pile up.
 
+### Ephemeral panel mode (`?shell=panel`) for agent hosts that reap background processes
+
+In agent environments that recycle or reap background child processes between turns,
+do **not** rely on a long-lived `--serve` process for stateful viewing or disk writes.
+Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
+`--panel-exec` with `rnl-viewer --serve` or `rnl-viewer-local`):
+
+1. Each CLI call starts a short-lived IPv4 loopback server only for that single
+   exchange, waits for the open browser panel to claim `/panel/job` (further GETs
+   return `204`) and post `/panel/result`, and exits on completion or timeout
+   (60 seconds for push, 15 seconds for pull and exec; override with `--timeout SEC`).
+   Pass `--panel-*` as the **first argument** after the program or `--serve`:
+   - `rnl-viewer-local --panel-push [--port P] [--key K] [--level NAME] [--no-browser] [--site DIR] [--include-std] [--auto-include] [--timeout SEC] FILE`
+   - `rnl-viewer-local --panel-pull --port P [--key K] [--out FILE] [--force] [--keep] [--timeout SEC]`
+   - `rnl-viewer-local --panel-exec --port P [--key K] [--out FILE] [--timeout SEC] COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`
+   - Pass the session key via `RNL_PANEL_KEY` instead of `--key` when avoiding command-line exposure, and pass `--port P --no-browser` when pushing an update to an already-open tab.
+2. Open the printed panel URL (`http://127.0.0.1:PORT/?shell=panel#k=KEY` or
+   `localhost`) in a trusted browser panel using the same loopback host spelling
+   and port as its requests (including when forwarding a port), and **keep the
+   `#k=KEY` fragment in the URL** so the agent can recover the port and session
+   key from panel status across restarts. Treat both printed lines as private
+   (the fragment can appear in browser history and screenshots). The server
+   enforces strict same-origin checks (`Origin` must match `http://<Host>`,
+   `Sec-Fetch-Site` must be `same-origin`, and each header may occur only once).
+   Both sides authenticate every request and response with lowercase hex
+   HMAC-SHA256 using a fresh per-request nonce (`X-RNL-Panel-Nonce`); the raw
+   `KEY` is never sent on the wire.
+3. The panel stays usable while no backend is running: a panel-scoped Service
+   Worker (`rnl-panel-v3`, network-first for panel/worker static assets while
+   leaving non-panel tabs and `/panel/*` untouched) caches its static viewer
+   assets, and IndexedDB stores the pushed circuit, current subcircuit level,
+   and unsynced comments/sketches keyed by origin and session key. Reloading the
+   panel (`F5`) offline restores them. Press `B` for the sketch pen, `X` for the
+   sketch eraser (`C` is not bound to commenting), or click an existing sketch
+   to select it and keep drawing on it; the sync status indicator lets the user
+   inspect pending edits or download/copy the `.comment.rnl` text at any time.
+4. The browser panel has **no disk-write permission** and no server-side session
+   file. Run `--panel-pull` to retrieve unsynced comment files as JSON, or pass
+   `--out FILE` to write at most one changed file (a page-supplied path never
+   selects the disk destination). Without `--force`, `--out` verifies the
+   original SHA-256 against an existing file (or requires a new path for a new
+   comment file), returning a conflict and keeping edits pending if the file
+   changed on disk. The panel clears pending state only after a verified `ack: true`
+   without `--keep`; when `--out` succeeds with `--keep`, the panel still updates
+   its `baseHashes` baseline so a later pull to the same file succeeds without a
+   spurious conflict. Run `--panel-exec` to invoke allowed viewer commands such
+   as `export-png` or `export-svg` (returning image bytes to the CLI with `--out FILE`
+   instead of triggering a browser download).
+
 The page shows the comments of the netlist too, and an agent can write one from it
 ([comments.md](comments.md#in-the-viewers)).
 

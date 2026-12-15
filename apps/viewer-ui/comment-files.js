@@ -88,7 +88,7 @@ function canCreateCommentFile() {
 
 /** Whether the current netlist has a comment-file alternative to writing in the netlist itself. */
 export function canChooseCommentTarget() {
-  if (previewShown()) return false;
+  if (previewShown() || shell.autoCommentTarget) return false;
   const here = foundForShown();
   return !!here && (here.files.length > 0 || canCreateCommentFile());
 }
@@ -108,6 +108,14 @@ export function commentTarget() {
   if (previewShown()) return { ...shownTarget(file), preview: true };
   const here = foundForShown();
   if (!here) return shownTarget(file);
+  const preferred = shell.defaultCommentFile?.(here.netlist.path);
+  if (preferred) {
+    if (preferred === here.netlist.path) return shownTarget(file);
+    const existing = here.files.find((x) => x.path === preferred);
+    if (existing) return { kind: "comment-file", path: existing.path, label: existing.label, exists: true, writable: true, sealed: false };
+    const exists = !!entrySource(currentSource())?.files?.has?.(preferred);
+    if (exists || canCreateCommentFile()) return { kind: "comment-file", path: preferred, label: null, exists, writable: true, sealed: false };
+  }
   const choice = chosen.get(commentKey(here.netlist.path));
   if (choice === HERE) return shownTarget(file);
   const f = here.files.find((x) => x.path === choice) ?? here.files.find((x) => x.label === null);
@@ -467,6 +475,7 @@ async function write(shown, path, change, person, again = false) {
   // Join the document's unsaved edits, so applying the comment keeps the other files' buffers and saved baselines.
   if (downloads() || source.text !== undefined || dirtyPaths().length) {
     if (!setText(path, done.text) || !(await applyEdits())) return null;
+    await shell.commentCommitted?.({ path, fullPath: sourcePath(shown, target), text: done.text, op: change.op });
     if (downloads() && isCommentFile(file.name)) showFile(doc.files.findIndex((f) => f.path === path));
     return result;
   }
