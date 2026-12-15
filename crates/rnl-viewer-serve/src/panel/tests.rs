@@ -36,6 +36,60 @@ fn a_panel_uses_explicit_inputs_and_the_same_command_arguments_as_control() {
 }
 
 #[test]
+fn push_keeps_the_explicit_language_separate_from_the_host_locale() {
+    let (_guard, dir) = test_dir("panel-language");
+    let entry = dir.join("top.sp");
+    fs::write(&entry, "* title\nR1 a b 1k\n.end\n").unwrap();
+    let file = entry.to_str().unwrap();
+    let push = |args: &[&str]| {
+        let Task::Push(push) = options("--panel-push", args).unwrap().task else { panic!() };
+        push
+    };
+    let default = push(&[file]);
+    assert_eq!(default.url(8123, KEY), format!("http://127.0.0.1:8123/?shell=panel#k={KEY}"));
+    let job = default.job("test", Some("zh-CN".into())).unwrap();
+    assert_eq!(job.get("lang"), Some(&Value::Null));
+    assert_eq!(job["systemLang"], "zh-CN");
+    assert_eq!(default.job("test", None).unwrap().get("systemLang"), Some(&Value::Null));
+
+    for tag in ["zh-CN", "zh_CN", "  zh_CN  "] {
+        let explicit = push(&["--lang", tag, "--level", "cell", "--include-std", "--auto-include", file]);
+        assert_eq!(explicit.lang.as_deref(), Some("zh-CN"));
+        assert_eq!(explicit.url(8123, KEY), format!("http://127.0.0.1:8123/?shell=panel&lang=zh-CN#k={KEY}"));
+        let job = explicit.job("test", Some("en-US".into())).unwrap();
+        assert_eq!(job["lang"], "zh-CN");
+        assert_eq!(job["systemLang"], "en-US");
+        assert_eq!(job["level"], "cell");
+        assert_eq!(job["includeStd"], true);
+        assert_eq!(job["autoInclude"], true);
+    }
+}
+
+#[test]
+fn lang_is_checked_and_only_accepted_on_push() {
+    for bad in ["", " ", "zh CN", "en&x", "#en", "a?b", "x/y", "..", "中文", "-x", "_x", &"a".repeat(33)] {
+        assert!(options("--panel-push", &["--lang", bad, "x.sp"]).is_err(), "{bad:?}");
+    }
+    for tag in ["a", "es_419", &"a".repeat(32)] {
+        assert!(options("--panel-push", &["--lang", tag, "x.sp"]).is_ok());
+    }
+    assert!(options("--panel-push", &["x.sp", "--lang"]).is_err());
+    assert!(options("--panel-push", &["--lang", "--no-browser", "x.sp"]).is_err());
+    assert!(options("--panel-pull", &["--port", "8123", "--lang", "zh-CN"]).is_err());
+    assert!(options("--panel-exec", &["--port", "8123", "show", "--lang", "zh-CN"]).is_err());
+}
+
+#[test]
+fn posix_locales_drop_encoding_and_modifier_and_ignore_neutral_locales() {
+    assert_eq!(normalize_posix_locale("zh_CN.UTF-8").as_deref(), Some("zh-CN"));
+    assert_eq!(normalize_posix_locale("sr_RS@latin").as_deref(), Some("sr-RS"));
+    assert_eq!(normalize_posix_locale("sr_RS.UTF-8@latin").as_deref(), Some("sr-RS"));
+    for locale in ["C.UTF-8", "c", "POSIX", "posix@latin", "", "bad tag", "bad#tag"] {
+        assert_eq!(normalize_posix_locale(locale), None, "{locale:?}");
+    }
+}
+
+#[test]
 fn snapshot_follows_includes_and_keeps_real_encodings_sidecars_and_only_local_packages() {
     let (_guard, dir) = test_dir("panel");
     let entry = dir.join("top.sp");
