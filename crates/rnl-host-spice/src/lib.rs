@@ -31,7 +31,13 @@ pub fn dialect() -> Dialect {
 /// Return whether this line supplied the file's compatibility hint (standard 3.1).
 /// `slash_comments` selects Spectre comments; otherwise use SPICE's `;`/`$` comments.
 /// Quoted strings and SPICE braced expressions are host code, not comment text.
+/// Companion `.comment.rnl` files are RNL review sidecars not fed to a simulator and are skipped.
 pub fn hint_comment_compatibility(raw: &str, slash_comments: bool, file: &str, line: u32, sink: &mut Sink) -> bool {
+    const COMMENT_SUFFIX: &str = ".comment.rnl";
+    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    if base.len() > COMMENT_SUFFIX.len() && base.to_ascii_lowercase().ends_with(COMMENT_SUFFIX) {
+        return false;
+    }
     // a line of ASCII alone has no non-ASCII comment
     if raw.is_ascii() {
         return false;

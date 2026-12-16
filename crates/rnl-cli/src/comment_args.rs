@@ -33,6 +33,8 @@ pub(crate) struct CommentArgs {
     /// `--mark GRAPHIC`, in order.
     pub marks: Vec<String>,
     clear_marks: bool,
+    /// `reply --resolve`: resolve the replied-to comment in the same write.
+    resolve: bool,
     /// `--marks-at anchor|scene`: where the points of the marks are.
     pub marks_at: Option<String>,
     /// The options given, as written.
@@ -45,6 +47,11 @@ impl CommentArgs {
         if option == "--clear-marks" {
             self.given.push("--clear-marks");
             self.clear_marks = true;
+            return Ok(true);
+        }
+        if option == "--resolve" {
+            self.given.push("--resolve");
+            self.resolve = true;
             return Ok(true);
         }
         let (name, what): (&'static str, &str) = match option {
@@ -132,6 +139,7 @@ impl CommentArgs {
                 "--into" => &["add", "reply", "resolve", "reopen", "edit", "delete"],
                 "--text" => &["add", "reply", "edit"],
                 "--by" => &["add", "reply"],
+                "--resolve" => &["reply"],
                 "--clear-marks" => &["edit"],
                 "--layer" | "--mark" | "--marks-at" => &["add", "edit"],
                 "--out" => &["new"],
@@ -232,7 +240,26 @@ pub(crate) fn comment(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
         }
         Err(Failure::Unreadable(why)) => return Err(why.into()),
     };
-    let bytes = rnl_files::codec::encode_file(Some(&args.file), &written.text, args.encoding)
+    let final_text = if c.action == "reply" && c.resolve {
+        let target_id = c.argument.clone().unwrap_or_default();
+        let mut memory = rnl_runtime::source::MemoryProvider::new().with(&entry, &written.text);
+        if written.path != entry {
+            memory = memory.with(&written.path, &written.text);
+        }
+        let layered = rnl_runtime::source::Layered { layers: vec![&memory, provider] };
+        let resolve_op = CommentOp::SetStatus { id: target_id, status: "resolved".into() };
+        match edit_comments(&reading, &layered, &resolve_op, &stamp) {
+            Ok(resolved) => resolved.text,
+            Err(Failure::Refused(refused)) => {
+                eprintln!("error: {refused}");
+                return Ok(ExitCode::from(1));
+            }
+            Err(Failure::Unreadable(why)) => return Err(why.into()),
+        }
+    } else {
+        written.text
+    };
+    let bytes = rnl_files::codec::encode_file(Some(&args.file), &final_text, args.encoding)
         .map_err(|e| Said::new(codes::CODEC_LATIN1_UNREPRESENTABLE, format!("{}: {e}", args.file.display())))?;
     std::fs::write(&args.file, bytes).map_err(io)?;
     let file = args.file.display();
@@ -241,6 +268,9 @@ pub(crate) fn comment(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
         "{}",
         match c.action.as_str() {
             "add" => format!("added the comment {id} to {file}"),
+            "reply" if c.resolve => {
+                format!("added the reply {id} and resolved {} in {file}", c.argument.as_deref().unwrap_or_default())
+            }
             "reply" => format!("added the reply {id} to {} in {file}", c.argument.as_deref().unwrap_or_default()),
             "resolve" => format!("resolved {id} in {file}"),
             "reopen" => format!("reopened {id} in {file}"),

@@ -104,7 +104,7 @@ fn a_thread_is_written_into_a_comment_file_and_listed() {
     let listed = masked(&out, &ids);
     assert_eq!(
         listed,
-        "review.sp · 3 comments, 2 open\n\
+        "review.sp · 2 threads (1 open), 3 comments\n\
          \x20 ID · open · the level · TIME · review.sp:9\n\
          \x20   A note on the level\n\
          \x20 ID · resolved · #R1 at (0, 0) · reviewer · TIME · review.sp:4 · 1 mark\n\
@@ -134,7 +134,10 @@ fn a_thread_is_written_into_a_comment_file_and_listed() {
     // the note on the level is all that is left
     let (code, out, _) = rnl(&d, &["comments", "review.sp"]);
     assert_eq!(code, 0);
-    assert!(out.starts_with("review.sp · 1 comment, 1 open\n") && out.contains("A note on the level"), "{out}");
+    assert!(
+        out.starts_with("review.sp · 1 thread (1 open), 1 comment\n") && out.contains("A note on the level"),
+        "{out}"
+    );
     let text = std::fs::read_to_string(d.join("review.sp")).unwrap();
     assert_eq!(text.matches("type=\"comment\"").count(), 1, "{text}");
 }
@@ -224,7 +227,7 @@ fn what_is_refused_writes_nothing() {
     // a file without comments lists nothing
     assert_eq!(rnl(&d, &["comments", "amp.sp"]), (0, String::new(), String::new()));
     let (_, out, _) = rnl(&d, &["comments", "amp.sp", "--level", "amp.sp"]);
-    assert_eq!(out, "amp.sp · 0 comments, 0 open\n");
+    assert_eq!(out, "amp.sp · 0 threads (0 open), 0 comments\n");
 }
 
 #[test]
@@ -249,7 +252,7 @@ fn the_comments_of_a_cycle_of_replies_are_listed_as_threads_of_their_own() {
     // each cycle is headed by its first comment, which answers one of the cycle
     assert_eq!(
         out,
-        "top.sp · 5 comments, 5 open\n\
+        "top.sp · 2 threads (2 open), 5 comments\n\
          \x20 cyc1a1 · open · reply to cyc2b2 · 2026-12-07T10:01Z · top.sp:4\n\
          \x20   one\n\
          \x20   cyc2b2 · open · 2026-12-07T10:02Z · top.sp:5\n\
@@ -435,4 +438,60 @@ fn a_summary_warns_when_the_short_stroke_is_only_part_of_the_comment() {
             assert_eq!(comments[0]["marks"].as_array().unwrap().len(), 1);
         }
     }
+}
+
+#[test]
+fn reply_resolve_writes_reply_and_resolves_target_in_one_step() {
+    let d = dir("reply-resolve");
+    std::fs::write(d.join("amp.sp"), AMP).unwrap();
+    let (code, _, err) = rnl(&d, &["comment", "new", "amp.sp", "--out", "amp.sp.comment.rnl"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) =
+        rnl(&d, &["comment", "add", "--into", "amp.sp.comment.rnl", "--anchor", "#R1", "--text", "Change to 2k?"]);
+    assert_eq!(code, 0, "{err}");
+    let root_id = out
+        .trim()
+        .strip_prefix("added the comment ")
+        .unwrap()
+        .strip_suffix(" to amp.sp.comment.rnl")
+        .unwrap()
+        .to_string();
+
+    let (code, out, err) = rnl(
+        &d,
+        &[
+            "comment",
+            "reply",
+            &root_id,
+            "--into",
+            "amp.sp.comment.rnl",
+            "--text",
+            "Updated to 2k.",
+            "--by",
+            "agent",
+            "--resolve",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("added the reply ") && out.contains(&format!("and resolved {root_id} in amp.sp.comment.rnl")),
+        "{out}"
+    );
+
+    // Header counts 1 thread (0 open), 2 comments (reply does not inflate open threads)
+    let (code, out, err) = rnl(&d, &["comments", "amp.sp.comment.rnl"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("amp.sp.comment.rnl · 1 thread (0 open), 2 comments\n"), "{out}");
+
+    // --resolve is rejected on other actions
+    let (code, _, err) = rnl(&d, &["comment", "add", "--into", "amp.sp.comment.rnl", "--text", "bad", "--resolve"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--resolve is an option of rnl comment reply"), "{err}");
+
+    // Nonexistent target leaves the file untouched
+    let before = std::fs::read_to_string(d.join("amp.sp.comment.rnl")).unwrap();
+    let (code, _, _) =
+        rnl(&d, &["comment", "reply", "no0000", "--into", "amp.sp.comment.rnl", "--text", "nope", "--resolve"]);
+    assert_eq!(code, 1);
+    assert_eq!(std::fs::read_to_string(d.join("amp.sp.comment.rnl")).unwrap(), before);
 }

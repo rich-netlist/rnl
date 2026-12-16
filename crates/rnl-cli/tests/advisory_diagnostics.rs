@@ -66,6 +66,28 @@ fn each_included_file_gets_its_own_comment_compatibility_hint() {
 }
 
 #[test]
+fn companion_comment_rnl_files_do_not_emit_non_ascii_comment_hint() {
+    for (file, text) in [
+        (
+            "t.sp.comment.rnl",
+            "* comments for t.sp\n.include \"t.sp\"\n* @RNL(type=\"header\") { @VERSION(\"0.4\") }\n* @RNL(type=\"comment\", id=\"a1b2c3\", text=\"请调大宽长比\") {}\n",
+        ),
+        (
+            "t.scs.agent.COMMENT.RNL",
+            "// comments for t.scs\nsimulator lang=spectre\ninclude \"t.scs\"\n// @RNL(type=\"header\") { @VERSION(\"0.4\") }\n// @RNL(type=\"comment\", id=\"d4e5f6\", text=\"中文评审\") {}\n",
+        ),
+    ] {
+        let r = read(file, text, &[("t.sp", "* t\nR1 a 0 1k\n.end\n"), ("t.scs", "// t\nsimulator lang=spectre\nR1 (a 0) resistor r=1k\n")]);
+        let hints: Vec<_> = r
+            .diagnostics()
+            .into_iter()
+            .filter(|d| d.code == rnl_runtime::diag::codes::HOST_NON_ASCII_COMMENT)
+            .collect();
+        assert!(hints.is_empty(), "{file}: {hints:?}");
+    }
+}
+
+#[test]
 fn spectre_spice_mode_warns_about_ignored_rnl_after_the_main_end() {
     let text = "// title\nsimulator lang=spice\nR1 a b 1k\n* @RNL { #R1 @PLACE(2,3); (0,0) @TEXT(\"kept\") }\n.end\n* @RNL { (0,0) @TEXT(\"ignored\") }\nsimulator lang=spectre\n// @RNL { (0,0) @TEXT(\"also ignored\") }\n";
     let r = read("t.scs", text, &[]);

@@ -115,6 +115,8 @@ render options:
   --scale N           the pixels of the PNG image for a unit of the SVG, 2 by default; at most 16
   --net-names         write the name of each connected part of every net over the drawing, as a
                       viewer's View > Show Net Names does: grey, in a group of class \"net-labels\"
+  --skip-empty        do not write an SVG or PNG for levels with no drawn items, wires, shapes,
+                      annotations or texts (or selected comments / enabled flylines)
 render options for inspection (all disabled by default):
   --comments          overlay numbered comment marks
   --comment ID        draw only this comment; --crop context frames its marks and anchor
@@ -192,7 +194,7 @@ knows no name for a comment file and writes only where it is told):
                                       repeatable, is a graphic of its body, its points offsets from
                                       the anchor, or with --marks-at scene in the level's
                                       coordinates, made offsets from where the anchor is drawn
-  rnl comment reply ID --into FILE --text TEXT [--by NAME]
+  rnl comment reply ID --into FILE --text TEXT [--by NAME] [--resolve]
   rnl comment resolve ID --into FILE  and rnl comment reopen ID --into FILE
   rnl comment edit ID --into FILE [--text TEXT] [--layer NAME] [--mark GRAPHIC … | --clear-marks] [--marks-at anchor|scene]
   rnl comment delete ID --into FILE   the comment goes, with the replies of its thread
@@ -238,6 +240,8 @@ struct Args {
     flylines: bool,
     /// `render`'s `--net-names`.
     net_names: bool,
+    /// `render`'s `--skip-empty`.
+    skip_empty: bool,
     /// `render`'s `--png`, and its `--scale`.
     png: bool,
     scale: f32,
@@ -384,7 +388,7 @@ fn parse_args() -> Result<Args, Said> {
     let mut dialect = None;
     let mut formats = BTreeMap::new();
     let (mut svg, mut primitives, mut status) = (true, false, false);
-    let (mut flylines, mut hints, mut net_names) = (false, false, false);
+    let (mut flylines, mut hints, mut net_names, mut skip_empty) = (false, false, false, false);
     let (mut png, mut scale) = (false, None);
     let mut fonts = Vec::new();
     let mut level = None;
@@ -487,6 +491,7 @@ fn parse_args() -> Result<Args, Said> {
             "--primitives" => primitives = true,
             "--flylines" => flylines = true,
             "--net-names" => net_names = true,
+            "--skip-empty" => skip_empty = true,
             "--png" => png = true,
             "--font" => fonts.push(PathBuf::from(it.next().ok_or_else(|| needs("--font needs a font file"))?)),
             "--scale" => {
@@ -557,12 +562,13 @@ fn parse_args() -> Result<Args, Said> {
             "--author" => &["write"],
             "--report" => &["solve"],
             "--in-place" => &["solve", "replace-records"],
-            "--solver-options" | "--solver-config" => &["problem", "solve", "preview"],
+            "--solver-options" | "--solver-config" | "--solver-opt" => &["problem", "solve", "preview"],
             "--progress=json" | "--respace" | "--timeall" | "--junction-work" => &["solve", "preview"],
             "--confine" | "--request" => &["check", "dump", "view", "preview"],
-            "--progress" | "--check" | "--external-solver" | "--external-arg" | "--external-timeout" => &["solve"],
+            "--progress" | "--check" | "--with-comments" | "--external-solver" | "--external-arg"
+            | "--external-timeout" => &["solve"],
             "--previous" | "--solver-input" => &["problem"],
-            "--png" | "--scale" | "--font" | "--net-names" => &["render"],
+            "--png" | "--scale" | "--font" | "--net-names" | "--skip-empty" => &["render"],
             "--all" => &["groups"],
             "--file" => &["dump", "view", "solve", "preview"],
             "--each-file" => &["dump"],
@@ -676,6 +682,7 @@ fn parse_args() -> Result<Args, Said> {
         primitives,
         flylines,
         net_names,
+        skip_empty,
         png,
         scale: scale.unwrap_or(2.0),
         fonts,
@@ -937,6 +944,20 @@ fn diagnostic_summary(
     } else {
         format!("{errors} errors, {violations} violations, {warnings} warnings, {hints} hints")
     }
+}
+
+fn level_is_empty(
+    lv: &rnl_runtime::model::LevelView,
+    selection: Option<&rnl_view::review::Selection<'_>>,
+    flylines: bool,
+) -> bool {
+    lv.items.is_empty()
+        && lv.wires.is_empty()
+        && lv.shapes.is_empty()
+        && lv.annotations.is_empty()
+        && lv.texts.is_empty()
+        && (!flylines || lv.flylines.is_empty())
+        && selection.is_none_or(|s| s.indices.is_empty())
 }
 
 fn run(args: &Args) -> Result<ExitCode, Said> {
@@ -1204,6 +1225,9 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 }
                 let selection = selected.as_ref().and_then(|all| all.iter().find(|s| s.level.host == lv.level));
                 if args.review.filter.id.is_some() && selection.is_none() {
+                    continue;
+                }
+                if args.skip_empty && level_is_empty(lv, selection, args.flylines) {
                     continue;
                 }
                 let render = rnl_render::RenderOptions {
