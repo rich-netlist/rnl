@@ -4,7 +4,7 @@ Skill packages for AI agents, in the [Agent Skills](https://agentskills.io/speci
 
 | Path | Content |
 | --- | --- |
-| [`rnl/`](rnl/SKILL.md) | The RNL skill: reading, writing, checking and drawing RNL 0.4. `SKILL.md` is what the agent reads first; `references/` holds the short guide to the language, the reference to the standard packages and the notes on the tools; `examples/` holds netlists that read without errors; `LICENSE.md` and `LICENSES/` the terms. |
+| [`rnl/`](rnl/SKILL.md) | The RNL skill: reading, writing, checking and drawing RNL 0.4. `SKILL.md` is what the agent reads first; `references/` holds the short guide to the language, the reference to the standard packages and the notes on the tools; `scripts/panel.mjs` is the optional zero-dependency Node 18+ helper for ephemeral `?shell=panel` sessions; `examples/` holds netlists that read without errors; `LICENSE.md` and `LICENSES/` the terms. |
 
 ## Companion: export from Virtuoso
 
@@ -34,7 +34,7 @@ The package is in English only: its files, the guide and the reference to the pa
 
 | File of `skills/rnl/` | Source |
 | --- | --- |
-| `SKILL.md`, `references/tools.md`, `references/comments.md`, `examples/*`, `LICENSE.md` | Written by hand. |
+| `SKILL.md`, `references/tools.md`, `references/comments.md`, `references/good-drawings.md`, `scripts/panel.mjs`, `examples/*`, `LICENSE.md` | Written by hand. |
 | `references/language.md` | A copy of [`spec/rnl-0.4-guide.md`](../spec/rnl-0.4-guide.md), the short guide to the language, which the page of the standard ([`scripts/spec`](../scripts/spec/README.md)) also shows, with a line that it is not the standard. The package is in English. |
 | `references/packages.md` | Written from the package files of the series 0.4 in [`libraries/`](../libraries/README.md), what each says it is for in its opening comment, and `rnl catalog --all-versions`, so that it is in step with them. Public packages of the lock are listed too when they are written in 0.4. |
 | `LICENSES/` | Copies of the licence texts in [`LICENSES/`](../LICENSES) that the package's files are under. |
@@ -45,7 +45,7 @@ python scripts/skill/build.py --check          # check that the package is whole
 python scripts/skill/build.py --site site/dist # add the zip, the plain-text files and llms.txt to a built site
 ```
 
-`--check` fails when a generated file is not what its sources give, when `SKILL.md` has no valid front matter or a link of the package leads nowhere, when a file of `references/` or `examples/` is not linked from `SKILL.md`, when the page for agents or `llms.txt` do not name every file of the package, and when a netlist in the package does not read: every code block marked `spice` or `spectre` in a Markdown file, and every file in `examples/`, is read by `rnl check`, and must have no errors and no warnings; a block marked `error` must have an error. It needs the `rnl` command (`cargo build -p rnl-cli`, found in `target/`, or given with `--rnl PATH` or `$RNL`), as [`skill.yml`](../.github/workflows/skill.yml) has it. `--site` needs nothing but Python 3 and git; [`pages.yml`](../.github/workflows/pages.yml) runs it after the pages of the standard.
+`--check` fails when a generated file is not what its sources give, when `SKILL.md` has no valid front matter or a link of the package leads nowhere, when a file of `references/` or `scripts/` is not linked from `SKILL.md`, when a file of `examples/` is not linked from `references/good-drawings.md` (or `examples/` is not linked from `SKILL.md`), when the page for agents or `llms.txt` do not name every file of the package, and when a netlist in the package does not read: every code block marked `spice` or `spectre` in a Markdown file, and every file in `examples/`, is read by `rnl check`, and must have no errors and no warnings; a block marked `error` must have an error. It needs the `rnl` command (`cargo build -p rnl-cli`, found in `target/`, or given with `--rnl PATH` or `$RNL`), as [`skill.yml`](../.github/workflows/skill.yml) has it. `--site` needs nothing but Python 3 and git; [`pages.yml`](../.github/workflows/pages.yml) runs it after the pages of the standard.
 
 What `--site DIR` writes into the built site:
 
@@ -58,4 +58,4 @@ What `--site DIR` writes into the built site:
 
 ## Licences
 
-The files are under the licences of the project's other files of the same kind ([`REUSE.toml`](../REUSE.toml)): `SKILL.md`, `references/tools.md` and `LICENSE.md` MIT; the guide, which is the standard's text, CC-BY-4.0; the reference to the packages and the examples CC0-1.0. `skills/rnl/LICENSE.md` says so for the people who get the folder alone.
+The files are under the licences of the project's other files of the same kind ([`REUSE.toml`](../REUSE.toml)): `SKILL.md`, `references/tools.md`, `references/comments.md`, `references/good-drawings.md`, `scripts/panel.mjs` and `LICENSE.md` MIT; the guide, which is the standard's text, CC-BY-4.0; the reference to the packages and the examples CC0-1.0. `skills/rnl/LICENSE.md` says so for the people who get the folder alone.
