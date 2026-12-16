@@ -424,7 +424,7 @@ function renderSyncUi() {
   if (kind === "missing-key") label = m("Missing session key");
   else if (kind === "conflict") label = m("Sync conflict — comments kept");
   else if (storageError && pending > 0) label = m("Storage error — keep tab open");
-  else if (kind === "pending") label = m`Unsynced changes (${pending})`;
+  else if (kind === "pending") label = m`Unsaved changes (${pending})`;
   else if (kind === "connected") label = m("Connected");
   else label = m("Offline — ready for comments");
 
@@ -446,7 +446,7 @@ function renderSyncUi() {
     setText(syncDetailLine, m("Could not save the current subcircuit level to browser storage."));
     syncDetailLine.hidden = false;
   } else if (kind === "pending") {
-    setText(syncDetailLine, m("Saved locally in this panel until synced back."));
+    setText(syncDetailLine, m("Kept in this panel until saved to a file."));
     syncDetailLine.hidden = false;
   } else if (kind === "offline") {
     setText(syncDetailLine, m("No bridge is listening right now. Sketches stay saved locally."));

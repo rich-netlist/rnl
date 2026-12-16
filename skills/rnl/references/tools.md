@@ -636,7 +636,7 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    sketch eraser (`C` is not bound to commenting), or click an existing sketch
    to select it and keep drawing on it; the comment-mark flyout also includes a
    confirmation-gated **Delete all comments** button for the current level. The
-   sync status indicator shows pending count (`Unsynced changes (N)`), polls
+   sync status indicator shows pending count (`Unsaved changes (N)`), polls
    automatically (and probes on focus/visibility or opening the popover), and
    lets the user download or copy the `.comment.rnl` text at any time. Append
    `&lang=<TAG>` (for example `zh-CN`, `zh`, `en`) to the panel URL or pass
