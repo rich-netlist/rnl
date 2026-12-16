@@ -583,7 +583,29 @@ using a loopback server on `127.0.0.1`. For a one-off image, use `rnl render`.
 
 ### Ephemeral panel mode (`?shell=panel`, default)
 
-Use `--panel-push`, `--panel-pull`, and `--panel-exec` with `rnl-viewer --serve` (desktop/portable, Viewer 0.6.6 or later) or `rnl-viewer-local` (standalone Linux):
+**Recommended (Node 18 or later): use the bundled [`../scripts/panel.mjs`](../scripts/panel.mjs) helper.** It has no dependencies and no compiled binaries—it locates an installed or cached Viewer (`>= 0.6.6`, reading Windows `FileVersion` first so it never launches a GUI), optionally downloads and SHA-256-verifies a portable Windows x64 ZIP or Linux x64 `.tar.gz` into the user cache when `--install` is passed (once authorized; on macOS it prints the DMG URL, `SHA256SUMS.txt` and quarantine command), bypasses proxies for `127.0.0.1` / `localhost`, captures Windows GUI-subsystem stdout cleanly, promotes known numeric/array `--arg` keys (`zoom`, `factor`, `padding`, `offset`, `limit`, `center`, `bounds`, `width`, `height`, `scale`) to `--json`, and forwards the session key via `RNL_PANEL_KEY` rather than argv:
+
+```sh
+# 0. Check whether a compatible Viewer (>= 0.6.6) is already installed (prints JSON)
+node <skill-dir>/scripts/panel.mjs which
+
+# 1. Start the one-shot push (defaults to --no-browser; add --install only when authorized)
+#    --url-file saves the two private header lines (mode 0600) and prints redacted JSON instead of the key
+node <skill-dir>/scripts/panel.mjs push --lang zh-CN --url-file /tmp/rnl-panel.url /abs/path/top.sp
+# Keep this process running in the background while opening line 1 of /tmp/rnl-panel.url in the panel.
+
+# 2. Run commands on the open panel (pass --url-file, --url-env VAR, RNL_PANEL_URL, or --port P + RNL_PANEL_KEY)
+node <skill-dir>/scripts/panel.mjs exec --url-file /tmp/rnl-panel.url list-comments --arg offset=0 --arg limit=20
+node <skill-dir>/scripts/panel.mjs exec --url-file /tmp/rnl-panel.url focus --arg name=#M1 --arg factor=2
+node <skill-dir>/scripts/panel.mjs exec --url-file /tmp/rnl-panel.url export-png --out /abs/path/view.png
+
+# 3. Pull unsaved comments or sketches back to disk (omit --keep to clear Unsaved changes)
+node <skill-dir>/scripts/panel.mjs pull --url-file /tmp/rnl-panel.url --out /abs/path/top.sp.comment.rnl
+```
+
+Delete the temporary `--url-file` once the session ends (or recover the URL from the panel status and pass it via `RNL_PANEL_URL` / `--url-env`). Omit `--url-file` to stream the two private header lines directly to stdout, and never echo `#k=KEY` or `RNL_PANEL_KEY` into chat or logs. Set `RNL_VIEWER` to force a specific binary, or run `node <skill-dir>/scripts/panel.mjs --help` for every flag.
+
+**Direct CLI (when Node 18+ is unavailable):** use `--panel-push`, `--panel-pull`, and `--panel-exec` with `rnl-viewer --serve` (desktop/portable, Viewer 0.6.6 or later) or `rnl-viewer-local` (standalone Linux):
 
 1. Each CLI call starts a short-lived IPv4 loopback server only for that single
    exchange, waits for the open browser panel to claim `/panel/job` (further GETs

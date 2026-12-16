@@ -81,6 +81,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Check and test the panel helper script
+        run: |
+          node --check skills/rnl/scripts/panel.mjs
+          node --test scripts/skill/panel.test.mjs
       - name: Check the skill package
         run: python scripts/skill/build.py --check --rnl target/debug/rnl
       # the downloads pages.yml publishes, written once to see that they can be

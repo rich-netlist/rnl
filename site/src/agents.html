@@ -226,6 +226,10 @@
           <p><en>A transmission-gate sampler followed by an inverter.</en></p>
         </li>
         <li>
+          <a class="dl-file" href="../skill/rnl/scripts/panel.mjs"><svg class="ico"><use href="#i-cpu"/></svg><span><b><en>Panel helper script</en></b><code>scripts/panel.mjs</code></span></a>
+          <p><en>Zero-dependency Node.js 18+ script that finds or SHA-256-verifies RNL Viewer (0.6.6 or later) and runs <code>push</code>, <code>exec</code> and <code>pull</code> in ephemeral <code>?shell=panel</code> mode, including safe stdout capture on Windows.</en></p>
+        </li>
+        <li>
           <a class="dl-file" href="../skill/rnl/LICENSE.md"><svg class="ico"><use href="#i-shield"/></svg><span><b><en>Licenses</en></b><code>LICENSE.md</code></span></a>
           <p><en>Which license each file is under, and the full texts (<code>LICENSES/</code>).</en></p>
         </li>
@@ -303,7 +307,7 @@
     <ul class="rules">
       <li><b><en>Versions</en></b><span><en>The skill covers language 0.4 revision 4, standard packages 0.4, core 0.6.7 and viewer 0.6.6 (basic 0.4 support starts in core 0.6.0). For portable files, declare <code>rnl-std-all</code> in the header record (an explicit version or empty inline replacement takes precedence, and a top-level include can fill in a missing package). Versions before 1.0 make no promise of compatibility, and 0.4 does not read 0.3: convert a file of 0.3 first with <code>rnl upgrade</code> of core 0.5.7.</en></span></li>
       <li><b><en>Kept in step</en></b><span><en>The zip and the files are written again whenever the site is published, so they are always the current <code>main</code>. The reference is generated from the package files, the guide is kept with the standard, and the examples are read by <code>rnl check</code> in CI.</en></span></li>
-      <li><b><en>License</en></b><span><en>SKILL.md and the tool notes are MIT, the guide to the language is CC-BY-4.0 (credit the source when you reuse it), and the reference to the packages and the examples are CC0-1.0. The package holds no code and no fonts. The terms are in <code>LICENSE.md</code> and <code>LICENSES/</code> in the package.</en></span></li>
+      <li><b><en>License</en></b><span><en>SKILL.md, the tool notes and <code>scripts/panel.mjs</code> are MIT, the guide to the language is CC-BY-4.0 (credit the source when you reuse it), and the reference to the packages and the examples are CC0-1.0. The package holds no compiled binaries and no fonts—only plain-text documentation, examples and the small Node.js helper script. The terms are in <code>LICENSE.md</code> and <code>LICENSES/</code> in the package.</en></span></li>
       <li><b><en>Found a mistake</en></b><span><en>Where the skill or the guide differs from the <a href="spec/0.4/">standard</a>, the standard prevails; please report it on <a href="https://github.com/rich-netlist/rnl/issues">GitHub</a>.</en></span></li>
     </ul>
   </div>

@@ -31,6 +31,7 @@ If you cannot unpack or write files, read the files below as they are; they are 
 - [examples/solver-cascode-mirror.sp]({{site}}skill/rnl/examples/solver-cascode-mirror.sp): a complete file written for a solver: a cascode current mirror with a reference current and a resistive load
 - [examples/solver-pi-follower.sp]({{site}}skill/rnl/examples/solver-pi-follower.sp): a complete file written for a solver: a passive pi filter followed by a source follower
 - [examples/solver-sampler-inverter.sp]({{site}}skill/rnl/examples/solver-sampler-inverter.sp): a complete file written for a solver: a transmission-gate sampler followed by an inverter
+- [scripts/panel.mjs]({{site}}skill/rnl/scripts/panel.mjs): optional zero-dependency Node 18+ helper for ephemeral `?shell=panel` sessions (locates or SHA-256-verifies RNL Viewer 0.6.6+ and wraps `push`, `exec` and `pull`)
 - [LICENSE.md]({{site}}skill/rnl/LICENSE.md): the licences of what the package holds (MIT, CC-BY-4.0, CC0-1.0)
 
 ## Check and draw what you write

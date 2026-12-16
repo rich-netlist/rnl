@@ -515,7 +515,8 @@ EXAMPLES_GUIDE = "references/good-drawings.md"
 
 def check_links() -> list[str]:
     """Every relative link of the package's Markdown files leads to a file of the package; SKILL.md links every
-    file of references/ and the folder examples/, and the guide to good drawings links every file of examples/."""
+    file of references/ and scripts/ and the folder examples/, and the guide to good drawings links every file of
+    examples/."""
     errors, linked = [], {}
     for md in sorted(SKILL.rglob("*.md")):
         name = md.relative_to(SKILL).as_posix()
@@ -529,7 +530,7 @@ def check_links() -> list[str]:
                 linked.setdefault(name, set()).add(path.relative_to(SKILL.resolve()).as_posix())
     files = skill_files()
     for f in files:
-        if f.startswith("references/") and f not in linked.get("SKILL.md", ()):
+        if f.startswith(("references/", "scripts/")) and f not in linked.get("SKILL.md", ()):
             errors.append(f"SKILL.md does not link {f}")
         if f.startswith("examples/") and f not in linked.get(EXAMPLES_GUIDE, ()):
             errors.append(f"{EXAMPLES_GUIDE} does not link {f}")
@@ -607,7 +608,7 @@ def check(rnl: Path) -> list[str]:
             errors.append(f"skills/rnl/{path}: not what its sources give; run python scripts/skill/build.py\n"
                           + "\n".join(d[:300] for d in diff))
     extra = set(skill_files()) - {"SKILL.md", "LICENSE.md"} - set(generated(rnl)) - {
-        f for f in skill_files() if f.startswith(("references/", "examples/"))}
+        f for f in skill_files() if f.startswith(("references/", "examples/", "scripts/"))}
     errors += [f"skills/rnl/{f}: not a file the package knows" for f in sorted(extra)]
     return errors + check_netlists(rnl)
 
@@ -634,7 +635,7 @@ def build_zip(dest: Path) -> None:
         for f in skill_files():
             info = zipfile.ZipInfo(f"{SKILL.name}/{f}", date_time=stamp)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16
+            info.external_attr = (0o755 if f.startswith("scripts/") else 0o644) << 16
             zf.writestr(info, (SKILL / f).read_bytes())
 
 
