@@ -162,7 +162,7 @@ The commands (`rnl --help` has the full text):
 
 ```text
 rnl check FILE [options]          print the diagnostics; exit 1 on errors or violations
-rnl render FILE -o DIR [options]  write one SVG per drawing level
+rnl render FILE -o DIR [options]  write one SVG (or --png) per drawing level (use --level TITLE for one level)
 rnl view FILE [options]           print the Document a viewer shows, as JSON
 rnl dump FILE [options]           print the effective model and diagnostics as JSON
 rnl catalog [options]             print the symbols, definitions and sets of the packages, as JSON
@@ -200,7 +200,7 @@ amp · language 0.4 · 4 groups
 
 Core 0.6.6 and later check the `circuit` field of generated records. A circuit mismatch skips the outdated layout and gives a hint. Inspect that layout with `rnl view FILE --ignore-circuit` or **Solve › Use Outdated Layouts**. A solver-input hash mismatch alone leaves the layout visible. Re-solve to update old checks (`sig2` replaces `sig1`). Remove the obsolete `layout` key from solver settings.
 
-The solver's settings go in `--solver-config` as named parameters, such as `--solver-config 'limit="time",seconds=30'`, in a `@SOLVER-CONFIG(...)` statement of the file, or in the viewer under Solve > Settings; `rnl solver-defaults` lists them with their defaults. Two of them change how the default layout ranks the drawings it makes: `lines_order`, the order of what it compares after the rules (such as `crossings_and_bends`, `length`, `symbol_lines` and `area`; an item left out does not count), and `virtual_weight`, from 0 to 1 (0.5 by default), what a row or column counts when only virtual parts take it: the objects that are not in the netlist, such as supply and ground symbols and port tags; one that an instance of the netlist or a bundle takes counts 1.
+The solver's settings go in `--solver-config` as named parameters, such as `--solver-config 'limit="time",seconds=30'` (in Windows PowerShell 5.1, escape the inner double quotes because single-quoted arguments lose unescaped double quotes when passed to native programs: `--solver-config 'limit=\"time\",seconds=30'`), in a `@SOLVER-CONFIG(...)` statement of the file, or in the viewer under Solve > Settings; `rnl solver-defaults` lists them with their defaults. Two of them change how the default layout ranks the drawings it makes: `lines_order`, the order of what it compares after the rules (such as `crossings_and_bends`, `length`, `symbol_lines` and `area`; an item left out does not count), and `virtual_weight`, from 0 to 1 (0.5 by default), what a row or column counts when only virtual parts take it: the objects that are not in the netlist, such as supply and ground symbols and port tags; one that an instance of the netlist or a bundle takes counts 1.
 
 `rnl solve` and `rnl strip-generated` write each file in the encoding it was read in: UTF-8, or Latin-1 for a file that is not valid UTF-8. If the written text needs a character Latin-1 cannot hold, they write nothing and name the character; add `--encoding utf8` to write UTF-8 instead.
 
@@ -651,9 +651,12 @@ node <skill-dir>/scripts/panel.mjs exec --url-file /tmp/rnl-panel.url export-png
 
 # 3. Pull unsaved comments or sketches back to disk (omit --keep to clear Unsaved changes)
 node <skill-dir>/scripts/panel.mjs pull --url-file /tmp/rnl-panel.url --out /abs/path/top.sp.comment.rnl
+
+# 4. Re-push an updated netlist to the already-open panel (reuses port/key, redacts stdout by default)
+node <skill-dir>/scripts/panel.mjs push --from-url-file /tmp/rnl-panel.url /abs/path/top.sp
 ```
 
-Delete the temporary `--url-file` once the session ends (or recover the URL from the panel status and pass it via `RNL_PANEL_URL` / `--url-env`). Omit `--url-file` to stream the two private header lines directly to stdout, and never echo `#k=KEY` or `RNL_PANEL_KEY` into chat or logs. Set `RNL_VIEWER` to force a specific binary, or run `node <skill-dir>/scripts/panel.mjs --help` for every flag.
+Use `--url-file` on a **fresh** `push` to save the new session's header lines (mode `0600`), and `--from-url-file` when **re-pushing** to an existing panel tab (without overwriting the file). Whenever `push` targets an existing session (`--from-url-file`, `--port`, `--url`, or `--url-env`), `panel.mjs` redacts `#k=` and `key=` on stdout by default (`{"ok":true,"ready":true,"port":P,"reused":true}`); pass `--redact` to also redact a brand-new `push` without `--url-file`. Delete the temporary URL file once the session ends (or recover the URL from the panel status and pass it via `RNL_PANEL_URL` / `--url-env`). Omit `--url-file` and `--redact` on a fresh `push` to stream the two private header lines directly to stdout, and never echo `#k=KEY` or `RNL_PANEL_KEY` into chat or logs. Set `RNL_VIEWER` to force a specific binary, or run `node <skill-dir>/scripts/panel.mjs --help` for every flag.
 
 **Direct CLI (when Node 18+ is unavailable):** use `--panel-push`, `--panel-pull`, and `--panel-exec` with `rnl-viewer --serve` (desktop/portable, Viewer 0.6.6 or later) or `rnl-viewer-local` (standalone Linux):
 

@@ -141,6 +141,13 @@ The solver draws only the wires that WIRE, ROUTE-NET and ROUTE-OBJECT ask for an
 
 - **Hide labels with a package.** To leave out the names and models of the instances, use the package rnl-std-no-instance-labels; do not clear the texts one by one.
 
+- **Label a wire directly.** To show a net name on a wire without adding a stub or junction dot, attach `@TEXT` to the wire handle and pass `halign="middle"` to center it (the default `halign="start"` shifts it toward one end). Wire- and net-attached texts do not take `dx` or `dy` (`RNL4415`).
+
+  ```rnl
+  %w = &vcmfb1 @WIRE {#M3:g #M4:g};
+  %w @TEXT("${net}", halign="middle");
+  ```
+
 ## Mistakes that cost a drawing
 
 - Structures without any order between them: the solver may stack or scatter them.
