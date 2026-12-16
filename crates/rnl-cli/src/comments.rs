@@ -38,29 +38,76 @@ pub fn json(doc: &Document, level: Option<&str>) -> Result<serde_json::Value, (C
 pub fn lines(doc: &Document, level: Option<&str>) -> Result<Vec<String>, (Code, String)> {
     let mut out = Vec::new();
     for l in levels(doc, level)? {
-        let open = l.comments.iter().filter(|c| !c.resolved).count();
+        let (ids, replies) = index(&l.comments);
+        let heads = thread_heads(&l.comments, &ids, &replies);
+        let open_threads = heads.iter().filter(|&&k| !l.comments[k].resolved).count();
         let count = |n: usize, noun: &str| if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") };
-        out.push(format!("{} · {}, {open} open", l.title, count(l.comments.len(), "comment")));
-        thread(&l.comments, &mut out);
+        out.push(format!(
+            "{} · {} ({open_threads} open), {}",
+            l.title,
+            count(heads.len(), "thread"),
+            count(l.comments.len(), "comment")
+        ));
+        thread(&l.comments, &ids, &replies, &heads, &mut out);
     }
     Ok(out)
 }
 
-/// The comments in threads: those that answer none, or one the level does not have, first, each
-/// followed by its replies, in order; then each comment of a cycle of replies, which none of those
-/// reaches, as a thread of its own, in order.
-fn thread(comments: &[Comment], out: &mut Vec<String>) {
+fn index(comments: &[Comment]) -> (HashSet<&str>, BTreeMap<&str, Vec<usize>>) {
     let ids: HashSet<&str> = comments.iter().filter_map(|c| c.id.as_deref()).collect();
     let mut replies: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (k, c) in comments.iter().enumerate() {
+        if let Some(to) = c.reply.as_deref() {
+            if ids.contains(to) && c.id.as_deref() != Some(to) {
+                replies.entry(to).or_default().push(k);
+            }
+        }
+    }
+    (ids, replies)
+}
+
+/// Indexes of the comments that head a thread: those that answer none, answer an id not in the
+/// level, answer themselves, or start a reply cycle not reached from an earlier head.
+fn thread_heads(comments: &[Comment], ids: &HashSet<&str>, replies: &BTreeMap<&str, Vec<usize>>) -> Vec<usize> {
     let mut roots = Vec::new();
     for (k, c) in comments.iter().enumerate() {
         match c.reply.as_deref() {
-            Some(to) if ids.contains(to) && c.id.as_deref() != Some(to) => replies.entry(to).or_default().push(k),
+            Some(to) if ids.contains(to) && c.id.as_deref() != Some(to) => {}
             _ => roots.push(k),
         }
     }
-    let mut shown = vec![false; comments.len()];
+    let mut seen = vec![false; comments.len()];
+    let mut heads = Vec::new();
     for start in roots.into_iter().chain(0..comments.len()) {
+        if seen[start] {
+            continue;
+        }
+        heads.push(start);
+        let mut stack = vec![start];
+        while let Some(k) = stack.pop() {
+            if std::mem::replace(&mut seen[k], true) {
+                continue;
+            }
+            if let Some(id) = comments[k].id.as_deref() {
+                for &r in replies.get(id).into_iter().flatten() {
+                    stack.push(r);
+                }
+            }
+        }
+    }
+    heads
+}
+
+/// The comments in threads: each head in order, followed by its replies indented beneath it.
+fn thread(
+    comments: &[Comment],
+    ids: &HashSet<&str>,
+    replies: &BTreeMap<&str, Vec<usize>>,
+    heads: &[usize],
+    out: &mut Vec<String>,
+) {
+    let mut shown = vec![false; comments.len()];
+    for &start in heads {
         let mut stack = vec![(start, 0)];
         while let Some((k, depth)) = stack.pop() {
             if std::mem::replace(&mut shown[k], true) {

@@ -49,12 +49,18 @@ macro_rules! usage {
   --previous          give each level what its type=\"generated\" record decided, as hints
   --solver-input      emit the lossless input protocol for the independent rnl-solver program
   --solver-config S   RNL named parameters; repeated options merge by key, the last value wins
+  --solver-opt K=V    one solver setting (repeatable; bare string values are quoted automatically
+                      to avoid shell-quoting issues, e.g. --solver-opt limit=time)
 solve options (the levels are read without their type=\"generated\" records; -o or --in-place is needed):
   -o DIR              write the files solved under DIR, named as they are relative to FILE's directory,
                       with a copy of the other files they read from there, such as includes
+  --with-comments     with -o DIR, also copy confirmed sibling *.comment.rnl files into DIR
+                      (preserving their bytes and thread status)
   --in-place          write them over the files read instead
   --solver-config S   0.4 settings, for example limit=\"time\",seconds=10 or limit=\"work\",work=100000
                       overrides file/package settings by key; run limits are tool-only
+  --solver-opt K=V    one 0.4 setting (repeatable; bare string values are quoted automatically,
+                      for example --solver-opt limit=time --solver-opt seconds=10)
   --check             only check the solver's settings, level by level: the layout, then the settings
                       that layout uses, each with where it comes from: the defaults, a package, the
                       file's header, the level, the command line (14.10); a setting given that the
@@ -128,6 +134,8 @@ pub(crate) struct SolverArgs {
     pub configs: Vec<(bool, String)>,
     /// As given; `problem` and `solve` each have their own default.
     pub in_place: bool,
+    /// `solve --with-comments`: copy confirmed sibling `.comment.rnl` files alongside `-o DIR`.
+    pub with_comments: bool,
     pub report: bool,
     pub profile: Option<PathBuf>,
     pub previous: bool,
@@ -177,6 +185,11 @@ impl SolverArgs {
             "--solver-config" => {
                 self.configs.push((false, rest.next().ok_or_else(|| needs("--solver-config needs a text"))?))
             }
+            "--solver-opt" => {
+                let raw = rest.next().ok_or_else(|| needs("--solver-opt needs KEY=VALUE, such as limit=time"))?;
+                self.configs.push((false, format_solver_opt(&raw)?));
+            }
+            "--with-comments" => self.with_comments = true,
             "--previous" => self.previous = true,
             "--solver-input" => self.solver_input = true,
             "--solver-options" => {
@@ -206,6 +219,7 @@ impl SolverArgs {
         if self.check {
             let writes = [
                 (self.in_place, "--in-place"),
+                (self.with_comments, "--with-comments"),
                 (self.progress || self.progress_json, "--progress"),
                 (self.external.is_some(), "--external-solver"),
                 (self.profile.is_some(), "--profile"),
@@ -238,6 +252,38 @@ impl SolverArgs {
 /// Options the solver does not take.
 fn solver_options(e: String) -> Said {
     Said::new(codes::CLI_SOLVER_OPTIONS_INVALID, format!("--solver-options: {e}"))
+}
+
+/// Convert a single `--solver-opt KEY=VALUE` argument into a `--solver-config` fragment.
+/// Valid single-setting RNL literals (numbers, booleans, quoted strings, flat arrays) pass through;
+/// bare values (such as `time` or `$DOT`) are quoted as RNL strings.
+fn format_solver_opt(pair: &str) -> Result<String, Said> {
+    let (raw_key, raw_val) =
+        pair.split_once('=').ok_or_else(|| needs("--solver-opt needs KEY=VALUE, such as limit=time"))?;
+    let key = raw_key.trim();
+    if key.is_empty() {
+        return Err(needs("--solver-opt needs a non-empty KEY before '='"));
+    }
+    let key_is_ident = key.as_bytes()[0].is_ascii_alphabetic() || key.as_bytes()[0] == b'_';
+    let formatted_key = if key_is_ident && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        key.to_string()
+    } else {
+        format!("\"{}\"", key.replace('"', "\"\""))
+    };
+    let val = raw_val.trim();
+    let candidate = format!("{formatted_key}={val}");
+    if let Ok(parsed) = rnl_runtime::solver_settings::parse_overrides(&candidate) {
+        if parsed.len() == 1 {
+            return Ok(candidate);
+        }
+        return Err(needs("--solver-opt takes one KEY=VALUE per flag; repeat --solver-opt or use --solver-config"));
+    }
+    // Preserve malformed array or quoted literals so the solver-config parser reports them.
+    if val.starts_with('[') || val.starts_with('"') {
+        return Ok(candidate);
+    }
+    let shown = rnl_runtime::interp::obj::Lit::Str(rnl_runtime::interp::obj::WStr::new(val, None)).show();
+    Ok(format!("{formatted_key}={shown}"))
 }
 
 fn configured(args: &Args) -> Result<SolverOptions, Said> {
@@ -591,7 +637,15 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
     for line in rnl_solve::solve::lines(&run, args.solver.report) {
         println!("{line}");
     }
-    let writing = rnl_solve::solve::write_with_encoding(&run, &target, args.encoding);
+    let mut writing = rnl_solve::solve::write_with_encoding(&run, &target, args.encoding);
+    if args.solver.with_comments && writing.error.is_none() && !run.files.is_empty() {
+        if let Target::Dir(dir) = &target {
+            match copy_sibling_comments(&run, dir, &writing.written, &writing.copied) {
+                Ok(extra) => writing.copied.extend(extra),
+                Err(e) => writing.error = Some(e),
+            }
+        }
+    }
     for path in &writing.written {
         println!("wrote {}", rnl_files::path_str(path));
     }
@@ -624,4 +678,123 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
         None if run.errors + rnl_solve::solve::errors(&run) > 0 => Ok((ExitCode::from(1), 1, written)),
         None => Ok((ExitCode::SUCCESS, 0, written)),
     }
+}
+
+/// Copy confirmed sibling `*.comment.rnl` files beside each solved/read netlist under the entry
+/// directory into `dir`, preserving relative paths and raw bytes.
+fn copy_sibling_comments(
+    run: &rnl_solve::solve::SolveRun,
+    dir: &std::path::Path,
+    written: &[PathBuf],
+    already_copied: &[PathBuf],
+) -> Result<Vec<PathBuf>, String> {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    const SUFFIX: &str = ".comment.rnl";
+    const CASELESS: bool = cfg!(any(windows, target_os = "macos"));
+    const MOST_NAMES: usize = 1000;
+    let same_name = |a: &str, b: &str| if CASELESS { a.eq_ignore_ascii_case(b) } else { a == b };
+
+    let entry_path = Path::new(&run.entry);
+    let base_raw = entry_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Ok(base) = std::fs::canonicalize(base_raw) else { return Ok(Vec::new()) };
+
+    let mut input_keys = BTreeSet::new();
+    let mut sources = BTreeSet::new();
+    for raw in std::iter::once(&run.entry).chain(run.files.iter().map(|f| &f.path)).chain(run.read.iter()) {
+        if let Ok(canon) = std::fs::canonicalize(raw) {
+            input_keys.insert(canon.clone());
+            sources.insert(canon);
+        }
+    }
+    let mut done_dests: BTreeSet<PathBuf> = written
+        .iter()
+        .chain(already_copied.iter())
+        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect();
+    let mut copied = Vec::new();
+    let mut seen_candidates = BTreeSet::new();
+
+    for src in sources {
+        let Ok(rel_src) = src.strip_prefix(&base) else { continue };
+        let (Some(src_dir), Some(name)) = (src.parent(), src.file_name().and_then(|s| s.to_str())) else {
+            continue;
+        };
+        if name.len() > SUFFIX.len() && name.to_ascii_lowercase().ends_with(SUFFIX) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(src_dir) else { continue };
+        let mut names: BTreeSet<String> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.') && n.len() > SUFFIX.len() && n.to_ascii_lowercase().ends_with(SUFFIX))
+            .collect();
+        while names.len() > MOST_NAMES {
+            names.pop_last();
+        }
+        let default_comment = format!("{name}{SUFFIX}");
+        let rel_dir = rel_src.parent().unwrap_or(Path::new(""));
+        for cand_name in names {
+            let matches = cand_name.get(..name.len()).is_some_and(|prefix| same_name(prefix, name))
+                && cand_name[name.len()..].starts_with('.');
+            if !matches {
+                continue;
+            }
+            let cand_path = src_dir.join(&cand_name);
+            let Ok(meta) = std::fs::metadata(&cand_path) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let Ok(cand_canon) = std::fs::canonicalize(&cand_path) else { continue };
+            if input_keys.contains(&cand_canon) || seen_candidates.contains(&cand_canon) {
+                continue;
+            }
+            if !same_name(&cand_name, &default_comment) && !comment_file_confirms(&cand_canon, &src) {
+                continue;
+            }
+            seen_candidates.insert(cand_canon.clone());
+            let dest = dir.join(rel_dir).join(&cand_name);
+            let dest_canon = std::fs::canonicalize(&dest).ok();
+            if dest_canon.as_ref() == Some(&cand_canon) {
+                continue;
+            }
+            if dest_canon.as_ref().is_some_and(|d| input_keys.contains(d)) {
+                return Err(format!(
+                    "cannot copy {} to {}: destination is an input file",
+                    rnl_files::path_str(&cand_path),
+                    rnl_files::path_str(&dest)
+                ));
+            }
+            if !done_dests.insert(dest_canon.unwrap_or_else(|| dest.clone())) {
+                continue;
+            }
+            if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+            }
+            std::fs::copy(&cand_path, &dest).map_err(|e| {
+                format!("cannot copy {} to {}: {e}", rnl_files::path_str(&cand_path), rnl_files::path_str(&dest))
+            })?;
+            copied.push(dest);
+        }
+    }
+    Ok(copied)
+}
+
+/// Confirm that `candidate` includes `source` beside itself when parsed alone (matching the
+/// viewers' companion `.comment.rnl` rule).
+fn comment_file_confirms(candidate: &std::path::Path, source: &std::path::Path) -> bool {
+    let (Some(dir), Some(name)) = (candidate.parent(), candidate.file_name().and_then(|n| n.to_str())) else {
+        return false;
+    };
+    let Ok(bytes) = rnl_files::read_bounded(candidate) else { return false };
+    let entry = format!("/w/{name}");
+    let files = rnl_runtime::source::MemoryProvider::new().with(&entry, &rnl_files::codec::decode(&bytes));
+    let Ok(outline) = rnl_view::outline(&entry, &files, &rnl_view::BuildOptions::default()) else { return false };
+    outline
+        .missing
+        .iter()
+        .filter_map(|p| p.strip_prefix("/w/"))
+        .filter(|rest| !rest.is_empty() && !rest.contains('/'))
+        .any(|rest| std::fs::canonicalize(dir.join(rest)).ok().as_deref() == Some(source))
 }

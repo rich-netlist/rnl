@@ -23,6 +23,7 @@ mod bundle_terminals;
 mod bus_taps04;
 mod circuit_check;
 mod cli;
+mod cli_ergonomics;
 mod coincident_route04;
 mod comment_cli;
 mod comment_records;
