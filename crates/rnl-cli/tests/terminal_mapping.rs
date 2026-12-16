@@ -187,3 +187,85 @@ fn a_mapping_failure_for_one_set_member_does_not_stop_later_members() {
     assert_eq!(nets(&r, "%u"), [vec!["a"], vec!["b"]]);
     assert_eq!(r.model.levels[0].items.iter().find(|item| item.id == "%u").unwrap().at, (2.0, 3.0));
 }
+
+#[test]
+fn unknown_symbol_terminals_in_map_warn_while_keeping_valid_bindings() {
+    let r = read(
+        "amp.sp",
+        "* amp\n\
+         * @RNL(type=\"header\") { @VERSION(\"0.4\") }\n\
+         .subckt opamp inp inn outp outn ibias vcmfb vdd vss\n\
+         R1 inp outp 1k\n\
+         .ends\n\
+         XOA in_p in_n out_p out_n ib vc vdd 0 opamp\n\
+         * @RNL {\n\
+         *   $S = @DEFINE-SYMBOL {\n\
+         *     (-4, 2) @PIN(terminal=\"inp\"); (-4, -2) @PIN(terminal=\"inn\");\n\
+         *     (4, 2) @PIN(terminal=\"outp\"); (4, -2) @PIN(terminal=\"outn\");\n\
+         *     (0, 4) @PIN(terminal=\"vp\"); (0, -4) @PIN(terminal=\"vn\")\n\
+         *   };\n\
+         *   #XOA @SET-SYMBOL(terminals=[\"inp\",\"inn\",\"outp\",\"outn\",\"ibias\",\"vcmfb\",\"vp\",\"vn\"]) $S;\n\
+         *   #XOA @PLACE(0, 0)\n\
+         * }\n\
+         .end\n",
+    );
+    no_errors(&r);
+    let warnings: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::SYMBOL_TERMINALS_UNKNOWN).collect();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings.iter().all(|d| d.severity == Severity::Warning));
+    assert!(warnings.iter().any(|d| d.message.contains("ibias")));
+    assert!(warnings.iter().any(|d| d.message.contains("vcmfb")));
+    // Valid pins are still bound cleanly
+    assert_eq!(nets(&r, "#XOA"), [vec!["in_p"], vec!["in_n"], vec!["out_p"], vec!["out_n"], vec!["vdd"], vec!["0"]]);
+    // The 2 unbound subcircuit ports emit a single hint
+    let hints: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::SUBCKT_TERMINAL_UNDRAWN).collect();
+    assert_eq!(hints.len(), 1, "{hints:?}");
+    assert_eq!(hints[0].severity, Severity::Hint);
+    assert!(hints[0].message.contains("ibias") && hints[0].message.contains("vcmfb"), "{}", hints[0].message);
+}
+
+#[test]
+fn pairs_form_and_mosfet_or_device_bulk_omission_behave_as_expected() {
+    // Pairs form omitting extra subcircuit ports does not trigger SYMBOL_TERMINALS_UNKNOWN;
+    // naming a missing symbol terminal in a pair does. Ground node 0 is excluded from the undrawn hint.
+    let r = read(
+        "pairs.sp",
+        "* pairs\n\
+         * @RNL(type=\"header\") { @VERSION(\"0.4\"); @DEVICE(name=\"XM*\", model=\"pdk_nfet\", type=\"nmos\") }\n\
+         .subckt cell a b bias gndn\n\
+         R1 a b 1k\n\
+         .ends\n\
+         .subckt pdk_nfet d g s b\n\
+         M1 d g s b nch\n\
+         .ends\n\
+         .model nch nmos\n\
+         X1 n1 n2 ib 0 cell\n\
+         X2 n1 n2 ib 0 cell\n\
+         M0 d g s body nch\n\
+         XM d g s body pdk_nfet\n\
+         * @RNL {\n\
+         *   $S2 = @DEFINE-SYMBOL { (-2, 0) @PIN(terminal=\"p\"); (2, 0) @PIN(terminal=\"n\") };\n\
+         *   $M3 = @DEFINE-SYMBOL { (2, 2) @PIN(terminal=\"d\"); (-2, 0) @PIN(terminal=\"g\"); (2, -2) @PIN(terminal=\"s\") };\n\
+         *   #X1 @SET-SYMBOL(terminals=[[\"a\",\"p\"],[\"b\",\"n\"]]) $S2;\n\
+         *   #X2 @SET-SYMBOL(terminals=[[\"a\",\"p\"],[\"b\",\"missing\"]]) $S2;\n\
+         *   #M0 @SET-SYMBOL $M3;\n\
+         *   #XM @SET-SYMBOL $M3\n\
+         * }\n\
+         .end\n",
+    );
+    no_errors(&r);
+    let unknowns: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::SYMBOL_TERMINALS_UNKNOWN).collect();
+    assert_eq!(unknowns.len(), 1, "{unknowns:?}");
+    assert!(unknowns[0].message.contains("missing"), "{}", unknowns[0].message);
+
+    let undrawn: Vec<_> = r.diagnostics().into_iter().filter(|d| d.code == codes::SUBCKT_TERMINAL_UNDRAWN).collect();
+    // Only X1 and X2 get the hint (M0 is a primitive, XM is typed as nmos via @DEVICE).
+    assert_eq!(undrawn.len(), 2, "{undrawn:?}");
+    let x1_hint = undrawn.iter().find(|d| d.message.starts_with("#X1:")).unwrap();
+    assert!(
+        x1_hint.message.contains("1 subcircuit terminal is") && x1_hint.message.contains("bias"),
+        "{}",
+        x1_hint.message
+    );
+    assert!(!x1_hint.message.contains("gndn"), "{}", x1_hint.message);
+}

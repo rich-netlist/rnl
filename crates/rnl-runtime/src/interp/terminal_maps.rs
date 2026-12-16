@@ -143,6 +143,27 @@ impl Interp<'_> {
             );
         }
         let mut pins = self.symbol(symbol).pins.clone();
+        let sym_label = self.label(symbol);
+        let mapped_keys: Vec<&TermKey> = match map {
+            TerminalMap::Order(list) => list.iter().collect(),
+            TerminalMap::Pairs(pairs) => pairs.iter().map(|(_, name)| name).collect(),
+        };
+        for key in mapped_keys {
+            if !pins.iter().flat_map(|pin| pin.terms.iter()).any(|pin_key| key.same(pin_key, case_sensitive)) {
+                let binding = match key {
+                    TermKey::Num(n) => n.to_string(),
+                    TermKey::Name(n) => n.clone(),
+                };
+                self.warn(
+                    ctx,
+                    codes::SYMBOL_TERMINALS_UNKNOWN,
+                    format!(
+                        "terminals= of SET-SYMBOL names symbol terminal {binding}, which no pin of {sym_label} binds (11.3)"
+                    ),
+                    off,
+                );
+            }
+        }
         for pin in &mut pins {
             pin.terms = pin
                 .terms

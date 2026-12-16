@@ -3136,6 +3136,16 @@
    ]
   },
   {
+   "number": "RNL4121",
+   "name": "symbol-terminals-unknown",
+   "severity": "warning",
+   "message": "terminals= of SET-SYMBOL names symbol terminal {binding}, which no pin of {symbol} binds (11.3)",
+   "sections": [
+    "6.4",
+    "11.3"
+   ]
+  },
+  {
    "number": "RNL4200",
    "name": "point-in-symbol-free-coordinate",
    "severity": "error",
@@ -5207,6 +5217,16 @@
    "sections": [
     "1.6",
     "14.10"
+   ]
+  },
+  {
+   "number": "RNL9410",
+   "name": "subckt-terminal-undrawn",
+   "severity": "hint",
+   "message": "{owner}: {n} subcircuit {terminal is|terminals are} not bound to any pin of {symbol}: {terminals}[ and {more} more] (9.2.4, 11.3)",
+   "sections": [
+    "9.2.4",
+    "11.3"
    ]
   },
   {
