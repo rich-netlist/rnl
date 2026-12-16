@@ -1084,7 +1084,7 @@ test("expands comment mark tools horizontally, handles shortcuts and collapse, a
   }
 });
 
-test("uses Unsynced changes (N) copy without Sync now, and clears all comments only after confirmation", async ({ page }) => {
+test("uses Unsaved changes (N) copy without Sync now, and clears all comments only after confirmation", async ({ page }) => {
   await page.setViewportSize({ width: 520, height: 600 });
   const bridge = await startMockBridge();
   try {
@@ -1108,9 +1108,9 @@ test("uses Unsynced changes (N) copy without Sync now, and clears all comments o
 
     expect((await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "one", by: "a" }))).ok).toBe(true);
     expect((await page.evaluate(() => window.rnlViewer.run("comment-selection", { text: "two", by: "a" }))).ok).toBe(true);
-    await expect(page.locator("#panel-sync-button")).toHaveAttribute("aria-label", "Unsynced changes (2)");
+    await expect(page.locator("#panel-sync-button")).toHaveAttribute("aria-label", "Unsaved changes (2)");
     await page.locator("#panel-sync-button").click();
-    await expect(page.locator("#panel-sync-popover .panel-sync-status")).toHaveText("Unsynced changes (2)");
+    await expect(page.locator("#panel-sync-popover .panel-sync-status")).toHaveText("Unsaved changes (2)");
     await expect(page.locator("#panel-sync-now")).toHaveCount(0);
     await expect(page.locator("#panel-sync-download")).toBeEnabled();
     await expect(page.locator("#panel-sync-copy")).toBeEnabled();
@@ -1452,7 +1452,7 @@ test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, kee
   const bridge2 = await startMockBridge();
   const ctx2 = await browser.newContext({ locale: "en-US" });
   try {
-    // 1. Explicit ?lang=zh-CN loads Chinese on first paint, survives offline reload, and shows 有未同步的操作(1).
+    // 1. Explicit ?lang=zh-CN loads Chinese on first paint, survives offline reload, and shows 未保存的修改(1).
     const p1 = await ctx1.newPage();
     await openPanel(p1, bridge1, { waitCache: true, query: "lang=zh-CN" });
     await expect(p1.locator("html")).toHaveAttribute("lang", "zh-CN");
@@ -1466,14 +1466,14 @@ test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, kee
     await expect(p1.locator("#canvas > svg")).toBeVisible();
     await expect(p1.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
     expect((await p1.evaluate(() => window.rnlViewer.run("comment-selection", { text: "zh-note", by: "a" }))).ok).toBe(true);
-    await expect(p1.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(1)");
+    await expect(p1.locator("#panel-sync-button")).toHaveAttribute("aria-label", "未保存的修改(1)");
 
     // Stop server and reload offline: zh-CN and the unsynced comment survive.
     await bridge1.stop();
     await p1.reload({ waitUntil: "domcontentloaded" });
     await expect(p1.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(p1.locator("#canvas > svg")).toBeVisible();
-    await expect(p1.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(1)");
+    await expect(p1.locator("#panel-sync-button")).toHaveAttribute("aria-label", "未保存的修改(1)");
 
     // 2. ?lang=zh short tag also resolves to zh-CN.
     const pShort = await ctx2.newPage();
@@ -1541,13 +1541,13 @@ test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, kee
     for (let i = 1; i <= 5; i++) {
       expect((await p2.evaluate((n) => window.rnlViewer.run("comment-selection", { text: `edit-${n}`, by: "a" }), i)).ok).toBe(true);
     }
-    await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(5)");
+    await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "未保存的修改(5)");
     expect(await p2.evaluate(() => window.__warmMessages)).toBe(0);
 
     // Offline reload keeps the job.lang-selected zh-CN catalog.
     await p2.reload({ waitUntil: "domcontentloaded" });
     await expect(p2.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "有未同步的操作(5)");
+    await expect(p2.locator("#panel-sync-button")).toHaveAttribute("aria-label", "未保存的修改(5)");
     await expect(p2.locator("body")).toHaveAttribute("data-panel-cache", "ready", { timeout: 15000 });
 
     // Changing language offline flips panelCache to pending; reconnecting to a siteless pull server must NOT warm/404.
