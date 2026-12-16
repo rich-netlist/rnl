@@ -145,6 +145,8 @@ fi
 These binaries have no code signature: Windows may show SmartScreen; macOS browser
 downloads may require the quarantine removal above. Verify SHA256 before running. To select another published core, change the tag in both URLs. Linux arm64 currently needs a source build.
 
+**Checking for CLI updates and `PATH`:** compare local `rnl --version` against `https://api.github.com/repos/rich-netlist/rnl/releases/latest` (which targets the latest non-prerelease `core-v*` release) or `gh release list --repo rich-netlist/rnl` filtered to `core-v*`. Replace the executable only after verifying `SHA256SUMS.txt` and confirming authorization. The CLI archives are standalone and do not modify `PATH`; invoke `rnl` by full path or place it in a directory already on `PATH` (for example `~/.local/bin` on Linux/macOS or `%USERPROFILE%\.local\bin` on Windows).
+
 ### Build from source
 
 With Rust 1.89 or later, for Core 0.6.7:
@@ -418,21 +420,67 @@ or generate a netlist does not require installing an application.
    standalone Windows `.exe` and Linux AppImage need no installer, and macOS
    ships as Apple Silicon and Intel `.dmg` disk images. Do not bypass an OS
    security prompt automatically.
-3. The Windows NSIS installer supports `/S` for a silent current-user install:
+3. **Choose between a full install and the cached helper.** Use the installers below
+   (NSIS/MSI on Windows, `.dmg` on macOS, `.deb` on Linux) when the user wants the
+   desktop app with shortcuts, file associations, and (on Windows/Debian)
+   `rnl-viewer` added to `PATH`. If the user only needs the sidebar panel on
+   Windows x64 or Linux x64 and Node 18+ is available,
+   `node <skill-dir>/scripts/panel.mjs install` (or `--install` on `push`) instead
+   downloads and SHA-256-verifies the portable archive into the user cache
+   (`%LOCALAPPDATA%\rnl\cache` on Windows, `~/.cache/rnl` on Linux) without running
+   an installer or modifying `PATH`.
 
-   ```powershell
-   # $setupPath is the downloaded, checksum-verified installer.
-   $install = Start-Process -FilePath $setupPath -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
-   if ($install.ExitCode -ne 0) { throw "RNL Viewer installation failed: $($install.ExitCode)" }
-   ```
+   When downloading manually with `gh` available, `gh release download viewer-v<VER> --repo rich-netlist/rnl -p <ASSET> -p SHA256SUMS.txt -D <DIR> --clobber`
+   is typically faster and more reliable than single-stream `curl`.
 
-   Its default directory is `%LOCALAPPDATA%\RNL Viewer`. The installer's `/D=`
-   option, if needed, must be last and unquoted even when its path contains
-   spaces; follow the [upstream installer instructions](https://github.com/rich-netlist/rnl/tree/main/apps/desktop#readme).
-   Confirm the installed executable and registered version rather than assuming
-   success from the download. The installer can also install a missing WebView2
-   runtime. Linux AppImage/deb instructions and prerequisites are in the release
-   notes; use an authorized target and the appropriate package for that machine.
+   - **Windows (NSIS silent current-user install):**
+
+     ```powershell
+     # $setupPath is the downloaded, SHA-256-verified installer.
+     $install = Start-Process -FilePath $setupPath -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+     if ($install.ExitCode -ne 0) { throw "RNL Viewer installation failed: $($install.ExitCode)" }
+     ```
+
+     Its default directory is `%LOCALAPPDATA%\RNL Viewer` (and must not contain `;`).
+     The installer's `/D=` option, if needed, must be last and unquoted even when
+     its path contains spaces; follow the
+     [upstream installer instructions](https://github.com/rich-netlist/rnl/tree/main/apps/desktop#readme).
+     **`PATH` is updated automatically:** both the NSIS and MSI installers place
+     `rnl-viewer.exe` in `<installDir>\bin`, add that directory to the current
+     user's `PATH`, broadcast `WM_SETTINGCHANGE`, and remove it on uninstall (the
+     MSI's **PATH Environment Variable** feature can be turned off in Custom
+     Setup). Do **not** run `setx` or edit the registry `PATH` manually after the
+     installer. Already-open shells and agent sessions do not see the new `PATH`
+     until restarted; to run the viewer immediately in the current session, call
+     the full path `"$env:LOCALAPPDATA\RNL Viewer\bin\rnl-viewer.exe"` (or refresh
+     only the current PowerShell process with
+     `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`).
+     Confirm the installed executable and version rather than assuming success from
+     the download. The installer can also install a missing WebView2 runtime.
+   - **Windows portable ZIP / standalone `.exe`:** unpack the verified ZIP (keeping
+     `public-packages/` beside the `.exe`). It does not modify `PATH`; call it by
+     full path or set `RNL_VIEWER` for `scripts/panel.mjs`.
+   - **Linux x86_64:**
+     - **Standalone local viewer (no WebKitGTK or root; works for sidebar panels and older/headless Linux):**
+       verify `rnl-viewer-local-<VER>-linux-x86_64-with-packages.tar.gz` with
+       `sha256sum --check -`, then run `tar -xzf` (keep `public-packages/` beside
+       `rnl-viewer-local`). It does not modify `PATH`; call it by full path or set
+       `RNL_VIEWER`.
+     - **Desktop AppImage:** verify SHA-256, run `chmod +x RNL-Viewer-<VER>-with-packages-linux-x86_64.AppImage`
+       (add `--appimage-extract-and-run` without FUSE). Does not modify `PATH`.
+     - **Debian / Ubuntu:** verify SHA-256, then run
+       `sudo apt install ./RNL-Viewer-<VER>-linux-x86_64.deb` (and optionally
+       `sudo apt install ./RNL-Viewer-<VER>-linux-public-packages.deb`), which
+       installs `rnl-viewer` on the system `PATH`.
+   - **macOS (Apple Silicon `arm64` / Intel `x86_64`):** verify the `.dmg` with
+     `shasum -a 256 -c -`, attach it (`hdiutil attach <DMG>`), copy
+     `RNL Viewer.app` to `/Applications` (or ask the user to drag it there), and
+     detach the volume. It does not modify `PATH`; invoke
+     `"/Applications/RNL Viewer.app/Contents/MacOS/rnl-viewer"` by full path. The
+     app is ad-hoc signed and unnotarized: if macOS blocks the first launch of a
+     verified download, ask the user to choose **Open Anyway** in **System Settings
+     › Privacy & Security** or authorize running
+     `xattr -dr com.apple.quarantine "/Applications/RNL Viewer.app"`.
 4. When asked to show a circuit, start the viewer visibly with the absolute entry
    file as its argument, keeping its dependencies beside it:
 
@@ -567,7 +615,9 @@ using a loopback server on `127.0.0.1`. For a one-off image, use `rnl render`.
 - **Default: use ephemeral panel mode (`?shell=panel`)** (`--panel-push` / `--panel-exec` / `--panel-pull`, **Viewer 0.6.6 or later**). Always start here when you are unsure whether the agent host reaps background processes between turns, when the user only needs to view/review/sketch in the panel, or when the netlist lives inside a dot-prefixed scratch or worktree folder (such as `.claude/` or a hidden session directory, which `--serve` rejects with HTTP 403).
 - **Alternative: use long-lived serve mode (`?shell=local`)** (`--serve --no-browser --reload-on-change`, Viewer 0.6.5 or later) **only** when the host is confirmed to keep background processes alive across turns, the file is outside any dot-prefixed hidden folder, and you want automatic reload on every disk save.
 
-**Before launching — check the binary safely:**
+**Before launching — check or install the binary safely:**
+
+If no compatible viewer is installed (`>= 0.6.6` for `?shell=panel`, `>= 0.6.5` for `--serve`), ask for authorization first, then either run `node <skill-dir>/scripts/panel.mjs push --install ...` (Windows x64 / Linux x64, caches a portable archive without changing `PATH`) or follow [Installing and launching the desktop viewer](#installing-and-launching-the-desktop-viewer) (required when Node 18+ is unavailable, on macOS, or when the user wants the full desktop app with `rnl-viewer` on `PATH`). Note that Linux x86_64 can also use the standalone `rnl-viewer-local` package instead of the full desktop app.
 
 | Installation | Prefix for `--panel-*` / serve commands |
 | --- | --- |
@@ -579,7 +629,7 @@ using a loopback server on `127.0.0.1`. For a one-off image, use `rnl render`.
 | Standalone Linux package | `rnl-viewer-local` (omit `--serve`) |
 
 - **Never run bare `rnl-viewer --version` or `rnl-viewer --help`**: releases up through 0.6.6 open a GUI window and hang without printing stdout on Windows. Check the version with `rnl-viewer --serve --version` (in PowerShell, pipe it so PowerShell waits for and captures the GUI-subsystem stdout: `(& $exe --serve --version | Out-String).Trim()`, or read `(Get-Item $exe).VersionInfo.FileVersion`; `0.6.4` and earlier lack `--serve` and `--panel-push`).
-- Restart the agent app after a Windows installer run so it sees the new PATH. When downloading release assets, prefer `gh release download` (with `SHA256SUMS.txt` verification) if `gh` is available; if a download is very slow or repeatedly reset on the user's network, inform the user rather than improvising an `iframe` wrapper (which cannot frame the loopback viewer).
+- The Windows NSIS and MSI installers automatically add `<installDir>\bin` to the current user's `PATH` (do not run `setx` manually); restart the agent app to pick it up globally, or call the absolute path `"%LOCALAPPDATA%\RNL Viewer\bin\rnl-viewer.exe"` (or refresh `$env:Path` in the current PowerShell process) right away. Portable archives, AppImages, macOS `.app` and `rnl-viewer-local` do not edit `PATH`—call them by full path or set `RNL_VIEWER`. When downloading release assets, prefer `gh release download` (with `SHA256SUMS.txt` verification) if `gh` is available; if a download is very slow or repeatedly reset on the user's network, inform the user rather than improvising an `iframe` wrapper (which cannot frame the loopback viewer).
 
 ### Ephemeral panel mode (`?shell=panel`, default)
 
@@ -753,6 +803,38 @@ Format 2 library manifests (`rnl.lib.json`, `<name>.rnl.lib.json`, or `rnl-libra
 If the RNL Viewer extension is installed, an agent or application can open a netlist beside the current editor with the editor's URI handler. Use `vscode://rich-netlist.rnl-viewer/open?file=...` in VS Code, or the corresponding URI scheme of the editor that hosts the extension. Percent-encode the entire absolute path as the `file` value. For example, `/work/circuit/top.sp` becomes `vscode://rich-netlist.rnl-viewer/open?file=%2Fwork%2Fcircuit%2Ftop.sp`.
 
 Use a path on the machine where the workspace extension runs. The file must exist inside the current workspace or be readable under an open viewer's existing grants. The URI only opens the viewer. Later changes saved to the netlist appear in the same tab when automatic reload is enabled.
+
+## Checking for skill updates
+
+The published RNL skill follows `main` on the project site (see the [For agents](https://rich-netlist.github.io/rnl/en/agents.html) page and [`llms.txt`](https://rich-netlist.github.io/rnl/llms.txt)). `SKILL.md` records the covered release versions, not a git commit hash, so compare the installed files against the published manifest:
+
+- Manifest (commit, zip URL, and per-file byte count and SHA-256): <https://rich-netlist.github.io/rnl/skill/manifest.json>
+- Checksums (zip and every file): <https://rich-netlist.github.io/rnl/skill/SHA256SUMS.txt>
+- Archive (unpacks the `rnl/` folder): <https://rich-netlist.github.io/rnl/skill/rnl-skill.zip>
+
+**Line-ending note (Windows):** `manifest.json`, `SHA256SUMS.txt` and `rnl-skill.zip` are built with Unix **LF** line endings. If a local skill folder was copied from a Windows git checkout with CRLF (`core.autocrlf=true`), raw hashes will differ even when the text is identical. Normalize `\r\n` to `\n` when comparing, or install/update by extracting `rnl-skill.zip` instead of copying a CRLF working tree.
+
+Compare the installed `<skill-dir>` against `manifest.json` with Node 18+ (Bash/zsh; in Windows PowerShell 5.1, avoid passing double quotes inside `-e '...'` and pipe the script body via `@' ... '@ | node - "<skill-dir>"`):
+
+```sh
+node -e '
+const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+const dir = process.argv.at(-1);
+fetch("https://rich-netlist.github.io/rnl/skill/manifest.json")
+  .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+  .then(m => {
+    const diff = m.files.filter(f => {
+      const p = path.join(dir, f.path);
+      if (!fs.existsSync(p)) return true;
+      const raw = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+      return crypto.createHash("sha256").update(raw, "utf8").digest("hex") !== f.sha256;
+    }).map(f => f.path);
+    console.log(JSON.stringify({ commit: m.commit, upToDate: diff.length === 0, changed: diff }, null, 2));
+  });
+' "<skill-dir>"
+```
+
+**Updating:** ask the user before overwriting an installed skill directory unless already authorized. Download `rnl-skill.zip` and `SHA256SUMS.txt`, verify the zip's SHA-256 (matching the `  rnl-skill.zip` entry), and extract into the parent skills directory (for example `~/.claude/skills/` or `~/.codex/skills/`)—ideally replacing the `rnl/` folder from a clean temp extraction so removed files do not linger. If the user keeps separate copies for multiple agent tools, update each one. To also check whether `rnl` CLI or RNL Viewer has a newer release, see [Download a ready-to-run CLI](#download-a-ready-to-run-cli) (`core-v*`) and [Installing and launching the desktop viewer](#installing-and-launching-the-desktop-viewer) (`viewer-v*`).
 
 ## Licences
 
