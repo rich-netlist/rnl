@@ -627,6 +627,8 @@ function readConnection(opts, allowDefaultEnvUrl) {
   else if (opts.urlEnv) {
     urlText = process.env[opts.urlEnv] || "";
     if (!urlText) throw new Error(`Environment variable ${opts.urlEnv} is empty or unset`);
+  } else if (opts.fromUrlFile) {
+    urlText = readFileSync(opts.fromUrlFile, "utf8");
   } else if (opts.urlFile && allowDefaultEnvUrl) {
     urlText = readFileSync(opts.urlFile, "utf8");
   } else if (allowDefaultEnvUrl && !port && process.env.RNL_PANEL_URL) {
@@ -639,6 +641,82 @@ function readConnection(opts, allowDefaultEnvUrl) {
   }
   if (!key && process.env.RNL_PANEL_KEY) key = process.env.RNL_PANEL_KEY;
   return { port, key };
+}
+
+export function redactPanelLine(line) {
+  return String(line).replace(/#k=[^\s"']+/gi, "#k=[REDACTED]").replace(/\bkey=[^\s"']+/gi, "key=[REDACTED]");
+}
+
+export function createPushHeaderFilter({ urlFile = null, reused = false, writeFile, writeStdout, onAbort }) {
+  let buf = "";
+  let headerLines = [];
+  let passthrough = false;
+  const abort = (code, message) => {
+    headerLines = [];
+    buf = "";
+    passthrough = true;
+    onAbort(code, message);
+  };
+  return {
+    push(chunk) {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (passthrough) {
+        writeStdout(redactPanelLine(text));
+        return;
+      }
+      buf += text;
+      while (true) {
+        const nl = buf.indexOf("\n");
+        if (nl === -1) break;
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        if (headerLines.length === 0) {
+          if (!/^https?:\/\//i.test(line)) {
+            writeStdout(redactPanelLine(line) + "\n");
+            passthrough = true;
+            if (buf) writeStdout(redactPanelLine(buf));
+            buf = "";
+            return;
+          }
+          headerLines.push(line);
+        } else {
+          headerLines.push(line);
+          const m = line.match(/^panel:\s+port=(\d+)\s+key=\S+$/);
+          if (!m) {
+            abort("protocol", "Unexpected panel header from viewer");
+            return;
+          }
+          if (urlFile) {
+            try {
+              writeFile(urlFile, headerLines.join("\n") + "\n");
+            } catch (err) {
+              abort("io", `Failed to write --url-file: ${err && err.message ? err.message : String(err)}`);
+              return;
+            }
+          }
+          const ready = { ok: true, ready: true, port: Number(m[1]) };
+          if (urlFile) ready.urlFile = urlFile;
+          if (reused) ready.reused = true;
+          writeStdout(JSON.stringify(ready) + "\n");
+          headerLines = [];
+          passthrough = true;
+          if (buf) writeStdout(redactPanelLine(buf));
+          buf = "";
+          return;
+        }
+      }
+    },
+    end() {
+      if (!passthrough && (headerLines.length || buf)) {
+        if (headerLines.length > 0) {
+          abort("protocol", "Viewer exited before completing panel header");
+        } else {
+          writeStdout(redactPanelLine(buf));
+        }
+        buf = "";
+      }
+    },
+  };
 }
 
 function printJson(obj) {
@@ -663,10 +741,14 @@ Commands:
   push [options] FILE
       Push a netlist to an ephemeral ?shell=panel (defaults to --no-browser).
       Options: --install, --tag TAG, --lang TAG, --level NAME, --port P,
-               --key-env VAR, --url URL, --url-env VAR, --timeout SEC,
-               --include-std, --auto-include, --open-browser, --site DIR,
+               --key-env VAR, --url URL, --url-env VAR, --from-url-file PATH,
+               --timeout SEC, --include-std, --auto-include, --open-browser,
+               --site DIR, --redact,
                --url-file PATH (saves the two private header lines with mode 0600
                and prints redacted JSON instead of the raw key).
+      Note:    --from-url-file reads port and key from an existing URL file without
+               overwriting it. Targeting an existing session (--from-url-file,
+               --port, --url, or --url-env) redacts #k= and key= on stdout by default.
   exec [options] COMMAND [--arg K=V]... [--json K=JSON]...
       Run a panel command (auto-promotes known numeric/array --arg keys to --json).
       Options: --port P, --key-env VAR, --url URL, --url-env VAR, --url-file PATH,
@@ -698,10 +780,12 @@ async function runPush(argv) {
     keyEnv: null,
     url: null,
     urlEnv: null,
+    fromUrlFile: null,
     timeout: null,
     includeStd: false,
     autoInclude: false,
     openBrowser: false,
+    redact: false,
     site: null,
     urlFile: null,
     file: null,
@@ -713,6 +797,7 @@ async function runPush(argv) {
     else if (a === "--auto-include") opts.autoInclude = true;
     else if (a === "--open-browser") opts.openBrowser = true;
     else if (a === "--no-browser") opts.openBrowser = false;
+    else if (a === "--redact") opts.redact = true;
     else if (a === "--tag") opts.tag = takeValue(argv, i++, a);
     else if (a === "--lang") opts.lang = takeValue(argv, i++, a);
     else if (a === "--level") opts.level = takeValue(argv, i++, a);
@@ -720,6 +805,7 @@ async function runPush(argv) {
     else if (a === "--key-env") opts.keyEnv = takeValue(argv, i++, a);
     else if (a === "--url") opts.url = takeValue(argv, i++, a);
     else if (a === "--url-env") opts.urlEnv = takeValue(argv, i++, a);
+    else if (a === "--from-url-file") opts.fromUrlFile = takeValue(argv, i++, a);
     else if (a === "--timeout") opts.timeout = takeValue(argv, i++, a);
     else if (a === "--site") opts.site = takeValue(argv, i++, a);
     else if (a === "--url-file") opts.urlFile = takeValue(argv, i++, a);
@@ -729,16 +815,27 @@ async function runPush(argv) {
     else opts.file = a;
   }
   if (!opts.file) throw new Error("push requires a netlist FILE");
+  if (opts.urlFile && opts.fromUrlFile) {
+    const normPath = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+    if (normPath(opts.urlFile) === normPath(opts.fromUrlFile)) {
+      throw new Error("Do not pass the same path to --url-file and --from-url-file; omit --url-file to reuse a session");
+    }
+  }
   const absFile = path.resolve(opts.file);
   if (!isFile(absFile)) return fail("not-found", `File not found: ${absFile}`);
 
+  const conn = readConnection(opts, false);
+  if (opts.fromUrlFile && !conn.key) {
+    throw new Error("--from-url-file is missing a session key (#k= or key=); set RNL_PANEL_KEY or pass a full panel URL file");
+  }
+  const hasSessionTarget = Boolean(opts.port !== null || opts.url || opts.urlEnv || opts.fromUrlFile);
+  const reused = hasSessionTarget && Boolean(conn.key);
   const viewer = await resolveOrInstall(opts);
   if (!viewer.ok) {
     printJson(viewer);
     return 1;
   }
 
-  const conn = readConnection(opts, false);
   const args = [...viewer.prefix, "--panel-push"];
   if (!opts.openBrowser) args.push("--no-browser");
   if (conn.port) args.push("--port", String(conn.port));
@@ -758,74 +855,29 @@ async function runPush(argv) {
     child.stderr.on("data", (chunk) => process.stderr.write(chunk));
 
     let aborted = false;
-    if (!opts.urlFile) {
+    const shouldFilter = Boolean(opts.urlFile || opts.redact || reused);
+    if (!shouldFilter) {
       child.stdout.on("data", (chunk) => process.stdout.write(chunk));
     } else {
-      const target = path.resolve(opts.urlFile);
-      let buf = "";
-      let headerLines = [];
-      let passthrough = false;
-      const redactLine = (line) => line.replace(/#k=[^\s]+/gi, "#k=[REDACTED]").replace(/\bkey=\S+/gi, "key=[REDACTED]");
-      const abortHeader = (code, message) => {
-        aborted = true;
-        headerLines = [];
-        buf = "";
-        passthrough = true;
-        if (!child.killed) child.kill("SIGTERM");
-        fail(code, message);
-      };
-      child.stdout.on("data", (chunk) => {
-        if (passthrough) {
-          process.stdout.write(chunk);
-          return;
-        }
-        buf += chunk.toString("utf8");
-        while (true) {
-          const nl = buf.indexOf("\n");
-          if (nl === -1) break;
-          const line = buf.slice(0, nl).replace(/\r$/, "");
-          buf = buf.slice(nl + 1);
-          if (headerLines.length === 0) {
-            if (!/^https?:\/\//i.test(line)) {
-              process.stdout.write(redactLine(line) + "\n");
-              passthrough = true;
-              if (buf) process.stdout.write(buf);
-              buf = "";
-              return;
-            }
-            headerLines.push(line);
-          } else {
-            headerLines.push(line);
-            const m = line.match(/^panel:\s+port=(\d+)\s+key=\S+$/);
-            if (!m) {
-              abortHeader("protocol", "Unexpected panel header from viewer");
-              return;
-            }
-            try {
-              mkdirSync(path.dirname(target), { recursive: true });
-              writeFileSync(target, headerLines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
-            } catch (err) {
-              abortHeader("io", `Failed to write --url-file: ${err && err.message ? err.message : String(err)}`);
-              return;
-            }
-            printJson({ ok: true, ready: true, port: Number(m[1]), urlFile: target });
-            headerLines = [];
-            passthrough = true;
-            if (buf) process.stdout.write(buf);
-            buf = "";
-            return;
-          }
-        }
+      const target = opts.urlFile ? path.resolve(opts.urlFile) : null;
+      const filter = createPushHeaderFilter({
+        urlFile: target,
+        reused,
+        writeFile(dest, content) {
+          mkdirSync(path.dirname(dest), { recursive: true });
+          writeFileSync(dest, content, { encoding: "utf8", mode: 0o600 });
+        },
+        writeStdout(text) {
+          process.stdout.write(text);
+        },
+        onAbort(code, message) {
+          aborted = true;
+          if (!child.killed) child.kill("SIGTERM");
+          fail(code, message);
+        },
       });
-      child.stdout.on("end", () => {
-        if (!passthrough && (headerLines.length || buf)) {
-          if (headerLines.length > 0) {
-            fail("protocol", "Viewer exited before completing panel header");
-          } else {
-            process.stdout.write(redactLine(buf));
-          }
-        }
-      });
+      child.stdout.on("data", (chunk) => filter.push(chunk));
+      child.stdout.on("end", () => filter.end());
     }
 
     const forward = (sig) => {

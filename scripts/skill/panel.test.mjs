@@ -7,11 +7,13 @@ import { fileURLToPath } from "node:url";
 import {
   assetForPlatform,
   compareSemver,
+  createPushHeaderFilter,
   extractPortAndKey,
   mergeNoProxy,
   normalizeExecArgs,
   parseSemver,
   parseSha256Sums,
+  redactPanelLine,
   selectLatestViewerTag,
 } from "../../skills/rnl/scripts/panel.mjs";
 
@@ -170,4 +172,104 @@ test("CLI --help prints usage and exits 0; --key on argv is rejected", () => {
   });
   assert.equal(missingFile.status, 1);
   assert.equal(JSON.parse(missingFile.stdout).code, "not-found");
+
+  const sampleSp = path.resolve(HERE, "../../skills/rnl/examples/solver-cs-amp.sp");
+  const samePath = spawnSync(
+    process.execPath,
+    [SCRIPT, "push", "--url-file", "same.url", "--from-url-file", "./same.url", sampleSp],
+    { encoding: "utf8", windowsHide: true },
+  );
+  assert.equal(samePath.status, 2);
+  assert.match(JSON.parse(samePath.stdout).error, /same path/i);
+
+  const missingFrom = spawnSync(
+    process.execPath,
+    [SCRIPT, "push", "--from-url-file", path.join(HERE, "no-such-session.url"), sampleSp],
+    { encoding: "utf8", windowsHide: true },
+  );
+  assert.equal(missingFrom.status, 2);
+  assert.equal(JSON.parse(missingFrom.stdout).ok, false);
+});
+
+test("redactPanelLine masks #k= and key= tokens", () => {
+  const s = redactPanelLine("http://127.0.0.1:4000/?shell=panel#k=supersecret99 panel: port=4000 key=supersecret99");
+  assert.doesNotMatch(s, /supersecret99/);
+  assert.match(s, /#k=\[REDACTED\]/);
+  assert.match(s, /key=\[REDACTED\]/);
+});
+
+test("createPushHeaderFilter redacts headers across split chunks, CRLF, reuse, and error paths", () => {
+  const secret = "s3cr3t_token_xyz";
+  const run = (chunks, opts = {}) => {
+    let out = "";
+    const writes = [];
+    const aborts = [];
+    const f = createPushHeaderFilter({
+      ...opts,
+      writeFile: (dest, content) => {
+        if (opts.failWrite) throw new Error("disk full");
+        writes.push({ dest, content });
+      },
+      writeStdout: (t) => { out += t; },
+      onAbort: (code, msg) => aborts.push({ code, msg }),
+    });
+    for (const c of chunks) f.push(c);
+    f.end();
+    return { out, writes, aborts };
+  };
+
+  // Fresh push with --url-file, split mid-line with CRLF
+  const fresh = run(
+    ["http://127.0.0.1:5001/?shell=panel#k=", `${secret}\r\npanel: port=5001 `, `key=${secret}\r\n{"ok":true,"op":"push"}\n`],
+    { urlFile: "/tmp/p.url", reused: false },
+  );
+  assert.doesNotMatch(fresh.out, new RegExp(secret));
+  assert.equal(fresh.writes.length, 1);
+  assert.equal(fresh.writes[0].dest, "/tmp/p.url");
+  assert.match(fresh.writes[0].content, new RegExp(secret));
+  const lines = fresh.out.trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(lines[0], { ok: true, ready: true, port: 5001, urlFile: "/tmp/p.url" });
+  assert.deepEqual(lines[1], { ok: true, op: "push" });
+  assert.equal(fresh.aborts.length, 0);
+
+  // Re-push without --url-file: redacts stdout and writes nothing
+  const reuse = run(
+    [`http://127.0.0.1:5002/?shell=panel#k=${secret}\npanel: port=5002 key=${secret}\n`],
+    { urlFile: null, reused: true },
+  );
+  assert.doesNotMatch(reuse.out, new RegExp(secret));
+  assert.equal(reuse.writes.length, 0);
+  assert.deepEqual(JSON.parse(reuse.out.trim()), { ok: true, ready: true, port: 5002, reused: true });
+
+  // Fresh --redact without --url-file
+  const redacted = run(
+    [`http://127.0.0.1:5003/?shell=panel#k=${secret}\npanel: port=5003 key=${secret}\n`],
+    { urlFile: null, reused: false },
+  );
+  assert.doesNotMatch(redacted.out, new RegExp(secret));
+  assert.deepEqual(JSON.parse(redacted.out.trim()), { ok: true, ready: true, port: 5003 });
+
+  // Premature EOF after line 1 must not leak raw key
+  const eof = run([`http://127.0.0.1:5004/?shell=panel#k=${secret}\n`], { reused: true });
+  assert.doesNotMatch(eof.out, new RegExp(secret));
+  assert.equal(eof.aborts[0].code, "protocol");
+
+  // Malformed line 2 must not leak raw key
+  const bad2 = run([`http://127.0.0.1:5005/?shell=panel#k=${secret}\nnot-a-header\n`], { reused: true });
+  assert.doesNotMatch(bad2.out, new RegExp(secret));
+  assert.equal(bad2.aborts[0].code, "protocol");
+
+  // Write failure aborts with io and never leaks raw key
+  const ioErr = run(
+    [`http://127.0.0.1:5006/?shell=panel#k=${secret}\npanel: port=5006 key=${secret}\n`],
+    { urlFile: "/tmp/p.url", failWrite: true },
+  );
+  assert.doesNotMatch(ioErr.out, new RegExp(secret));
+  assert.equal(ioErr.aborts[0].code, "io");
+  assert.match(ioErr.aborts[0].msg, /disk full/);
+
+  // Non-URL JSON error line passes through
+  const errLine = run([`{"ok":false,"code":"usage","error":"bad arg"}\n`], { reused: true });
+  assert.equal(errLine.out, `{"ok":false,"code":"usage","error":"bad arg"}\n`);
+  assert.equal(errLine.aborts.length, 0);
 });
