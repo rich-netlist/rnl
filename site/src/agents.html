@@ -108,6 +108,7 @@
     <li><a href="#install"><en>Install</en></a></li>
     <li><a href="#files"><en>Package contents</en></a></li>
     <li><a href="#tools"><en>Check and draw</en></a></li>
+    <li><a href="#panel"><en>Panel in agent harnesses</en></a></li>
     <li><a href="#facts"><en>Versions and license</en></a></li>
   </ul>
 </nav>
@@ -262,11 +263,41 @@
   </div>
 </section>
 
-<!-- ===================== 05 Facts ===================== -->
+<!-- ===================== 05 Panel in agent harnesses ===================== -->
+<section id="panel" class="sheet">
+  <div class="wrap">
+    <header class="sheet-head">
+      <p class="sheet-no"><en>05 · Panel in agent harnesses</en></p>
+      <h2><en>Open the schematic beside your chat. <span class="mk">Interactive even without a resident server</span></en></h2>
+      <p class="lead"><en>When an agent harness provides an embedded browser panel, the agent can open RNL Viewer right beside the conversation so you can pan, zoom, inspect subcircuits, and sketch or write review comments on the schematic. The RNL skill asks how you prefer to view a schematic the first time (rendered image, sidebar panel, or desktop viewer) and usually recommends the panel when available.</en></p>
+    </header>
+    <div class="facts tools-facts tools-four">
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-shield"/></svg><en>Ephemeral panel (<code>?shell=panel</code>)</en></h3>
+        <p><en>For harnesses that recycle or reap background processes between turns (Viewer 0.6.6 or later). Each <code>--panel-push</code>, <code>--panel-exec</code> or <code>--panel-pull</code> call starts a one-shot loopback server with strict same-origin checks and HMAC-SHA256 authentication, then exits. A panel-scoped Service Worker and IndexedDB keep the schematic and pending edits usable offline with no disk-write permission from the page.</en></p>
+      </div>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-monitor"/></svg><en>Long-lived serve mode (<code>--serve</code>)</en></h3>
+        <p><en>For harnesses that keep background processes alive. Start <code>rnl-viewer --serve --no-browser --reload-on-change</code> (or <code>rnl-viewer-local</code> on older or headless Linux) once and open its one-time URL; the schematic follows edits on disk automatically. Add <code>--agent-control</code> to run commands from a shell.</en></p>
+      </div>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-eye"/></svg><en>Review and sketch in the panel</en></h3>
+        <p><en>Inspect devices and subcircuits, press <code>B</code> for the freehand pen, <code>X</code> for the segment eraser, or <code>Delete</code> on an open comment card, and choose the UI language with <code>--lang</code> or <code>&amp;lang=</code>. The status pill tracks <code>Unsaved changes (N)</code> until the agent pulls edits back to disk (<code>--panel-pull --out FILE</code>), and you can copy or download <code>.comment.rnl</code> at any time.</en></p>
+      </div>
+      <div class="fact">
+        <h3><svg class="ico"><use href="#i-cpu"/></svg><en>Agent camera and comment API</en></h3>
+        <p><en>Via <code>--panel-exec</code> (or <code>--control</code> and <code>window.rnlViewer</code>), the agent can inspect <code>list-comments</code>, frame objects with <code>focus</code>, <code>set-view</code> or <code>fit</code>, export annotated PNG or SVG overlays with <code>export-png</code> / <code>export-svg</code>, or call <code>delete-comment</code> and <code>clear-comments</code> without writing to disk until pulled.</en></p>
+      </div>
+    </div>
+    <p class="note"><svg class="ico"><use href="#i-info"/></svg><span><en>Full commands, security details and examples are in <a href="../skill/rnl/references/tools.md#the-local-viewer-in-an-agents-browser-panel"><code>references/tools.md</code></a> and on the <a href="tools.html#serve">tools page</a>. Panels that embed pages inside an <code>iframe</code> (such as VS Code’s Simple Browser) cannot frame the loopback viewer—use the <a href="tools.html#vscode">VS Code extension</a> there instead.</en></span></p>
+  </div>
+</section>
+
+<!-- ===================== 06 Facts ===================== -->
 <section id="facts" class="sheet">
   <div class="wrap">
     <header class="sheet-head">
-      <p class="sheet-no"><en>05 · Versions and license</en></p>
+      <p class="sheet-no"><en>06 · Versions and license</en></p>
       <h2><en>It follows main, <span class="mk">and each file says its license</span></en></h2>
     </header>
     <ul class="rules">
