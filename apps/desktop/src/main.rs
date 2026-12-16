@@ -325,6 +325,31 @@ fn context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+const HELP: &str = "\
+RNL Viewer: desktop schematic viewer for Rich Netlist (RNL) documents
+
+usage: rnl-viewer [OPTIONS] [FILE]
+       rnl-viewer --serve [OPTIONS] [FILE]...
+       rnl-viewer --serve --panel-push | --panel-pull | --panel-exec ...
+       rnl-viewer --control URL COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...
+
+  --minimal         open the desktop window in minimal mode for this launch
+  --agent-control   allow an agent to control the desktop window over loopback
+  --serve           serve the viewer in a browser or agent panel (--serve --help for options)
+  --control         send a command to a viewer started with --agent-control
+  --version, -V     print the Viewer and core versions and exit
+  --help, -h        print this message and exit
+";
+
+/// Whether the first argument asks for top-level `--version` / `--help` without launching the GUI.
+fn cli_info_asked(args: impl IntoIterator<Item = OsString>) -> Option<&'static str> {
+    match args.into_iter().next().as_deref().and_then(|s| s.to_str()) {
+        Some("--version" | "-V") => Some("version"),
+        Some("--help" | "-h") => Some("help"),
+        _ => None,
+    }
+}
+
 fn main() {
     // serve mode: the web viewer for a browser, with no window (serve.rs)
     if serve::asked(std::env::args_os().skip(1)) {
@@ -333,6 +358,23 @@ fn main() {
     // and the client that asks a viewer to run a command of its page (serve.rs)
     if serve::control_asked(std::env::args_os().skip(1)) {
         serve::control();
+    }
+    // top-level --version / --help: answer on stdout without starting a Tauri GUI window
+    if let Some(kind) = cli_info_asked(std::env::args_os().skip(1)) {
+        #[cfg(windows)]
+        serve::console::attach();
+        if kind == "version" {
+            println!(
+                "rnl-viewer {} (core {} {})",
+                env!("CARGO_PKG_VERSION"),
+                rnl_solve::CORE_VERSION,
+                rnl_solve::BUILD_COMMIT
+            );
+        } else {
+            print!("{HELP}");
+        }
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        return;
     }
     let startup = startup::Startup::new();
     let session = session::read(std::env::args_os().skip(1)).expect("the viewer session could not be read");
@@ -545,6 +587,18 @@ mod tests {
         assert_eq!(file_argument(args(&["--session", "session.json", "a.sp"])), Some("a.sp".into()));
         assert_eq!(file_argument(args(&["--minimal", "a.sp"])), Some("a.sp".into()));
         assert_eq!(file_argument(args(&["--minimal"])), None);
+    }
+
+    #[test]
+    fn top_level_version_and_help_only_match_first_argument() {
+        let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(super::cli_info_asked(args(&["--version"])), Some("version"));
+        assert_eq!(super::cli_info_asked(args(&["-V"])), Some("version"));
+        assert_eq!(super::cli_info_asked(args(&["--help"])), Some("help"));
+        assert_eq!(super::cli_info_asked(args(&["-h"])), Some("help"));
+        assert_eq!(super::cli_info_asked(args(&["a.sp", "--version"])), None);
+        assert_eq!(super::cli_info_asked(args(&["--minimal", "--help"])), None);
+        assert_eq!(super::cli_info_asked(args(&[])), None);
     }
 
     /// The core's version in `[workspace.package]` of a Cargo manifest.

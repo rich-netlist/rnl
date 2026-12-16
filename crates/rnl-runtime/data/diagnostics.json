@@ -3816,20 +3816,6 @@
    "sections": []
   },
   {
-   "number": "RNL7009",
-   "name": "port-enclosed",
-   "severity": "hint",
-   "message": "{level}: the port {port}[ (line {n})] of {nets} is enclosed: something lies between it and the outside in every way ({way} {blocker}; …); place it at the edge of the drawing",
-   "sections": []
-  },
-  {
-   "number": "RNL7010",
-   "name": "port-inside",
-   "severity": "hint",
-   "message": "{level}: the port {port} of {nets} faces {way} into the drawing: {blocker} lies between it and the edge; place it at the edge, facing out (the way {free_ways} is free)  ||  {level}: the port {port} of {nets} is buried in the drawing: it faces {way}, but parts lie on its three other sides ({way} {blocker}; …) and the drawing goes on beyond it; place it at the edge of the drawing",
-   "sections": []
-  },
-  {
    "number": "RNL7011",
    "name": "silent-open",
    "severity": "hint",
@@ -5574,6 +5560,16 @@
    "number": "RNL8415",
    "name": "writeback-comment-too-long",
    "last": null
+  },
+  {
+   "number": "RNL7009",
+   "name": "port-enclosed",
+   "last": "0.6.7"
+  },
+  {
+   "number": "RNL7010",
+   "name": "port-inside",
+   "last": "0.6.7"
   }
  ]
 }

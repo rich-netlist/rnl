@@ -389,8 +389,15 @@ or generate a netlist does not require installing an application.
 1. Check for an existing compatible viewer and reuse it. On Windows check the
    registered `RNL Viewer` installation (including a custom install location),
    `%LOCALAPPDATA%\RNL Viewer\bin\rnl-viewer.exe` (in the install root before
-   0.6.5), and any user-specified portable
-   executable. Do not upgrade it just to open a file.
+   0.6.5), and any user-specified portable executable. **Never run bare
+   `rnl-viewer --version` or `rnl-viewer --help` directly**: releases up through
+   0.6.6 treat them as a GUI launch, open a desktop window, and block without
+   printing stdout on Windows. Check the version with
+   `rnl-viewer --serve --version` (on 0.6.5+) or, on Windows PowerShell,
+   `(Get-Item $exe).VersionInfo.FileVersion`. Do not upgrade a compatible viewer
+   just to open a file; do upgrade when the installed version is older than the
+   minimum required for the requested mode (for example, 0.6.6 for `--panel-push`
+   or 0.6.5 for `--serve`).
 2. If installation is needed and authorized, discover the latest non-draft,
    non-prerelease **`viewer-v*`** release and its exact assets from
    [GitHub Releases](https://github.com/rich-netlist/rnl/releases), using the
@@ -552,60 +559,31 @@ A web app that opens or embeds the Viewer can also use the
 
 ## The local viewer in an agent's browser panel
 
-An agent app with a browser panel can show a netlist's schematic beside the chat.
-The Viewer serves the page on `127.0.0.1`, reads the netlist and its includes from
-disk, and can redraw when files change. For a one-off SVG, use `rnl render`.
+An agent app with a browser panel can show a netlist's schematic beside the chat
+using a loopback server on `127.0.0.1`. For a one-off image, use `rnl render`.
 
-1. **Get the program.** Use RNL Viewer 0.6.5 or later on Windows,
-   macOS or a Linux desktop. On an older or headless Linux machine, use
-   `rnl-viewer-local-VERSION-linux-x86_64.tar.gz` (or its `-with-packages` /
-   `-with-firefox` archive). Check the download against the
-   `viewer-v*` release's `SHA256SUMS.txt`.
-2. **Start it once in the background**, on the absolute path of the entry file.
+**Which mode to pick (default rule):**
 
-   | Installation | Command |
-   | --- | --- |
-   | Windows NSIS or MSI | `rnl-viewer --serve --no-browser --reload-on-change "C:\work\top.sp"` |
-   | macOS from the DMG | `"/Applications/RNL Viewer.app/Contents/MacOS/rnl-viewer" --serve --no-browser --reload-on-change /absolute/path/top.sp` |
-   | Debian package | `rnl-viewer --serve --no-browser --reload-on-change /absolute/path/top.sp` |
-   | Linux AppImage | `./RNL-Viewer-VERSION-linux-x86_64.AppImage --serve --no-browser --reload-on-change /absolute/path/top.sp` |
-   | Standalone Linux package | `rnl-viewer-local --no-browser --reload-on-change /absolute/path/top.sp` |
+- **Default: use ephemeral panel mode (`?shell=panel`)** (`--panel-push` / `--panel-exec` / `--panel-pull`, **Viewer 0.6.6 or later**). Always start here when you are unsure whether the agent host reaps background processes between turns, when the user only needs to view/review/sketch in the panel, or when the netlist lives inside a dot-prefixed scratch or worktree folder (such as `.claude/` or a hidden session directory, which `--serve` rejects with HTTP 403).
+- **Alternative: use long-lived serve mode (`?shell=local`)** (`--serve --no-browser --reload-on-change`, Viewer 0.6.5 or later) **only** when the host is confirmed to keep background processes alive across turns, the file is outside any dot-prefixed hidden folder, and you want automatic reload on every disk save.
 
-   Restart the agent app after a Windows install so it sees the new PATH.
-   For a portable executable or a Mac app installed elsewhere, substitute the
-   actual executable's full path. The desktop binary on Linux still needs
-   its system libraries, including WebKitGTK.
+**Before launching — check the binary safely:**
 
-   With `--no-browser` it opens no window and prints the address to open,
-   `http://127.0.0.1:PORT/__start?t=TOKEN`, which works **once**. From Viewer
-   0.6.5 on, it is the **first line**, alone, and the text after
-   it gives the page's own address and the program's process id; in 0.6.4 and
-   before, take the line that matches that pattern, and the process id from the
-   way the program was started. `--reload-on-change` (from 0.6.5 on) turns on
-   the page's File › Reload Changed Files Automatically for that run, without
-   saving it: the netlist shown is read again as soon as a file of it changes on
-   disk, keeping the level, the zoom and the selection, unless a preview is open or the page has
-   unsaved or unapplied changes. Without it, the page notes the change and F5 reads it
-   again. Nothing watches the page with `--no-browser`, so the program keeps
-   running while the panel is hidden.
-3. **Open that address in the browser panel.** The program goes on to
-   the page's own address, `http://127.0.0.1:PORT/?shell=local`, and the page
-   keeps the key of the session in that tab.
-4. **After changing the netlist**, the page reads it again by itself
-   (`--reload-on-change`), or reload the same tab (F5) or open the page's own
-   address in it. Never open the first address again: it has been used, and says
-   so. Keep the program and the page's own address for the rest of the work: do
-   not start another program for each look. A tab that was closed, or a new one,
-   has no key: start the program again then, and stop the old one.
-5. **Stop it when the work is done**, by its process id (or Ctrl-C in its
-   terminal), so that programs do not pile up.
+| Installation | Prefix for `--panel-*` / serve commands |
+| --- | --- |
+| Windows NSIS or MSI | `rnl-viewer --serve` (`%LOCALAPPDATA%\RNL Viewer\bin\rnl-viewer.exe`) |
+| Windows portable ZIP | `"C:\path\to\RNL-Viewer-VERSION-windows-x64.exe" --serve` |
+| macOS from the DMG | `"/Applications/RNL Viewer.app/Contents/MacOS/rnl-viewer" --serve` |
+| Debian package | `rnl-viewer --serve` |
+| Linux AppImage | `./RNL-Viewer-VERSION-linux-x86_64.AppImage --serve` |
+| Standalone Linux package | `rnl-viewer-local` (omit `--serve`) |
 
-### Ephemeral panel mode (`?shell=panel`) for agent hosts that reap background processes
+- **Never run bare `rnl-viewer --version` or `rnl-viewer --help`**: releases up through 0.6.6 open a GUI window and hang without printing stdout on Windows. Check the version with `rnl-viewer --serve --version` (in PowerShell, pipe it so PowerShell waits for and captures the GUI-subsystem stdout: `(& $exe --serve --version | Out-String).Trim()`, or read `(Get-Item $exe).VersionInfo.FileVersion`; `0.6.4` and earlier lack `--serve` and `--panel-push`).
+- Restart the agent app after a Windows installer run so it sees the new PATH. When downloading release assets, prefer `gh release download` (with `SHA256SUMS.txt` verification) if `gh` is available; if a download is very slow or repeatedly reset on the user's network, inform the user rather than improvising an `iframe` wrapper (which cannot frame the loopback viewer).
 
-In agent environments that recycle or reap background child processes between turns,
-do **not** rely on a long-lived `--serve` process for stateful viewing or disk writes.
-Use the ephemeral panel workflow instead (requires Viewer 0.6.6 or later; `--panel-push`, `--panel-pull`, and
-`--panel-exec` with `rnl-viewer --serve` or `rnl-viewer-local`):
+### Ephemeral panel mode (`?shell=panel`, default)
+
+Use `--panel-push`, `--panel-pull`, and `--panel-exec` with `rnl-viewer --serve` (desktop/portable, Viewer 0.6.6 or later) or `rnl-viewer-local` (standalone Linux):
 
 1. Each CLI call starts a short-lived IPv4 loopback server only for that single
    exchange, waits for the open browser panel to claim `/panel/job` (further GETs
@@ -636,6 +614,17 @@ Use the ephemeral panel workflow instead (requires Viewer 0.6.6 or later; `--pan
    # 3. Pull unsaved comments or sketches back to disk (omit --keep to clear Unsaved changes)
    RNL_PANEL_KEY="$KEY" rnl-viewer --serve --panel-pull --port "$PORT" --out /abs/path/top.sp.comment.rnl
    ```
+
+   **Windows capture tip (GUI-subsystem `.exe`):** because `rnl-viewer.exe` is built with the Windows GUI subsystem, in **Git Bash / MSYS2** redirect stdout and stderr to a private temp file (rather than relying on a console pipe) while launching in the background, wait until line 1 (`http://127.0.0.1:...`) appears, pass that URL to your browser panel tool, and delete the temp file once `--panel-push` exits (never print the raw key or `#k=KEY` to chat):
+
+   ```sh
+   rm -f /tmp/rnl-push.out /tmp/rnl-push.err
+   ("$EXE" --serve --panel-push --no-browser --lang zh-CN "$WIN_FILE" > /tmp/rnl-push.out 2> /tmp/rnl-push.err & echo $! > /tmp/rnl-push.pid)
+   # Wait ~1-3s for line 1 of /tmp/rnl-push.out, open that URL in the browser panel,
+   # then wait for PID to exit and delete /tmp/rnl-push.out (contains #k=KEY).
+   ```
+
+   In **PowerShell**, pipe `rnl-viewer --serve ... | Out-String` (or redirect with `Start-Process -Wait -RedirectStandardOutput`) for synchronous calls like `--panel-exec` / `--panel-pull` / `--version` so PowerShell waits for and captures the GUI-subsystem stdout. For `--panel-push`, run `& $exe --serve --panel-push --no-browser $file` in an async backgrounded shell (or `Start-Process -RedirectStandardOutput` while the parent shell stays alive), then store the key in `$env:RNL_PANEL_KEY` for `--panel-exec` / `--panel-pull` and remove the env var in a `finally` block.
 2. Open the printed panel URL (`http://127.0.0.1:PORT/?shell=panel#k=KEY` or
    `localhost`) in a trusted browser panel using the same loopback host spelling
    and port as its requests (including when forwarding a port), and **keep the
@@ -694,6 +683,32 @@ Use the ephemeral panel workflow instead (requires Viewer 0.6.6 or later; `--pan
    spurious conflict. Run `--panel-exec` to invoke allowed viewer commands such
    as `export-png` or `export-svg` (returning image bytes to the CLI with `--out FILE`
    instead of triggering a browser download).
+
+### Alternative: long-lived serve mode (`?shell=local`)
+
+Use this only when the host is confirmed to keep background processes alive
+across turns, the file is **not** inside a dot-prefixed hidden folder (such as
+`.claude/` or a hidden session/scratch folder, which `--serve` rejects with HTTP 403 — copy it to
+a normal folder or use `--panel-push` instead), and you want automatic reload on
+every disk change. Requires RNL Viewer 0.6.5 or later.
+
+1. **Start it once in the background** on the absolute path of the entry file,
+   using the binary prefix from the table above (for example
+   `rnl-viewer --serve --no-browser --reload-on-change "C:\work\top.sp"`, or
+   `rnl-viewer-local --no-browser --reload-on-change /absolute/path/top.sp`).
+   With `--no-browser` it opens no window and prints the one-time start address
+   `http://127.0.0.1:PORT/__start?t=TOKEN` on the **first line** alone (followed
+   by the page's own address and process id). `--reload-on-change` (from 0.6.5
+   on) turns on **File › Reload Changed Files Automatically** for that run
+   without saving it, redrawing when a file changes on disk while keeping level,
+   zoom and selection (unless a preview is open or the page has unsaved edits).
+2. **Open that address in the browser panel.** It redirects to
+   `http://127.0.0.1:PORT/?shell=local` and keeps the session key in that tab.
+   Never open the `__start` address a second time.
+3. **After changing the netlist**, let `--reload-on-change` refresh it or press
+   `F5`. Keep the same server running rather than starting another per look.
+4. **Stop it when the work is done** by its process id (or `Ctrl-C`), so
+   background processes do not pile up.
 
 The page shows the comments of the netlist too, and an agent can write one from it
 ([comments.md](comments.md#in-the-viewers)).

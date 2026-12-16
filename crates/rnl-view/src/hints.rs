@@ -21,8 +21,6 @@
 //!   through it, and the pins, of one net, three or more, and no mark at the point, such as a dot;
 //! - a silent open: a wire whose end lies on a wire or a pin of its net that it does not name, so
 //!   that the two are not joined although they look it;
-//! - a port that faces into the drawing (a symbol or another net's wire between it and the outside
-//!   in the way it faces), or that is enclosed (so in every way);
 //! - a net drawn in pieces joined only by its name, some of them wired, and a pin joined by its
 //!   name alone, with neither a wire nor a label nor another symbol at it; a label is a text
 //!   attached to the pin, such as a net-name text (`key="netname"`); nets with a supply or ground
@@ -67,8 +65,6 @@ pub enum Kind {
     WrongExit,
     NoDot,
     SilentOpen,
-    PortInside,
-    PortEnclosed,
     PartlyNamed,
     NameOnly,
     ZeroLength,
@@ -76,9 +72,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] = [
-        Kind::PortEnclosed,
-        Kind::PortInside,
+    pub const ALL: [Kind; 14] = [
         Kind::NameOnly,
         Kind::PartlyNamed,
         Kind::LooksJoined,
@@ -108,8 +102,6 @@ impl Kind {
             Kind::WrongExit => "wrong-exit",
             Kind::NoDot => "no-dot",
             Kind::SilentOpen => "silent-open",
-            Kind::PortInside => "port-inside",
-            Kind::PortEnclosed => "port-enclosed",
             Kind::PartlyNamed => "partly-named",
             Kind::NameOnly => "name-only",
             Kind::ZeroLength => "zero-length",
@@ -130,8 +122,6 @@ impl Kind {
             Kind::WrongExit => codes::WRONG_EXIT,
             Kind::NoDot => codes::NO_DOT,
             Kind::SilentOpen => codes::SILENT_OPEN,
-            Kind::PortInside => codes::PORT_INSIDE,
-            Kind::PortEnclosed => codes::PORT_ENCLOSED,
             Kind::PartlyNamed => codes::PARTLY_NAMED,
             Kind::NameOnly => codes::NAME_ONLY,
             Kind::ZeroLength => codes::ZERO_LENGTH,
@@ -155,8 +145,6 @@ impl Kind {
             Kind::WrongExit => "wire leaving a pin against its direction",
             Kind::NoDot => "T-join without a junction dot",
             Kind::SilentOpen => "silent open",
-            Kind::PortInside => "port facing into the drawing or buried",
-            Kind::PortEnclosed => "port enclosed",
             Kind::PartlyNamed => "net partly wired and partly joined by name",
             Kind::NameOnly => "pin joined by name only",
             Kind::ZeroLength => "wire or segment of no length",
@@ -178,8 +166,6 @@ impl Kind {
             Kind::WrongExit => "wires leaving a pin against its direction",
             Kind::NoDot => "T-joins without a junction dot",
             Kind::SilentOpen => "silent opens",
-            Kind::PortInside => "ports facing into the drawing or buried",
-            Kind::PortEnclosed => "ports enclosed",
             Kind::PartlyNamed => "nets partly wired and partly joined by name",
             Kind::NameOnly => "pins joined by name only",
             Kind::ZeroLength => "wires or segments of no length",
@@ -251,9 +237,6 @@ enum Class {
 struct Part {
     name: String,
     class: Class,
-    /// For a usage, whether a role is attached to a port of the level, as a port tag's is: such a
-    /// usage stands for the port and blocks no other port.
-    on_port: bool,
     bbox: [f64; 4],
     /// Indexes into [`Drawing::pins`].
     pins: Vec<usize>,
@@ -514,7 +497,6 @@ pub fn level_hints(lv: &LevelView, problem: Option<&LevelProblem>) -> LevelHints
     }
     let d = Drawing::new(lv, problem);
     let mut hints = Vec::new();
-    d.ports(&mut hints);
     d.name_joins(&mut hints);
     d.looks_joined(&mut hints);
     d.overlaps(&mut hints);
@@ -867,7 +849,6 @@ impl<'a> Drawing<'a> {
             let sym = &lv.symbols[it.symbol];
             let info = (!it.object_id.is_empty()).then(|| by_id.get(it.object_id.as_str()).copied()).flatten();
             let class = classify(it, info, sym, &ports, &standing);
-            let on_port = info.is_some_and(|o| role_nets(o).iter().any(|n| ports.contains(*n)));
             let corners = [
                 (sym.bbox[0], sym.bbox[1]),
                 (sym.bbox[0], sym.bbox[3]),
@@ -945,7 +926,7 @@ impl<'a> Drawing<'a> {
             if class == Class::Mark {
                 d.marks.push(it.at);
             }
-            d.parts.push(Part { name, class, on_port, bbox, pins, loc });
+            d.parts.push(Part { name, class, bbox, pins, loc });
         }
         // where each vertex a wire names is: a pin by its key, a named point
         let mut at_key: HashMap<VertexKey, Pt> = HashMap::new();
@@ -1548,143 +1529,6 @@ impl<'a> Drawing<'a> {
                         ),
                     );
                 }
-            }
-        }
-    }
-
-    /// What lies between a point and the outside of the drawing in a way: a symbol or a wire of
-    /// another net. Another port does not: ports stand side by side at an edge.
-    fn blocker(&self, from: Pt, d: Pt, own: usize, net: &[String]) -> Option<String> {
-        let far = (from.0 + d.0 * 1e4, from.1 + d.1 * 1e4);
-        let mut best: Option<(f64, String)> = None;
-        let mut take = |at: f64, what: String| {
-            if best.as_ref().is_none_or(|(b, _)| at < *b) {
-                best = Some((at, what));
-            }
-        };
-        for (k, p) in self.parts.iter().enumerate() {
-            if k == own || matches!(p.class, Class::Mark | Class::Port) || p.on_port {
-                continue;
-            }
-            // a symbol all of whose pins are on the port's net stands for it
-            if !p.pins.is_empty() && p.pins.iter().all(|&i| share(&self.pins[i].nets, net)) {
-                continue;
-            }
-            let shrunk = [p.bbox[0] + 0.05, p.bbox[1] + 0.05, p.bbox[2] - 0.05, p.bbox[3] - 0.05];
-            if through_box(from, far, shrunk, 0.0) {
-                let c = ((p.bbox[0] + p.bbox[2]) / 2.0, (p.bbox[1] + p.bbox[3]) / 2.0);
-                take(dist(from, c), format!("the symbol of {}", self.placed(k)));
-            }
-        }
-        for s in &self.segs {
-            if share(&self.wires[s.wire].nets, net) {
-                continue;
-            }
-            if meet(from, far, s.a, s.b) {
-                let c = ((s.a.0 + s.b.0) / 2.0, (s.a.1 + s.b.1) / 2.0);
-                take(dist(from, c), self.wire_named(s.wire));
-            }
-        }
-        best.map(|(_, w)| w)
-    }
-
-    /// Ports that face into the drawing, are enclosed, or are buried: open only the way they face,
-    /// a symbol on each other side, with the drawing going on beyond them that way.
-    fn ports(&self, out: &mut Vec<Hint>) {
-        for (k, p) in self.parts.iter().enumerate() {
-            if p.class != Class::Port {
-                continue;
-            }
-            let Some(&pi) = p.pins.first() else { continue };
-            let pin = &self.pins[pi];
-            let c = ((p.bbox[0] + p.bbox[2]) / 2.0, (p.bbox[1] + p.bbox[3]) / 2.0);
-            let ways = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
-            let start = |d: Pt| -> Pt {
-                let x = if d.0 > 0.0 {
-                    p.bbox[2]
-                } else if d.0 < 0.0 {
-                    p.bbox[0]
-                } else {
-                    c.0
-                };
-                let y = if d.1 > 0.0 {
-                    p.bbox[3]
-                } else if d.1 < 0.0 {
-                    p.bbox[1]
-                } else {
-                    c.1
-                };
-                (x, y)
-            };
-            let blocked: Vec<(Pt, Option<String>)> =
-                ways.iter().map(|&d| (d, self.blocker(start(d), d, k, &pin.nets))).collect();
-            // the way it faces: away from its pin, the side its name is on
-            let out_way = pin.dir.map(|d| (-d.0, -d.1));
-            let net = nets(&pin.nets);
-            if blocked.iter().all(|(_, b)| b.is_some()) {
-                let said: Vec<String> =
-                    blocked.iter().map(|(d, b)| format!("{} {}", way(*d), b.as_deref().unwrap_or(""))).collect();
-                self.hint(
-                    out,
-                    Kind::PortEnclosed,
-                    Severity::Hint,
-                    p.loc.as_ref(),
-                    format!(
-                        "the port {} of {net} is enclosed: something lies between it and the outside in every way ({}); place it at the edge of the drawing",
-                        self.placed(k),
-                        said.join("; ")
-                    ),
-                );
-                continue;
-            }
-            let Some(o) = out_way else { continue };
-            let free: Vec<&str> = blocked.iter().filter(|(_, b)| b.is_none()).map(|(d, _)| way(*d)).collect();
-            let facing = blocked.iter().find(|(d, _)| near(*d, o)).and_then(|(_, b)| b.as_ref());
-            if let Some(b) = facing {
-                self.hint(
-                    out,
-                    Kind::PortInside,
-                    Severity::Hint,
-                    p.loc.as_ref(),
-                    format!(
-                        "the port {} of {net} faces {} into the drawing: {b} lies between it and the edge; place it at the edge, facing out (the way {} is free)",
-                        self.placed(k),
-                        way(o),
-                        free.join(", ")
-                    ),
-                );
-                continue;
-            }
-            // open only the way it faces, which is free; buried when the drawing goes on beyond it
-            // that way, so that it does not stand at the drawing's edge
-            let beyond = |b: &[f64; 4]| {
-                if o.0 > 0.5 {
-                    b[2] > p.bbox[2] + 0.5
-                } else if o.0 < -0.5 {
-                    b[0] < p.bbox[0] - 0.5
-                } else if o.1 > 0.5 {
-                    b[3] > p.bbox[3] + 0.5
-                } else {
-                    b[1] < p.bbox[1] - 0.5
-                }
-            };
-            let further =
-                self.parts.iter().enumerate().any(|(j, q)| j != k && q.class != Class::Mark && beyond(&q.bbox));
-            if free.len() == 1 && further {
-                let said: Vec<String> =
-                    blocked.iter().filter_map(|(d, b)| b.as_ref().map(|b| format!("{} {b}", way(*d)))).collect();
-                self.hint(
-                    out,
-                    Kind::PortInside,
-                    Severity::Hint,
-                    p.loc.as_ref(),
-                    format!(
-                        "the port {} of {net} is buried in the drawing: it faces {}, but parts lie on its three other sides ({}) and the drawing goes on beyond it; place it at the edge of the drawing",
-                        self.placed(k),
-                        way(o),
-                        said.join("; ")
-                    ),
-                );
             }
         }
     }

@@ -164,9 +164,8 @@ rnl render solved/circuit.sp -o png --png
 
 - Fix the file until the check reports no errors, no violations and no warnings. A file without positions has a hint that objects are left to a solver; that is expected. RNL5002 and RNL5200 to RNL5203 are errors: a constraint contradicts itself.
 - `-o` names a folder. In Windows PowerShell 5.1, a native command loses the inner double quotes: write `--solver-config 'limit=\"time\",seconds=30'` there.
-- The check of the solved file adds geometry hints. Those that most often point at the file:
+- The check of the solved file adds geometry hints. Hints are optional quality suggestions, not blockers (only errors, violations and warnings must be zero); do not loop endlessly re-solving to clear a single hint. Those that most often point at the file:
   - RNL5100 to RNL5104: facts discarded because they conflict; RNL5104 names the statement that caused it.
-  - RNL7010 port-inside, RNL7009 port-enclosed: a port faces into the drawing or is boxed in; order it at the edge.
   - RNL7001 crossings, RNL7014 wire-over-text: change the order of the columns, or move the part a crossing wire serves next to it.
   - RNL7005 name-only, RNL7008 partly-named: a pin is joined only by its name; route the net if it is a main net, leave it if it is a bias or a rail.
 - Look at the picture as a reader would: the signal from left to right, the current from top to bottom, matched devices side by side, nothing upside down. Add the one fact that says how something should be, and solve again.
