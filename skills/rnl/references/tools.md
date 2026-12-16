@@ -11,7 +11,7 @@ Choose a checker or renderer for validation, and a viewer when the user wants to
 | an agent app with a browser panel | the [Viewer in serve mode](#the-local-viewer-in-an-agents-browser-panel) | the same page in the panel, reading the netlist from disk by its path and drawing it again when it changes |
 | VS Code `1.90.0` or newer (or a compatible editor) | the [VS Code viewer](#the-vs-code-viewer) | the same page beside the netlist editor from the universal VSIX in the `viewer-v*` release |
 
-The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.6.6](https://github.com/rich-netlist/rnl/releases/tag/core-v0.6.6), [Viewer 0.6.5](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.5) and [RNL 0.4 revision 3](https://github.com/rich-netlist/rnl/blob/spec-0.4-r3/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
+The CLI and npm package share a `core-vX.Y.Z` release. The language and Viewer have separate versions. For this guide use [Core 0.6.7](https://github.com/rich-netlist/rnl/releases/tag/core-v0.6.7), [Viewer 0.6.6](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.6) and [RNL 0.4 revision 4](https://github.com/rich-netlist/rnl/blob/spec-0.4-r4/spec/rnl-0.4.md). Check `rnl --version` and the Viewer's **Help › About RNL Viewer** when comparing results.
 
 ## Standard package selection
 
@@ -67,8 +67,8 @@ Directions starts off and remembers its state.
 
 The full normative Markdown is `spec/rnl-0.4.md` in the RNL repository. Read that
 file directly when a checkout is available. For a standalone skill installation,
-fetch [the raw English text](https://raw.githubusercontent.com/rich-netlist/rnl/spec-0.4-r3/spec/rnl-0.4.md)
-or [its Chinese translation](https://raw.githubusercontent.com/rich-netlist/rnl/spec-0.4-r3/spec/rnl-0.4.zh.md).
+fetch [the raw English text](https://raw.githubusercontent.com/rich-netlist/rnl/spec-0.4-r4/spec/rnl-0.4.md)
+or [its Chinese translation](https://raw.githubusercontent.com/rich-netlist/rnl/spec-0.4-r4/spec/rnl-0.4.zh.md).
 English prevails. These are the complete texts assembled from `spec/0.4/en/` and
 `spec/0.4/zh/`; the bundled `language.md` is only a short guide. Search the full
 text for the relevant section or keyword, then read it in context.
@@ -77,10 +77,10 @@ If raw.githubusercontent.com is unavailable, GitHub's contents API can return
 the Markdown directly, without reading an HTML page:
 
 ```sh
-gh api 'repos/rich-netlist/rnl/contents/spec/rnl-0.4.md?ref=spec-0.4-r3' -H 'Accept: application/vnd.github.raw+json'
+gh api 'repos/rich-netlist/rnl/contents/spec/rnl-0.4.md?ref=spec-0.4-r4' -H 'Accept: application/vnd.github.raw+json'
 ```
 
-For a different revision, replace `spec-0.4-r3` with that tag/commit in the raw URL or
+For a different revision, replace `spec-0.4-r4` with that tag/commit in the raw URL or
 API request, and use matching word-list/package sources. Do not silently switch
 a task pinned to an older revision to the latest standard. Do not keep another
 manually maintained full-standard copy in this skill.
@@ -89,20 +89,20 @@ manually maintained full-standard copy in this skill.
 
 ### Download a ready-to-run CLI
 
-These links select Core 0.6.6. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
+These links select Core 0.6.7. Check the archive and the checksum file from the same release. The archives contain the executable, MIT, CC0 and OFL licences
 and a font-metrics copyright notice. They need no Rust installation.
 
 | Platform | Archive |
 | --- | --- |
-| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-x86_64-pc-windows-msvc.zip) |
-| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-x86_64-unknown-linux-musl.tar.gz) |
-| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-aarch64-apple-darwin.tar.gz) |
-| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6/rnl-x86_64-apple-darwin.tar.gz) |
+| Windows x64 | [rnl-x86_64-pc-windows-msvc.zip](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-x86_64-pc-windows-msvc.zip) |
+| Linux x86_64, static musl | [rnl-x86_64-unknown-linux-musl.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-x86_64-unknown-linux-musl.tar.gz) |
+| macOS Apple Silicon | [rnl-aarch64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-aarch64-apple-darwin.tar.gz) |
+| macOS Intel | [rnl-x86_64-apple-darwin.tar.gz](https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7/rnl-x86_64-apple-darwin.tar.gz) |
 
 Windows PowerShell, in an empty download directory (the C runtime is statically linked):
 
 ```powershell
-$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6'
+$base = 'https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7'
 $archive = 'rnl-x86_64-pc-windows-msvc.zip'
 Invoke-WebRequest "$base/$archive" -OutFile $archive
 Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
@@ -125,7 +125,7 @@ case "$(uname -s):$(uname -m)" in
   Darwin:x86_64) target=x86_64-apple-darwin ;;
   *) echo 'No prebuilt CLI for this platform; build from source.' >&2; exit 1 ;;
 esac
-base=https://github.com/rich-netlist/rnl/releases/download/core-v0.6.6
+base=https://github.com/rich-netlist/rnl/releases/download/core-v0.6.7
 archive=rnl-$target.tar.gz
 curl -fL "$base/$archive" -o "$archive"
 curl -fL "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
@@ -147,10 +147,10 @@ downloads may require the quarantine removal above. Verify SHA256 before running
 
 ### Build from source
 
-With Rust 1.89 or later, for Core 0.6.6:
+With Rust 1.89 or later, for Core 0.6.7:
 
 ```bash
-git clone --branch core-v0.6.6 --depth 1 https://github.com/rich-netlist/rnl
+git clone --branch core-v0.6.7 --depth 1 https://github.com/rich-netlist/rnl
 cd rnl
 cargo build --locked --release -p rnl-cli       # writes target/release/rnl
 target/release/rnl check my.sp
@@ -196,7 +196,7 @@ amp · language 0.4 · 4 groups
 
 `rnl solve FILE -o DIR` places what has no position and writes the answer back as `type="generated"` records, in files under DIR. A time limit can change the result between runs. Inspect the drawing before keeping it. The next solve replaces those records as a whole; to keep part of a result, copy it into a record of your own ([good-drawings.md](good-drawings.md#fine-tuning-a-solved-drawing)).
 
-Core 0.6.6 checks the `circuit` field of generated records. A circuit mismatch skips the outdated layout and gives a hint. Inspect that layout with `rnl view FILE --ignore-circuit` or **Solve › Use Outdated Layouts**. A solver-input hash mismatch alone leaves the layout visible. Re-solve to update old checks (`sig2` replaces `sig1`). Remove the obsolete `layout` key from solver settings.
+Core 0.6.6 and later check the `circuit` field of generated records. A circuit mismatch skips the outdated layout and gives a hint. Inspect that layout with `rnl view FILE --ignore-circuit` or **Solve › Use Outdated Layouts**. A solver-input hash mismatch alone leaves the layout visible. Re-solve to update old checks (`sig2` replaces `sig1`). Remove the obsolete `layout` key from solver settings.
 
 The solver's settings go in `--solver-config` as named parameters, such as `--solver-config 'limit="time",seconds=30'`, in a `@SOLVER-CONFIG(...)` statement of the file, or in the viewer under Solve > Settings; `rnl solver-defaults` lists them with their defaults. Two of them change how the default layout ranks the drawings it makes: `lines_order`, the order of what it compares after the rules (such as `crossings_and_bends`, `length`, `symbol_lines` and `area`; an item left out does not count), and `virtual_weight`, from 0 to 1 (0.5 by default), what a row or column counts when only virtual parts take it: the objects that are not in the netlist, such as supply and ground symbols and port tags; one that an instance of the netlist or a bundle takes counts 1.
 
@@ -224,7 +224,7 @@ rnl upgrade old.sp --approximate -o upgraded    # also make choices that may cha
 The core as WebAssembly, for Node and browsers. It reads the same files, in memory.
 
 ```bash
-npm install --save-exact @rich-netlist/runtime@0.6.6
+npm install --save-exact @rich-netlist/runtime@0.6.7
 ```
 
 A complete checker, `check.mjs`; run it with `node check.mjs top.sp [outdir]`:
@@ -369,7 +369,7 @@ drawing when UI access is available before saying that the circuit loaded.
 The [desktop viewer](https://github.com/rich-netlist/rnl/tree/main/apps/desktop)
 reads local files by their paths, including dependencies. It draws, shows
 diagnostics and supports [preview, apply and save](#preview-apply-and-save).
-Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.5) for the exact asset names and runtime requirements.
+Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/tag/viewer-v0.6.6) for the exact asset names and runtime requirements.
 
 - Windows x64 offers a current-user installer, an MSI, a portable executable and a ZIP with public packages. The desktop app requires WebView2.
 - Linux x86_64 desktop builds use WebKitGTK 4.1 and an Ubuntu 22.04-compatible glibc. Choose an AppImage with or without public packages, or a Debian package with a separate public-package add-on.
@@ -378,7 +378,7 @@ Check the [Viewer release notes](https://github.com/rich-netlist/rnl/releases/ta
 
 **Format 2 libraries.** Open `rnl.lib.json`, `<name>.rnl.lib.json` or `rnl-library.json`. For other manifest names try **All files** or **File › Open Library Folder**. An edit to a unit belongs to its netlist.
 
-**Shortcuts.** `Ctrl+O` opens a file, `F5` reloads it (and solves again during a preview), `Ctrl+Q` edits text, `Ctrl+Enter` applies edits and exits, and `Ctrl+Shift+Backspace` discards pending edits and exits. Already applied edits stay in memory. `Ctrl+E` or `Backspace` goes to the parent level. `M` switches Minimal Mode. `8` opens Comments. Use `C` for the selection, `R` for a rectangle, `A` for an arrow and `P` for a point.
+**Shortcuts.** `Ctrl+O` opens a file, `F5` reloads it (and solves again during a preview), `Ctrl+Q` edits text, `Ctrl+Enter` applies edits and exits, and `Ctrl+Shift+Backspace` discards pending edits and exits. Already applied edits stay in memory. `Ctrl+E` or `Backspace` goes to the parent level. `M` switches Minimal Mode. `8` opens Comments. Use `C` for the selection, `R` for a rectangle, `A` for an arrow, `P` for a point, `B` for the sketch pen, `X` for the sketch eraser, and `Delete` on an open comment card to delete it.
 
 ### Installing and launching the desktop viewer
 
@@ -501,7 +501,7 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
 - **“Show usages.”** Find `toggle-usages` and read its `checked` flag. If it is
   enabled and unchecked, run its ID, then check the list again to verify the
   overlay is on.
-- **Camera and viewport.** Read `window.rnlViewer.state().view` (scene units,
+- **Camera and viewport (from Viewer 0.6.6).** Read `window.rnlViewer.state().view` (scene units,
   y up: `{ center: [x, y], bounds: [x0, y0, x1, y1], zoom, fitZoom, minZoom, maxZoom, units: "scene" }`,
   or `null` when nothing is drawn). Call `focus` (`{ name, kind?, padding?, zoom?, factor? }`)
   to frame a placed object or usage/group on the current circuit without
@@ -509,7 +509,7 @@ An entry with `agent: "person"` is for the user to choose in the Viewer.
   exclusive and `> 0`), `set-view` (`{ center?, bounds?, padding?, zoom?, factor? }`,
   where `bounds` is `[x0, y0, x1, y1]` and mutually exclusive with `center`,
   `zoom` and `factor`), or `fit` (resets to the full level; returns `null`).
-- **Deleting comments.** Call `delete-comment` (`{ id, source? }`) to remove one
+- **Deleting comments (from Viewer 0.6.6).** Call `delete-comment` (`{ id, source? }`) to remove one
   persisted comment on the current level together with its same-file reply chain
   without prompting (pass `source` when multiple files share an `id`; returns
   `{ id, path, replies }`, where `replies` counts the deleted replies), or
@@ -604,7 +604,7 @@ disk, and can redraw when files change. For a one-off SVG, use `rnl render`.
 
 In agent environments that recycle or reap background child processes between turns,
 do **not** rely on a long-lived `--serve` process for stateful viewing or disk writes.
-Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
+Use the ephemeral panel workflow instead (requires Viewer 0.6.6 or later; `--panel-push`, `--panel-pull`, and
 `--panel-exec` with `rnl-viewer --serve` or `rnl-viewer-local`):
 
 1. Each CLI call starts a short-lived IPv4 loopback server only for that single
@@ -705,10 +705,10 @@ the bottom.
 
 ## The VS Code viewer
 
-Viewer 0.6.5 includes `RNL-Viewer-0.6.5-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
+Viewer 0.6.6 includes `RNL-Viewer-0.6.6-vscode.vsix` for VS Code 1.90 or newer and compatible editors. The universal extension bundles the four pinned public packages for offline use. Download the `.vsix` and verify it against `SHA256SUMS.txt`, then run **Extensions: Install from VSIX…** in VS Code or use the command below. [GitHub releases](https://github.com/rich-netlist/rnl/releases)
 
 ```sh
-code --install-extension "RNL-Viewer-0.6.5-vscode.vsix"
+code --install-extension "RNL-Viewer-0.6.6-vscode.vsix"
 ```
 
 Format 2 library manifests (`rnl.lib.json`, `<name>.rnl.lib.json`, or `rnl-library.json`) open via **Open in Viewer** without altering the default JSON editor. In a trusted workspace, run **RNL: Start Agent Control**, open a Viewer tab and start a new integrated terminal. The terminal receives `RNL_VIEWER_CONTROL_URL` and `RNL_VIEWER_CONTROL`. Keep the token private. **RNL: Stop Agent Control** ends the session.

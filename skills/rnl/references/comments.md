@@ -48,7 +48,7 @@ rnl comment resolve k3f9ab --into amp.sp
 
 ## Working with comments
 
-Use Core 0.6.6 or later for the comment commands. They give a new `id` and the time, write the record in the standard form, split a long text into pieces, and refuse a change that would not read back. The CLI writes the target file immediately. Check for unsaved Viewer drafts before editing the same file on disk.
+Use Core 0.6.6 or later for the comment commands (Core 0.6.7 or later adds `layer`, freehand stroke editing, `rnl comments --summary`, and `rnl render --comments` / `--comment --crop`). They give a new `id` and the time, write the record in the standard form, split a long text into pieces, and refuse a change that would not read back. The CLI writes the target file immediately. Check for unsaved Viewer drafts before editing the same file on disk.
 
 ```text
 rnl comments FILE [--level TITLE] [--json]

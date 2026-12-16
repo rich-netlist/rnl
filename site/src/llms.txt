@@ -1,6 +1,6 @@
 # RNL (Rich Netlist)
 
-> RNL writes the drawing of a schematic into a SPICE or Spectre netlist as comment records (`@RNL`), so the netlist alone is the source of the schematic. This file tells an AI agent how to install the RNL skill, a folder that teaches reading, writing, checking and drawing RNL 0.4 revision 3 (core 0.6.6 and viewer 0.6.5; basic 0.4 support starts in core 0.6.0; a file of 0.3 is converted first with `rnl upgrade` of core 0.5.7), and where the rest is.
+> RNL writes the drawing of a schematic into a SPICE or Spectre netlist as comment records (`@RNL`), so the netlist alone is the source of the schematic. This file tells an AI agent how to install the RNL skill, a folder that teaches reading, writing, checking and drawing RNL 0.4 revision 4 (core 0.6.7 and viewer 0.6.6; basic 0.4 support starts in core 0.6.0; a file of 0.3 is converted first with `rnl upgrade` of core 0.5.7), and where the rest is.
 
 ## Install the skill
 
@@ -38,7 +38,7 @@ If you cannot unpack or write files, read the files below as they are; they are 
 - The `rnl` command: download the archive for Windows, Linux or macOS from the latest core release ({{github}}/releases/latest), or build it from source (Rust 1.89 or later): `git clone {{github}}`, then `cargo build --locked --release -p rnl-cli`; `rnl check FILE` prints the diagnostics and exits 1 on errors or violations, `rnl render FILE -o DIR` writes an SVG for each drawing level. Pass `--include-std` to add `rnl-std-all` on a plain netlist (off by default on the CLI, on by default in the viewers; explicit netlist declarations take precedence).
 - The npm package `@rich-netlist/runtime` (`npm i @rich-netlist/runtime`, Node 18 or later): the same core as WebAssembly (pass `include_std: true` to match the viewers' default standard-package setting on a plain netlist); a complete checker script is in references/tools.md.
 - The web viewer, for a person with a browser: {{site}}viewer/
-- The desktop viewer for Windows, Linux and macOS (also supports `--serve` for an agent's browser panel and `--agent-control` for shell commands): the newest `viewer-v…` release at {{github}}/releases
+- The desktop viewer for Windows, Linux and macOS (also supports `--serve` for long-lived browser panels, `--panel-push` / `--panel-pull` / `--panel-exec` for ephemeral offline-capable `?shell=panel` harness panels, and `--agent-control` for shell commands): the newest `viewer-v…` release at {{github}}/releases
 - The VS Code extension (`RNL-Viewer-…-vscode.vsix`, universal with public packages bundled): attached to the newest `viewer-v…` release at {{github}}/releases; see references/tools.md for URI opening and agent control
 
 ## The language and the packages
