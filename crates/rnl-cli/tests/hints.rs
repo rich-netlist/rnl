@@ -158,8 +158,10 @@ fn a_wire_end_on_its_net_that_it_does_not_name_is_a_silent_open() {
 }
 
 #[test]
-fn a_port_enclosed_or_facing_into_the_drawing() {
-    // e and m are ports of the subcircuit, and the usages attached to them stand for them
+fn enclosed_and_inward_ports_emit_no_port_position_hints() {
+    // RNL7009 port-enclosed and RNL7010 port-inside are retired (last emitted in 0.6.7).
+    assert_eq!(Kind::ALL.len(), 14);
+    assert!(!Kind::ALL.iter().any(|k| matches!(k.as_str(), "port-enclosed" | "port-inside")));
     let hs = hints_in_cell(
         "e m",
         "R1 a b 1k
@@ -179,8 +181,7 @@ R5 m e 1k
 %q @PLACE(-15, 3) => @ORIENT(\"MY\");
          &m @WIRE(mode=\"straight\") {%q:p #R5:1}",
     );
-    assert!(has(&hs, Kind::PortEnclosed, &["the port %p", "&e", "is enclosed"]), "{hs:#?}");
-    assert!(has(&hs, Kind::PortInside, &["the port %q", "faces right into the drawing", "#R5"]), "{hs:#?}");
+    assert!(!hs.iter().any(|h| matches!(h.kind.as_str(), "port-enclosed" | "port-inside")), "{hs:#?}");
 }
 
 #[test]
@@ -343,7 +344,7 @@ fn ports_side_by_side_at_the_edge_are_not_buried() {
          &a @WIRE(mode=\"straight\") {%pa:p #R1:1};\n&b @WIRE(mode=\"straight\") {%pb:p #R2:1};\n&c @WIRE(mode=\"straight\") {%pc:p #R3:1};\n\
          %o = (6, 3);\n&o @WIRE(mode=\"straight\") {#R1:2 (6, 6) %o (6, 0) #R3:2};\n&o @WIRE(mode=\"straight\") {#R2:2 %o};\n$JUNCTION @ATTACH %o",
     );
-    assert!(!kinds(&hs).iter().any(|k| matches!(k, Kind::PortInside | Kind::PortEnclosed)), "{hs:#?}");
+    assert!(!hs.iter().any(|h| matches!(h.kind.as_str(), "port-inside" | "port-enclosed")), "{hs:#?}");
 }
 
 /// A wire that writes its pin's place and then the pin has one point there: no T-join, no
