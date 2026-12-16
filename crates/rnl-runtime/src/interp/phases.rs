@@ -637,6 +637,60 @@ impl Interp<'_> {
                 }
             }
         }
+        if matches!(self.o(owner), ObjData::Inst { .. })
+            && !self.symbol(sym).default
+            && self.instance_type(owner).is_none()
+        {
+            let inst = self.inst_of(owner).clone();
+            if inst.is_subckt && self.doc.ports_of(&inst).is_some() {
+                let pin_keys: Vec<TermKey> =
+                    self.symbol(sym).pins.iter().flat_map(|pin| pin.terms.iter().cloned()).collect();
+                let mut missing = Vec::new();
+                for (index, name) in &terms {
+                    let net = inst.nodes.get(*index as usize - 1).map(String::as_str);
+                    let is_ground = net.is_some_and(|n| {
+                        n == "0"
+                            || self.doc.dialect.ground_aliases.iter().any(|g| {
+                                if cs {
+                                    n == g
+                                } else {
+                                    n.eq_ignore_ascii_case(g)
+                                }
+                            })
+                    });
+                    if is_ground {
+                        continue;
+                    }
+                    let drawn = pin_keys.iter().any(|key| match key {
+                        TermKey::Num(n) => n == index,
+                        TermKey::Name(n) => {
+                            name.as_ref().is_some_and(|name| if cs { name == n } else { name.eq_ignore_ascii_case(n) })
+                        }
+                    });
+                    if !drawn {
+                        missing.push(name.clone().unwrap_or_else(|| index.to_string()));
+                    }
+                }
+                if !missing.is_empty() {
+                    let noun = if missing.len() == 1 { "terminal is" } else { "terminals are" };
+                    let shown = missing.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+                    let more =
+                        if missing.len() > 8 { format!(" and {} more", missing.len() - 8) } else { String::new() };
+                    let message = format!(
+                        "{}: {} subcircuit {noun} not bound to any pin of {}: {shown}{more} (9.2.4, 11.3)",
+                        self.label(owner),
+                        missing.len(),
+                        self.label(sym)
+                    );
+                    if let Some(f) = fact {
+                        self.diag_fact(Severity::Hint, codes::SUBCKT_TERMINAL_UNDRAWN, f, message);
+                    } else {
+                        let loc = Some(Loc::line(inst.file, inst.line.max(1)));
+                        self.sink.hint(codes::SUBCKT_TERMINAL_UNDRAWN, message, loc);
+                    }
+                }
+            }
+        }
     }
 
     /// The defining file does not decide how terminal names match. Retain both `P` and `p`
