@@ -611,17 +611,40 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    exchange, waits for the open browser panel to claim `/panel/job` (further GETs
    return `204`) and post `/panel/result`, and exits on completion or timeout
    (60 seconds for push, 15 seconds for pull and exec; override with `--timeout SEC`).
-   Pass `--panel-*` as the **first argument** after the program or `--serve`:
-   - `rnl-viewer-local --panel-push [--port P] [--key K] [--level NAME] [--lang TAG] [--no-browser] [--site DIR] [--include-std] [--auto-include] [--timeout SEC] FILE`
-   - `rnl-viewer-local --panel-pull --port P [--key K] [--out FILE] [--force] [--keep] [--timeout SEC]`
-   - `rnl-viewer-local --panel-exec --port P [--key K] [--out FILE] [--timeout SEC] COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`
+   Pass `--panel-*` as the **first argument** after the program or `--serve` (desktop installs use `rnl-viewer --serve`; standalone Linux uses `rnl-viewer-local`):
+   - `rnl-viewer --serve --panel-push [--port P] [--key K] [--level NAME] [--lang TAG] [--no-browser] [--site DIR] [--include-std] [--auto-include] [--timeout SEC] FILE`
+   - `rnl-viewer --serve --panel-pull --port P [--key K] [--out FILE] [--force] [--keep] [--timeout SEC]`
+   - `rnl-viewer --serve --panel-exec --port P [--key K] [--out FILE] [--timeout SEC] COMMAND [--arg KEY=VALUE]... [--json KEY=JSON]...`
+   - Replace `rnl-viewer --serve` with `rnl-viewer-local` for the standalone local program.
    - Pass the session key via `RNL_PANEL_KEY` instead of `--key` when avoiding command-line exposure, and pass `--port P --no-browser` when pushing an update to an already-open tab.
+   - `--panel-push FILE` bundles the entry's includes, matching companion comment files in the entry's folder (`<entry>.comment.rnl` and confirmed `<entry>.*.comment.rnl`), and local package files in that folder automatically; pass the entry netlist itself (or pass a `.comment.rnl` directly to open it as the entry).
+   - **Keep `--panel-push` running while opening the URL.** It prints two private lines (`<url>` and `panel: port=P key=K`) and then blocks waiting for the page to claim the job; do not launch it detached in a short-lived shell that kills children when it exits. With `--no-browser`, run it asynchronously/in the background while opening the printed URL in the browser panel tool, and let it exit on its own once the exchange finishes.
+   - For `--panel-exec`, `--arg KEY=VALUE` passes strings (except `true` and `false`). **Use `--json KEY=JSON` for numbers, arrays, objects and `null`** (for example `zoom`, `factor`, `padding`, `center`, `bounds`, `offset` and `limit`).
+
+   Minimal three-step example (using the installed desktop binary; on PowerShell set `$env:RNL_PANEL_KEY = $key` and clear it afterward):
+
+   ```sh
+   # 1. Start the one-shot push (keep it alive while opening the printed URL in the panel)
+   rnl-viewer --serve --panel-push --no-browser --lang zh-CN /abs/path/top.sp
+
+   # 2. Run commands on the open panel (recover PORT and KEY from the panel URL, keep KEY private)
+   RNL_PANEL_KEY="$KEY" rnl-viewer --serve --panel-exec --port "$PORT" list-comments --json offset=0 --json limit=20
+   RNL_PANEL_KEY="$KEY" rnl-viewer --serve --panel-exec --port "$PORT" focus --arg name=#M1 --json factor=2
+   RNL_PANEL_KEY="$KEY" rnl-viewer --serve --panel-exec --port "$PORT" set-view --json center='[10,15]' --json zoom=5
+   RNL_PANEL_KEY="$KEY" rnl-viewer --serve --panel-exec --port "$PORT" export-png --out /abs/path/view.png
+
+   # 3. Pull unsaved comments or sketches back to disk (omit --keep to clear Unsaved changes)
+   RNL_PANEL_KEY="$KEY" rnl-viewer --serve --panel-pull --port "$PORT" --out /abs/path/top.sp.comment.rnl
+   ```
 2. Open the printed panel URL (`http://127.0.0.1:PORT/?shell=panel#k=KEY` or
    `localhost`) in a trusted browser panel using the same loopback host spelling
    and port as its requests (including when forwarding a port), and **keep the
    `#k=KEY` fragment in the URL** so the agent can recover the port and session
-   key from panel status across restarts. Treat both printed lines as private
-   (the fragment can appear in browser history and screenshots). The server
+   key from panel status across restarts. Treat both printed lines as private —
+   never echo the raw key or `#k=KEY` into chat or logs (the fragment can also
+   appear in browser history and screenshots). If `HTTP_PROXY` or `HTTPS_PROXY`
+   is set without `NO_PROXY=127.0.0.1,localhost`, clear or bypass the proxy for
+   loopback panel and control URLs. The server
    enforces strict same-origin checks (`Origin` must match `http://<Host>`,
    `Sec-Fetch-Site` must be `same-origin`, and each header may occur only once).
    Both sides authenticate every request and response with lowercase hex
@@ -640,13 +663,25 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    empty, after `Escape` returns focus to the canvas, or with an unedited sketch
    selected) opens the same delete confirmation dialog (ignored during inline
    edits, active sketch drafts, or open menus). The
-   sync status indicator shows pending count (`Unsaved changes (N)`), polls
-   automatically (and probes on focus/visibility or opening the popover), and
-   lets the user download or copy the `.comment.rnl` text at any time. Append
+   sync status indicator shows `Unsaved changes (N)` (`pendingCount`), a monotonic
+   count of unsaved write operations in this panel (not unread comments): every user
+   or `--panel-exec` edit (including `comment-selection`) increments it, read-only
+   commands such as `list-comments`, `focus` or `set-view` do not clear it, and it
+   clears only after a verified `--panel-pull` with `ack: true` and no `--keep`. It
+   polls automatically (and probes on focus/visibility or opening the popover), and
+   lets the user download or copy the `.comment.rnl` text at any time. While edits
+   are pending, a new `--panel-push` for the **same entry** preserves locally pending
+   files that have not changed concurrently on disk, whereas pushing a **different
+   entry** or a concurrently modified pending file is rejected with
+   `pending-comments` (pull first). A push while a dialog or sketch draft is open is
+   rejected with `busy`. Append
    `&lang=<TAG>` (for example `zh-CN`, `zh`, `en`) to the panel URL or pass
    `--lang TAG` to `--panel-push` to choose the UI language explicitly (ahead of
    the saved preference, host `systemLang`, and browser language); the active
-   non-English locale catalog is cached for offline reloads.
+   non-English locale catalog is cached for offline reloads. `--lang TAG` is persisted
+   for the panel, whereas the host's `systemLang` is applied only when neither `?lang=`
+   nor a saved preference exists and is **not** persisted (an offline reload without
+   `?lang=` or a saved preference falls back to the browser language).
 4. The browser panel has **no disk-write permission** and no server-side session
    file. Run `--panel-pull` to retrieve unsynced comment files as JSON, or pass
    `--out FILE` to write at most one changed file (a page-supplied path never

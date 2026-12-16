@@ -90,7 +90,7 @@ The desktop, local, web and VS Code viewers show and edit the current circuit's 
 
 - **The marks** are drawn over the schematic, each thread with a badge, a bubble with its count of comments, at what it is about. View › Show Comment Marks hides them. Normal image exports omit marks.
 - **The Comments panel** (key 8) has a card to each thread, with the replies under the first comment, and a bar to search, sort and filter: open threads, resolved ones or all, and by who wrote them. A thread whose anchor is not found is listed under *No target*.
-- **A new comment.** Edit › Comment on Selection or the **+** button in Comments writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it.
+- **A new comment.** Edit › Comment on Selection or the **+** button in Comments writes a comment about the object selected, or the level when nothing is, in a small card beside it. A click on a badge opens its thread to read and to reply. Each comment's "…" menu edits, resolves or reopens it, shows its record in the netlist, or deletes it; floating cards also show an inline delete button, and pressing **Delete** on an open comment card (including when its reply box is empty, after `Escape` returns focus to the canvas, or with an unedited sketch selected) opens the same delete confirmation dialog.
 - **The name** a person's comments go with is set in the panel, *Commenting as*; left empty, their comments have no `by`.
 
 **When posting a comment**, check its target. Outside a solve preview the desktop, local and VS Code viewers can write a clean, writable file immediately. With unsaved edits or a web download, check the draft and save it explicitly.
@@ -115,7 +115,7 @@ await window.rnlViewer.run("comment-selection", { text: "Why 1k here?", anchor: 
   });
   ```
 - Outside a solved preview, the comment goes into the file the page writes new comments into, which a person sees on the card as *Into …*: by default the netlist's comment file, named as in *Where they go* (such as `amp.sp.comment.rnl`), which the page makes beside the netlist with the first comment; the person may choose another with *Change…*. `path` in the result names it. Check the returned path and `window.rnlViewer.state().edits.unsaved`. If the Viewer returns `waiting: true`, let the user answer the dialog. On refusal or a null result, check the current document and existing thread before retrying.
-- To answer, resolve or delete, use `rnl comment` on the file. With `--reload-on-change` the page rereads an external change when it can do so safely. A preview or pending edits can defer the reload.
+- To answer, resolve or delete on disk, use `rnl comment` on the file; in a live Viewer session, an agent can also call `delete-comment` or `clear-comments` via `window.rnlViewer`, `--control` or `--panel-exec` ([tools.md](tools.md#operating-the-viewer-for-the-user)). With `--reload-on-change` the page rereads an external change when it can do so safely. A preview or pending edits can defer the reload.
 
 
 ### Sketches and agent inspection
