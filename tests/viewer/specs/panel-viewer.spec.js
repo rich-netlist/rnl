@@ -1446,6 +1446,87 @@ R1 a 0 1k
   }
 });
 
+test("Delete shortcut handles selected sketches, sketch replies, active drafts, and open flyout in panel mode", async ({ page }) => {
+  const withSketchReply = `* panel-delete-shortcut
+* @RNL(type="header") { @VERSION("0.4") }
+R1 a 0 1k
+* @RNL { #R1 @PLACE(0, 0) }
+* @RNL(type="comment", id="p1", anchor="#R1", text="parent-note") {}
+* @RNL(type="comment", id="sr1", reply="p1", anchor="#R1", layer="purple", text="sketch-reply") { @LINE {(2, 2) (8, 2)} }
+.end
+`;
+  const bridge = await startMockBridge();
+  const confirm = page.locator("dialog.dialog[open]");
+  try {
+    await openPanel(page, bridge);
+    const pushRes = await bridge.enqueue({
+      op: "push",
+      entry: "/work/top.sp",
+      commentFile: "/work/top.comment.rnl",
+      files: [{ path: "/work/top.sp", text: withSketchReply, baseHash: sha256(withSketchReply) }],
+    });
+    expect(pushRes.ok).toBe(true);
+    await expect(page.locator("#canvas > svg")).toBeVisible();
+
+    const ids = () => page.evaluate(() => (window.viewer.doc.levels[0].comments ?? []).map((c) => c.id).sort());
+    expect(await ids()).toEqual(["p1", "sr1"]);
+
+    // Select the sketch reply (not the parent root) and verify focus stays on the canvas.
+    const selected = await page.evaluate(async () => {
+      const { recordKey } = await import("./comments.js");
+      const { sketchState } = await import("./comment-sketch.js");
+      const sr = window.viewer.doc.levels[0].comments.find((c) => c.id === "sr1");
+      window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "p1", recordKey: recordKey(sr) } }));
+      return sketchState();
+    });
+    expect(selected.mode).toBe("selected");
+    expect(selected.exactSelection?.id).toBe("sr1");
+    await expect(page.locator("#canvas")).toBeFocused();
+
+    // An open #minimal-comment-flyout suppresses Delete.
+    await page.locator("#minimal-comment-tools").click();
+    await expect(page.locator("#minimal-comment-flyout")).toBeVisible();
+    await page.keyboard.press("Delete");
+    await expect(confirm).toHaveCount(0);
+    await page.evaluate(() => document.getElementById("canvas").dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true })));
+    await expect(confirm).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#minimal-comment-flyout")).toBeHidden();
+
+    // While actively editing a sketch draft (hasSketchDrafts()), Delete is ignored.
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("b");
+    await dispatchStroke(page, [[2, 4], [8, 4]]);
+    await expect(page.locator('#sketch-toolbar [data-sketch-action="finish"]')).toBeEnabled();
+    await page.keyboard.press("Delete");
+    await expect(confirm).toHaveCount(0);
+    await page.locator('#sketch-toolbar [data-sketch-action="cancel"]').click();
+
+    // Re-select the unedited sketch reply: Delete confirms deleting only sr1, keeping p1.
+    await page.evaluate(async () => {
+      const { recordKey } = await import("./comments.js");
+      const sr = window.viewer.doc.levels[0].comments.find((c) => c.id === "sr1");
+      window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "p1", recordKey: recordKey(sr) } }));
+    });
+    await expect(page.locator("#canvas")).toBeFocused();
+    await page.keyboard.press("Delete");
+    await expect(confirm).toContainText("Delete the comment");
+    await expect(confirm).toContainText("sketch-reply");
+    await expect(confirm).not.toContainText("parent-note");
+    await confirm.getByRole("button", { name: "Delete" }).click();
+    await expect.poll(ids).toEqual(["p1"]);
+
+    // With sr1 removed and p1's floating card still open, Delete targets p1.
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("Delete");
+    await expect(confirm).toContainText("parent-note");
+    await confirm.getByRole("button", { name: "Delete" }).click();
+    await expect.poll(ids).toEqual([]);
+  } finally {
+    await bridge.stop();
+  }
+});
+
 test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, keeps it offline, and avoids warm storms on edits", async ({ browser }) => {
   const bridge1 = await startMockBridge();
   const ctx1 = await browser.newContext({ locale: "en-US" });

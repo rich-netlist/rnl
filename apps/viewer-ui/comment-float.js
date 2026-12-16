@@ -2,7 +2,7 @@
 // other levels, and reconstruct their cards from the latest reading on return.
 import { pickSketch } from "./comment-sketch.js";
 import { addComment } from "./comment-actions.js";
-import { closeMenu, composerCard, isSaveKey, newDraft, threadCard } from "./comment-card.js";
+import { closeMenu, composerCard, handleDeleteCommentKey, isSaveKey, newDraft, threadCard } from "./comment-card.js";
 import { anchorBox, positionLink, setCommentCard } from "./comment-marks.js";
 import { activeThread, levelKey, postedThreadKey, setActiveThread, targetObject, shownThreads, threadsOf } from "./comments.js";
 import { objectBox, onScreen } from "./drawing.js";
@@ -157,6 +157,10 @@ function makeCard(id, rootId) {
   card.addEventListener("focusin", () => raise(id));
   card.addEventListener("keydown", (e) => {
     if (isSaveKey(e)) return;
+    if (id !== null && e.key === "Delete") {
+      const thread = shownThreads(doc?.levels[current]).find((t) => t.key === id);
+      if (handleDeleteCommentKey(e, thread, card.querySelector(".comment-card"))) return;
+    }
     e.stopPropagation();
     if (e.key !== "Escape") return;
     e.preventDefault();
@@ -287,3 +291,15 @@ window.addEventListener("comment-mark-clicked", (e) => openThread(e.detail));
 window.addEventListener("viewer-level", refresh);
 window.addEventListener("language-changed", refresh);
 window.addEventListener("comments-changed", refresh);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Delete" || !cards.size) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target && target !== document.body && target !== canvas
+      && (!canvas.contains(target) || target.closest(".canvas-toolbar, .sketch-toolbar, .comment-tool-hint, .comment-float"))) {
+    return;
+  }
+  const front = stack.querySelector("#comment-float");
+  if (!front?.dataset.threadKey) return;
+  const thread = shownThreads(doc?.levels[current]).find((t) => t.key === front.dataset.threadKey);
+  handleDeleteCommentKey(e, thread, front.querySelector(".comment-card"));
+});

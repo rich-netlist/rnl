@@ -8,7 +8,7 @@ import { m, setText } from "./i18n.js";
 
 import { addComment, MAX_WRITE, commentName, setCommentName } from "./comment-actions.js";
 import { command, isChecked } from "./commands.js";
-import { composerCard, isSaveKey, newDraft, popMenu, targetRow, threadCard } from "./comment-card.js";
+import { composerCard, handleDeleteCommentKey, isSaveKey, newDraft, popMenu, targetRow, threadCard } from "./comment-card.js";
 import { commentCardOpen, commentMarksShown, focusCommentMarks } from "./comment-marks.js";
 import { cancelSketch, finishSketch, redoSketch, setSketchLayer, setSketchText, sketchState, undoSketch } from "./comment-sketch.js";
 import {
@@ -145,6 +145,10 @@ function card(thread, level) {
     pick(thread, level, e.target.closest(".comment-entry")?.dataset);
   });
   el.addEventListener("keydown", (e) => {
+    if (e.key === "Delete") {
+      const live = shownThreads(doc?.levels[current]).find((t) => t.key === thread.key);
+      if (handleDeleteCommentKey(e, live, el)) return;
+    }
     if (e.target !== el) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
