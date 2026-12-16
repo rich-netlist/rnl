@@ -148,6 +148,7 @@ for (const platform of ["desktop", "web"]) {
         const text = entry.locator(".comment-text");
         await expect(del).toBeVisible();
         await expect(del).toHaveAttribute("aria-label", "Delete");
+        await expect(del).toHaveAttribute("aria-keyshortcuts", "Delete");
         const [moreBox, delBox, textBox] = await Promise.all([more.boundingBox(), del.boundingBox(), text.boundingBox()]);
         expect(Math.abs((delBox.x + delBox.width) - (moreBox.x + moreBox.width))).toBeLessThanOrEqual(1.5);
         expect(delBox.y).toBeGreaterThanOrEqual(moreBox.y + moreBox.height - 0.5);
@@ -191,3 +192,135 @@ for (const platform of ["desktop", "web"]) {
     });
   });
 }
+
+test("Delete shortcut confirms deleting the focused, canvas-backed, or sidebar comment and respects guards", async ({ page, viewer }) => {
+  await viewer.open("comments-04", { platform: "desktop" });
+  await page.evaluate(() => window.viewer.command("panel-hide"));
+  const confirm = page.locator("dialog.dialog[open]");
+  const floatCard = page.locator("#comment-float");
+
+  // With no open floating card, Delete on the canvas does nothing.
+  await page.locator("#canvas").focus();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toHaveCount(0);
+
+  // Open floating card for c4: empty reply box is auto-focused.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "c4" } })));
+  await expect(floatCard).toBeVisible();
+  const replyBox = floatCard.locator(".comment-reply-box textarea");
+  await expect(replyBox).toBeFocused();
+  const delBtn = floatCard.locator(".comment-delete-button");
+  await expect(delBtn).toHaveAttribute("aria-label", "Delete");
+  await expect(delBtn).toHaveAttribute("aria-keyshortcuts", "Delete");
+
+  // Modifiers and repeated Delete events are ignored.
+  await page.keyboard.press("Shift+Delete");
+  await expect(confirm).toHaveCount(0);
+  await page.evaluate(() => {
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", repeat: true, bubbles: true, cancelable: true }));
+  });
+  await expect(confirm).toHaveCount(0);
+
+  // Plain Delete in the empty reply box opens confirmation; Cancel keeps it.
+  await page.keyboard.press("Delete");
+  await expect(confirm).toHaveCount(1);
+  await expect(confirm).toContainText("Delete the comment");
+  await expect(confirm).toContainText("Tap here");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(await ops(viewer)).toEqual([]);
+
+  // Non-empty reply box edits text instead of opening confirmation.
+  await replyBox.focus();
+  await replyBox.fill("abc");
+  await replyBox.press("Home");
+  await replyBox.press("Delete");
+  await expect(replyBox).toHaveValue("bc");
+  await expect(confirm).toHaveCount(0);
+  await replyBox.fill("");
+
+  // Active inline edit suppresses Delete both inside the edit box and in the sibling empty reply box.
+  await floatCard.locator(".comment-more-button").click();
+  await page.locator(".comment-menu button", { hasText: "Edit" }).click();
+  const editBox = floatCard.getByRole("textbox", { name: "Edit the comment" });
+  await expect(editBox).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toHaveCount(0);
+  await replyBox.focus();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toHaveCount(0);
+  await editBox.focus();
+  await page.keyboard.press("Escape");
+  await expect(floatCard.locator(".comment-entry .comment-box")).toHaveCount(0);
+
+  // Escape from the reply box returns focus to the canvas; Delete still targets the open card and confirms deletion.
+  await replyBox.focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#canvas")).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toContainText("Delete the comment");
+  await expect(confirm).toContainText("Tap here");
+  await confirm.getByRole("button", { name: "Delete" }).click();
+  await expect.poll(async () => (await opsOnly(viewer)).at(-1)).toEqual({ op: "delete-comment", id: "c4" });
+  await floatCard.locator(".comment-close").click();
+  await expect(floatCard).toHaveCount(0);
+
+  // New-comment composer suppresses Delete.
+  await page.evaluate(() => window.viewer.command("comment-selection"));
+  await expect(page.locator(".comment-card.composer")).toBeVisible();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".comment-card.composer")).toHaveCount(0);
+
+  // In a multi-entry thread, open menu suppresses Delete, and focusing a reply's button targets only that reply.
+  await page.evaluate(() => window.viewer.command("panel-comments"));
+  await page.locator("#comments-filter").click();
+  await page.locator(".comment-menu button", { hasText: /^All$/ }).click();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "c1" } })));
+  const replyMore = floatCard.locator(".comment-entry").nth(1).locator(".comment-more-button");
+  await replyMore.click();
+  await expect(page.locator(".comment-menu")).toBeVisible();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(replyMore).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toContainText("It sets the bias.");
+  await expect(confirm).toContainText("Its 1 replies are deleted with it");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await floatCard.locator(".comment-close").click();
+
+  // Sidebar list card triggers Delete confirmation when focused.
+  const listCard = card(page, "Tap here");
+  await listCard.focus();
+  await page.keyboard.press("Delete");
+  await expect(confirm).toContainText("Delete the comment");
+  await expect(confirm).toContainText("Tap here");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+
+  // Read-only shell (without editComments) suppresses Delete on both sidebar and floating cards.
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    window.__savedEditComments = shell.editComments;
+    delete shell.editComments;
+  });
+  try {
+    await listCard.focus();
+    await page.keyboard.press("Delete");
+    await expect(confirm).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("comment-mark-clicked", { detail: { thread: "c4" } })));
+    await expect(floatCard).toBeVisible();
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("Delete");
+    await expect(confirm).toHaveCount(0);
+  } finally {
+    await page.evaluate(async () => {
+      const { shell } = await import("./shell.js");
+      shell.editComments = window.__savedEditComments;
+      delete window.__savedEditComments;
+    });
+  }
+});

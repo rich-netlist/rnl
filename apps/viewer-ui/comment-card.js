@@ -5,12 +5,15 @@ import { append, locale, m, setAttr, setText } from "./i18n.js";
 // reply. A new comment is written in a card of the same look, the composer. The changes are written through
 // comment-actions.js, one at a time; a refusal of the core is shown in the card as the core words it.
 
-import { commentName, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
+import { commentName, isCommentBusy, MAX_WRITE, nameAsked, removeThread, repliesTo, setCommentName, showError, write } from "./comment-actions.js";
 import { clearDrawnMark, drawnMark } from "./comment-tools.js";
 import { levelKey, MAX_TEXT, recordKey } from "./comments.js";
+import { modal } from "./dialog.js";
+import { isLoading } from "./open.js";
+import { shell } from "./shell.js";
 import { current, doc } from "./state.js";
 import { canChooseCommentTarget, chooseCommentTarget, commentTarget } from "./comment-files.js";
-import { selectSketch, sketchState } from "./comment-sketch.js";
+import { hasSketchDrafts, selectSketch, sketchState } from "./comment-sketch.js";
 import { setPane, showPane } from "./panels.js";
 import { revealLine } from "./text.js";
 import { span } from "./util.js";
@@ -156,6 +159,48 @@ document.addEventListener("pointerdown", (e) => {
 // Let the page's Save command reach the document even while a comment has focus.
 export const isSaveKey = (e) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s";
 
+const isDeleteKey = (e) => e.key === "Delete"
+  && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+  && !e.repeat && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229;
+
+const isEmptyReplyBox = (el) => el instanceof HTMLTextAreaElement
+  && !el.disabled && !el.readOnly && el.value === "" && !!el.closest(".comment-reply-box");
+
+const OPEN_MENU = '.comment-menu, #minimal-comment-flyout:not([hidden]), #panel-sync-popover:not([hidden]), #pick-list:not([hidden]), [role="menu"]:not([hidden]), #menubar:not([hidden]) .menu-title.at';
+const hasOpenMenu = () => [...document.querySelectorAll(OPEN_MENU)].some((el) => !el.closest("[hidden]"));
+
+/** Delete the focused or selected comment of `thread` on plain `Delete`, with the usual confirmation dialog. */
+export function handleDeleteCommentKey(e, thread, card) {
+  if (!isDeleteKey(e) || !thread || !card || card.classList.contains("composer")) return false;
+  if (shell?.embed && !document.hasFocus()) return false;
+  if (!shell?.editComments || modal() || isLoading()) return false;
+  if (isCommentBusy() || hasSketchDrafts() || sketchState().saving) return false;
+  if (hasOpenMenu() || card.querySelector(".comment-entry .comment-box")) return false;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target) {
+    if (target.closest('.comment-name-prompt, [role="menu"], [role="menuitem"], [role="listbox"], [role="tree"], [role="menubar"], dialog.dialog')) {
+      return false;
+    }
+    const emptyReply = isEmptyReplyBox(target) && card.contains(target);
+    if (!emptyReply && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .comment-box')) {
+      return false;
+    }
+  }
+  const entry = target && card.contains(target) ? target.closest(".comment-entry") : null;
+  const sketch = sketchState();
+  const sel = sketch.mode === "selected" ? sketch.exactSelection : null;
+  const record = entry?.dataset.recordKey
+    ? thread.comments.find((c) => recordKey(c) === entry.dataset.recordKey)
+    : sel
+      ? thread.comments.find((c) => c.id === sel.id && doc?.files[c.file_index]?.path === sel.file) ?? thread.root
+      : thread.root;
+  if (!record || record.id === null) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  void removeThread(record, thread, card);
+  return true;
+}
+
 /**
  * A box for words, `key` to keep them by: `placeholder` in it, `action` on its button, `submit(words)` writes them and
  * resolves to whether they were written. Ctrl+Enter writes; Escape calls `cancel`, when given.
@@ -208,8 +253,11 @@ export function wordsBox(card, key, { initial = "", placeholder, action, submit,
   area.addEventListener("input", sync);
   area.addEventListener("keydown", (e) => {
     if (isSaveKey(e)) return;
-    // Let the floating card handle Escape when the box has nothing of its own to cancel.
-    if (e.key !== "Escape" || cancel) e.stopPropagation();
+    // Let the floating card handle Escape when the box has nothing of its own to cancel,
+    // and let an empty reply box bubble plain non-repeating Delete to the card.
+    const allowEscape = e.key === "Escape" && !cancel;
+    const allowDelete = !cancel && isDeleteKey(e) && isEmptyReplyBox(area);
+    if (!allowEscape && !allowDelete) e.stopPropagation();
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       go();
@@ -268,7 +316,9 @@ function commentEntry(c, thread, card, { reply, inlineDelete = false }) {
     main.className = "comment-body-main";
     main.append(text);
     if (more) main.append(more);
-    body.append(main, button(m("Delete"), () => removeThread(c, thread, card), "comment-delete-button", TRASH));
+    const del = button(m("Delete"), () => removeThread(c, thread, card), "comment-delete-button", TRASH);
+    del.setAttribute("aria-keyshortcuts", "Delete");
+    body.append(main, del);
     entry.append(head, body);
   } else {
     entry.append(head, text);

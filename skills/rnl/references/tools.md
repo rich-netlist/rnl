@@ -635,7 +635,11 @@ Use the ephemeral panel workflow instead (`--panel-push`, `--panel-pull`, and
    panel (`F5`) offline restores them. Press `B` for the sketch pen, `X` for the
    sketch eraser (`C` is not bound to commenting), or click an existing sketch
    to select it and keep drawing on it; the comment-mark flyout also includes a
-   confirmation-gated **Delete all comments** button for the current level. The
+   confirmation-gated **Delete all comments** button for the current level.
+   Pressing **Delete** on an open comment card (including when its reply box is
+   empty, after `Escape` returns focus to the canvas, or with an unedited sketch
+   selected) opens the same delete confirmation dialog (ignored during inline
+   edits, active sketch drafts, or open menus). The
    sync status indicator shows pending count (`Unsaved changes (N)`), polls
    automatically (and probes on focus/visibility or opening the popover), and
    lets the user download or copy the `.comment.rnl` text at any time. Append
