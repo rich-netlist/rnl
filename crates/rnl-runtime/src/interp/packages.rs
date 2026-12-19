@@ -213,7 +213,15 @@ impl Interp<'_> {
                             format!("package {standard}{requested} redirected to {target}"),
                             loc.clone(),
                         );
-                        self.load_or_check_package_conflict(n, v, &target, "package", loc, "")
+                        self.load_or_check_package_conflict(
+                            n,
+                            v,
+                            &target,
+                            super::unit::PackageOrigin::Redirect,
+                            "package",
+                            loc,
+                            "",
+                        )
                     }
                 }
             };
@@ -265,7 +273,9 @@ impl Interp<'_> {
             }
             best.cloned()
         };
-        let out = chosen.and_then(|(n, v, path)| self.load_or_check_package_conflict(n, v, &path, "package", loc, ""));
+        let out = chosen.and_then(|(n, v, path)| {
+            self.load_or_check_package_conflict(n, v, &path, super::unit::PackageOrigin::Search, "package", loc, "")
+        });
         self.std_units.insert(language.to_string(), out);
         out
     }

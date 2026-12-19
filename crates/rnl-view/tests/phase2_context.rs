@@ -494,6 +494,36 @@ fn package_redirect_precedence_no_fallback_inline_wins_and_same_doc_conflict() {
         doc.diagnostics
     );
 
+    // 3b. Same-document (name, version) resolving to different content via per-file package PATHs also conflicts.
+    let path_conflict_ctx = BuildContext {
+        files: BTreeMap::from([
+            (
+                "/w/top.sp".into(),
+                "* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"pdk\", version=\"1.0\") }\n.include \"sub.sp\"\nR1 a b 1k\n.end\n"
+                    .into(),
+            ),
+            (
+                "/w/sub.sp".into(),
+                "* sub\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"pdk\", version=\"1.0\") }\n.subckt s p n\nR2 p n 1k\n.ends\n"
+                    .into(),
+            ),
+            ("/p1/pdk.rnl".into(), pkg_a),
+            ("/p2/pdk.rnl".into(), pkg_b),
+        ]),
+        file_paths: BTreeMap::from([
+            ("/w/top.sp".into(), vec![RequestPathEntry::new("/p1")]),
+            ("/w/sub.sp".into(), vec![RequestPathEntry::new("/p2")]),
+        ]),
+        ..BuildContext::default()
+    };
+    let opened = path_conflict_ctx.open(&BTreeMap::new());
+    let doc = build("/w/top.sp", &opened, &BuildOptions::default()).expect("build");
+    assert!(
+        doc.diagnostics.iter().any(|d| d.code == codes::PACKAGE_CONTENT_CONFLICT.number()),
+        "expected PACKAGE_CONTENT_CONFLICT across per-file PATHs: {:?}",
+        doc.diagnostics
+    );
+
     // 4. Outline pre-reads redirected packages so an unfetched redirected package appears in `missing`.
     let missing_ctx = BuildContext {
         files: BTreeMap::from([(

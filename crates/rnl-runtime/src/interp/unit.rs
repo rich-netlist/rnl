@@ -77,6 +77,15 @@ pub struct PackagePath {
     pub path: String,
 }
 
+/// How a package candidate was resolved, used to enforce contextual conflict checks while
+/// preserving RNL 0.4 `path=` cache sharing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PackageOrigin {
+    Redirect,
+    PathAttr,
+    Search,
+}
+
 /// A package reference in a record (16.2, 16.5), with or without an explicit `path=`,
 /// as [`package_refs`] gives it.
 #[derive(Debug, Clone, PartialEq)]
@@ -2617,22 +2626,31 @@ impl Interp<'_> {
     }
 
     /// Return the loaded unit for `(name, version)` or load it from `path`, enforcing RNL 0.4
-    /// document-wide uniqueness: if the same `(name, normalized_version)` was already loaded from
-    /// a different path with different content, report [`codes::PACKAGE_CONTENT_CONFLICT`].
+    /// document-wide uniqueness when contextual resolution (package redirects or differing
+    /// per-file package PATH searches) resolves the same `(name, normalized_version)` to a
+    /// different path with different content.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn load_or_check_package_conflict(
         &mut self,
         name: String,
         version: String,
         path: &str,
+        origin: PackageOrigin,
         kind: &str,
         loc: Option<Loc>,
         pkg: &str,
     ) -> Option<UnitId> {
         let key = package_cache_key(name.clone(), version.clone());
         if let Some(&u) = self.packages.get(&key) {
+            let existing_origin = self.package_origins.get(&u).copied().unwrap_or(PackageOrigin::PathAttr);
+            let check_conflict = matches!(origin, PackageOrigin::Redirect)
+                || matches!(existing_origin, PackageOrigin::Redirect)
+                || (existing_origin == PackageOrigin::Search && origin == PackageOrigin::Search);
             let existing_path = self.units[u].pkg_level.map(|pl| self.pkg_levels[pl].path.clone()).unwrap_or_default();
             let new_norm = normalize(&path.replace('\\', "/"));
-            if !existing_path.is_empty() && self.provider.path_key(&existing_path) != self.provider.path_key(&new_norm)
+            if check_conflict
+                && !existing_path.is_empty()
+                && self.provider.path_key(&existing_path) != self.provider.path_key(&new_norm)
             {
                 let existing_key = self.provider.path_key(&existing_path);
                 let existing_text = self
@@ -2656,7 +2674,9 @@ impl Interp<'_> {
             }
             return Some(u);
         }
-        Some(self.load_package_file(path, Some((name, version))))
+        let id = self.load_package_file(path, Some((name, version)));
+        self.package_origins.insert(id, origin);
+        Some(id)
     }
 
     /// Find a package by redirect, path=, or in the package directories (16.2). Inline bodies
@@ -2682,8 +2702,8 @@ impl Interp<'_> {
             return Some(self.load_embedded_package(decl, body));
         }
         let kind = if what == "USE-ALIASES" { "alias package" } else { "package" };
-        let (n, v, path) = self.find_package_candidate(decl, loc.clone(), base, what)?;
-        self.load_or_check_package_conflict(n, v, &path, kind, Some(loc), &pkg)
+        let (n, v, path, origin) = self.find_package_candidate(decl, loc.clone(), base, what)?;
+        self.load_or_check_package_conflict(n, v, &path, origin, kind, Some(loc), &pkg)
     }
 
     #[inline(never)]
@@ -2708,7 +2728,7 @@ impl Interp<'_> {
         loc: Loc,
         base: Option<String>,
         what: &str,
-    ) -> Option<(String, String, String)> {
+    ) -> Option<(String, String, String, PackageOrigin)> {
         let sec = if what == "USE-ALIASES" { "16.5" } else { "16.2" };
         let kind = if what == "USE-ALIASES" { "alias package" } else { "package" };
         let pkg = if what == "reference" { self.units[decl.unit].pkg_name.clone() } else { String::new() };
@@ -2783,11 +2803,11 @@ impl Interp<'_> {
                             );
                         }
                     }
-                    return Some((n, v, target));
+                    return Some((n, v, target, PackageOrigin::Redirect));
                 }
             }
         }
-        let mut cand: Option<(String, String, String)> = None;
+        let mut cand: Option<(String, String, String, PackageOrigin)> = None;
         if let Some(path) = &decl.path {
             let target = join(&base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec))), path);
             let mut reason = format!("path={path:?} for {kind} {} cannot be read", decl.name);
@@ -2809,7 +2829,7 @@ impl Interp<'_> {
                                 );
                             }
                         }
-                        cand = Some((n, v, target));
+                        cand = Some((n, v, target, PackageOrigin::PathAttr));
                     }
                 } else {
                     self.diag_in(Severity::Error, codes::PACKAGE_PATH_NOT_PACKAGE,
@@ -2839,7 +2859,7 @@ impl Interp<'_> {
             };
             if let Some(want) = &decl.version {
                 if let Some(c) = same.iter().find(|c| package_version_cmp(&c.1, want).is_eq()) {
-                    cand = Some(c.clone());
+                    cand = Some((c.0.clone(), c.1.clone(), c.2.clone(), PackageOrigin::Search));
                 } else {
                     let mut newer: Vec<&(String, String, String)> = same
                         .iter()
@@ -2853,7 +2873,7 @@ impl Interp<'_> {
                             Some(loc.clone()),
                             &pkg,
                         );
-                        cand = Some((*c).clone());
+                        cand = Some((c.0.clone(), c.1.clone(), c.2.clone(), PackageOrigin::Search));
                     }
                 }
             } else if let Some(c) = same
@@ -2872,7 +2892,7 @@ impl Interp<'_> {
                     Some(loc.clone()),
                     &pkg,
                 );
-                cand = Some(c.clone());
+                cand = Some((c.0.clone(), c.1.clone(), c.2.clone(), PackageOrigin::Search));
             }
         }
         if cand.is_none() {

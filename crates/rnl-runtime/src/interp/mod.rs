@@ -368,6 +368,9 @@ pub struct Interp<'p> {
     /// The packages read, by name and version, the version in its numeric form
     /// ([`unit::package_cache_key`], 16.2).
     pub(crate) packages: HashMap<(String, String), UnitId>,
+    /// How each cached package unit was resolved (for enforcing Format 3 contextual conflict checks
+    /// without changing RNL 0.4 `path=` caching semantics).
+    pub(crate) package_origins: HashMap<UnitId, unit::PackageOrigin>,
     #[allow(clippy::type_complexity)]
     pub(crate) pkg_files: HashMap<(String, String), Vec<(String, String, String)>>,
     pub(crate) pkg_headers: HashMap<String, Option<(String, String)>>,
@@ -650,6 +653,7 @@ impl<'p> Interp<'p> {
             pkg_sources: Vec::new(),
             package_files: Vec::new(),
             packages: HashMap::new(),
+            package_origins: HashMap::new(),
             pkg_files: HashMap::new(),
             pkg_headers: HashMap::new(),
             path_headers: HashMap::new(),
