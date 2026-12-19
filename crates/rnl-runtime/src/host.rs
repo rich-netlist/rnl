@@ -291,6 +291,16 @@ pub struct Dialect {
     pub ground_aliases: Vec<String>,
 }
 
+/// File-scoped (`from: Some(...)`) binding lookup tables, heap-allocated only when present so
+/// `HostDocument` stays small on the stack for builds without file-scoped bindings.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct ScopedBindings {
+    exact: HashMap<(String, String), usize>,
+    folded: HashMap<(String, String), Vec<usize>>,
+    level_path_keys: Vec<String>,
+    display_path_keys: HashMap<String, String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostDocument {
     /// levels[0] is the main file level.
@@ -353,14 +363,8 @@ pub struct HostDocument {
     /// its name as written, and of those of each name in lower case, in order.
     bound_exact: HashMap<String, usize>,
     bound_folded: HashMap<String, Vec<usize>>,
-    /// The index in [`HostDocument::interfaces`] of each file-scoped (`from: Some(path)`) binding,
-    /// keyed by `(normalized_path_key, name)` (exact and lower-case).
-    bound_scoped_exact: HashMap<(String, String), usize>,
-    bound_scoped_folded: HashMap<(String, String), Vec<usize>>,
-    /// Normalized provider path keys of each level's `path`, computed when [`Self::bind_for`] runs.
-    level_path_keys: Vec<String>,
-    /// Mapping from `Level::file` (display name) to its provider path key, for instances without a `file_level`.
-    display_path_keys: HashMap<String, String>,
+    /// File-scoped (`from: Some(path)`) binding indices, boxed to keep `HostDocument` small.
+    scoped_bindings: Option<Box<ScopedBindings>>,
 }
 
 impl HostDocument {
@@ -386,10 +390,7 @@ impl HostDocument {
             interfaces: Vec::new(),
             bound_exact: HashMap::new(),
             bound_folded: HashMap::new(),
-            bound_scoped_exact: HashMap::new(),
-            bound_scoped_folded: HashMap::new(),
-            level_path_keys: Vec::new(),
-            display_path_keys: HashMap::new(),
+            scoped_bindings: None,
         }
     }
 
@@ -405,26 +406,37 @@ impl HostDocument {
         self.bind_with_keys(interfaces, |p| files.path_key(&crate::source::normalize(&p.replace('\\', "/"))));
     }
 
+    #[inline(never)]
     fn bind_with_keys(&mut self, interfaces: Vec<Interface>, key: impl Fn(&str) -> String) {
         self.bound_exact.clear();
         self.bound_folded.clear();
-        self.bound_scoped_exact.clear();
-        self.bound_scoped_folded.clear();
-        self.level_path_keys = self.levels.iter().map(|lv| key(&lv.path)).collect();
-        self.display_path_keys.clear();
-        for (lv, path_key) in self.levels.iter().zip(&self.level_path_keys) {
-            self.display_path_keys.entry(lv.file.clone()).or_insert_with(|| path_key.clone());
-        }
+        let has_scoped = interfaces.iter().any(|i| i.binding.from.is_some());
+        let mut scoped = if has_scoped {
+            let level_path_keys: Vec<String> = self.levels.iter().map(|lv| key(&lv.path)).collect();
+            let mut display_path_keys = HashMap::new();
+            for (lv, path_key) in self.levels.iter().zip(&level_path_keys) {
+                display_path_keys.entry(lv.file.clone()).or_insert_with(|| path_key.clone());
+            }
+            Some(Box::new(ScopedBindings {
+                exact: HashMap::new(),
+                folded: HashMap::new(),
+                level_path_keys,
+                display_path_keys,
+            }))
+        } else {
+            None
+        };
         for (k, interface) in interfaces.iter().enumerate() {
             let name = &interface.binding.name;
             if let Some(from) = &interface.binding.from {
+                let scoped = scoped.as_deref_mut().expect("scoped allocated when any binding has from");
                 let from_key = key(from);
                 let exact_key = (from_key.clone(), name.clone());
-                if self.bound_scoped_exact.contains_key(&exact_key) {
+                if scoped.exact.contains_key(&exact_key) {
                     continue;
                 }
-                self.bound_scoped_exact.insert(exact_key, k);
-                self.bound_scoped_folded.entry((from_key, name.to_ascii_lowercase())).or_default().push(k);
+                scoped.exact.insert(exact_key, k);
+                scoped.folded.entry((from_key, name.to_ascii_lowercase())).or_default().push(k);
             } else {
                 if self.bound_exact.contains_key(name) {
                     continue;
@@ -433,6 +445,7 @@ impl HostDocument {
                 self.bound_folded.entry(name.to_ascii_lowercase()).or_default().push(k);
             }
         }
+        self.scoped_bindings = scoped;
         self.interfaces = interfaces;
     }
 
@@ -455,11 +468,11 @@ impl HostDocument {
         }
         let name = inst.model.as_deref()?;
         let case_sensitive = self.rules(&inst.file).case_sensitive && inst.case_sensitive;
-        if !self.bound_scoped_exact.is_empty() {
+        if let Some(scoped) = self.scoped_bindings.as_deref() {
             let file_key = self
                 .file_level_of(inst)
-                .and_then(|fl| self.level_path_keys.get(fl))
-                .or_else(|| self.display_path_keys.get(&inst.file))
+                .and_then(|fl| scoped.level_path_keys.get(fl))
+                .or_else(|| scoped.display_path_keys.get(&inst.file))
                 .map(String::as_str);
             let fallback_key;
             let file_key = match file_key {
@@ -469,14 +482,12 @@ impl HostDocument {
                     fallback_key.as_str()
                 }
             };
-            if let Some(&k) = self.bound_scoped_exact.get(&(file_key.to_string(), name.to_string())) {
+            if let Some(&k) = scoped.exact.get(&(file_key.to_string(), name.to_string())) {
                 return Some(k);
             }
             if !case_sensitive {
-                if let Some(&k) = self
-                    .bound_scoped_folded
-                    .get(&(file_key.to_string(), name.to_ascii_lowercase()))
-                    .and_then(|ks| ks.first())
+                if let Some(&k) =
+                    scoped.folded.get(&(file_key.to_string(), name.to_ascii_lowercase())).and_then(|ks| ks.first())
                 {
                     return Some(k);
                 }

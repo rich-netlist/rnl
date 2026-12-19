@@ -2629,6 +2629,7 @@ impl Interp<'_> {
     /// document-wide uniqueness when contextual resolution (package redirects or differing
     /// per-file package PATH searches) resolves the same `(name, normalized_version)` to a
     /// different path with different content.
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn load_or_check_package_conflict(
         &mut self,
@@ -2722,6 +2723,90 @@ impl Interp<'_> {
     }
 
     #[inline(never)]
+    fn resolve_redirected_package_candidate(
+        &mut self,
+        decl: &UseDecl,
+        loc: Loc,
+        what: &str,
+        kind: &str,
+        pkg: &str,
+        raw_to: &str,
+    ) -> Option<(String, String, String, PackageOrigin)> {
+        let target = normalize(&raw_to.replace('\\', "/"));
+        let requested = decl.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default();
+        match self.path_header(&target) {
+            None => {
+                let reason = if self.provider.too_large(&target) {
+                    format!("cannot be read: {}", crate::source::too_large(crate::source::MOST_FILE_BYTES))
+                } else {
+                    "cannot be read".to_string()
+                };
+                self.diag_in(
+                    Severity::Error,
+                    codes::PACKAGE_REDIRECT_FAILED,
+                    format!(
+                        "{kind} {}{requested} redirected to {target}, which {reason}; this {what} fails without falling back to search (16.2)",
+                        decl.name
+                    ),
+                    Some(loc),
+                    pkg,
+                );
+                None
+            }
+            Some(None) => {
+                self.diag_in(
+                    Severity::Error,
+                    codes::PACKAGE_REDIRECT_FAILED,
+                    format!(
+                        "{kind} {}{requested} redirected to {target}, which has no valid PACKAGE declaration; this {what} fails without falling back to search (16.2)",
+                        decl.name
+                    ),
+                    Some(loc),
+                    pkg,
+                );
+                None
+            }
+            Some(Some((n, v))) => {
+                if n != decl.name || !version_ok(decl.version.as_deref(), &v) {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::PACKAGE_REDIRECT_FAILED,
+                        format!(
+                            "{kind} {}{requested} redirected to {target}, which declares {kind} {n} {v}; this {what} fails without falling back to search (16.2)",
+                            decl.name
+                        ),
+                        Some(loc),
+                        pkg,
+                    );
+                    return None;
+                }
+                self.diag_in(
+                    Severity::Hint,
+                    codes::PACKAGE_REDIRECTED,
+                    format!("{kind} {}{requested} redirected to {target}", decl.name),
+                    Some(loc.clone()),
+                    pkg,
+                );
+                if let Some(want) = &decl.version {
+                    if *want != v {
+                        self.diag_in(
+                            Severity::Warning,
+                            codes::PACKAGE_PATH_VERSION_DIFFERS,
+                            format!(
+                                "{target} is {kind} {} {v}, not {want}: a different version may draw differently (16.2)",
+                                decl.name
+                            ),
+                            Some(loc),
+                            pkg,
+                        );
+                    }
+                }
+                Some((n, v, target, PackageOrigin::Redirect))
+            }
+        }
+    }
+
+    #[inline(never)]
     fn find_package_candidate(
         &mut self,
         decl: &UseDecl,
@@ -2734,78 +2819,7 @@ impl Interp<'_> {
         let pkg = if what == "reference" { self.units[decl.unit].pkg_name.clone() } else { String::new() };
         let from = self.file_path(self.text_unit(decl.unit, decl.rec));
         if let Some(raw_to) = self.provider.redirect_package(&from, &decl.name, decl.version.as_deref()) {
-            let target = normalize(&raw_to.replace('\\', "/"));
-            let requested = decl.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default();
-            match self.path_header(&target) {
-                None => {
-                    let reason = if self.provider.too_large(&target) {
-                        format!("cannot be read: {}", crate::source::too_large(crate::source::MOST_FILE_BYTES))
-                    } else {
-                        "cannot be read".to_string()
-                    };
-                    self.diag_in(
-                        Severity::Error,
-                        codes::PACKAGE_REDIRECT_FAILED,
-                        format!(
-                            "{kind} {}{requested} redirected to {target}, which {reason}; this {what} fails without falling back to search (16.2)",
-                            decl.name
-                        ),
-                        Some(loc),
-                        &pkg,
-                    );
-                    return None;
-                }
-                Some(None) => {
-                    self.diag_in(
-                        Severity::Error,
-                        codes::PACKAGE_REDIRECT_FAILED,
-                        format!(
-                            "{kind} {}{requested} redirected to {target}, which has no valid PACKAGE declaration; this {what} fails without falling back to search (16.2)",
-                            decl.name
-                        ),
-                        Some(loc),
-                        &pkg,
-                    );
-                    return None;
-                }
-                Some(Some((n, v))) => {
-                    if n != decl.name || !version_ok(decl.version.as_deref(), &v) {
-                        self.diag_in(
-                            Severity::Error,
-                            codes::PACKAGE_REDIRECT_FAILED,
-                            format!(
-                                "{kind} {}{requested} redirected to {target}, which declares {kind} {n} {v}; this {what} fails without falling back to search (16.2)",
-                                decl.name
-                            ),
-                            Some(loc),
-                            &pkg,
-                        );
-                        return None;
-                    }
-                    self.diag_in(
-                        Severity::Hint,
-                        codes::PACKAGE_REDIRECTED,
-                        format!("{kind} {}{requested} redirected to {target}", decl.name),
-                        Some(loc.clone()),
-                        &pkg,
-                    );
-                    if let Some(want) = &decl.version {
-                        if *want != v {
-                            self.diag_in(
-                                Severity::Warning,
-                                codes::PACKAGE_PATH_VERSION_DIFFERS,
-                                format!(
-                                    "{target} is {kind} {} {v}, not {want}: a different version may draw differently (16.2)",
-                                    decl.name
-                                ),
-                                Some(loc),
-                                &pkg,
-                            );
-                        }
-                    }
-                    return Some((n, v, target, PackageOrigin::Redirect));
-                }
-            }
+            return self.resolve_redirected_package_candidate(decl, loc, what, kind, &pkg, &raw_to);
         }
         let mut cand: Option<(String, String, String, PackageOrigin)> = None;
         if let Some(path) = &decl.path {

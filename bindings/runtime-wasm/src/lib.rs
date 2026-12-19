@@ -822,6 +822,31 @@ fn parse_request(value: serde_json::Value) -> Result<Box<Request>, serde_json::E
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn open_workspace(
+    files: BTreeMap<String, String>,
+    pool: Vec<String>,
+    package_dirs: Vec<String>,
+    search_paths: Vec<String>,
+    auto_include: bool,
+    library_prefix: String,
+    library_edits: BTreeMap<String, String>,
+    formats: &BTreeMap<String, String>,
+) -> rnl_view::Opened {
+    let workspace = rnl_view::RequestFiles {
+        files,
+        pool,
+        package_dirs,
+        search_paths,
+        auto_include,
+        library_prefix,
+        library_edits,
+        ..Default::default()
+    };
+    LIBRARY.with(|index| workspace.open_kept(formats, &mut index.borrow_mut()))
+}
+
+#[inline(never)]
 fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Response> {
     let request = match parse_request(value) {
         Ok(r) => r,
@@ -841,17 +866,16 @@ fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Res
     }
     let request = *request;
     // the files as every build and solve of a frontend reads them, with the index of the Library kept between builds
-    let workspace = rnl_view::RequestFiles {
-        files: request.files,
-        pool: request.pool,
-        package_dirs: request.package_dirs,
-        search_paths: request.search_paths,
-        auto_include: request.auto_include,
-        library_prefix: request.library_prefix,
-        library_edits: request.library_edits,
-        ..Default::default()
-    };
-    let files = LIBRARY.with(|index| workspace.open_kept(&request.formats, &mut index.borrow_mut()));
+    let files = open_workspace(
+        request.files,
+        request.pool,
+        request.package_dirs,
+        request.search_paths,
+        request.auto_include,
+        request.library_prefix,
+        request.library_edits,
+        &request.formats,
+    );
     let options = Box::new(BuildOptions {
         dialect: request.dialect,
         formats: request.formats,

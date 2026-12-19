@@ -223,6 +223,7 @@ pub fn prefer_filename(paths: &mut [String], name: &str) {
 /// separators) and never falls back to relative or search-path lookup if its target cannot be
 /// read. Without a redirect, relative paths resolve against `provider.base_dir(from)` (falling
 /// back to `dirname(from)`), and bare filenames consult [`Provider::include_candidates_from`].
+#[inline(never)]
 pub fn resolve_include_with_context(
     provider: &dyn Provider,
     from: &str,

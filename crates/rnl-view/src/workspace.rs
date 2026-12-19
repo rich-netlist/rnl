@@ -186,6 +186,7 @@ impl RequestFiles {
         self.open_with(formats, Some(index))
     }
 
+    #[inline(never)]
     fn open_with(self, formats: &BTreeMap<String, String>, kept: Option<&mut LibraryIndex>) -> Opened {
         let files: BTreeMap<String, String> = self.files.into_iter().map(|(p, t)| (normalize(&p), t)).collect();
         let pool: Vec<String> = self.pool.iter().map(|p| normalize(p)).collect();
@@ -256,7 +257,7 @@ impl RequestFiles {
         pool_or_catalog.extend(catalog.keys().cloned());
 
         let mem = MemoryProvider { files, package_dirs: self.package_dirs, search_paths: self.search_paths };
-        let inner = ContextProvider {
+        let inner = Box::new(ContextProvider {
             files: mem,
             pool,
             base_dirs,
@@ -264,18 +265,18 @@ impl RequestFiles {
             scope_paths,
             include_redirects,
             package_redirects,
-        };
+        });
 
-        let mut fresh = LibraryIndex::default();
+        let mut fresh: Option<Box<LibraryIndex>> = None;
         let index = match kept {
             Some(index) => Some(index),
-            None => self.auto_include.then_some(&mut fresh),
+            None => self.auto_include.then(|| fresh.insert(Box::new(LibraryIndex::default())).as_mut()),
         };
         let lookup = index.map(|index| {
             // the index reads the pool by the paths without the prefix, as the formats set for them name them
             let canonical: Vec<String> =
                 to_index.iter().map(|p| p.strip_prefix(&prefix).unwrap_or(p).to_string()).collect();
-            let named = Prefixed { files: &inner, prefix: &prefix };
+            let named = Prefixed { files: inner.as_ref(), prefix: &prefix };
             let read = FilePool { files: &named, paths: &canonical };
             let set =
                 formats.iter().map(|(p, f)| (p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string(), f.clone()));
@@ -292,12 +293,8 @@ impl RequestFiles {
                 index.with_edits(&MemoryProvider { files: edits, ..MemoryProvider::default() }, &read)
             })
         });
-        let lookup = lookup.flatten().map(|index| Namespaced {
-            index,
-            prefix,
-            scope_subckt_paths,
-            file_subckt_paths,
-            pool_or_catalog,
+        let lookup = lookup.flatten().map(|index| {
+            Box::new(Namespaced { index, prefix, scope_subckt_paths, file_subckt_paths, pool_or_catalog })
         });
         Opened { inner, lookup }
     }
@@ -525,8 +522,8 @@ fn match_package_rule<'a>(
 
 /// A workspace as a build or a solve reads it ([`RequestFiles::open`]).
 pub struct Opened {
-    inner: ContextProvider,
-    lookup: Option<Namespaced>,
+    inner: Box<ContextProvider>,
+    lookup: Option<Box<Namespaced>>,
 }
 
 impl Provider for Opened {
@@ -561,7 +558,7 @@ impl Provider for Opened {
         self.inner.package_candidates_from(from, name)
     }
     fn auto_include(&self) -> Option<&dyn LibraryLookup> {
-        self.lookup.as_ref().map(|l| l as &dyn LibraryLookup)
+        self.lookup.as_deref().map(|l| l as &dyn LibraryLookup)
     }
     fn path_key(&self, path: &str) -> String {
         self.inner.path_key(path)
