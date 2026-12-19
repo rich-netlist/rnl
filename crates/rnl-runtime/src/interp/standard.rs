@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::diag::{codes, Sink};
 use crate::records::{package_lines, scan_run};
-use crate::source::{dirname, join, Provider};
+use crate::source::{dirname, join, normalize, Provider};
 use crate::syntax::{parse_record_features, ObjExpr, Value};
 
 use super::ctx::Ctx;
@@ -39,45 +39,51 @@ fn package(files: &dyn Provider, path: &str) -> Option<Package> {
     Some(Package { name, version, path: path.into(), text })
 }
 
-fn index(files: &dyn Provider) -> BTreeMap<String, Vec<String>> {
+fn index(files: &dyn Provider, root_from: &str) -> BTreeMap<String, Vec<String>> {
     let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut candidates: HashMap<String, Vec<Package>> = HashMap::new();
+    let mut candidates: HashMap<(String, String), Vec<Package>> = HashMap::new();
     let mut seen = HashSet::new();
     // Discover names by following the formal collection, without recognizing definition names.
-    let mut pending = vec![(STANDARD_PACKAGE.to_string(), None::<String>, None::<String>)];
-    while let Some((name, version, path)) = pending.pop() {
+    let mut pending = vec![(root_from.to_string(), STANDARD_PACKAGE.to_string(), None::<String>, None::<String>)];
+    while let Some((from, name, version, path)) = pending.pop() {
         if version.as_ref().is_some_and(|v| !valid_package_version(v)) {
             continue;
         }
-        // A missing path or an unsuitable declared name/version falls back to lookup;
-        // an existing file without a valid PACKAGE does not (16.2). Keep this inspection
-        // quiet, since these packages have not been requested by the document.
-        let by_name = path.as_ref().and_then(|path| files.read(path)).is_none_or(|text| {
-            scan_package_decl(&text)
-                .is_some_and(|(declared, have)| declared != name || !version_ok(version.as_deref(), &have))
-        });
-        let found = if by_name {
-            let choices = candidates.entry(name.clone()).or_insert_with(|| {
-                let mut choices = Vec::<Package>::new();
-                for path in files.package_candidates(&name) {
-                    if let Some(p) = package(files, &path).filter(|p| p.name == name) {
-                        // The first copy of a version wins, as in normal package lookup.
-                        if !choices.iter().any(|before| package_version_cmp(&before.version, &p.version).is_eq()) {
-                            choices.push(p);
+        let found = if let Some(redir) = files.redirect_package(&from, &name, version.as_deref()) {
+            let target = normalize(&redir.replace('\\', "/"));
+            package(files, &target).filter(|p| p.name == name && version_ok(version.as_deref(), &p.version))
+        } else {
+            // A missing path or an unsuitable declared name/version falls back to lookup;
+            // an existing file without a valid PACKAGE does not (16.2). Keep this inspection
+            // quiet, since these packages have not been requested by the document.
+            let by_name = path.as_ref().and_then(|path| files.read(path)).is_none_or(|text| {
+                scan_package_decl(&text)
+                    .is_some_and(|(declared, have)| declared != name || !version_ok(version.as_deref(), &have))
+            });
+            if by_name {
+                let cache_key = (files.path_key(&from), name.clone());
+                let choices = candidates.entry(cache_key).or_insert_with(|| {
+                    let mut choices = Vec::<Package>::new();
+                    for path in files.package_candidates_from(&from, &name) {
+                        if let Some(p) = package(files, &path).filter(|p| p.name == name) {
+                            // The first copy of a version wins, as in normal package lookup.
+                            if !choices.iter().any(|before| package_version_cmp(&before.version, &p.version).is_eq()) {
+                                choices.push(p);
+                            }
                         }
                     }
+                    choices
+                });
+                let compatible = choices.iter().filter(|p| version_ok(version.as_deref(), &p.version));
+                if version.is_some() {
+                    compatible.min_by(|a, b| package_version_cmp(&a.version, &b.version)).cloned()
+                } else {
+                    compatible.max_by(|a, b| package_version_cmp(&a.version, &b.version)).cloned()
                 }
-                choices
-            });
-            let compatible = choices.iter().filter(|p| version_ok(version.as_deref(), &p.version));
-            if version.is_some() {
-                compatible.min_by(|a, b| package_version_cmp(&a.version, &b.version)).cloned()
             } else {
-                compatible.max_by(|a, b| package_version_cmp(&a.version, &b.version)).cloned()
+                path.and_then(|path| package(files, &path))
+                    .filter(|p| p.name == name && version_ok(version.as_deref(), &p.version))
             }
-        } else {
-            path.and_then(|path| package(files, &path))
-                .filter(|p| p.name == name && version_ok(version.as_deref(), &p.version))
         };
         let Some(p) = found else { continue };
         if !seen.insert(p.path.clone()) {
@@ -113,7 +119,13 @@ fn index(files: &dyn Provider) -> BTreeMap<String, Vec<String>> {
                             names.entry(binding.name.clone()).or_default().push(name.clone());
                         }
                     } else {
-                        pending.push((name, text("version"), text("path").map(|path| join(&dirname(&p.path), &path))));
+                        let dir = files.base_dir(&p.path).unwrap_or_else(|| dirname(&p.path));
+                        pending.push((
+                            p.path.clone(),
+                            name,
+                            text("version"),
+                            text("path").map(|path| join(&dir, &path)),
+                        ));
                     }
                 } else if kind.is_none() || kind == Some(&Value::Str("authored".into())) {
                     for binding in member.binds.iter().filter(|b| b.prefix == '$') {
@@ -136,7 +148,8 @@ impl Interp<'_> {
             return;
         }
         if self.standard_hints.names.is_none() {
-            self.standard_hints.names = Some(index(self.provider));
+            let root = self.checking_path.clone().unwrap_or_else(|| self.doc.levels[0].path.clone());
+            self.standard_hints.names = Some(index(self.provider, &root));
         }
         let Some(packages) = self.standard_hints.names.as_ref().and_then(|names| names.get(name)).cloned() else {
             return;

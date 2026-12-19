@@ -115,10 +115,9 @@ impl Interp<'_> {
                 self.tell_bound_symbol(&written, &binding.name, &why, at);
                 continue;
             };
-            let key = self.doc.key(&binding.name);
             let block =
                 super::scene::BlockSymbol { pos: pos(&[-1, k as i64]), symbol, name: Some(format!("${}", b.name)) };
-            self.block_symbols.entry(key).or_default().insert(b.key(), block);
+            self.bound_block_symbols.insert(k, block);
         }
     }
 

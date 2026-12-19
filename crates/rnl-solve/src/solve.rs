@@ -388,6 +388,28 @@ impl Provider for Noting<'_> {
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.files.include_candidates(name)
     }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.files.base_dir(from)
+    }
+    fn redirect_include(
+        &self,
+        from: &str,
+        target: &str,
+        section: Option<&str>,
+    ) -> Option<rnl_runtime::source::RedirectedInclude> {
+        self.files.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.include_candidates_from(from, name)
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.files.redirect_package(from, name, version)
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let paths = self.files.package_candidates_from(from, name);
+        self.package_candidates.borrow_mut().extend(paths.iter().map(|path| normalize(path)));
+        paths
+    }
 }
 
 /// Reads `file` as a solver reads it, solves every drawing level, or the one `options.level`

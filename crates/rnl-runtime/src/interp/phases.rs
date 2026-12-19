@@ -329,7 +329,13 @@ impl Interp<'_> {
             if let ObjData::Inst { .. } = self.o(base) {
                 let inst = self.inst_of(base).clone();
                 if inst.is_subckt {
-                    if let Some(m) = &inst.model {
+                    if let Some(k) = self.doc.bound_of(&inst) {
+                        if let Some(block) = self.bound_block_symbols.get(&k) {
+                            let mut pp = vec![PosElem::Int(1)];
+                            pp.extend(block.pos.iter().cloned());
+                            other.push((pp, block.symbol, None, block.name.clone()));
+                        }
+                    } else if let Some(m) = &inst.model {
                         // the subcircuit it names, by the rules of its file; its blocks by its name
                         let key = match self.doc.subckt_of(&inst) {
                             Some(sub) => self.doc.level_key(sub),

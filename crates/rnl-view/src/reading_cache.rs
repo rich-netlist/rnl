@@ -27,7 +27,7 @@ use std::hash::{Hash, Hasher};
 
 use rnl_runtime::diag::Sink;
 use rnl_runtime::host::HostDocument;
-use rnl_runtime::source::{LibraryDefinition, LibraryLookup, Provider};
+use rnl_runtime::source::{LibraryDefinition, LibraryLookup, Provider, RedirectedInclude};
 
 /// What reading a document gives, kept between calls on one document ([`crate::outline_cached`],
 /// [`crate::build_file_cached`]). It keeps one document: a call with another entry, or other
@@ -162,6 +162,7 @@ pub(crate) struct HostKey {
     pub dialect: Option<String>,
     pub formats: BTreeMap<String, String>,
     pub bindings: Vec<rnl_runtime::host::Binding>,
+    pub leaves: Vec<String>,
 }
 
 /// A host document kept, with the questions its reading asked and their answers.
@@ -178,11 +179,17 @@ pub(crate) enum Asked {
     Read(String, Option<String>),
     TooLarge(String, bool),
     PathKey(String, String),
+    BaseDir(String, Option<String>),
+    RedirectInclude(String, String, Option<String>, Option<RedirectedInclude>),
+    RedirectPackage(String, String, Option<String>, Option<String>),
     PackageFiles(Vec<String>),
     PackageCandidates(String, Vec<String>),
+    PackageCandidatesFrom(String, String, Vec<String>),
     IncludeCandidates(String, Vec<String>),
+    IncludeCandidatesFrom(String, String, Vec<String>),
     AutoInclude(bool),
     LibraryCandidates(String, bool, Vec<LibraryDefinition>),
+    LibraryCandidatesFrom(String, String, bool, Vec<LibraryDefinition>),
     LibraryDefinitions(String, Vec<LibraryDefinition>),
 }
 
@@ -198,11 +205,21 @@ impl Hash for Asked {
             Asked::Read(path, text) => (path, text).hash(h),
             Asked::TooLarge(path, large) => (path, large).hash(h),
             Asked::PathKey(path, key) => (path, key).hash(h),
+            Asked::BaseDir(from, dir) => (from, dir).hash(h),
+            Asked::RedirectInclude(from, target, section, redir) => (from, target, section, redir).hash(h),
+            Asked::RedirectPackage(from, name, version, to) => (from, name, version, to).hash(h),
             Asked::PackageFiles(found) => found.hash(h),
             Asked::PackageCandidates(name, found) | Asked::IncludeCandidates(name, found) => (name, found).hash(h),
+            Asked::PackageCandidatesFrom(from, name, found) | Asked::IncludeCandidatesFrom(from, name, found) => {
+                (from, name, found).hash(h)
+            }
             Asked::AutoInclude(some) => some.hash(h),
             Asked::LibraryCandidates(name, case_sensitive, found) => {
                 (name, case_sensitive).hash(h);
+                definitions(found, h);
+            }
+            Asked::LibraryCandidatesFrom(from, name, case_sensitive, found) => {
+                (from, name, case_sensitive).hash(h);
                 definitions(found, h);
             }
             Asked::LibraryDefinitions(path, found) => {
@@ -220,14 +237,39 @@ impl Asked {
             Asked::Read(path, _) => Asked::Read(path.clone(), files.read(path)),
             Asked::TooLarge(path, _) => Asked::TooLarge(path.clone(), files.too_large(path)),
             Asked::PathKey(path, _) => Asked::PathKey(path.clone(), files.path_key(path)),
+            Asked::BaseDir(from, _) => Asked::BaseDir(from.clone(), files.base_dir(from)),
+            Asked::RedirectInclude(from, target, section, _) => Asked::RedirectInclude(
+                from.clone(),
+                target.clone(),
+                section.clone(),
+                files.redirect_include(from, target, section.as_deref()),
+            ),
+            Asked::RedirectPackage(from, name, version, _) => Asked::RedirectPackage(
+                from.clone(),
+                name.clone(),
+                version.clone(),
+                files.redirect_package(from, name, version.as_deref()),
+            ),
             Asked::PackageFiles(_) => Asked::PackageFiles(files.package_files()),
             Asked::PackageCandidates(name, _) => Asked::PackageCandidates(name.clone(), files.package_candidates(name)),
+            Asked::PackageCandidatesFrom(from, name, _) => {
+                Asked::PackageCandidatesFrom(from.clone(), name.clone(), files.package_candidates_from(from, name))
+            }
             Asked::IncludeCandidates(name, _) => Asked::IncludeCandidates(name.clone(), files.include_candidates(name)),
+            Asked::IncludeCandidatesFrom(from, name, _) => {
+                Asked::IncludeCandidatesFrom(from.clone(), name.clone(), files.include_candidates_from(from, name))
+            }
             Asked::AutoInclude(_) => Asked::AutoInclude(files.auto_include().is_some()),
             Asked::LibraryCandidates(name, case_sensitive, _) => Asked::LibraryCandidates(
                 name.clone(),
                 *case_sensitive,
                 files.auto_include().map_or_else(Vec::new, |l| l.candidates(name, *case_sensitive)),
+            ),
+            Asked::LibraryCandidatesFrom(from, name, case_sensitive, _) => Asked::LibraryCandidatesFrom(
+                from.clone(),
+                name.clone(),
+                *case_sensitive,
+                files.auto_include().map_or_else(Vec::new, |l| l.candidates_from(from, name, *case_sensitive)),
             ),
             Asked::LibraryDefinitions(path, _) => Asked::LibraryDefinitions(
                 path.clone(),
@@ -280,6 +322,41 @@ impl Provider for Noting<'_> {
         self.asked.borrow_mut().push(Asked::IncludeCandidates(name.to_string(), found.clone()));
         found
     }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        let dir = self.files.base_dir(from);
+        self.asked.borrow_mut().push(Asked::BaseDir(from.to_string(), dir.clone()));
+        dir
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        let redir = self.files.redirect_include(from, target, section);
+        self.asked.borrow_mut().push(Asked::RedirectInclude(
+            from.to_string(),
+            target.to_string(),
+            section.map(String::from),
+            redir.clone(),
+        ));
+        redir
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let found = self.files.include_candidates_from(from, name);
+        self.asked.borrow_mut().push(Asked::IncludeCandidatesFrom(from.to_string(), name.to_string(), found.clone()));
+        found
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        let to = self.files.redirect_package(from, name, version);
+        self.asked.borrow_mut().push(Asked::RedirectPackage(
+            from.to_string(),
+            name.to_string(),
+            version.map(String::from),
+            to.clone(),
+        ));
+        to
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let found = self.files.package_candidates_from(from, name);
+        self.asked.borrow_mut().push(Asked::PackageCandidatesFrom(from.to_string(), name.to_string(), found.clone()));
+        found
+    }
     fn auto_include(&self) -> Option<&dyn LibraryLookup> {
         self.asked.borrow_mut().push(Asked::AutoInclude(self.library.is_some()));
         self.library.as_ref().map(|l| l as &dyn LibraryLookup)
@@ -290,6 +367,16 @@ impl LibraryLookup for NotingLibrary<'_> {
     fn candidates(&self, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition> {
         let found = self.library.candidates(name, case_sensitive);
         self.asked.borrow_mut().push(Asked::LibraryCandidates(name.to_string(), case_sensitive, found.clone()));
+        found
+    }
+    fn candidates_from(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition> {
+        let found = self.library.candidates_from(from, name, case_sensitive);
+        self.asked.borrow_mut().push(Asked::LibraryCandidatesFrom(
+            from.to_string(),
+            name.to_string(),
+            case_sensitive,
+            found.clone(),
+        ));
         found
     }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {

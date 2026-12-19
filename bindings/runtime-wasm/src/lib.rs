@@ -849,6 +849,7 @@ fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Res
         auto_include: request.auto_include,
         library_prefix: request.library_prefix,
         library_edits: request.library_edits,
+        ..Default::default()
     };
     let files = LIBRARY.with(|index| workspace.open_kept(&request.formats, &mut index.borrow_mut()));
     let options = Box::new(BuildOptions {

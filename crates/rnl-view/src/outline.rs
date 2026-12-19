@@ -6,10 +6,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rnl_runtime::diag::{Diag, Sink};
 use rnl_runtime::host::{dialect_key, file_name, package, HostDocument, LevelKind, Record};
-use rnl_runtime::interp::unit::{header_packages, is_package_named, is_read_version, package_paths, PackagePath};
+use rnl_runtime::interp::unit::{header_packages, is_package_ref_named, is_read_version, package_refs, PackageRef};
 use rnl_runtime::numbering::{hex, sha256};
 use rnl_runtime::records::{package_lines, scan_run};
-use rnl_runtime::source::{dirname, join, relative_to, Provider};
+use rnl_runtime::source::{dirname, join, normalize, relative_to, Provider};
 use rnl_runtime::syntax::{parse_record_head, Value};
 use serde::Serialize;
 
@@ -284,52 +284,52 @@ pub(crate) fn outline(
     }
 }
 
-/// Read the package files that the records of `doc` name by path, as the reading reads them first
-/// (16.2, 16.5): joined to the directory of the file that holds the record. Of each that is the
-/// package it names, the packages its header record names by path are read in turn, joined to its
-/// own directory. A file `files` does not have is then among the missing files of the outline,
-/// before any RNL is interpreted. Only records that write USE-PACKAGE or USE-ALIASES are parsed,
-/// and only those of a file whose language version, of `versions`, the reading reads: no RNL of
-/// the others is interpreted (16.1).
+/// Read the package files that the records of `doc` name by redirect or `path=`, as the reading
+/// reads them first (16.2, 16.5): redirects take priority over `path=`, and `path=` is joined to
+/// `files.base_dir(from)` (or `dirname(from)`). Of each that is the package it names, the packages
+/// its header record names by redirect or `path=` are read in turn. A file `files` does not have
+/// is then among the missing files of the outline, before any RNL is interpreted. Only records
+/// that write USE-PACKAGE or USE-ALIASES are parsed, and only those of a file whose language
+/// version, of `versions`, the reading reads: no RNL of the others is interpreted (16.1).
 pub(crate) fn read_named_packages(doc: &HostDocument, versions: &[Option<String>], files: &dyn Provider) {
-    let mut named: Vec<(String, PackagePath)> = Vec::new();
+    let mut named: Vec<(String, PackageRef)> = Vec::new();
     for (k, lv) in doc.levels.iter().enumerate() {
         let read = versions.get(file_level(doc, k)).and_then(Option::as_deref).is_none_or(is_read_version);
         if !read {
             continue;
         }
-        let mut dir = None;
+        let mut from = None;
         for rec in lv.records.iter().filter(|r| r.text.contains("USE-PACKAGE") || r.text.contains("USE-ALIASES")) {
-            let dir = dir.get_or_insert_with(|| file_dir(doc, k));
-            named.extend(package_paths(&rec.text).into_iter().map(|p| (dir.clone(), p)));
+            let from = from.get_or_insert_with(|| doc.levels[file_level(doc, k)].path.clone());
+            named.extend(package_refs(&rec.text).into_iter().map(|p| (from.clone(), p)));
         }
     }
     let mut seen: HashSet<(String, String, Option<String>)> = HashSet::new();
     let mut at = 0;
     while at < named.len() {
-        let (dir, package) = named[at].clone();
+        let (from, package) = named[at].clone();
         at += 1;
-        let target = join(&dir, &package.path);
+        let target = if let Some(redir) = files.redirect_package(&from, &package.name, package.version.as_deref()) {
+            normalize(&redir.replace('\\', "/"))
+        } else if let Some(path) = &package.path {
+            let dir = files.base_dir(&from).unwrap_or_else(|| dirname(&from));
+            join(&dir, path)
+        } else {
+            continue;
+        };
         if !seen.insert((target.clone(), package.name.clone(), package.version.clone())) {
             continue;
         }
         let Some(text) = files.read(&target) else { continue };
-        if !is_package_named(&text, &package) {
+        if !is_package_ref_named(&text, &package.name, package.version.as_deref()) {
             continue;
         }
         // a package file names the packages it refers to in its header record, its first (16.2)
         let records = scan_run(&package_lines(&text), &target, &mut Sink::new());
         if let Some(head) = records.first().filter(|r| is_header(&r.text)) {
-            let dir = dirname(&target);
-            named.extend(package_paths(&head.text).into_iter().map(|p| (dir.clone(), p)));
+            named.extend(package_refs(&head.text).into_iter().map(|p| (target.clone(), p)));
         }
     }
-}
-
-/// The directory of the file a level's records are read in, as the reading joins a path to it: of
-/// the file level that holds the level ([`file_level`]).
-fn file_dir(doc: &HostDocument, level: usize) -> String {
-    dirname(&doc.levels[file_level(doc, level)].path)
 }
 
 /// The file level that holds a level, itself when it is one; else the main file's.

@@ -429,6 +429,11 @@ pub struct Child {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub bound: Option<BoundTo>,
+    /// Ordered multi-version binding candidates when a subcircuit redirect lists more than one
+    /// target; left out otherwise. The first entry is the active primary binding ([`Self::bound`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<BoundTo>>", optional))]
+    pub bound_candidates: Vec<BoundTo>,
 }
 
 /// The subcircuit of another file that an instance's name is bound to ([`Child::bound`]).
@@ -439,13 +444,48 @@ pub struct BoundTo {
     pub entry: String,
     /// The subcircuit, as the binding names it.
     pub definition: String,
+    /// Optional RNL package file providing the block symbol for this target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub symbol: Option<String>,
+    /// Optional display label for disambiguating multi-version choices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub label: Option<String>,
 }
 
 impl BoundTo {
     /// What the binding of an instance gives, when its name is bound.
     pub(crate) fn of(doc: &rnl_runtime::host::HostDocument, inst: &rnl_runtime::host::Instance) -> Option<BoundTo> {
         let b = &doc.interfaces[doc.bound_of(inst)?].binding;
-        Some(BoundTo { entry: b.entry.clone(), definition: b.definition.clone() })
+        Some(BoundTo {
+            entry: b.entry.clone(),
+            definition: b.definition.clone(),
+            symbol: b.symbol.clone(),
+            label: b.label.clone(),
+        })
+    }
+
+    /// Ordered multi-version binding candidates for `inst` when its binding offers more than one
+    /// target; empty otherwise.
+    pub(crate) fn candidates_of(
+        doc: &rnl_runtime::host::HostDocument,
+        inst: &rnl_runtime::host::Instance,
+    ) -> Vec<BoundTo> {
+        let Some(k) = doc.bound_of(inst) else { return Vec::new() };
+        let b = &doc.interfaces[k].binding;
+        if b.candidates.len() < 2 {
+            return Vec::new();
+        }
+        b.candidates
+            .iter()
+            .map(|c| BoundTo {
+                entry: c.entry.clone(),
+                definition: c.definition.clone(),
+                symbol: c.symbol.clone(),
+                label: c.label.clone(),
+            })
+            .collect()
     }
 }
 
@@ -835,6 +875,7 @@ pub(crate) fn document(
                     params: actuals,
                     effective,
                     bound: BoundTo::of(&r.doc, i),
+                    bound_candidates: BoundTo::candidates_of(&r.doc, i),
                 }
             })
             .collect();

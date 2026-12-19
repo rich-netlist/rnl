@@ -37,6 +37,19 @@ pub enum LevelKind {
     Package,
 }
 
+/// One target candidate of a multi-version subcircuit [`Binding`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub struct BindingCandidate {
+    /// The file that defines `definition`.
+    pub entry: String,
+    /// The subcircuit of `entry` that the bound name stands for.
+    pub definition: String,
+    /// Optional RNL package file providing the block symbol for this candidate.
+    pub symbol: Option<String>,
+    /// Optional display label for disambiguating multi-version choices.
+    pub label: Option<String>,
+}
+
 /// A name that the instances of a build name, bound to a subcircuit of another file: a library
 /// read in place, one unit at a time. The instances of the build's own files that name `name`
 /// take the ports of `definition`, as the file `entry` defines it, and are drawn with `symbol`
@@ -46,12 +59,21 @@ pub enum LevelKind {
 pub struct Binding {
     /// The name as the instances write it, compared as each instance's file compares names.
     pub name: String,
+    /// Optional source file path this binding applies to; `None` applies document-wide
+    /// (for Format 2 unit-level `uses` and scope-level `redirects.subckt`).
+    pub from: Option<String>,
     /// The file that defines `definition`, read for its ports alone ([`Interface`]).
     pub entry: String,
     /// The subcircuit of `entry` that `name` stands for.
     pub definition: String,
     /// The RNL package file that the bound instances are drawn with.
     pub symbol: Option<String>,
+    /// Optional display label for the primary target.
+    pub label: Option<String>,
+    /// Ordered multi-version candidates when a subcircuit redirect lists more than one target.
+    /// Empty for single-target bindings; when non-empty, the first entry matches this binding's
+    /// primary target (`entry`, `definition`, `symbol`, `label`).
+    pub candidates: Vec<BindingCandidate>,
 }
 
 /// What a [`Binding`] gives its instances: the ports and the parameters of its definition, as
@@ -327,10 +349,18 @@ pub struct HostDocument {
     pub library_candidates: Vec<(String, bool, Vec<crate::source::LibraryDefinition>)>,
     /// The interfaces of the bindings of the build, in their order ([`HostDocument::bind`]).
     pub interfaces: Vec<Interface>,
-    /// The index in [`HostDocument::interfaces`] of each binding by its name as written, and of
-    /// those of each name in lower case, in order.
+    /// The index in [`HostDocument::interfaces`] of each document-wide (`from: None`) binding by
+    /// its name as written, and of those of each name in lower case, in order.
     bound_exact: HashMap<String, usize>,
     bound_folded: HashMap<String, Vec<usize>>,
+    /// The index in [`HostDocument::interfaces`] of each file-scoped (`from: Some(path)`) binding,
+    /// keyed by `(normalized_path_key, name)` (exact and lower-case).
+    bound_scoped_exact: HashMap<(String, String), usize>,
+    bound_scoped_folded: HashMap<(String, String), Vec<usize>>,
+    /// Normalized provider path keys of each level's `path`, computed when [`Self::bind_for`] runs.
+    level_path_keys: Vec<String>,
+    /// Mapping from `Level::file` (display name) to its provider path key, for instances without a `file_level`.
+    display_path_keys: HashMap<String, String>,
 }
 
 impl HostDocument {
@@ -356,37 +386,106 @@ impl HostDocument {
             interfaces: Vec::new(),
             bound_exact: HashMap::new(),
             bound_folded: HashMap::new(),
+            bound_scoped_exact: HashMap::new(),
+            bound_scoped_folded: HashMap::new(),
+            level_path_keys: Vec::new(),
+            display_path_keys: HashMap::new(),
         }
     }
 
     /// Bind names to the interfaces of other files ([`Binding`]): a later binding of a name
-    /// written the same way is not taken.
+    /// written the same way in the same scope is not taken.
     pub fn bind(&mut self, interfaces: Vec<Interface>) {
+        self.bind_with_keys(interfaces, |p| crate::source::normalize(&p.replace('\\', "/")));
+    }
+
+    /// [`HostDocument::bind`], normalizing file scopes with `files.path_key` so platform path
+    /// casing matches across `Binding::from` and `Level::path`.
+    pub fn bind_for(&mut self, interfaces: Vec<Interface>, files: &dyn crate::source::Provider) {
+        self.bind_with_keys(interfaces, |p| files.path_key(&crate::source::normalize(&p.replace('\\', "/"))));
+    }
+
+    fn bind_with_keys(&mut self, interfaces: Vec<Interface>, key: impl Fn(&str) -> String) {
         self.bound_exact.clear();
         self.bound_folded.clear();
+        self.bound_scoped_exact.clear();
+        self.bound_scoped_folded.clear();
+        self.level_path_keys = self.levels.iter().map(|lv| key(&lv.path)).collect();
+        self.display_path_keys.clear();
+        for (lv, path_key) in self.levels.iter().zip(&self.level_path_keys) {
+            self.display_path_keys.entry(lv.file.clone()).or_insert_with(|| path_key.clone());
+        }
         for (k, interface) in interfaces.iter().enumerate() {
             let name = &interface.binding.name;
-            if self.bound_exact.contains_key(name) {
-                continue;
+            if let Some(from) = &interface.binding.from {
+                let from_key = key(from);
+                let exact_key = (from_key.clone(), name.clone());
+                if self.bound_scoped_exact.contains_key(&exact_key) {
+                    continue;
+                }
+                self.bound_scoped_exact.insert(exact_key, k);
+                self.bound_scoped_folded.entry((from_key, name.to_ascii_lowercase())).or_default().push(k);
+            } else {
+                if self.bound_exact.contains_key(name) {
+                    continue;
+                }
+                self.bound_exact.insert(name.clone(), k);
+                self.bound_folded.entry(name.to_ascii_lowercase()).or_default().push(k);
             }
-            self.bound_exact.insert(name.clone(), k);
-            self.bound_folded.entry(name.to_ascii_lowercase()).or_default().push(k);
         }
         self.interfaces = interfaces;
     }
 
-    /// The binding an instance's subcircuit name is bound to ([`HostDocument::bind`]): by the
-    /// rules of the file it is written in, as [`HostDocument::subckt_of`] finds a subcircuit; a
-    /// name bound twice without case, and spelt as neither, by the first.
+    /// The full normalized path of the file holding `inst` (falling back to `inst.file` when no
+    /// host file level was recorded).
+    pub fn instance_path<'a>(&'a self, inst: &'a Instance) -> &'a str {
+        self.file_level_of(inst)
+            .and_then(|fl| self.levels.get(fl))
+            .map(|lv| lv.path.as_str())
+            .unwrap_or(inst.file.as_str())
+    }
+
+    /// The binding an instance's subcircuit name is bound to ([`HostDocument::bind`]): file-scoped
+    /// bindings (`from: Some(...)`) matching the instance's file come before document-wide bindings
+    /// (`from: None`); within each scope, names compare by the rules of the file the instance is
+    /// written in, as [`HostDocument::subckt_of`] finds a subcircuit.
     pub fn bound_of(&self, inst: &Instance) -> Option<usize> {
         if !inst.is_subckt || self.interfaces.is_empty() {
             return None;
         }
         let name = inst.model.as_deref()?;
+        let case_sensitive = self.rules(&inst.file).case_sensitive && inst.case_sensitive;
+        if !self.bound_scoped_exact.is_empty() {
+            let file_key = self
+                .file_level_of(inst)
+                .and_then(|fl| self.level_path_keys.get(fl))
+                .or_else(|| self.display_path_keys.get(&inst.file))
+                .map(String::as_str);
+            let fallback_key;
+            let file_key = match file_key {
+                Some(k) => k,
+                None => {
+                    fallback_key = crate::source::normalize(&inst.file.replace('\\', "/"));
+                    fallback_key.as_str()
+                }
+            };
+            if let Some(&k) = self.bound_scoped_exact.get(&(file_key.to_string(), name.to_string())) {
+                return Some(k);
+            }
+            if !case_sensitive {
+                if let Some(&k) = self
+                    .bound_scoped_folded
+                    .get(&(file_key.to_string(), name.to_ascii_lowercase()))
+                    .and_then(|ks| ks.first())
+                {
+                    return Some(k);
+                }
+            }
+        }
         if let Some(&k) = self.bound_exact.get(name) {
             return Some(k);
         }
-        if self.rules(&inst.file).case_sensitive && inst.case_sensitive {
+        if case_sensitive {
             return None;
         }
         self.bound_folded.get(&name.to_ascii_lowercase()).and_then(|ks| ks.first().copied())

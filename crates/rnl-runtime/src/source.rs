@@ -18,6 +18,31 @@ pub struct LibraryDefinition {
 pub trait LibraryLookup {
     fn candidates(&self, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition>;
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition>;
+
+    /// Candidates for a missing subcircuit `name` instantiated inside file `from`.
+    /// Providers with per-file search paths override this; the default delegates to [`Self::candidates`].
+    fn candidates_from(&self, _from: &str, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition> {
+        self.candidates(name, case_sensitive)
+    }
+}
+
+/// Result of a single-hop include redirection from [`Provider::redirect_include`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RedirectedInclude {
+    /// Logical or physical target path to read instead of the written include target.
+    pub path: String,
+    /// Optional section override: `None` keeps the caller's section, `Some(None)` clears it
+    /// (reading the whole file), and `Some(Some(s))` selects section `s`.
+    pub section: Option<Option<String>>,
+}
+
+/// Outcome of resolving an include directive with full context ([`resolve_include_with_context`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedInclude {
+    pub path: String,
+    pub section: Option<String>,
+    pub text: Option<String>,
+    pub redirected: bool,
 }
 
 /// How large a file a reading reads may be, in bytes (1.6): 256 MiB, as large as the viewers
@@ -70,6 +95,37 @@ pub trait Provider {
         Vec::new()
     }
 
+    /// Optional base directory used to resolve relative `.include`, `.lib`, `ahdl_include` and
+    /// `path=` references written inside `from`. When `None`, `dirname(from)` is used.
+    fn base_dir(&self, _from: &str) -> Option<String> {
+        None
+    }
+
+    /// Optional single-hop redirection for an explicit include/lib directive in `from`.
+    /// Applied before path-separator checks and relative directory lookup.
+    fn redirect_include(&self, _from: &str, _target: &str, _section: Option<&str>) -> Option<RedirectedInclude> {
+        None
+    }
+
+    /// Contextual fallback paths for a bare include filename referenced from `from`, after
+    /// `base_dir(from)` / `dirname(from)`. Defaults to [`Provider::include_candidates`].
+    fn include_candidates_from(&self, _from: &str, name: &str) -> Vec<String> {
+        self.include_candidates(name)
+    }
+
+    /// Optional single-hop redirection for a named package (`@USE-PACKAGE`, `@USE-ALIASES`,
+    /// package header reference, or implicit `rnl-std-all`) requested from `from`.
+    /// Applied after inline package bodies and before `path=` or directory search.
+    fn redirect_package(&self, _from: &str, _name: &str, _version: Option<&str>) -> Option<String> {
+        None
+    }
+
+    /// Contextual candidate package files for `name` requested from `from`.
+    /// Defaults to [`Provider::package_candidates`].
+    fn package_candidates_from(&self, _from: &str, name: &str) -> Vec<String> {
+        self.package_candidates(name)
+    }
+
     fn auto_include(&self) -> Option<&dyn LibraryLookup> {
         None
     }
@@ -119,6 +175,26 @@ impl Provider for FilePool<'_> {
         out.extend(self.files.include_candidates(name));
         out
     }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.files.base_dir(from)
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.files.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let mut out: Vec<_> = self.paths.iter().filter(|p| p.rsplit('/').next() == Some(name)).cloned().collect();
+        out.extend(self.files.include_candidates_from(from, name));
+        out
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.files.redirect_package(from, name, version)
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let mut out: Vec<_> = self.paths.iter().filter(|p| p.to_ascii_lowercase().ends_with(".rnl")).cloned().collect();
+        prefer_filename(&mut out, name);
+        out.extend(self.files.package_candidates_from(from, name));
+        out
+    }
 }
 
 /// Whether a directory name follows the tool's numeric version convention.
@@ -140,6 +216,58 @@ pub fn prefer_filename(paths: &mut [String], name: &str) {
     paths.sort_by_key(|p| p.rsplit('/').next() != Some(file.as_str()));
 }
 
+/// Resolve a host include with full redirect, `base_dir`, per-file search path, and `section`
+/// rewrite context.
+///
+/// Redirection via [`Provider::redirect_include`] runs first (even when `target` contains path
+/// separators) and never falls back to relative or search-path lookup if its target cannot be
+/// read. Without a redirect, relative paths resolve against `provider.base_dir(from)` (falling
+/// back to `dirname(from)`), and bare filenames consult [`Provider::include_candidates_from`].
+pub fn resolve_include_with_context(
+    provider: &dyn Provider,
+    from: &str,
+    target: &str,
+    section: Option<&str>,
+    sink: &mut crate::diag::Sink,
+    loc: crate::diag::Loc,
+) -> ResolvedInclude {
+    if let Some(redir) = provider.redirect_include(from, target, section) {
+        let path = normalize(&redir.path.replace('\\', "/"));
+        let eff_section = match redir.section {
+            None => section.map(String::from),
+            Some(sec) => sec,
+        };
+        let suffix = match (&section, &eff_section) {
+            (_, Some(s)) if section != Some(s.as_str()) => format!(" (section {s})"),
+            (Some(_), None) => " (section cleared)".to_string(),
+            _ => String::new(),
+        };
+        sink.hint(codes::HOST_INCLUDE_REDIRECTED, format!("include {target} redirected to {path}{suffix}"), Some(loc));
+        let text = provider.read(&path);
+        return ResolvedInclude { path, section: eff_section, text, redirected: true };
+    }
+    let base = provider.base_dir(from).unwrap_or_else(|| dirname(from));
+    let relative = join(&base, target);
+    let eff_section = section.map(String::from);
+    if target.contains(['/', '\\', ':']) {
+        return ResolvedInclude { path: relative, section: eff_section, text: None, redirected: false };
+    }
+    if let Some(text) = provider.read(&relative) {
+        return ResolvedInclude { path: relative, section: eff_section, text: Some(text), redirected: false };
+    }
+    for candidate in provider.include_candidates_from(from, target) {
+        if let Some(text) = provider.read(&candidate) {
+            sink.hint(
+                codes::HOST_INCLUDE_VIA_SEARCH_PATH,
+                format!("include {target} resolved through the file pool or PATH to {candidate}"),
+                Some(loc),
+            );
+            return ResolvedInclude { path: candidate, section: eff_section, text: Some(text), redirected: false };
+        }
+    }
+    ResolvedInclude { path: relative, section: eff_section, text: None, redirected: false }
+}
+
 /// Resolve a host include, keeping relative paths authoritative. A fallback is a tool setting,
 /// not a change to the meaning of a path containing directory components. With the path, the
 /// text of the file when finding it read it, so that the file is not read again: none when the
@@ -151,24 +279,8 @@ pub fn resolve_include(
     sink: &mut crate::diag::Sink,
     loc: crate::diag::Loc,
 ) -> (String, Option<String>) {
-    let relative = join(&dirname(from), target);
-    if target.contains(['/', '\\', ':']) {
-        return (relative, None);
-    }
-    if let Some(text) = provider.read(&relative) {
-        return (relative, Some(text));
-    }
-    for candidate in provider.include_candidates(target) {
-        if let Some(text) = provider.read(&candidate) {
-            sink.hint(
-                codes::HOST_INCLUDE_VIA_SEARCH_PATH,
-                format!("include {target} resolved through the file pool or PATH to {candidate}"),
-                Some(loc),
-            );
-            return (candidate, Some(text));
-        }
-    }
-    (relative, None)
+    let resolved = resolve_include_with_context(provider, from, target, None, sink, loc);
+    (resolved.path, resolved.text)
 }
 
 /// Files held in memory: for tests, WASM and bundled packages. Its directories are searched as
@@ -289,6 +401,26 @@ impl Provider for Layered<'_> {
 
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.layers.iter().flat_map(|p| p.include_candidates(name)).collect()
+    }
+
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.layers.iter().find_map(|p| p.base_dir(from))
+    }
+
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.layers.iter().find_map(|p| p.redirect_include(from, target, section))
+    }
+
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.layers.iter().flat_map(|p| p.include_candidates_from(from, name)).collect()
+    }
+
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.layers.iter().find_map(|p| p.redirect_package(from, name, version))
+    }
+
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.layers.iter().flat_map(|p| p.package_candidates_from(from, name)).collect()
     }
 }
 

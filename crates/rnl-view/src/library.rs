@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, OnceLock};
 
-use rnl_runtime::diag::{codes, Loc, Sink};
+use rnl_runtime::diag::{codes, Code, Loc, Severity, Sink};
 use rnl_runtime::host::format::Reading;
 use rnl_runtime::host::{HostDocument, LevelKind};
-use rnl_runtime::source::{normalize, LibraryDefinition, LibraryLookup, MemoryProvider, Provider};
+use rnl_runtime::source::{normalize, LibraryDefinition, LibraryLookup, MemoryProvider, Provider, RedirectedInclude};
 
 #[derive(Clone)]
 struct Entry {
@@ -31,6 +31,10 @@ pub struct LibraryIndex {
     /// The paths whose format changed since the last update, as set: the entries that read them
     /// are read again, the paths compared by the key of the files they are read from.
     reformat: Vec<String>,
+    /// Optional manifest metadata catalog (`path -> declared subcircuit definitions`): empty means
+    /// explicitly no direct definitions; non-empty provides lazy candidate hints (`line == 0`) for
+    /// files whose text has not been parsed yet. Real parsed entries always override catalog hints.
+    catalog: BTreeMap<String, Vec<String>>,
 }
 
 /// What tells a text read from another: its length and two 64-bit SipHashes of it under keys
@@ -49,6 +53,18 @@ pub(crate) fn fingerprint(text: &str) -> Fingerprint {
 }
 
 impl LibraryIndex {
+    /// Set manifest metadata catalog hints (`path -> definitions`). Parsed entries always take
+    /// precedence over catalog metadata once a file's text has been read.
+    pub fn set_catalog(&mut self, catalog: BTreeMap<String, Vec<String>>) {
+        let normalized: BTreeMap<String, Vec<String>> =
+            catalog.into_iter().map(|(p, defs)| (normalize(&p.replace('\\', "/")), defs)).collect();
+        if normalized == self.catalog {
+            return;
+        }
+        self.catalog = normalized;
+        self.reindex();
+    }
+
     /// Read the library files with the formats set for files by path, as a build reads them
     /// ([`crate::BuildOptions::formats`]); call it before [`LibraryIndex::update`]. The files whose
     /// format changed, and those that read them, are read again at the next update. A format name
@@ -206,6 +222,22 @@ impl LibraryIndex {
                 names.entry(def.name.to_lowercase()).or_default().push(target);
             }
         }
+        // Catalog metadata hints for files whose actual text has not been parsed into `entries`.
+        // Empty `defs` declares that the file has no direct subcircuit definitions.
+        for (path, defs) in &self.catalog {
+            if self.entries.contains_key(path) || self.imports.contains_key(path) || defs.is_empty() {
+                continue;
+            }
+            for name in defs {
+                names.entry(name.to_lowercase()).or_default().push(LibraryDefinition {
+                    name: name.clone(),
+                    path: path.clone(),
+                    file: path.clone(),
+                    source: path.clone(),
+                    line: 0,
+                });
+            }
+        }
         // An included definition reached through several library roots is still one definition.
         // Prefer the defining file itself when it is independently importable, then stable path order.
         for definitions in names.values_mut() {
@@ -222,7 +254,7 @@ impl LibraryIndex {
     pub fn with_edits(&self, edits: &MemoryProvider, files: &dyn Provider) -> Self {
         let mut out = self.clone();
         let edits: HashMap<_, _> = edits.files.iter().map(|(p, t)| (p, fingerprint(t))).collect();
-        let changed: Vec<_> = self
+        let mut changed: Vec<_> = self
             .entries
             .iter()
             .filter_map(|(path, entry)| {
@@ -231,6 +263,11 @@ impl LibraryIndex {
                 dirty.then_some(path.clone())
             })
             .collect();
+        for path in self.catalog.keys() {
+            if !self.entries.contains_key(path) && edits.contains_key(path) {
+                changed.push(path.clone());
+            }
+        }
         for path in &changed {
             if let Some(entry) = Self::entry(path, files, &self.formats) {
                 out.entries.insert(path.clone(), Arc::new(entry));
@@ -261,7 +298,23 @@ impl LibraryLookup for LibraryIndex {
             .collect()
     }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {
-        self.imports.get(path).or_else(|| self.entries.get(path)).map(|e| e.definitions.clone()).unwrap_or_default()
+        if let Some(entry) = self.imports.get(path).or_else(|| self.entries.get(path)) {
+            return entry.definitions.clone();
+        }
+        self.catalog
+            .get(path)
+            .map(|defs| {
+                defs.iter()
+                    .map(|name| LibraryDefinition {
+                        name: name.clone(),
+                        path: path.to_string(),
+                        file: path.to_string(),
+                        source: path.to_string(),
+                        line: 0,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -289,6 +342,21 @@ impl Provider for LibraryProvider<'_> {
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.files.include_candidates(name)
     }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.files.base_dir(from)
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.files.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.include_candidates_from(from, name)
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.files.redirect_package(from, name, version)
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.package_candidates_from(from, name)
+    }
     fn auto_include(&self) -> Option<&dyn LibraryLookup> {
         self.enabled.then_some(self.index)
     }
@@ -297,95 +365,308 @@ impl Provider for LibraryProvider<'_> {
     }
 }
 
+type ConflictNote = (String, Code, Severity, String, Option<Loc>, Option<(bool, Vec<LibraryDefinition>)>);
+
+struct Demand {
+    model: String,
+    case_sensitive: bool,
+    loc: Option<Loc>,
+    by_file: Vec<Vec<LibraryDefinition>>,
+}
+
 /// First resolve normal includes. Add uniquely indexed library files until no new dependency can
 /// be resolved. Each pass uses the host reader, so model cards, relative includes and line numbers
 /// retain their normal meaning. Discard intermediate diagnostics; only the final reading is shown.
+///
+/// Subcircuits listed in `leaves` are skipped so leaf devices stay outside Auto Include.
+/// When two files in the same document resolve the same missing subcircuit through their per-file
+/// PATHs to different targets, neither is auto-included and [`codes::VIEW_AUTOINCLUDE_PATH_CONFLICT`]
+/// is emitted.
 pub(crate) fn resolve(
     path: &str,
     files: &dyn Provider,
+    leaves: &[String],
     sink: &mut Sink,
     reader: impl Fn(&[String], &mut Sink) -> Option<HostDocument>,
 ) -> Option<HostDocument> {
     let Some(index) = files.auto_include() else { return reader(&[], sink) };
-    let mut extra = Vec::new();
-    let mut conflicts = Vec::new();
-    let mut automatic = Vec::new();
-    let mut attempted = HashSet::new();
+    let mut extra: Vec<String> = Vec::new();
+    let mut conflicts: Vec<ConflictNote> = Vec::new();
+    let mut automatic: Vec<(String, String, Option<Loc>)> = Vec::new();
+    let mut attempted: HashSet<(bool, String)> = HashSet::new();
+    let mut approved_for: HashMap<(bool, String), String> = HashMap::new();
+    let mut path_conflicted: HashSet<(bool, String)> = HashSet::new();
+    let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
+    let mut stale_rejected: HashSet<String> = HashSet::new();
+    let main_norm = normalize(path);
     loop {
         let mut parsed = Sink::new();
         let mut doc = reader(&extra, &mut parsed)?;
-        let mut next = Vec::new();
-        let mut approved = HashSet::new();
-        let mut reserved: HashMap<String, LibraryDefinition> = HashMap::new();
+
+        // Verify any newly read catalog-hinted file actually supplied at least one requested model.
+        // If the file WAS read (present in levels) yet defined none of its promised models, drop it
+        // from `extra` so stale catalog metadata cannot pollute the document with unrelated subckts.
+        let mut revoked_stale = Vec::new();
+        for (cat_path, models) in &catalog_chosen {
+            if !extra.contains(cat_path) {
+                continue;
+            }
+            let was_read = doc.levels.iter().any(|lv| normalize(&lv.path) == *cat_path);
+            if !was_read {
+                continue;
+            }
+            let supplied_any = models.iter().any(|(case, name)| doc.subckt_for(name, *case).is_some());
+            if !supplied_any {
+                revoked_stale.push(cat_path.clone());
+            }
+        }
+        if !revoked_stale.is_empty() {
+            for bad in revoked_stale {
+                extra.retain(|p| p != &bad);
+                approved_for.retain(|_, p| p != &bad);
+                catalog_chosen.remove(&bad);
+                stale_rejected.insert(bad);
+            }
+            continue;
+        }
+
+        // Cross-pass check: if a newly auto-included file instantiates a subcircuit that an earlier
+        // pass auto-included from another file's PATH, verify this file's PATH agrees.
+        let mut cross_pass_conflict = false;
+        if !approved_for.is_empty() {
+            let mut checked_files: HashSet<(String, bool, String)> = HashSet::new();
+            for lv in &doc.levels {
+                for inst in &lv.instances {
+                    let Some(model) = inst.model.as_deref() else { continue };
+                    if !inst.is_subckt || doc.bound_of(inst).is_some() {
+                        continue;
+                    }
+                    let key = if inst.case_sensitive { model.to_string() } else { model.to_lowercase() };
+                    let Some(chosen_path) = approved_for.get(&(inst.case_sensitive, key.clone())).cloned() else {
+                        continue;
+                    };
+                    let from = doc.instance_path(inst);
+                    if !checked_files.insert((files.path_key(from), inst.case_sensitive, key.clone())) {
+                        continue;
+                    }
+                    let cands: Vec<LibraryDefinition> = index
+                        .candidates_from(from, model, inst.case_sensitive)
+                        .into_iter()
+                        .filter(|d| !stale_rejected.contains(&d.path))
+                        .collect();
+                    let disagrees = !cands.is_empty() && (cands.len() != 1 || cands[0].path != chosen_path);
+                    if disagrees {
+                        let mut union: Vec<LibraryDefinition> = Vec::new();
+                        for d in index.definitions(&chosen_path) {
+                            let same =
+                                if inst.case_sensitive { d.name == model } else { d.name.eq_ignore_ascii_case(model) };
+                            if same && !union.iter().any(|u| u.path == d.path && u.line == d.line) {
+                                union.push(d);
+                            }
+                        }
+                        for d in cands {
+                            if !union.iter().any(|u| u.path == d.path && u.line == d.line) {
+                                union.push(d);
+                            }
+                        }
+                        let names: Vec<_> = union.iter().map(|d| format!("{}:{}", d.source, d.line)).collect();
+                        let message = format!(
+                            "Auto Include: subcircuit {model} resolves to different definitions across per-file PATHs ({}); add an explicit subckt redirect in the manifest",
+                            names.join(", ")
+                        );
+                        conflicts.push((
+                            model.to_string(),
+                            codes::VIEW_AUTOINCLUDE_PATH_CONFLICT,
+                            Severity::Error,
+                            message,
+                            Some(Loc::line(&inst.file, inst.line)),
+                            Some((inst.case_sensitive, union)),
+                        ));
+                        path_conflicted.insert((inst.case_sensitive, key.clone()));
+                        approved_for.remove(&(inst.case_sensitive, key));
+                        automatic.retain(|(m, _, _)| {
+                            !(if inst.case_sensitive { m == model } else { m.eq_ignore_ascii_case(model) })
+                        });
+                        if !approved_for.values().any(|p| p == &chosen_path) {
+                            extra.retain(|p| p != &chosen_path);
+                        }
+                        cross_pass_conflict = true;
+                        break;
+                    }
+                }
+                if cross_pass_conflict {
+                    break;
+                }
+            }
+        }
+        if cross_pass_conflict {
+            continue;
+        }
+
+        // Gather unresolved subcircuit demands grouped across all instantiating files in this pass.
+        let mut demand_order: Vec<(bool, String)> = Vec::new();
+        let mut demands: HashMap<(bool, String), Demand> = HashMap::new();
+        let mut seen_per_file: HashSet<(String, bool, String)> = HashSet::new();
         for lv in &doc.levels {
             for inst in &lv.instances {
                 let Some(model) = inst.model.as_deref() else { continue };
                 // a name some definition has, or more than one, is no subcircuit to look for, nor is
-                // one bound to the interface of another file
+                // one bound to the interface of another file, nor one listed in leaves
+                let case = doc.rules(&inst.file).case_sensitive && inst.case_sensitive;
+                let is_leaf =
+                    leaves.iter().any(|leaf| if case { leaf == model } else { leaf.eq_ignore_ascii_case(model) });
                 let found = doc.subckt_candidates(model, doc.rules(&inst.file).case_sensitive);
-                if !inst.is_subckt || !found.is_empty() || doc.bound_of(inst).is_some() {
+                if !inst.is_subckt || !found.is_empty() || doc.bound_of(inst).is_some() || is_leaf {
                     continue;
                 }
                 let key = if inst.case_sensitive { model.to_string() } else { model.to_lowercase() };
-                if !attempted.insert((inst.case_sensitive, key)) {
+                let group_key = (inst.case_sensitive, key.clone());
+                if attempted.contains(&group_key) || path_conflicted.contains(&group_key) {
                     continue;
                 }
-                let candidates = index.candidates(model, inst.case_sensitive);
-                let loc = Some(Loc::line(&inst.file, inst.line));
-                if candidates.len() > 1 {
-                    let names: Vec<_> = candidates.iter().map(|d| format!("{}:{}", d.source, d.line)).collect();
-                    let message = format!(
-                        "Auto Include: subcircuit {model} is defined {} times in the Library ({}); enter the instance to choose one, or add an explicit include",
-                        candidates.len(),
-                        names.join(", ")
-                    );
-                    let candidates = Some((inst.case_sensitive, candidates));
-                    conflicts.push((model.to_string(), codes::VIEW_AUTOINCLUDE_AMBIGUOUS, message, loc, candidates));
-                } else if let Some(def) = candidates.first() {
-                    if extra.contains(&def.path) || normalize(path) == def.path {
-                        continue;
+                let from = doc.instance_path(inst);
+                let from_key = files.path_key(from);
+                if !seen_per_file.insert((from_key, inst.case_sensitive, key.clone())) {
+                    continue;
+                }
+                let candidates: Vec<LibraryDefinition> = index
+                    .candidates_from(from, model, inst.case_sensitive)
+                    .into_iter()
+                    .filter(|d| !stale_rejected.contains(&d.path))
+                    .collect();
+                let entry = demands.entry(group_key.clone()).or_insert_with(|| {
+                    demand_order.push(group_key);
+                    Demand {
+                        model: model.to_string(),
+                        case_sensitive: inst.case_sensitive,
+                        loc: Some(Loc::line(&inst.file, inst.line)),
+                        by_file: Vec::new(),
                     }
-                    // A library can define thousands of missing masters. Validate its complete
-                    // definition list once per pass, not once per referenced master (quadratic).
-                    if approved.contains(&def.path) {
-                        automatic.push((model.to_string(), def.source.clone(), loc));
-                        continue;
+                });
+                entry.by_file.push(candidates);
+            }
+        }
+
+        let mut next = Vec::new();
+        let mut approved = HashSet::new();
+        let mut reserved: HashMap<String, LibraryDefinition> = HashMap::new();
+        for group_key in demand_order {
+            attempted.insert(group_key.clone());
+            let demand = demands.remove(&group_key).unwrap();
+            let model = demand.model;
+            let loc = demand.loc;
+            let non_empty: Vec<&Vec<LibraryDefinition>> = demand.by_file.iter().filter(|v| !v.is_empty()).collect();
+            if non_empty.is_empty() {
+                continue;
+            }
+            // Check whether different files resolved this missing subcircuit to different candidate sets.
+            let first_paths: Vec<&str> = non_empty[0].iter().map(|d| d.path.as_str()).collect();
+            let differs_across_files = non_empty.iter().skip(1).any(|cands| {
+                cands.len() != first_paths.len() || cands.iter().zip(&first_paths).any(|(d, p)| d.path.as_str() != *p)
+            });
+            if differs_across_files {
+                let mut union: Vec<LibraryDefinition> = Vec::new();
+                for cands in &non_empty {
+                    for d in *cands {
+                        if !union.iter().any(|u| u.path == d.path && u.file == d.file && u.line == d.line) {
+                            union.push(d.clone());
+                        }
                     }
-                    let definitions = index.definitions(&def.path);
-                    let mut own: HashMap<String, LibraryDefinition> = HashMap::new();
-                    // in a netlist whose files are of several formats, a library definition, whose
-                    // format the index does not keep, clashes with any of the same name in any case:
-                    // one format or the other may find both, and nothing is to change what a
-                    // reference finds without saying so
-                    let mixed = doc.mixed();
-                    let key_of = |name: &str| if mixed { name.to_lowercase() } else { doc.key(name) };
-                    let conflict = definitions.iter().find(|d| {
-                        let key = key_of(&d.name);
-                        let other_place = |id: &usize| {
-                            let existing = &doc.levels[*id];
-                            normalize(&existing.path) != d.file || existing.line != d.line
-                        };
-                        let present = if mixed {
-                            doc.subckt_candidates(&d.name, false).iter().any(other_place)
-                        } else {
-                            doc.subckt(&d.name).as_ref().is_some_and(other_place)
-                        };
-                        let other = reserved.get(&key).or_else(|| own.get(&key));
-                        let duplicate = other.is_some_and(|other| other.file != d.file || other.line != d.line);
-                        own.insert(key, (*d).clone());
-                        present || duplicate
-                    });
-                    if let Some(other) = conflict {
-                        conflicts.push((model.to_string(), codes::VIEW_AUTOINCLUDE_CONFLICT, format!("Auto Include: {} was not included for subcircuit {model} because its definition of {} conflicts with an existing definition", def.source, other.name), loc, None));
+                }
+                let names: Vec<_> = union.iter().map(|d| format!("{}:{}", d.source, d.line)).collect();
+                let message = format!(
+                    "Auto Include: subcircuit {model} resolves to different definitions across per-file PATHs ({}); add an explicit subckt redirect in the manifest",
+                    names.join(", ")
+                );
+                conflicts.push((
+                    model,
+                    codes::VIEW_AUTOINCLUDE_PATH_CONFLICT,
+                    Severity::Error,
+                    message,
+                    loc,
+                    Some((demand.case_sensitive, union)),
+                ));
+                path_conflicted.insert(group_key);
+                continue;
+            }
+            let candidates = non_empty[0];
+            if candidates.len() > 1 {
+                let names: Vec<_> = candidates.iter().map(|d| format!("{}:{}", d.source, d.line)).collect();
+                let message = format!(
+                    "Auto Include: subcircuit {model} is defined {} times in the Library ({}); enter the instance to choose one, or add an explicit include",
+                    candidates.len(),
+                    names.join(", ")
+                );
+                let candidates = Some((demand.case_sensitive, candidates.clone()));
+                conflicts.push((model, codes::VIEW_AUTOINCLUDE_AMBIGUOUS, Severity::Warning, message, loc, candidates));
+            } else if let Some(def) = candidates.first() {
+                if extra.contains(&def.path) || main_norm == def.path {
+                    continue;
+                }
+                // A library can define thousands of missing masters. Validate its complete
+                // definition list once per pass, not once per referenced master (quadratic).
+                if approved.contains(&def.path) {
+                    approved_for.insert(group_key.clone(), def.path.clone());
+                    if def.line == 0 {
+                        catalog_chosen
+                            .entry(def.path.clone())
+                            .or_default()
+                            .push((demand.case_sensitive, model.clone()));
+                    }
+                    automatic.push((model, def.source.clone(), loc));
+                    continue;
+                }
+                let definitions = index.definitions(&def.path);
+                let mut own: HashMap<String, LibraryDefinition> = HashMap::new();
+                // in a netlist whose files are of several formats, a library definition, whose
+                // format the index does not keep, clashes with any of the same name in any case:
+                // one format or the other may find both, and nothing is to change what a
+                // reference finds without saying so
+                let mixed = doc.mixed();
+                let key_of = |name: &str| if mixed { name.to_lowercase() } else { doc.key(name) };
+                let conflict = definitions.iter().find(|d| {
+                    let key = key_of(&d.name);
+                    let other_place = |id: &usize| {
+                        let existing = &doc.levels[*id];
+                        normalize(&existing.path) != d.file || existing.line != d.line
+                    };
+                    let present = if mixed {
+                        doc.subckt_candidates(&d.name, false).iter().any(other_place)
                     } else {
-                        approved.insert(def.path.clone());
-                        automatic.push((model.to_string(), def.source.clone(), loc));
-                        for d in definitions {
-                            reserved.insert(key_of(&d.name), d);
-                        }
-                        if !next.contains(&def.path) {
-                            next.push(def.path.clone());
-                        }
+                        doc.subckt(&d.name).as_ref().is_some_and(other_place)
+                    };
+                    let other = reserved.get(&key).or_else(|| own.get(&key));
+                    let duplicate = other.is_some_and(|other| other.file != d.file || other.line != d.line);
+                    own.insert(key, (*d).clone());
+                    present || duplicate
+                });
+                if let Some(other) = conflict {
+                    conflicts.push((
+                        model.clone(),
+                        codes::VIEW_AUTOINCLUDE_CONFLICT,
+                        Severity::Warning,
+                        format!(
+                            "Auto Include: {} was not included for subcircuit {model} because its definition of {} conflicts with an existing definition",
+                            def.source, other.name
+                        ),
+                        loc,
+                        None,
+                    ));
+                } else {
+                    approved.insert(def.path.clone());
+                    approved_for.insert(group_key.clone(), def.path.clone());
+                    if def.line == 0 {
+                        catalog_chosen
+                            .entry(def.path.clone())
+                            .or_default()
+                            .push((demand.case_sensitive, model.clone()));
+                    }
+                    automatic.push((model, def.source.clone(), loc));
+                    for d in definitions {
+                        reserved.insert(key_of(&d.name), d);
+                    }
+                    if !next.contains(&def.path) {
+                        next.push(def.path.clone());
                     }
                 }
             }
@@ -395,9 +676,19 @@ pub(crate) fn resolve(
             continue;
         }
         *sink = parsed;
-        for (model, code, message, loc, candidates) in conflicts {
+        for (model, code, severity, message, loc, candidates) in conflicts {
             if doc.subckt(&model).is_none() {
-                sink.warning(code, message, loc);
+                match severity {
+                    Severity::Error | Severity::Violation => {
+                        sink.error(code, message, loc);
+                    }
+                    Severity::Warning => {
+                        sink.warning(code, message, loc);
+                    }
+                    Severity::Hint => {
+                        sink.hint(code, message, loc);
+                    }
+                }
                 // for a viewer to offer the definitions when the instance is entered
                 if let Some((case_sensitive, candidates)) = candidates {
                     doc.library_candidates.push((model, case_sensitive, candidates));

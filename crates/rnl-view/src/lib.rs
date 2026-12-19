@@ -40,7 +40,7 @@ use rnl_runtime::host::{package, Binding, FileFormat, HostDocument};
 use rnl_runtime::model::LevelView;
 use rnl_runtime::previous::{solve_status, Previous, SolveStatus};
 use rnl_runtime::problem::LevelProblem;
-use rnl_runtime::source::{cannot_read, dirname, normalize, prefer_filename, Provider};
+use rnl_runtime::source::{cannot_read, dirname, normalize, prefer_filename, Provider, RedirectedInclude};
 use rnl_runtime::writeback::record_type;
 use rnl_runtime::{Interpretation, Options};
 
@@ -77,7 +77,7 @@ pub use snapshot::{
     PackageUse, Parts, PinLabel, PinView, PointView, ShapeView, Slot, Snapshot, SymbolDefinition, SymbolPin,
     SymbolPrim, SymbolRef, TextView, UsageOf, Vertex, WireView, SCHEMA,
 };
-pub use workspace::{Opened, RequestBinding, RequestFiles};
+pub use workspace::{BuildContext, Opened, RequestBinding, RequestBindingCandidate, RequestFiles, RequestPathEntry};
 
 include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
@@ -249,7 +249,7 @@ fn read_noting_in(
         Some(r) => r,
         None => {
             let mut sink = Sink::new();
-            let doc = read_host_in(entry, (dialect, formats), &options.bindings, &ws, &mut sink)?;
+            let doc = read_host_in(entry, (dialect, formats), &options.bindings, &options.leaves, &ws, &mut sink)?;
             match counts {
                 Some(counts) => rnl_runtime::interpret_taking(doc, &ws, options, sink, counts),
                 None => rnl_runtime::interpret(doc, &ws, options, sink),
@@ -390,7 +390,12 @@ pub fn leave_out_texts(result: &mut FileResult) -> HashMap<String, String> {
 /// What a reading of `file` through the cache is of besides the files ([`reading_cache::ReadingKey`]).
 fn reading_key(entry: &str, file: &str, options: &BuildOptions) -> reading_cache::ReadingKey {
     reading_cache::ReadingKey {
-        host: host_key(entry, (options.dialect.as_deref(), &options.formats), &options.runtime.bindings),
+        host: host_key(
+            entry,
+            (options.dialect.as_deref(), &options.formats),
+            &options.runtime.bindings,
+            &options.runtime.leaves,
+        ),
         file: file.to_string(),
         runtime: Options { only_file: Some(file.to_string()), ..options.runtime.clone() },
     }
@@ -490,7 +495,12 @@ fn build_file_with(
     }
     if let (Some(cache), Some(reading)) = (cache, reading) {
         let key = reading_cache::ReadingKey {
-            host: host_key(entry, (options.dialect.as_deref(), &options.formats), &options.runtime.bindings),
+            host: host_key(
+                entry,
+                (options.dialect.as_deref(), &options.formats),
+                &options.runtime.bindings,
+                &options.runtime.leaves,
+            ),
             file: file.to_string(),
             runtime: options.runtime.clone(),
         };
@@ -642,7 +652,7 @@ fn read_both(
         return Ok((r, None));
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, reading, &with.bindings, ws, &mut sink)?;
+    let doc = read_host_in(entry, reading, &with.bindings, &with.leaves, ws, &mut sink)?;
     if !doc.levels.iter().any(|l| l.records.iter().any(|rec| record_type(rec) == "generated")) {
         return Ok((rnl_runtime::interpret(doc, ws, with, sink), None));
     }
@@ -745,7 +755,7 @@ fn outline_in(
         return Ok(outline::package_outline(entry, &normalize(&path), &text, format, default));
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, reading, &options.runtime.bindings, &ws, &mut sink)?;
+    let doc = read_host_in(entry, reading, &options.runtime.bindings, &options.runtime.leaves, &ws, &mut sink)?;
     let (doc, sink, versions) = rnl_runtime::interp::read_file_versions(doc, sink);
     outline::read_named_packages(&doc, &versions, &ws);
     Ok(outline::outline(entry, doc, sink, &versions, ws.missing.into_inner()))
@@ -787,7 +797,7 @@ pub fn read_host(
     files: &dyn Provider,
     sink: &mut Sink,
 ) -> Result<HostDocument, String> {
-    read_host_in(entry, (dialect, &NONE_SET), &[], &Workspace::new(files), sink)
+    read_host_in(entry, (dialect, &NONE_SET), &[], &[], &Workspace::new(files), sink)
 }
 
 /// [`read_host`], with the formats set for files by path ([`BuildOptions::formats`]).
@@ -798,36 +808,43 @@ pub fn read_host_with(
     files: &dyn Provider,
     sink: &mut Sink,
 ) -> Result<HostDocument, String> {
-    read_host_in(entry, (dialect, formats), &[], &Workspace::with_formats(files, formats), sink)
+    read_host_in(entry, (dialect, formats), &[], &[], &Workspace::with_formats(files, formats), sink)
 }
 
 /// [`read_host`] in a workspace, which has the bundled packages already, its names bound by
-/// `bindings` ([`HostDocument::bind`]).
+/// `bindings` ([`HostDocument::bind`]) and `leaves` suppressing Auto Include.
 fn read_host_in(
     entry: &str,
     reading: Formats,
     bindings: &[Binding],
+    leaves: &[String],
     ws: &Workspace,
     sink: &mut Sink,
 ) -> Result<HostDocument, String> {
     match ws.cache {
         Some(cache) => {
-            let key = host_key(entry, reading, bindings);
+            let key = host_key(entry, reading, bindings, leaves);
             reading_cache::read_host(cache, key, ws, sink, |files, sink| {
-                read_host_from(entry, reading, bindings, files, sink, Some(cache))
+                read_host_from(entry, reading, bindings, leaves, files, sink, Some(cache))
             })
         }
-        None => read_host_from(entry, reading, bindings, ws, sink, None),
+        None => read_host_from(entry, reading, bindings, leaves, ws, sink, None),
     }
 }
 
 /// What the host document of `entry` is read with besides its files ([`reading_cache::HostKey`]).
-fn host_key(entry: &str, (dialect, formats): Formats, bindings: &[Binding]) -> reading_cache::HostKey {
+fn host_key(
+    entry: &str,
+    (dialect, formats): Formats,
+    bindings: &[Binding],
+    leaves: &[String],
+) -> reading_cache::HostKey {
     reading_cache::HostKey {
         entry: slashed(entry),
         dialect: dialect.map(str::to_string),
         formats: formats.clone(),
         bindings: bindings.to_vec(),
+        leaves: leaves.to_vec(),
     }
 }
 
@@ -838,6 +855,7 @@ fn read_host_from(
     entry: &str,
     (dialect, set): Formats,
     bindings: &[Binding],
+    leaves: &[String],
     files: &dyn Provider,
     sink: &mut Sink,
     cache: Option<&RefCell<ReadingCache>>,
@@ -848,11 +866,11 @@ fn read_host_from(
     let main_set = formats::main_set(&path, dialect, &set, files);
     // the names are bound before Auto Include looks for those no file defines: a bound one is not
     let interfaces = interfaces::read_interfaces(bindings, files, &set, cache);
-    let doc = library::resolve(&path, files, sink, |extra, sink| {
+    let doc = library::resolve(&path, files, leaves, sink, |extra, sink| {
         let mut doc =
             formats::with(main, main_set, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))?;
         if !interfaces.is_empty() {
-            doc.bind(interfaces.clone());
+            doc.bind_for(interfaces.clone(), files);
         }
         Some(doc)
     });
@@ -949,7 +967,7 @@ pub fn interpret_with_taking(
         return Ok(r);
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, (dialect, formats), &options.bindings, &ws, &mut sink)?;
+    let doc = read_host_in(entry, (dialect, formats), &options.bindings, &options.leaves, &ws, &mut sink)?;
     Ok(rnl_runtime::interpret_taking(doc, &ws, options, sink, counts))
 }
 
@@ -966,7 +984,7 @@ pub fn read_previous_with(
         return Ok((r, Vec::new()));
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, (dialect, formats), &options.bindings, &ws, &mut sink)?;
+    let doc = read_host_in(entry, (dialect, formats), &options.bindings, &options.leaves, &ws, &mut sink)?;
     Ok(rnl_runtime::previous::read_previous(doc, &ws, options, sink))
 }
 
@@ -976,7 +994,7 @@ fn interpret_in(entry: &str, reading: Formats, ws: &Workspace, options: &Options
         return Ok(r);
     }
     let mut sink = Sink::new();
-    let doc = read_host_in(entry, reading, &options.bindings, ws, &mut sink)?;
+    let doc = read_host_in(entry, reading, &options.bindings, &options.leaves, ws, &mut sink)?;
     // through the reading cache, the objects of the authored records taken from the reading of the
     // document it kept, when they were counted of the same
     Ok(match ws.cache {
@@ -1065,7 +1083,8 @@ impl<'a> RecordFinisher<'a> {
     ) -> Result<(String, Option<(u32, u32)>), String> {
         let ws = Workspace::with_formats(files, &self.formats);
         let bindings = self.level.bindings();
-        let doc = read_host_in(entry, (dialect, &self.formats), bindings, &ws, &mut Sink::new())?;
+        let leaves = self.level.leaves();
+        let doc = read_host_in(entry, (dialect, &self.formats), bindings, leaves, &ws, &mut Sink::new())?;
         let lines = rnl_runtime::solution::solver_record_lines(&doc, self.level.level());
         Ok((self.level.finish_read(doc, &ws, record, counts), lines))
     }
@@ -1215,6 +1234,25 @@ impl Provider for Workspace<'_> {
     }
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.files.include_candidates(name)
+    }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.files.base_dir(from)
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.files.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.include_candidates_from(from, name)
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.files.redirect_package(from, name, version)
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let mut out = self.packages.clone();
+        prefer_filename(&mut out, name);
+        out.extend(self.files.package_candidates_from(from, name).into_iter().filter(|p| self.kept(p)));
+        out.extend(self.bundled.package_candidates(name));
+        out
     }
 }
 

@@ -74,6 +74,11 @@ pub struct FileChild {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub bound: Option<BoundTo>,
+    /// Ordered multi-version binding candidates when a subcircuit redirect lists more than one
+    /// target, as `Child::bound_candidates` gives them; left out otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<BoundTo>>", optional))]
+    pub bound_candidates: Vec<BoundTo>,
 }
 
 /// What a reading of one file depends on: with the core, its version and the options of the
@@ -238,13 +243,14 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
         }
     }
     let mut children: Vec<FileChild> = Vec::new();
-    let mut seen: HashSet<(Option<usize>, String)> = HashSet::new();
+    let mut seen: HashSet<(Option<usize>, Option<usize>, String)> = HashSet::new();
     for &lv in &given {
         for inst in doc.levels[lv].instances.iter().filter(|i| i.is_subckt) {
             let master = inst.model.clone().unwrap_or_default();
             let host = doc.subckt_of(inst);
+            let bound_id = doc.bound_of(inst);
             // the name compares by the rules of the file that writes the instance, as it is looked up
-            if !seen.insert((host, dialect_key(doc.rules(&inst.file), &master))) {
+            if !seen.insert((host, bound_id, dialect_key(doc.rules(&inst.file), &master))) {
                 continue;
             }
             let candidates = d
@@ -261,6 +267,7 @@ pub(crate) fn file_result(entry: &str, file: &str, r: &Interpretation, mut d: Do
                 title: host.map(|h| doc.levels[h].title()),
                 candidates,
                 bound: BoundTo::of(doc, inst),
+                bound_candidates: BoundTo::candidates_of(doc, inst),
             });
         }
     }

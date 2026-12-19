@@ -368,7 +368,8 @@ pub struct Interp<'p> {
     /// The packages read, by name and version, the version in its numeric form
     /// ([`unit::package_cache_key`], 16.2).
     pub(crate) packages: HashMap<(String, String), UnitId>,
-    pub(crate) pkg_files: HashMap<String, Vec<(String, String, String)>>,
+    #[allow(clippy::type_complexity)]
+    pub(crate) pkg_files: HashMap<(String, String), Vec<(String, String, String)>>,
     pub(crate) pkg_headers: HashMap<String, Option<(String, String)>>,
     /// The package files named by path= (16.2), by the path read: None when it cannot be read,
     /// else the PACKAGE its header declares, by name and version, if any. The provider gives the
@@ -393,6 +394,9 @@ pub struct Interp<'p> {
     /// The members of each unit that are rules, as `rule_members` took them last.
     pub(crate) rule_members: HashMap<UnitId, RuleMembers>,
     pub(crate) block_symbols: HashMap<String, BTreeMap<MemberKey, scene::BlockSymbol>>,
+    /// Block symbols provided by bound interfaces, keyed by interface index (`HostDocument::interfaces`)
+    /// so same-named subcircuits bound differently across files never share or overwrite symbols.
+    pub(crate) bound_block_symbols: HashMap<usize, scene::BlockSymbol>,
     /// The symbol file read for each binding in use that has one, by the index of its interface
     /// ([`crate::host::HostDocument::interfaces`]); one unit for each path.
     bound_symbol_units: Vec<(usize, UnitId)>,
@@ -664,6 +668,7 @@ impl<'p> Interp<'p> {
             body_rules: body_rules::BodyRules::default(),
             rule_members: HashMap::new(),
             block_symbols: HashMap::new(),
+            bound_block_symbols: HashMap::new(),
             bound_symbol_units: Vec::new(),
             scenes: Vec::new(),
             symbol_order: HashMap::new(),

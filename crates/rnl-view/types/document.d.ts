@@ -554,6 +554,11 @@ export type Child = {
    * Its ports are those of the subcircuit, and `level` is None.
    */
   bound?: BoundTo,
+  /**
+   * Ordered multi-version binding candidates when a subcircuit redirect lists more than one
+   * target; left out otherwise. The first entry is the active primary binding ([`Self::bound`]).
+   */
+  bound_candidates?: Array<BoundTo>,
 };
 
 /**
@@ -591,6 +596,14 @@ export type BoundTo = {
    * The subcircuit, as the binding names it.
    */
   definition: string,
+  /**
+   * Optional RNL package file providing the block symbol for this target.
+   */
+  symbol?: string,
+  /**
+   * Optional display label for disambiguating multi-version choices.
+   */
+  label?: string,
 };
 
 /**
@@ -1512,6 +1525,11 @@ export type FileChild = {
    * out otherwise. `host` is then None.
    */
   bound?: BoundTo,
+  /**
+   * Ordered multi-version binding candidates when a subcircuit redirect lists more than one
+   * target, as `Child::bound_candidates` gives them; left out otherwise.
+   */
+  bound_candidates?: Array<BoundTo>,
 };
 
 /**

@@ -77,13 +77,22 @@ pub struct PackagePath {
     pub path: String,
 }
 
-/// The packages a record names by path, in the order written, without reporting diagnostics: each
-/// USE-PACKAGE, and in a header record each USE-ALIASES too, written with `name` and `path`,
-/// without a body and with no malformed version. These are the files the reading reads first for
-/// them, before it looks a package up by name (16.2, 16.5). A USE-PACKAGE written in a level
-/// counts when it is written with its own keyword: an alias of the keyword is known only once the
-/// file is interpreted (16.5).
-pub fn package_paths(text: &str) -> Vec<PackagePath> {
+/// A package reference in a record (16.2, 16.5), with or without an explicit `path=`,
+/// as [`package_refs`] gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackageRef {
+    /// The `name` it is named by.
+    pub name: String,
+    /// The `version` it is named with, if any.
+    pub version: Option<String>,
+    /// Optional `path=` as written; joined to the file's base directory when not redirected.
+    pub path: Option<String>,
+}
+
+/// All non-inline `USE-PACKAGE` (and in header records, `USE-ALIASES`) references in a record,
+/// with valid version syntax, in the order written. Used by outlines to pre-read explicit `path=`
+/// and redirected package targets before full interpretation.
+pub fn package_refs(text: &str) -> Vec<PackageRef> {
     let ast = syntax::parse_record(text);
     let Some(body) = ast.body.as_ref().filter(|_| ast.error.is_none()) else { return Vec::new() };
     let header = ast.header.as_ref().and_then(|h| h.get("type")) == Some(&Value::Str("header".into()));
@@ -103,17 +112,35 @@ pub fn package_paths(text: &str) -> Vec<PackagePath> {
         if version.as_deref().is_some_and(|v| !valid_package_version(v)) {
             continue;
         }
-        if let (Some(name), Some(path)) = (str_val(params.get("name")), str_val(params.get("path"))) {
-            out.push(PackagePath { name, version, path });
+        if let Some(name) = str_val(params.get("name")) {
+            out.push(PackageRef { name, version, path: str_val(params.get("path")) });
         }
     }
     out
 }
 
+/// The packages a record names by path, in the order written, without reporting diagnostics: each
+/// USE-PACKAGE, and in a header record each USE-ALIASES too, written with `name` and `path`,
+/// without a body and with no malformed version. These are the files the reading reads first for
+/// them, before it looks a package up by name (16.2, 16.5). A USE-PACKAGE written in a level
+/// counts when it is written with its own keyword: an alias of the keyword is known only once the
+/// file is interpreted (16.5).
+pub fn package_paths(text: &str) -> Vec<PackagePath> {
+    package_refs(text)
+        .into_iter()
+        .filter_map(|r| r.path.map(|path| PackagePath { name: r.name, version: r.version, path }))
+        .collect()
+}
+
+/// Whether a file read for a package reference matches its requested name and version (16.2).
+pub fn is_package_ref_named(text: &str, name: &str, version: Option<&str>) -> bool {
+    scan_package_decl(text).is_some_and(|(n, v)| n == name && version_ok(version, &v))
+}
+
 /// Whether a file read for a package named by path is that package, so that the reading reads
 /// it (16.2): its PACKAGE declares the name, and a version the reference accepts.
 pub fn is_package_named(text: &str, named: &PackagePath) -> bool {
-    scan_package_decl(text).is_some_and(|(n, v)| n == named.name && version_ok(named.version.as_deref(), &v))
+    is_package_ref_named(text, &named.name, named.version.as_deref())
 }
 
 /// The versions of the language this implementation reads (16.1): 0.4 only. A file of 0.2 or 0.3
@@ -2373,21 +2400,28 @@ impl Interp<'_> {
         None
     }
 
-    /// The directory of the file a unit's text is in (path= of USE-PACKAGE and USE-ALIASES, 16.2, 16.5).
-    pub(crate) fn file_dir(&self, u: UnitId) -> String {
+    /// The full path of the file a unit's text is in, for contextual provider queries.
+    pub(crate) fn file_path(&self, u: UnitId) -> String {
         let unit = &self.units[u];
         if let Some(pl) = unit.pkg_level {
-            return dirname(&self.pkg_levels[pl].path);
+            return self.pkg_levels[pl].path.clone();
         }
         let mut lv = unit.level;
         while let Some(l) = lv {
             let level = &self.doc.levels[l];
             if level.kind == LevelKind::File {
-                return dirname(&level.path);
+                return level.path.clone();
             }
             lv = level.parent;
         }
-        dirname(&self.doc.levels[0].path)
+        self.doc.levels[0].path.clone()
+    }
+
+    /// The directory of the file a unit's text is in (path= of USE-PACKAGE and USE-ALIASES, 16.2, 16.5),
+    /// respecting [`Provider::base_dir`] when configured.
+    pub(crate) fn file_dir(&self, u: UnitId) -> String {
+        let path = self.file_path(u);
+        self.provider.base_dir(&path).unwrap_or_else(|| dirname(&path))
     }
 
     /// The language version a unit's file is read in (16.1): what its header record declares; for
@@ -2554,12 +2588,13 @@ impl Interp<'_> {
 
     // ------------------------------------------------------------------ packages (16.2)
 
-    pub(crate) fn scan_packages(&mut self, name: &str) {
-        if self.pkg_files.contains_key(name) {
+    pub(crate) fn scan_packages(&mut self, from: &str, name: &str) {
+        let cache_key = (self.provider.path_key(from), name.to_string());
+        if self.pkg_files.contains_key(&cache_key) {
             return;
         }
         let mut out = Vec::new();
-        for f in self.provider.package_candidates(name) {
+        for f in self.provider.package_candidates_from(from, name) {
             let header = if let Some(header) = self.pkg_headers.get(&f) {
                 header.clone()
             } else {
@@ -2578,12 +2613,56 @@ impl Interp<'_> {
                 out.push((n, v, f));
             }
         }
-        self.pkg_files.insert(name.to_string(), out);
+        self.pkg_files.insert(cache_key, out);
     }
 
-    /// Find a package by path= or in the package directories (16.2). path= is relative to the
-    /// directory of the file that writes the USE-PACKAGE or USE-ALIASES, or the reference: `what`
-    /// is "USE-PACKAGE", "USE-ALIASES" or "reference".
+    /// Return the loaded unit for `(name, version)` or load it from `path`, enforcing RNL 0.4
+    /// document-wide uniqueness: if the same `(name, normalized_version)` was already loaded from
+    /// a different path with different content, report [`codes::PACKAGE_CONTENT_CONFLICT`].
+    pub(crate) fn load_or_check_package_conflict(
+        &mut self,
+        name: String,
+        version: String,
+        path: &str,
+        kind: &str,
+        loc: Option<Loc>,
+        pkg: &str,
+    ) -> Option<UnitId> {
+        let key = package_cache_key(name.clone(), version.clone());
+        if let Some(&u) = self.packages.get(&key) {
+            let existing_path = self.units[u].pkg_level.map(|pl| self.pkg_levels[pl].path.clone()).unwrap_or_default();
+            let new_norm = normalize(&path.replace('\\', "/"));
+            if !existing_path.is_empty() && self.provider.path_key(&existing_path) != self.provider.path_key(&new_norm)
+            {
+                let existing_key = self.provider.path_key(&existing_path);
+                let existing_text = self
+                    .package_files
+                    .iter()
+                    .find(|(p, _)| self.provider.path_key(p) == existing_key)
+                    .map(|(_, t)| t.as_str());
+                let new_text = self.provider.read(&new_norm);
+                if existing_text != new_text.as_deref() {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::PACKAGE_CONTENT_CONFLICT,
+                        format!(
+                            "{kind} {name} {version} resolves to {new_norm}, which conflicts with {existing_path} already loaded in this build (16.2)"
+                        ),
+                        loc,
+                        pkg,
+                    );
+                    return None;
+                }
+            }
+            return Some(u);
+        }
+        Some(self.load_package_file(path, Some((name, version))))
+    }
+
+    /// Find a package by redirect, path=, or in the package directories (16.2). Inline bodies
+    /// stay highest priority. `path=` is relative to the base directory of the file that writes
+    /// the USE-PACKAGE, USE-ALIASES, or reference: `what` is "USE-PACKAGE", "USE-ALIASES" or
+    /// "reference".
     pub(crate) fn resolve_package(
         &mut self,
         decl: &UseDecl,
@@ -2602,11 +2681,9 @@ impl Interp<'_> {
         if let Some(body) = &decl.body {
             return Some(self.load_embedded_package(decl, body));
         }
-        let (n, v, path) = self.find_package_candidate(decl, loc, base, what)?;
-        if let Some(&u) = self.packages.get(&package_cache_key(n.clone(), v.clone())) {
-            return Some(u);
-        }
-        Some(self.load_package_file(&path, Some((n, v))))
+        let kind = if what == "USE-ALIASES" { "alias package" } else { "package" };
+        let (n, v, path) = self.find_package_candidate(decl, loc.clone(), base, what)?;
+        self.load_or_check_package_conflict(n, v, &path, kind, Some(loc), &pkg)
     }
 
     #[inline(never)]
@@ -2635,6 +2712,81 @@ impl Interp<'_> {
         let sec = if what == "USE-ALIASES" { "16.5" } else { "16.2" };
         let kind = if what == "USE-ALIASES" { "alias package" } else { "package" };
         let pkg = if what == "reference" { self.units[decl.unit].pkg_name.clone() } else { String::new() };
+        let from = self.file_path(self.text_unit(decl.unit, decl.rec));
+        if let Some(raw_to) = self.provider.redirect_package(&from, &decl.name, decl.version.as_deref()) {
+            let target = normalize(&raw_to.replace('\\', "/"));
+            let requested = decl.version.as_ref().map(|v| format!(" {v}")).unwrap_or_default();
+            match self.path_header(&target) {
+                None => {
+                    let reason = if self.provider.too_large(&target) {
+                        format!("cannot be read: {}", crate::source::too_large(crate::source::MOST_FILE_BYTES))
+                    } else {
+                        "cannot be read".to_string()
+                    };
+                    self.diag_in(
+                        Severity::Error,
+                        codes::PACKAGE_REDIRECT_FAILED,
+                        format!(
+                            "{kind} {}{requested} redirected to {target}, which {reason}; this {what} fails without falling back to search (16.2)",
+                            decl.name
+                        ),
+                        Some(loc),
+                        &pkg,
+                    );
+                    return None;
+                }
+                Some(None) => {
+                    self.diag_in(
+                        Severity::Error,
+                        codes::PACKAGE_REDIRECT_FAILED,
+                        format!(
+                            "{kind} {}{requested} redirected to {target}, which has no valid PACKAGE declaration; this {what} fails without falling back to search (16.2)",
+                            decl.name
+                        ),
+                        Some(loc),
+                        &pkg,
+                    );
+                    return None;
+                }
+                Some(Some((n, v))) => {
+                    if n != decl.name || !version_ok(decl.version.as_deref(), &v) {
+                        self.diag_in(
+                            Severity::Error,
+                            codes::PACKAGE_REDIRECT_FAILED,
+                            format!(
+                                "{kind} {}{requested} redirected to {target}, which declares {kind} {n} {v}; this {what} fails without falling back to search (16.2)",
+                                decl.name
+                            ),
+                            Some(loc),
+                            &pkg,
+                        );
+                        return None;
+                    }
+                    self.diag_in(
+                        Severity::Hint,
+                        codes::PACKAGE_REDIRECTED,
+                        format!("{kind} {}{requested} redirected to {target}", decl.name),
+                        Some(loc.clone()),
+                        &pkg,
+                    );
+                    if let Some(want) = &decl.version {
+                        if *want != v {
+                            self.diag_in(
+                                Severity::Warning,
+                                codes::PACKAGE_PATH_VERSION_DIFFERS,
+                                format!(
+                                    "{target} is {kind} {} {v}, not {want}: a different version may draw differently (16.2)",
+                                    decl.name
+                                ),
+                                Some(loc),
+                                &pkg,
+                            );
+                        }
+                    }
+                    return Some((n, v, target));
+                }
+            }
+        }
         let mut cand: Option<(String, String, String)> = None;
         if let Some(path) = &decl.path {
             let target = join(&base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec))), path);
@@ -2676,9 +2828,10 @@ impl Interp<'_> {
             }
         }
         if cand.is_none() {
-            self.scan_packages(&decl.name);
+            self.scan_packages(&from, &decl.name);
+            let cache_key = (self.provider.path_key(&from), decl.name.clone());
             let same: Vec<(String, String, String)> =
-                self.pkg_files[&decl.name].iter().filter(|c| c.0 == decl.name).cloned().collect();
+                self.pkg_files[&cache_key].iter().filter(|c| c.0 == decl.name).cloned().collect();
             // one of a version this implementation reads first; else one of another version,
             // which reports its version when it is read (16.1)
             let read = |c: &(String, String, String)| {

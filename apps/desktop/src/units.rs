@@ -42,6 +42,7 @@ impl Unit {
             entry: b.entry.clone(),
             definition: b.definition.clone(),
             symbol: b.symbol.clone(),
+            ..Binding::default()
         };
         self.bindings.iter().map(bound).collect()
     }
@@ -143,7 +144,8 @@ mod tests {
                 name: "dut".into(),
                 entry: "/w/a/cmp.sp".into(),
                 definition: "comp".into(),
-                symbol: Some("/w/s.rnl".into())
+                symbol: Some("/w/s.rnl".into()),
+                ..Binding::default()
             }]
         );
         assert_eq!(unit.leaves, ["nch"]);
