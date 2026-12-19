@@ -28,3 +28,4 @@ Decisions made before this log started, including those from the first architect
 | [0018](0018-usage-points-and-body-coordinates.md) | Usages in 0.4 have their own points; general body coordinates translate from them | accepted |
 | [0019](0019-pin-identity-in-language-0-4.md) | Pins in 0.4 keep their identity through symbol bindings, geometry and writeback | accepted; implemented (core 0.5.6) except the pin editing interface, which waits for an editor |
 | [0020](0020-named-subobject-handles.md) | Named sub-object handles stay distinct from their resolved pin identities | accepted; implemented in #412 (core 0.5.6) |
+| [0021](0021-format3-unified-library.md) | Format 3 unified manifests, scoped libraries and controlled desktop networking | accepted (targeted for 0.7.0) |

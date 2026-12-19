@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/rnl-runtime",
+    "crates/rnl-manifest",
     "crates/rnl-host-spice",
     "crates/rnl-host-spectre",
     "crates/rnl-render",
@@ -37,6 +38,7 @@ num-integer = "0.1"
 num-rational = "0.4"
 num-traits = "0.2"
 rnl-runtime = { path = "crates/rnl-runtime" }
+rnl-manifest = { path = "crates/rnl-manifest" }
 rnl-host-spice = { path = "crates/rnl-host-spice" }
 rnl-host-spectre = { path = "crates/rnl-host-spectre" }
 rnl-render = { path = "crates/rnl-render" }

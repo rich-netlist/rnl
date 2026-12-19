@@ -420,6 +420,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rnl-manifest"
+version = "0.6.7"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rnl-render"
 version = "0.6.7"
 dependencies = [
