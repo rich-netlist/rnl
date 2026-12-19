@@ -1,0 +1,13 @@
+[package]
+name = "rnl-manifest"
+description = "Shared zero-I/O manifest engine for RNL Format 3, Format 1/2 adapters, merging and scope resolution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
