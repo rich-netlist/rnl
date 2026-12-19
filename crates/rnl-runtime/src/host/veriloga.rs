@@ -15,7 +15,7 @@ use crate::diag::{codes, Code, Loc};
 use crate::host::format::Reading;
 use crate::host::{file_name, Dialect, FileFormat, Instance, Level, LevelId, LevelKind};
 use crate::records::{scan_run, CarrierLine};
-use crate::source::resolve_include;
+use crate::source::resolve_include_with_context;
 
 /// The name of the format of Verilog-A files, as the document gives it.
 pub const NAME: &str = "veriloga";
@@ -80,8 +80,9 @@ pub fn read(cx: &mut Reading, h: &HdlInclude) {
     if file_name(&h.target).to_lowercase().ends_with(".osdi") {
         return;
     }
-    let (full, text) = resolve_include(cx.provider, &h.path, &h.target, cx.sink, at.clone());
-    let Some(text) = text.or_else(|| cx.provider.read(&full)) else {
+    let resolved = resolve_include_with_context(cx.provider, &h.path, &h.target, None, cx.sink, at.clone());
+    let (full, text, redirected) = (resolved.path, resolved.text, resolved.redirected);
+    let Some(text) = text.or_else(|| (!redirected).then(|| cx.provider.read(&full)).flatten()) else {
         if cx.provider.too_large(&full) {
             cx.sink.error(
                 codes::HOST_FILE_TOO_LARGE,

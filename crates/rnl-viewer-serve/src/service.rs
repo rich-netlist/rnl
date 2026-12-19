@@ -169,6 +169,7 @@ pub fn prepare(request: &Request) -> Result<Prepared, String> {
         auto_include: request.auto_include,
         library_prefix: request.library_prefix.clone(),
         library_edits: request.library_edits.clone(),
+        ..Default::default()
     };
     let solver = SolverOptions::default().with_config(&request.config)?;
     let level = request.level.clone().filter(|title| !title.is_empty());

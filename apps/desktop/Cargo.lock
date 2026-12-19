@@ -2886,6 +2886,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rnl-manifest"
+version = "0.6.7"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rnl-render"
 version = "0.6.7"
 dependencies = [
@@ -2948,6 +2956,7 @@ dependencies = [
  "libm",
  "rnl-host-spectre",
  "rnl-host-spice",
+ "rnl-manifest",
  "rnl-render",
  "rnl-runtime",
  "serde",

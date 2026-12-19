@@ -191,6 +191,7 @@ fn workspace(request: &mut SolveRequest) -> Result<(rnl_view::Opened, BTreeMap<S
         auto_include: request.auto_include,
         library_prefix: std::mem::take(&mut request.library_prefix),
         library_edits: std::mem::take(&mut request.library_edits),
+        ..Default::default()
     };
     Ok((workspace.open(&request.formats), asked))
 }

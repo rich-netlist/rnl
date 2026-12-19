@@ -154,6 +154,70 @@ impl Interp<'_> {
     /// reading asks for ([`crate::Options::std_version`]). The reference checks the language of
     /// the package before making its names available. Reading it reads the packages it references.
     #[inline(never)]
+    fn resolve_redirected_std_package(&mut self, standard: &str, raw_to: &str, loc: Option<Loc>) -> Option<UnitId> {
+        let target = crate::source::normalize(&raw_to.replace('\\', "/"));
+        let requested = self.std_version.as_ref().map(|v| format!(" {v}")).unwrap_or_default();
+        match self.provider.read(&target).map(|text| super::unit::scan_package_decl(&text)) {
+            None => {
+                let reason = if self.provider.too_large(&target) {
+                    format!("cannot be read: {}", crate::source::too_large(crate::source::MOST_FILE_BYTES))
+                } else {
+                    "cannot be read".to_string()
+                };
+                self.sink.error(
+                    codes::PACKAGE_REDIRECT_FAILED,
+                    format!(
+                        "package {standard}{requested} redirected to {target}, which {reason}; this USE-PACKAGE fails without falling back to search (16.2)"
+                    ),
+                    loc,
+                );
+                None
+            }
+            Some(None) => {
+                self.sink.error(
+                    codes::PACKAGE_REDIRECT_FAILED,
+                    format!(
+                        "package {standard}{requested} redirected to {target}, which has no valid PACKAGE declaration; this USE-PACKAGE fails without falling back to search (16.2)"
+                    ),
+                    loc,
+                );
+                None
+            }
+            Some(Some((n, v))) => {
+                let version_matches = match self.std_version.as_deref() {
+                    Some(want) => super::unit::package_version_cmp(&v, want).is_eq(),
+                    None => true,
+                };
+                if n != standard || !version_matches {
+                    self.sink.error(
+                        codes::PACKAGE_REDIRECT_FAILED,
+                        format!(
+                            "package {standard}{requested} redirected to {target}, which declares package {n} {v}; this USE-PACKAGE fails without falling back to search (16.2)"
+                        ),
+                        loc,
+                    );
+                    None
+                } else {
+                    self.sink.hint(
+                        codes::PACKAGE_REDIRECTED,
+                        format!("package {standard}{requested} redirected to {target}"),
+                        loc.clone(),
+                    );
+                    self.load_or_check_package_conflict(
+                        n,
+                        v,
+                        &target,
+                        super::unit::PackageOrigin::Redirect,
+                        "package",
+                        loc,
+                        "",
+                    )
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
     pub(crate) fn std_package(&mut self, language: &str) -> Option<UnitId> {
         if !self.std_enabled || !self.include_std {
             return None;
@@ -162,11 +226,19 @@ impl Interp<'_> {
             return s;
         }
         let standard = STANDARD_PACKAGE;
-        self.scan_packages(standard);
+        let from = self.checking_path.clone().unwrap_or_else(|| self.doc.levels[0].path.clone());
+        let loc = self.doc.levels.first().map(|lv| Loc::line(lv.file.clone(), 1));
+        if let Some(raw_to) = self.provider.redirect_package(&from, standard, self.std_version.as_deref()) {
+            let out = self.resolve_redirected_std_package(standard, &raw_to, loc);
+            self.std_units.insert(language.to_string(), out);
+            return out;
+        }
+        self.scan_packages(&from, standard);
+        let cache_key = (self.provider.path_key(&from), standard.to_string());
         // of the files of one version, the one found is the first in the order of the package
         // directories (16.2): one of a frontend's own directories hides the bundled one
         let mut found: Vec<(String, String, String)> = Vec::new();
-        for c in self.pkg_files[standard].iter().filter(|c| c.0 == standard) {
+        for c in self.pkg_files[&cache_key].iter().filter(|c| c.0 == standard) {
             if !found.iter().any(|f| f.1 == c.1) {
                 found.push(c.clone());
             }
@@ -206,12 +278,8 @@ impl Interp<'_> {
             }
             best.cloned()
         };
-        let out = chosen.map(|(n, v, path)| {
-            let key = super::unit::package_cache_key(n.clone(), v.clone());
-            match self.packages.get(&key) {
-                Some(&u) => u,
-                None => self.load_package_file(&path, Some((n, v))),
-            }
+        let out = chosen.and_then(|(n, v, path)| {
+            self.load_or_check_package_conflict(n, v, &path, super::unit::PackageOrigin::Search, "package", loc, "")
         });
         self.std_units.insert(language.to_string(), out);
         out

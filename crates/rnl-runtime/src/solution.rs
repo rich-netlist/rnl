@@ -1254,6 +1254,12 @@ impl<'a> LevelFinisher<'a> {
         &self.options.bindings
     }
 
+    /// The leaf subcircuit names of the readings it finishes ([`Options::leaves`]): a document
+    /// read for [`Self::finish_read`] suppresses Auto Include for them.
+    pub fn leaves(&self) -> &[String] {
+        &self.options.leaves
+    }
+
     /// A record that uses a number ([`record_uses_numbers`]) finished as [`Self::finish`] finishes
     /// it, the document read again being `doc`: the host document read from its files with
     /// `record` written into the level's file in place of its records of the solver, as the solve

@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use crate::diag::{codes, Loc, Sink};
 use crate::host::veriloga::{self, HdlInclude};
 use crate::host::{file_name, Dialect, FileFormat, HostDocument, Level, LevelId, LevelKind};
-use crate::source::{dirname, normalize, relative_to, resolve_include, Provider};
+use crate::source::{dirname, join, normalize, relative_to, resolve_include_with_context, Provider};
 
 /// A format of host files: an adapter, by the name that frontends and settings give it.
 pub trait Format: Sync {
@@ -288,8 +288,15 @@ impl<'a> Reading<'a> {
         stack: &[String],
         explicit: bool,
     ) {
-        let (full, text) = resolve_include(self.provider, path, target, self.sink, Loc::line(fname, no));
-        let key = format!("{}#{}", self.provider.path_key(&full), section.unwrap_or("").to_lowercase());
+        let (full, text, eff_section_owned, redirected) = if explicit {
+            let resolved =
+                resolve_include_with_context(self.provider, path, target, section, self.sink, Loc::line(fname, no));
+            (resolved.path, resolved.text, resolved.section, resolved.redirected)
+        } else {
+            (join(&dirname(path), target), None, section.map(String::from), false)
+        };
+        let eff_section = eff_section_owned.as_deref();
+        let key = format!("{}#{}", self.provider.path_key(&full), eff_section.unwrap_or("").to_lowercase());
         if stack.contains(&key) {
             self.sink.error(
                 codes::HOST_INCLUDE_CYCLE,
@@ -323,7 +330,7 @@ impl<'a> Reading<'a> {
             }
             return;
         }
-        let Some(text) = text.or_else(|| self.provider.read(&full)) else {
+        let Some(text) = text.or_else(|| (!redirected).then(|| self.provider.read(&full)).flatten()) else {
             if self.provider.too_large(&full) {
                 self.sink.error(
                     codes::HOST_FILE_TOO_LARGE,
@@ -343,13 +350,13 @@ impl<'a> Reading<'a> {
             return;
         };
         let display = self.display(&full);
-        let name = match section {
+        let name = match eff_section {
             Some(s) => format!("{} ({s})", file_name(&display)),
             None => file_name(&display).to_string(),
         };
         let mut lv = Level::new(LevelKind::File, &name, &display, &full);
         lv.line = no;
-        lv.section = section.map(String::from);
+        lv.section = eff_section_owned.clone();
         lv.include_site = explicit.then(|| Loc::line(fname, no));
         let child = self.doc.add_level(lv, Some(cur));
         self.readings += 1;
@@ -359,7 +366,8 @@ impl<'a> Reading<'a> {
         }
         let mut st = stack.to_vec();
         st.push(key);
-        let read = FileRead { path: &full, text: &text, level: child, circ, main: false, stack: &st, section };
+        let read =
+            FileRead { path: &full, text: &text, level: child, circ, main: false, stack: &st, section: eff_section };
         self.formats.list[k].read_file(self, &read);
     }
 

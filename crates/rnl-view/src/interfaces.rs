@@ -14,7 +14,7 @@ use std::rc::Rc;
 use rnl_runtime::diag::Sink;
 use rnl_runtime::host::format::Reading;
 use rnl_runtime::host::{Binding, HostDocument, Interface, LevelKind};
-use rnl_runtime::source::{normalize, too_large, LibraryLookup, Provider, MOST_FILE_BYTES};
+use rnl_runtime::source::{normalize, too_large, LibraryLookup, Provider, RedirectedInclude, MOST_FILE_BYTES};
 
 use crate::formats;
 use crate::library::{fingerprint, Fingerprint};
@@ -104,6 +104,15 @@ impl Provider for OneFile<'_> {
     }
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.files.include_candidates(name)
+    }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.files.base_dir(from)
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.files.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.include_candidates_from(from, name)
     }
     fn auto_include(&self) -> Option<&dyn LibraryLookup> {
         None
@@ -268,7 +277,7 @@ pub(crate) mod tests {
     const AMP: &str = "// amp\nsubckt amp (in out) gain=2\nR1 (in out) resistor r=1k\nends amp\n";
 
     fn bound(entry: &str, definition: &str) -> Binding {
-        Binding { name: "amp".into(), entry: entry.into(), definition: definition.into(), symbol: None }
+        Binding { name: "amp".into(), entry: entry.into(), definition: definition.into(), ..Binding::default() }
     }
 
     fn options(bindings: Vec<Binding>, leaves: &[&str]) -> BuildOptions {
@@ -395,8 +404,12 @@ pub(crate) mod tests {
         let r = crate::build_file("/w/top.sp", "top.sp", &library, &o).unwrap();
         assert!(r.inputs.library);
         // with leaf bound too, nothing is looked for
-        let leaf =
-            Binding { name: "leaf".into(), entry: "/w/other/leaf.inc".into(), definition: "leaf".into(), symbol: None };
+        let leaf = Binding {
+            name: "leaf".into(),
+            entry: "/w/other/leaf.inc".into(),
+            definition: "leaf".into(),
+            ..Binding::default()
+        };
         let o = options(vec![bound("/w/lib/amp.scs", "amp"), leaf], &[]);
         let r = crate::build_file("/w/top.sp", "top.sp", &library, &o).unwrap();
         assert!(!r.inputs.library);
@@ -508,8 +521,12 @@ pub(crate) mod tests {
             .with("/w/lib/amp.scs", AMP)
             .with("/w/lib/buf.scs", AMP.replace("amp", "buf").as_str());
         files.insert("/w/top.sp", &top("X1 a b amp\nX2 a b buf\n.end\n"));
-        let buf =
-            Binding { name: "buf".into(), entry: "/w/lib/buf.scs".into(), definition: "buf".into(), symbol: None };
+        let buf = Binding {
+            name: "buf".into(),
+            entry: "/w/lib/buf.scs".into(),
+            definition: "buf".into(),
+            ..Binding::default()
+        };
         let o = options(vec![bound("/w/lib/amp.scs", "amp"), buf], &[]);
         let mut cache = ReadingCache::new();
         let before = parsed();
@@ -558,7 +575,12 @@ pub(crate) mod tests {
                 unit.push_str(&format!("ends u{k}\n"));
                 files.insert(&entry, &unit);
                 body.push_str(&format!("X{k} a b vdd 0 c0 c1 c2 c3 u{k}\n"));
-                bindings.push(Binding { name: format!("u{k}"), entry, definition: format!("u{k}"), symbol: None });
+                bindings.push(Binding {
+                    name: format!("u{k}"),
+                    entry,
+                    definition: format!("u{k}"),
+                    ..Binding::default()
+                });
             }
             files.insert("/w/top.sp", &format!("* top\n{body}.end\n"));
             let o = options(bindings, &[]);

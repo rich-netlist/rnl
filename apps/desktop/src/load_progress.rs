@@ -49,4 +49,29 @@ impl Provider for LoadingProvider<'_> {
     fn include_candidates(&self, name: &str) -> Vec<String> {
         self.inner.include_candidates(name)
     }
+
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.inner.base_dir(from)
+    }
+
+    fn redirect_include(
+        &self,
+        from: &str,
+        target: &str,
+        section: Option<&str>,
+    ) -> Option<rnl_runtime::source::RedirectedInclude> {
+        self.inner.redirect_include(from, target, section)
+    }
+
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.inner.include_candidates_from(from, name)
+    }
+
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.inner.redirect_package(from, name, version)
+    }
+
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.inner.package_candidates_from(from, name)
+    }
 }

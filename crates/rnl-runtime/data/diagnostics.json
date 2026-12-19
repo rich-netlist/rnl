@@ -4921,6 +4921,13 @@
    "sections": []
   },
   {
+   "number": "RNL8722",
+   "name": "view-autoinclude-path-conflict",
+   "severity": "error",
+   "message": "Auto Include: subcircuit {model} resolves to different definitions across per-file PATHs ({candidates}); add an explicit subckt redirect in the manifest",
+   "sections": []
+  },
+  {
    "number": "RNL9000",
    "name": "host-element-defined-twice",
    "severity": "error",
@@ -5064,6 +5071,13 @@
    "sections": []
   },
   {
+   "number": "RNL9019",
+   "name": "host-include-redirected",
+   "severity": "hint",
+   "message": "include {target} redirected to {to}[ (section {section})| (section cleared)]",
+   "sections": []
+  },
+  {
    "number": "RNL9100",
    "name": "record-at-not-after-space",
    "severity": "warning",
@@ -5131,6 +5145,31 @@
    "severity": "error",
    "message": "`{file}` is a package file and is not loaded with an include (2.7); USE-PACKAGE finds it (16.2)",
    "sections": []
+  },
+  {
+   "number": "RNL9203",
+   "name": "package-redirected",
+   "severity": "hint",
+   "message": "{package|alias package} {name}[ {version}] redirected to {to}",
+   "sections": []
+  },
+  {
+   "number": "RNL9204",
+   "name": "package-redirect-failed",
+   "severity": "error",
+   "message": "{package|alias package} {name}[ {version}] redirected to {to}, which {reason}; this {USE-PACKAGE|USE-ALIASES|reference} fails without falling back to search (16.2)",
+   "sections": [
+    "16.2"
+   ]
+  },
+  {
+   "number": "RNL9205",
+   "name": "package-content-conflict",
+   "severity": "error",
+   "message": "{package|alias package} {name} {version} resolves to {path}, which conflicts with {existing} already loaded in this build (16.2)",
+   "sections": [
+    "16.2"
+   ]
   },
   {
    "number": "RNL9300",

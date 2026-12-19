@@ -8,12 +8,71 @@
 //! package directories and the search paths in order ([`MemoryProvider`]); with Auto Include, the
 //! subcircuits the pool's files define, from an index of them ([`LibraryIndex`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use rnl_runtime::source::{normalize, FilePool, LibraryDefinition, LibraryLookup, MemoryProvider, Provider};
+use rnl_manifest::{normalize_include_key, IncludeRule, PackageRule, PathUsage};
+use rnl_runtime::source::{
+    join, normalize, prefer_filename, relative_to, version_directory, FilePool, LibraryDefinition, LibraryLookup,
+    MemoryProvider, Provider, RedirectedInclude,
+};
 use serde::Deserialize;
 
 use crate::LibraryIndex;
+
+/// One search path entry in a build or solve request (`file_paths` or `scope_paths`).
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct RequestPathEntry {
+    /// Directory path to search.
+    pub path: String,
+    /// Whether subdirectories are searched recursively.
+    #[serde(default)]
+    pub subfolders: bool,
+    /// Which lookup kinds this path participates in (defaults to include, package, and autoInclude).
+    #[serde(rename = "for", default = "default_path_usages")]
+    pub for_usages: Vec<PathUsage>,
+}
+
+fn default_path_usages() -> Vec<PathUsage> {
+    PathUsage::ALL.to_vec()
+}
+
+impl RequestPathEntry {
+    pub fn new(path: impl Into<String>) -> Self {
+        RequestPathEntry { path: path.into(), subfolders: false, for_usages: default_path_usages() }
+    }
+
+    pub fn supports(&self, usage: PathUsage) -> bool {
+        self.for_usages.contains(&usage)
+    }
+}
+
+impl From<rnl_manifest::PathEntry> for RequestPathEntry {
+    fn from(e: rnl_manifest::PathEntry) -> Self {
+        RequestPathEntry { path: e.anchored.unwrap_or(e.path), subfolders: e.subfolders, for_usages: e.for_usages }
+    }
+}
+
+/// One candidate target of a multi-version [`RequestBinding`].
+#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
+pub struct RequestBindingCandidate {
+    pub entry: String,
+    pub definition: String,
+    #[serde(default)]
+    pub symbol: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+impl From<RequestBindingCandidate> for rnl_runtime::host::BindingCandidate {
+    fn from(c: RequestBindingCandidate) -> rnl_runtime::host::BindingCandidate {
+        rnl_runtime::host::BindingCandidate {
+            entry: c.entry,
+            definition: c.definition,
+            symbol: c.symbol,
+            label: c.label,
+        }
+    }
+}
 
 /// A binding of a name to a subcircuit of another file, as a build or a solve request gives it
 /// ([`rnl_runtime::host::Binding`]): `bindings` of the WebAssembly core's build request, of its
@@ -22,6 +81,10 @@ use crate::LibraryIndex;
 pub struct RequestBinding {
     /// The name as the instances write it.
     pub name: String,
+    /// Optional source file path this binding applies to; omitted for document-wide bindings
+    /// (Format 2 unit-level `uses` and scope-level `redirects.subckt`).
+    #[serde(default)]
+    pub from: Option<String>,
     /// The file that defines the subcircuit, among the paths of the request's files.
     pub entry: String,
     /// The subcircuit of `entry` that `name` stands for.
@@ -29,16 +92,34 @@ pub struct RequestBinding {
     /// The package file the bound instances are drawn with; not read yet.
     #[serde(default)]
     pub symbol: Option<String>,
+    /// Optional display label for the primary target.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Ordered multi-version candidates when a subcircuit redirect lists more than one target.
+    #[serde(default)]
+    pub candidates: Vec<RequestBindingCandidate>,
 }
 
 impl From<RequestBinding> for rnl_runtime::host::Binding {
     fn from(b: RequestBinding) -> rnl_runtime::host::Binding {
-        rnl_runtime::host::Binding { name: b.name, entry: b.entry, definition: b.definition, symbol: b.symbol }
+        rnl_runtime::host::Binding {
+            name: b.name,
+            from: b.from,
+            entry: b.entry,
+            definition: b.definition,
+            symbol: b.symbol,
+            label: b.label,
+            candidates: b.candidates.into_iter().map(Into::into).collect(),
+        }
     }
 }
 
-/// The files of a build or a solve, as a request gives them. Its fields are those of the
-/// WebAssembly core's build request.
+/// Unified serializable build/solve context shared across WASM, Local, Desktop, and CLI frontends.
+pub type BuildContext = RequestFiles;
+
+/// The files and contextual resolution rules of a build or a solve, as a request gives them.
+/// Its fields are those of the WebAssembly core's build request, extended with Format 3
+/// per-file and scope-level resolution rules (all optional for full backward compatibility).
 #[derive(Deserialize, Default, Debug, Clone, PartialEq)]
 pub struct RequestFiles {
     /// The texts by path, the entry's among them.
@@ -68,6 +149,27 @@ pub struct RequestFiles {
     /// Texts applied over the pool's files that the index reads, by path without the prefix.
     #[serde(default)]
     pub library_edits: BTreeMap<String, String>,
+    /// Per-file base directories for relative includes and `path=` packages (`from -> base_dir`).
+    #[serde(default)]
+    pub base_dirs: BTreeMap<String, String>,
+    /// Per-file PATH entries searched before scope paths and pool (`from -> paths`).
+    #[serde(default)]
+    pub file_paths: BTreeMap<String, Vec<RequestPathEntry>>,
+    /// Scope-level PATH entries with `subfolders` and `for` usage filters.
+    #[serde(default)]
+    pub scope_paths: Vec<RequestPathEntry>,
+    /// Explicit include redirects keyed by source file path (`""` for scope-level fallback),
+    /// then by normalized include target key.
+    #[serde(default)]
+    pub include_redirects: BTreeMap<String, BTreeMap<String, IncludeRule>>,
+    /// Explicit package redirects keyed by source file path (`""` for scope-level fallback),
+    /// then by package name.
+    #[serde(default)]
+    pub package_redirects: BTreeMap<String, BTreeMap<String, PackageRule>>,
+    /// Manifest metadata catalog (`logical_path -> declared subcircuit definitions`).
+    /// Parsed file text always overrides catalog hints once present in `files`.
+    #[serde(default)]
+    pub catalog: BTreeMap<String, Vec<String>>,
 }
 
 impl RequestFiles {
@@ -84,26 +186,106 @@ impl RequestFiles {
         self.open_with(formats, Some(index))
     }
 
+    #[inline(never)]
     fn open_with(self, formats: &BTreeMap<String, String>, kept: Option<&mut LibraryIndex>) -> Opened {
-        let files = self.files.into_iter().map(|(p, t)| (normalize(&p), t)).collect();
-        let files = MemoryProvider { files, package_dirs: self.package_dirs, search_paths: self.search_paths };
+        let files: BTreeMap<String, String> = self.files.into_iter().map(|(p, t)| (normalize(&p), t)).collect();
         let pool: Vec<String> = self.pool.iter().map(|p| normalize(p)).collect();
         let prefix = self.library_prefix;
-        let mut fresh = LibraryIndex::default();
+        let base_dirs: BTreeMap<String, String> =
+            self.base_dirs.into_iter().map(|(k, v)| (normalize(&k), normalize(&v))).collect();
+        let normalize_paths = |entries: Vec<RequestPathEntry>| -> Vec<RequestPathEntry> {
+            entries
+                .into_iter()
+                .map(|e| RequestPathEntry {
+                    path: normalize(&e.path.replace('\\', "/")),
+                    subfolders: e.subfolders,
+                    for_usages: e.for_usages,
+                })
+                .collect()
+        };
+        let file_paths: BTreeMap<String, Vec<RequestPathEntry>> =
+            self.file_paths.into_iter().map(|(k, v)| (normalize(&k), normalize_paths(v))).collect();
+        let scope_paths = normalize_paths(self.scope_paths);
+        let include_redirects: BTreeMap<String, BTreeMap<String, IncludeRule>> = self
+            .include_redirects
+            .into_iter()
+            .map(|(from, rules)| {
+                let from_key = if from.is_empty() { String::new() } else { normalize(&from) };
+                let norm_rules = rules.into_iter().map(|(k, r)| (normalize_include_key(&k), r)).collect();
+                (from_key, norm_rules)
+            })
+            .collect();
+        let package_redirects: BTreeMap<String, BTreeMap<String, PackageRule>> = self
+            .package_redirects
+            .into_iter()
+            .map(|(from, rules)| {
+                let from_key = if from.is_empty() { String::new() } else { normalize(&from) };
+                (from_key, rules)
+            })
+            .collect();
+        let catalog: BTreeMap<String, Vec<String>> =
+            self.catalog.into_iter().map(|(k, v)| (normalize(&k), v)).collect();
+
+        let scope_subckt_paths: Vec<RequestPathEntry> =
+            scope_paths.iter().filter(|e| e.supports(PathUsage::AutoInclude)).cloned().collect();
+        let file_subckt_paths: BTreeMap<String, Vec<RequestPathEntry>> = file_paths
+            .iter()
+            .filter_map(|(from, list)| {
+                let filtered: Vec<RequestPathEntry> =
+                    list.iter().filter(|e| e.supports(PathUsage::AutoInclude)).cloned().collect();
+                (!filtered.is_empty()).then(|| (from.clone(), filtered))
+            })
+            .collect();
+
+        // Collect all files to index: pool files, files under scope/per-file subckt PATHs, and
+        // any catalog files whose texts are already loaded in `files` (so real text overrides catalog).
+        let mut to_index: Vec<String> = pool.clone();
+        let mut seen_index: HashSet<String> = to_index.iter().cloned().collect();
+        for file_path in files.keys() {
+            if seen_index.contains(file_path) {
+                continue;
+            }
+            let in_scope = scope_subckt_paths.iter().any(|e| path_in_dir(file_path, &e.path, e.subfolders));
+            let in_file = file_subckt_paths.values().flatten().any(|e| path_in_dir(file_path, &e.path, e.subfolders));
+            let in_catalog = catalog.contains_key(file_path);
+            if in_scope || in_file || in_catalog {
+                seen_index.insert(file_path.clone());
+                to_index.push(file_path.clone());
+            }
+        }
+        let mut pool_or_catalog: HashSet<String> = pool.iter().cloned().collect();
+        pool_or_catalog.extend(catalog.keys().cloned());
+
+        let mem = MemoryProvider { files, package_dirs: self.package_dirs, search_paths: self.search_paths };
+        let inner = Box::new(ContextProvider {
+            files: mem,
+            pool,
+            base_dirs,
+            file_paths,
+            scope_paths,
+            include_redirects,
+            package_redirects,
+        });
+
+        let mut fresh: Option<Box<LibraryIndex>> = None;
         let index = match kept {
             Some(index) => Some(index),
-            None => self.auto_include.then_some(&mut fresh),
+            None => self.auto_include.then(|| fresh.insert(Box::new(LibraryIndex::default())).as_mut()),
         };
         let lookup = index.map(|index| {
             // the index reads the pool by the paths without the prefix, as the formats set for them name them
             let canonical: Vec<String> =
-                pool.iter().map(|p| p.strip_prefix(&prefix).unwrap_or(p).to_string()).collect();
-            let searched = FilePool { files: &files, paths: &pool };
-            let named = Prefixed { files: &searched, prefix: &prefix };
+                to_index.iter().map(|p| p.strip_prefix(&prefix).unwrap_or(p).to_string()).collect();
+            let named = Prefixed { files: inner.as_ref(), prefix: &prefix };
             let read = FilePool { files: &named, paths: &canonical };
             let set =
                 formats.iter().map(|(p, f)| (p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string(), f.clone()));
             index.set_formats(set.collect());
+            let index_catalog = catalog
+                .iter()
+                .map(|(p, defs)| (p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string(), defs.clone()))
+                .collect();
+            index.set_catalog(index_catalog);
             index.update(&canonical, &read, false);
             // with Auto Include off nothing reads the index: the edits are not applied to a copy of it
             self.auto_include.then(|| {
@@ -111,25 +293,72 @@ impl RequestFiles {
                 index.with_edits(&MemoryProvider { files: edits, ..MemoryProvider::default() }, &read)
             })
         });
-        let lookup = lookup.flatten().map(|index| Namespaced { index, prefix: prefix.clone() });
-        Opened { files, pool, lookup }
+        let lookup = lookup.flatten().map(|index| {
+            Box::new(Namespaced { index, prefix, scope_subckt_paths, file_subckt_paths, pool_or_catalog })
+        });
+        Opened { inner, lookup }
     }
 }
 
-/// A workspace as a build or a solve reads it ([`RequestFiles::open`]).
-pub struct Opened {
+struct ContextProvider {
     files: MemoryProvider,
     pool: Vec<String>,
-    lookup: Option<Namespaced>,
+    base_dirs: BTreeMap<String, String>,
+    file_paths: BTreeMap<String, Vec<RequestPathEntry>>,
+    scope_paths: Vec<RequestPathEntry>,
+    include_redirects: BTreeMap<String, BTreeMap<String, IncludeRule>>,
+    package_redirects: BTreeMap<String, BTreeMap<String, PackageRule>>,
 }
 
-impl Opened {
+impl ContextProvider {
     fn searched(&self) -> FilePool<'_> {
         FilePool { files: &self.files, paths: &self.pool }
     }
+
+    fn include_candidates_in(&self, entries: &[RequestPathEntry], name: &str, out: &mut Vec<String>) {
+        for entry in entries {
+            if !entry.supports(PathUsage::Include) {
+                continue;
+            }
+            let direct = join(&entry.path, name);
+            if !out.contains(&direct) {
+                out.push(direct);
+            }
+            if entry.subfolders {
+                for f in self.files.files.keys() {
+                    if path_in_dir(f, &entry.path, true) && f.rsplit('/').next() == Some(name) && !out.contains(f) {
+                        out.push(f.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn package_candidates_in(&self, entries: &[RequestPathEntry], name: &str, out: &mut Vec<String>) {
+        for entry in entries {
+            if !entry.supports(PathUsage::Package) {
+                continue;
+            }
+            let mut group: Vec<String> = self
+                .files
+                .files
+                .keys()
+                .filter(|f| package_in_path_entry(f, &entry.path, entry.subfolders))
+                .cloned()
+                .collect();
+            prefer_filename(&mut group, name);
+            let direct = join(&entry.path, &format!("{name}.rnl"));
+            group.sort_by_key(|p| p != &direct);
+            for p in group {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
 }
 
-impl Provider for Opened {
+impl Provider for ContextProvider {
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(path)
     }
@@ -137,19 +366,202 @@ impl Provider for Opened {
         self.files.too_large(path)
     }
     fn package_files(&self) -> Vec<String> {
-        self.searched().package_files()
+        let mut out = Vec::new();
+        for entry in &self.scope_paths {
+            if !entry.supports(PathUsage::Package) {
+                continue;
+            }
+            for f in self.files.files.keys() {
+                if package_in_path_entry(f, &entry.path, entry.subfolders) && !out.contains(f) {
+                    out.push(f.clone());
+                }
+            }
+        }
+        for p in self.searched().package_files() {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
     fn package_candidates(&self, name: &str) -> Vec<String> {
-        self.searched().package_candidates(name)
+        let mut out = Vec::new();
+        self.package_candidates_in(&self.scope_paths, name, &mut out);
+        for p in self.searched().package_candidates(name) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
     fn include_candidates(&self, name: &str) -> Vec<String> {
-        self.searched().include_candidates(name)
+        let mut out = Vec::new();
+        self.include_candidates_in(&self.scope_paths, name, &mut out);
+        for p in self.searched().include_candidates(name) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
-    fn auto_include(&self) -> Option<&dyn LibraryLookup> {
-        self.lookup.as_ref().map(|l| l as &dyn LibraryLookup)
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.base_dirs.get(&normalize(from)).cloned()
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        let from_norm = normalize(from);
+        let key = normalize_include_key(target);
+        let hit =
+            self.include_redirects.get(&from_norm).and_then(|rules| match_include_rule(rules, &key, section)).or_else(
+                || self.include_redirects.get("").and_then(|rules| match_include_rule(rules, &key, section)),
+            )?;
+        Some(RedirectedInclude { path: normalize(&hit.to.replace('\\', "/")), section: hit.section.clone() })
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let from_norm = normalize(from);
+        let mut out = Vec::new();
+        if let Some(entries) = self.file_paths.get(&from_norm) {
+            self.include_candidates_in(entries, name, &mut out);
+        }
+        for p in self.include_candidates(name) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        let from_norm = normalize(from);
+        let hit =
+            self.package_redirects.get(&from_norm).and_then(|rules| match_package_rule(rules, name, version)).or_else(
+                || self.package_redirects.get("").and_then(|rules| match_package_rule(rules, name, version)),
+            )?;
+        Some(normalize(&hit.replace('\\', "/")))
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let from_norm = normalize(from);
+        let mut out = Vec::new();
+        if let Some(entries) = self.file_paths.get(&from_norm) {
+            self.package_candidates_in(entries, name, &mut out);
+        }
+        for p in self.package_candidates(name) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
     fn path_key(&self, path: &str) -> String {
         self.files.path_key(path)
+    }
+}
+
+fn path_in_dir(file_path: &str, dir: &str, subfolders: bool) -> bool {
+    if dir.is_empty() {
+        subfolders || !file_path.contains('/')
+    } else {
+        relative_to(file_path, dir).is_some_and(|rest| subfolders || !rest.contains('/'))
+    }
+}
+
+fn package_in_path_entry(file_path: &str, dir: &str, subfolders: bool) -> bool {
+    if !file_path.to_ascii_lowercase().ends_with(".rnl") {
+        return false;
+    }
+    let rest = if dir.is_empty() {
+        file_path
+    } else {
+        let Some(r) = relative_to(file_path, dir) else { return false };
+        r
+    };
+    if subfolders {
+        return true;
+    }
+    match rest.split_once('/') {
+        None => true,
+        Some((version, file)) => version_directory(version) && !file.contains('/'),
+    }
+}
+
+fn match_include_rule<'a>(
+    rules: &'a BTreeMap<String, IncludeRule>,
+    key: &str,
+    section: Option<&str>,
+) -> Option<&'a rnl_manifest::IncludeRedirectTarget> {
+    let rule = rules.get(key)?;
+    match rule {
+        IncludeRule::Direct(t) => Some(t),
+        IncludeRule::Sections { sections } => {
+            if let Some(sec) = section {
+                if let Some(exact) = sections.get(sec) {
+                    return Some(exact);
+                }
+            }
+            sections.get("*")
+        }
+    }
+}
+
+fn match_package_rule<'a>(
+    rules: &'a BTreeMap<String, PackageRule>,
+    name: &str,
+    version: Option<&str>,
+) -> Option<&'a str> {
+    let rule = rules.get(name)?;
+    match rule {
+        PackageRule::Direct { to } => Some(to.as_str()),
+        PackageRule::Versions { versions } => {
+            if let Some(ver) = version {
+                if let Some(exact) = versions.get(ver) {
+                    return Some(exact.as_str());
+                }
+            }
+            versions.get("*").map(String::as_str)
+        }
+    }
+}
+
+/// A workspace as a build or a solve reads it ([`RequestFiles::open`]).
+pub struct Opened {
+    inner: Box<ContextProvider>,
+    lookup: Option<Box<Namespaced>>,
+}
+
+impl Provider for Opened {
+    fn read(&self, path: &str) -> Option<String> {
+        self.inner.read(path)
+    }
+    fn too_large(&self, path: &str) -> bool {
+        self.inner.too_large(path)
+    }
+    fn package_files(&self) -> Vec<String> {
+        self.inner.package_files()
+    }
+    fn package_candidates(&self, name: &str) -> Vec<String> {
+        self.inner.package_candidates(name)
+    }
+    fn include_candidates(&self, name: &str) -> Vec<String> {
+        self.inner.include_candidates(name)
+    }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.inner.base_dir(from)
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.inner.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.inner.include_candidates_from(from, name)
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.inner.redirect_package(from, name, version)
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.inner.package_candidates_from(from, name)
+    }
+    fn auto_include(&self) -> Option<&dyn LibraryLookup> {
+        self.lookup.as_deref().map(|l| l as &dyn LibraryLookup)
+    }
+    fn path_key(&self, path: &str) -> String {
+        self.inner.path_key(path)
     }
 }
 
@@ -159,12 +571,47 @@ struct Prefixed<'a> {
     prefix: &'a str,
 }
 
+impl Prefixed<'_> {
+    fn add(&self, path: &str) -> String {
+        if self.prefix.is_empty() || path.starts_with(self.prefix) {
+            path.to_string()
+        } else {
+            format!("{}{path}", self.prefix)
+        }
+    }
+
+    fn strip(&self, path: String) -> String {
+        if self.prefix.is_empty() {
+            path
+        } else {
+            path.strip_prefix(self.prefix).map(String::from).unwrap_or(path)
+        }
+    }
+}
+
 impl Provider for Prefixed<'_> {
     fn read(&self, path: &str) -> Option<String> {
-        self.files.read(&format!("{}{path}", self.prefix))
+        self.files.read(&self.add(path))
     }
     fn too_large(&self, path: &str) -> bool {
-        self.files.too_large(&format!("{}{path}", self.prefix))
+        self.files.too_large(&self.add(path))
+    }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.files.base_dir(&self.add(from)).map(|d| self.strip(d))
+    }
+    fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
+        self.files
+            .redirect_include(&self.add(from), target, section)
+            .map(|r| RedirectedInclude { path: self.strip(r.path), section: r.section })
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.include_candidates_from(&self.add(from), name).into_iter().map(|p| self.strip(p)).collect()
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.files.redirect_package(&self.add(from), name, version).map(|p| self.strip(p))
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.files.package_candidates_from(&self.add(from), name).into_iter().map(|p| self.strip(p)).collect()
     }
     fn path_key(&self, path: &str) -> String {
         self.files.path_key(path)
@@ -175,19 +622,66 @@ impl Provider for Prefixed<'_> {
 struct Namespaced {
     index: LibraryIndex,
     prefix: String,
+    scope_subckt_paths: Vec<RequestPathEntry>,
+    file_subckt_paths: BTreeMap<String, Vec<RequestPathEntry>>,
+    pool_or_catalog: HashSet<String>,
 }
 
 impl Namespaced {
     fn map(&self, mut d: LibraryDefinition) -> LibraryDefinition {
-        d.path = format!("{}{}", self.prefix, d.path);
-        d.file = format!("{}{}", self.prefix, d.file);
+        if !self.prefix.is_empty() && !d.path.starts_with(&self.prefix) {
+            d.path = format!("{}{}", self.prefix, d.path);
+        }
+        if !self.prefix.is_empty() && !d.file.starts_with(&self.prefix) {
+            d.file = format!("{}{}", self.prefix, d.file);
+        }
         d
+    }
+
+    fn in_scope(&self, path: &str) -> bool {
+        self.pool_or_catalog.contains(path)
+            || self.scope_subckt_paths.iter().any(|e| path_in_dir(path, &e.path, e.subfolders))
     }
 }
 
 impl LibraryLookup for Namespaced {
     fn candidates(&self, name: &str, sensitive: bool) -> Vec<LibraryDefinition> {
-        self.index.candidates(name, sensitive).into_iter().map(|d| self.map(d)).collect()
+        let all: Vec<LibraryDefinition> =
+            self.index.candidates(name, sensitive).into_iter().map(|d| self.map(d)).collect();
+        if self.file_subckt_paths.is_empty() && self.scope_subckt_paths.is_empty() {
+            return all;
+        }
+        all.into_iter().filter(|d| self.in_scope(&d.path)).collect()
+    }
+    fn candidates_from(&self, from: &str, name: &str, sensitive: bool) -> Vec<LibraryDefinition> {
+        let from_norm = normalize(&from.replace('\\', "/"));
+        let all: Vec<LibraryDefinition> =
+            self.index.candidates(name, sensitive).into_iter().map(|d| self.map(d)).collect();
+        let file_entries = self.file_subckt_paths.get(&from_norm).or_else(|| {
+            (!self.prefix.is_empty())
+                .then(|| from_norm.strip_prefix(self.prefix.as_str()))
+                .flatten()
+                .and_then(|stripped| self.file_subckt_paths.get(stripped))
+        });
+        if let Some(entries) = file_entries {
+            let mut matched = Vec::new();
+            for entry in entries {
+                for d in &all {
+                    if path_in_dir(&d.path, &entry.path, entry.subfolders)
+                        && !matched.iter().any(|m: &LibraryDefinition| m.path == d.path && m.line == d.line)
+                    {
+                        matched.push(d.clone());
+                    }
+                }
+            }
+            if !matched.is_empty() {
+                return matched;
+            }
+        }
+        if self.file_subckt_paths.is_empty() && self.scope_subckt_paths.is_empty() {
+            return all;
+        }
+        all.into_iter().filter(|d| self.in_scope(&d.path)).collect()
     }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {
         let path = path.strip_prefix(self.prefix.as_str()).unwrap_or(path);
