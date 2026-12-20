@@ -1531,6 +1531,49 @@ fn a_disproved_reservation_stays_rejected_after_the_file_leaves_the_reading() {
     assert!(!diag.contains("RNL8701") && !diag.contains("RNL8702"), "{diag}");
 }
 
+fn retry_after_catalog_exit(name: &str, actual: &str, nested: bool) -> serde_json::Value {
+    let dir = scratch(name);
+    let mut manifest = serde_json::json!({
+        "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["real.sp","C.sp"],
+        "files":{
+            "top.sp":{"text":"* top\nX1 p n A\nX2 p n C\n.end\n","paths":[{"path":"first"}]},
+            "first/a.sp":{"text":actual,"definitions":["A","B"]},
+            "real.sp":{"text":".subckt A p n\n.ends\n"},
+            "C.sp":{"text":".subckt C p n\n.ends\n.subckt B p n\n.ends\n"}}
+    });
+    if nested {
+        manifest["files"]["first/a.sp"]["definitions"] = serde_json::json!(["A", "B", "D"]);
+        manifest["files"]["C.sp"]["text"] = ".subckt C p n\nX3 p n D\n.ends\n.subckt B p n\n.ends\n".into();
+    }
+    document(&manifest_file(&dir, "manifest.json", manifest), &[])
+}
+
+#[test]
+fn a_catalog_exit_releases_even_a_true_reservation() {
+    let doc = retry_after_catalog_exit("release-true", ".subckt B p n\n.ends\n", false);
+    assert_reservation_cleared(&doc, &["top.sp", "real.sp", "C.sp"]);
+}
+
+#[test]
+fn a_catalog_exit_cannot_restore_a_false_primary_claim_on_reentry() {
+    let doc = retry_after_catalog_exit("reenter", ".subckt D p n\n.ends\n", true);
+    assert_reservation_cleared(&doc, &["top.sp", "real.sp", "C.sp", "first/a.sp"]);
+}
+
+#[test]
+fn a_catalog_exit_does_not_hide_a_true_collision_on_reentry() {
+    let doc = retry_after_catalog_exit("reenter-duplicate", ".subckt B p n\n.ends\n.subckt D p n\n.ends\n", true);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "real.sp", "C.sp"], "{}", doc["diagnostics"]);
+    let conflicts: Vec<_> = doc["diagnostics"].as_array().unwrap().iter().filter(|d| d["code"] == "RNL8702").collect();
+    assert_eq!(conflicts.len(), 1, "{}", doc["diagnostics"]);
+    let message = conflicts[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("first/a.sp") && message.contains("subcircuit D") && message.contains("definition of B"),
+        "{message}"
+    );
+}
+
 fn check_catalog_conflict(mut manifest: serde_json::Value, code: &str) {
     let dir = scratch(code);
     let read = |value| document(&manifest_file(&dir, "manifest.json", value), &[]);
