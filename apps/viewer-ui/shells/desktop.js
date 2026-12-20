@@ -572,9 +572,11 @@ export default {
     return outline.missing;
   },
   projectOutline(read, { autoInclude, includeStd }) {
+    const workspace = read.buildContext
+      ? { ...read.buildContext, files: read.files, pool: read.pool, auto_include: autoInclude }
+      : { files: read.files, pool: read.pool, auto_include: autoInclude };
     return invoke("project_outline", {
-      entry: read.entry, workspace: { files: read.files, pool: read.pool, auto_include: autoInclude },
-      formats: read.formats, includeStd,
+      entry: read.entry, workspace, formats: read.formats, includeStd,
     });
   },
   confirmCommentFile: (source, candidate, netlist, format) => {
@@ -642,7 +644,10 @@ export default {
   async projectRoot(picked, manifest) {
     const folder = await invoke("pick_project_folder", { near: picked.path });
     if (!folder) return null;
-    const existing = await invoke("existing_files", { paths: manifest.files.map((f) => f.path) });
+    const manifestPaths = Array.isArray(manifest.files)
+      ? manifest.files.map((f) => f.path)
+      : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);
+    const existing = await invoke("existing_files", { paths: manifestPaths });
     if (existing.length) {
       const shown = existing.slice(0, 5).join(", ") + (existing.length > 5 ? m`, and ${existing.length - 5} more` : "");
       const choice = await decide({ title: m("Open Project"), paragraphs: [m`The folder already has files of this project: ${shown}.`, m("Replace them?")], action: tr("Replace") });
@@ -658,7 +663,7 @@ export default {
       await writeProjectFile(path.slice(projectFolder.length), bytes);
     }
     lastProject = picked.path;
-    return { source: file(read.entry), items: read.pool.map((path) => ({ path, name: path, source: file(path) })) };
+    return { source: file(read.entry), sourceFor: file, items: read.pool.map((path) => ({ path, name: path, source: file(path) })) };
   },
   onCloseRequested(handler) {
     window.addEventListener("sketch-changed", syncCloseGuard);

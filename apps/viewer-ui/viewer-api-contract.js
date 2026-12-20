@@ -1,5 +1,5 @@
 // Public capability discovery also lets callers identify a pre-API complete Viewer promptly.
-export const API_FEATURES = ["requestId", "packages", "opener", "manifest", "command"];
+export const API_FEATURES = ["requestId", "packages", "opener", "manifest", "manifestObject", "command"];
 // what only the canvas-only viewer of an iframe takes, as messages: it is not in viewer-api.json, which is the complete Viewer's
 export const EMBED_DISPLAY_FEATURES = [
   "background", "grid", "names", "roles", "usages", "currents",

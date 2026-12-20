@@ -185,6 +185,87 @@ export function verifyReading(before, after) {
   for (const path of after.keys()) if (!before.has(path) && !replacements.has(path)) changed(path);
 }
 
+/** Snapshot level definitions & section structure per file so `.lib` section drift is detected even within one file. */
+function levelSignatures(outline, nameOf) {
+  const byFile = new Map();
+  for (const [i, file] of outline.files.entries()) {
+    const name = nameOf(file, i);
+    const sigs = (file.levels || []).map((idx) => {
+      const lv = outline.levels[idx];
+      if (!lv) return null;
+      return JSON.stringify([lv.kind, lv.title, lv.lines ?? null, lv.instances ?? 0, lv.ports ?? []]);
+    });
+    byFile.set(name, sigs);
+  }
+  return byFile;
+}
+
+/** Normalize a compiled BuildContext binding list onto portable archive logical paths for exact identity comparison. */
+function normalizedBindings(bindings, mapPath) {
+  return (bindings || []).map((b) => ({
+    from: b.from ? mapPath(b.from) : "",
+    name: b.name,
+    entry: mapPath(b.entry),
+    definition: b.definition,
+    symbol: b.symbol ? mapPath(b.symbol) : null,
+    candidates: (b.candidates || []).map((c) => ({
+      entry: mapPath(c.entry),
+      definition: c.definition,
+      symbol: c.symbol ? mapPath(c.symbol) : null,
+      label: c.label ?? null,
+    })),
+  })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+/**
+ * Verify that reopening a Format 3 offline archive in memory preserves every file hash, format,
+ * include & subckt link, `.lib` section / level structure, error-free diagnostics, and explicit
+ * binding/candidate identities.
+ */
+export function verifyFormat3Reading({
+  beforeOutline,
+  afterOutline,
+  beforeNameOf,
+  afterNameOf,
+  expectedBindings = [],
+  actualBindings = [],
+  mapBeforePath = (p) => p,
+  mapAfterPath = (p) => p,
+}) {
+  const before = projectReading(beforeOutline, beforeNameOf);
+  const after = projectReading(afterOutline, afterNameOf);
+  verifyReading(before, after);
+
+  // Verify section / level structure inside each file (catches `.lib` section drift within the same file).
+  const beforeLevels = levelSignatures(beforeOutline, beforeNameOf);
+  const afterLevels = levelSignatures(afterOutline, afterNameOf);
+  for (const [name, sigs] of beforeLevels) {
+    const reopened = afterLevels.get(name);
+    if (!reopened || reopened.length !== sigs.length || sigs.some((s, k) => reopened[k] !== s)) {
+      changed(name);
+    }
+  }
+
+  // Verify zero new error diagnostics (ambiguity, missing section, package version mismatch, broken binding).
+  const diagKey = (d) => JSON.stringify([d.code ?? null, d.message]);
+  const beforeErrors = new Set(
+    (beforeOutline.diagnostics || []).filter((d) => d.severity === "error").map(diagKey),
+  );
+  const newError = (afterOutline.diagnostics || []).find(
+    (d) => d.severity === "error" && !beforeErrors.has(diagKey(d)),
+  );
+  if (newError) {
+    throw new Error(`Reopening this project produced an error: ${newError.message}`);
+  }
+
+  // Verify explicit binding & multi-version candidate identities match exactly.
+  const expB = normalizedBindings(expectedBindings, mapBeforePath);
+  const actB = normalizedBindings(actualBindings, mapAfterPath);
+  if (JSON.stringify(expB) !== JSON.stringify(actB)) {
+    throw new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+  }
+}
+
 /** A dependency is selected with its consumer. Removing a consumer never removes its
  * dependencies: in particular a sidecar can be excluded without excluding its netlist. */
 export function projectSelection(contents) {
@@ -254,7 +335,7 @@ function element(tag, className, text) {
   return el;
 }
 
-export async function reviewProject(contents, { title, action, row, box, prepare }) {
+export async function reviewProject(contents, { title, action, row, box, extraRows = [], prepare }) {
   const selection = projectSelection(contents);
   const { required, selected } = selection;
   const clipboard = [], extra = [], fixed = [];
@@ -324,6 +405,9 @@ export async function reviewProject(contents, { title, action, row, box, prepare
   if (selection.linked) parts.push(element("p", "dialog-note",
     m("Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.")));
   parts.push(row);
+  for (const extraRow of extraRows) {
+    if (extraRow?.row) parts.push(extraRow.row);
+  }
   const conflict = element("p", "dialog-warning project-conflict");
   conflict.setAttribute("role", "alert");
   conflict.style.overflowWrap = "anywhere";
@@ -345,10 +429,12 @@ export async function reviewProject(contents, { title, action, row, box, prepare
   // The form stays open on a failed check. Freeze only the choices while checking:
   // Cancel and Escape must still work, and no host picker runs until the form accepts.
   return form({ title, action, parts, wide: true, focus: list, async answer() {
-    const choices = [box, ...groups.map(g => g.input), ...boxes.values()].filter(input => !input.disabled);
+    const extraInputs = extraRows.map((r) => r?.box).filter(Boolean);
+    const choices = [box, ...extraInputs, ...groups.map(g => g.input), ...boxes.values()].filter(input => !input.disabled);
     for (const input of choices) input.disabled = true;
     try {
-      const archive = await prepare(selection.snapshot(), box.checked);
+      const extraValues = Object.fromEntries(extraRows.filter((r) => r?.key && r?.box).map((r) => [r.key, r.box.checked]));
+      const archive = await prepare(selection.snapshot(), box.checked, extraValues);
       // close() can already have run while the form's close event is still queued.
       return list.closest("dialog")?.open ? archive : undefined;
     } catch (error) {

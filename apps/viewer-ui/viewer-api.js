@@ -1,27 +1,42 @@
 // One protocol for iframe canvases and the complete web viewer. UI adapters own presentation.
 import { viewerChannel } from "./window-session.js";
 import { shell } from "./shell.js";
-import { sourceFromManifest, sourceFromUrl } from "./shells/web.js";
+import { sourceFromInlineManifest, sourceFromManifest, sourceFromUrl } from "./shells/web.js";
 import { API_FEATURES, EMBED_FEATURES, MAX_COMMAND_BYTES, MAX_OPEN_BYTES } from "./viewer-api-contract.js";
 
 const validId = (value) => typeof value === "string" && value.length >= 1 && value.length <= 128;
 
 function validateOpen(message) {
-  const bytes = new TextEncoder().encode(JSON.stringify(message)).byteLength;
+  let serialized;
+  try { serialized = JSON.stringify(message); }
+  catch { throw new Error("The open message must be serializable as JSON."); }
+  const bytes = new TextEncoder().encode(serialized).byteLength;
   if (bytes > MAX_OPEN_BYTES) throw new Error(`open is ${bytes} bytes; the limit is ${MAX_OPEN_BYTES} bytes (64 MiB).`);
   if (message.requestId !== undefined && !validId(message.requestId))
     throw new Error("requestId must be a nonempty string of at most 128 characters.");
+  if (message.entry !== undefined && (typeof message.entry !== "string" || !message.entry.trim() || message.entry.length > 1024))
+    throw new Error("entry must be a nonempty string of at most 1024 characters.");
+  if (message.level !== undefined && (typeof message.level !== "string" || !message.level.trim() || message.level.length > 1024))
+    throw new Error("level must be a nonempty string of at most 1024 characters.");
   const packages = message.packages ?? [];
   if (!Array.isArray(packages) || packages.length > 64 || packages.some(p => !p ||
       typeof p.name !== "string" || !/^[a-z0-9-]{1,128}$/.test(p.name) || typeof p.version !== "string" || !/^\d+\.\d+$/.test(p.version)))
     throw new Error("packages must contain at most 64 package names and exact major.minor versions.");
+  const hasManifest = message.manifest !== undefined && message.manifest !== null;
+  const hasUrl = typeof message.url === "string";
   let source;
   if (typeof message.text === "string" && typeof message.name === "string" && message.name.trim() && message.name.length <= 1024)
     source = { name: message.name, text: message.text, temporary: true };
-  else if (typeof message.url === "string" && typeof message.manifest === "string") throw new Error("open takes url or manifest, not both.");
-  else if (typeof message.url === "string") source = sourceFromUrl(message.url);
-  else if (typeof message.manifest === "string") source = sourceFromManifest(message.manifest);
-  else throw new Error("open needs text and name, url, or manifest.");
+  else if (hasUrl && hasManifest) throw new Error("open takes url or manifest, not both.");
+  else if (hasUrl) source = sourceFromUrl(message.url);
+  else if (typeof message.manifest === "string") source = sourceFromManifest(message.manifest, { entry: message.entry ?? null });
+  else if (hasManifest) {
+    const proto = typeof message.manifest === "object" ? Object.getPrototypeOf(message.manifest) : null;
+    if (typeof message.manifest !== "object" || Array.isArray(message.manifest) || (proto !== Object.prototype && proto !== null)) {
+      throw new Error("manifest must be a URL string or a Format 3 manifest object.");
+    }
+    source = sourceFromInlineManifest(message.manifest, { entry: message.entry ?? null });
+  } else throw new Error("open needs text and name, url, or manifest.");
   return { source, packages };
 }
 

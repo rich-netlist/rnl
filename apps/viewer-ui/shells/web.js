@@ -19,6 +19,7 @@ import { removeOldStore } from "../result-cache.js";
 import { getOrFetchCachedContent, invalidateCachedContent } from "../file-reading.js";
 import { applyBuildContextToRequest, effectiveRulesVersion, FORMAT3_REQUEST_FIELDS, libraryStamps, outlinePaths, requestPath, solveRequestFiles, textHash } from "../file-results.js";
 import { isIsolatedSource, isRemoteSource } from "../network.js";
+import { createMountStore, logicalPathFromWorkspace, normalizeLogicalPath, workspacePathOf } from "../library-mounts.js";
 import { loadManifest, readManifest } from "../manifest.js";
 import { ask, choose, inform, modal } from "../dialog.js";
 import { libraryZip } from "../zip.js";
@@ -383,28 +384,33 @@ const served = (source, doc) => source.url
  * packages; `read(path)`, which reads a file the core asks for; the Library snapshot the request has. A file at an
  * address is asked for before the Library is ready, which takes longer than it does on a slow network.
  */
-async function prepare(source, edits, suppliedPackages, progress, { bind, constraints, project } = {}) {
+async function prepare(source, edits, suppliedPackages, progress, { bind, constraints, project, signal } = {}) {
   source = entrySource(source);
   // An explicitly included review can have a different Files row for its owner.
   // Resolve relative includes there before looking at the shared Library.
   const review = source.files && source.path && isCommentFile(source.path);
   const owner = review && commentOwner(source);
   const fromPool = source.fromPool && !review;
-  const isolated = isIsolatedSource(source);
-  if (isolated && source.machineFile) {
+  const initiallyIsolated = isIsolatedSource(source);
+  if (initiallyIsolated && source.machineFile) {
     throw new Error("Isolated source cannot read from local machine disk.");
   }
   const again = built.has(source);
   built.add(source);
   // an error of the file asked for early is told where it is awaited
-  const reading = source.prefetch && source.text === undefined ? source.open(again, progress) : null;
+  const reading = source.prefetch && source.text === undefined ? source.open(again, progress, signal) : null;
   reading?.catch(() => {});
   if (!project) await poolReady;
   const library = project?.library ?? librarySnapshot;
   await bundledReady;
   progress?.("reading");
   const held = source.text !== undefined;
-  const entry = held ? { path: source.path || `/${source.name}`, text: source.text } : await (reading ?? source.open(again, progress));
+  const entry = held ? { path: source.path || `/${source.name}`, text: source.text } : await (reading ?? source.open(again, progress, signal));
+  // Re-evaluate after `source.open()` because URL manifests discover Format 3 isolation on open.
+  const isolated = isIsolatedSource(source);
+  if (isolated && source.machineFile) {
+    throw new Error("Isolated source cannot read from local machine disk.");
+  }
   const dir = entry.path.slice(0, entry.path.lastIndexOf("/"));
   const files = {};
   const useContextNamespace = Boolean(source.buildContext);
@@ -516,7 +522,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
       return libraryHas(library, bare) ? readPoolText(library, bare) : null;
     }
     if (!held) {
-      const own = await (owner || source).read(path, again);
+      const own = await (owner || source).read(path, again, signal);
       if (own !== null) return own;
     }
     if (!isolated && (fromPool || useContextNamespace) && libraryHas(library, path)) {
@@ -694,17 +700,170 @@ function sidecarsOf(external) {
   return files;
 }
 
+/** Verify raw bytes against optional Format 3 `{ sha256, size }` integrity metadata (zero DOM/storage access). */
+async function verifyBytesIntegrity(bytes, expectedSha256, expectedSize, label = "file") {
+  if (typeof expectedSize === "number" && bytes.byteLength !== expectedSize) {
+    throw new Error(`Integrity mismatch for ${label}: expected ${expectedSize} bytes, got ${bytes.byteLength}.`);
+  }
+  if (typeof expectedSha256 === "string" && expectedSha256) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (hex !== expectedSha256.toLowerCase()) {
+      throw new Error(`Integrity mismatch for ${label}: SHA-256 digest does not match manifest.`);
+    }
+  }
+}
+
+/**
+ * Configure an isolated Format 3 ephemeral mount source for Embed / Viewer API (`remote` URL or `embed` inline object).
+ * Strictly lazy: fetches ONLY the requested entry and files demanded by the core (never unselected entries/candidates),
+ * touches ZERO localStorage or global mount state, and enforces HTTPS-only remote URLs plus integrity verification.
+ */
+async function configureEphemeralFormat3Source(source, rawText, { origin, base = "", requestedEntry = null, signal = null }) {
+  if (signal?.aborted) throw new Error("superseded");
+  const { instance, api } = await getManifestRuntime();
+  if (signal?.aborted) throw new Error("superseded");
+  const parsed = api.parseManifest(instance, rawText, {
+    origin,
+    ...(base ? { base } : {}),
+  });
+  const store = createMountStore();
+  const mount = store.mountLibrary({
+    manifest: parsed,
+    rawJson: rawText,
+    origin,
+    base,
+  });
+  let entryLp;
+  if (typeof requestedEntry === "string" && requestedEntry.trim()) {
+    entryLp = normalizeLogicalPath(requestedEntry);
+    if (!Object.hasOwn(parsed.files || {}, entryLp)) {
+      throw new Error(`Entry "${requestedEntry}" is not listed in the manifest.`);
+    }
+  } else {
+    entryLp = parsed.entries?.[0] ?? Object.keys(parsed.files || {})[0] ?? null;
+  }
+  if (!entryLp) throw new Error("The manifest contains no entry file.");
+
+  const compiled = await store.compileBuildContext(mount.mountId, entryLp, {
+    globalPaths: [],
+    autoIncludeDefault: true,
+    includeStdDefault: true,
+  });
+  if (signal?.aborted) throw new Error("superseded");
+
+  const entryMeta = parsed.files[entryLp];
+  const entryWs = workspacePathOf(mount, entryLp);
+  const fetchedCache = new Map();
+  const isRemoteOrigin = origin === "remote";
+  const trust = isRemoteOrigin ? "remote" : "embed-inline";
+
+  const fetchHttpsText = async (urlStr, expectedSha256, expectedSize, label, reqSignal, allowMissing = false) => {
+    const activeSig = reqSignal ?? signal;
+    if (activeSig?.aborted) throw new Error("superseded");
+    let parsedUrl;
+    try { parsedUrl = new URL(urlStr); }
+    catch { throw new Error(`Invalid URL for ${label}: ${urlStr}`); }
+    if (parsedUrl.protocol !== "https:") {
+      throw new Error(`Manifest ${label} must use https:// (got ${parsedUrl.protocol}).`);
+    }
+    const response = await fetch(parsedUrl.href, { cache: "no-store", signal: activeSig ?? undefined });
+    if (response.status === 404 && allowMissing) return null;
+    if (!response.ok) throw new Error(`Could not fetch ${label} (${response.status}).`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    await verifyBytesIntegrity(bytes, expectedSha256, expectedSize, label);
+    return decodeText(bytes);
+  };
+
+  const readLogical = async (lp, reqSignal) => {
+    if (fetchedCache.has(lp)) return fetchedCache.get(lp);
+    const meta = parsed.files?.[lp];
+    if (!meta) {
+      if (isRemoteOrigin && base) {
+        const relUrl = new URL(lp, base.endsWith("/") ? base : base).href;
+        const text = await fetchHttpsText(relUrl, null, null, lp, reqSignal, true);
+        if (text !== null) fetchedCache.set(lp, text);
+        return text;
+      }
+      return null;
+    }
+    if (meta.source?.kind === "text" && typeof meta.source.text === "string") {
+      const bytes = new TextEncoder().encode(meta.source.text);
+      await verifyBytesIntegrity(bytes, meta.sha256, meta.size, lp);
+      fetchedCache.set(lp, meta.source.text);
+      return meta.source.text;
+    }
+    if (meta.anchored_source?.kind === "remote" && meta.anchored_source.url) {
+      const text = await fetchHttpsText(meta.anchored_source.url, meta.sha256, meta.size, lp, reqSignal, false);
+      fetchedCache.set(lp, text);
+      return text;
+    }
+    throw new Error(`Security policy blocked non-inline/non-HTTPS file "${lp}" in ${origin} manifest.`);
+  };
+
+  const preloadLps = new Set([entryLp]);
+  // Lazily fetch remote binding targets/symbols on demand via `source.read` only when
+  // the opened entry actually instantiates them; only preload explicit `pool` entries
+  // and zero-cost inline `text` entries upfront.
+  for (const poolWs of compiled.buildContext.pool || []) {
+    const lp = logicalPathFromWorkspace(mount, poolWs);
+    if (lp) preloadLps.add(lp);
+  }
+  for (const [lp, meta] of Object.entries(parsed.files || {})) {
+    if (meta?.source?.kind === "text") preloadLps.add(lp);
+  }
+  const preloadedFiles = {};
+  for (const lp of preloadLps) {
+    try {
+      const text = await readLogical(lp, signal);
+      if (typeof text === "string") preloadedFiles[workspacePathOf(mount, lp)] = text;
+    } catch (err) {
+      if (lp === entryLp || compiled.buildContext.pool?.includes(workspacePathOf(mount, lp))) throw err;
+    }
+  }
+  if (preloadedFiles[entryWs] === undefined) throw new Error(`Could not read ${entryLp}.`);
+
+  const buildContext = {
+    ...compiled.buildContext,
+    files: { ...compiled.buildContext.files, ...preloadedFiles },
+  };
+  Object.assign(source, {
+    isolated: true,
+    ...(isRemoteOrigin ? { remote: true } : {}),
+    readonly: true,
+    trust,
+    path: entryWs,
+    name: entryMeta?.label || entryLp,
+    buildContext,
+    manifestFormats: compiled.formats,
+    rulesVersion: compiled.rulesVersion,
+    manifestLevel: parsed.config?.level ?? null,
+    manifestFile: parsed.config?.file ?? null,
+    external: null,
+    snapshot: {},
+    pool: [],
+    read: async (reqPath, _again, reqSignal) => {
+      const clean = String(reqPath || "").replaceAll("\\", "/").replace(/^\/?<pool>(?=\/)/, "");
+      if (Object.hasOwn(buildContext.files, clean)) return buildContext.files[clean];
+      const lp = logicalPathFromWorkspace(mount, clean);
+      if (lp === null) return null;
+      const text = await readLogical(lp, reqSignal);
+      if (typeof text === "string") buildContext.files[clean] = text;
+      return text;
+    },
+  });
+  return { path: entryWs, text: preloadedFiles[entryWs] };
+}
+
 /**
  * Files by an external manifest (manifest.js), such as the RNL gallery writes, or a manifest of
  * links: its files, fetched and checked against their SHA-256, under /<id>/ in the workspace; its
- * pool, in its order; read only. Each open reads the manifest (at `url`, or `json` as a file gave
- * it) and its files again, so Reload (F5) does too. `external` holds what was read, for the Library,
- * the source bar and the level (manifest-bar.js).
+ * pool, in its order; read only. Format 3 URLs route through the Rust manifest engine with lazy loading.
  *
  * @param {URL | null} url
  * @param {object | null} json
  */
-function manifestSource(url, json = null, name = null, prefetched = null) {
+function manifestSource(url, json = null, name = null, prefetched = null, { entry: requestedEntry = null } = {}) {
   const files = new Map();
   let firstJson = prefetched;
   const source = {
@@ -716,12 +875,43 @@ function manifestSource(url, json = null, name = null, prefetched = null) {
     external: null,
     snapshot: {},
     pool: [],
-    async open(_again, progress) {
+    async open(_again, progress, signal) {
       const onProgress = (done, total) => progress?.({ stage: "fetching", done, total });
+      if (url && !firstJson && !json) {
+        const response = await fetch(url.href, { cache: "no-store", signal: signal ?? undefined });
+        if (!response.ok) throw new Error(`Could not fetch manifest (${response.status}).`);
+        const rawText = await response.text();
+        let parsedJson;
+        try { parsedJson = JSON.parse(rawText); }
+        catch { throw new Error("The manifest is not valid JSON."); }
+        if (parsedJson && typeof parsedJson === "object" && parsedJson.format === 3) {
+          return configureEphemeralFormat3Source(source, rawText, {
+            origin: "remote",
+            base: url.href,
+            requestedEntry,
+            signal,
+          });
+        }
+        const read = await loadManifest(parsedJson, { base: url.href, onProgress });
+        if (!source.external) for (const [path, format] of Object.entries(read.formats)) await chooseFormat(path, format, { session: true });
+        const external = { ...read, manifest: url.href };
+        externalSidecars.set(external, files);
+        Object.assign(source, { external, snapshot: read.files, pool: read.pool, path: read.entry,
+          name: read.entry.slice(read.id.length + 2) });
+        return { path: read.entry, text: read.files[read.entry] };
+      }
       let read;
       if (firstJson) {
         const cached = firstJson;
         firstJson = null;
+        if (cached && typeof cached === "object" && cached.format === 3 && url) {
+          return configureEphemeralFormat3Source(source, JSON.stringify(cached), {
+            origin: "remote",
+            base: url.href,
+            requestedEntry,
+            signal,
+          });
+        }
         read = await loadManifest(cached, { base: url?.href, onProgress });
       } else {
         read = url ? await readManifest(url.href, { onProgress }) : await loadManifest(json, { onProgress });
@@ -1185,10 +1375,51 @@ export function sourceFromUrl(text) {
 }
 
 /** The files of a manifest at an http or https address, or one relative to this page. */
-export function sourceFromManifest(text) {
+export function sourceFromManifest(text, { entry = null } = {}) {
   const url = parseUrl(text);
   if (!url) throw new Error(m("Give an http or https address, or one relative to this page."));
-  return manifestSource(url);
+  return manifestSource(url, null, null, null, { entry });
+}
+
+/** An inline Format 3 manifest object sent via `postMessage` (`text` and `https://` `src` only; zero local paths). */
+export function sourceFromInlineManifest(obj, { entry = null } = {}) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error("Inline manifest must be a Format 3 JSON object.");
+  }
+  if (obj.format !== 3) {
+    throw new Error("Inline manifest objects must use Format 3 (format: 3).");
+  }
+  const rawText = JSON.stringify(obj);
+  const label = typeof obj.name === "string" && obj.name.trim()
+    ? obj.name.trim()
+    : (obj.name && typeof obj.name === "object" && typeof obj.name.en === "string" && obj.name.en.trim())
+      ? obj.name.en.trim()
+      : (typeof obj.id === "string" && obj.id.trim())
+        ? obj.id.trim()
+        : (typeof entry === "string" && entry.trim())
+          ? entry.trim()
+          : (Array.isArray(obj.entries) && typeof obj.entries[0] === "string")
+            ? obj.entries[0]
+            : Object.keys(obj.files || {})[0] || "manifest";
+  const source = {
+    name: label,
+    path: `/${label}`,
+    readonly: true,
+    isolated: true,
+    trust: "embed-inline",
+    inlineManifest: true,
+    external: null,
+    snapshot: {},
+    pool: [],
+    open: (_again, _progress, signal) => configureEphemeralFormat3Source(source, rawText, {
+      origin: "embed",
+      base: "",
+      requestedEntry: entry,
+      signal,
+    }),
+    read: async () => null,
+  };
+  return source;
 }
 
 /** The source of a manifest a file gave (File > Load Manifest), named `name`. */
@@ -1234,6 +1465,30 @@ async function commentTargets(path, text, format) {
 // Preflight the same in-memory folder as Open Project, in an isolated worker.
 // No displayed document, cached reader, Library, user PATH or settings are adopted.
 async function projectOutline(read, { autoInclude, includeStd }) {
+  if (read.buildContext) {
+    const request = {
+      entry: read.entry,
+      files: { ...read.files },
+      pool: [...(read.pool || [])],
+      package_dirs: [],
+      search_paths: [],
+      svg: false,
+      primitives: false,
+      flylines: false,
+      hints: false,
+      lazy_unplaced: true,
+      include_std: includeStd,
+      auto_include: autoInclude,
+      library_prefix: "",
+      formats: { ...(read.formats || {}) },
+    };
+    applyBuildContextToRequest(request, read.buildContext, { remote: true });
+    const worker = startCore(coreOptions);
+    try {
+      await worker.library({ library: { reload: true }, pool: request.pool, files: request.files, formats: request.formats });
+      return (await collectOutline(worker, request, async (p) => request.files[p] ?? null)).outline;
+    } finally { worker.terminate(); }
+  }
   const { source } = projectSource(read);
   const texts = new Map(read.pool.map(path => [path, read.files[path]]));
   const formats = { ...read.formats };
@@ -1849,7 +2104,7 @@ export default {
     let buildingCore;
     const abort = () => buildingCore?.terminate();
     try {
-      const prepared = await prepare(source, edits, suppliedPackages, progress, { bind, constraints });
+      const prepared = await prepare(source, edits, suppliedPackages, progress, { bind, constraints, signal });
       const { request, read, library, remote } = prepared;
       source = prepared.source;
       // An incoming candidate may be declined or superseded after building. Its lazy

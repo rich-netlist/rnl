@@ -440,7 +440,10 @@ export async function machineShell(machine) {
       const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), action: tr("Choose"), purpose: "open-project" });
       if (!chosen) return null;
       const { dir, project } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
-      const { existing } = await api("api/project-existing", { method: "POST", body: { project, paths: manifest.files.map((f) => f.path) } });
+      const manifestPaths = Array.isArray(manifest.files)
+        ? manifest.files.map((f) => f.path)
+        : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);
+      const { existing } = await api("api/project-existing", { method: "POST", body: { project, paths: manifestPaths } });
       if (existing.length) {
         const shown = existing.slice(0, 5).join(", ") + (existing.length > 5 ? m`, and ${existing.length - 5} more` : "");
         const replace = await offer({ title: m("Open Project"), paragraphs: [m`The folder already has files of this project: ${shown}.`, m("Replace them?")], action: tr("Replace") });
@@ -465,7 +468,7 @@ export async function machineShell(machine) {
         await api(`api/project-file?${query}`, { bytes });
       }
       lastProject = picked.path ?? lastProject;
-      return { source: machineSource(read.entry), items: read.pool.map((path) => web.poolItem(machineSource(path))) };
+      return { source: machineSource(read.entry), sourceFor: machineSource, items: read.pool.map((path) => web.poolItem(machineSource(path))) };
     },
     /** Export Image, as the desktop's: the image written where the user says. */
     saveImage: (name, blob) =>
