@@ -1460,6 +1460,60 @@ fn stale_catalog_retries_only_the_missing_name() {
     assert!(!diag.contains("unresolved") && !diag.contains("path-conflict"), "{diag}");
 }
 
+fn check_catalog_conflict(mut manifest: serde_json::Value, code: &str) {
+    let dir = scratch(code);
+    let read = |value| document(&manifest_file(&dir, "manifest.json", value), &[]);
+    let doc = read(manifest.clone());
+    let files = doc["files"].as_array().unwrap();
+    for path in ["first/a.sp", "pool/b.sp"] {
+        assert!(files.iter().any(|f| f["path"] == path), "{}", doc["diagnostics"]);
+    }
+    let diagnostics = doc["diagnostics"].to_string();
+    for absent in ["RNL8701", "RNL8722", "RNL9400"] {
+        assert!(!diagnostics.contains(absent), "{diagnostics}");
+    }
+
+    // A real second definition must still conflict, but the stale hint
+    // must disappear from the reported candidates.
+    manifest["pool"] = serde_json::json!(["pool/b.sp", "first/real.sp"]);
+    manifest["files"]["first/real.sp"] = serde_json::json!({"text":".subckt B p n\n.ends\n"});
+    let doc = read(manifest);
+    let conflicts: Vec<_> = doc["diagnostics"].as_array().unwrap().iter().filter(|d| d["code"] == code).collect();
+    assert_eq!(conflicts.len(), 1, "{}", doc["diagnostics"]);
+    let message = conflicts[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("pool/b.sp") && message.contains("first/real.sp") && !message.contains("first/a.sp"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_stale_hint_disproved_in_a_later_pass_resolves_a_same_tier_ambiguity() {
+    check_catalog_conflict(
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{"top.sp":{"text":"* top\nX1 p n A\nX2 p n b\n.end\n"},
+                "first/a.sp":{"text":".subckt A p n\n.ends\n","definitions":["A","B"]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+        "RNL8701",
+    );
+}
+
+#[test]
+fn a_stale_hint_disproved_in_a_later_pass_resolves_a_path_conflict() {
+    check_catalog_conflict(
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{"top.sp":{"text":"* top\n.include other.sp\nX1 p n A\nX2 p n b\n.end\n","paths":[{"path":"first"}]},
+                "other.sp":{"text":"X3 p n B\n","paths":[{"path":"pool"}]},
+                "first/a.sp":{"text":".subckt A p n\n.ends\n","definitions":["A","B"]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+        "RNL8722",
+    );
+}
+
 #[test]
 fn another_file_cannot_validate_a_stale_catalog_entry() {
     let dir = scratch("masked-catalog");

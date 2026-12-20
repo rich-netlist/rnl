@@ -469,6 +469,26 @@ pub(crate) fn resolve(
                 .unwrap_or_default()
         };
 
+        // A hint can block a choice without ever being chosen. If a later
+        // read disproves it, discard that decision and retry the name. Each
+        // retry permanently excludes at least one more source for the name.
+        conflicts.retain(|(name, _, _, _, _, candidates)| {
+            let Some((case, defs)) = candidates else { return true };
+            let key = (*case, if *case { name.clone() } else { name.to_lowercase() });
+            let mut retry = false;
+            for def in defs.iter().filter(|d| d.line == 0) {
+                let source = files.path_key(&normalize(&def.path));
+                if disproved(&source, name, *case) {
+                    retry |= stale_rejected.entry(key.clone()).or_default().insert(source);
+                }
+            }
+            if retry {
+                attempted.remove(&key);
+                path_conflicted.remove(&key);
+            }
+            !retry
+        });
+
         // Verify each promised name against the file that claimed it. A
         // definition in another file cannot validate this catalog entry.
         let mut removed = false;
