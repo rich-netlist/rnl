@@ -453,6 +453,9 @@ pub fn request(body: &Value) -> Result<Value, String> {
             if !args.is_object() {
                 return Err("args is an object of the command's arguments".into());
             }
+            if id == "set-setting" && args["key"] == "network-access" {
+                return Err("only the user can grant network access".into());
+            }
             Ok(json!({ "command": id, "args": args }))
         }
         (None, true, false) => Ok(json!({ "state": true })),

@@ -13,6 +13,7 @@ rnl-viewer-local [OPTIONS] [FILE]...
 | `--browser PATH` | The browser to use: a name on the PATH, or a path (`$RNL_BROWSER` does too). |
 | `--reload-on-change` | Read a file shown again at once when it changes on disk, keeping the view: File › Reload Changed Files Automatically, on for this run and not saved. |
 | `--minimal` | Start with just the drawing and floating controls. Press **M** or choose **Full Viewer** to restore the full interface. |
+| `--manifest PATH` | Authorize a local Format 3 manifest and its declared local resources without opening a document. Repeat for multiple manifests. A missing, hidden or disallowed target rejects the entire grant. |
 | `--allow FOLDER` | Let the page read and write below `FOLDER` too; may be repeated. |
 | `--site DIR` | Serve the web viewer from `DIR` instead of the copy in the program. |
 | `--settings FILE` | Keep the settings in `FILE` (default `~/.config/rnl-viewer-local/settings.json`). |
@@ -21,6 +22,12 @@ rnl-viewer-local [OPTIONS] [FILE]...
 The files named on the command line are opened; the first is shown. A library's manifest (format 2, apps/web/README.md) opens its library, as on the desktop. Close the browser window, or press Ctrl-C, to stop the program; it also stops when the page has said nothing for three minutes. Those two are of a browser the program started: with `--no-browser`, nothing watches the page, and only Ctrl-C (or the end of the process) stops the program.
 
 Each solved preview has its own ID. **Save Solved Copy As** uses the ID of the preview in that tab, including when confirming an overwrite. The server keeps up to eight recent results within a 512 MiB text budget, always retaining the newest result. If a preview expires, solve again before saving. Use a matching build of the page and program with `--site`.
+
+### Format 3 permissions and networking
+
+For example, `rnl-viewer-local --manifest design.json --agent-control --no-browser` lets the page read the manifest and its named files without granting access to their siblings. Explicit search paths and base directories grant folder access. Their real paths must match the declared locations and cannot be hidden, a filesystem root, the home folder or its ancestors. HTTPS references do not grant file access or cause downloads at startup.
+
+The session advertises `capabilities.network`. Network access defaults to off. The authenticated page can POST a URL, purpose (`manifest`, `file`, `package` or `update`) and optional integrity and Accept information to `/api/network/fetch`. The server uses the shared HTTPS fetcher and returns base64 bytes. A disabled request reports `network-denied` with the origin. A user grant through `/api/network/grant` applies to one document (`scope: "session"`, using a fresh `X-RNL-Window` UUID on both requests) or saves `network-access` (`scope: "always"`). The agent control token cannot grant access. The solver reads the supplied in-memory build context only, without consulting machine search paths.
 
 ## In an agent's browser panel
 
