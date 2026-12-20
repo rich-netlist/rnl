@@ -6,6 +6,7 @@ import {
   decodeBase64,
   isNetworkAllowed,
   isNetworkSessionGranted,
+  isRemoteSource,
   networkAccessEnabled,
   networkFetch,
   originOf,
@@ -149,4 +150,50 @@ test("unsupported fetch purpose is rejected immediately before host IPC or conse
     (err) => err instanceof NetworkFetchError && err.kind === "network-denied",
   );
   assert.equal(called, false);
+});
+
+test("malformed host networkFetch/networkGrant responses fail explicitly instead of silently succeeding (P1-7)", async () => {
+  resetNetworkSessionGrant();
+  await assert.rejects(
+    networkFetch({
+      url: "https://example.org/a.sp",
+      purpose: "file",
+      foreground: true,
+      targetShell: { platform: "desktop", networkFetch: async () => ({ ok: true }) },
+    }),
+    (err) => err instanceof NetworkFetchError && err.kind === "fetch-failed",
+  );
+
+  await assert.rejects(
+    networkFetch({
+      url: "https://example.org/a.sp",
+      purpose: "file",
+      foreground: true,
+      targetShell: { platform: "desktop", networkFetch: async () => ({ ok: true, bytes: "!!!not-base64!!!", finalUrl: "https://example.org/a.sp" }) },
+    }),
+    (err) => err instanceof NetworkFetchError && err.kind === "fetch-failed",
+  );
+
+  await assert.rejects(
+    networkFetch({
+      url: "https://example.org/a.sp",
+      purpose: "file",
+      foreground: true,
+      targetShell: {
+        platform: "desktop",
+        networkFetch: async () => ({ ok: false, kind: "network-denied", origin: "https://example.org", message: "off" }),
+        networkGrant: async () => ({}),
+      },
+      prompt: async () => "session",
+    }),
+    (err) => err instanceof NetworkFetchError && err.kind === "network-denied",
+  );
+});
+
+test("isRemoteSource identifies remote trust sources and nested view entrySource cleanly", () => {
+  assert.equal(isRemoteSource({ path: "/local/a.sp" }, { platform: "desktop" }), false);
+  assert.equal(isRemoteSource({ path: "/remote/a.sp", remote: true }, { platform: "desktop" }), true);
+  assert.equal(isRemoteSource({ path: "/remote/a.sp", trust: "remote" }, { platform: "web" }), true);
+  assert.equal(isRemoteSource({ url: "https://example.org/a.sp" }, { platform: "desktop" }), true);
+  assert.equal(isRemoteSource({ view: "sub.inc", entrySource: { path: "/remote/a.sp", remote: true } }, { platform: "desktop" }), true);
 });

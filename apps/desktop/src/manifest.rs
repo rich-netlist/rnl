@@ -10,7 +10,8 @@ use std::path::Path;
 
 use rnl_manifest::{
     detect_manifest_format, effective_rules_fingerprint, looks_like_json_object_prefix, merge_patch_str,
-    parse_manifest_str, DetectedFormat, Manifest, MountId, ParseOptions, SessionOverrides, MAX_MANIFEST_BYTES,
+    parse_manifest_str, validate_https_url, DetectedFormat, Manifest, MountId, ParseOptions, SessionOverrides,
+    MAX_MANIFEST_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -54,6 +55,13 @@ fn allow_loopback_http() -> bool {
     }
 }
 
+fn check_manifest_size(input: &str) -> Result<(), String> {
+    if input.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(format!("The manifest exceeds the maximum size of {MAX_MANIFEST_BYTES} bytes."));
+    }
+    Ok(())
+}
+
 pub fn parse_options(
     origin: Option<&str>,
     base: Option<&str>,
@@ -65,7 +73,8 @@ pub fn parse_options(
         "agent" => ParseOptions::local_agent(base.unwrap_or_default()),
         "remote" => {
             let url = base.filter(|s| !s.is_empty()).ok_or("remote manifest requires a base URL")?;
-            ParseOptions::remote(url)
+            let validated = validate_https_url(url, loopback_http, "The manifest's base").map_err(|e| e.to_string())?;
+            ParseOptions::remote(validated)
         }
         "archive" => ParseOptions { archive_id: archive_id.unwrap_or(0), ..ParseOptions::archive() },
         "embed" => ParseOptions::embed_inline(),
@@ -77,6 +86,7 @@ pub fn parse_options(
 }
 
 pub fn parse_manifest_impl(req: &ManifestParseRequest, loopback_http: bool) -> Result<Manifest, String> {
+    check_manifest_size(&req.input)?;
     let opts = parse_options(req.origin.as_deref(), req.base.as_deref(), req.archive_id, loopback_http)?;
     parse_manifest_str(&req.input, &opts).map_err(|e| e.to_string())
 }
@@ -91,6 +101,7 @@ pub fn merge_manifests_impl(
     };
     let mut merged = parse_manifest_impl(first, loopback_http)?;
     for layer in rest {
+        check_manifest_size(&layer.input)?;
         let opts = parse_options(layer.origin.as_deref(), layer.base.as_deref(), layer.archive_id, loopback_http)?;
         merged = merge_patch_str(&merged, &layer.input, &opts).map_err(|e| e.to_string())?;
     }
@@ -114,9 +125,13 @@ pub fn detect_library_manifest_on_disk(path: &Path) -> Result<Option<DetectedMan
     if !looks_like_json_object_prefix(&prefix[..n]) {
         return Ok(None);
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(1024 * 1024));
     bytes.extend_from_slice(&prefix[..n]);
-    file.read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let remaining_limit = (MAX_MANIFEST_BYTES + 1).saturating_sub(n as u64);
+    file.take(remaining_limit).read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Ok(None);
+    }
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(None);
     };
@@ -276,5 +291,34 @@ mod tests {
         assert!(detect_library_manifest_on_disk(&spice).unwrap().is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_base_url_is_validated_and_loopback_http_requires_opt_in() {
+        let input = r#"{"format":3,"entries":["top.sp"],"files":{"top.sp":{"src":"./top.sp"}}}"#;
+        let plain_http = ManifestParseRequest {
+            input: input.into(),
+            origin: Some("remote".into()),
+            base: Some("http://example.org/design/manifest.json".into()),
+            archive_id: None,
+        };
+        assert!(parse_manifest_impl(&plain_http, false).is_err());
+
+        let file_base = ManifestParseRequest {
+            input: input.into(),
+            origin: Some("remote".into()),
+            base: Some("file:///etc/passwd".into()),
+            archive_id: None,
+        };
+        assert!(parse_manifest_impl(&file_base, false).is_err());
+
+        let loopback = ManifestParseRequest {
+            input: input.into(),
+            origin: Some("remote".into()),
+            base: Some("http://127.0.0.1:8080/design/manifest.json".into()),
+            archive_id: None,
+        };
+        assert!(parse_manifest_impl(&loopback, false).is_err());
+        assert!(parse_manifest_impl(&loopback, true).is_ok());
     }
 }

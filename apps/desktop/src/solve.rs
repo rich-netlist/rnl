@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::files::{self, Edits};
+use crate::files::Edits;
 
 /// The solve under way, and the last one shown, whose files a copy saves.
 #[derive(Clone, Default)]
@@ -122,8 +122,13 @@ fn preview_options(
     settings: &Settings,
     include_std: Option<bool>,
     formats: Option<crate::formats::Formats>,
+    remote: bool,
     unit: Option<&crate::units::Unit>,
+    bindings: Option<&[rnl_view::RequestBinding]>,
+    leaves: Option<&[String]>,
 ) -> Result<SolveOptions, String> {
+    let (resolved_bindings, resolved_leaves) =
+        crate::reading::resolve_bindings_and_leaves(remote, unit, bindings, leaves);
     Ok(SolveOptions {
         include_std: include_std.unwrap_or(false),
         level: settings.level.clone().filter(|title| !title.is_empty()),
@@ -131,8 +136,8 @@ fn preview_options(
         solver: settings.solver()?,
         total_seconds: settings.total_seconds()?,
         formats: formats.unwrap_or_default(),
-        bindings: unit.map(crate::units::Unit::bindings).unwrap_or_default(),
-        leaves: unit.map(|u| u.leaves.clone()).unwrap_or_default(),
+        bindings: resolved_bindings,
+        leaves: resolved_leaves,
         ..SolveOptions::default()
     })
 }
@@ -160,17 +165,27 @@ pub async fn solve_preview(
     edits: Option<Edits>,
     formats: Option<crate::formats::Formats>,
     unit: Option<crate::units::Unit>,
+    bindings: Option<Vec<rnl_view::RequestBinding>>,
+    leaves: Option<Vec<String>>,
     context: Option<serde_json::Value>,
     remote: Option<bool>,
 ) -> Result<Solved, String> {
-    let paths = preferences.paths()?;
-    let library = library.snapshot()?;
-    let pool = pool.unwrap_or_default();
     let is_remote = remote.unwrap_or(false);
+    let (paths, library) =
+        if is_remote { (Vec::new(), None) } else { (preferences.paths()?, Some(library.snapshot()?)) };
+    let pool = pool.unwrap_or_default();
     let in_memory = path.is_none() || is_remote;
     let settings = settings.unwrap_or_default();
     let spaced = settings.respace;
-    let options = preview_options(&settings, include_std, formats, unit.as_ref())?;
+    let options = preview_options(
+        &settings,
+        include_std,
+        formats,
+        is_remote,
+        unit.as_ref(),
+        bindings.as_deref(),
+        leaves.as_deref(),
+    )?;
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(before) = solves.running.lock().map_err(|e| e.to_string())?.replace(stop.clone()) {
         before.store(true, Ordering::Relaxed);
@@ -183,76 +198,33 @@ pub async fn solve_preview(
             !running.load(Ordering::Relaxed)
         };
         let clock = StoppableClock::new(running.clone());
-        let solve = |entry: &str, files: &dyn rnl_runtime::source::Provider| -> Result<_, String> {
-            let shown = if spaced {
-                respace(entry, files, &options, &clock, &watch)
-            } else {
-                preview_progress(entry, files, &options, &clock, &watch)
-            }?;
-            let extra = shown.copy.folder_entry(files, &options)?;
-            Ok((shown, extra))
+        let resolved = crate::reading::ResolvedSource {
+            path,
+            name,
+            text,
+            edits,
+            pool,
+            auto_include,
+            unit,
+            context,
+            remote: is_remote,
         };
-        if is_remote {
-            let entry = path
-                .or_else(|| name.as_ref().map(|n| format!("/{n}")))
-                .ok_or_else(|| "nothing to solve: open a netlist first".to_string())?;
-            let held = match text {
-                Some(text) => files::held_text(&entry, &text, &edits.unwrap_or_default()),
-                None => files::held(&entry, &edits.unwrap_or_default()),
-            };
-            let ctx: rnl_view::BuildContext = match context {
-                Some(val) => serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?,
-                None => rnl_view::BuildContext::default(),
-            };
-            let opened = ctx.open(&options.formats);
-            let layered = files::layered(&held, &opened);
-            return solve(&entry, &layered);
-        }
-        let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
-        let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
-        let opened = match context {
-            Some(val) => {
-                let ctx: rnl_view::BuildContext =
-                    serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?;
-                Some(ctx.open(&options.formats))
-            }
-            None => None,
-        };
-        match (path, name, text) {
-            (Some(path), _, _) => {
-                let path = std::path::absolute(&path).map_err(|e| format!("{path}: {e}"))?;
-                let entry = path.to_string_lossy().into_owned();
-                // the text applied is what is solved, over the files on disk
-                let held = files::held(&entry, &edits.unwrap_or_default());
-                let layered = match &opened {
-                    Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
-                    None => files::layered(&held, &disk),
-                };
-                let index = library.with_edits(&held, &layered);
-                let files = rnl_view::LibraryProvider {
-                    files: &layered,
-                    index: &index,
-                    enabled: auto_include.unwrap_or(false),
-                };
-                solve(&entry, &files)
-            }
-            (None, Some(name), Some(text)) => {
-                let entry = format!("/{name}");
-                let held = files::held_text(&entry, &text, &edits.unwrap_or_default());
-                let layered = match &opened {
-                    Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
-                    None => files::layered(&held, &disk),
-                };
-                let index = library.with_edits(&held, &layered);
-                let files = rnl_view::LibraryProvider {
-                    files: &layered,
-                    index: &index,
-                    enabled: auto_include.unwrap_or(false),
-                };
-                solve(&entry, &files)
-            }
-            _ => Err("nothing to solve: open a netlist first".to_string()),
-        }
+        crate::reading::with_resolved_provider(
+            resolved,
+            &options.formats,
+            &paths,
+            library.as_ref(),
+            "nothing to solve: open a netlist first",
+            |entry, files| {
+                let shown = if spaced {
+                    respace(entry, files, &options, &clock, &watch)
+                } else {
+                    preview_progress(entry, files, &options, &clock, &watch)
+                }?;
+                let extra = shown.copy.folder_entry(files, &options)?;
+                Ok((shown, extra))
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -415,7 +387,7 @@ mod tests {
         let text = "* top\nR1 a b 1k\nC1 b 0 2p\n.end\n";
         let files = MemoryProvider::new().with("/w/top.sp", text);
         for choice in [None, Some(false), Some(true)] {
-            let options = super::preview_options(&Settings::default(), choice, None, None).unwrap();
+            let options = super::preview_options(&Settings::default(), choice, None, false, None, None, None).unwrap();
             let result = preview("/w/top.sp", &files, &options, &WallClock::new(), &|_| true).unwrap();
             let solves = Solves::default();
             let page = super::hold_preview(&solves, result, None, false).unwrap();
@@ -559,5 +531,53 @@ mod tests {
     fn a_copy_is_offered_beside_its_file_with_solved_in_its_name() {
         assert_eq!(copy_name(Path::new("D:/w/amp.sp")), "amp-solved.sp");
         assert_eq!(copy_name(Path::new("/w/top")), "top-solved");
+    }
+
+    #[test]
+    fn remote_solve_applies_format3_context_and_leaves_without_local_disk() {
+        let dir = std::env::temp_dir().join(format!("rnl-desktop-remote-solve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret.inc");
+        std::fs::write(&secret, "* secret\nRSECRET s 0 99k\n").unwrap();
+        let secret_path = rnl_files::path_str(&secret);
+
+        let top = format!("* remote\n.include \"{secret_path}\"\nR1 a 0 1k\nM1 a 0 0 0 nch_leaf\n.end\n");
+        let leaves = vec!["nch_leaf".to_string()];
+        let options = super::preview_options(
+            &Settings { config: "limit=\"seed\"".into(), ..Settings::default() },
+            Some(true),
+            None,
+            true,
+            None,
+            None,
+            Some(&leaves),
+        )
+        .unwrap();
+        assert_eq!(options.leaves, vec!["nch_leaf"]);
+
+        let resolved = crate::reading::ResolvedSource {
+            path: Some("/remote/top.sp".into()),
+            name: None,
+            text: None,
+            edits: None,
+            pool: Vec::new(),
+            auto_include: Some(false),
+            unit: None,
+            context: Some(json!({ "files": { "/remote/top.sp": top } })),
+            remote: true,
+        };
+        let clock = super::StoppableClock::new(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let shown =
+            crate::reading::with_resolved_provider(resolved, &options.formats, &[], None, "missing", |entry, files| {
+                super::preview_progress(entry, files, &options, &clock, &|_| true)
+            })
+            .unwrap();
+        let shown_view = shown.shown();
+        let doc = &shown_view.document;
+        assert!(doc.objects.iter().any(|o| o.name == "R1"));
+        assert!(!doc.objects.iter().any(|o| o.name == "RSECRET"));
+        assert!(doc.missing.iter().any(|m| m.contains("secret.inc")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

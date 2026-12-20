@@ -16,7 +16,8 @@ import { append, m, setAttr } from "../i18n.js";
 import { collect, collectFile, collectOutline, coreVersion, decodeText, fileResultFormat, startCore } from "../core/client.js";
 import { coreOptions, pageFile, solverSource } from "./worker-sources.js";
 import { removeOldStore } from "../result-cache.js";
-import { FORMAT3_REQUEST_FIELDS, libraryStamps, outlinePaths, requestPath, solveRequestFiles, textHash } from "../file-results.js";
+import { getOrFetchCachedContent, invalidateCachedContent } from "../file-reading.js";
+import { applyBuildContextToRequest, effectiveRulesVersion, FORMAT3_REQUEST_FIELDS, libraryStamps, outlinePaths, requestPath, solveRequestFiles, textHash } from "../file-results.js";
 import { loadManifest, readManifest } from "../manifest.js";
 import { ask, choose, inform, modal } from "../dialog.js";
 import { libraryZip } from "../zip.js";
@@ -221,9 +222,36 @@ let opened = null; // the page's handler for sources opened without asking, such
 let included = null;
 let poolFiles = new Map();
 let poolSources = new Map();
-let poolTexts = new Map();
 let poolReady = Promise.resolve();
-let librarySnapshot = { texts: poolTexts, sources: poolSources, epoch: 0 };
+const readerIds = new WeakMap();
+let nextReaderId = 1;
+const readerIdOf = (read) => {
+  let id = readerIds.get(read);
+  if (!id) { id = nextReaderId++; readerIds.set(read, id); }
+  return id;
+};
+const poolContentKey = (read, epoch, path) => `pool:${readerIdOf(read)}:${epoch}:${path}`;
+const libraryPaths = (lib) => (lib?.readers ? [...lib.readers.keys()] : [...(lib?.texts?.keys() ?? [])]);
+const libraryHas = (lib, path) => Boolean(lib?.readers?.has(path) || lib?.texts?.has(path));
+
+/** Read a pool file's text through the unified 256 MiB evictable ResultCache (no unbounded resident poolTexts). */
+async function readPoolText(lib, path, { reload = false } = {}) {
+  if (lib?.texts?.has(path)) return lib.texts.get(path);
+  const read = lib?.readers?.get(path);
+  if (!read) return null;
+  const physicalKey = poolContentKey(read, lib.epoch ?? 0, path);
+  const trustOrigin = lib.sources?.get(path)?.trust ?? "local";
+  const res = await getOrFetchCachedContent({
+    physicalKey,
+    trustOrigin,
+    forceReload: reload,
+    fetchRaw: async () => ({ bytes: new Uint8Array(await (await read(reload)).arrayBuffer()) }),
+  });
+  return decodeText(res.bytes);
+}
+
+const EMPTY_LIBRARY = { readers: new Map(), sources: new Map(), epoch: 0, eager: false };
+let librarySnapshot = { readers: poolFiles, sources: poolSources, epoch: 0, eager: false };
 // Documents and draft outlines must resolve against the same rows as their worker,
 // even after another selection has replaced a Library row at the same path.
 const readingSources = new WeakMap();
@@ -234,7 +262,7 @@ function recordPoolSources(doc, { request, library, source }) {
     const path = full.replace(/^\/?<pool>(?=\/)/, "");
     if (full === path && (request.library_prefix || path === request.entry || source.files?.has(path)
         || Object.hasOwn(source.snapshot ?? {}, path))) continue;
-    if (library.texts.has(path)) supplied.set(path, library.sources.get(path));
+    if (libraryHas(library, path) && library.sources?.has(path)) supplied.set(path, library.sources.get(path));
   }
   readingSources.set(doc, supplied);
 }
@@ -243,35 +271,52 @@ function poolSourceFor(doc, path) {
   return sources?.get(path) ?? null;
 }
 const indexedLibraries = new WeakMap();
-const snapshotFiles = new WeakMap();
 
 // Candidate workers retain independent lazy drawings and indexes. Synchronize only changed
-// library files when a worker is reused; a reload invalidates both workers on their next use.
-async function indexLibrary(worker, snapshot) {
-  const formats = requestFormats(servedFiles.origin, snapshot.sources);
+// library files when a worker is reused; files are read through the unified evictable ResultCache
+// instead of holding an unbounded resident copy in JS memory.
+async function indexLibrary(worker, snapshot, { reload = false, refresh = [], force = false } = {}) {
+  const formats = requestFormats(servedFiles.origin, snapshot.sources ?? new Map());
   const formatSig = JSON.stringify(formats);
   const previous = indexedLibraries.get(worker);
   if (previous?.snapshot === snapshot && previous.formatSig === formatSig) return [];
-  if (!previous && snapshot.texts.size === 0) {
+  const paths = libraryPaths(snapshot);
+  if (!previous && paths.length === 0) {
     indexedLibraries.set(worker, { snapshot, formatSig });
     return [];
   }
-  const prevTexts = previous?.snapshot?.texts;
-  const refresh = prevTexts ? [...snapshot.texts].filter(([p, text]) =>
-    prevTexts.has(p) && prevTexts.get(p) !== text).map(([p]) => p) : [];
-  let files = snapshotFiles.get(snapshot);
-  if (!files) {
-    files = Object.fromEntries(snapshot.texts);
-    snapshotFiles.set(snapshot, files);
+  if (!force && !snapshot.eager && paths.length > 0) {
+    if (!previous || libraryPaths(previous.snapshot).length === 0) {
+      indexedLibraries.set(worker, { snapshot, formatSig });
+      return [];
+    }
+    // Clear any previously indexed files in the worker without eagerly decoding lazy pool handles.
+    const errors = await worker.library({ library: { reload: true, refresh: [] }, pool: [], files: {}, formats: {} });
+    indexedLibraries.set(worker, { snapshot, formatSig });
+    return errors;
+  }
+  const files = {};
+  const readErrors = [];
+  const changed = new Set(refresh);
+  const prevReaders = previous?.snapshot?.readers;
+  for (const p of paths) {
+    if (snapshot.lazyPaths?.has(p)) continue;
+    try {
+      const text = await readPoolText(snapshot, p, { reload: reload || changed.has(p) });
+      if (text !== null) files[p] = text;
+      if (prevReaders && prevReaders.get(p) !== snapshot.readers?.get(p)) changed.add(p);
+    } catch (e) {
+      readErrors.push(`Cannot read library file ${p}: ${e.message || e}`);
+    }
   }
   const errors = await worker.library({
-    library: { reload: previous?.snapshot?.epoch !== snapshot.epoch, refresh },
-    pool: [...snapshot.texts.keys()],
+    library: { reload: reload || paths.length === 0 || previous?.snapshot?.epoch !== snapshot.epoch, refresh: [...changed] },
+    pool: Object.keys(files),
     files,
     formats,
   });
   indexedLibraries.set(worker, { snapshot, formatSig });
-  return errors;
+  return [...readErrors, ...errors];
 }
 // the store of results earlier versions of the page kept in the browser's storage is deleted; an embed touches none
 if (!embed) removeOldStore();
@@ -279,6 +324,7 @@ if (!embed) removeOldStore();
 // reads them again
 const kept = new WeakSet();
 const primed = new WeakSet();
+const remoteBuilt = new WeakSet();
 // the stamps of each Library snapshot (file-results.js libraryStamps), made once
 const stamped = new WeakMap();
 /** The options of a request that change a reading, as the key of one kept has them (file-reading.js). */
@@ -356,43 +402,65 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const entry = held ? { path: source.path || `/${source.name}`, text: source.text } : await (reading ?? source.open(again, progress));
   const dir = entry.path.slice(0, entry.path.lastIndexOf("/"));
   const files = {};
+  const remote = source.remote === true || source.trust === "remote";
+  const useContextNamespace = Boolean(source.buildContext);
   // An independently opened source owns its relative paths. Put the pool in a separate
   // namespace so preloaded pool text cannot hide a source-relative file collect has yet to read.
-  const poolPath = (path) => fromPool ? path : `/<pool>${path}`;
-  const remote = source.remote === true || source.trust === "remote";
+  // Format 3 buildContext uses one unified logical namespace so catalog/scope paths align cleanly.
+  const poolPath = (path) => (fromPool || useContextNamespace) ? path : `/<pool>${path}`;
   // A missing relative include otherwise falls back to a namesake in Files.
   // Only the review's own readers (including an explicit loan) can supply its subject.
   const subjects = review ? sourcesOf(entry.path).map((s) => s.source) : [];
-  if (!remote) {
-    for (const [path, text] of library.texts) {
-      if (subjects.includes(path)) continue;
-      files[poolPath(path)] = path === entry.path ? entry.text : text;
+  const autoInclude = project
+    ? project.autoInclude
+    : typeof source.buildContext?.auto_include === "boolean"
+      ? source.buildContext.auto_include
+      : load("auto-include", true) === true;
+  const libPaths = remote ? [] : libraryPaths(library);
+  if (!remote && (autoInclude || project)) {
+    for (const path of libPaths) {
+      if (subjects.includes(path) || library.lazyPaths?.has(path)) continue;
+      if (path === entry.path) {
+        files[poolPath(path)] = entry.text;
+      } else {
+        try {
+          const text = await readPoolText(library, path);
+          if (text !== null) files[poolPath(path)] = text;
+        } catch { /* reported by setPool / on-demand read */ }
+      }
     }
   }
   files[entry.path] = entry.text;
   Object.assign(files, source.snapshot || {});
-  for (const [path, text] of Object.entries(edits || {})) files[joined(dir, path)] = text;
+  const editOverrides = {};
+  for (const [path, text] of Object.entries(edits || {})) {
+    const full = joined(dir, path);
+    files[full] = text;
+    editOverrides[full] = text;
+  }
   // a manifest's pool first, in its order, then the Library's files; PATH's are searched folder by folder after the pool,
   // as the desktop and the CLI search them: given as the folders, their files read but not in the pool
   const pool = [
     ...(source.pool || []),
-    ...(remote ? [] : [...library.texts.keys()].filter((path) => !library.path?.files.has(path) && !subjects.includes(path)).map(poolPath)),
+    ...(remote ? [] : libPaths.filter((path) => !library.path?.files.has(path) && !subjects.includes(path)).map(poolPath)),
   ];
   const searched = remote ? [] : (library.path?.dirs || []).map(poolPath);
-  // the public packages bundled, for packages only: read, but not in the pool, and searched after PATH
-  for (const [path, text] of Object.entries(bundled.files)) files[path] ??= text;
+  // L3 host-bundled public packages are local-only; remote builds keep only L4 built-in standard packages.
+  if (!remote) {
+    for (const [path, text] of Object.entries(bundled.files)) files[path] ??= text;
+  }
   // the files of a manifest are indexed as the Library's are, for Auto Include, from the build
   // that opens it on: the Library has them only after it (pool.js)
   for (const [path, text] of Object.entries(source.external?.files || {})) {
-    if (library.texts.has(path) || files[poolPath(path)] !== undefined) continue;
+    if (libraryHas(library, path) || files[poolPath(path)] !== undefined) continue;
     files[poolPath(path)] = text;
     pool.push(poolPath(path));
   }
   // flylines and the layout hints are asked for, not left to the core's default: View > Show Flylines hides the flylines (flylines.js), and the problems list has the hints (problems.js)
-  const request = { entry: entry.path, files, pool, package_dirs: [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
+  const request = { entry: entry.path, files, pool, package_dirs: remote ? [] : [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
     include_std: project ? project.includeStd : includeStd(),
-    auto_include: project ? project.autoInclude : load("auto-include", true) === true, library_prefix: fromPool ? "" : "/<pool>",
-    formats: project?.formats ?? requestFormats(source.url ? new URL(source.url).origin : null, library.sources, poolPath, source),
+    auto_include: autoInclude, library_prefix: (fromPool || useContextNamespace) ? "" : "/<pool>",
+    formats: project?.formats ?? requestFormats(source.url ? new URL(source.url).origin : null, remote ? new Map() : (library.sources ?? new Map()), poolPath, source),
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
       const full = joined(dir, path);
       return [full.replace(/^\/<pool>(?=\/)/, ""), text];
@@ -407,7 +475,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   // a unit of a library read in place (units.js): the names it binds and the library's folders; the files of the units
   // it uses, and the packages of the library's folders, which the core lists rather than asks for, are read: of the
   // folder chosen on the web, of those the local program listed for the library (`libraryFiles`, local.js)
-  const unit = unitOf(source);
+  const unit = remote ? null : unitOf(source);
   if (unit) {
     withUnit(source, request);
     const dirs = request.package_dirs.filter((d) => !d.startsWith("/<"));
@@ -421,11 +489,9 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
       if (text !== null) files[path] = text;
     }
   }
-  // Format 3 build context fields (registered_packages, base_dirs, redirects, catalog, bindings, leaves)
+  // Format 3 build context: merge files, pool, paths, redirects, catalog, bindings, leaves in one logical namespace.
   if (source.buildContext) {
-    for (const field of ["bindings", "leaves", ...FORMAT3_REQUEST_FIELDS]) {
-      if (source.buildContext[field] !== undefined) request[field] = source.buildContext[field];
-    }
+    applyBuildContextToRequest(request, source.buildContext, { remote, editOverrides });
   }
   // API packages are request-local until the newest request commits them to Library.
   for (const item of suppliedPackages || []) {
@@ -433,11 +499,23 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
     request.files[path] = decodeText(await (await item.read()).arrayBuffer());
     request.pool.push(path);
   }
-  const read = held ? async () => null : (path) => {
+  const read = async (path) => {
     progress?.("reading");
-    return path.startsWith("/<pool>/") ? Promise.resolve(null) : (owner || source).read(path, again);
+    if (path.startsWith("/<pool>/")) {
+      if (remote) return null;
+      const bare = path.slice("/<pool>".length);
+      return libraryHas(library, bare) ? readPoolText(library, bare) : null;
+    }
+    if (!held) {
+      const own = await (owner || source).read(path, again);
+      if (own !== null) return own;
+    }
+    if (!remote && (fromPool || useContextNamespace) && libraryHas(library, path)) {
+      return readPoolText(library, path);
+    }
+    return null;
   };
-  return { source, entry, request, read, library };
+  return { source, entry, request, read, library: remote ? EMPTY_LIBRARY : library, remote };
 }
 
 /**
@@ -683,9 +761,10 @@ export async function packWindowSession(session, doc, { machine = false, binary 
     if (ids.has(source)) return ids.get(source);
     const id = sources.length;
     ids.set(source, id);
-    const { name, url, temporary, readonly, fromPool, view, library } = source;
+    const { name, url, temporary, readonly, fromPool, view, library, remote, trust, buildContext, rulesVersion } = source;
+    const isRemote = remote === true || trust === "remote";
     const path = source.path || `/${name}`;
-    if (machine && source.machineFile) {
+    if (machine && source.machineFile && !isRemote) {
       sources.push({ name, path, view, readonly, fromPool, library, machineFile: true });
       return id;
     }
@@ -716,7 +795,11 @@ export async function packWindowSession(session, doc, { machine = false, binary 
     const fileHandles = entrySnap.fileHandles;
     if (source.text !== undefined) files[path] = keep(source.text);
     const created = createdFiles.get(collection);
-    sources.push({ name, path, url, temporary, readonly, fromPool, view, group: groupOf(source), files,
+    sources.push({ name, path, url, temporary, readonly: readonly || (isRemote ? true : undefined), fromPool, view, group: groupOf(source), files,
+      ...(isRemote ? { remote: true } : {}),
+      ...(trust ? { trust } : {}),
+      ...(buildContext ? { buildContext } : {}),
+      ...(rulesVersion ? { rulesVersion } : {}),
       ...(fileHandles && Object.keys(fileHandles).length ? { fileHandles } : {}),
       ...(Object.keys(formats).length ? { formats } : {}), ...(created ? { created: [...created] } : {}), ...((machine || temporary) && source.text !== undefined ? { inline: true } : {}) });
     return id;
@@ -724,10 +807,13 @@ export async function packWindowSession(session, doc, { machine = false, binary 
   const entryId = await sourceId(session.entry);
   const route = [];
   for (const step of session.path) route.push({ ...step, entry: await sourceId(step.entry) });
+  const entryIsRemote = Boolean(entryId !== null && (sources[entryId]?.remote === true || sources[entryId]?.trust === "remote"));
   // The netlist of an inactive review may no longer have a row of its own:
   // a later upload at the same path can replace that row without replacing the review.
-  for (const { item: { source, path }, owner } of rows) {
-    if (source.files && isCommentFile(path)) await sourceId(owner ?? entrySource(source));
+  if (!entryIsRemote) {
+    for (const { item: { source, path }, owner } of rows) {
+      if (source.files && isCommentFile(path)) await sourceId(owner ?? entrySource(source));
+    }
   }
   const files = { ...sources[entryId]?.files };
   // A pool dependency keeps its reader and search position. Copying its virtual
@@ -748,7 +834,7 @@ export async function packWindowSession(session, doc, { machine = false, binary 
       files[full] = f.text;
     }
   }
-  const pool = await Promise.all(rows.map(async ({ item, owner, opened, fromPool, format }) => {
+  const pool = entryIsRemote ? [] : await Promise.all(rows.map(async ({ item, owner, opened, fromPool, format }) => {
     const { path, name } = item;
     if (machine && item.source.machineFile) return { path, name, opened, machineFile: true };
     const group = groupOf(item.source);
@@ -791,7 +877,8 @@ export function unpackWindowSession(session, diskSource) {
   const groups = new Map();
   const sources = session.sources?.map(({ files, fileHandles, view, machineFile, inline, group, created, formats, ...entry }) => {
     let source;
-    if (machineFile && diskSource) source = { ...diskSource(entry.path), ...entry };
+    const isRemote = entry.remote === true || entry.trust === "remote";
+    if (machineFile && diskSource && !isRemote) source = { ...diskSource(entry.path), ...entry };
     else if (inline) source = { ...entry, text: files[entry.path] };
     else {
       const collection = groups.get(group) ?? { readers: heldFiles(files, fileHandles), snapshot: files };
@@ -954,38 +1041,58 @@ async function fetchBytes(href, again) {
       return { why: error.message || String(error) };
     }
   }
-  const stop = new AbortController();
-  let timer = 0;
-  const wait = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => stop.abort(), STALL);
-  };
-  wait();
   try {
-    const response = await fetch(href, { cache: again ? "reload" : "no-cache", signal: stop.signal });
-    if (!response.ok) return { why: `${response.status} ${response.statusText}`.trim() };
-    const chunks = [];
-    if (response.body) {
-      const reader = response.body.getReader();
-      for (;;) {
+    const fetched = await getOrFetchCachedContent({
+      physicalKey: href,
+      trustOrigin: "remote",
+      forceReload: Boolean(again),
+      fetchRaw: async () => {
+        const stop = new AbortController();
+        let timer = 0;
+        const wait = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => stop.abort(), STALL);
+        };
         wait();
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-      }
-    }
-    const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-    let at = 0;
-    for (const c of chunks) {
-      bytes.set(c, at);
-      at += c.length;
-    }
-    return { bytes, url: response.url };
-  } catch {
-    if (stop.signal.aborted) return { why: `the server did not respond for ${STALL / 1000} seconds` };
-    return { why: "the server did not respond, or blocked cross-origin access (CORS)" };
-  } finally {
-    clearTimeout(timer);
+        try {
+          const response = await fetch(href, { cache: again ? "reload" : "no-cache", signal: stop.signal });
+          if (!response.ok) {
+            const err = new Error(`${response.status} ${response.statusText}`.trim());
+            err.why = err.message;
+            throw err;
+          }
+          const chunks = [];
+          if (response.body) {
+            const reader = response.body.getReader();
+            for (;;) {
+              wait();
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(value);
+            }
+          }
+          const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+          let at = 0;
+          for (const c of chunks) {
+            bytes.set(c, at);
+            at += c.length;
+          }
+          return { bytes, contentType: response.headers.get("content-type"), finalUrl: response.url || href };
+        } catch (err) {
+          if (err?.why) throw err;
+          const wrapped = new Error(stop.signal.aborted
+            ? `the server did not respond for ${STALL / 1000} seconds`
+            : "the server did not respond, or blocked cross-origin access (CORS)");
+          wrapped.why = wrapped.message;
+          throw wrapped;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+    });
+    return { bytes: fetched.bytes, url: fetched.finalUrl || href };
+  } catch (err) {
+    return { why: err?.why || (err instanceof Error ? err.message : String(err)) };
   }
 }
 
@@ -1464,8 +1571,8 @@ export default {
   },
   async detectFormat(path) {
     await poolReady;
-    const text = poolTexts.get(path);
-    if (text === undefined) throw new Error(`${path} is not in the Library`);
+    const text = await readPoolText(librarySnapshot, path);
+    if (text === null) throw new Error(`${path} is not in the Library`);
     return (await (await someCore()).formats({ formats: { detect: { [path]: text } } })).detected[path];
   },
   formatKey: (path) => servedFiles.paths.has(path) ? new URL(path, servedFiles.origin).href : path,
@@ -1503,29 +1610,36 @@ export default {
   },
   poolSourceFor,
   setPool(items, reload = false, refresh = [], searched = []) {
-    const next = new Map(items.filter((item) => !item.builtin).map((item) => [item.path, item.read]));
-    const sources = new Map(items.filter(item => !item.builtin).map(item => [item.path, item.source]));
+    const filtered = items.filter((item) => !item.builtin);
+    const next = new Map(filtered.map((item) => [item.path, item.read]));
+    const sources = new Map(filtered.map((item) => [item.path, item.source]));
+    const lazyPaths = new Set(filtered.filter((item) => item.lazy === true).map((item) => item.path));
     poolReady = poolReady.catch(() => {}).then(async () => {
-      const texts = new Map();
-      const errors = [];
-      for (const [path, read] of next) {
-        try {
-          const text = !reload && !refresh.includes(path) && poolFiles.get(path) === read && poolTexts.has(path) ? poolTexts.get(path)
-            : decodeText(await (await read(reload)).arrayBuffer());
-          texts.set(path, text);
-        } catch (e) { errors.push(`Cannot read library file ${path}: ${e.message || e}`); }
+      const prevEpoch = librarySnapshot.epoch;
+      for (const path of refresh) {
+        const oldRead = poolFiles.get(path);
+        if (oldRead) invalidateCachedContent(poolContentKey(oldRead, prevEpoch, path));
       }
       releaseComments(next);
       poolFiles = next;
       poolSources = sources;
-      poolTexts = texts;
+      const epoch = prevEpoch + (reload ? 1 : 0);
+      const autoOn = load("auto-include", true) === true;
+      const eager = autoOn && filtered.some((item) => item.lazy !== true);
       // (the files that joined the Library by being opened, which its stamps tell apart)
-      librarySnapshot = { texts, sources, epoch: librarySnapshot.epoch + (reload ? 1 : 0), opened: new Set(items.filter((item) => item.opened).map((item) => item.path)),
+      librarySnapshot = {
+        readers: next,
+        sources,
+        lazyPaths,
+        eager,
+        epoch,
+        opened: new Set(items.filter((item) => item.opened).map((item) => item.path)),
         // PATH (the local program's page): its files, and the folders it searches in order (prepare)
-        path: { files: new Set(items.filter((item) => item.searchPath).map((item) => item.path)), dirs: searched } };
+        path: { files: new Set(items.filter((item) => item.searchPath).map((item) => item.path)), dirs: searched },
+      };
+      if (!eager && next.size > 0 && !core && !spare) return [];
       if (!spare && !core) spare = warmCore();
-      const indexed = await indexLibrary(spare?.worker ?? core, librarySnapshot);
-      return [...errors, ...indexed];
+      return indexLibrary(spare?.worker ?? core, librarySnapshot, { reload, refresh });
     });
     return poolReady;
   },
@@ -1569,7 +1683,7 @@ export default {
     const abort = () => buildingCore?.terminate();
     try {
       const prepared = await prepare(source, edits, suppliedPackages, progress, { bind, constraints });
-      const { request, read, library } = prepared;
+      const { request, read, library, remote } = prepared;
       source = prepared.source;
       // An incoming candidate may be declined or superseded after building. Its lazy
       // drawings must not replace those of the retained document until display commits it.
@@ -1580,7 +1694,7 @@ export default {
       pendingCores.add(buildingCore);
       signal?.addEventListener("abort", abort, { once: true });
       await warm.ready;
-      await indexLibrary(buildingCore, library);
+      await indexLibrary(buildingCore, library, { force: !remote && request.auto_include === true });
       const builder = { build: (request) => {
         if (signal?.aborted) throw new Error("superseded");
         progress?.("parsing"); return buildingCore.build(request);
@@ -1650,7 +1764,11 @@ export default {
      */
     async reader(source, edits, { progress, signal, bind, constraints, background = false } = {}) {
       const prepared = await prepare(source, edits, [], progress, { bind, constraints });
-      const { entry, request, read, library } = prepared;
+      const { entry, request, read, library, remote } = prepared;
+      const rulesVersion = prepared.source?.rulesVersion ?? await effectiveRulesVersion({
+        ...request,
+        trust: remote ? "remote" : (prepared.source?.trust ?? "local"),
+      });
       // the texts known, by the paths of the request, and those read, once each
       const texts = { ...request.files };
       const reads = new Map();
@@ -1694,12 +1812,17 @@ export default {
         if (!background) pendingCores.add(worker);
         signal?.addEventListener("abort", abort, { once: true });
         await warm.ready;
-        await indexLibrary(worker, library);
+        await indexLibrary(worker, library, { force: !remote && request.auto_include === true });
         return worker;
       })());
       // the settings the host document is read with besides the texts (`cachedFor`)
-      const cacheKey = JSON.stringify([entry.path, request.formats, request.dialect ?? null, request.auto_include, request.include_std, request.library_prefix, request.pool, request.package_dirs, request.search_paths,
-        request.bindings ?? null, request.leaves ?? null, request.ignore_circuit === true]);
+      const cacheKey = JSON.stringify([
+        entry.path, request.formats, request.dialect ?? null, request.auto_include, request.include_std,
+        request.library_prefix, request.pool, request.package_dirs, request.search_paths,
+        request.bindings ?? null, request.leaves ?? null, request.ignore_circuit === true,
+        remote, prepared.source?.trust ?? null, rulesVersion,
+        ...FORMAT3_REQUEST_FIELDS.map((k) => request[k] ?? null),
+      ]);
       const asking = (name) => async (r) => {
         stopped();
         const w = await useCore();
@@ -1719,7 +1842,12 @@ export default {
       return {
         core: coreVersion === null ? null : { version: coreVersion, format: fileResultFormat },
         entry: entry.path,
-        options: Object.fromEntries(READING_OPTIONS.filter((k) => request[k] !== undefined).map((k) => [k, request[k]])),
+        options: {
+          ...Object.fromEntries(READING_OPTIONS.filter((k) => request[k] !== undefined).map((k) => [k, request[k]])),
+          ...(remote ? { remote: true } : {}),
+          trust: remote ? "remote" : (prepared.source?.trust ?? "local"),
+          rulesVersion,
+        },
         async hashes(paths) {
           const out = new Map();
           await Promise.all(paths.map(async (path) => {
@@ -1790,6 +1918,7 @@ export default {
           const files = Object.fromEntries(Object.entries(texts).filter(([path]) => given.has(path) || askedHere.has(path) || named.has(path)));
           recordPoolSources(doc, prepared);
           builtRequests.set(doc, { ...request, file: doc.file, files });
+          if (remote) remoteBuilt.add(doc);
           servedFiles = served(prepared.source, doc);
         },
       };
@@ -1799,8 +1928,20 @@ export default {
       await poolReady.catch(() => {});
       const snapshot = librarySnapshot;
       if (!stamped.has(snapshot)) {
-        stamped.set(snapshot, libraryStamps([...snapshot.texts.keys()].map((path) => ({ path, opened: !!snapshot.opened?.has(path) })),
-          (path) => textHash(snapshot.texts.get(path))));
+        stamped.set(snapshot, libraryStamps(libraryPaths(snapshot).map((path) => ({ path, opened: !!snapshot.opened?.has(path) })),
+          async (path) => {
+            if (snapshot.lazyPaths?.has(path)) {
+              const src = snapshot.sources?.get(path);
+              const read = snapshot.readers?.get(path);
+              return src?.integrity || src?.stamp || (read ? poolContentKey(read, snapshot.epoch ?? 0, path) : null);
+            }
+            try {
+              const text = await readPoolText(snapshot, path);
+              return text === null ? null : textHash(text);
+            } catch {
+              return null;
+            }
+          }));
       }
       return stamped.get(snapshot);
     },
@@ -1961,8 +2102,10 @@ export default {
     if (lastBuilt && kept.has(lastBuilt) && !primed.has(lastBuilt)) {
       core ??= await someCore();
       if (spare?.worker === core) spare = null;
-      await indexLibrary(core, librarySnapshot);
-      await core.buildFile(builtRequests.get(lastBuilt));
+      const builtReq = builtRequests.get(lastBuilt);
+      const isRemote = remoteBuilt.has(lastBuilt);
+      await indexLibrary(core, isRemote ? EMPTY_LIBRARY : librarySnapshot, { force: !isRemote && builtReq?.auto_include === true });
+      await core.buildFile(builtReq);
       primed.add(lastBuilt);
     }
     return core.drawings({ drawings: { level, items, names } });
@@ -2040,7 +2183,8 @@ export default {
     const included = sidecars?.has(candidate) || Object.hasOwn(source?.snapshot ?? {}, candidate)
       ? null : includedComment(source, candidate);
     const text = (sidecars?.has?.(candidate) ? await readFileFrom(sidecars, candidate) : null)
-      ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate] ?? (included ? poolTexts.get(candidate) : null);
+      ?? source?.snapshot?.[candidate] ?? source?.external?.files?.[candidate]
+      ?? (included ? await readPoolText(librarySnapshot, candidate) : null);
     if (text === null) return false;
     if (!(await commentTargets(candidate, text, format)).includes(netlist)) return false;
     if (included) {
@@ -2065,8 +2209,13 @@ export default {
         const full = joined(dir, f.path);
         if (created.has(full) && name === full.split("/").pop()) {
           const updated = new File([f.text], name, { type: "text/plain" });
-          sidecars.set(full, () => updated);
-          if (poolSources.get(full)?.files === sidecars && poolTexts.has(full)) poolTexts.set(full, f.text);
+          const nextRead = () => updated;
+          sidecars.set(full, nextRead);
+          if (poolSources.get(full)?.files === sidecars && poolFiles.has(full)) {
+            const oldRead = poolFiles.get(full);
+            invalidateCachedContent(poolContentKey(oldRead, librarySnapshot.epoch, full));
+            poolFiles.set(full, nextRead);
+          }
         }
       }
     }

@@ -90,6 +90,14 @@ export async function toggleNetworkAccess(value = !networkAccessEnabled()) {
   return setNetworkAccess(value, { persist: true });
 }
 
+/** Whether `source` (or its entry source) belongs to a remote trust origin. */
+export function isRemoteSource(source, activeShell = shell) {
+  const entry = source?.entrySource ?? source;
+  if (!entry) return false;
+  return entry.remote === true || entry.trust === "remote"
+    || (activeShell?.platform === "desktop" && typeof entry.url === "string" && /^https?:\/\//i.test(entry.url));
+}
+
 /** Extract `scheme://host[:port]` origin from an HTTP(S) URL string, or null. */
 export function originOf(url) {
   try {
@@ -139,8 +147,8 @@ async function applyGrant(decision, targetShell) {
   if (decision === "session") {
     if (targetShell?.networkGrant) {
       const res = await targetShell.networkGrant({ scope: "session" });
-      if (res && res.ok === false) {
-        throw new NetworkFetchError(res.kind || "network-denied", res.message || "Network grant failed.");
+      if (res != null && (typeof res !== "object" || res.ok !== true)) {
+        throw new NetworkFetchError(res?.kind || "network-denied", res?.message || "Network grant failed.");
       }
     }
     sessionGranted = true;
@@ -149,8 +157,8 @@ async function applyGrant(decision, targetShell) {
   if (decision === "always") {
     if (targetShell?.networkGrant) {
       const res = await targetShell.networkGrant({ scope: "always" });
-      if (res && res.ok === false) {
-        throw new NetworkFetchError(res.kind || "network-denied", res.message || "Network grant failed.");
+      if (res != null && (typeof res !== "object" || res.ok !== true)) {
+        throw new NetworkFetchError(res?.kind || "network-denied", res?.message || "Network grant failed.");
       }
     }
     await setNetworkAccess(true, { persist: true });
@@ -216,18 +224,23 @@ export async function networkFetch({
       await applyGrant(decision, targetShell);
       res = await targetShell.networkFetch(request);
     }
-    if (!res?.ok) {
+    if (res?.ok !== true || typeof res.bytes !== "string" || (res.finalUrl !== undefined && typeof res.finalUrl !== "string")) {
       throw new NetworkFetchError(res?.kind || "fetch-failed", res?.message || "Network request failed.", {
         origin: res?.origin ?? null,
         url,
       });
     }
-    const bytes = typeof res.bytes === "string" ? decodeBase64(res.bytes) : new Uint8Array(res.bytes ?? []);
+    let bytes;
+    try {
+      bytes = decodeBase64(res.bytes);
+    } catch {
+      throw new NetworkFetchError("fetch-failed", "Malformed base64 payload in network response.", { url });
+    }
     return {
       ok: true,
       bytes,
       contentType: res.contentType ?? null,
-      finalUrl: res.finalUrl ?? url,
+      finalUrl: res.finalUrl || url,
     };
   }
 

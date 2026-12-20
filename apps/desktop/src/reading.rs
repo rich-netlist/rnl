@@ -41,6 +41,10 @@ pub struct Source {
     formats: Option<formats::Formats>,
     unit: Option<Unit>,
     ignore_circuit: Option<bool>,
+    /// Optional Format 3 explicit subcircuit bindings (independent of `unit`).
+    bindings: Option<Vec<rnl_view::RequestBinding>>,
+    /// Optional Format 3 leaf subcircuit names (independent of `unit` and `bindings`).
+    leaves: Option<Vec<String>>,
     /// Optional serialized `rnl_view::BuildContext` (Format 3 rules, redirects, base_dirs, overlays).
     context: Option<serde_json::Value>,
     /// True when the source belongs to a remote trust origin (never reads local disk or global PATH).
@@ -97,6 +101,32 @@ fn texts_of(
 
 /// The settings of a reading of `source` besides the texts of its files, which the reading cache is used for: the entry,
 /// the file pool, Auto Include, the standard package, the formats, the unit and Use Outdated Layouts.
+fn bindings_key(bindings: Option<&[rnl_view::RequestBinding]>) -> serde_json::Value {
+    match bindings {
+        None => serde_json::Value::Null,
+        Some(list) => serde_json::Value::Array(
+            list.iter()
+                .map(|b| {
+                    serde_json::json!({
+                        "name": b.name,
+                        "from": b.from,
+                        "entry": b.entry,
+                        "definition": b.definition,
+                        "symbol": b.symbol,
+                        "label": b.label,
+                        "candidates": b.candidates.iter().map(|c| serde_json::json!({
+                            "entry": c.entry,
+                            "definition": c.definition,
+                            "symbol": c.symbol,
+                            "label": c.label,
+                        })).collect::<Vec<_>>(),
+                    })
+                })
+                .collect(),
+        ),
+    }
+}
+
 fn cache_key(source: &Source) -> String {
     serde_json::json!([
         source.path,
@@ -106,6 +136,8 @@ fn cache_key(source: &Source) -> String {
         source.include_std,
         source.formats,
         source.unit,
+        bindings_key(source.bindings.as_deref()),
+        source.leaves,
         source.ignore_circuit.unwrap_or(false),
         source.remote,
         source.context
@@ -113,21 +145,241 @@ fn cache_key(source: &Source) -> String {
     .to_string()
 }
 
-/// What every reading of a source is made with: the formats set for its files, a unit's bindings and leaves, and
-/// whether a record of the solver made for a circuit that has changed takes effect all the same.
+/// Resolve effective `(bindings, leaves)` from optional Format 2 `unit` and explicit Format 3 overrides.
+/// Remote builds never inherit local `unit` bindings/leaves.
+pub(crate) fn resolve_bindings_and_leaves(
+    remote: bool,
+    unit: Option<&Unit>,
+    bindings: Option<&[rnl_view::RequestBinding]>,
+    leaves: Option<&[String]>,
+) -> (Vec<rnl_runtime::host::Binding>, Vec<String>) {
+    let mut resolved_bindings = if remote { Vec::new() } else { unit.map(Unit::bindings).unwrap_or_default() };
+    let mut resolved_leaves = if remote { Vec::new() } else { unit.map(|u| u.leaves.clone()).unwrap_or_default() };
+    if let Some(b) = bindings {
+        resolved_bindings = b.iter().cloned().map(Into::into).collect();
+    }
+    if let Some(l) = leaves {
+        resolved_leaves = l.to_vec();
+    }
+    (resolved_bindings, resolved_leaves)
+}
+
+/// Parse an optional serialized `BuildContext` and compute the effective `auto_include` policy:
+/// an explicit boolean `"auto_include"` inside `context` takes precedence over the shell toggle.
+pub(crate) fn parse_build_context(
+    context: Option<serde_json::Value>,
+    auto_include: Option<bool>,
+) -> Result<(Option<rnl_view::BuildContext>, bool), String> {
+    match context {
+        Some(val) => {
+            let explicit_auto = val.as_object().and_then(|o| o.get("auto_include")).and_then(|v| v.as_bool());
+            let mut ctx: rnl_view::BuildContext =
+                serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?;
+            let effective_auto = explicit_auto.unwrap_or_else(|| auto_include.unwrap_or(false));
+            ctx.auto_include = effective_auto;
+            Ok((Some(ctx), effective_auto))
+        }
+        None => Ok((None, auto_include.unwrap_or(false))),
+    }
+}
+
+/// Lookup prioritizing a Format 3 `BuildContext` index ahead of an optional local global `LibraryIndex`.
+struct ContextFirstLookup<'a> {
+    primary: Option<&'a dyn rnl_runtime::source::LibraryLookup>,
+    fallback: Option<&'a dyn rnl_runtime::source::LibraryLookup>,
+}
+
+impl rnl_runtime::source::LibraryLookup for ContextFirstLookup<'_> {
+    fn candidates(&self, name: &str, case_sensitive: bool) -> Vec<rnl_runtime::source::LibraryDefinition> {
+        if let Some(p) = self.primary {
+            let found = p.candidates(name, case_sensitive);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        self.fallback.map_or_else(Vec::new, |f| f.candidates(name, case_sensitive))
+    }
+
+    fn definitions(&self, path: &str) -> Vec<rnl_runtime::source::LibraryDefinition> {
+        if let Some(p) = self.primary {
+            let found = p.definitions(path);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        self.fallback.map_or_else(Vec::new, |f| f.definitions(path))
+    }
+
+    fn candidates_from(
+        &self,
+        from: &str,
+        name: &str,
+        case_sensitive: bool,
+    ) -> Vec<rnl_runtime::source::LibraryDefinition> {
+        if let Some(p) = self.primary {
+            let found = p.candidates_from(from, name, case_sensitive);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        self.fallback.map_or_else(Vec::new, |f| f.candidates_from(from, name, case_sensitive))
+    }
+
+    fn candidate_groups(
+        &self,
+        from: &str,
+        name: &str,
+        case_sensitive: bool,
+    ) -> Vec<Vec<rnl_runtime::source::LibraryDefinition>> {
+        let mut out = Vec::new();
+        if let Some(p) = self.primary {
+            out.extend(p.candidate_groups(from, name, case_sensitive));
+        }
+        if let Some(f) = self.fallback {
+            out.extend(f.candidate_groups(from, name, case_sensitive));
+        }
+        out
+    }
+}
+
+/// Provider wrapper delegating file reads and rule resolution to `inner`, while exposing a
+/// context-first `auto_include()` index (avoiding global `LibraryProvider` shadowing `BuildContext`).
+struct ContextFirstProvider<'a> {
+    inner: &'a dyn Provider,
+    lookup: Option<ContextFirstLookup<'a>>,
+}
+
+impl Provider for ContextFirstProvider<'_> {
+    fn read(&self, path: &str) -> Option<String> {
+        self.inner.read(path)
+    }
+    fn too_large(&self, path: &str) -> bool {
+        self.inner.too_large(path)
+    }
+    fn package_files(&self) -> Vec<String> {
+        self.inner.package_files()
+    }
+    fn package_candidates(&self, name: &str) -> Vec<String> {
+        self.inner.package_candidates(name)
+    }
+    fn include_candidates(&self, name: &str) -> Vec<String> {
+        self.inner.include_candidates(name)
+    }
+    fn base_dir(&self, from: &str) -> Option<String> {
+        self.inner.base_dir(from)
+    }
+    fn registers_package(&self, path: &str) -> bool {
+        self.inner.registers_package(path)
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.inner.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.inner.relative_path(from, base, target)
+    }
+    fn redirect_include(
+        &self,
+        from: &str,
+        target: &str,
+        section: Option<&str>,
+    ) -> Option<rnl_runtime::source::RedirectedInclude> {
+        self.inner.redirect_include(from, target, section)
+    }
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.inner.include_candidates_from(from, name)
+    }
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        self.inner.redirect_package(from, name, version)
+    }
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        self.inner.package_candidates_from(from, name)
+    }
+    fn auto_include(&self) -> Option<&dyn rnl_runtime::source::LibraryLookup> {
+        self.lookup.as_ref().map(|l| l as &dyn rnl_runtime::source::LibraryLookup)
+    }
+    fn path_key(&self, path: &str) -> String {
+        self.inner.path_key(path)
+    }
+}
+
+/// Shared inputs for assembling a reading, solve, or export provider.
+pub(crate) struct ResolvedSource {
+    pub path: Option<String>,
+    pub name: Option<String>,
+    pub text: Option<String>,
+    pub edits: Option<Edits>,
+    pub pool: Vec<String>,
+    pub auto_include: Option<bool>,
+    pub unit: Option<Unit>,
+    pub context: Option<serde_json::Value>,
+    pub remote: bool,
+}
+
+/// Shared provider assembly for reading, solving, and SVG export:
+/// - Remote sources never touch local disk, `paths`, `unit`, or global `library`.
+/// - Local sources layer edits -> `BuildContext` -> disk/pool and prioritize `BuildContext`
+///   auto-include lookup ahead of the global `library` fallback.
+pub(crate) fn with_resolved_provider<T>(
+    src: ResolvedSource,
+    formats: &formats::Formats,
+    paths: &[std::path::PathBuf],
+    library: Option<&rnl_view::LibraryIndex>,
+    missing_entry_msg: &str,
+    job: impl FnOnce(&str, &dyn Provider) -> Result<T, String>,
+) -> Result<T, String> {
+    let (ctx, effective_auto) = parse_build_context(src.context, src.auto_include)?;
+    if src.remote {
+        let entry = src
+            .path
+            .or_else(|| src.name.as_ref().map(|n| format!("/{n}")))
+            .ok_or_else(|| missing_entry_msg.to_string())?;
+        let held = match src.text {
+            Some(text) => files::held_text(&entry, &text, &src.edits.unwrap_or_default()),
+            None => files::held(&entry, &src.edits.unwrap_or_default()),
+        };
+        let mut remote_ctx = ctx.unwrap_or_default();
+        remote_ctx.auto_include = effective_auto;
+        let opened = remote_ctx.open(formats);
+        let layered = files::layered(&held, &opened);
+        return job(&entry, &layered);
+    }
+    let (entry, held) = match (src.path, src.name, src.text) {
+        (None, None, _) | (None, Some(_), None) => return Err(missing_entry_msg.to_string()),
+        (p, n, t) => files::entry_held(p, n, t, &src.edits.unwrap_or_default())?,
+    };
+    let disk = Unit::provider(src.unit.as_ref(), paths);
+    let disk = rnl_runtime::source::FilePool { files: &disk, paths: &src.pool };
+    let opened = ctx.map(|c| c.open(formats));
+    let layered = match &opened {
+        Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
+        None => files::layered(&held, &disk),
+    };
+    let global_index = library.map(|lib| lib.with_edits(&held, &layered));
+    let lookup = effective_auto.then(|| ContextFirstLookup {
+        primary: opened.as_ref().and_then(|o| o.auto_include()),
+        fallback: global_index.as_ref().map(|g| g as &dyn rnl_runtime::source::LibraryLookup),
+    });
+    let provider = ContextFirstProvider { inner: &layered, lookup };
+    job(&entry, &provider)
+}
+
+/// What every reading of a source is made with: the formats set for its files, a unit's or Format 3's
+/// bindings and leaves, and whether a record of the solver made for a circuit that has changed takes effect all the same.
 fn base_options(
     formats: formats::Formats,
+    remote: bool,
     unit: Option<&Unit>,
+    bindings: Option<&[rnl_view::RequestBinding]>,
+    leaves: Option<&[String]>,
     ignore_circuit: bool,
     include_std: bool,
 ) -> BuildOptions {
     let mut base = BuildOptions { formats, ..BuildOptions::default() };
     base.runtime.ignore_circuit = ignore_circuit;
     base.runtime.include_std = include_std;
-    if let Some(unit) = unit {
-        base.runtime.bindings = unit.bindings();
-        base.runtime.leaves = unit.leaves.clone();
-    }
+    let (resolved_bindings, resolved_leaves) = resolve_bindings_and_leaves(remote, unit, bindings, leaves);
+    base.runtime.bindings = resolved_bindings;
+    base.runtime.leaves = resolved_leaves;
     base
 }
 
@@ -151,8 +403,8 @@ pub(crate) async fn with_files<T: Send + 'static>(
     job: impl FnOnce(&mut Drawn, &str, &dyn Provider, &BuildOptions) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let core = core.clone();
-    let paths = settings.paths()?;
-    let library = library.snapshot()?;
+    let (paths, library) =
+        if source.remote { (Vec::new(), None) } else { (settings.paths()?, Some(library.snapshot()?)) };
     tauri::async_runtime::spawn_blocking(move || {
         let read = move |drawn: &mut Drawn| {
             let Source {
@@ -165,60 +417,46 @@ pub(crate) async fn with_files<T: Send + 'static>(
                 include_std,
                 formats,
                 unit,
+                bindings,
+                leaves,
                 ignore_circuit,
                 context,
                 remote,
             } = source;
-            let base =
-                base_options(formats.unwrap_or_default(), unit.as_ref(), ignore_circuit.unwrap_or(false), include_std);
-            if remote {
-                let entry = path
-                    .or_else(|| name.as_ref().map(|n| format!("/{n}")))
-                    .ok_or_else(|| "a remote source needs a logical path".to_string())?;
-                let held = match text {
-                    Some(text) => files::held_text(&entry, &text, &edits.unwrap_or_default()),
-                    None => files::held(&entry, &edits.unwrap_or_default()),
-                };
-                let ctx: rnl_view::BuildContext = match context {
-                    Some(val) => serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?,
-                    None => rnl_view::BuildContext::default(),
-                };
-                let opened = ctx.open(&base.formats);
-                let layered = files::layered(&held, &opened);
-                return match &progress {
+            let base = base_options(
+                formats.unwrap_or_default(),
+                remote,
+                unit.as_ref(),
+                bindings.as_deref(),
+                leaves.as_deref(),
+                ignore_circuit.unwrap_or(false),
+                include_std,
+            );
+            let resolved = ResolvedSource {
+                path,
+                name,
+                text,
+                edits,
+                pool: pool.unwrap_or_default(),
+                auto_include,
+                unit,
+                context,
+                remote,
+            };
+            with_resolved_provider(
+                resolved,
+                &base.formats,
+                &paths,
+                library.as_ref(),
+                "a remote source needs a logical path",
+                |entry, files| match &progress {
                     Some((window, id)) => {
-                        let provider = load_progress::LoadingProvider::new(&layered, window, Some(id));
-                        job(drawn, &entry, &provider, &base)
+                        let provider = load_progress::LoadingProvider::new(files, window, Some(id));
+                        job(drawn, entry, &provider, &base)
                     }
-                    None => job(drawn, &entry, &layered, &base),
-                };
-            }
-            let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
-            let pool = pool.unwrap_or_default();
-            let disk = Unit::provider(unit.as_ref(), &paths);
-            let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
-            let opened = match context {
-                Some(val) => {
-                    let ctx: rnl_view::BuildContext =
-                        serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?;
-                    Some(ctx.open(&base.formats))
-                }
-                None => None,
-            };
-            let layered = match &opened {
-                Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
-                None => files::layered(&held, &disk),
-            };
-            let index = library.with_edits(&held, &layered);
-            let files =
-                rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
-            match &progress {
-                Some((window, id)) => {
-                    let provider = load_progress::LoadingProvider::new(&files, window, Some(id));
-                    job(drawn, &entry, &provider, &base)
-                }
-                None => job(drawn, &entry, &files, &base),
-            }
+                    None => job(drawn, entry, files, &base),
+                },
+            )
         };
         if drawn {
             core.run(read)?
@@ -541,7 +779,7 @@ mod tests {
         let mut wire = serde_json::json!({"path": "/w/main.sp", "autoInclude": false});
         let read = |value: &serde_json::Value| {
             let source: Source = serde_json::from_value(value.clone()).unwrap();
-            let base = base_options(Default::default(), None, false, source.include_std);
+            let base = base_options(Default::default(), false, None, None, None, false, source.include_std);
             let doc =
                 rnl_view::build_file("/w/main.sp", "main.sp", &disk, &options(&base, None, false)).unwrap().document;
             assert_eq!(doc.files[0].text, TEXT);
@@ -567,7 +805,8 @@ mod tests {
         )
         .unwrap();
         let read = |unit: Option<&Unit>| {
-            let options = options(&base_options(Default::default(), unit, false, false), None, false);
+            let options =
+                options(&base_options(Default::default(), false, unit, None, None, false, false), None, false);
             rnl_view::build_file("/w/tb/tb.sp", "tb.sp", &disk, &options).unwrap().document
         };
         let bound = |d: &rnl_view::Document| -> Vec<_> {
@@ -588,7 +827,8 @@ mod tests {
             * @RNL(type=\"generated\", priority=\"high\", circuit=\"0000000000000000\") {\n*   #R1 @PLACE(4, 0)\n* }\n.end\n";
         let disk = MemoryProvider::new().with("/w/t.sp", SOLVED);
         let read = |ignore_circuit: bool| {
-            let options = options(&base_options(Default::default(), None, ignore_circuit, false), None, false);
+            let options =
+                options(&base_options(Default::default(), false, None, None, None, ignore_circuit, false), None, false);
             rnl_view::build_file("/w/t.sp", "t.sp", &disk, &options).unwrap().document
         };
         let r1_unplaced =
@@ -650,6 +890,91 @@ mod tests {
         assert!(doc.objects.iter().any(|o| o.name == "R2"));
         assert!(!doc.objects.iter().any(|o| o.name == "RSECRET"));
         assert!(doc.missing.iter().any(|m| m.contains("secret.inc")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_with_files_entrypoint_skips_unloaded_settings_paths_and_library_and_applies_format3_bindings_leaves() {
+        // Settings::default() has no loaded settings file: calling settings.paths() would fail.
+        // Calling with_files on a remote source must succeed without touching settings.paths() or library.snapshot().
+        let core = Core::new();
+        let unloaded_settings = settings::Settings::default();
+        assert!(unloaded_settings.paths().is_err(), "precondition: settings.paths() errors when unloaded");
+        let global_lib = library::Library::default();
+        let source: Source = serde_json::from_value(serde_json::json!({
+            "path": "/remote/tb.sp",
+            "remote": true,
+            "autoInclude": true,
+            "bindings": [{ "name": "dut", "entry": "/remote/dut.sp", "definition": "amp" }],
+            "leaves": ["nch_leaf"],
+            "context": {
+                "files": {
+                    "/remote/tb.sp": "* remote tb\nX1 a b dut\nM1 a b 0 0 nch_leaf\n.end\n",
+                    "/remote/dut.sp": "* remote dut\n.subckt amp p q\nR1 p q 1k\n.ends\n"
+                }
+            }
+        }))
+        .unwrap();
+        let doc = tauri::async_runtime::block_on(with_files(
+            &core,
+            &unloaded_settings,
+            &global_lib,
+            source,
+            (false, None),
+            |_, entry, provider, base| {
+                rnl_view::build_file(entry, "tb.sp", provider, &options(base, None, false)).map(|r| r.document)
+            },
+        ))
+        .expect("remote entrypoint must not call settings.paths() or library.snapshot()");
+        let bound: Vec<_> = doc.levels.iter().flat_map(|l| &l.children).filter_map(|c| c.bound.as_ref()).collect();
+        assert_eq!(bound.len(), 1);
+        assert_eq!(bound[0].entry, "/remote/dut.sp");
+        assert!(doc.diagnostics.iter().all(|d| d.severity != "error"), "{:?}", doc.diagnostics);
+    }
+
+    #[test]
+    fn local_build_context_auto_include_takes_priority_over_global_library() {
+        let dir = std::env::temp_dir().join(format!("rnl-desktop-ctx-prio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let top = dir.join("top.sp");
+        std::fs::write(&top, "* top\nX1 a 0 cell\n.end\n").unwrap();
+        let global_file = dir.join("global_cell.sp");
+        std::fs::write(&global_file, "* global\n.subckt cell a b\nRGLOBAL a b 99k\n.ends\n").unwrap();
+
+        let mut global_index = rnl_view::LibraryIndex::default();
+        let global_path = rnl_files::path_str(&global_file);
+        let global_provider =
+            MemoryProvider::new().with(&global_path, "* global\n.subckt cell a b\nRGLOBAL a b 99k\n.ends\n");
+        global_index.update(&[global_path], &global_provider, false);
+
+        let ctx_cell = "* ctx\n.subckt cell a b\nRCTX a b 1k\n.ends\n";
+        let resolved = ResolvedSource {
+            path: Some(rnl_files::path_str(&top)),
+            name: None,
+            text: None,
+            edits: None,
+            pool: Vec::new(),
+            auto_include: Some(true),
+            unit: None,
+            context: Some(serde_json::json!({
+                "files": { "/ctx/cell.sp": ctx_cell },
+                "pool": ["/ctx/cell.sp"],
+                "catalog": { "/ctx/cell.sp": ["cell"] }
+            })),
+            remote: false,
+        };
+        let doc = with_resolved_provider(
+            resolved,
+            &Default::default(),
+            &[],
+            Some(&global_index),
+            "missing entry",
+            |entry, provider| rnl_view::build(entry, provider, &BuildOptions::default()),
+        )
+        .unwrap();
+        assert!(doc.objects.iter().any(|o| o.name == "RCTX"), "context catalog must win over global library");
+        assert!(!doc.objects.iter().any(|o| o.name == "RGLOBAL"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -37,17 +37,19 @@ pub async fn export_svg(
     overlays: rnl_view::OverlayOptions,
     preview: Option<bool>,
     unit: Option<crate::units::Unit>,
+    bindings: Option<Vec<rnl_view::RequestBinding>>,
+    leaves: Option<Vec<String>>,
     ignore_circuit: Option<bool>,
     context: Option<serde_json::Value>,
     remote: Option<bool>,
 ) -> Result<String, String> {
-    let paths = settings.paths()?;
+    let is_remote = remote.unwrap_or(false);
+    let (paths, library) = if is_remote { (Vec::new(), None) } else { (settings.paths()?, Some(library.snapshot()?)) };
     let solved = if preview == Some(true) {
         Some(solves.written()?.ok_or("there is no solve shown to export: solve the netlist again")?)
     } else {
         None
     };
-    let library = library.snapshot()?;
     let pool = pool.unwrap_or_default();
     // flylines are asked for, so that the export can leave them out as the page shows (export-image.js)
     let mut options =
@@ -55,71 +57,54 @@ pub async fn export_svg(
     // Solve > Use Outdated Layouts, as the document shown was read (reading.rs)
     options.runtime.include_std = include_std.unwrap_or(false);
     options.runtime.ignore_circuit = ignore_circuit.unwrap_or(false);
-    if let Some(unit) = &unit {
-        options.runtime.bindings = unit.bindings();
-        options.runtime.leaves = unit.leaves.clone();
-    }
+    let (resolved_bindings, resolved_leaves) =
+        crate::reading::resolve_bindings_and_leaves(is_remote, unit.as_ref(), bindings.as_deref(), leaves.as_deref());
+    options.runtime.bindings = resolved_bindings;
+    options.runtime.leaves = resolved_leaves;
     tauri::async_runtime::spawn_blocking(move || {
-        let render = |entry: &str, provider: &dyn rnl_runtime::source::Provider| -> Result<String, String> {
-            let doc = match &solved {
-                // the solve's files over the others, as the preview was built (rnl_solve::preview)
-                Some(written) => rnl_view::build(entry, &Layered { layers: vec![written, provider] }, &options)?,
-                // the file shown, read alone in the context of its entry, as it was opened
-                None => {
-                    let file = match file.clone() {
-                        Some(file) => file,
-                        None => rnl_view::outline(entry, provider, &options)?
-                            .files
-                            .into_iter()
-                            .next()
-                            .map(|f| f.path)
-                            .ok_or_else(|| format!("{entry} has no file to read"))?,
-                    };
-                    rnl_view::build_file(entry, &file, provider, &options)?.document
-                }
-            };
-            let shown = doc.levels.get(level).filter(|l| l.title == title).ok_or_else(|| {
-                format!(
-                    "level {title} has changed since the document was loaded: reload or reopen the file and export again"
-                )
-            })?;
-            rnl_view::overlays::svg(shown, &overlays)
+        let resolved = crate::reading::ResolvedSource {
+            path,
+            name,
+            text,
+            edits,
+            pool,
+            auto_include,
+            unit,
+            context,
+            remote: is_remote,
         };
-        if remote.unwrap_or(false) {
-            let entry = path
-                .or_else(|| name.as_ref().map(|n| format!("/{n}")))
-                .ok_or_else(|| "a remote source needs a logical path".to_string())?;
-            let held = match text {
-                Some(text) => files::held_text(&entry, &text, &edits.unwrap_or_default()),
-                None => files::held(&entry, &edits.unwrap_or_default()),
-            };
-            let ctx: rnl_view::BuildContext = match context {
-                Some(val) => serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?,
-                None => rnl_view::BuildContext::default(),
-            };
-            let opened = ctx.open(&options.formats);
-            let layered = files::layered(&held, &opened);
-            return render(&entry, &layered);
-        }
-        let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
-        let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
-        let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
-        let opened = match context {
-            Some(val) => {
-                let ctx: rnl_view::BuildContext =
-                    serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?;
-                Some(ctx.open(&options.formats))
-            }
-            None => None,
-        };
-        let layered = match &opened {
-            Some(ctx) => Layered { layers: vec![&held, ctx, &disk] },
-            None => files::layered(&held, &disk),
-        };
-        let index = library.with_edits(&held, &layered);
-        let provider =
-            rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
-        render(&entry, &provider)
+        crate::reading::with_resolved_provider(
+            resolved,
+            &options.formats,
+            &paths,
+            library.as_ref(),
+            "a remote source needs a logical path",
+            |entry, provider| {
+                let doc = match &solved {
+                    // the solve's files over the others, as the preview was built (rnl_solve::preview)
+                    Some(written) => rnl_view::build(entry, &Layered { layers: vec![written, provider] }, &options)?,
+                    // the file shown, read alone in the context of its entry, as it was opened
+                    None => {
+                        let file = match file.clone() {
+                            Some(file) => file,
+                            None => rnl_view::outline(entry, provider, &options)?
+                                .files
+                                .into_iter()
+                                .next()
+                                .map(|f| f.path)
+                                .ok_or_else(|| format!("{entry} has no file to read"))?,
+                        };
+                        rnl_view::build_file(entry, &file, provider, &options)?.document
+                    }
+                };
+                let shown = doc.levels.get(level).filter(|l| l.title == title).ok_or_else(|| {
+                    format!(
+                        "level {title} has changed since the document was loaded: reload or reopen the file and export again"
+                    )
+                })?;
+                rnl_view::overlays::svg(shown, &overlays)
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?

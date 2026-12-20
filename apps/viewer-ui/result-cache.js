@@ -197,11 +197,22 @@ export class ResultCache {
     }
   }
 
+  /** Drop cached `content` entries matching `physicalKey` (e.g. after a file edit or explicit reload). */
+  invalidateContent(physicalKey) {
+    for (const [key, entry] of [...this.memory.entries()]) {
+      if (entry.category === "content" && entry.physicalKey === physicalKey) this.forget(key);
+    }
+  }
+
   /**
    * Look up or fetch physical resource bytes under `(PhysicalKey, integrityConstraint, TrustOrigin)`.
-   * Concurrent requests for the same `physicalKey` share a single `fetchRaw` call via `inflight`,
+   * Concurrent requests for the same `physicalKey` share a single `fetchRaw` call via `activeRaw`,
    * while each caller independently verifies its own `integrity` constraint so a mismatched caller
    * fails with `kind = "integrity-mismatch"` without poisoning verified entries.
+   *
+   * If previously cached bytes for the same `physicalKey` do not satisfy a new `integrity`
+   * constraint (e.g. a remote URL updated to a new hash), falls back to a fresh `fetchRaw` instead
+   * of blocking the refresh with stale cached bytes.
    */
   async getOrFetchContent({
     physicalKey,
@@ -210,25 +221,34 @@ export class ResultCache {
     fetchRaw,
     counted = false,
     evict = true,
+    forceReload = false,
   }) {
     const key = await contentCacheKey({ physicalKey, integrity, trustOrigin });
-    const existing = await this.get(key, async () => true, { counted });
-    if (existing) {
-      return {
-        bytes: existing.bytes,
-        contentType: existing.contentType ?? null,
-        finalUrl: existing.finalUrl ?? null,
-        cached: true,
-      };
+    if (!forceReload) {
+      const existing = await this.get(key, async () => true, { counted });
+      if (existing) {
+        return {
+          bytes: existing.bytes,
+          contentType: existing.contentType ?? null,
+          finalUrl: existing.finalUrl ?? null,
+          cached: true,
+        };
+      }
+    } else {
+      this.invalidateContent(physicalKey);
     }
 
-    // Reuse already-cached bytes for the same physical resource, or share an active raw download
-    // across concurrent callers until verification & cache insertion finish (never retains unverified bytes).
+    // Reuse already-cached bytes for the same physical resource ONLY when they already satisfy
+    // this caller's integrity constraint; otherwise fall back to a fresh shared download.
     let reused = null;
-    for (const entry of this.memory.values()) {
-      if (entry.category === "content" && entry.physicalKey === physicalKey && entry.value?.bytes) {
-        reused = entry.value;
-        break;
+    if (!forceReload) {
+      for (const entry of this.memory.values()) {
+        if (entry.category === "content" && entry.physicalKey === physicalKey && entry.value?.bytes) {
+          if (await verifyIntegrity(entry.value.bytes, integrity)) {
+            reused = entry.value;
+            break;
+          }
+        }
       }
     }
 
@@ -236,7 +256,8 @@ export class ResultCache {
     try {
       let raw = reused;
       if (!raw) {
-        rawHolder = this.activeRaw.get(physicalKey);
+        const rawKey = forceReload ? `reload:${physicalKey}` : physicalKey;
+        rawHolder = this.activeRaw.get(rawKey);
         if (!rawHolder) {
           const promise = Promise.resolve().then(async () => {
             const fetched = await fetchRaw();
@@ -249,14 +270,14 @@ export class ResultCache {
               finalUrl: fetched?.finalUrl ?? null,
             };
           });
-          rawHolder = { promise, refs: 0 };
-          this.activeRaw.set(physicalKey, rawHolder);
+          rawHolder = { promise, refs: 0, key: rawKey };
+          this.activeRaw.set(rawKey, rawHolder);
         }
         rawHolder.refs += 1;
         raw = await rawHolder.promise;
       }
 
-      if (!(await verifyIntegrity(raw.bytes, integrity))) {
+      if (!reused && !(await verifyIntegrity(raw.bytes, integrity))) {
         const err = new Error(`Integrity check failed for ${physicalKey}.`);
         err.kind = "integrity-mismatch";
         throw err;
@@ -268,8 +289,8 @@ export class ResultCache {
     } finally {
       if (rawHolder) {
         rawHolder.refs -= 1;
-        if (rawHolder.refs <= 0 && this.activeRaw.get(physicalKey) === rawHolder) {
-          this.activeRaw.delete(physicalKey);
+        if (rawHolder.refs <= 0 && this.activeRaw.get(rawHolder.key) === rawHolder) {
+          this.activeRaw.delete(rawHolder.key);
         }
       }
     }

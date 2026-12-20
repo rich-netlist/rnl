@@ -69,7 +69,7 @@ async function encodeLike(path, text) {
 }
 
 /** Controlled network endpoint on the local program (`api/network/fetch`, `api/network/grant`). */
-async function networkRequest(path, body) {
+async function networkRequest(path, body, kind) {
   let response;
   try {
     response = await localFetch(new URL(path, location.href), {
@@ -86,29 +86,45 @@ async function networkRequest(path, body) {
   } catch (error) {
     return { ok: false, kind: "offline", message: error instanceof Error ? error.message : String(error) };
   }
-  let json = null;
+  let json;
   try {
     json = await localJson(response, unavailable);
-  } catch {
-    json = null;
+  } catch (error) {
+    return {
+      ok: false,
+      kind: response.ok ? "fetch-failed" : response.status === 404 ? "not-found" : response.status === 403 ? "network-denied" : "fetch-failed",
+      message: error instanceof Error ? error.message : `invalid JSON response (${response.status})`,
+    };
   }
-  if (json && typeof json === "object" && "ok" in json) return json;
+  if (!json || typeof json !== "object") {
+    return { ok: false, kind: "fetch-failed", message: `malformed response (${response.status})` };
+  }
+  if (json.ok === false) return json;
   if (!response.ok) {
     return {
       ok: false,
       kind: response.status === 404 ? "not-found" : response.status === 403 ? "network-denied" : "fetch-failed",
-      message: json?.error ?? `the program answered ${response.status} ${response.statusText}`,
+      message: json.error ?? json.message ?? `the program answered ${response.status} ${response.statusText}`,
     };
   }
-  return json ?? { ok: true };
+  if (kind === "fetch") {
+    if (json.ok !== true || typeof json.bytes !== "string" || typeof json.finalUrl !== "string" || !json.finalUrl) {
+      return { ok: false, kind: "fetch-failed", message: "The local server returned an incomplete network response." };
+    }
+    return json;
+  }
+  if (json.ok !== true) {
+    return { ok: false, kind: "network-denied", message: json.error ?? json.message ?? "Network grant was not acknowledged." };
+  }
+  return json;
 }
 
 const shell = await machineShell({
   api,
   file,
   encodeLike,
-  networkFetch: (request) => networkRequest("api/network/fetch", request),
-  networkGrant: (request) => networkRequest("api/network/grant", request),
+  networkFetch: (request) => networkRequest("api/network/fetch", request, "fetch"),
+  networkGrant: (request) => networkRequest("api/network/grant", request, "grant"),
   // (a browser's own chooser gives the files of the computer the browser is on, which the program cannot read: not offered)
   choose: (options) => chooseOnServer(api, { ...options, browser: null }),
 });

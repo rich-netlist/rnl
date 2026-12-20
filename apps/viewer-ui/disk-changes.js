@@ -14,6 +14,7 @@ import { refreshCommentFiles } from "./comment-files.js";
 import { modal } from "./dialog.js";
 import { note } from "./editor.js";
 import { dirtyPaths, unappliedPaths } from "./edits.js";
+import { isRemoteSource } from "./network.js";
 import { currentSource, isLoading, openSource } from "./open.js";
 import { shell } from "./shell.js";
 import { previewing } from "./solve.js";
@@ -31,9 +32,10 @@ let waiting = null;
 
 /** The files of the Document `d`, now shown, are those the shell is to look at; null clears them. */
 export function watchShown(d) {
-  if (!d) waiting = null;
+  const localDoc = d && !isRemoteSource(currentSource()) ? d : null;
+  if (!localDoc) waiting = null;
   if (!shell.watchFiles) return;
-  shell.watchFiles(d ? d.files.map((f) => sourcePath(d, f)) : []);
+  shell.watchFiles(localDoc ? localDoc.files.map((f) => sourcePath(localDoc, f)) : []);
 }
 
 /** Whether a file that changed on disk is read again at once (File › Reload Changed Files Automatically). */
@@ -80,17 +82,21 @@ async function ask() {
   try {
     const { version: now, changed, commentFilesChanged } = await shell.fileChanges(version);
     version = now;
-    if (commentFilesChanged) refreshCommentFiles();
-    if (doc && changed.length) {
-      const shown = new Set(doc.files.map((f) => sourcePath(doc, f)));
-      const mine = changed.filter((p) => shown.has(p));
-      if (mine.length) {
-        const name = mine[0].split(/[\\/]/).pop();
-        if (automatic) waiting = name;
-        else note(m`${name} changed on disk. F5 reloads the netlist.`);
+    if (isRemoteSource(currentSource())) {
+      waiting = null;
+    } else {
+      if (commentFilesChanged) refreshCommentFiles();
+      if (doc && changed.length) {
+        const shown = new Set(doc.files.map((f) => sourcePath(doc, f)));
+        const mine = changed.filter((p) => shown.has(p));
+        if (mine.length) {
+          const name = mine[0].split(/[\\/]/).pop();
+          if (automatic) waiting = name;
+          else note(m`${name} changed on disk. F5 reloads the netlist.`);
+        }
       }
+      if (automatic && waiting && doc) await readAgain(waiting);
     }
-    if (automatic && waiting && doc) await readAgain(waiting);
   } catch {
     // the shell has not answered: the next time
   }

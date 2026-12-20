@@ -87,11 +87,11 @@
  * @property {(request: { scope: "session" | "always" }) => Promise<unknown>} [networkGrant]
  *   Record an explicit user network consent grant for this window (`session`) or persistently (`always`).
  * @property {boolean} [networkOffline] True when the host cannot perform controlled network fetches (e.g. Local without `capabilities.network`).
- * @property {(request: { text: string, origin?: string, base?: string, archiveId?: number }) => Promise<object>} [parseManifest]
- *   Native Format 2/3 manifest parsing on Desktop (uses `rnl-manifest`, never WASM).
- * @property {(request: { layers: Array<{ text: string, origin?: string, base?: string, archiveId?: number }> }) => Promise<{ manifest: object, fingerprint: string }>} [mergeManifests]
+ * @property {(request: { input: string, origin?: "local" | "agent" | "remote" | "archive" | "embed" | "panel", base?: string, archiveId?: number }) => Promise<object>} [parseManifest]
+ *   Native Format 1/2/3 manifest parsing on Desktop (uses `rnl-manifest`, never WASM).
+ * @property {(request: { layers: Array<{ input: string, origin?: string, base?: string, archiveId?: number }>, mountId?: string }) => Promise<{ manifest: object, fingerprint: string }>} [mergeManifests]
  *   Native multi-layer manifest merge with canonical effective-rules fingerprint on Desktop.
- * @property {(path: string) => Promise<string | null>} [detectManifest]
+ * @property {(path: string) => Promise<{ format: number, path: string, text: string } | null>} [detectManifest]
  *   Detect a Format 2/3 manifest file on disk by content on Desktop.
  * @property {(session: object, doc?: object) => Promise<unknown>} [newWindow] Open an independent viewer with a session.
  *   On the desktop, a session's `edits` are the texts applied and not saved, by path, which the new window applies and

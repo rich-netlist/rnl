@@ -22,7 +22,7 @@
 
 import { MEMORY_LIMIT, ResultCache } from "./result-cache.js";
 import * as rules from "./file-results.js";
-import { isNetworkAllowed } from "./network.js";
+import { isNetworkAllowed, isRemoteSource } from "./network.js";
 import { onlyRootOf } from "./roots.js";
 import { shell } from "./shell.js";
 import { constraintsWanted, doc as shownDoc } from "./state.js";
@@ -48,9 +48,10 @@ let stamps = null;
  * The Library's stamps now, for the readings of the document `entry` (file-results.js libraryFor); the cache is emptied
  * when it really changed since the last reading.
  */
-async function library(entry) {
+async function library(entry, remote = false) {
+  if (remote) return { user: "", all: "" };
   const now = (await shell.libraryStamps?.()) ?? { user: "", all: "" };
-  if (rules.libraryChanged(stamps, now)) await kept().clear({ counts: false });
+  if (rules.libraryChanged(stamps, now)) kept().invalidateDerived();
   stamps = now;
   return rules.libraryFor(now, entry);
 }
@@ -72,11 +73,10 @@ const keyOptions = (reader, constraints) => (constraints ? { ...reader.options, 
 const shown = (result) => ({ ...result, files: result.files.map((f) => ({ ...f })) });
 
 const isRemotePath = (p) => typeof p === "string" && /^https?:\/\//i.test(p);
-const isRemoteSource = (s) => !!(s && (s.remote === true || s.trust === "remote" || isRemotePath(s.url) || isRemotePath(s.path)));
 const remotePreloadBlocked = (s, p = "") => shell.platform === "desktop" && !isNetworkAllowed() && (isRemoteSource(s) || isRemotePath(p));
 
 /** The outline of the document `reader` reads, along with its cache key: kept while it holds, else read once. */
-async function outlineOfWithKey(reader, lib, fresh) {
+async function outlineOfWithKey(reader, lib, fresh, { evict = true } = {}) {
   const key = reader.core ? await rules.outlineKey(reader.core, reader.entry, reader.options) : null;
   if (key && !fresh) {
     const found = await kept().get(key, async (k) => rules.outlineHolds(k, await reader.hashes(rules.outlinePaths(k.outline)), lib), { counted: false });
@@ -86,7 +86,7 @@ async function outlineOfWithKey(reader, lib, fresh) {
     const outline = await reader.outline();
     if (key) {
       const value = { outline, library: lib.all };
-      await kept().put(key, value, value, { counted: false, category: "outline" });
+      await kept().put(key, value, value, { counted: false, category: "outline", evict });
     }
     return outline;
   };
@@ -95,8 +95,8 @@ async function outlineOfWithKey(reader, lib, fresh) {
 }
 
 /** The outline of the document `reader` reads: the one kept, while it holds, or one the core makes, which is kept. */
-async function outlineOf(reader, lib, fresh) {
-  return (await outlineOfWithKey(reader, lib, fresh)).outline;
+async function outlineOf(reader, lib, fresh, options = {}) {
+  return (await outlineOfWithKey(reader, lib, fresh, options)).outline;
 }
 
 /**
@@ -199,7 +199,11 @@ export async function readDocument(source, edits, progress, signal, options = {}
   let hit = false;
   let done = false;
   try {
-    const lib = await library(reader.entry);
+    const entry = entrySource(source);
+    if (typeof entry?.rulesVersion === "string") {
+      kept().setRulesVersion(entry.rulesVersion);
+    }
+    const lib = await library(reader.entry, isRemoteSource(entry));
     const { outline, key: outlineCacheKey } = await outlineOfWithKey(reader, lib, fresh);
     // the entry's file draws nothing and its page would only open the one root: the root's file, read in its place
     const root = onlyRoot && !source.view ? onlyRootOf(outline) : null;
@@ -239,7 +243,11 @@ export async function checkFiles(source, edits, files, each, signal) {
   const reader = await shell.reader(entrySource(source), edits, { signal, constraints });
   const stopped = () => { if (signal?.aborted) throw new Error("superseded"); };
   try {
-    const lib = await library(reader.entry);
+    const entry = entrySource(source);
+    if (typeof entry?.rulesVersion === "string") {
+      kept().setRulesVersion(entry.rulesVersion);
+    }
+    const lib = await library(reader.entry, isRemoteSource(entry));
     const outline = await outlineOf(reader, lib, false);
     for (const file of files) {
       stopped();
@@ -318,8 +326,8 @@ export async function preloadFile(source, doc, file) {
   } else if (preloading.number !== number) return "cancelled";
   const p = preloading;
   try {
-    p.lib ??= await library(p.reader.entry);
-    p.outline ??= await outlineOf(p.reader, p.lib, false);
+    p.lib ??= await library(p.reader.entry, isRemoteSource(source));
+    p.outline ??= await outlineOf(p.reader, p.lib, false, { evict: false });
     if (preloading !== p) return "cancelled";
     const read = await readOne(p.reader, p.outline, file, p.lib, { preload: true, constraints: p.constraints });
     if (preloading !== p) return "cancelled";
@@ -331,8 +339,46 @@ export async function preloadFile(source, doc, file) {
 }
 
 /**
+ * Resolve a preload target source for both Format 2 `unit` bindings and Format 3 non-`unit`
+ * `buildContext` bindings or standalone external symbol files, preserving trust/context metadata.
+ */
+function resolvePreloadTarget(source, edge) {
+  if (edge.kind === "bound" && edge.bound) {
+    const unitTarget = boundSource(source, edge.bound);
+    if (unitTarget) return unitTarget;
+  }
+  const entry = entrySource(source);
+  if (!edge.path) return null;
+  if (edge.kind === "symbol" && edge.bound) {
+    const unitTarget = boundSource(source, edge.bound);
+    const base = unitTarget ? entrySource(unitTarget) : entry;
+    const sym = shell.sourceForPath?.(base, edge.path);
+    if (sym) {
+      if (isRemoteSource(base)) sym.remote = true;
+      if (base?.trust) sym.trust = base.trust;
+      if (base?.buildContext && !sym.buildContext) sym.buildContext = base.buildContext;
+      if (base?.rulesVersion && !sym.rulesVersion) sym.rulesVersion = base.rulesVersion;
+      return sym;
+    }
+  }
+  if (entry?.buildContext || entry?.files?.has?.(edge.path)) {
+    const next = shell.sourceForPath?.(entry, edge.path);
+    if (next) {
+      if (isRemoteSource(entry)) next.remote = true;
+      if (entry.trust) next.trust = entry.trust;
+      if (entry.buildContext && !next.buildContext) next.buildContext = entry.buildContext;
+      if (entry.rulesVersion && !next.rulesVersion) next.rulesVersion = entry.rulesVersion;
+      return next;
+    }
+  }
+  return null;
+}
+
+/**
  * Preload a structured edge (`file`, `bound` target, or `symbol`) while idle.
- * Never opens a network consent dialog or mutates the Library.
+ * Resolves both Format 2 units and Format 3 build-context bindings/symbols, reads external symbol
+ * files before reporting `"ready"`, uses `evict: false` for background outlines/readings, and
+ * never opens a network consent dialog or mutates the Library.
  */
 export async function preloadEdge(source, doc, edge) {
   if (typeof edge === "string") return preloadFile(source, doc, edge);
@@ -345,31 +391,33 @@ export async function preloadEdge(source, doc, edge) {
   if (edge.kind === "symbol" && doc.outline.files.some((f) => f.path === edge.path)) {
     return preloadFile(source, doc, edge.path);
   }
-  const target = edge.bound ? boundSource(source, edge.bound) : null;
+  const target = resolvePreloadTarget(source, edge);
   if (!target) return "skipped";
   if (remotePreloadBlocked(target, edge.path)) return "disabled";
   const number = preloadNumber;
   const controller = new AbortController();
   const constraints = constraintsWanted;
-  const reader = await shell.reader(entrySource(target), undefined, { signal: controller.signal, background: true, constraints });
+  let reader = null;
   try {
+    reader = await shell.reader(entrySource(target), undefined, { signal: controller.signal, background: true, constraints });
     if (preloadNumber !== number) return "cancelled";
-    const lib = await library(reader.entry);
-    const outline = await outlineOf(reader, lib, false);
+    const lib = await library(reader.entry, isRemoteSource(target));
+    const outline = await outlineOf(reader, lib, false, { evict: false });
+    if (preloadNumber !== number) return "cancelled";
+    const targetFile = edge.kind === "symbol"
+      ? (outline.files.find((f) => f.path === edge.path)?.path ?? fileOf(target, outline, reader))
+      : fileOf(target, outline, reader);
+    const read = await readOne(reader, outline, targetFile, lib, { preload: true, constraints });
     if (preloadNumber !== number) return "cancelled";
     if (edge.kind === "symbol") {
-      if (outline.files.some((f) => f.path === edge.path)) {
-        const read = await readOne(reader, outline, edge.path, lib, { preload: true, constraints });
-        return read.hit || read.stored || read.result.missing.length ? "ready" : "full";
-      }
-      return "ready";
+      if (read.result.missing.length > 0) return "skipped";
+      return read.hit || read.stored ? "ready" : "full";
     }
-    const entryFile = fileOf(target, outline, reader);
-    const read = await readOne(reader, outline, entryFile, lib, { preload: true, constraints });
-    if (preloadNumber !== number) return "cancelled";
     return read.hit || read.stored || read.result.missing.length ? "ready" : "full";
+  } catch {
+    return preloadNumber !== number ? "cancelled" : "skipped";
   } finally {
-    reader.finish(null, false);
+    reader?.finish(null, false);
   }
 }
 
@@ -381,6 +429,9 @@ export const setEffectiveRulesVersion = (version) => kept().setRulesVersion(vers
 
 /** Shared content lookup/fetch under the unified cache budget. */
 export const getOrFetchCachedContent = (options) => kept().getOrFetchContent(options);
+
+/** Drop cached content entries for `physicalKey` (e.g. after editing a file). */
+export const invalidateCachedContent = (physicalKey) => { if (cache) cache.invalidateContent(physicalKey); };
 
 /** Detailed cache breakdown across `content`, `outline`, and `reading` categories. */
 export const cacheBreakdown = () => kept().breakdown();

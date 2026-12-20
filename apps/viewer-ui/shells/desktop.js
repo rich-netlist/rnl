@@ -11,8 +11,9 @@ import { decide, inform, modal, offer } from "../dialog.js";
 import { chooseEntry, listedText, sayListedInPart } from "../incoming.js";
 import { sourcePath } from "../source-path.js";
 import { fileFormats } from "../formats.js";
-import { libraryStamps } from "../file-results.js";
+import { effectiveRulesVersion, libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
+import { isRemoteSource } from "../network.js";
 import { unitOf } from "../units.js";
 import { includeStd } from "../standard-package.js";
 import { outdatedLayouts } from "../state.js";
@@ -120,27 +121,49 @@ function include(dropped) {
   sayListedInPart(dropped);
   included?.(dropped.files.map(libraryItem));
 }
-// a view of a file of a document (visit-source.js) keeps the file it shows and its entry's own source
-const sessionSource = source => source ? { path: source.path, name: source.name,
-  text: source.path && !source.readonly ? undefined : source.text, readonly: source.readonly,
-  temporary: source.temporary, ...(source.view ? { view: source.view, entrySource: sessionSource(source.entrySource) } : {}) } : null;
+// a view of a file of a document (visit-source.js) keeps the file it shows and its entry's own source,
+// preserving immutable trust/remote isolation and Format 3 buildContext across windows (never session network grants).
+const sessionSource = (source) => {
+  if (!source) return null;
+  const remote = source.remote === true || source.trust === "remote";
+  return {
+    path: source.path,
+    name: source.name,
+    text: source.path && !source.readonly && !remote ? undefined : source.text,
+    readonly: source.readonly || (remote ? true : undefined),
+    temporary: source.temporary,
+    ...(remote ? { remote: true } : {}),
+    ...(source.trust ? { trust: source.trust } : {}),
+    ...(source.url ? { url: source.url } : {}),
+    ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+    ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
+    ...(source.view ? { view: source.view, entrySource: sessionSource(source.entrySource) } : {}),
+  };
+};
 // Solve > Use Outdated Layouts (outdated-layouts.js): given only when it is on, as the language reads without it
 const circuitArgs = () => (outdatedLayouts ? { ignoreCircuit: true } : {});
 /** What the app reads a source from: the file at its path, or the text it holds as the file of its name. */
 const reading = (source) => source.text === undefined ? { path: source.path } : { name: source.name, text: source.text };
-// The cache key, native reads, export and edits must agree on the same package policy.
+// The cache key, native reads, solve, export and edits must agree on the same package, context, and trust policy.
 function readingArgs(source, edits, standard = includeStd()) {
-  const remote = source?.remote === true || source?.trust === "remote";
-  const context = source?.buildContext ?? null;
+  const remote = isRemoteSource(source, { platform: "desktop" });
+  const rawContext = source?.buildContext ?? null;
+  const bindings = rawContext?.bindings;
+  const leaves = rawContext?.leaves;
+  const autoInclude = typeof rawContext?.auto_include === "boolean"
+    ? rawContext.auto_include
+    : load("auto-include", true) === true;
   return {
     ...reading(source),
     edits: edits || null,
     pool: remote ? [] : pool,
-    autoInclude: load("auto-include", true) === true,
+    autoInclude,
     includeStd: standard,
     formats: fileFormats(),
     unit: remote ? null : unitArgs(source),
-    ...(context ? { context } : {}),
+    ...(bindings !== undefined ? { bindings } : {}),
+    ...(leaves !== undefined ? { leaves } : {}),
+    ...(rawContext ? { context: rawContext } : {}),
     ...(remote ? { remote: true } : {}),
     ...circuitArgs(),
   };
@@ -220,10 +243,11 @@ export default {
   initialSession: () => invoke("initial_session"),
   newWindow: async (session) => {
     await flushSettings();
+    const remoteEntry = isRemoteSource(session.entry, { platform: "desktop" });
     return invoke("new_window", { session: { ...session,
       entry: sessionSource(session.entry),
       path: session.path.map(step => ({ ...step, entry: sessionSource(step.entry) })),
-      pool: session.pool.map((item) => ({ path: item.path, name: item.name, source: { path: item.path, name: item.source.name } })),
+      pool: remoteEntry ? [] : session.pool.map((item) => ({ path: item.path, name: item.name, source: sessionSource(item.source) ?? { path: item.path, name: item.source.name } })),
     } });
   },
   setEnabled: (id, enabled) => menuState(`enabled:${id}`, ["set_command_enabled", { id, enabled }]),
@@ -296,6 +320,16 @@ export default {
     await poolReady;
     const args = readingArgs(source, edits);
     const core = await (readingCore ??= invoke("reading_core"));
+    const rulesVersion = source?.rulesVersion ?? await effectiveRulesVersion({
+      ...(args.context ?? {}),
+      bindings: args.bindings ?? args.unit?.bindings ?? null,
+      leaves: args.leaves ?? args.unit?.leaves ?? null,
+      formats: args.formats,
+      autoInclude: args.autoInclude,
+      includeStd: args.includeStd,
+      ignoreCircuit: args.ignoreCircuit === true,
+      trust: args.remote ? "remote" : (source?.trust ?? "local"),
+    });
     const requestId = progress ? crypto.randomUUID() : null;
     let unlisten = null;
     const listening = async () => {
@@ -307,7 +341,19 @@ export default {
     return {
       core,
       entry: source.text === undefined ? source.path.replaceAll("\\", "/") : `/${source.name}`,
-      options: { autoInclude: args.autoInclude, includeStd: args.includeStd, formats: args.formats, ...(args.unit ? { unit: args.unit } : {}), ...circuitArgs() },
+      options: {
+        autoInclude: args.autoInclude,
+        includeStd: args.includeStd,
+        formats: args.formats,
+        ...(args.unit ? { unit: args.unit } : {}),
+        ...(args.bindings !== undefined ? { bindings: args.bindings } : {}),
+        ...(args.leaves !== undefined ? { leaves: args.leaves } : {}),
+        ...(args.context ? { context: args.context } : {}),
+        ...(args.remote ? { remote: true } : {}),
+        trust: args.remote ? "remote" : (source?.trust ?? "local"),
+        rulesVersion,
+        ...circuitArgs(),
+      },
       async hashes(paths) {
         const wanted = [...new Set(paths.filter((p) => !hashes.has(p)))];
         if (wanted.length) {
@@ -390,17 +436,13 @@ export default {
   version: () => tauri.app.getVersion(),
   // the opener plugin, which the app's capability allows repository pages and the exact public package page
   browse: (url) => invoke("plugin:opener|open_url", { url }),
-  // the Solve menu (decision 0010): solved natively on a thread of the app's, nothing written
+  // the Solve menu (decision 0010): solved natively on a thread of the app's, nothing written;
+  // reuses readingArgs() so remote isolation, Format 3 context, bindings, and leaves stay aligned.
   solve: async (source, settings, edits) => {
     await flushSettings();
     await poolReady;
-    const flags = { autoInclude: load("auto-include", true) === true, includeStd: includeStd() };
-    return invoke(
-      "solve_preview",
-      source.text === undefined
-        ? { path: source.path, settings, edits: edits || null, pool, ...flags, formats: fileFormats(), unit: unitArgs(source) }
-        : { name: source.name, text: source.text, settings, edits: edits || null, pool, ...flags, formats: fileFormats() },
-    );
+    const { ignoreCircuit: _, ...solveArgs } = readingArgs(source, edits);
+    return invoke("solve_preview", { ...solveArgs, settings });
   },
   // the solver's table of settings, which Solve > Settings draws its dialog from, and what it says of settings given
   // as named parameters (`rnl solve --check --json`)

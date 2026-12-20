@@ -155,31 +155,72 @@ export const FORMAT3_REQUEST_FIELDS = [
 
 /**
  * Canonical `effectiveRulesVersion` digest over the semantic inputs that affect outline/reading
- * resolution (`paths`, `redirects`, `baseDirs`, `filePaths`, `scopePaths`, `bindings`, `leaves`,
- * `formats`, `catalog`, `registeredPackages`, `edits`, `reloadEpoch`, `autoInclude`, `includeStd`,
- * `ignoreCircuit`). Pure display fields such as `order`, `title`, or `description` are excluded so
- * changing display presentation never invalidates derived caches.
+ * resolution. Accepts both camelCase and snake_case keys uniformly so Web, Local, and Desktop
+ * requests hash identically. Pure display fields (`order`, `title`, `description`, `label`,
+ * `display`, `ui`) are excluded so changing presentation never invalidates derived caches.
  */
 export function effectiveRulesVersion(rules = {}) {
   return cacheKey({
-    paths: rules.paths ?? null,
+    trust: rules.trust ?? (rules.remote ? "remote" : null),
+    paths: rules.paths ?? rules.searchPaths ?? rules.search_paths ?? null,
+    packageDirs: rules.packageDirs ?? rules.package_dirs ?? null,
     redirects: rules.redirects ?? null,
-    includeRedirects: rules.includeRedirects ?? null,
-    packageRedirects: rules.packageRedirects ?? null,
-    baseDirs: rules.baseDirs ?? null,
-    filePaths: rules.filePaths ?? null,
-    scopePaths: rules.scopePaths ?? null,
+    includeRedirects: rules.includeRedirects ?? rules.include_redirects ?? null,
+    packageRedirects: rules.packageRedirects ?? rules.package_redirects ?? null,
+    baseDirs: rules.baseDirs ?? rules.base_dirs ?? null,
+    filePaths: rules.filePaths ?? rules.file_paths ?? null,
+    scopePaths: rules.scopePaths ?? rules.scope_paths ?? null,
     bindings: rules.bindings ?? null,
     leaves: rules.leaves ?? null,
     formats: rules.formats ?? null,
     catalog: rules.catalog ?? null,
-    registeredPackages: rules.registeredPackages ?? null,
+    registeredPackages: rules.registeredPackages ?? rules.registered_packages ?? null,
     edits: rules.edits ?? null,
-    reloadEpoch: rules.reloadEpoch ?? 0,
-    autoInclude: rules.autoInclude ?? true,
-    includeStd: rules.includeStd ?? true,
-    ignoreCircuit: rules.ignoreCircuit ?? false,
+    reloadEpoch: rules.reloadEpoch ?? rules.reload_epoch ?? 0,
+    autoInclude: rules.autoInclude ?? rules.auto_include ?? true,
+    includeStd: rules.includeStd ?? rules.include_std ?? true,
+    ignoreCircuit: rules.ignoreCircuit ?? rules.ignore_circuit ?? false,
   });
+}
+
+/**
+ * Merge a Format 3 `buildContext` into a Web/Local flat build `request`, keeping one consistent
+ * logical namespace (avoiding `/<pool>` prefix mismatches with `catalog`, `scope_paths`, and
+ * redirect rules) and preserving explicit user edits on top.
+ */
+export function applyBuildContextToRequest(request, buildContext, { remote = false, editOverrides = null } = {}) {
+  if (!buildContext) return request;
+  const dedupeList = (lists) => {
+    const out = [];
+    const seen = new Set();
+    for (const list of lists) {
+      for (const item of list || []) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          out.push(item);
+        }
+      }
+    }
+    return out;
+  };
+  if (buildContext.files && typeof buildContext.files === "object") {
+    request.files = { ...request.files, ...buildContext.files, ...(editOverrides || {}) };
+  }
+  request.library_prefix = buildContext.library_prefix ?? "";
+  request.pool = dedupeList([buildContext.pool, remote ? [] : request.pool]);
+  request.package_dirs = dedupeList([buildContext.package_dirs, remote ? [] : request.package_dirs]);
+  request.search_paths = dedupeList([buildContext.search_paths, remote ? [] : request.search_paths]);
+  if (typeof buildContext.auto_include === "boolean") {
+    request.auto_include = buildContext.auto_include;
+  }
+  for (const field of ["bindings", "leaves", ...FORMAT3_REQUEST_FIELDS]) {
+    const value = buildContext[field];
+    if (value === undefined) continue;
+    // Omit an empty catalog map so pre-4A WASM builds do not route the request to standalone catalog().
+    if (field === "catalog" && (value === null || typeof value !== "object" || Object.keys(value).length === 0)) continue;
+    request[field] = value;
+  }
+  return request;
 }
 
 function joinWorkspacePath(dir, path) {

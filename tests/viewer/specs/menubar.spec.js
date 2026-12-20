@@ -455,6 +455,7 @@ test.describe("with a native menu", () => {
       ["comment-rectangle", false], ["comment-arrow", false], ["comment-point", false],
       ["toggle-reload-changed", false],
       ["toggle-open-comment-files", false],
+      ["toggle-network-access", false],
     ];
     expect(await viewer.calls("setCheck")).toEqual(expect.arrayContaining(marks));
     await page.keyboard.press("Control+B");

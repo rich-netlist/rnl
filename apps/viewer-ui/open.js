@@ -37,6 +37,7 @@ import { offerMissingPackages } from "./package-offers.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { titleName } from "./window-title.js";
 import { watchShown } from "./disk-changes.js";
+import { isRemoteSource } from "./network.js";
 
 let lastSource = null; // what was last opened, also when it failed to open, for reloading
 let loading = false;
@@ -344,7 +345,7 @@ function clearClosedDocument() {
  */
 export function showBuilt(d, keep, navigation = null) {
   shell.commitBuild?.(d);
-  watchShown(d);
+  watchShown(isRemoteSource(lastSource) ? null : d);
   titleName(d.name);
   const before = keep && doc ? snapshot() : null;
   setDoc(d);

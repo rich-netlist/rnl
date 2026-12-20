@@ -10,6 +10,7 @@ import {
   verifyIntegrity,
 } from "../../apps/viewer-ui/result-cache.js";
 import {
+  applyBuildContextToRequest,
   effectiveRulesVersion,
   solveRequestFiles,
 } from "../../apps/viewer-ui/file-results.js";
@@ -307,4 +308,129 @@ test("preloadEdges includes BFS files, primary bound target and symbol, never se
     ],
   );
   assert.equal(edges.some((e) => e.path.includes("secondary") || e.path.includes("amp_v1")), false);
+});
+
+test("stale cached bytes for a URL fall back to a fresh fetch when a new integrity hash is requested (P1-5)", async () => {
+  const cache = new ResultCache({ memoryLimit: 1024 * 1024 });
+  const v1 = new TextEncoder().encode("* v1\nR1 a 0 1k\n.end\n");
+  const v2 = new TextEncoder().encode("* v2\nR1 a 0 2k\n.end\n");
+  const shaV1 = await sha256Hex(v1);
+  const shaV2 = await sha256Hex(v2);
+
+  let serverPayload = v1;
+  let fetches = 0;
+  const fetchRaw = async () => {
+    fetches += 1;
+    return { bytes: serverPayload, contentType: "text/plain", finalUrl: "https://example.org/lib/cell.sp" };
+  };
+
+  // First load caches v1 under shaV1.
+  const first = await cache.getOrFetchContent({
+    physicalKey: "https://example.org/lib/cell.sp",
+    integrity: { sha256: shaV1, size: v1.byteLength },
+    trustOrigin: "remote",
+    fetchRaw,
+  });
+  assert.deepEqual(first.bytes, v1);
+  assert.equal(fetches, 1);
+
+  // Server updates to v2; requesting the same URL with shaV2 must NOT fail on stale v1 bytes.
+  serverPayload = v2;
+  const refreshed = await cache.getOrFetchContent({
+    physicalKey: "https://example.org/lib/cell.sp",
+    integrity: { sha256: shaV2, size: v2.byteLength },
+    trustOrigin: "remote",
+    fetchRaw,
+  });
+  assert.deepEqual(refreshed.bytes, v2);
+  assert.equal(refreshed.cached, false);
+  assert.equal(fetches, 2);
+
+  // If the server still does not match a bogus hash, it properly throws integrity-mismatch.
+  await assert.rejects(
+    cache.getOrFetchContent({
+      physicalKey: "https://example.org/lib/cell.sp",
+      integrity: { sha256: "f".repeat(64) },
+      trustOrigin: "remote",
+      fetchRaw,
+    }),
+    (err) => err?.kind === "integrity-mismatch",
+  );
+  assert.equal(fetches, 3);
+});
+
+test("effectiveRulesVersion maps camelCase and snake_case uniformly and isolates trust origins (P1-3)", async () => {
+  const camel = await effectiveRulesVersion({
+    trust: "remote",
+    includeRedirects: { "/a.sp": { "x.inc": { kind: "direct", to: "/b.inc" } } },
+    packageRedirects: { "": { pdk: { to: "/pdk.rnl" } } },
+    baseDirs: { "/a.sp": "/dir" },
+    filePaths: { "/a.sp": [{ path: "/inc" }] },
+    scopePaths: [{ path: "/scope" }],
+    registeredPackages: ["/pdk.rnl"],
+    autoInclude: true,
+    includeStd: false,
+    ignoreCircuit: true,
+    order: ["a", "b"],
+  });
+  const snake = await effectiveRulesVersion({
+    remote: true,
+    include_redirects: { "/a.sp": { "x.inc": { kind: "direct", to: "/b.inc" } } },
+    package_redirects: { "": { pdk: { to: "/pdk.rnl" } } },
+    base_dirs: { "/a.sp": "/dir" },
+    file_paths: { "/a.sp": [{ path: "/inc" }] },
+    scope_paths: [{ path: "/scope" }],
+    registered_packages: ["/pdk.rnl"],
+    auto_include: true,
+    include_std: false,
+    ignore_circuit: true,
+    order: ["b", "a"],
+  });
+  const local = await effectiveRulesVersion({
+    trust: "local",
+    include_redirects: { "/a.sp": { "x.inc": { kind: "direct", to: "/b.inc" } } },
+    package_redirects: { "": { pdk: { to: "/pdk.rnl" } } },
+    base_dirs: { "/a.sp": "/dir" },
+    file_paths: { "/a.sp": [{ path: "/inc" }] },
+    scope_paths: [{ path: "/scope" }],
+    registered_packages: ["/pdk.rnl"],
+    auto_include: true,
+    include_std: false,
+    ignore_circuit: true,
+  });
+  assert.equal(camel, snake);
+  assert.notEqual(camel, local);
+});
+
+test("applyBuildContextToRequest unifies logical namespace, preserves edits, and isolates remote builds (P1-2)", () => {
+  const req = {
+    entry: "/design/top.sp",
+    files: { "/design/top.sp": "* orig\n", "/local/pool.sp": "* local\n" },
+    pool: ["/local/pool.sp"],
+    package_dirs: ["/local/pdk"],
+    search_paths: ["/local/path"],
+    library_prefix: "/<pool>",
+    auto_include: false,
+  };
+  applyBuildContextToRequest(
+    req,
+    {
+      files: { "/design/top.sp": "* ctx\n", "/design/sub.sp": "* sub\n" },
+      pool: ["/design/sub.sp"],
+      package_dirs: ["/design/pkgs"],
+      catalog: { "/design/amp.sp": ["amp"] },
+      auto_include: true,
+      leaves: ["nch"],
+    },
+    { remote: true, editOverrides: { "/design/top.sp": "* user-edit\n" } },
+  );
+  assert.equal(req.library_prefix, "");
+  assert.equal(req.files["/design/top.sp"], "* user-edit\n");
+  assert.equal(req.files["/design/sub.sp"], "* sub\n");
+  assert.deepEqual(req.pool, ["/design/sub.sp"]);
+  assert.deepEqual(req.package_dirs, ["/design/pkgs"]);
+  assert.deepEqual(req.search_paths, []);
+  assert.equal(req.auto_include, true);
+  assert.deepEqual(req.catalog, { "/design/amp.sp": ["amp"] });
+  assert.deepEqual(req.leaves, ["nch"]);
 });

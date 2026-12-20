@@ -21,6 +21,7 @@ import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
 import { downloads, shell } from "./shell.js";
+import { isRemoteSource } from "./network.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { showFile } from "./text.js";
@@ -55,7 +56,8 @@ function fileState(file) {
   const entry = opened ? entrySource(opened) : null;
   const sealed = Object.hasOwn(entry?.external?.files ?? {}, sourcePath(doc, file))
     || !!(entry?.readonly && (entry.manifest || entry.library));
-  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed, sealed };
+  const remote = isRemoteSource(entry) && !entry?.external;
+  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed && !remote, sealed };
 }
 
 // A browser path is only meaningful within the file selection that supplied it.
@@ -82,6 +84,7 @@ function foundForShown() {
 /** A new comment file needs a workspace that the shell can add files to. */
 function canCreateCommentFile() {
   const source = entrySource(currentSource());
+  if (isRemoteSource(source) && !source.external) return false;
   return !!(shell.createFile && source && !source.temporary && source.text === undefined
     && (!downloads() || source.files || source.external));
 }
@@ -233,7 +236,7 @@ async function beside(d, run) {
   if (!shell.commentNames || !shell.confirmCommentFile) return NONE;
   const opened = currentSource();
   const source = entrySource(opened);
-  if (source?.temporary) return NONE;
+  if (source?.temporary || isRemoteSource(source)) return NONE;
   const entry = d.files[0];
   const path = sourcePath(d, entry);
   const cut = path.lastIndexOf("/");
@@ -265,7 +268,8 @@ export function refreshCommentFiles() {
 window.addEventListener("document-shown", () => {
   if (shell.watchCommentFolder) {
     const shown = doc;
-    const entry = shown?.files[0];
+    const remote = isRemoteSource(currentSource());
+    const entry = !remote ? shown?.files[0] : null;
     const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
     // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
     watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
