@@ -49,6 +49,7 @@ async function idle(page) {
 
 async function openLibraryFolder(page, dir, expectedText) {
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   const chooser = page.waitForEvent("filechooser");
   await page.locator('[data-id="open-library"]').click();
   const setting = (await chooser).setFiles(dir).catch(() => {});
@@ -97,6 +98,7 @@ async function openProjectInFreshPage(page, zipPath) {
   await startPage(next);
   const chooser = next.waitForEvent("filechooser");
   await next.getByRole("menuitem", { name: "File", exact: true }).click();
+  await next.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   await next.locator('[data-id="open-project"]').click();
   await (await chooser).setFiles(zipPath);
   await idle(next);

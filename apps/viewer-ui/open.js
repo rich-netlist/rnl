@@ -14,7 +14,7 @@ import { discardDocumentSketches, hasSketchDrafts, lockDocumentSketches, sketchS
 import { decide, form, inform, modal } from "./dialog.js";
 import { sourceClosed, sourceOpened } from "./pool.js";
 import { clearWorkingSet, readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
-import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
+import { adoptBuffers, changes, refreshBuffers, resetBuffers, restoreBuffers, snapshotBuffers } from "./edits.js";
 import { confirmLeave, note, pendingSave, resetEditing } from "./editor.js";
 import { shell } from "./shell.js";
 import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setCurrent, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
@@ -37,7 +37,27 @@ import { offerMissingPackages } from "./package-offers.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { titleName } from "./window-title.js";
 import { watchShown } from "./disk-changes.js";
-import { isRemoteSource } from "./network.js";
+import { isIsolatedSource, isRemoteSource } from "./network.js";
+import { fileIdentity, sourcePath } from "./source-path.js";
+
+/** Derive a host-normalized `PhysicalKey` for `file` inside `document` opened from `source`. */
+function physicalKeyForDocFile(source, document, file) {
+  if (!file) return null;
+  const root = entrySource(source);
+  if (typeof root?.physicalKeyOf === "function") {
+    const key = root.physicalKeyOf(file.path);
+    if (key) return key;
+  }
+  if (document?.path) {
+    const full = sourcePath(document, file).replace(/^\/?<pool>(?=\/)/, "");
+    if (full && !full.startsWith("<")) {
+      if (isRemoteSource(root)) return `remote:${full}`;
+      const id = fileIdentity(full);
+      if (id) return `local:${id}`;
+    }
+  }
+  return null;
+}
 
 let lastSource = null; // what was last opened, also when it failed to open, for reloading
 let loading = false;
@@ -109,6 +129,9 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     };
   } : undefined;
   let d;
+  const prevSource = lastSource;
+  const preserveOnFailure = Boolean(options.silentError || (keep && (edited || options.keepDirty)));
+  const bufferSnap = preserveOnFailure ? snapshotBuffers() : null;
   try {
     // (a reading again that keeps the view, such as the Library's, says one line until it is done: `oneLine`)
     await progress.stage("reading");
@@ -125,9 +148,10 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     lastSource = source;
     // a visit from the preview of a solve back to the file solved shows the preview again (solve.js)
     const preview = previewOnOpen(source, d, { navigation, edited, fresh });
-    if (options.keepDirty) refreshBuffers(d, edited);
-    else if (edited) adoptBuffers(d);
-    else resetBuffers(d);
+    const keyOf = (file) => physicalKeyForDocFile(source, d, file);
+    if (options.keepDirty) refreshBuffers(d, edited, keyOf);
+    else if (edited) adoptBuffers(d, keyOf);
+    else resetBuffers(d, keyOf);
     if (preview) shell.commitBuild?.(d);
     // an entry page of one root shown now is left at once (the `finally` below)
     setOpensOnlyRoot(!keep && !edited && !navigation && !signal);
@@ -140,12 +164,21 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     return true;
   } catch (e) {
     if (operation.signal.aborted) return;
-    lastSource = source;
-    progress.finish();
+    if (options.silentError) {
+      lastSource = prevSource;
+      if (bufferSnap) restoreBuffers(bufferSnap);
+      progress.finish();
+      throw e;
+    }
     if (keep && (edited || options.keepDirty)) {
+      lastSource = prevSource;
+      if (bufferSnap) restoreBuffers(bufferSnap);
+      progress.finish();
       await inform({ title: m("Rebuild"), paragraphs: [m`The document could not be rebuilt: ${e}. Your edits are still kept.`] });
       return;
     }
+    lastSource = source;
+    progress.finish();
     endPreview();
     resetBuffers(null);
     setDoc(null);
@@ -190,6 +223,10 @@ export async function pickAndOpen(kind) {
  * A shell that cannot tell opens the file as itself; one that refuses the library (an error with `refused`) says why.
  */
 export async function openChosen(source) {
+  if (source?.format3Manifest) {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    return mountAndOpenManifest(source.format3Manifest);
+  }
   const manifest = source?.path && !source.unit && shell.libraryManifest
     ? await shell.libraryManifest(source.path).catch((error) => (error?.refused ? { error } : null)) : null;
   if (manifest) return (await import("./library-open.js")).openManifestFile(manifest, source);
@@ -201,11 +238,23 @@ export async function reload() {
     if (!lastSource || solving()) return;
     const kind = previewKind();
     const source = lastSource;
+    if (entrySource(source)?.mountId) {
+      const { rebuildActiveMount } = await import("./manifest-engine.js");
+      if (await rebuildActiveMount({ keepDirty: true, reload: true })
+          && entrySource(source)?.mountId === entrySource(lastSource)?.mountId) return solve(kind);
+      return;
+    }
     if (await openSource(source, true, changes(true), true, null, null, false, { keepDirty: true })
         && source === lastSource) return solve(kind);
     return;
   }
-  if (lastSource && (await confirmLeave(m("read the file again")))) return openSource(lastSource, true, undefined, true);
+  if (lastSource && (await confirmLeave(m("read the file again")))) {
+    if (entrySource(lastSource)?.mountId) {
+      const { rebuildActiveMount } = await import("./manifest-engine.js");
+      return rebuildActiveMount({ keepDirty: false, reload: true, useEdits: false });
+    }
+    return openSource(lastSource, true, undefined, true);
+  }
 }
 
 /**
@@ -231,7 +280,7 @@ export async function applyEdits(navigation = null) {
     // a preview shown does not hold the changes: the netlist is shown, and the layout it has can lie outside the view of the solve
     const ended = previewing();
     endPreview();
-    adoptBuffers(d);
+    adoptBuffers(d, (file) => physicalKeyForDocFile(lastSource, d, file));
     showBuilt(d, !navigation, navigation);
     if (ended) fit();
     await sourceOpened(entrySource(lastSource), d, false, true);
@@ -345,7 +394,7 @@ function clearClosedDocument() {
  */
 export function showBuilt(d, keep, navigation = null) {
   shell.commitBuild?.(d);
-  watchShown(isRemoteSource(lastSource) ? null : d);
+  watchShown(isIsolatedSource(lastSource) ? null : d);
   titleName(d.name);
   const before = keep && doc ? snapshot() : null;
   setDoc(d);

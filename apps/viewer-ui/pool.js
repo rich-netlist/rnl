@@ -14,17 +14,41 @@ import { showManifestBar } from "./manifest-bar.js";
 import { displayFollows } from "./display.js";
 import { chooseFormat, chosenFormat, formatInfo, formatList, formatSource, formatTitle, setFormatList, snapshotFormats } from "./formats.js";
 import { sourcePath } from "./source-path.js";
-import { workspaceId } from "./visit-source.js";
+import { entrySource, workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
 import { chooseLibraryEntry } from "./library-open.js";
 import { bindings, doc as shownDoc } from "./state.js";
-import { isRemoteSource } from "./network.js";
+import { isIsolatedSource, isRemoteSource } from "./network.js";
+import { parseIncludeDirective } from "./text-lines.js";
+import {
+  SESSION_MOUNT_ID,
+  isRemoteTrust,
+  logicalPathFromWorkspace,
+  mountDisplayName,
+  mountStore,
+  normalizeIncludeKey,
+  normalizeLogicalPath,
+  pathBasename,
+  physicalDisplayOf,
+  summarizeRules,
+  trustLabel,
+  workspacePathOf,
+} from "./library-mounts.js";
+import {
+  applyPlainSessionOverrides,
+  chooseMountEntry,
+  openMountEntry,
+  rebuildActiveMount,
+  setSessionContextProviders,
+} from "./manifest-engine.js";
+import { openDissolveDialog, openManifestEditorDialog } from "./library-dialogs.js";
 
 let items = [];
 let bundledPackages = []; // the desktop's bundled public packages: { name, version, kind, path }
 let temporary = null;
 let currentPath = null;
 let changing = false;
+let mountSubscribed = false;
 export const isLibraryChanging = () => changing;
 let scanVersion = 0;
 const expanded = new Map([["files", true], ["manifests", true]]); // session only; never written to settings
@@ -39,6 +63,351 @@ let shownFormats = new Map();
 let shownIncludes = [];
 // the default formats of Library files that the document shown does not read, as the shell detects them
 const detected = new Map();
+// visual-only file ordering for loose Session files (never alters `items` resolution order)
+let sessionVisualOrder = [];
+let sessionOrderMode = "manifest";
+// currently inspected item for the bottom lightweight read-only details card (`#library-details`)
+let inspected = null;
+// active drag state for cross-browser drag-and-drop reordering (L2 headers, L3 PATH groups, within-group files)
+let dragState = null;
+// active floating dropdown menu (library `⋯`, Reset Order, or attached dependency context menu)
+let activeLibMenu = null;
+
+function closeLibMenu() {
+  activeLibMenu?.remove();
+  activeLibMenu = null;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (activeLibMenu && !activeLibMenu.contains(e.target)) closeLibMenu();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (activeLibMenu && e.key === "Escape") {
+    closeLibMenu();
+    e.stopPropagation();
+  }
+}, true);
+window.addEventListener("blur", closeLibMenu);
+window.addEventListener("resize", closeLibMenu);
+
+function openFloatingMenu(anchor, entries, { x = null, y = null, className = "context-menu lib-action-menu" } = {}) {
+  closeLibMenu();
+  const menu = document.createElement("div");
+  menu.className = className;
+  menu.setAttribute("role", "menu");
+  for (const entry of entries) {
+    if (entry === "-") {
+      const sep = document.createElement("div");
+      sep.className = "lib-menu-sep";
+      sep.setAttribute("role", "separator");
+      menu.append(sep);
+      continue;
+    }
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "context-item";
+    if (entry.danger) item.classList.add("danger");
+    if (entry.action) item.dataset.action = entry.action;
+    item.setAttribute("role", "menuitem");
+    if (entry.disabled) item.disabled = true;
+    if (entry.title) item.title = entry.title;
+    setText(item, entry.label);
+    item.addEventListener("click", () => {
+      closeLibMenu();
+      entry.run?.();
+    });
+    menu.append(item);
+  }
+  document.body.append(menu);
+  activeLibMenu = menu;
+  const { width, height } = menu.getBoundingClientRect();
+  let left = x;
+  let top = y;
+  if (left === null || top === null) {
+    const rect = anchor.getBoundingClientRect();
+    left = Math.min(rect.right - width, window.innerWidth - width - 4);
+    top = rect.bottom + 2;
+    if (top + height > window.innerHeight - 4) top = Math.max(4, rect.top - height - 2);
+  }
+  menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+  menu.querySelector("button:not(:disabled)")?.focus();
+  return menu;
+}
+
+/** Match an `IncludeRule` against an optional written `section` (exact match beats `"*"`). */
+function matchIncludeRule(rule, section) {
+  if (!rule || typeof rule !== "object") return null;
+  if (rule.kind === "direct") return { to: rule.to, section: rule.section };
+  if (rule.kind === "sections" && rule.sections) {
+    if (section && Object.hasOwn(rule.sections, section)) return rule.sections[section];
+    if (Object.hasOwn(rule.sections, "*")) return rule.sections["*"];
+  }
+  return null;
+}
+
+/** Join a directory and relative include path cleanly with `/` normalization. */
+function joinIncludePath(baseDir, rawTarget) {
+  const cleanTarget = String(rawTarget || "").replaceAll("\\", "/");
+  if (cleanTarget.startsWith("/") || /^[A-Za-z]:\//.test(cleanTarget)) {
+    return filePath(cleanTarget);
+  }
+  const base = String(baseDir || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const parts = `${base}/${cleanTarget}`.split("/");
+  const lead = base.startsWith("/") ? "/" : "";
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === ".." && out.length && out.at(-1) !== "..") out.pop();
+    else out.push(part);
+  }
+  return filePath(`${lead}${out.join("/")}`);
+}
+
+/** Determine how `doc.files[entry.index]` was actually resolved for attached dependency origin badges. */
+function includeOriginOf(doc, entry) {
+  if (!doc || !doc.files?.[entry.index]) {
+    return { kind: "relative", label: "relative", matchKey: null, fromPath: null, effectiveSection: undefined };
+  }
+  const src = currentSource();
+  const rootSrc = entrySource(src);
+  const mountId = rootSrc?.mountId ?? SESSION_MOUNT_ID;
+  const mount = mountStore.getMount(mountId);
+  // Find explicit include directive linking to `entry.index`.
+  let linker = null;
+  for (let f = 0; f < doc.files.length; f++) {
+    const link = (doc.files[f].includes || []).find((i) => i.file === entry.index);
+    if (link) {
+      linker = { fileIndex: f, line: link.line, file: doc.files[f] };
+      break;
+    }
+  }
+  if (!linker) {
+    return { kind: "auto-include", label: "Auto Include", matchKey: null, fromPath: null, effectiveSection: undefined };
+  }
+  const parsed = parseIncludeDirective((linker.file.text || "").split(/\r?\n/), linker.line - 1);
+  const matchKey = parsed ? normalizeIncludeKey(parsed.target) : null;
+  const writtenSection = parsed?.section ?? undefined;
+  const fromWs = filePath(sourcePath(doc, linker.file).replace(/^\/?<pool>(?=\/)/, ""));
+  const fromLp = (rootSrc?.mountId && mount ? logicalPathFromWorkspace(mount, fromWs) : null)
+    ?? normalizeLogicalPath(fromWs.replace(/^\//, ""));
+  const resolvedPath = filePath(entry.path);
+  const resolveRuleTarget = (rawTo) => {
+    if (!rawTo) return "";
+    if (rawTo.startsWith("/") || /^[A-Za-z]:\//.test(rawTo)) return filePath(rawTo);
+    return mount ? filePath(workspacePathOf(mount, rawTo)) : filePath(`/${rawTo}`);
+  };
+
+  // 1. Check actual matching redirect rules (session override -> file rule -> scope rule)
+  // verifying BOTH section match AND that the resolved target matches `entry.path`.
+  if (matchKey) {
+    const overrides = mountStore.getFileOverrides(mountId, fromLp);
+    const ovrHit = matchIncludeRule(overrides?.include?.[matchKey], parsed?.section ?? null);
+    if (ovrHit && resolveRuleTarget(ovrHit.to) === resolvedPath) {
+      const effectiveSection = ovrHit.section === undefined ? writtenSection : ovrHit.section;
+      return { kind: "redirect", label: "redirect", matchKey, fromPath: fromLp, pinned: true, effectiveSection };
+    }
+    const ctxRedirects = rootSrc?.buildContext?.include_redirects;
+    const ctxHit = matchIncludeRule(ctxRedirects?.[fromWs]?.[matchKey], parsed?.section ?? null)
+      ?? matchIncludeRule(ctxRedirects?.[""]?.[matchKey], parsed?.section ?? null);
+    if (ctxHit && resolveRuleTarget(ctxHit.to) === resolvedPath) {
+      const effectiveSection = ctxHit.section === undefined ? writtenSection : ctxHit.section;
+      return { kind: "redirect", label: "redirect", matchKey, fromPath: fromLp, pinned: false, effectiveSection };
+    }
+  }
+
+  // 2. Check direct relative resolution (respecting `base_dirs` when present).
+  if (parsed?.target) {
+    const baseDir = rootSrc?.buildContext?.base_dirs?.[fromWs]
+      ?? fromWs.slice(0, fromWs.lastIndexOf("/"));
+    if (joinIncludePath(baseDir, parsed.target) === resolvedPath) {
+      return { kind: "relative", label: "relative", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+    }
+  }
+
+  // 3. Check per-file / scope PATHs and L3 global PATH directories.
+  const ctxPaths = [
+    ...(rootSrc?.buildContext?.file_paths?.[fromWs] || []),
+    ...(rootSrc?.buildContext?.scope_paths || []),
+  ];
+  for (const p of ctxPaths) {
+    if (Array.isArray(p.for) && p.for.length && !p.for.includes("include")) continue;
+    const dir = filePath(p.path || "").replace(/\/+$/, "");
+    if (!dir) continue;
+    if (resolvedPath.startsWith(`${dir}/`)) {
+      const rel = resolvedPath.slice(dir.length + 1);
+      if (p.subfolders || !rel.includes("/")) {
+        return { kind: "path", label: "PATH", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+      }
+    }
+  }
+  for (const found of scanned.values()) {
+    if (found?.files?.some((p) => filePath(p) === resolvedPath)) {
+      return { kind: "path", label: "PATH", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+    }
+  }
+  return { kind: "relative", label: "relative", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+}
+
+/** Update the lightweight read-only details card at the bottom of `#pane-files`. */
+function renderDetailsCard() {
+  const card = $("library-details");
+  if (!card) return;
+  let info = inspected;
+  if (!info) {
+    const src = currentSource();
+    const rootSrc = src?.entrySource ?? src;
+    if (rootSrc?.mountId) {
+      const mount = mountStore.getMount(rootSrc.mountId);
+      const lp = rootSrc.logicalPath;
+      if (mount && lp && mount.manifest?.files?.[lp]) {
+        const entry = mount.manifest.files[lp];
+        const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(rootSrc.mountId));
+        info = {
+          title: entry.label || pathBasename(lp),
+          scope: rootSrc.mountId === SESSION_MOUNT_ID ? "Session" : mountDisplayName(mount),
+          trust: entry.trust || mount.manifest.trust || "local-user",
+          logicalPath: lp,
+          physicalPath: physicalDisplayOf(entry),
+          rulesSummary: `${rules.pathCount} ${rules.pathCount === 1 ? "path" : "paths"} · ${rules.redirectCount} ${rules.redirectCount === 1 ? "redirect" : "redirects"}${mountStore.hasOverrides(rootSrc.mountId, lp) ? " · session override" : ""}`,
+        };
+      }
+    } else if (currentPath) {
+      const activeItem = items.find((i) => i.path === currentPath && !i.builtin);
+      const trust = rootSrc?.trust || (isRemoteSource(rootSrc) ? "remote" : "local-user");
+      info = {
+        title: activeItem?.name || pathBasename(currentPath),
+        scope: "Session",
+        trust,
+        logicalPath: currentPath.replace(/^\//, ""),
+        physicalPath: rootSrc?.url || currentPath,
+        rulesSummary: `${paths().length} global PATH · ${mountStore.hasOverrides(SESSION_MOUNT_ID) ? "session overrides active" : "default resolution"}`,
+      };
+    }
+  }
+  if (!info) {
+    card.hidden = true;
+    card.replaceChildren();
+    return;
+  }
+  card.hidden = false;
+  card.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "library-details-head";
+  const titleEl = span("library-details-title", info.title);
+  titleEl.title = info.title;
+  const trustEl = span("library-details-trust", trustLabel(info.trust));
+  trustEl.dataset.trust = info.trust || "local-user";
+  append(head, titleEl, trustEl);
+
+  const list = document.createElement("dl");
+  list.className = "library-details-list";
+  const addRow = (k, v, mono = false) => {
+    if (!v) return;
+    const dt = document.createElement("dt");
+    setText(dt, k);
+    const dd = document.createElement("dd");
+    if (mono) dd.className = "mono";
+    dd.title = v;
+    setText(dd, v);
+    append(list, dt, dd);
+  };
+  addRow("Scope", info.scope);
+  addRow("Logical", info.logicalPath, true);
+  addRow("Physical", info.physicalPath, true);
+  addRow("Rules", info.rulesSummary);
+  append(card, head, list);
+}
+
+/** Attach HTML5 drag-and-drop listeners to a reorderable item (L2 header, L3 PATH group, or file row). */
+function wireDrag(el, { kind, groupKey, index, mountId, onDrop }) {
+  el.draggable = true;
+  el.classList.add("lib-draggable");
+  el.addEventListener("dragstart", (e) => {
+    dragState = { kind, groupKey, index, mountId };
+    el.classList.add("dragging");
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", JSON.stringify(dragState));
+    }
+  });
+  el.addEventListener("dragover", (e) => {
+    if (!dragState || dragState.kind !== kind || dragState.groupKey !== groupKey) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const rect = el.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    el.classList.toggle("drag-over-above", !after);
+    el.classList.toggle("drag-over-below", after);
+  });
+  el.addEventListener("dragleave", () => {
+    el.classList.remove("drag-over-above", "drag-over-below");
+  });
+  el.addEventListener("drop", (e) => {
+    el.classList.remove("drag-over-above", "drag-over-below");
+    if (!dragState || dragState.kind !== kind || dragState.groupKey !== groupKey) return;
+    e.preventDefault();
+    const from = dragState.index;
+    const to = index;
+    dragState = null;
+    if (from !== to) onDrop(from, to);
+  });
+  el.addEventListener("dragend", () => {
+    dragState = null;
+    el.classList.remove("dragging", "drag-over-above", "drag-over-below");
+  });
+}
+
+/** Reorder L3 Global PATH directories (changes search priority, bumps effectiveRulesVersion, rereads). */
+function reorderPathDirs(fromIndex, toIndex) {
+  return update(async () => {
+    const next = paths();
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= next.length || toIndex >= next.length) {
+      return false;
+    }
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    await save("search-paths", next);
+  }, true);
+}
+
+/** Reset L3 Global PATH ordering (`"name"` or `"path"`), updating search priority and rebuilding. */
+function resetPathOrder(mode = "path") {
+  return update(async () => {
+    const current = paths();
+    if (current.length < 2) return false;
+    const next = current.slice().sort(
+      mode === "name"
+        ? (a, b) => pathBasename(a).localeCompare(pathBasename(b)) || a.localeCompare(b)
+        : (a, b) => a.localeCompare(b),
+    );
+    if (next.every((p, i) => p === current[i])) return false;
+    await save("search-paths", next);
+  }, true);
+}
+
+/** Visual-only reorder of Session `Files` rows (never alters pool search order or resolution). */
+function reorderSessionFiles(keys, fromIndex, toIndex) {
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= keys.length || toIndex >= keys.length) return;
+  const next = keys.slice();
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  sessionVisualOrder = next;
+  sessionOrderMode = "custom";
+  render();
+}
+
+function resetSessionOrder(mode, keys) {
+  sessionOrderMode = mode;
+  if (mode === "name") {
+    sessionVisualOrder = keys.slice().sort((a, b) => pathBasename(a).localeCompare(pathBasename(b)) || a.localeCompare(b));
+  } else if (mode === "path") {
+    sessionVisualOrder = keys.slice().sort((a, b) => a.localeCompare(b));
+  } else {
+    sessionVisualOrder = [];
+  }
+  mountStore.resetFileOrder(SESSION_MOUNT_ID, mode);
+  render();
+}
 
 // A path can have several ways to open it (plain, or with a particular unit's bindings).
 // Searches and exports still take each file once, in the original path order.
@@ -88,10 +457,17 @@ export async function toggleIncludeStd(value = !includeStd()) {
     const source = currentSource();
     if (!source || !shownDoc) return;
     // Rebuild applied edits only. Keep pending drafts and their original save baselines.
-    const bound = bindings.get(shownDoc);
-    const bind = bound && { subckt: bound.subckt, params: bound.given };
-    const rebuilt = await openSource(source, true, changes(true), false, null, null, false,
-      { oneLine: true, keepDirty: true, bind, bound });
+    // Mounted sources must recompile their Format 3 `buildContext` so `include_std` updates when not pinned by manifest config.
+    const rootSrc = entrySource(source);
+    let rebuilt;
+    if (rootSrc?.mountId) {
+      rebuilt = await rebuildActiveMount({ keepDirty: true });
+    } else {
+      const bound = bindings.get(shownDoc);
+      const bind = bound && { subckt: bound.subckt, params: bound.given };
+      rebuilt = await openSource(source, true, changes(true), false, null, null, false,
+        { oneLine: true, keepDirty: true, bind, bound });
+    }
     if (!rebuilt) await setIncludeStd(previous);
   } catch (e) {
     await inform({ title: m("Use Standard Package"), paragraphs: [String(e)] });
@@ -171,8 +547,8 @@ function documentFormats(doc) {
 
 /** Each independently opened entry, including cross-file navigation, joins Files here. */
 export async function sourceOpened(source, doc, add, applied = false) {
-  const remote = isRemoteSource(source);
-  if (!remote && source?.external && source.external !== external) {
+  const isolated = isIsolatedSource(source);
+  if (!isolated && source?.external && source.external !== external) {
     external = source.external;
     expanded.set("external", true);
     // its files join the Library's search; the build that opened it searched them already (shells/web.js)
@@ -196,7 +572,8 @@ export async function sourceOpened(source, doc, add, applied = false) {
   } else {
     const path = filePath(source.path || doc?.path || source.name);
     currentPath = path;
-    if (add && !source.readonly && !remote && !items.some((i) => i.path === path && i.builtin)) {
+    // Format 3 mounted files live in their mount scope (L2 library or L1 session mount), not duplicated into loose `items`.
+    if (add && !source.mountId && !source.readonly && !isolated && !items.some((i) => i.path === path && i.builtin)) {
       source.path = path;
       // (it joined the Library by being opened: the readings kept are not emptied for it, file-results.js libraryStamps)
       const item = { ...(shell.poolItem?.(source) || { path, name: source.name, source }), ...(source.library ? {} : { opened: true }) };
@@ -239,7 +616,13 @@ async function update(action, rescan = false, reload = false, valid = () => true
     else { await syncPool(reload); render(); }
     if (!valid()) return false;
     // Rebuild applied text without re-adding an excluded root or dropping pending edits.
-    if (currentSource() && reread()) await openSource(currentSource(), true, changes(true), false, null, null, false, { oneLine: true });
+    if (currentSource() && reread()) {
+      if (entrySource(currentSource())?.mountId) {
+        await rebuildActiveMount({ keepDirty: true });
+      } else {
+        await openSource(currentSource(), true, changes(true), false, null, null, false, { oneLine: true });
+      }
+    }
     return true;
   } catch (e) {
     render();
@@ -365,7 +748,8 @@ function formatChip(path, name, source = currentSource()) {
   chip.disabled = !formatList().length || (!shown && !auto);
   chip.addEventListener("click", () => formatMenu(chip, path, chosen, auto, source));
   const lazy = !shown && items.some((i) => i.path === path && i.lazy === true);
-  if (!shown && !lazy && !detected.has(path) && shell.detectFormat) {
+  const skipDetect = Boolean(source?.mountId || isIsolatedSource(source));
+  if (!shown && !lazy && !skipDetect && !detected.has(path) && shell.detectFormat) {
     detected.set(path, undefined);
     shell.detectFormat(path).then((format) => { detected.set(path, format ?? null); render(); }, () => detected.delete(path));
   }
@@ -427,14 +811,66 @@ function includeRow(entry) {
   const row = document.createElement("li");
   row.className = "pool-include"; // not a .pool-row: it counts as no Library file
   row.dataset.path = entry.path;
+  const origin = includeOriginOf(shownDoc, entry);
+  row.dataset.origin = origin.kind;
   const name = span("pool-include-name", entry.name);
   const open = button("", (e) => navigate({ file: entry.index, keepPane: true }, { newWindow: e.shiftKey }), entry.path);
   open.className = "pool-include-open";
   setAttr(open, "aria-label", m`Open ${entry.name}`);
   append(open, name);
+  const badge = span("pool-origin-badge", origin.label);
+  badge.dataset.origin = origin.kind;
+  badge.title = `Resolved via ${origin.label}`;
   const add = button(m("Add to Library"), () => addInclude(entry), m`Add ${entry.name} to the Library`);
   add.className = "pool-include-add";
-  append(row, open, formatChip(entry.path, entry.name), add);
+  append(row, open, badge, formatChip(entry.path, entry.name), add);
+
+  // Right-click on attached dependency row: `Pin this reference` (or `Unpin reference`) without mutating manifest.
+  row.addEventListener("contextmenu", (e) => {
+    if (!origin.matchKey || !origin.fromPath) return;
+    const rootSrc = entrySource(currentSource());
+    const mountId = rootSrc?.mountId ?? SESSION_MOUNT_ID;
+    const mount = mountStore.getMount(mountId);
+    if (!mount) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const inMountTarget = rootSrc?.mountId ? logicalPathFromWorkspace(mount, entry.path) : null;
+    const canPin = mountId === SESSION_MOUNT_ID || inMountTarget !== null;
+    const targetValue = mountId === SESSION_MOUNT_ID
+      ? (inMountTarget ? workspacePathOf(mount, inMountTarget) : entry.path)
+      : inMountTarget;
+    const isPinned = Boolean(mountStore.getFileOverrides(mountId, origin.fromPath)?.include?.[origin.matchKey]);
+    openFloatingMenu(row, [
+      {
+        label: isPinned ? `Unpin "${origin.matchKey}"` : "Pin this reference",
+        action: isPinned ? "unpin-reference" : "pin-reference",
+        disabled: !isPinned && !canPin,
+        title: !isPinned && !canPin
+          ? "Cannot pin a global PATH dependency outside this mounted library."
+          : "",
+        run: async () => {
+          if (!isPinned && !canPin) return;
+          const prevOvr = mountStore.getFileOverrides(mountId, origin.fromPath)?.include?.[origin.matchKey] ?? null;
+          if (isPinned) mountStore.clearIncludeOverride(mountId, origin.fromPath, origin.matchKey);
+          else mountStore.setIncludeOverride(mountId, origin.fromPath, origin.matchKey, targetValue, origin.effectiveSection);
+          try {
+            if (rootSrc?.mountId) {
+              await rebuildActiveMount({ keepDirty: true });
+            } else if (rootSrc) {
+              await applyPlainSessionOverrides(currentSource());
+              await openSource(currentSource(), true, changes(true), false, null, null, true, { oneLine: true, keepDirty: true });
+            } else {
+              render();
+            }
+          } catch (error) {
+            if (prevOvr) mountStore.setIncludeOverride(mountId, origin.fromPath, origin.matchKey, prevOvr.to, prevOvr.section);
+            else mountStore.clearIncludeOverride(mountId, origin.fromPath, origin.matchKey);
+            await inform({ title: m("Library"), paragraphs: [error instanceof Error ? error.message : String(error)] });
+          }
+        },
+      },
+    ], { x: e.clientX, y: e.clientY });
+  });
   return row;
 }
 
@@ -622,20 +1058,316 @@ function fileActions(row, item) {
     button(m("Exclude"), () => { void excludeItem(item); }, m`Exclude ${item.name}`));
 }
 
-function showIncludesAfter(row) {
-  const includes = shownIncludes.filter((entry) => !items.some((i) => i.path === entry.path && !i.builtin));
+function showIncludesAfter(row, mount = null) {
+  const knownMountFiles = mount ? new Set(Object.keys(mount.manifest?.files || {}).map((lp) => workspacePathOf(mount, lp))) : null;
+  const includes = shownIncludes.filter((entry) =>
+    !items.some((i) => i.path === entry.path && !i.builtin)
+    && (!knownMountFiles || !knownMountFiles.has(entry.path)),
+  );
   row.after(...includes.map(includeRow));
 }
 
-function fileRow(item, kind) {
+/** Format 3 mounted file row (used in L2 Libraries and dissolved/session Format 3 files in L1 Session). */
+function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReorder, onMove } = {}) {
+  const entry = mount.manifest.files[logicalPath];
+  const wsPath = workspacePathOf(mount, logicalPath);
+  const rootSrc = currentSource()?.entrySource ?? currentSource();
+  const active = rootSrc?.mountId === mount.mountId && rootSrc?.logicalPath === logicalPath;
+  const isEntry = (mount.manifest.entries || []).includes(logicalPath);
+  const hasOverride = mountStore.hasOverrides(mount.mountId, logicalPath);
+
+  const row = document.createElement("li");
+  row.className = "pool-row lib-mount-file";
+  row.dataset.path = wsPath;
+  row.dataset.mount = mount.mountId;
+  row.dataset.logicalPath = logicalPath;
+  row.tabIndex = 0;
+  row.classList.toggle("current", active);
+  if (active) row.setAttribute("aria-current", "true");
+
+  const label = entry?.label ? `${entry.label} (${logicalPath})` : logicalPath;
+  const open = button(label, (e) => {
+    const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(mount.mountId));
+    inspected = {
+      title: entry?.label || pathBasename(logicalPath),
+      scope: mount.mountId === SESSION_MOUNT_ID ? "Session" : mountDisplayName(mount),
+      trust: entry?.trust || mount.manifest.trust || "local-user",
+      logicalPath,
+      physicalPath: physicalDisplayOf(entry),
+      rulesSummary: `${rules.pathCount} ${rules.pathCount === 1 ? "path" : "paths"} · ${rules.redirectCount} ${rules.redirectCount === 1 ? "redirect" : "redirects"}${hasOverride ? " · session override" : ""}`,
+    };
+    renderDetailsCard();
+    void openMountEntry(mount.mountId, logicalPath, {
+      navigateLocation: false,
+      promptDisplay: mount.mountId !== SESSION_MOUNT_ID,
+      options: { newWindow: e.shiftKey },
+    });
+  }, `${logicalPath}\n${physicalDisplayOf(entry)}`);
+  open.className = "pool-open";
+  setAttr(open, "aria-label", m`Open ${logicalPath}`);
+  append(row, open);
+
+  if (isEntry) {
+    const tag = span("lib-pill lib-pill-entry", "entry");
+    tag.title = "Manifest entry point";
+    append(row, tag);
+  }
+  if (hasOverride) {
+    const tag = span("lib-pill lib-pill-override", "override");
+    tag.title = "Active session redirect override";
+    append(row, tag);
+  }
+  if (isRemoteTrust(entry?.trust)) {
+    const tag = span("lib-pill lib-pill-remote", "remote");
+    tag.title = "Remote (HTTPS) origin — isolated from local disk and PATH";
+    append(row, tag);
+  }
+  append(row, formatChip(wsPath, pathBasename(logicalPath), {
+    mountId: mount.mountId,
+    trust: entry?.trust ?? mount.manifest?.trust ?? "local-user",
+  }));
+
+  if (total > 1 && onReorder) {
+    wireDrag(row, {
+      kind: "file",
+      groupKey: groupKey || (mount.mountId === SESSION_MOUNT_ID ? "session-files" : `mount-files:${mount.mountId}`),
+      index,
+      mountId: mount.mountId,
+      onDrop: onReorder,
+    });
+    row.addEventListener("keydown", (e) => {
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        onMove?.(e.key === "ArrowUp" ? -1 : 1);
+      }
+    });
+  }
+  return row;
+}
+
+/** Unmount an L2 Format 3 library (confirms if active & dirty; clears its session overrides). */
+async function removeMountedLibrary(mountId) {
+  const mount = mountStore.getMount(mountId);
+  if (!mount || mountId === SESSION_MOUNT_ID) return false;
+  const rootSrc = currentSource()?.entrySource ?? currentSource();
+  const isActiveMount = rootSrc?.mountId === mountId;
+  if (isActiveMount) {
+    const closed = await closeDocument({
+      beforeClose: async () => {
+        mountStore.unmountLibrary(mountId);
+        return true;
+      },
+    });
+    if (!closed) return false;
+  } else {
+    mountStore.unmountLibrary(mountId);
+  }
+  if (inspected?.scope === mountDisplayName(mount)) inspected = null;
+  render();
+  return true;
+}
+
+/** Build an L2 Format 3 mounted library group with badges, rules summary, drag/keyboard reorder, and `⋯` menu. */
+function mountedLibraryGroup(mount, libIndex, totalLibs) {
+  const key = `mount:${mount.mountId}`;
+  if (!expanded.has(key)) expanded.set(key, true);
+  const lang = uiLanguages().find((l) => l.code === locale())?.lang || "en";
+  const title = mountDisplayName(mount, lang);
+  const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(mount.mountId));
+  const orderedFiles = mountStore.getOrderedFiles(mount.mountId);
+  const rootSrc = currentSource()?.entrySource ?? currentSource();
+  const isCurrentMount = rootSrc?.mountId === mount.mountId;
+
+  const el = document.createElement("section");
+  el.className = "lib-group lib-mounted";
+  el.dataset.group = key;
+  el.dataset.mount = mount.mountId;
+  if (isCurrentMount) el.setAttribute("aria-current", "true");
+
+  const head = document.createElement("div");
+  head.className = "lib-group-head lib-mounted-head";
+  head.tabIndex = 0;
+
+  const body = document.createElement("div");
+  body.className = "lib-mounted-body";
+
+  const toggle = button("", () => {
+    const shown = !expanded.get(key);
+    expanded.set(key, shown);
+    toggle.setAttribute("aria-expanded", String(shown));
+    body.hidden = !shown;
+  }, title);
+  toggle.className = "lib-toggle";
+  toggle.setAttribute("aria-expanded", String(!!expanded.get(key)));
+  append(toggle, span("chevron", ""), span("lib-title", title));
+
+  // Entry badge / switcher
+  const entryLabel = mount.activeEntry || mount.manifest.entries?.[0];
+  if (entryLabel) {
+    const entryBadge = span("lib-pill lib-entry-badge", pathBasename(entryLabel));
+    entryBadge.title = `Entry: ${entryLabel}`;
+    append(toggle, entryBadge);
+  }
+
+  // Rule indicator badges (`paths`, `redirects`, `config`, `remote`)
+  const badges = document.createElement("span");
+  badges.className = "lib-rule-badges";
+  if (rules.pathCount > 0) append(badges, span("lib-pill lib-pill-rule", `paths ${rules.pathCount}`));
+  if (rules.redirectCount > 0) append(badges, span("lib-pill lib-pill-rule", `redirects ${rules.redirectCount}`));
+  if (rules.hasConfig) append(badges, span("lib-pill lib-pill-rule", "config"));
+  if (isRemoteTrust(mount.manifest.trust)) append(badges, span("lib-pill lib-pill-remote", "remote"));
+  if (badges.childElementCount) append(toggle, badges);
+  append(toggle, span("lib-count", String(orderedFiles.length)));
+
+  // `⋯` overflow action menu
+  const more = button("⋯", (e) => {
+    e.stopPropagation();
+    const multiEntry = (mount.manifest.entries?.length || 0) > 1;
+    const menuItems = [
+      ...(multiEntry ? [{
+        label: "Switch Entry…",
+        action: "switch-entry",
+        run: async () => {
+          const picked = await chooseMountEntry(mount, true);
+          if (picked) await openMountEntry(mount.mountId, picked, { navigateLocation: true, promptDisplay: true });
+        },
+      }] : []),
+      {
+        label: "Dissolve into Session…",
+        action: "dissolve-library",
+        run: () => void openDissolveDialog(mount.mountId, {
+          existingSessionPaths: items.filter((i) => !i.builtin && !unitOf(i.source)).map((i) => i.path.replace(/^\//, "")),
+          onCommitted: () => render(),
+        }),
+      },
+      {
+        label: "View / Edit Manifest JSON…",
+        action: "edit-manifest-json",
+        run: () => void openManifestEditorDialog(mount.mountId, { onUpdated: () => render() }),
+      },
+      "-",
+      { label: "Reset Order: By Name", action: "order-name", run: () => mountStore.resetFileOrder(mount.mountId, "name") },
+      { label: "Reset Order: By Path", action: "order-path", run: () => mountStore.resetFileOrder(mount.mountId, "path") },
+      { label: "Reset Order: Manifest Order", action: "order-manifest", run: () => mountStore.resetFileOrder(mount.mountId, "manifest") },
+      "-",
+      {
+        label: "Remove Library",
+        action: "remove-library",
+        danger: true,
+        run: () => void removeMountedLibrary(mount.mountId),
+      },
+    ];
+    openFloatingMenu(more, menuItems);
+  }, `Library actions for ${title}`);
+  more.className = "lib-act lib-more-btn";
+  setAttr(more, "aria-haspopup", "menu");
+
+  append(head, toggle, more);
+
+  // Clicking/focusing header updates details card with library-level info.
+  head.addEventListener("click", () => {
+    inspected = {
+      title,
+      scope: `Library (${mount.mountId})`,
+      trust: mount.manifest.trust || "local-user",
+      logicalPath: mount.activeEntry || "(library root)",
+      physicalPath: mount.base || mount.name || "(in memory)",
+      rulesSummary: `${rules.pathCount} paths · ${rules.redirectCount} redirects${rules.configFlags.length ? ` · ${rules.configFlags.join(", ")}` : ""}`,
+    };
+    renderDetailsCard();
+  });
+
+  // Drag-and-drop & keyboard reorder between L2 library headers (visual only, preserves isolation).
+  if (totalLibs > 1) {
+    wireDrag(head, {
+      kind: "library",
+      groupKey: "libraries",
+      index: libIndex,
+      mountId: mount.mountId,
+      onDrop: (from, to) => mountStore.reorderLibraries(from, to),
+    });
+    head.addEventListener("keydown", (e) => {
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        mountStore.moveLibrary(mount.mountId, e.key === "ArrowUp" ? -1 : 1);
+      }
+    });
+  }
+
+  // Collapsible read-only `paths` / `redirects` summary panel at top of library group.
+  if (rules.pathCount > 0 || rules.redirectCount > 0 || rules.hasConfig) {
+    const details = document.createElement("details");
+    details.className = "lib-rules-summary";
+    const summary = document.createElement("summary");
+    const summaryParts = [];
+    if (rules.pathCount) summaryParts.push(`${rules.pathCount} ${rules.pathCount === 1 ? "path" : "paths"}`);
+    if (rules.redirectCount) summaryParts.push(`${rules.redirectCount} ${rules.redirectCount === 1 ? "redirect" : "redirects"}`);
+    if (rules.hasConfig) summaryParts.push(`config (${rules.configFlags.join(", ")})`);
+    setText(summary, `Rules: ${summaryParts.join(" · ")}`);
+    details.append(summary);
+
+    const ruleList = document.createElement("ul");
+    ruleList.className = "lib-rules-list";
+    for (const p of rules.paths) {
+      const li = document.createElement("li");
+      setText(li, `PATH [${p.scope}]: ${p.path || "."}${p.subfolders ? " (subfolders)" : ""} · for ${p.forUsages.join(",")}`);
+      ruleList.append(li);
+    }
+    for (const r of rules.redirects) {
+      const li = document.createElement("li");
+      const extra = r.candidatesCount ? ` (+${r.candidatesCount - 1} versions)` : "";
+      const tag = r.sourceKind === "override" ? " [session override]" : "";
+      setText(li, `${r.kind} [${r.scope}]: ${r.match} → ${r.target}${r.definition ? `#${r.definition}` : ""}${extra}${tag}`);
+      if (r.sourceKind === "override") li.classList.add("is-override");
+      ruleList.append(li);
+    }
+    details.append(ruleList);
+    body.append(details);
+  }
+
+  const list = document.createElement("ul");
+  list.className = "pool-list lib-mount-files";
+  orderedFiles.forEach((lp, idx) => {
+    const row = mountFileRow(mount, lp, idx, orderedFiles.length, {
+      onReorder: (from, to) => mountStore.reorderFiles(mount.mountId, from, to),
+      onMove: (delta) => mountStore.moveFile(mount.mountId, lp, delta),
+    });
+    append(list, row);
+    if (row.classList.contains("current")) showIncludesAfter(row, mount);
+  });
+  if (!orderedFiles.length) {
+    const empty = document.createElement("li");
+    empty.className = "lib-empty";
+    setText(empty, m("No files."));
+    append(list, empty);
+  }
+  body.hidden = !expanded.get(key);
+  append(body, list);
+  append(el, head, body);
+  return el;
+}
+
+function fileRow(item, kind, { drag = null } = {}) {
   const row = document.createElement(kind === "temporary" ? "div" : "li");
   row.className = "pool-row";
   row.dataset.path = item.path || "";
   if (kind === "temporary") row.classList.add("pool-temporary");
-  const active = kind === "temporary" ? currentSource() === item.source : currentPath === item.path && !unitOf(currentSource());
+  const rootSrc = currentSource()?.entrySource ?? currentSource();
+  const active = kind === "temporary"
+    ? currentSource() === item.source
+    : !rootSrc?.mountId && currentPath === item.path && !unitOf(currentSource());
   row.classList.toggle("current", active);
   if (active) row.setAttribute("aria-current", "true");
   const open = button(item.name, (e) => {
+    inspected = {
+      title: item.name,
+      scope: kind === "path" ? "Global PATH" : kind === "builtin" ? "Built-in" : kind === "public" ? "Bundled Package" : kind === "external" ? "External Manifest" : "Session",
+      trust: item.source?.trust || (kind === "builtin" ? "builtin" : isRemoteSource(item.source) ? "remote" : "local-user"),
+      logicalPath: (item.path || item.name || "").replace(/^\//, ""),
+      physicalPath: item.source?.url || item.path || item.name,
+      rulesSummary: kind === "path" ? "Global PATH directory search" : kind === "builtin" ? "Read-only built-in package" : "Session resolution",
+    };
+    renderDetailsCard();
     navigate({ source: item.source }, { newWindow: e.shiftKey });
   }, item.path || item.name);
   open.className = "pool-open";
@@ -645,12 +1377,23 @@ function fileRow(item, kind) {
   if (kind === "builtin" || kind === "temporary" || kind === "external" || kind === "public") {
     append(row, span("pool-badge", kind === "temporary" ? m("temporary · not searched") : m("read only")));
   } else if (kind === "files") fileActions(row, item);
+  if (drag) {
+    row.tabIndex = 0;
+    wireDrag(row, drag);
+    row.addEventListener("keydown", (e) => {
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        drag.onMove?.(e.key === "ArrowUp" ? -1 : 1);
+      }
+    });
+  }
   return row;
 }
 
 function group(key, title, files, kind, pathInfo) {
   const el = document.createElement("section");
   el.className = "lib-group";
+  if (kind === "path") el.classList.add("lib-path-group");
   el.dataset.group = key;
   const head = document.createElement("div");
   head.className = "lib-group-head";
@@ -674,8 +1417,42 @@ function group(key, title, files, kind, pathInfo) {
   } else append(toggle, span("lib-title", title));
   append(toggle, span("lib-count", String(files.length)));
   append(head, toggle);
+
+  // Reset Order menu for Session Files when 2+ files are present.
+  if (kind === "files" && files.length > 1) {
+    const keys = files.map((f) => f._orderKey ?? f.path);
+    const resetBtn = button("⇅", (e) => {
+      e.stopPropagation();
+      openFloatingMenu(resetBtn, [
+        { label: "Reset Order: By Name", action: "order-name", run: () => resetSessionOrder("name", keys) },
+        { label: "Reset Order: By Path", action: "order-path", run: () => resetSessionOrder("path", keys) },
+        { label: "Reset Order: Manifest Order", action: "order-manifest", run: () => resetSessionOrder("manifest", keys) },
+      ]);
+    }, "Reset file order");
+    resetBtn.className = "lib-act lib-order-btn";
+    setAttr(resetBtn, "aria-haspopup", "menu");
+    append(head, resetBtn);
+  }
+
   if (pathInfo) {
     const { index, all } = pathInfo;
+    if (all.length > 1) {
+      head.tabIndex = 0;
+      wireDrag(head, {
+        kind: "path",
+        groupKey: "global-paths",
+        index,
+        onDrop: (from, to) => void reorderPathDirs(from, to),
+      });
+      head.addEventListener("keydown", (e) => {
+        if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          const delta = e.key === "ArrowUp" ? -1 : 1;
+          const nextIdx = index + delta;
+          if (nextIdx >= 0 && nextIdx < all.length) void reorderPathDirs(index, nextIdx);
+        }
+      });
+    }
     for (const [label, tooltip, delta] of [["↑", m("Move up in PATH"), -1], ["↓", m("Move down in PATH"), 1], ["×", m("Remove from PATH"), 0]]) {
       const act = button(label, () => update(async () => {
         const next = paths();
@@ -696,11 +1473,35 @@ function group(key, title, files, kind, pathInfo) {
     setText(note, m`Only the first ${500} sub-folders are searched; add deeper folders as PATH entries of their own.`);
     append(list, note);
   }
-  for (const item of files) {
-    const row = kind === "manifests" ? manifestRow(item) : fileRow(item, kind);
+  const sessionKeys = kind === "files" ? files.map((f) => f._orderKey ?? f.path) : null;
+  files.forEach((entry, idx) => {
+    const item = entry._rawItem ?? entry;
+    let row;
+    if (kind === "manifests") {
+      row = manifestRow(item);
+    } else if (kind === "files" && entry._sessionMountLp) {
+      row = mountFileRow(mountStore.getSession(), entry._sessionMountLp, idx, files.length, {
+        groupKey: "session-files",
+        onReorder: (from, to) => reorderSessionFiles(sessionKeys, from, to),
+        onMove: (delta) => reorderSessionFiles(sessionKeys, idx, idx + delta),
+      });
+    } else {
+      const drag = kind === "files" && files.length > 1
+        ? {
+            kind: "file",
+            groupKey: "session-files",
+            index: idx,
+            onDrop: (from, to) => reorderSessionFiles(sessionKeys, from, to),
+            onMove: (delta) => reorderSessionFiles(sessionKeys, idx, idx + delta),
+          }
+        : null;
+      row = fileRow(item, kind, { drag });
+    }
     append(list, row);
-    if (kind === "files" && row.classList.contains("current")) showIncludesAfter(row);
-  }
+    if (kind === "files" && row.classList.contains("current")) {
+      showIncludesAfter(row, entry._sessionMountLp ? mountStore.getSession() : null);
+    }
+  });
   if (!files.length) {
     const empty = document.createElement("li");
     const error = pathInfo && scanned.get(title)?.error;
@@ -712,48 +1513,141 @@ function group(key, title, files, kind, pathInfo) {
   return el;
 }
 
+/** Build one of the 4 sidebar layers (`session`, `libraries`, `environment`, `builtin`). */
+function layerSection(layerKey, heading, children, { actions = [] } = {}) {
+  const sec = document.createElement("section");
+  sec.className = "lib-layer";
+  sec.dataset.layer = layerKey;
+  const head = document.createElement("div");
+  head.className = "lib-layer-head";
+  append(head, span("lib-layer-title", heading), ...actions);
+  append(sec, head, ...children);
+  return sec;
+}
+
 function render() {
   const groups = $("library-groups");
+  if (!groups) return;
   groups.replaceChildren();
-  if (temporary) append(groups, fileRow(temporary, "temporary"));
-  // Group by the source's actual binding. An independently added file can share a unit's path.
-  const files = [];
+
+  // Collect loose Session files + Format 2 manifests.
+  const looseFiles = [];
   const current = unitOf(currentSource());
   const manifests = new Map();
   if (current) manifests.set(libraryKey(current.library), { library: current.library, current, opened: [] });
   for (const item of items) {
     if (item.builtin) continue;
     const unit = unitOf(item.source);
-    if (!unit) { files.push(item); continue; }
+    if (!unit) { looseFiles.push({ _orderKey: item.path, _rawItem: item }); continue; }
     const key = libraryKey(unit.library);
     if (!manifests.has(key)) manifests.set(key, { library: unit.library, opened: [] });
-    const group = manifests.get(key);
-    if (group.library === unit.library) group.opened.push(item);
+    const g = manifests.get(key);
+    if (g.library === unit.library) g.opened.push(item);
   }
-  if (manifests.size) append(groups, group("manifests", m("Library manifests"), [...manifests.values()], "manifests"));
-  append(groups, group("files", m("Files"), files, "files"));
-  const deep = deepPaths();
-  if (shell.pathPackages) paths().forEach((dir, index, all) => {
-    const prefix = dir.replace(/\\/g, "/").replace(/\/$/, "") + "/";
-    const files = (scanned.get(dir)?.files || []).map((path) => ({
-      path, name: path.startsWith(prefix) ? path.slice(prefix.length) : path, source: pathItem(path).source,
-    }));
-    append(groups, group(`path:${dir}`, dir, files, "path", { index, all, deep: deep.has(dir) }));
+
+  // Merge Format 3 `kind: "session"` / dissolved files into Layer 1 Session Files.
+  const sessionMountFiles = mountStore.getOrderedFiles(SESSION_MOUNT_ID).map((lp) => ({
+    _orderKey: `session:${lp}`,
+    _sessionMountLp: lp,
+    path: workspacePathOf(mountStore.getSession(), lp),
+    name: lp,
+  }));
+  const combinedSessionMap = new Map();
+  for (const f of looseFiles) combinedSessionMap.set(f._orderKey, f);
+  for (const f of sessionMountFiles) combinedSessionMap.set(f._orderKey, f);
+  const orderedSessionFiles = [];
+  const seenSession = new Set();
+  for (const k of sessionVisualOrder) {
+    if (combinedSessionMap.has(k) && !seenSession.has(k)) {
+      seenSession.add(k);
+      orderedSessionFiles.push(combinedSessionMap.get(k));
+    }
+  }
+  for (const [k, f] of combinedSessionMap.entries()) {
+    if (!seenSession.has(k)) {
+      seenSession.add(k);
+      orderedSessionFiles.push(f);
+    }
+  }
+
+  // Layer 1: Session (temporary clipboard slot + loose files + `kind: "session"` / dissolved files).
+  const layer1Children = [];
+  if (temporary) layer1Children.push(fileRow(temporary, "temporary"));
+  layer1Children.push(group("files", m("Files"), orderedSessionFiles, "files"));
+  append(groups, layerSection("session", "Session", layer1Children));
+
+  // Layer 2: Libraries (0..N isolated Format 3 mounts + Format 2 libraries + Format 1 external manifests).
+  const mountedLibraries = mountStore.getLibraries();
+  const layer2Children = [];
+  mountedLibraries.forEach((mount, idx) => {
+    layer2Children.push(mountedLibraryGroup(mount, idx, mountedLibraries.length));
   });
-  // the public packages this build bundles, read only, searched after the PATH directories above
-  if (bundledPackages.length) {
-    // (read as a file of PATH is, by a shell that reads it itself: the local program's page)
-    const files = bundledPackages.map((p) => ({ path: p.path, name: `${p.name} ${p.version}`,
-      source: { ...(shell.pathItem?.(p.path)?.source ?? { path: p.path, name: p.path }), library: true, readonly: true } }));
-    append(groups, group("public", m("Public packages (bundled)"), files, "public"));
+  if (manifests.size) {
+    layer2Children.push(group("manifests", m("Library manifests"), [...manifests.values()], "manifests"));
   }
   if (external && shell.externalFile) {
     const root = `/${external.id}/`;
-    const files = Object.keys(external.files).sort().map((path) => ({ path, name: path.slice(root.length), source: shell.externalFile(external, path) }));
-    append(groups, group("external", m`From external manifest · ${external.id} · read only`, files, "external"));
+    const extFiles = Object.keys(external.files).sort().map((path) => ({ path, name: path.slice(root.length), source: shell.externalFile(external, path) }));
+    layer2Children.push(group("external", m`From external manifest · ${external.id} · read only`, extFiles, "external"));
   }
-  append(groups, group("builtin", m("Built-in"), items.filter((i) => i.builtin), "builtin"));
+  if (layer2Children.length) {
+    const lang = uiLanguages().find((l) => l.code === locale())?.lang || "en";
+    const layer2Actions = [];
+    if (mountedLibraries.length > 1) {
+      const resetLibBtn = button("⇅", (e) => {
+        e.stopPropagation();
+        openFloatingMenu(resetLibBtn, [
+          { label: "Reset Order: By Name", action: "lib-order-name", run: () => mountStore.resetLibraryOrder("name", lang) },
+          { label: "Reset Order: Mount Order", action: "lib-order-mount", run: () => mountStore.resetLibraryOrder("mount", lang) },
+        ]);
+      }, "Reset library order");
+      resetLibBtn.className = "lib-act lib-order-btn";
+      setAttr(resetLibBtn, "aria-haspopup", "menu");
+      layer2Actions.push(resetLibBtn);
+    }
+    append(groups, layerSection("libraries", "Libraries", layer2Children, { actions: layer2Actions }));
+  }
+
+  // Layer 3: Global PATH & Bundled Packages.
+  const layer3Children = [];
+  const deep = deepPaths();
+  const configuredPaths = shell.pathPackages ? paths() : [];
+  if (shell.pathPackages) configuredPaths.forEach((dir, index, all) => {
+    const prefix = dir.replace(/\\/g, "/").replace(/\/$/, "") + "/";
+    const pathFiles = (scanned.get(dir)?.files || []).map((path) => ({
+      path, name: path.startsWith(prefix) ? path.slice(prefix.length) : path, source: pathItem(path).source,
+    }));
+    layer3Children.push(group(`path:${dir}`, dir, pathFiles, "path", { index, all, deep: deep.has(dir) }));
+  });
+  if (bundledPackages.length) {
+    const pubFiles = bundledPackages.map((p) => ({ path: p.path, name: `${p.name} ${p.version}`,
+      source: { ...(shell.pathItem?.(p.path)?.source ?? { path: p.path, name: p.path }), library: true, readonly: true } }));
+    layer3Children.push(group("public", m("Public packages (bundled)"), pubFiles, "public"));
+  }
+  if (layer3Children.length) {
+    const layer3Actions = [];
+    if (configuredPaths.length > 1) {
+      const resetPathBtn = button("⇅", (e) => {
+        e.stopPropagation();
+        openFloatingMenu(resetPathBtn, [
+          { label: "Reset Order: By Name", action: "path-order-name", run: () => void resetPathOrder("name") },
+          { label: "Reset Order: By Path", action: "path-order-path", run: () => void resetPathOrder("path") },
+        ]);
+      }, "Reset PATH order");
+      resetPathBtn.className = "lib-act lib-order-btn";
+      setAttr(resetPathBtn, "aria-haspopup", "menu");
+      layer3Actions.push(resetPathBtn);
+    }
+    append(groups, layerSection("environment", "Global PATH & Bundled Packages", layer3Children, { actions: layer3Actions }));
+  }
+
+  // Layer 4: Built-in (collapsed by default).
+  append(groups, layerSection("builtin", "Built-in", [
+    group("builtin", m("Built-in"), items.filter((i) => i.builtin), "builtin"),
+  ]));
+
   setText($("library-status"), libraryErrors.join("\n"));
+  renderDetailsCard();
 }
 
 export async function startPool() {
@@ -806,6 +1700,11 @@ export async function startPool() {
     note.hidden = true;
     $("library-groups").before(note);
     shell.publicPackages().catch(() => {});
+  }
+  setSessionContextProviders({ getGlobalPaths: pathGroups, getLooseSessionItems: poolSnapshot });
+  if (!mountSubscribed) {
+    mountSubscribed = true;
+    mountStore.subscribe(() => render());
   }
   render();
   // The desktop's PATH must be scanned before the first build. The web has no PATH, and its index

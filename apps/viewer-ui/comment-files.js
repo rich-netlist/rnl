@@ -21,8 +21,8 @@ import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
 import { downloads, shell } from "./shell.js";
-import { isRemoteSource } from "./network.js";
-import { sourcePath } from "./source-path.js";
+import { isIsolatedSource } from "./network.js";
+import { fileIdentity, sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { showFile } from "./text.js";
 import { unitOf, unitSource } from "./units.js";
@@ -56,15 +56,106 @@ function fileState(file) {
   const entry = opened ? entrySource(opened) : null;
   const sealed = Object.hasOwn(entry?.external?.files ?? {}, sourcePath(doc, file))
     || !!(entry?.readonly && (entry.manifest || entry.library));
-  const remote = isRemoteSource(entry) && !entry?.external;
-  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed && !remote, sealed };
+  const isolated = isIsolatedSource(entry) && !entry?.external;
+  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed && !isolated, sealed };
 }
 
-// A browser path is only meaningful within the file selection that supplied it.
-export const commentKey = (path) => JSON.stringify([workspaceId(currentSource()), path]);
+// A browser path is only meaningful within the file selection that supplied it;
+// mounted/local files with a host-normalized PhysicalKey share companion comment targets across logical aliases.
+export const commentKey = (path) => {
+  const root = entrySource(currentSource());
+  const phys = typeof root?.physicalKeyOf === "function" ? root.physicalKeyOf(path) : null;
+  if (phys && phys.startsWith("local:")) return JSON.stringify(["physical", phys]);
+  return JSON.stringify([workspaceId(currentSource()), path]);
+};
 
 // The netlist itself, its default comment file, or a file path.
 const chosen = new Map();
+
+/** Snapshot current user-chosen companion comment destinations (for transactional rollback). */
+export function snapshotCommentChoices() {
+  return new Map(chosen);
+}
+
+/** Restore previously captured companion comment destinations. */
+export function restoreCommentChoices(snap) {
+  if (!(snap instanceof Map)) return;
+  chosen.clear();
+  for (const [k, v] of snap.entries()) chosen.set(k, v);
+  tellTarget();
+}
+
+/**
+ * Collect real companion comment ownership (`Map<commentLogicalPath, ownerLogicalPath>`) for files
+ * belonging to `mount` (combining manifest comment files and active discovered comment files).
+ */
+export function collectMountCommentOwners(mount) {
+  const owners = new Map();
+  if (!mount?.manifest?.files) return owners;
+  const files = Object.keys(mount.manifest.files);
+  const byBase = new Map();
+  for (const lp of files) {
+    const slash = lp.lastIndexOf("/");
+    const dir = slash < 0 ? "" : lp.slice(0, slash);
+    const name = slash < 0 ? lp : lp.slice(slash + 1);
+    const key = `${dir}\0${name.toLowerCase()}`;
+    if (!byBase.has(key)) byBase.set(key, lp);
+  }
+  for (const lp of files) {
+    const slash = lp.lastIndexOf("/");
+    const dir = slash < 0 ? "" : lp.slice(0, slash);
+    const name = slash < 0 ? lp : lp.slice(slash + 1);
+    if (!isCommentFile(name)) continue;
+    for (const cand of sourcesOf(name)) {
+      const ownerLp = byBase.get(`${dir}\0${cand.source.toLowerCase()}`);
+      if (ownerLp) {
+        owners.set(lp, ownerLp);
+        break;
+      }
+    }
+  }
+  return owners;
+}
+
+/** Migrate non-physical companion comment target choices after Dissolve remaps logical paths into Session. */
+export function migrateCommentChoices(mount, remappedCommentOwners, pathMap) {
+  if (!mount || !(pathMap instanceof Map)) return;
+  const oldRoot = (mount.workspaceRoot || `/${mount.mountId}`).replaceAll("\\", "/").replace(/\/+$/, "");
+  const newRoot = "/session";
+  const remapWs = (ws) => {
+    if (typeof ws !== "string") return ws;
+    if (!ws.startsWith(`${oldRoot}/`)) return ws;
+    const oldLp = ws.slice(oldRoot.length + 1);
+    const newLp = pathMap.get(oldLp) ?? oldLp;
+    return `${newRoot}/${newLp}`;
+  };
+  for (const [key, val] of [...chosen.entries()]) {
+    let parsed;
+    try { parsed = JSON.parse(key); } catch { continue; }
+    if (!Array.isArray(parsed) || parsed[0] === "physical") continue;
+    const [, oldWs] = parsed;
+    if (typeof oldWs === "string" && oldWs.startsWith(`${oldRoot}/`)) {
+      const nextWs = remapWs(oldWs);
+      const nextVal = val === HERE || val === NEW ? val : remapWs(val);
+      chosen.set(JSON.stringify([parsed[0], nextWs]), nextVal);
+    }
+  }
+  if (remappedCommentOwners instanceof Map) {
+    for (const [commentLp, ownerLp] of remappedCommentOwners.entries()) {
+      const commentWs = `${newRoot}/${commentLp}`;
+      const ownerWs = `${newRoot}/${ownerLp}`;
+      const ownerEntry = mount.manifest?.files?.[ownerLp];
+      if (!ownerEntry && chosen.has(JSON.stringify([workspaceId(currentSource()), ownerWs]))) continue;
+      if (commentWs && ownerWs) {
+        const wsKey = JSON.stringify([workspaceId(currentSource()), ownerWs]);
+        if (chosen.has(wsKey) && chosen.get(wsKey) !== HERE && chosen.get(wsKey) !== NEW) {
+          chosen.set(wsKey, commentWs);
+        }
+      }
+    }
+  }
+  tellTarget();
+}
 const HERE = "netlist";
 const NEW = "new";
 
@@ -84,7 +175,8 @@ function foundForShown() {
 /** A new comment file needs a workspace that the shell can add files to. */
 function canCreateCommentFile() {
   const source = entrySource(currentSource());
-  if (isRemoteSource(source) && !source.external) return false;
+  if (isIsolatedSource(source) && !source.external) return false;
+  if (source?.physicalPathOf && !source.physicalPathOf(source.path)) return false;
   return !!(shell.createFile && source && !source.temporary && source.text === undefined
     && (!downloads() || source.files || source.external));
 }
@@ -236,9 +328,10 @@ async function beside(d, run) {
   if (!shell.commentNames || !shell.confirmCommentFile) return NONE;
   const opened = currentSource();
   const source = entrySource(opened);
-  if (source?.temporary || isRemoteSource(source)) return NONE;
+  if (source?.temporary || isIsolatedSource(source)) return NONE;
   const entry = d.files[0];
   const path = sourcePath(d, entry);
+  if (source?.physicalPathOf && !source.physicalPathOf(path)) return NONE;
   const cut = path.lastIndexOf("/");
   const name = path.slice(cut + 1);
   const { names, caseless } = await shell.commentNames(source, path);
@@ -248,7 +341,8 @@ async function beside(d, run) {
     const at = `${path.slice(0, cut)}/${f.name}`;
     if (await shell.confirmCommentFile(source, at, path, entry.format ?? null)) {
       confirmed.push({ path: at, name: f.name, label: f.label });
-      if (entry.format && chosenFormat(at) === undefined) rememberFormat(source, at, entry.format);
+      const physicalAt = source?.physicalPathOf?.(at) ?? at;
+      if (entry.format && chosenFormat(physicalAt) === undefined) rememberFormat(source, physicalAt, entry.format);
     }
     if (run !== looks) return null;
   }
@@ -268,9 +362,12 @@ export function refreshCommentFiles() {
 window.addEventListener("document-shown", () => {
   if (shell.watchCommentFolder) {
     const shown = doc;
-    const remote = isRemoteSource(currentSource());
-    const entry = !remote ? shown?.files[0] : null;
-    const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
+    const src = currentSource();
+    const isolated = isIsolatedSource(src);
+    const entry = !isolated ? shown?.files[0] : null;
+    const logical = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
+    const root = entrySource(src);
+    const path = logical ? (root?.physicalPathOf ? root.physicalPathOf(logical) : logical) : null;
     // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
     watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
   }
@@ -388,12 +485,15 @@ async function writeInto(shown, aim, op, k, marks, person, retryOnChange = true)
   const change = { ...op, ...(subckt ? { scope: subckt.title } : {}) };
   if (marks?.length) change.marks = marks;
   const source = entrySource(currentSource());
+  const expectedPath = source?.physicalPathOf?.(aim.path) ?? aim.path;
   if (!aim.exists) {
     const netlist = shown.files[0];
-    const text = await shell.commentFile(baseName(netlist.name), netlist.format === "spectre" ? "spectre" : "spice");
+    const physicalNetlist = source?.physicalPathOf?.(sourcePath(shown, netlist));
+    const includeName = physicalNetlist ? baseName(physicalNetlist) : baseName(netlist.name);
+    const text = await shell.commentFile(includeName, netlist.format === "spectre" ? "spectre" : "spice");
     if (doc !== shown || isLoading() || unappliedPaths().length) return null;
     await shell.createFile(source, aim.path, text);
-    if (netlist.format) rememberFormat(source, aim.path, netlist.format);
+    if (netlist.format) rememberFormat(source, expectedPath, netlist.format);
   }
   const sidecar = commentSource(source, aim.path);
   if (!sidecar) return null;
@@ -403,13 +503,16 @@ async function writeInto(shown, aim, op, k, marks, person, retryOnChange = true)
   const navigation = subckt ? {
     level: subckt.title,
     path: [
-      { title: baseName(aim.path), via: null, entry: sidecar },
+      { title: baseName(expectedPath), via: null, entry: sidecar },
       { title: subckt.title, via: null, entry: view },
     ],
   } : null;
   if (doc !== shown || isLoading() || unappliedPaths().length) return null;
-  if (!(await openSource(view, false, undefined, false, navigation, null, true))
-      || !doc || sourcePath(doc, doc.files[0]) !== aim.path || workspaceId(currentSource()) !== workspaceId(source)) return null;
+  if (!(await openSource(view, false, undefined, false, navigation, null, true)) || !doc) return null;
+  const openedPath = sourcePath(doc, doc.files[0]);
+  const pathMatches = openedPath === aim.path || openedPath === expectedPath
+    || fileIdentity(openedPath) === fileIdentity(expectedPath);
+  if (!pathMatches || workspaceId(currentSource()) !== workspaceId(source)) return null;
   // A candidate may have changed since discovery. Check the actual include before posting.
   if (source.files && !doc.files[0].includes?.some(({ file }) =>
     doc.files[file] && sourcePath(doc, doc.files[file]) === sourcePath(shown, shown.files[0]))) return null;

@@ -18,6 +18,7 @@ import { coreOptions, pageFile, solverSource } from "./worker-sources.js";
 import { removeOldStore } from "../result-cache.js";
 import { getOrFetchCachedContent, invalidateCachedContent } from "../file-reading.js";
 import { applyBuildContextToRequest, effectiveRulesVersion, FORMAT3_REQUEST_FIELDS, libraryStamps, outlinePaths, requestPath, solveRequestFiles, textHash } from "../file-results.js";
+import { isIsolatedSource, isRemoteSource } from "../network.js";
 import { loadManifest, readManifest } from "../manifest.js";
 import { ask, choose, inform, modal } from "../dialog.js";
 import { libraryZip } from "../zip.js";
@@ -389,9 +390,9 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const review = source.files && source.path && isCommentFile(source.path);
   const owner = review && commentOwner(source);
   const fromPool = source.fromPool && !review;
-  const remote = source.remote === true || source.trust === "remote";
-  if (remote && source.machineFile) {
-    throw new Error("Remote source cannot read from local machine disk.");
+  const isolated = isIsolatedSource(source);
+  if (isolated && source.machineFile) {
+    throw new Error("Isolated source cannot read from local machine disk.");
   }
   const again = built.has(source);
   built.add(source);
@@ -419,8 +420,8 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
     : typeof source.buildContext?.auto_include === "boolean"
       ? source.buildContext.auto_include
       : load("auto-include", true) === true;
-  const libPaths = remote ? [] : libraryPaths(library);
-  if (!remote) {
+  const libPaths = isolated ? [] : libraryPaths(library);
+  if (!isolated) {
     // Load all non-lazy Library and PATH files independently of Auto Include so named packages
     // and PATH search paths remain available even when Auto Include is turned off.
     for (const path of libPaths) {
@@ -447,11 +448,11 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   // as the desktop and the CLI search them: given as the folders, their files read but not in the pool
   const pool = [
     ...(source.pool || []),
-    ...(remote ? [] : libPaths.filter((path) => !library.path?.files.has(path) && !subjects.includes(path)).map(poolPath)),
+    ...(isolated ? [] : libPaths.filter((path) => !library.path?.files.has(path) && !subjects.includes(path)).map(poolPath)),
   ];
-  const searched = remote ? [] : (library.path?.dirs || []).map(poolPath);
-  // L3 host-bundled public packages are local-only; remote builds keep only L4 built-in standard packages.
-  if (!remote) {
+  const searched = isolated ? [] : (library.path?.dirs || []).map(poolPath);
+  // L3 host-bundled public packages are local-only; isolated builds keep only L4 built-in standard packages.
+  if (!isolated) {
     for (const [path, text] of Object.entries(bundled.files)) files[path] ??= text;
   }
   // the files of a manifest are indexed as the Library's are, for Auto Include, from the build
@@ -462,10 +463,13 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
     pool.push(poolPath(path));
   }
   // flylines and the layout hints are asked for, not left to the core's default: View > Show Flylines hides the flylines (flylines.js), and the problems list has the hints (problems.js)
-  const request = { entry: entry.path, files, pool, package_dirs: remote ? [] : [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
-    include_std: project ? project.includeStd : includeStd(),
+  const request = { entry: entry.path, files, pool, package_dirs: isolated ? [] : [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
+    include_std: project ? project.includeStd : (typeof source.buildContext?.include_std === "boolean" ? source.buildContext.include_std : includeStd()),
     auto_include: autoInclude, library_prefix: (fromPool || useContextNamespace) ? "" : "/<pool>",
-    formats: project?.formats ?? requestFormats(source.url ? new URL(source.url).origin : null, remote ? new Map() : (library.sources ?? new Map()), poolPath, source),
+    formats: project?.formats ?? {
+      ...(source.manifestFormats || {}),
+      ...requestFormats(source.url ? new URL(source.url).origin : null, isolated ? new Map() : (library.sources ?? new Map()), poolPath, source),
+    },
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
       const full = joined(dir, path);
       return [full.replace(/^\/<pool>(?=\/)/, ""), text];
@@ -480,7 +484,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   // a unit of a library read in place (units.js): the names it binds and the library's folders; the files of the units
   // it uses, and the packages of the library's folders, which the core lists rather than asks for, are read: of the
   // folder chosen on the web, of those the local program listed for the library (`libraryFiles`, local.js)
-  const unit = remote ? null : unitOf(source);
+  const unit = isolated ? null : unitOf(source);
   if (unit) {
     withUnit(source, request);
     const dirs = request.package_dirs.filter((d) => !d.startsWith("/<"));
@@ -496,7 +500,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   }
   // Format 3 build context: merge files, pool, paths, redirects, catalog, bindings, leaves in one logical namespace.
   if (source.buildContext) {
-    applyBuildContextToRequest(request, source.buildContext, { remote, editOverrides });
+    applyBuildContextToRequest(request, source.buildContext, { remote: isolated, editOverrides });
   }
   // API packages are request-local until the newest request commits them to Library.
   for (const item of suppliedPackages || []) {
@@ -507,7 +511,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const read = async (path) => {
     progress?.("reading");
     if (path.startsWith("/<pool>/")) {
-      if (remote) return null;
+      if (isolated) return null;
       const bare = path.slice("/<pool>".length);
       return libraryHas(library, bare) ? readPoolText(library, bare) : null;
     }
@@ -515,7 +519,7 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
       const own = await (owner || source).read(path, again);
       if (own !== null) return own;
     }
-    if (!remote && (fromPool || useContextNamespace) && libraryHas(library, path)) {
+    if (!isolated && (fromPool || useContextNamespace) && libraryHas(library, path)) {
       return readPoolText(library, path);
     }
     return null;
@@ -527,14 +531,14 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   for (const p of [
     ...(source.buildContext?.pool || []),
     ...(source.pool || []),
-    ...(remote ? [] : libPaths.filter((path) => !library.path?.files.has(path) && !library.opened?.has(path) && !subjects.includes(path)).map(poolPath)),
+    ...(isolated ? [] : libPaths.filter((path) => !library.path?.files.has(path) && !library.opened?.has(path) && !subjects.includes(path)).map(poolPath)),
   ]) {
     if (!seenRulePool.has(p)) {
       seenRulePool.add(p);
       rulePool.push(p);
     }
   }
-  return { source, entry, request, read, library: remote ? EMPTY_LIBRARY : library, remote, rulePool };
+  return { source, entry, request, read, library: isolated ? EMPTY_LIBRARY : library, remote: isolated, rulePool };
 }
 
 /**
@@ -579,17 +583,23 @@ async function someCore() {
  *   why when the file is there but cannot be read.
  */
 
-/** A file held in a workspace `Map` by its rooted path, or null when absent. */
-async function readFileFrom(files, path) {
+/** Raw bytes of a file held in a workspace `Map` by its rooted path, or null when absent. */
+async function readBytesFrom(files, path) {
   const file = files.get(path);
   if (!file) return null;
   try {
-    return decodeText(await (await file()).arrayBuffer());
+    return new Uint8Array(await (await file()).arrayBuffer());
   } catch {
     // a browser reads a chosen file only as it was when it was chosen
     const why = "it may have changed or been removed since it was opened. Open it again.";
     throw new Error(`The browser could not read ${path.slice(1)}: ${why}`);
   }
+}
+
+/** A file held in a workspace `Map` by its rooted path, or null when absent. */
+async function readFileFrom(files, path) {
+  const bytes = await readBytesFrom(files, path);
+  return bytes === null ? null : decodeText(bytes);
 }
 
 /**
@@ -606,7 +616,9 @@ function filesSource(files, entry) {
   // or silently replace its own input while the Library is rebuilding.
   const reader = files.get(entry);
   const loan = includedComments.has(reader) ? new Map([[entry, reader]]) : null;
-  const read = (path) => readFileFrom(loan && path === entry ? loan : files, path);
+  const target = (path) => (loan && path === entry ? loan : files);
+  const read = (path) => readFileFrom(target(path), path);
+  const poolBytes = (path) => readBytesFrom(target(path), path);
   return {
     files,
     name: entry.slice(1),
@@ -614,6 +626,7 @@ function filesSource(files, entry) {
     async open() {
       return { path: entry, text: await read(entry) };
     },
+    poolBytes,
     read,
   };
 }
@@ -691,8 +704,9 @@ function sidecarsOf(external) {
  * @param {URL | null} url
  * @param {object | null} json
  */
-function manifestSource(url, json = null, name = null) {
+function manifestSource(url, json = null, name = null, prefetched = null) {
   const files = new Map();
+  let firstJson = prefetched;
   const source = {
     files,
     name: url?.href ?? name,
@@ -704,7 +718,14 @@ function manifestSource(url, json = null, name = null) {
     pool: [],
     async open(_again, progress) {
       const onProgress = (done, total) => progress?.({ stage: "fetching", done, total });
-      const read = url ? await readManifest(url.href, { onProgress }) : await loadManifest(json, { onProgress });
+      let read;
+      if (firstJson) {
+        const cached = firstJson;
+        firstJson = null;
+        read = await loadManifest(cached, { base: url?.href, onProgress });
+      } else {
+        read = url ? await readManifest(url.href, { onProgress }) : await loadManifest(json, { onProgress });
+      }
       // the formats it gives are chosen as the user chooses them, once: a later choice, or Reload, keeps the user's
       if (!source.external) for (const [path, format] of Object.entries(read.formats)) await chooseFormat(path, format, { session: true });
       const external = { ...read, manifest: url?.href ?? null };
@@ -780,10 +801,11 @@ export async function packWindowSession(session, doc, { machine = false, binary 
     if (ids.has(source)) return ids.get(source);
     const id = sources.length;
     ids.set(source, id);
-    const { name, url, temporary, readonly, fromPool, view, library, remote, trust, buildContext, rulesVersion } = source;
-    const isRemote = remote === true || trust === "remote";
+    const { name, url, temporary, readonly, fromPool, view, library, remote, isolated, trust, buildContext, rulesVersion } = source;
+    const isRemote = isRemoteSource(source);
+    const isIsolated = isIsolatedSource(source);
     const path = source.path || `/${name}`;
-    if (machine && source.machineFile && !isRemote) {
+    if (machine && source.machineFile && !isIsolated) {
       sources.push({ name, path, view, readonly, fromPool, library, machineFile: true });
       return id;
     }
@@ -814,8 +836,9 @@ export async function packWindowSession(session, doc, { machine = false, binary 
     const fileHandles = entrySnap.fileHandles;
     if (source.text !== undefined) files[path] = keep(source.text);
     const created = createdFiles.get(collection);
-    sources.push({ name, path, url, temporary, readonly: readonly || (isRemote ? true : undefined), fromPool, view, group: groupOf(source), files,
+    sources.push({ name, path, url, temporary, readonly: readonly || (isIsolated ? true : undefined), fromPool, view, group: groupOf(source), files,
       ...(isRemote ? { remote: true } : {}),
+      ...(isIsolated ? { isolated: true } : {}),
       ...(trust ? { trust } : {}),
       ...(buildContext ? { buildContext } : {}),
       ...(rulesVersion ? { rulesVersion } : {}),
@@ -826,7 +849,7 @@ export async function packWindowSession(session, doc, { machine = false, binary 
   const entryId = await sourceId(session.entry);
   const route = [];
   for (const step of session.path) route.push({ ...step, entry: await sourceId(step.entry) });
-  const entryIsRemote = Boolean(entryId !== null && (sources[entryId]?.remote === true || sources[entryId]?.trust === "remote"));
+  const entryIsRemote = Boolean(entryId !== null && isIsolatedSource(sources[entryId]));
   // The netlist of an inactive review may no longer have a row of its own:
   // a later upload at the same path can replace that row without replacing the review.
   if (!entryIsRemote) {
@@ -896,8 +919,8 @@ export function unpackWindowSession(session, diskSource) {
   const groups = new Map();
   const sources = session.sources?.map(({ files, fileHandles, view, machineFile, inline, group, created, formats, ...entry }) => {
     let source;
-    const isRemote = entry.remote === true || entry.trust === "remote";
-    if (machineFile && diskSource && !isRemote) source = { ...diskSource(entry.path), ...entry };
+    const isIsolated = isIsolatedSource(entry);
+    if (machineFile && diskSource && !isIsolated) source = { ...diskSource(entry.path), ...entry };
     else if (inline) source = { ...entry, text: files[entry.path] };
     else {
       const collection = groups.get(group) ?? { readers: heldFiles(files, fileHandles), snapshot: files };
@@ -1526,9 +1549,39 @@ async function buildInfo() {
  */
 function sourceAt(source, full, f) {
   const path = full.replace(/^\/<pool>(?=\/)/, '');
-  const remote = source?.remote === true || source?.trust === "remote";
-  if (remote) {
-    if (full.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true, remote: true, trust: source.trust ?? "remote" };
+  const remote = isRemoteSource(source);
+  const isolated = isIsolatedSource(source);
+  if (source?.mountId && !full.startsWith("<")) {
+    const read = async (reqPath, again) => {
+      if (source.buildContext?.files && Object.hasOwn(source.buildContext.files, reqPath)) {
+        return source.buildContext.files[reqPath];
+      }
+      if (typeof source.read === "function") return source.read(reqPath, again);
+      return null;
+    };
+    return {
+      path,
+      name: f?.name || path.split("/").pop(),
+      mountId: source.mountId,
+      ...(source.logicalPath ? { logicalPath: source.logicalPath } : {}),
+      ...(remote ? { remote: true } : {}),
+      ...(isolated ? { isolated: true } : {}),
+      ...(source.trust ? { trust: source.trust } : {}),
+      readonly: Boolean(source.readonly || isolated),
+      files: source.files,
+      ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+      ...(source.manifestFormats ? { manifestFormats: source.manifestFormats } : {}),
+      ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
+      read,
+      async open(again) {
+        const text = await read(path, again);
+        if (text === null) throw new Error(`${path} could not be read.`);
+        return { path, text };
+      },
+    };
+  }
+  if (isolated) {
+    if (full.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true, isolated: true, ...(remote ? { remote: true } : {}), trust: source.trust ?? (remote ? "remote" : "offline-archive") };
     const read = async (reqPath, again) => {
       if (source.buildContext?.files && Object.hasOwn(source.buildContext.files, reqPath)) {
         return source.buildContext.files[reqPath];
@@ -1542,8 +1595,9 @@ function sourceAt(source, full, f) {
     return {
       path,
       name: f?.name || path.split("/").pop(),
-      remote: true,
-      trust: source.trust ?? "remote",
+      isolated: true,
+      ...(remote ? { remote: true } : {}),
+      trust: source.trust ?? (remote ? "remote" : "offline-archive"),
       readonly: true,
       files: source.files,
       ...(source.buildContext ? { buildContext: source.buildContext } : {}),
@@ -1601,9 +1655,45 @@ function imageRequest(shown, preview) {
   return { request, worker };
 }
 
+// Lazy single-authority Rust manifest parser/merger over the bundled WASM module (zero JS parser).
+let manifestRuntimePromise = null;
+function getManifestRuntime() {
+  manifestRuntimePromise ??= Promise.all([
+    import("../core/core.js"),
+    import("../core/manifest-api.js"),
+  ]).then(async ([{ loadCore }, api]) => {
+    const instance = await loadCore(pageFile("core/rnl_runtime_wasm.wasm"));
+    return { instance, api };
+  }).catch((error) => {
+    manifestRuntimePromise = null;
+    throw error;
+  });
+  return manifestRuntimePromise;
+}
+
 /** @type {import("../shell.js").Shell} */
 export default {
   platform: "web",
+  async parseManifest({ input, origin = "local", base, archiveId } = {}) {
+    const { instance, api } = await getManifestRuntime();
+    return api.parseManifest(instance, input, {
+      origin,
+      ...(base !== undefined ? { base } : {}),
+      ...(archiveId !== undefined ? { archiveId } : {}),
+    });
+  },
+  async mergeManifests({ layers = [] } = {}) {
+    const { instance, api } = await getManifestRuntime();
+    const formatted = layers.map((layer) => ({
+      manifest: layer.input,
+      options: {
+        origin: layer.origin ?? "local",
+        ...(layer.base !== undefined ? { base: layer.base } : {}),
+        ...(layer.archiveId !== undefined ? { archiveId: layer.archiveId } : {}),
+      },
+    }));
+    return { manifest: api.mergeManifests(instance, formatted) };
+  },
   commentOwner,
   // the core runs in this page, as WebAssembly (the local program's page too): it is given the texts of built-in files
   coreInPage: true,
@@ -1642,7 +1732,7 @@ export default {
   // (or a file of the Library by its workspace path, such as a comment file beside the netlist shown, which the source
   // shown was not given itself: comment-bar.js)
   sourceForPath: (source, full) => sourceAt(source,
-    !full.startsWith('/<pool>/') && !(source?.remote === true || source?.trust === "remote") && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
+    !full.startsWith('/<pool>/') && !isIsolatedSource(source) && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
     { name: full.split('/').pop() }),
   newWindow(session, doc) {
     return openWebWindow(() => packWindowSession(session, doc, { binary: true }));
@@ -1707,20 +1797,41 @@ export default {
    * The URL that `?url=` names in the page's address, resolved against the page; or the files of
    * the manifest that `?manifest=` names.
    */
-  initial() {
+  async initial() {
     const params = new URLSearchParams(location.search);
     if (params.has("manifest")) {
-      if (params.has("url")) return Promise.reject(new Error("The page takes ?url= or ?manifest=, not both."));
+      if (params.has("url")) throw new Error("The page takes ?url= or ?manifest=, not both.");
       const url = parseUrl(params.get("manifest"));
-      if (!url) return Promise.reject(new Error(`The page cannot open ?manifest=${params.get("manifest")}: it is not an http or https address.`));
-      return Promise.resolve(manifestSource(url));
+      if (!url) throw new Error(`The page cannot open ?manifest=${params.get("manifest")}: it is not an http or https address.`);
+      try {
+        const response = await fetch(url.href, { cache: "no-store" });
+        if (response.ok) {
+          const text = await response.text();
+          let parsed = null;
+          try { parsed = JSON.parse(text); } catch { /* fall through to standard error reporting */ }
+          if (parsed && typeof parsed === "object" && parsed.format === 3) {
+            return {
+              format3Manifest: {
+                text,
+                origin: "remote",
+                base: url.href,
+                name: url.pathname.split("/").pop() || "manifest.json",
+              },
+            };
+          }
+          if (parsed && typeof parsed === "object") return manifestSource(url, null, null, parsed);
+        }
+      } catch {
+        // Fall through to standard manifestSource error handling.
+      }
+      return manifestSource(url);
     }
     const given = params.get("url");
-    if (!given) return Promise.resolve(null);
+    if (!given) return null;
     const url = parseUrl(given);
-    if (!url) return Promise.reject(new Error(`The page cannot open ?url=${given}: it is not an http or https address.`));
+    if (!url) throw new Error(`The page cannot open ?url=${given}: it is not an http or https address.`);
     lastUrl = url.href;
-    return Promise.resolve(urlSource(url));
+    return urlSource(url);
   },
   pick(kind) {
     // the chooser is shown before anything is awaited, while the click or key that asked for it counts
@@ -2316,10 +2427,10 @@ export default {
       .map(([path, file]) => ({ path, name: path.slice(1), size: file().size, read: () => file().text() }));
     return { root, manifests, sourceFor: (path) => filesSource(all, path) };
   },
-  /** A manifest file the user chooses (File > Load Manifest): its name and text, or null. */
+  /** A manifest file the user chooses (File > Load Manifest): its name, size and text, or null. */
   async pickManifest() {
     const [file] = await chooseFiles(manifestInput);
-    return file ? { name: file.name, text: await file.text() } : null;
+    return file ? { name: file.name, size: file.size, text: await file.text() } : null;
   },
   sourceFromManifestJson,
   /** Download Manifest: the manifest of links, as a download. */

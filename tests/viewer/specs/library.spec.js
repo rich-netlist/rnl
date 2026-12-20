@@ -40,6 +40,7 @@ function fixtureFolder(files) {
 /** Choose File > Open Library Folder in the menu, as the user does, and `folder` in the chooser it shows. */
 async function chooseFolder(page, folder) {
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   await selectFolder(page, page.locator('[data-id="open-library"]'), folder);
 }
 
@@ -232,6 +233,7 @@ for (const name of ['rnl.lib.json', 'devices.rnl.lib.json', 'rnl-library.json'])
       await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
       await page.locator('[data-id="open"]').click();
       const files = await chooser;
       expect(files.isMultiple()).toBe(true);
@@ -261,6 +263,7 @@ test('Open File already advertises netlist and library suffixes before the WebAs
     await expect(page.locator('#menubar')).toBeVisible();
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await page.locator('[data-id="open"]').click();
     const files = await chooser;
     expect(files.isMultiple()).toBe(true);

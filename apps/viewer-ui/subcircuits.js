@@ -7,8 +7,10 @@ import { append, m, setAttr, setText } from "./i18n.js";
 
 import { choose } from "./dialog.js";
 import { shell } from "./shell.js";
+import { restoreBuffers, snapshotBuffers } from "./edits.js";
+import { sourcePath } from "./source-path.js";
 import { current, doc, path, setPath, viewCache } from "./state.js";
-import { showLevel, view } from "./drawing.js";
+import { showLevel, view, notice } from "./drawing.js";
 import { rootPath } from "./hierarchy.js";
 import { uncalledRoots } from "./roots.js";
 import { clearSelection, select } from "./selection.js";
@@ -17,6 +19,9 @@ import { navigate } from "./navigation.js";
 import { currentSource } from "./open.js";
 import { entrySource, fileView, sameEntry, sameSource, sourceKey } from "./visit-source.js";
 import { boundSource, unitLabel } from "./units.js";
+import { hasMountBoundTarget, mountBoundSource, rebuildActiveMount } from "./manifest-engine.js";
+import { logicalPathFromWorkspace, mountStore, normalizeLogicalPath } from "./library-mounts.js";
+import { openSubcktVersionPicker, portsDiffer } from "./library-dialogs.js";
 import { levelTree, localLevel, previewModules } from "./level-tree.js";
 import { $, span } from "./util.js";
 
@@ -73,8 +78,16 @@ export function boundOf(o) {
   if (!obj || obj.kind !== "instance" || (obj.opens !== null && obj.opens !== undefined)) return null;
   const child = doc.levels.find((l) => l.host === obj.level)?.children.find((c) => c.instance === obj.name);
   if (!child?.bound) return null;
-  const bound = { ...child.bound, name: child.master };
-  return boundSource(currentSource(), bound) ? bound : null;
+  const bound = {
+    ...child.bound,
+    name: child.master,
+    ...(Array.isArray(child.bound_candidates) && child.bound_candidates.length >= 2
+      ? { candidates: child.bound_candidates }
+      : {}),
+  };
+  const src = currentSource();
+  if (boundSource(src, bound) || hasMountBoundTarget(src, bound)) return bound;
+  return null;
 }
 
 /**
@@ -99,13 +112,15 @@ const argument = (p) => /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(f|p|n|u|m|k|meg|g|t
 
 /**
  * The parameters an instance writes, for the view of its subcircuit's own file, which is built without the
- * instance: `bind` is what that build takes, and `bound` what the page keeps of it (params.js). Nothing when the instance writes none.
+ * instance: `bind` is what that build takes, and `bound` what the page keeps of it (params.js).
+ * `targetDefinition` overrides `child.master` when descending into an aliased bound definition.
  */
-function parametersOf(obj) {
+function parametersOf(obj, targetDefinition = null) {
   const child = doc.levels.find((l) => l.host === obj.level)?.children.find((c) => c.instance === obj.name);
   if (!child?.params?.length) return {};
+  const subckt = targetDefinition || child.master;
   const params = Object.fromEntries(child.params.map((p) => [p.name, argument(p)]));
-  return { bind: { subckt: child.master, params }, bound: { subckt: child.master, via: obj.name, given: params, supplied: Object.keys(params) } };
+  return { bind: { subckt, params }, bound: { subckt, via: obj.name, given: params, supplied: Object.keys(params) } };
 }
 
 /** A path's key among the views kept: its root's title and the instances on it. */
@@ -237,16 +252,98 @@ export function descend(o, options) {
 }
 
 /**
- * Open the unit that instance `o` is bound to, as an entry of its own, on the definition bound, with the parameters of
- * the instance; the way back leads to this unit.
+ * Open the unit or Format 3 bound target that instance `o` is bound to, as an entry of its own,
+ * on the chosen definition with the parameters of the instance (passing target `definition` as `bind.subckt`).
+ * When `bound.candidates` has 2+ entries, opens the multi-version picker first.
  */
-function descendBound(o, bound, options) {
+async function descendBound(o, bound, options) {
   const obj = doc.objects[o];
+  const src = currentSource();
+  const entry = entrySource(src);
   const at = doc.levels[current].host === obj.level ? current : doc.levels.findIndex((l) => l.host === obj.level);
+
+  let chosen = bound;
+  let primaryPorts = null;
+  let remembered = false;
+  let rememberedStoreSnap = null;
+  let rememberedBufferSnap = null;
+
+  if (Array.isArray(bound.candidates) && bound.candidates.length >= 2) {
+    const mountId = entry?.mountId || null;
+    const mount = mountId ? mountStore.getMount(mountId) : null;
+    const fileIndex = obj.lines?.[0] ?? 0;
+    const fromFile = doc.files[fileIndex];
+    const fromWs = fromFile ? sourcePath(doc, fromFile).replace(/^\/?<pool>(?=\/)/, "") : null;
+    const logicalPath = mount
+      ? (fromWs ? logicalPathFromWorkspace(mount, fromWs) : null) ?? entry?.logicalPath ?? null
+      : null;
+
+    const picked = await openSubcktVersionPicker({
+      master: bound.name,
+      instanceName: obj.name,
+      candidates: bound.candidates,
+      mountId,
+      logicalPath,
+    });
+    if (!picked) return;
+    chosen = { ...picked.candidate, name: bound.name };
+    primaryPorts = picked.primaryPorts;
+    remembered = Boolean(picked.remember && mountId && logicalPath && mount);
+
+    if (remembered) {
+      rememberedStoreSnap = mountStore.snapshot();
+      rememberedBufferSnap = snapshotBuffers();
+      const toLp = (c) => ({
+        to: logicalPathFromWorkspace(mount, c.entry) ?? normalizeLogicalPath(c.entry),
+        definition: c.definition,
+        ...(c.symbol ? { symbol: logicalPathFromWorkspace(mount, c.symbol) ?? normalizeLogicalPath(c.symbol) } : {}),
+        ...(c.label ? { label: c.label } : {}),
+      });
+      mountStore.setSubcktOverride(mountId, logicalPath, bound.name, toLp(chosen), bound.candidates.map(toLp));
+    }
+  }
+
+  // Capture instance parameters (bound to chosen target's definition) before any parent rebuild.
+  const boundParams = parametersOf(obj, chosen.definition);
+  if (remembered) {
+    // Rebuild parent first; atomically roll back store & buffers and abort descent if rebuild fails.
+    let rebuilt = false;
+    try {
+      rebuilt = await rebuildActiveMount({ keepDirty: true });
+    } catch {
+      rebuilt = false;
+    }
+    if (!rebuilt) {
+      if (rememberedStoreSnap) mountStore.restore(rememberedStoreSnap);
+      if (rememberedBufferSnap) restoreBuffers(rememberedBufferSnap);
+      return false;
+    }
+  }
+
+  const activeSource = currentSource();
+  const targetSource = boundSource(activeSource, chosen) ?? await mountBoundSource(activeSource, chosen);
+  if (!targetSource) return;
+
   if (!options?.newWindow) window.dispatchEvent(new Event("viewer-navigate"));
-  const step = { title: bound.definition, via: obj.name };
-  return navigate({ source: boundSource(currentSource(), bound), path: at < 0 ? [step] : [...cutTo(at), step], selection: null, reveal: true,
-    ...parametersOf(obj) }, options);
+  const step = { title: chosen.definition, via: obj.name };
+  const route = at < 0 ? [step] : [...cutTo(at), step];
+  const res = await navigate({
+    source: targetSource,
+    path: route,
+    selection: null,
+    reveal: true,
+    ...boundParams,
+  }, options);
+
+  // Non-blocking port-mismatch warning if the opened target's actual ports differ from the primary.
+  if (primaryPorts && doc) {
+    const openedIdx = levelNamed(chosen.definition);
+    const openedPorts = openedIdx >= 0 ? doc.levels[openedIdx]?.ports : null;
+    if (openedPorts && portsDiffer(primaryPorts, openedPorts)) {
+      notice(`Port mismatch: ${chosen.definition} defines (${openedPorts.join(", ")}) instead of primary (${primaryPorts.join(", ")}).`);
+    }
+  }
+  return res;
 }
 
 /** Go back along the path to its level at `depth`. */

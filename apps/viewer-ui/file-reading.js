@@ -22,7 +22,7 @@
 
 import { MEMORY_LIMIT, ResultCache } from "./result-cache.js";
 import * as rules from "./file-results.js";
-import { isNetworkAllowed, isRemoteSource } from "./network.js";
+import { isIsolatedSource, isNetworkAllowed, isRemoteSource } from "./network.js";
 import { onlyRootOf } from "./roots.js";
 import { shell } from "./shell.js";
 import { constraintsWanted, doc as shownDoc } from "./state.js";
@@ -206,7 +206,7 @@ export async function readDocument(source, edits, progress, signal, options = {}
     if (typeof rulesVersion === "string") {
       kept().setRulesVersion(rulesVersion);
     }
-    const lib = await library(reader.entry, isRemoteSource(entry));
+    const lib = await library(reader.entry, isIsolatedSource(entry));
     const { outline, key: outlineCacheKey } = await outlineOfWithKey(reader, lib, fresh);
     // the entry's file draws nothing and its page would only open the one root: the root's file, read in its place
     const root = onlyRoot && !source.view ? onlyRootOf(outline) : null;
@@ -253,7 +253,7 @@ export async function checkFiles(source, edits, files, each, signal) {
     if (typeof rulesVersion === "string") {
       kept().setRulesVersion(rulesVersion);
     }
-    const lib = await library(reader.entry, isRemoteSource(entry));
+    const lib = await library(reader.entry, isIsolatedSource(entry));
     const outline = await outlineOf(reader, lib, false);
     for (const file of files) {
       stopped();
@@ -332,7 +332,7 @@ export async function preloadFile(source, doc, file) {
   } else if (preloading.number !== number) return "cancelled";
   const p = preloading;
   try {
-    p.lib ??= await library(p.reader.entry, isRemoteSource(source));
+    p.lib ??= await library(p.reader.entry, isIsolatedSource(source));
     p.outline ??= await outlineOf(p.reader, p.lib, false, { evict: false });
     if (preloading !== p) return "cancelled";
     const read = await readOne(p.reader, p.outline, file, p.lib, { preload: true, constraints: p.constraints });
@@ -445,7 +445,7 @@ export async function preloadEdge(source, doc, edge) {
   try {
     reader = await shell.reader(entrySource(target), undefined, { signal: controller.signal, background: true, constraints });
     if (preloadNumber !== number) return "cancelled";
-    const lib = await library(reader.entry, isRemoteSource(target));
+    const lib = await library(reader.entry, isIsolatedSource(target));
     const outline = await outlineOf(reader, lib, false, { evict: false });
     if (preloadNumber !== number) return "cancelled";
     const targetFile = edge.kind === "symbol"

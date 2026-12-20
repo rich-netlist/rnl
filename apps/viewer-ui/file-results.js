@@ -214,6 +214,9 @@ export function applyBuildContextToRequest(request, buildContext, { remote = fal
   if (typeof buildContext.auto_include === "boolean") {
     request.auto_include = buildContext.auto_include;
   }
+  if (typeof buildContext.include_std === "boolean") {
+    request.include_std = buildContext.include_std;
+  }
   for (const field of ["bindings", "leaves", ...FORMAT3_REQUEST_FIELDS]) {
     const value = buildContext[field];
     if (value === undefined) continue;

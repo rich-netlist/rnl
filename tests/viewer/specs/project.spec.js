@@ -62,6 +62,11 @@ const fixtureFolder = (files) => {
 async function choose(page, command, id, files) {
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  if (['open', 'open-url', 'open-project', 'open-library', 'load-manifest', 'load-clipboard'].includes(command)) {
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
+  } else if (['include-file', 'include-folder', 'add-path-subfolders', 'include-library'].includes(command)) {
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Add to Library' }).hover();
+  }
   await page.locator(`[data-id="${command}"]`).click();
   await (await chooser).setFiles(files);
 }
@@ -69,21 +74,25 @@ async function choose(page, command, id, files) {
 test('the File menu offers the project and manifest commands, in both languages, and no longer Download Library', async ({ page }) => {
   await start(page);
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
-  await expect(page.locator('[data-id="open-project"]')).toHaveText('Open Project...');
-  await expect(page.locator('[data-id="load-manifest"]')).toHaveText('Load Manifest...');
   await expect(page.locator('[data-id="save-project"]')).toHaveText('Download Project...');
   await expect(page.locator('[data-id="download-manifest"]')).toHaveText('Download Manifest...');
   await expect(page.locator('[data-id="download-library"]')).toHaveCount(0);
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
+  await expect(page.locator('[data-id="open-project"]')).toHaveText('Open Project...');
+  await expect(page.locator('[data-id="load-manifest"]')).toHaveText('Load Manifest...');
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.viewer.command('language-zh'));
   await page.getByRole('menuitem', { name: zhMenu('&File'), exact: true }).click();
-  await expect(page.locator('[data-id="open-project"]')).toHaveText(zhMenu('Open Projec&t...'));
-  await expect(page.locator('[data-id="load-manifest"]')).toHaveText(zhMenu('Load &Manifest...'));
   await expect(page.locator('[data-id="save-project"]')).toHaveText(zhMenu('Download Pro&ject...'));
   await expect(page.locator('[data-id="download-manifest"]')).toHaveText(zhMenu('Do&wnload Manifest...'));
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
+  await expect(page.locator('[data-id="open-project"]')).toHaveText(zhMenu('Open Projec&t...'));
+  await expect(page.locator('[data-id="load-manifest"]')).toHaveText(zhMenu('Load &Manifest...'));
   if (process.env.RNL_REVIEW_DIR && test.info().project.name === 'chromium') {
     await page.screenshot({ path: path.join(process.env.RNL_REVIEW_DIR, 'project-menu-zh.png') });
   }
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.viewer.command('language-en'));
   // without a netlist there is no project

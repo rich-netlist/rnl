@@ -533,7 +533,7 @@ function archiveText(bytes) {
   }
 }
 
-/** File > Load Manifest (web): a manifest file the user chooses, opened as `?manifest=` opens one. */
+/** File > Open > Load Manifest (web): a manifest file the user chooses; Format 3 routes through the Rust manifest engine. */
 export async function openManifest() {
   if (!shell.pickManifest || busy || modal() || isLibraryChanging() || isLoading()) return;
   busy = true;
@@ -543,6 +543,11 @@ export async function openManifest() {
     let json;
     try { json = JSON.parse(picked.text); }
     catch { throw new Error(m`${picked.name} is not JSON.`); }
+    if (json && typeof json === "object" && json.format === 3) {
+      const { openBrowserFormat3Manifest } = await import("./library-open.js");
+      await openBrowserFormat3Manifest({ name: picked.name, text: picked.text, size: picked.size ?? null, json });
+      return;
+    }
     checkManifest(json);
     const source = shell.sourceFromManifestJson(json, picked.name);
     if (await openSource(source, false)) {

@@ -1975,6 +1975,87 @@ button.pool-include-open:hover .pool-include-name { text-decoration: underline; 
 .lib-act:disabled { opacity: 0.35; cursor: default; }
 .lib-empty, .lib-warning { padding: 5px 10px 5px 26px; font-size: 11px; color: var(--muted); }
 .lib-warning { color: var(--warning); }
+
+/* Four-layer Library sidebar, Format 3 mounted libraries, drag reordering, details card, and modals */
+.lib-layer { border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.lib-layer:last-child { border-bottom: 0; }
+.lib-layer-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 10px 3px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted); user-select: none;
+}
+.lib-layer-title { flex: 1 1 auto; min-width: 0; }
+.lib-mounted[aria-current="true"] > .lib-mounted-head { box-shadow: inset 3px 0 0 var(--select); }
+.lib-mounted-head .lib-toggle { gap: 5px; overflow: hidden; }
+.lib-mounted-head .lib-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-rule-badges { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.lib-pill {
+  flex: none; display: inline-flex; align-items: center; padding: 0 5px; height: 16px;
+  border-radius: 8px; border: 1px solid var(--line); font-size: 10px; line-height: 14px;
+  color: var(--muted); background: var(--bg); white-space: nowrap;
+}
+.lib-pill-entry { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.lib-pill-override { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); }
+.lib-pill-remote { color: var(--accent); border-style: dashed; }
+.lib-rules-summary {
+  margin: 2px 10px 4px 26px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--bg); font-size: 11px; color: var(--muted);
+}
+.lib-rules-summary > summary { cursor: pointer; font-weight: 500; user-select: none; }
+.lib-rules-list { list-style: none; margin: 5px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lib-rules-list li { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10.5px; overflow-wrap: anywhere; }
+.lib-rules-list li.is-override { color: var(--warning); }
+.pool-origin-badge {
+  flex: none; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line);
+  font-size: 10px; line-height: 15px; color: var(--muted); background: var(--bg); white-space: nowrap;
+}
+.pool-origin-badge[data-origin="redirect"] { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 50%, var(--line)); }
+.pool-origin-badge[data-origin="auto-include"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.pool-origin-badge[data-origin="path"] { color: var(--fg); }
+.lib-draggable { cursor: grab; }
+.lib-draggable.dragging { opacity: 0.45; }
+.lib-draggable.drag-over-above { box-shadow: inset 0 2px 0 var(--accent); }
+.lib-draggable.drag-over-below { box-shadow: inset 0 -2px 0 var(--accent); }
+.lib-action-menu .lib-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.lib-action-menu .context-item.danger { color: var(--error); }
+
+/* Lightweight read-only details card at bottom of Library sidebar */
+.library-details {
+  flex: none; margin: 6px 8px 4px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 11px;
+}
+.library-details-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+.library-details-title { font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-details-trust {
+  flex: none; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--line);
+  font-size: 10px; color: var(--muted); background: var(--panel); white-space: nowrap;
+}
+.library-details-trust[data-trust="remote"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.library-details-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0; }
+.library-details-list dt { color: var(--muted); font-weight: 500; }
+.library-details-list dd { margin: 0; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-details-list dd.mono, .dissolve-table td.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+
+/* Format 3 modals: Dissolve, Manifest JSON editor, Include Redirect, Subckt version picker */
+.dissolve-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0; }
+.dissolve-table th, .dissolve-table td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+.dissolve-table th { color: var(--muted); background: var(--bg); font-weight: 600; }
+.manifest-json-input {
+  width: 100%; min-height: 300px; padding: 8px 10px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg);
+  font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; box-sizing: border-box;
+}
+.manifest-json-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.dialog-field-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 500; }
+.redirect-target-select {
+  width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--bg); color: var(--fg); font: inherit;
+}
+.subckt-picker-option { align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; cursor: pointer; }
+.subckt-picker-option:hover { background: var(--hover); }
+.subckt-picker-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.subckt-picker-detail { font-size: 11px; color: var(--muted); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.subckt-remember-row { margin-top: 4px; font-size: 12px; }
 .view-tabs { overflow-x: auto; flex-wrap: wrap; }
 .side-head { height: auto; min-height: 32px; flex: none; }
 .view-tabs button { flex: none; }

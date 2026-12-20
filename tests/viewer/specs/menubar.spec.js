@@ -79,7 +79,10 @@ test.describe("on the web", () => {
         title: "File",
         letter: "F",
         items: [
-          "New Window", "Open File...Ctrl+O", "Include File...", "Include Folder (with Sub-folders)...", "Include Public Package...", "Open URL...", "Open Project...", "Load Manifest...", "Load from Clipboard...Ctrl+Shift+V", "ReloadF5",
+          "New Window",
+          "Open", "Open File...Ctrl+O", "Open URL...", "Open Project...", "Load Manifest...", "Load from Clipboard...Ctrl+Shift+V",
+          "Add to Library", "Include File...", "Include Folder (with Sub-folders)...", "Include Public Package...",
+          "ReloadF5",
           "Reload Library", "Use Standard Package", "Auto Include", "Open Comment Files Directly",
           "", "Download FileCtrl+S", "Download Project...", "Download Manifest...", "Export Image", "Export SVG...", "Export PNG...",
         ],
@@ -199,17 +202,18 @@ test.describe("on the web", () => {
   });
 
   test("the menus' commands run", async ({ page, viewer }) => {
-    const choose = async (title, id) => {
+    const choose = async (title, id, sub = null) => {
       await viewer.menuTitle(title).click();
+      if (sub) await entry(page, sub).hover();
       await viewer.menuItem(id).click();
       await expect(page.locator("#menubar .menu-list:visible")).toHaveCount(0);
     };
-    await choose("File", "include-folder");
+    await choose("File", "include-folder", "Add to Library");
     expect(await viewer.calls("include")).toEqual([["folder"]]);
-    await choose("File", "open-url");
+    await choose("File", "open-url", "Open");
     expect(await viewer.calls("pick")).toEqual([["url"]]);
     await page.evaluate(() => window.fakeShell.picks.push("01-rc-lowpass"));
-    await viewer.build(() => choose("File", "open"));
+    await viewer.build(() => choose("File", "open", "Open"));
     expect(await viewer.calls("pick")).toEqual([["url"], ["file"]]);
     await expect(page.locator("#level-name")).toHaveText("01-rc-lowpass.sp");
     await viewer.build(() => choose("File", "reload"));
@@ -227,7 +231,7 @@ test.describe("on the web", () => {
     expect(await viewer.viewBox()).toBe(fitted);
 
     await page.evaluate(() => window.fakeShell.picks.push("04-hierarchy"));
-    await viewer.build(() => choose("File", "open"));
+    await viewer.build(() => choose("File", "open", "Open"));
     await viewer.click("X3");
     await choose("Edit", "descend");
     await expect(page.locator("#level-name")).toHaveText("rdiv");

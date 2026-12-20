@@ -108,6 +108,7 @@ async function reopen(page, target, third, keepReview) {
   await start(page);
   const picker = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   await page.locator('[data-id="open-project"]').click();
   await (await picker).setFiles(target);
   await ready(page, third);

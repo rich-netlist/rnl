@@ -6,6 +6,8 @@ import { m, tr } from "../i18n.js";
 // of the reading shown. What is kept, and when it holds, is the page's.
 
 import { hasSketchDrafts } from "../comment-sketch.js";
+import { physicalKeyOfBuffer } from "../edits.js";
+import { normalizePhysicalPath } from "../library-mounts.js";
 import { flushSettings, load } from "../util.js";
 import { decide, inform, modal, offer } from "../dialog.js";
 import { chooseEntry, listedText, sayListedInPart } from "../incoming.js";
@@ -13,7 +15,7 @@ import { sourcePath } from "../source-path.js";
 import { fileFormats } from "../formats.js";
 import { effectiveRulesVersion, libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
-import { isRemoteSource } from "../network.js";
+import { isIsolatedSource, isRemoteSource } from "../network.js";
 import { unitOf } from "../units.js";
 import { includeStd } from "../standard-package.js";
 import { outdatedLayouts } from "../state.js";
@@ -125,17 +127,22 @@ function include(dropped) {
 // preserving immutable trust/remote isolation and Format 3 buildContext across windows (never session network grants).
 const sessionSource = (source) => {
   if (!source) return null;
-  const remote = source.remote === true || source.trust === "remote";
+  const remote = isRemoteSource(source, { platform: "desktop" });
+  const isolated = isIsolatedSource(source, { platform: "desktop" });
   return {
     path: source.path,
     name: source.name,
-    text: source.path && !source.readonly && !remote ? undefined : source.text,
-    readonly: source.readonly || (remote ? true : undefined),
+    text: source.path && !source.readonly && !isolated ? undefined : source.text,
+    readonly: source.readonly || (isolated ? true : undefined),
     temporary: source.temporary,
     ...(remote ? { remote: true } : {}),
+    ...(isolated ? { isolated: true } : {}),
     ...(source.trust ? { trust: source.trust } : {}),
     ...(source.url ? { url: source.url } : {}),
     ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+    ...(source.manifestFormats ? { manifestFormats: source.manifestFormats } : {}),
+    ...(source.mountId ? { mountId: source.mountId } : {}),
+    ...(source.logicalPath ? { logicalPath: source.logicalPath } : {}),
     ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
     ...(source.view ? { view: source.view, entrySource: sessionSource(source.entrySource) } : {}),
   };
@@ -146,25 +153,28 @@ const circuitArgs = () => (outdatedLayouts ? { ignoreCircuit: true } : {});
 const reading = (source) => source.text === undefined ? { path: source.path } : { name: source.name, text: source.text };
 // The cache key, native reads, solve, export and edits must agree on the same package, context, and trust policy.
 function readingArgs(source, edits, standard = includeStd()) {
-  const remote = isRemoteSource(source, { platform: "desktop" });
+  const isolated = isIsolatedSource(source, { platform: "desktop" });
   const rawContext = source?.buildContext ?? null;
   const bindings = rawContext?.bindings;
   const leaves = rawContext?.leaves;
   const autoInclude = typeof rawContext?.auto_include === "boolean"
     ? rawContext.auto_include
     : load("auto-include", true) === true;
+  const includeStandard = typeof rawContext?.include_std === "boolean"
+    ? rawContext.include_std
+    : standard;
   return {
     ...reading(source),
     edits: edits || null,
-    pool: remote ? [] : pool,
+    pool: isolated ? [] : pool,
     autoInclude,
-    includeStd: standard,
-    formats: fileFormats(),
-    unit: remote ? null : unitArgs(source),
+    includeStd: includeStandard,
+    formats: { ...(source?.manifestFormats || {}), ...fileFormats() },
+    unit: isolated ? null : unitArgs(source),
     ...(bindings !== undefined ? { bindings } : {}),
     ...(leaves !== undefined ? { leaves } : {}),
     ...(rawContext ? { context: rawContext } : {}),
-    ...(remote ? { remote: true } : {}),
+    ...(isolated ? { remote: true } : {}),
     ...circuitArgs(),
   };
 }
@@ -179,38 +189,43 @@ let projectFolder = null;
 /** @type {import("../shell.js").Shell} */
 export default {
   platform: "desktop",
+  nativeCore: true,
   perFile: true,
   // a file of an earlier version of the language: the release of the old viewer, to download (old-version.js)
   oldViewer: "release",
   sourceForFile(source, document, index) {
     const f = document.files[index], path = sourcePath(document, f);
     if (path.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true };
-    if (isRemoteSource(source, { platform: "desktop" })) {
+    if (isIsolatedSource(source, { platform: "desktop" })) {
+      const remote = isRemoteSource(source, { platform: "desktop" });
       return {
         path,
         name: f.name || path.split("/").pop(),
-        remote: true,
-        trust: source.trust ?? "remote",
+        isolated: true,
+        ...(remote ? { remote: true } : {}),
+        trust: source.trust ?? (remote ? "remote" : "offline-archive"),
         readonly: true,
         ...(source.buildContext ? { buildContext: source.buildContext } : {}),
         ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
       };
     }
-    return file(path);
+    return file(source?.physicalPathOf?.(path) ?? path);
   },
   sourceForPath(source, path) {
-    if (isRemoteSource(source, { platform: "desktop" })) {
+    if (isIsolatedSource(source, { platform: "desktop" })) {
+      const remote = isRemoteSource(source, { platform: "desktop" });
       return {
         path,
         name: path.split("/").pop(),
-        remote: true,
-        trust: source.trust ?? "remote",
+        isolated: true,
+        ...(remote ? { remote: true } : {}),
+        trust: source.trust ?? (remote ? "remote" : "offline-archive"),
         readonly: true,
         ...(source.buildContext ? { buildContext: source.buildContext } : {}),
         ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
       };
     }
-    return file(path);
+    return file(source?.physicalPathOf?.(path) ?? path);
   },
   // the menu bar as the page plans it, in the language shown (native-menu.js): the app only draws it
   setMenu: (plan) => invoke("set_menu", { plan }),
@@ -268,11 +283,11 @@ export default {
   initialSession: () => invoke("initial_session"),
   newWindow: async (session) => {
     await flushSettings();
-    const remoteEntry = isRemoteSource(session.entry, { platform: "desktop" });
+    const isolatedEntry = isIsolatedSource(session.entry, { platform: "desktop" });
     return invoke("new_window", { session: { ...session,
       entry: sessionSource(session.entry),
       path: session.path.map(step => ({ ...step, entry: sessionSource(step.entry) })),
-      pool: remoteEntry ? [] : session.pool.map((item) => ({ path: item.path, name: item.name, source: sessionSource(item.source) ?? { path: item.path, name: item.source.name } })),
+      pool: isolatedEntry ? [] : session.pool.map((item) => ({ path: item.path, name: item.name, source: sessionSource(item.source) ?? { path: item.path, name: item.source.name } })),
     } });
   },
   setEnabled: (id, enabled) => menuState(`enabled:${id}`, ["set_command_enabled", { id, enabled }]),
@@ -354,6 +369,7 @@ export default {
     const rulesVersion = source?.rulesVersion ?? await effectiveRulesVersion({
       ...(args.context ?? {}),
       pool: explicitPool,
+      paths: args.remote ? [] : load("search-paths", []),
       bindings: args.bindings ?? args.unit?.bindings ?? null,
       leaves: args.leaves ?? args.unit?.leaves ?? null,
       formats: args.formats,
@@ -499,11 +515,26 @@ export default {
   },
   // decision 0011: the files changed, written where they were read, and the netlist saved as another file
   // a file that is not what was read, because another program changed it, is not written: its name comes back
-  save: (source, files, overwrite, encoding) =>
-    invoke("save_files", { entry: source.path, files, overwrite: overwrite === true, encoding }).then((saved) => {
-      if (saved.readOnly) return { readOnly: true };
-      return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
-    }),
+  async save(source, files, overwrite, encoding) {
+    const entry = source?.diskPath || source?.path;
+    const mapped = source?.physicalPathOf
+      ? files.map((f) => {
+          const disk = source.physicalPathOf(f.path);
+          if (!disk) throw new Error(`${f.name} is not backed by a writable local file.`);
+          const bufKey = physicalKeyOfBuffer(f.path);
+          if (bufKey && bufKey.startsWith("local:")) {
+            const targetKey = `local:${normalizePhysicalPath(disk)}`;
+            if (bufKey !== targetKey) {
+              throw new Error(`${f.name} no longer matches its original physical file and was not saved.`);
+            }
+          }
+          return { ...f, path: disk };
+        })
+      : files;
+    const saved = await invoke("save_files", { entry, files: mapped, overwrite: overwrite === true, encoding });
+    if (saved.readOnly) return { readOnly: true };
+    return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
+  },
   // Called only for a save that needs the implicit dependency. Use its entry snapshot,
   // not the currently viewed include or the preference at the end of the asynchronous save.
   async prepareSave({ source, file, edits }) {
@@ -522,10 +553,18 @@ export default {
   },
   commentFile: (source, dialect) => invoke("comment_file", { source, dialect }).catch((e) => { throw editError(e); }),
   // a new comment file beside the netlist shown (comment-files.js), never over a file there
-  createFile: (_source, path, text) => invoke("create_comment_file", { path, text }).catch((e) => { throw new Error(String(e)); }),
+  createFile: (source, path, text) => {
+    const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+    if (!physical) return Promise.reject(new Error("This file is not backed by a writable local folder."));
+    return invoke("create_comment_file", { path: physical, text }).catch((e) => { throw new Error(String(e)); });
+  },
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
-  commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
+  commentNames: (source, path) => {
+    const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+    if (!physical) return Promise.resolve({ names: [], caseless: false });
+    return invoke("comment_names", { dir: physical.slice(0, physical.lastIndexOf("/")) || "/" });
+  },
   async commentTargets(path, text, format) {
     const outline = await invoke("project_outline", {
       entry: path, workspace: { files: { [path]: text } }, formats: format ? { [path]: format } : {}, includeStd: null,
@@ -538,14 +577,20 @@ export default {
       formats: read.formats, includeStd,
     });
   },
-  confirmCommentFile: (_source, candidate, netlist, format) => invoke("confirm_comment_file", { candidate, source: netlist, format: format ?? null }),
+  confirmCommentFile: (source, candidate, netlist, format) => {
+    const physicalNetlist = source?.physicalPathOf ? source.physicalPathOf(netlist) : netlist;
+    const physicalCandidate = source?.physicalPathOf ? source.physicalPathOf(candidate) : candidate;
+    if (!physicalNetlist || !physicalCandidate) return Promise.resolve(false);
+    return invoke("confirm_comment_file", { candidate: physicalCandidate, source: physicalNetlist, format: format ?? null });
+  },
   async saveAs(source, saved, encoding, { newOnly = false } = {}) {
     const to = newOnly ? null : choice.take();
+    const baseEntry = source?.diskPath || source?.path || null;
     if (to === null) {
-      return file(await invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding, newOnly }));
+      return file(await invoke("save_file_as", { entry: baseEntry, name: saved.name, text: saved.text, encoding, newOnly }));
     }
     return file(await agentWrite((overwrite) =>
-      invoke("agent_save_as", { source: source.path || null, to, text: saved.text, encoding, overwrite })));
+      invoke("agent_save_as", { source: baseEntry, to, text: saved.text, encoding, overwrite })));
   },
   setDirty(dirty) {
     dirtyFiles = dirty;

@@ -25,8 +25,9 @@ import { offer } from "../dialog.js";
 import { sayListedInPart } from "../incoming.js";
 import { sourcePath } from "../source-path.js";
 import { doc } from "../state.js";
-import { dirtyPaths, unappliedPaths } from "../edits.js";
-import { isRemoteSource } from "../network.js";
+import { dirtyPaths, physicalKeyOfBuffer, unappliedPaths } from "../edits.js";
+import { normalizePhysicalPath } from "../library-mounts.js";
+import { isIsolatedSource, isRemoteSource } from "../network.js";
 
 /**
  * The transport of a shell to the program of its machine.
@@ -245,7 +246,7 @@ export async function machineShell(machine) {
     ...(machine.newWindow ? {
       async newWindow(visit) {
         const packed = await packWindowSession(visit, null, { machine: true, limit: session.windowLimit });
-        return machine.newWindow(packed, visit.entry?.machineFile && !visit.entry.readonly && !isRemoteSource(visit.entry) ? visit.entry.path : undefined);
+        return machine.newWindow(packed, visit.entry?.machineFile && !visit.entry.readonly && !isIsolatedSource(visit.entry) ? visit.entry.path : undefined);
       },
     } : {}),
     /**
@@ -258,16 +259,16 @@ export async function machineShell(machine) {
       const session = await web.initialSession();
       if (!session) return null;
       const fromMachine = (source) => {
-        if (!source || source.temporary || isRemoteSource(source) || !onMachine(source.path)) return source;
+        if (!source || source.temporary || isIsolatedSource(source) || !onMachine(source.path)) return source;
         const read = machineSource(source.path);
         return source.view ? { ...read, entrySource: read, view: source.view } : read;
       };
       session.entry = fromMachine(session.entry);
       session.path = session.path.map((step) => ({ ...step, entry: fromMachine(step.entry) }));
-      const remoteEntry = isRemoteSource(session.entry);
-      session.pool = remoteEntry
+      const isolatedEntry = isIsolatedSource(session.entry);
+      session.pool = isolatedEntry
         ? []
-        : session.pool.map((item) => (!isRemoteSource(item.source) && onMachine(item.path) ? { ...item, ...web.poolItem(machineSource(item.path)) } : item));
+        : session.pool.map((item) => (!isIsolatedSource(item.source) && onMachine(item.path) ? { ...item, ...web.poolItem(machineSource(item.path)) } : item));
       return session;
     },
     /** The chooser of the machine's files. */
@@ -334,20 +335,40 @@ export async function machineShell(machine) {
       return listed.files.map((path) => web.poolItem(machineSource(path)));
     },
     // another file of the document, opened from the Library, a diagnostic or an include: read from the machine too,
-    // except for remote sources which must never fall back to local disk readers.
+    // except for trust-isolated sources which must never fall back to local disk readers.
     sourceForFile(source, document, index) {
-      if (isRemoteSource(source)) return web.sourceForFile(source, document, index);
+      if (isIsolatedSource(source)) return web.sourceForFile(source, document, index);
       const full = sourcePath(document, document.files[index]);
-      return onMachine(full) ? machineSource(full) : web.sourceForFile(source, document, index);
+      const physical = source?.physicalPathOf ? source.physicalPathOf(full) : full;
+      return physical && onMachine(physical) ? machineSource(physical) : web.sourceForFile(source, document, index);
     },
-    sourceForPath: (source, full) => (!isRemoteSource(source) && onMachine(full) ? machineSource(full) : web.sourceForPath(source, full)),
+    sourceForPath: (source, full) => {
+      if (isIsolatedSource(source)) return web.sourceForPath(source, full);
+      const physical = source?.physicalPathOf ? source.physicalPathOf(full) : full;
+      return physical && onMachine(physical) ? machineSource(physical) : web.sourceForPath(source, full);
+    },
     /** Write the files where they were read from, as the desktop does (decision 0011): asked about one that changed on disk. */
     async save(source, files, overwrite, encoding) {
+      const entry = source?.diskPath || source?.path || files[0].path;
+      const mapped = files.map(({ path, name, text, read, copy_if_read_only }) => {
+        const disk = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+        if (!disk) throw new Error(`${name} is not backed by a writable local file.`);
+        if (source?.physicalPathOf) {
+          const bufKey = physicalKeyOfBuffer(path);
+          if (bufKey && bufKey.startsWith("local:")) {
+            const targetKey = `local:${normalizePhysicalPath(disk)}`;
+            if (bufKey !== targetKey) {
+              throw new Error(`${name} no longer matches its original physical file and was not saved.`);
+            }
+          }
+        }
+        return { path: disk, name, text, read, copy_if_read_only };
+      });
       const saved = await api("api/save", {
         method: "POST",
         body: {
-          entry: source?.path ?? files[0].path,
-          files: files.map(({ path, name, text, read, copy_if_read_only }) => ({ path, name, text, read, copy_if_read_only })),
+          entry,
+          files: mapped,
           overwrite: overwrite === true,
           encoding: encoding ?? "preserve",
         },
@@ -367,7 +388,8 @@ export async function machineShell(machine) {
       const chosen = await (newOnly ? machine.choose({ ...options, remember, purpose: "comment-copy" }) : choose(options));
       if (!chosen) return null;
       if (newOnly && !session.nativeSaveTarget) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
-      const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
+      const baseSource = source?.diskPath || source?.path;
+      const body = { source: onMachine(baseSource) ? baseSource : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
         ...(newOnly ? { newOnly: true } : {}) };
       let written = await api("api/save-as", { method: "POST", body });
       if (written.exists) {
@@ -504,19 +526,29 @@ export async function machineShell(machine) {
     },
     // the comment files beside a netlist read from the machine (comment-files.js): the names of its folder, in a folder the
     // program allows only, and the core's answer on disk; a netlist the page was given is looked at as the web page does
-    commentNames: (source, path) =>
-      machineFiles.has(path)
-        ? api(`api/comment-names?${new URLSearchParams({ dir: path.slice(0, path.lastIndexOf("/")) || "/" })}`)
-        : shared.commentNames(source, path),
-    confirmCommentFile: async (source, candidate, netlist, format) =>
-      machineFiles.has(netlist)
-        ? (await api("api/comment-file", { method: "POST", body: { candidate, source: netlist, format: format ?? null } })).confirmed === true
-        : shared.confirmCommentFile(source, candidate, netlist, format),
+    commentNames: (source, path) => {
+      const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+      if (!physical) return Promise.resolve({ names: [], caseless: false });
+      return (machineFiles.has(physical) || onMachine(physical))
+        ? api(`api/comment-names?${new URLSearchParams({ dir: physical.slice(0, physical.lastIndexOf("/")) || "/" })}`)
+        : shared.commentNames(source, path);
+    },
+    confirmCommentFile: async (source, candidate, netlist, format) => {
+      const physicalNetlist = source?.physicalPathOf ? source.physicalPathOf(netlist) : netlist;
+      const physicalCandidate = source?.physicalPathOf ? source.physicalPathOf(candidate) : candidate;
+      if (!physicalNetlist || !physicalCandidate) return false;
+      return (machineFiles.has(physicalNetlist) || onMachine(physicalNetlist))
+        ? (await api("api/comment-file", { method: "POST", body: { candidate: physicalCandidate, source: physicalNetlist, format: format ?? null } })).confirmed === true
+        : shared.confirmCommentFile(source, candidate, netlist, format);
+    },
     // a new comment file beside a netlist read from the machine (comment-files.js), in a folder the program allows, never
     // over a file there; beside a netlist the page was given, as the web page makes one
     createFile: async (source, path, text) => {
-      if (!machineFiles.has(source?.path)) return shared.createFile(source, path, text);
-      await api("api/create", { method: "POST", body: { path, text } });
+      const base = source?.diskPath || source?.path;
+      const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+      if (!physical) throw new Error("This file is not backed by a writable local folder.");
+      if (!machineFiles.has(base) && !onMachine(base)) return shared.createFile(source, path, text);
+      await api("api/create", { method: "POST", body: { path: physical, text } });
     },
     /**
      * What changed on disk since the version `since` (disk-changes.js): the program looks at the files the page read. The

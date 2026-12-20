@@ -11,6 +11,7 @@ import { setCheck, setEnabled } from "./commands.js";
 import { editKey } from "./editor-keys.js";
 import { decide, inform, modal } from "./dialog.js";
 import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
+import { invalidateCachedContent } from "./file-reading.js";
 import { entrySource } from "./visit-source.js";
 import { includeStd } from "./standard-package.js";
 import { isPlainFile } from "./formats.js";
@@ -334,6 +335,24 @@ export async function prepareSaveFromHost(entry, files, { saveAs = false } = {})
 // not-yet-applied edit stays unapplied. Never rebuild over an active solve preview.
 async function acceptSave(files, writtenToSource, leaving = false) {
   const applied = edits.markSaved(files, writtenToSource);
+  if (writtenToSource) {
+    const active = entrySource(currentSource());
+    for (const saved of files) {
+      const pk = edits.physicalKeyOfBuffer(saved.path) ?? active?.physicalKeyOf?.(saved.path) ?? null;
+      if (pk) invalidateCachedContent(pk);
+      if (active?.buildContext?.files && typeof saved.text === "string") {
+        const fullWs = doc?.path ? sourcePath(doc, { path: saved.path }).replace(/^\/?<pool>(?=\/)/, "") : saved.path;
+        if (Object.hasOwn(active.buildContext.files, fullWs)) {
+          active.buildContext.files[fullWs] = saved.text;
+        }
+        if (pk && typeof active.physicalKeyOf === "function") {
+          for (const ws of Object.keys(active.buildContext.files)) {
+            if (active.physicalKeyOf(ws) === pk) active.buildContext.files[ws] = saved.text;
+          }
+        }
+      }
+    }
+  }
   for (const { path, before } of files) {
     const e = editors.get(path);
     if (before === undefined || !e || e.area.value === edits.textOf(path)) continue;

@@ -122,6 +122,7 @@ test("Ctrl+Shift+V loads from the clipboard, as File's item does", async ({ page
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await viewer.menuTitle("File").click();
+  await page.locator("#menubar .menu-item.opens", { hasText: "Open" }).hover();
   await viewer.menuItem("load-clipboard").click();
   await expect(dialog(page).locator(".clip-preview")).toHaveText("* keys\nR1 a b 1k");
 });
