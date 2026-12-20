@@ -2071,7 +2071,7 @@ test("Save Solved Copy As saves the solve the program kept into a folder the use
   await dialog.getByRole("button", { name: "Choose" }).click();
   await expect.poll(() => existsSync(join(work, "proj", "out", "top.sp"))).toBe(true);
   expect(readFileSync(join(work, "proj", "out", "top.sp"), "utf8")).toContain("A top level");
-  expect(existsSync(join(work, "proj", "out", "extra.inc"))).toBe(true);
+  await expect.poll(() => existsSync(join(work, "proj", "out", "extra.inc"))).toBe(true);
   // the files read are as they were
   expect(readFileSync(join(work, "proj", "sim", "extra.inc"), "utf8")).toBe("* beside\n");
 });
