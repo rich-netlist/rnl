@@ -48,7 +48,7 @@ pub enum FetchErrorKind {
     /// Server reported the resource does not exist (HTTP 404 or 410).
     NotFound,
     /// Local security policy denied the request (network disabled, SSRF blocked, disallowed scheme
-    /// or redirect, or authorization callback refused).
+    /// or redirect).
     NetworkDenied,
     /// Caller is running in explicit offline mode (`--offline` or offline archive).
     Offline,
@@ -364,7 +364,11 @@ pub(crate) fn resolve_redirect_url(current: &ParsedUrl, location: &str) -> Resul
     if loc.is_empty() {
         return Err(FetchError::new(FetchErrorKind::FetchFailed, loc, "empty redirect Location header"));
     }
-    if loc.contains("://") {
+    if loc.starts_with('?') {
+        let path = current.target.split('?').next().unwrap_or("/");
+        return Ok(format!("{}://{}{path}{loc}", current.scheme, current.host_header));
+    }
+    if loc.split(['?', '#']).next().is_some_and(|path| path.contains("://")) {
         return Ok(loc.to_string());
     }
     if let Some(rest) = loc.strip_prefix("//") {
@@ -708,7 +712,11 @@ impl Fetcher {
             .map_err(|e| FetchError::new(FetchErrorKind::FetchFailed, url, e.to_string()))?;
         let response = loop {
             match rx.recv_timeout(self.remaining(url, deadline)?) {
-                Ok(result) => break result?,
+                Ok(result) => {
+                    // Cancellation or the total deadline can race an OS error.
+                    self.remaining(url, deadline)?;
+                    break result?;
+                }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(FetchError::new(FetchErrorKind::FetchFailed, url, "download worker stopped"))
@@ -774,4 +782,23 @@ pub fn is_http_url(s: &str) -> bool {
     [b"http://".as_slice(), b"https://"]
         .iter()
         .any(|prefix| bytes.get(..prefix.len()).is_some_and(|b| b.eq_ignore_ascii_case(prefix)))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn redirect_replaces_only_the_specified_url_parts() {
+        let current = super::parse_url("https://example.org:8443/lib/top.sp?v=1").unwrap();
+        for (location, target) in [
+            ("?v=2", "/lib/top.sp?v=2"),
+            ("?next=https://example.org", "/lib/top.sp?next=https://example.org"),
+            ("sub/cell.sp", "/lib/sub/cell.sp"),
+            ("/cell.sp", "/cell.sp"),
+        ] {
+            assert_eq!(
+                super::resolve_redirect_url(&current, location).unwrap(),
+                format!("https://example.org:8443{target}")
+            );
+        }
+    }
 }

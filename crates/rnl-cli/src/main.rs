@@ -944,6 +944,7 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
     if !args.manifests.is_empty() {
         let positional_entry = (!args.file.as_os_str().is_empty()).then(|| args.file.to_string_lossy());
         let loaded = manifest_input::load_manifests(&manifest_input::LoadParams {
+            catalog: args.command == "catalog",
             specs: &args.manifests,
             entry_arg: args.entry.as_deref(),
             positional_entry: positional_entry.as_deref(),

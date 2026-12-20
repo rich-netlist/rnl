@@ -359,6 +359,9 @@ order. Each physical path retains its declaring directory or archive. A project 
 opens showing a different file. Use `--entry` for a logical path or a Format 2 unit ID.
 For the entry, `--format PATH=NAME` wins over `--dialect`, then the manifest format,
 then detection. A setting for one file does not select the format of its includes.
+A manifest's `format: "rnl"` selects the parser. Use `--format PATH=rnl` to register
+a package explicitly ahead of the search paths. A package-only manifest needs no
+entry for `rnl catalog --manifest packages.json`.
 
 After redirects and relative lookup, a bare include searches the file's paths, the
 ordered pool, the manifest paths and then eligible global paths. Package searches use
@@ -380,6 +383,10 @@ the local search paths of another manifest. `--confine` limits disk reads for
 `check`, `dump`, `view` and `preview`. Use `solve -o DIR` for remote and archive
 sources. The command checks output destinations together, including unchanged
 dependencies and local sibling comments requested with `--with-comments`.
+If the logical filename differs from the physical filename, the command refuses to
+copy a companion comment that could still reference the old name. Keep the same
+filename or omit `--with-comments`. In-place solving also refuses files shared by
+multiple source paths, including hard links.
 
 ## Search paths
 

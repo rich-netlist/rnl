@@ -170,8 +170,8 @@ pub fn merge_patch_value(
         merge_config(&mut next.config, cfg_val)?;
     }
 
-    // Merging a native F3 patch into a legacy compat manifest transitions compat to NativeFormat3
-    // unless it was already NativeFormat3 (format-specific F1/F2 flags remain only on untouched legacy loads).
+    // A patched project follows native merge rules. Format 2 keeps its unit
+    // table, including uses and symbols checked by validate_manifest below.
     if matches!(next.compat, CompatMode::Format1 { .. }) {
         next.compat = CompatMode::NativeFormat3;
     }

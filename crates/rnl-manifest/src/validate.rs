@@ -277,6 +277,39 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
         }
     }
 
+    // A patch can remove a non-entry file still named by a Format 2
+    // context. Validate the retained contexts before committing the merge.
+    if let CompatMode::Format2 { units, entry_unit_ids } = &manifest.compat {
+        for id in entry_unit_ids {
+            if !units.contains_key(id) {
+                return Err(ManifestError::reference(format!("Unknown entry unit {id:?}.")));
+            }
+        }
+        for (id, unit) in units.iter() {
+            let check = |path: &str| {
+                if !manifest.files.contains_key(path) {
+                    return Err(ManifestError::reference(format!("Unit {id:?} refers to missing file {path:?}."))
+                        .with_file(path));
+                }
+                Ok(())
+            };
+            check(&unit.logical_path)?;
+            if let Some(symbol) = &unit.symbol {
+                check(symbol)?;
+            }
+            for binding in &unit.uses {
+                let target = &binding.target_unit_id;
+                if units.get(target).is_none_or(|other| other.logical_path != binding.target_logical_path) {
+                    return Err(ManifestError::reference(format!("Unit {id:?} has an invalid binding to {target:?}.")));
+                }
+                check(&binding.target_logical_path)?;
+                if let Some(symbol) = &binding.symbol {
+                    check(symbol)?;
+                }
+            }
+        }
+    }
+
     // Pool entries must exist in files and have no duplicates.
     let mut seen_pool = HashSet::with_capacity(manifest.pool.len());
     for p in &manifest.pool {

@@ -736,3 +736,25 @@ fn display_order_supports_numeric_keys_without_changing_rules_fingerprint() {
     let fp3 = effective_rules_fingerprint(&mount, &m, &overrides);
     assert_ne!(fp3, fp2);
 }
+
+#[test]
+fn a_patch_cannot_orphan_retained_unit_contexts() {
+    let opts = ParseOptions::local_user("/root");
+    let base = parse_manifest_value(
+        &json!({
+            "format":2,"entries":["main"],"units":{
+                "main":{"dir":"a","entry":"top.sp","definitions":[],"uses":{"AMP":"amp"}},
+                "amp":{"dir":"b","entry":"cell.sp","definitions":["AMP"],"symbol":"sym.rnl"},
+                "extra":{"dir":"c","entry":"other.sp","definitions":[]}
+            }
+        }),
+        &opts,
+    )
+    .unwrap();
+    for key in ["c/other.sp", "b/cell.sp", "sym.rnl"] {
+        let patch = json!({"format":3,"files":{(key):null}});
+        let error = merge_patch_str(&base, &patch.to_string(), &opts).unwrap_err();
+        assert!(error.to_string().contains(key), "{error}");
+        assert!(base.files.contains_key(key));
+    }
+}

@@ -53,6 +53,9 @@ impl Provider for LoadingProvider<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.inner.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.inner.registers_package(path)
+    }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.inner.allows_reference(from, to)
     }

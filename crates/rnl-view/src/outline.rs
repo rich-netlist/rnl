@@ -9,7 +9,7 @@ use rnl_runtime::host::{dialect_key, file_name, package, HostDocument, LevelKind
 use rnl_runtime::interp::unit::{header_packages, is_package_ref_named, is_read_version, package_refs, PackageRef};
 use rnl_runtime::numbering::{hex, sha256};
 use rnl_runtime::records::{package_lines, scan_run};
-use rnl_runtime::source::{dirname, join, normalize, relative_to, Provider};
+use rnl_runtime::source::{dirname, normalize, relative_path, relative_to, Provider};
 use rnl_runtime::syntax::{parse_record_head, Value};
 use serde::Serialize;
 
@@ -313,7 +313,7 @@ pub(crate) fn read_named_packages(doc: &HostDocument, versions: &[Option<String>
             normalize(&redir.replace('\\', "/"))
         } else if let Some(path) = &package.path {
             let dir = files.base_dir(&from).unwrap_or_else(|| dirname(&from));
-            join(&dir, path)
+            relative_path(files, &from, &dir, path)
         } else {
             continue;
         };

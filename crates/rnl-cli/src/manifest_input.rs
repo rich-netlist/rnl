@@ -66,6 +66,7 @@ pub(crate) struct LoadedManifest {
 
 /// Parameters controlling manifest loading from CLI flags.
 pub(crate) struct LoadParams<'a> {
+    pub catalog: bool,
     pub specs: &'a [String],
     pub entry_arg: Option<&'a str>,
     pub positional_entry: Option<&'a str>,
@@ -215,7 +216,19 @@ pub(crate) fn load_manifests(params: &LoadParams<'_>) -> Result<LoadedManifest, 
 
     // Resolve the entry logical path (and Format 2 unit id when applicable).
     let requested = params.entry_arg.or(params.positional_entry);
-    let (entry, active_unit_id) = select_entry(&manifest, requested)?;
+    let (entry, active_unit_id, entry_trust) = if params.catalog && requested.is_none() && manifest.entries.is_empty() {
+        (String::new(), None, manifest.trust)
+    } else {
+        let (entry, unit) = select_entry(&manifest, requested)?;
+        let trust = manifest
+            .files
+            .get(&entry)
+            .ok_or_else(|| {
+                Said::new(codes::CLI_MANIFEST_INVALID, format!("entry {entry:?} is not among the manifest files"))
+            })?
+            .trust;
+        (entry, unit, trust)
+    };
 
     // Build effective formats (manifest defaults overridden by explicit CLI --format flags).
     let mut formats = BTreeMap::new();
@@ -227,7 +240,11 @@ pub(crate) fn load_manifests(params: &LoadParams<'_>) -> Result<LoadedManifest, 
     if params.cli_dialect.is_some() {
         formats.remove(&entry);
     }
+    let mut registered = HashSet::new();
     for (path, fmt) in params.cli_formats {
+        if fmt == rnl_runtime::host::package::NAME {
+            registered.insert(normalize(&path.replace('\\', "/")));
+        }
         formats.insert(normalize(&path.replace('\\', "/")), fmt.clone());
     }
 
@@ -258,7 +275,6 @@ pub(crate) fn load_manifests(params: &LoadParams<'_>) -> Result<LoadedManifest, 
             .map_err(|e| Said::new(codes::CLI_CANNOT_RESOLVE_PATH, format!("--confine {}: {e}", root.display())))?;
     }
 
-    let entry_trust = manifest.files.get(&entry).expect("validated entry").trust;
     let provider = Box::new(ManifestProvider::new(
         manifest,
         entry_trust,
@@ -270,6 +286,8 @@ pub(crate) fn load_manifests(params: &LoadParams<'_>) -> Result<LoadedManifest, 
         cli_fs,
         auto_include,
         formats.clone(),
+        registered,
+        matches!(format1.as_ref().map(|f| &f.compat), Some(CompatMode::Format1 { external_cross_search: true, .. })),
     ));
 
     // Format 1 requires full upfront reading and SHA-256 + size verification before opening (§5, §8).
@@ -405,6 +423,8 @@ struct Origins {
 }
 impl Origins {
     fn record(&mut self, manifest: &Manifest, patch: &serde_json::Value, opts: &ParseOptions) {
+        self.roots.retain(|path, _| manifest.files.contains_key(path));
+        self.bases.retain(|path, _| manifest.files.contains_key(path));
         for (path, entry) in manifest.files.iter() {
             let change = &patch["files"][path];
             if !self.roots.contains_key(path) || ["src", "text", "member"].iter().any(|k| change.get(*k).is_some()) {
@@ -426,6 +446,19 @@ impl Origins {
     }
 }
 
+// Holding every source open would exceed typical descriptor limits
+// for large projects on Unix. The metadata already carries the ID.
+#[cfg(unix)]
+fn identity(p: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(p)?;
+    Ok((meta.dev(), meta.ino()))
+}
+#[cfg(not(unix))]
+fn identity(p: &Path) -> std::io::Result<same_file::Handle> {
+    same_file::Handle::from_path(p)
+}
+
 pub(crate) struct OutputPlan {
     writes: Vec<PathBuf>,
     copies: Vec<(PathBuf, Vec<u8>)>,
@@ -444,6 +477,8 @@ fn output_error(path: &Path, why: &str) -> Said {
 pub(crate) struct ManifestProvider {
     manifest: Manifest,
     entry_trust: TrustOrigin,
+    registered: HashSet<String>,
+    external_cross_search: bool,
     mount_id: MountId,
     overrides: SessionOverrides,
     archives: Vec<Arc<ZipArchive>>,
@@ -489,6 +524,8 @@ impl ManifestProvider {
         cli_fs: FsProvider,
         auto_include: bool,
         formats: BTreeMap<String, String>,
+        registered: HashSet<String>,
+        external_cross_search: bool,
     ) -> Self {
         let mut local_file_keys = HashMap::new();
         for (logical, entry) in manifest.files.iter() {
@@ -503,6 +540,8 @@ impl ManifestProvider {
         Self {
             manifest,
             entry_trust,
+            registered,
+            external_cross_search,
             mount_id: MountId::session(),
             overrides: SessionOverrides::new(),
             archives,
@@ -701,17 +740,6 @@ impl ManifestProvider {
             self.entry_trust
         }
     }
-    // A declared logical alias may override the default directory, but two
-    // different local roots can each contain the same relative path.
-    fn same_root(&self, from: &str, to: &str) -> bool {
-        let Some(target) = self.origins.roots.get(to) else { return true };
-        if let Some(base) = self.origins.bases.get(from) {
-            if let Some(dir) = self.manifest.files.get(from).and_then(|f| f.base_dir.as_deref()) {
-                return join(target, base) == dir;
-            }
-        }
-        self.origins.roots.get(from).is_none_or(|root| root == target)
-    }
     fn visible(&self, from: &str, to: &str) -> bool {
         let trust = self.trust(from);
         trust.allows_local_disk() || self.manifest.files.get(to).is_some_and(|file| file.trust == trust)
@@ -771,12 +799,32 @@ impl ManifestProvider {
     /// Verify whether `solve --in-place` is allowed for `written_logical_paths`, returning the mapped
     /// physical destination paths or a `CLI_IN_PLACE_FORBIDDEN` error.
     pub(crate) fn resolve_in_place_targets(&self, written_logical_paths: &[String]) -> Result<Vec<PathBuf>, Said> {
-        // Count how many distinct logical manifest files point to each physical file.
-        let mut phys_counts: HashMap<String, Vec<String>> = HashMap::new();
-        for (logical, entry) in self.manifest.files.iter() {
-            if let Some(PhysicalSource::Local { path }) = &entry.anchored_source {
-                let key = Self::physical_identity_key(Path::new(path));
-                phys_counts.entry(key).or_default().push(logical.to_string());
+        // Different names can denote the same file even after canonicalization.
+        // Remember both the namespace key and the OS identity before any write.
+        let mut names = HashMap::new();
+        let mut physical = HashMap::new();
+        let mut shared = HashSet::new();
+        let mut seen_ids = HashSet::new();
+        let disk = self.authorized_disk_paths.borrow();
+        for logical in self.manifest.files.keys().chain(disk.keys().map(String::as_str)) {
+            let Some(path) = self.physical_local_path(logical) else { continue };
+            let key = Self::physical_identity_key(&path);
+            if let Some(previous) = names.insert(key, logical) {
+                shared.extend([previous, logical]);
+            }
+            match identity(&path) {
+                Ok(id) => {
+                    if let Some(previous) = physical.insert(id, logical) {
+                        shared.extend([previous, logical]);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    return Err(Said::new(
+                        codes::CLI_IN_PLACE_FORBIDDEN,
+                        format!("--in-place cannot verify {}: {err}", path.display()),
+                    ))
+                }
             }
         }
 
@@ -785,37 +833,15 @@ impl ManifestProvider {
         let mut seen_dest: HashSet<String> = HashSet::new();
         for logical in written_logical_paths {
             let norm = normalize(&logical.replace('\\', "/"));
-            if let Some(entry) = self.manifest.files.get(&norm) {
+            if shared.contains(norm.as_str()) {
+                let reason = format!(
+                    "--in-place cannot overwrite {logical} shared by multiple manifest entries; use -o DIR instead"
+                );
+                return Err(Said::new(codes::CLI_IN_PLACE_FORBIDDEN, reason));
+            }
+            let p = if let Some(entry) = self.manifest.files.get(&norm) {
                 match &entry.anchored_source {
-                    Some(PhysicalSource::Local { path }) if entry.trust.allows_local_disk() => {
-                        let p = PathBuf::from(path);
-                        if let Err(reason) = check_confine(self.confine.as_deref(), &p) {
-                            return Err(Said::new(
-                                codes::CLI_IN_PLACE_FORBIDDEN,
-                                format!("--in-place refused for {logical}: {reason}"),
-                            ));
-                        }
-                        let key = Self::physical_identity_key(&p);
-                        if let Some(sharers) = phys_counts.get(&key) {
-                            if sharers.len() > 1 {
-                                return Err(Said::new(
-                                    codes::CLI_IN_PLACE_FORBIDDEN,
-                                    format!(
-                                        "--in-place cannot overwrite {} because it is shared by multiple manifest entries ({}); use -o DIR instead",
-                                        p.display(),
-                                        sharers.join(", ")
-                                    ),
-                                ));
-                            }
-                        }
-                        if !seen_dest.insert(key) {
-                            return Err(Said::new(
-                                codes::CLI_IN_PLACE_FORBIDDEN,
-                                format!("--in-place would write {} more than once; use -o DIR instead", p.display()),
-                            ));
-                        }
-                        out.push(p);
-                    }
+                    Some(PhysicalSource::Local { path }) if entry.trust.allows_local_disk() => PathBuf::from(path),
                     Some(PhysicalSource::Remote { url }) => {
                         return Err(Said::new(
                             codes::CLI_IN_PLACE_FORBIDDEN,
@@ -837,27 +863,27 @@ impl ManifestProvider {
                         ));
                     }
                 }
-            } else if let Some(p) = self.physical_local_path(&norm) {
-                if let Err(reason) = check_confine(self.confine.as_deref(), &p) {
-                    return Err(Said::new(
-                        codes::CLI_IN_PLACE_FORBIDDEN,
-                        format!("--in-place refused for {logical}: {reason}"),
-                    ));
-                }
-                let key = Self::physical_identity_key(&p);
-                if !seen_dest.insert(key) {
-                    return Err(Said::new(
-                        codes::CLI_IN_PLACE_FORBIDDEN,
-                        format!("--in-place would write {} more than once; use -o DIR instead", p.display()),
-                    ));
-                }
-                out.push(p);
             } else {
+                self.physical_local_path(&norm).ok_or_else(|| {
+                    Said::new(
+                        codes::CLI_IN_PLACE_FORBIDDEN,
+                        format!("--in-place cannot resolve a writable local file for {logical}; use -o DIR instead"),
+                    )
+                })?
+            };
+            check_confine(self.confine.as_deref(), &p).map_err(|reason| {
+                Said::new(codes::CLI_IN_PLACE_FORBIDDEN, format!("--in-place refused for {logical}: {reason}"))
+            })?;
+            let id = identity(&p).map_err(|e| {
+                Said::new(codes::CLI_IN_PLACE_FORBIDDEN, format!("--in-place cannot verify {logical}: {e}"))
+            })?;
+            if !seen_dest.insert(Self::physical_identity_key(&p)) || !seen_ids.insert(id) {
                 return Err(Said::new(
                     codes::CLI_IN_PLACE_FORBIDDEN,
-                    format!("--in-place cannot resolve a writable local file for {logical}; use -o DIR instead"),
+                    format!("--in-place would write {} more than once; use -o DIR instead", p.display()),
                 ));
             }
+            out.push(p);
         }
         Ok(out)
     }
@@ -912,18 +938,6 @@ impl ManifestProvider {
                     plan.sidecars(&source, &dest, &mut inputs)?;
                 }
             }
-        }
-        // Holding every source open would exceed typical descriptor limits
-        // for large projects on Unix. The metadata already carries the ID.
-        #[cfg(unix)]
-        fn identity(p: &Path) -> std::io::Result<(u64, u64)> {
-            use std::os::unix::fs::MetadataExt;
-            let meta = std::fs::metadata(p)?;
-            Ok((meta.dev(), meta.ino()))
-        }
-        #[cfg(not(unix))]
-        fn identity(p: &Path) -> std::io::Result<same_file::Handle> {
-            same_file::Handle::from_path(p)
         }
         let mut identities = HashSet::new();
         let mut names = HashSet::new();
@@ -1129,7 +1143,7 @@ impl ManifestProvider {
                 out.push(p.clone());
             }
         }
-        if matches!(self.manifest.compat, CompatMode::Format1 { external_cross_search: true, .. }) {
+        if self.external_cross_search {
             for p in self.manifest.files.keys() {
                 if p.rsplit('/').next() == Some(name) {
                     let s = p.to_string();
@@ -1144,7 +1158,7 @@ impl ManifestProvider {
     fn pool_package_candidates(&self, name: &str, out: &mut Vec<String>) {
         let mut group: Vec<String> =
             self.manifest.pool.iter().filter(|p| p.to_ascii_lowercase().ends_with(".rnl")).cloned().collect();
-        if matches!(self.manifest.compat, CompatMode::Format1 { external_cross_search: true, .. }) {
+        if self.external_cross_search {
             for p in self.manifest.files.keys() {
                 if p.to_ascii_lowercase().ends_with(".rnl") {
                     let s = p.to_string();
@@ -1297,16 +1311,24 @@ impl Provider for ManifestProvider {
     }
 
     fn base_dir(&self, from: &str) -> Option<String> {
-        self.origins.bases.get(from).cloned().or_else(|| self.manifest.files.get(from)?.base_dir.clone())
+        // Format 2 stores an absolute physical parent for nested units.
+        // Keep that for disk fallback only, never as a logical output path.
+        self.origins
+            .bases
+            .get(from)
+            .cloned()
+            .or_else(|| self.manifest.files.get(from)?.base_dir.clone().filter(|p| !Path::new(p).is_absolute()))
+    }
+    fn registers_package(&self, path: &str) -> bool {
+        self.registered.contains(path)
     }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.visible(from, to)
     }
     fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
         let logical = join(base, target);
-        if self.manifest.files.contains_key(&logical)
-            && (!self.trust(from).allows_local_disk() || self.same_root(from, &logical))
-        {
+        // Explicit mappings survive a patch that moves the physical source.
+        if self.manifest.files.contains_key(&logical) {
             return Some(if self.visible(from, &logical) { logical } else { String::new() });
         }
         if !self.trust(from).allows_local_disk() {
@@ -1462,6 +1484,9 @@ impl LibraryLookup for ManifestProvider {
         self.candidates_from("", name, case_sensitive)
     }
     fn candidates_from(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition> {
+        self.candidate_groups(from, name, case_sensitive).into_iter().find(|g| !g.is_empty()).unwrap_or_default()
+    }
+    fn candidate_groups(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
         self.ensure_auto_index(from);
         let indexes = self.auto_index.borrow();
         let state = &indexes[&self.trust(from)];
@@ -1492,8 +1517,13 @@ impl LibraryLookup for ManifestProvider {
                 3
             }
         };
-        let best = all.iter().map(&rank).min().unwrap_or(3);
-        all.into_iter().filter(|d| best < 3 && rank(d) == best).collect()
+        let mut groups = vec![Vec::new(), Vec::new(), Vec::new()];
+        for d in all {
+            if let Some(group) = groups.get_mut(rank(&d)) {
+                group.push(d);
+            }
+        }
+        groups
     }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {
         self.ensure_auto_index(path);
@@ -1591,7 +1621,17 @@ impl OutputPlan {
             {
                 continue;
             }
-            let to = dest.with_file_name(format!("{}{suffix}", dest.file_name().unwrap().to_string_lossy()));
+            // The comment body is copied byte for byte. Renaming the sibling
+            // would leave its original include pointing at another file.
+            if source.file_name() != dest.file_name() {
+                let reason = format!(
+                    "--with-comments cannot preserve the reference to {name} when copying to {}; \
+                     use the same filename or omit --with-comments",
+                    dest.display()
+                );
+                return Err(output_error(&src, &reason));
+            }
+            let to = dest.with_file_name(&n);
             let bytes = rnl_files::read_bounded(&src).map_err(|e| output_error(&src, &e.to_string()))?;
             self.copies.push((to, bytes));
             inputs.push(src);

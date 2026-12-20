@@ -345,6 +345,9 @@ impl Provider for LibraryProvider<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(path)
+    }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.files.allows_reference(from, to)
     }
@@ -405,6 +408,16 @@ pub(crate) fn resolve(
     let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
     let mut stale_rejected: HashSet<String> = HashSet::new();
     let main_norm = normalize(path);
+    let candidates = |from: &str, name: &str, case: bool, rejected: &HashSet<String>| {
+        index
+            .candidate_groups(from, name, case)
+            .into_iter()
+            .find_map(|mut group| {
+                group.retain(|d| !rejected.contains(&d.path));
+                (!group.is_empty()).then_some(group)
+            })
+            .unwrap_or_default()
+    };
     loop {
         let mut parsed = Sink::new();
         let mut doc = reader(&extra, &mut parsed)?;
@@ -429,7 +442,14 @@ pub(crate) fn resolve(
         if !revoked_stale.is_empty() {
             for bad in revoked_stale {
                 extra.retain(|p| p != &bad);
-                approved_for.retain(|_, p| p != &bad);
+                approved_for.retain(|key, p| {
+                    if *p == bad {
+                        attempted.remove(key);
+                        false
+                    } else {
+                        true
+                    }
+                });
                 catalog_chosen.remove(&bad);
                 stale_rejected.insert(bad);
             }
@@ -455,11 +475,7 @@ pub(crate) fn resolve(
                     if !checked_files.insert((files.path_key(from), inst.case_sensitive, key.clone())) {
                         continue;
                     }
-                    let cands: Vec<LibraryDefinition> = index
-                        .candidates_from(from, model, inst.case_sensitive)
-                        .into_iter()
-                        .filter(|d| !stale_rejected.contains(&d.path))
-                        .collect();
+                    let cands: Vec<LibraryDefinition> = candidates(from, model, inst.case_sensitive, &stale_rejected);
                     let disagrees = !cands.is_empty() && (cands.len() != 1 || cands[0].path != chosen_path);
                     if disagrees {
                         let mut union: Vec<LibraryDefinition> = Vec::new();
@@ -535,11 +551,7 @@ pub(crate) fn resolve(
                 if !seen_per_file.insert((from_key, inst.case_sensitive, key.clone())) {
                     continue;
                 }
-                let candidates: Vec<LibraryDefinition> = index
-                    .candidates_from(from, model, inst.case_sensitive)
-                    .into_iter()
-                    .filter(|d| !stale_rejected.contains(&d.path))
-                    .collect();
+                let candidates: Vec<LibraryDefinition> = candidates(from, model, inst.case_sensitive, &stale_rejected);
                 let entry = demands.entry(group_key.clone()).or_insert_with(|| {
                     demand_order.push(group_key);
                     Demand {
@@ -594,6 +606,12 @@ pub(crate) fn resolve(
                 ));
                 path_conflicted.insert(group_key);
                 continue;
+            }
+            // A retry supersedes the earlier failed attempt, including its hint.
+            if !stale_rejected.is_empty() {
+                automatic.retain(
+                    |(m, _, _)| if demand.case_sensitive { m != &model } else { !m.eq_ignore_ascii_case(&model) },
+                );
             }
             let candidates = non_empty[0];
             if candidates.len() > 1 {

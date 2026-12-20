@@ -108,6 +108,9 @@ impl Provider for OneFile<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(path)
+    }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.files.allows_reference(from, to)
     }

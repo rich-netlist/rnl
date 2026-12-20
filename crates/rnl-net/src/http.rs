@@ -77,6 +77,16 @@ enum HopOutcome {
     Redirect { status: u16, location: String },
 }
 
+// Blocking sockets report an expired read/write timer as WouldBlock on
+// some systems and TimedOut on others. TLS also forwards those I/O errors.
+fn io_failure(url: &str, operation: &str, error: io::Error) -> FetchError {
+    let message = match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "request timed out".to_string(),
+        _ => format!("{operation}: {error}"),
+    };
+    FetchError::new(FetchErrorKind::FetchFailed, url, message)
+}
+
 fn remaining_timeout(deadline: Instant, cap: Duration, url: &str) -> Result<Duration, FetchError> {
     let Some(left) = deadline.checked_duration_since(Instant::now()) else {
         return Err(FetchError::new(FetchErrorKind::FetchFailed, url, "request timed out"));
@@ -95,13 +105,7 @@ fn resolve_and_verify_addrs(
     let host_unbracketed = parsed.host.trim_start_matches('[').trim_end_matches(']');
     let addrs: Vec<SocketAddr> = (host_unbracketed, parsed.port)
         .to_socket_addrs()
-        .map_err(|e| {
-            FetchError::new(
-                FetchErrorKind::FetchFailed,
-                raw_url,
-                format!("DNS resolution failed for {}: {e}", parsed.host),
-            )
-        })?
+        .map_err(|e| io_failure(raw_url, "DNS resolution failed", e))?
         .collect();
     if addrs.is_empty() {
         return Err(FetchError::new(
@@ -144,11 +148,7 @@ fn connect_verified(
             Err(e) => last_err = Some(e),
         }
     }
-    Err(FetchError::new(
-        FetchErrorKind::FetchFailed,
-        raw_url,
-        format!("could not connect: {}", last_err.map_or_else(|| "no reachable address".into(), |e| e.to_string())),
-    ))
+    Err(io_failure(raw_url, "could not connect", last_err.unwrap_or_else(|| io::Error::other("no reachable address"))))
 }
 
 fn fetch_one_hop(
@@ -197,7 +197,7 @@ fn exchange_http<S: Read + Write>(
     stream
         .write_all(request.as_bytes())
         .and_then(|_| stream.flush())
-        .map_err(|e| FetchError::new(FetchErrorKind::FetchFailed, raw_url, format!("request write failed: {e}")))?;
+        .map_err(|e| io_failure(raw_url, "request write failed", e))?;
 
     let mut reader = BufReader::new(stream);
     let (status, headers) = read_response_head(&mut reader, raw_url, deadline)?;
@@ -281,9 +281,7 @@ fn read_line_bounded<R: BufRead>(
     let mut buf = Vec::new();
     let mut total = 0usize;
     loop {
-        let available = reader.fill_buf().map_err(|e| {
-            FetchError::new(FetchErrorKind::FetchFailed, raw_url, format!("failed reading response: {e}"))
-        })?;
+        let available = reader.fill_buf().map_err(|e| io_failure(raw_url, "failed reading response", e))?;
         if available.is_empty() {
             break;
         }
@@ -367,8 +365,7 @@ fn read_exact_bounded(
     let mut rest = &mut out[start..];
     while !rest.is_empty() {
         budget.fetcher.remaining(budget.url, budget.deadline)?;
-        let n =
-            reader.read(rest).map_err(|e| FetchError::new(FetchErrorKind::FetchFailed, budget.url, e.to_string()))?;
+        let n = reader.read(rest).map_err(|e| io_failure(budget.url, "failed reading body", e))?;
         if n == 0 {
             return Err(FetchError::new(FetchErrorKind::FetchFailed, budget.url, "connection closed early"));
         }
@@ -386,9 +383,7 @@ fn read_to_eof_bounded(
     let mut chunk = [0u8; 16 * 1024];
     loop {
         budget.fetcher.remaining(budget.url, budget.deadline)?;
-        let n = reader
-            .read(&mut chunk)
-            .map_err(|e| FetchError::new(FetchErrorKind::FetchFailed, budget.url, e.to_string()))?;
+        let n = reader.read(&mut chunk).map_err(|e| io_failure(budget.url, "failed reading body", e))?;
         if n == 0 {
             return Ok(out);
         }
@@ -448,6 +443,14 @@ fn read_chunked_body<R: BufRead>(
 mod tests {
     use super::*;
     use crate::NetworkPolicy;
+
+    #[test]
+    fn socket_timeouts_have_the_same_diagnostic_on_all_platforms() {
+        for kind in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+            let error = io_failure("https://example.org", "read", io::Error::from(kind));
+            assert_eq!(error.message, "request timed out");
+        }
+    }
 
     #[test]
     fn a_redirect_cannot_downgrade_even_to_an_allowed_loopback_endpoint() {

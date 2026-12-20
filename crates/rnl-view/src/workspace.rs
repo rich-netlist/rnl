@@ -533,6 +533,9 @@ impl Provider for Opened {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.inner.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.inner.registers_package(path)
+    }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.inner.allows_reference(from, to)
     }
@@ -592,6 +595,9 @@ impl Provider for Prefixed<'_> {
     }
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(&self.add(from)).map(|d| self.strip(d))
+    }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(&self.add(path))
     }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.files.allows_reference(&self.add(from), &self.add(to))
@@ -654,6 +660,10 @@ impl LibraryLookup for Namespaced {
         all.into_iter().filter(|d| self.in_scope(&d.path)).collect()
     }
     fn candidates_from(&self, from: &str, name: &str, sensitive: bool) -> Vec<LibraryDefinition> {
+        self.candidate_groups(from, name, sensitive).into_iter().find(|g| !g.is_empty()).unwrap_or_default()
+    }
+    fn candidate_groups(&self, from: &str, name: &str, sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
+        let mut groups = Vec::new();
         let from_norm = normalize(&from.replace('\\', "/"));
         let all: Vec<LibraryDefinition> =
             self.index.candidates(name, sensitive).into_iter().map(|d| self.map(d)).collect();
@@ -675,13 +685,14 @@ impl LibraryLookup for Namespaced {
                 }
             }
             if !matched.is_empty() {
-                return matched;
+                groups.push(matched);
             }
         }
         if self.file_subckt_paths.is_empty() && self.scope_subckt_paths.is_empty() {
-            return all;
+            return vec![all];
         }
-        all.into_iter().filter(|d| self.in_scope(&d.path)).collect()
+        groups.push(all.into_iter().filter(|d| self.in_scope(&d.path)).collect());
+        groups
     }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {
         let path = path.strip_prefix(self.prefix.as_str()).unwrap_or(path);

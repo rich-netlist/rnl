@@ -963,7 +963,7 @@ fn path_order_for_include_package_and_auto_include() {
           "config":{"autoInclude":true},"files":{
              "top.sp":{"text":"* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"pdk\") }\n.include v.sp\nX1 a b CELL\nX2 b c CAT\nX3 c d GLOBAL\n.end\n","paths":[{"path":"file"}]},
              "shared/v.sp":{"text":"R1 a b 1k\n"},"shared/pdk.rnl":{"text":format!("{pkg}@RNL {{ $style = @DEFINE-STYLE(linecolor=\"#0000ff\") {{}} }}\n")},
-             "scope/v.sp":{"text":".include missing.sp\n"},"scope/pdk.rnl":{"text":pkg},
+             "scope/v.sp":{"text":".include missing.sp\n"},"scope/pdk.rnl":{"text":pkg,"format":"rnl"},
              "scope/amb.sp":{"text":".subckt CELL a b\n.ends\n"},
              "file/cell.sp":{"text":".subckt CELL a b\n.ends\n"},
              "defs/nested.sp":{"text":".subckt CAT a b\n.ends\n","definitions":["CAT"]}
@@ -981,6 +981,10 @@ fn path_order_for_include_package_and_auto_include() {
     // Only the pool copy can satisfy USE-PACKAGE.
     let (code, out, err) = rnl(&["check", "--manifest", &mf, "--path", &path_str(&dir.join("global"))]);
     assert_eq!(code, 0, "{err} {out}");
+    let (code, out, err) =
+        rnl(&["check", "--manifest", &mf, "--format", "scope/pdk.rnl=rnl", "--path", &path_str(&dir.join("global"))]);
+    assert_ne!(code, 0);
+    assert!(out.contains("RNL2304"), "{out} {err}");
 }
 
 #[test]
@@ -1231,4 +1235,183 @@ fn external_format_one_ignores_auto_include_while_project_archives_apply_it() {
     .unwrap();
     let doc = document(&path_str(&file), &[]);
     assert_eq!(doc["files"].as_array().unwrap().len(), 2, "{}", doc["diagnostics"]);
+}
+
+#[test]
+fn in_place_rejects_distinct_names_of_one_file() {
+    let dir = scratch("hard-links");
+    let bytes = "* root\nR1 a 0 1k\n.end\n";
+    let a = write_file(&dir, "main.sp", bytes);
+    let b = dir.join("also.sp");
+    std::fs::hard_link(&a, &b).unwrap();
+    let mf = manifest_file(
+        &dir,
+        "two.json",
+        serde_json::json!({
+            "format":3,"entries":["main.sp"],"files":{"main.sp":{},"also.sp":{}}
+        }),
+    );
+    let (code, _, err) = rnl(&["solve", "--manifest", &mf, "--in-place"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("RNL8047"), "{err}");
+    for path in [a, b] {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn nested_unit_retains_an_unlisted_sibling_in_a_solve_copy() {
+    let dir = scratch("unit-copy");
+    let mf = manifest_file(
+        &dir,
+        "units.json",
+        serde_json::json!({
+            "format":2,"entries":["main"],"units":{
+                "main":{"dir":"bench","entry":"core/top.sp","definitions":[]},
+                "other":{"dir":"cells","entry":"cell.sp","definitions":["CELL"]}
+            }
+        }),
+    );
+    let patch = manifest_file(&dir, "patch.json", serde_json::json!({"format":3,"files":{"cells/cell.sp":null}}));
+    let (code, _, err) = rnl(&["view", "--manifest", &mf, "--manifest", &patch, "--entry", "other"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("RNL8043") && err.contains("cells/cell.sp"), "{err}");
+    write_file(&dir, "bench/core/top.sp", "* root\n.include part.inc\nR1 a 0 1k\n.end\n");
+    write_file(&dir, "bench/core/part.inc", ".include nested/sub.inc\n");
+    write_file(&dir, "bench/core/nested/sub.inc", "* child\n");
+    let out = dir.join("out");
+    let (code, log, err) = rnl(&["solve", "--manifest", &mf, "-o", &path_str(&out)]);
+    assert_eq!(code, 0, "{log} {err}");
+    for name in ["part.inc", "nested/sub.inc"] {
+        assert!(out.join("bench/core").join(name).is_file(), "{log} {err}");
+    }
+    let (code, log, err) = rnl(&["check", &path_str(&out.join("bench/core/top.sp"))]);
+    assert_eq!(code, 0, "{log} {err}");
+}
+
+#[test]
+fn catalog_accepts_a_pool_and_search_paths_without_an_entry() {
+    let dir = scratch("catalog-no-entry");
+    for name in ["pool-pkg", "scope-pkg"] {
+        let text = format!(
+            "@RNL(type=\"header\") {{ @VERSION(\"0.4\"); @PACKAGE(name=\"{name}\", version=\"1.0\") }}\n\
+             @RNL {{ $item = @DEFINE-STYLE(linecolor=\"#0000ff\") {{}} }}\n"
+        );
+        write_file(&dir, &format!("{name}/{name}.rnl"), &text);
+    }
+    let mf = manifest_file(
+        &dir,
+        "pkgs.json",
+        serde_json::json!({
+            "format":3,"files":{"pool-pkg/pool-pkg.rnl":{},"scope-pkg/scope-pkg.rnl":{}},
+            "pool":["pool-pkg/pool-pkg.rnl"],"paths":[{"path":"scope-pkg","for":["package"]}]
+        }),
+    );
+    let (code, out, err) = rnl(&["catalog", "--manifest", &mf]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("pool-pkg") && out.contains("scope-pkg"));
+    for cmd in ["view", "check"] {
+        let (code, _, err) = rnl(&[cmd, "--manifest", &mf]);
+        assert_eq!(code, 2);
+        assert!(err.contains("RNL8043"), "{err}");
+    }
+}
+
+#[test]
+fn explicit_mappings_win_across_roots_and_readded_files_get_new_parents() {
+    let dir = scratch("remap");
+    let base = manifest_file(
+        &dir,
+        "a/base.json",
+        serde_json::json!({
+            "format":3,"entries":["adc/main.sp"],"files":{"adc/main.sp":{},"adc/part.inc":{"baseDir":"old"}}
+        }),
+    );
+    write_file(&dir, "a/adc/main.sp", "* top\n.include part.inc\n.end\n");
+    write_file(&dir, "a/adc/part.inc", ".include wrong.inc\n");
+    write_file(&dir, "b/adc/part.inc", ".include child.inc\n");
+    write_file(&dir, "b/adc/child.inc", ".subckt NEW_CELL p n\n.ends\n");
+    let replace = manifest_file(
+        &dir,
+        "b/replace.json",
+        serde_json::json!({"format":3,"files":{"adc/part.inc":{"src":"adc/part.inc"}}}),
+    );
+    let delete = manifest_file(&dir, "a/delete.json", serde_json::json!({"format":3,"files":{"adc/part.inc":null}}));
+    let add = manifest_file(&dir, "b/add.json", serde_json::json!({"format":3,"files":{"adc/part.inc":{}}}));
+    for args in [vec!["--manifest", replace.as_str()], vec!["--manifest", &delete, "--manifest", &add]] {
+        let doc = document(&base, &args);
+        assert!(doc["levels"].as_array().unwrap().iter().any(|l| l["title"] == "NEW_CELL"), "{}", doc["diagnostics"]);
+    }
+}
+
+#[test]
+fn stale_file_catalog_falls_back_to_the_scope() {
+    let dir = scratch("stale");
+    let mf = manifest_file(
+        &dir,
+        "library.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/real.sp"],
+            "files":{"top.sp":{"text":"* top\nX1 p n Cell\n.end\n","paths":[{"path":"first"}]},
+                "first/stale.sp":{"text":".subckt STRAY a b\n.ends\n","definitions":["CELL"]},
+                "pool/real.sp":{"text":".subckt CELL a b\nR1 a b 1k\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "pool/real.sp"], "{}", doc["diagnostics"]);
+    let diag = doc["diagnostics"].to_string();
+    assert!(diag.contains("pool/real.sp") && !diag.contains("first/stale.sp"), "{diag}");
+}
+
+#[test]
+fn external_project_cross_search_survives_a_config_patch() {
+    let dir = scratch("cross-search");
+    let top = b"* top\n.include nested.inc\n.end\n";
+    let dep = b".subckt IN_POOL p n\n.ends\n";
+    let (url, _, stop) = start_http_server(HashMap::from([
+        ("/top.sp".into(), top.to_vec()),
+        ("/cells/nested.inc".into(), dep.to_vec()),
+    ]));
+    let base = manifest_file(
+        &dir,
+        "base.json",
+        serde_json::json!({"format":1,"base":format!("{url}/"),"entry":"top.sp",
+        "files":[{"path":"top.sp","sha256":hex(&sha256(top)),"size":top.len()},
+                 {"path":"cells/nested.inc","sha256":hex(&sha256(dep)),"size":dep.len()}]}),
+    );
+    let patch =
+        manifest_file(&dir, "display.json", serde_json::json!({"format":3,"config":{"file":"cells/nested.inc"}}));
+    let mut args = vec!["view", "--manifest", &base, "--no-svg", "--allow-network"];
+    for _ in 0..2 {
+        let (code, out, err) = rnl_env(&args, &[("RNL_ALLOW_LOOPBACK_HTTP", "1")]);
+        assert_eq!(code, 0, "{err}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(doc["files"][1]["path"], "cells/nested.inc", "{}", doc["diagnostics"]);
+        args.extend(["--manifest", &patch]);
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[test]
+fn renamed_comment_owner_is_rejected_before_writing() {
+    let dir = scratch("sidecar-rename");
+    let mf = manifest_file(
+        &dir,
+        "owner.json",
+        serde_json::json!({
+            "format":3,"entries":["logical.sp"],"files":{"logical.sp":{"src":"physical.sp"}}
+        }),
+    );
+    write_file(&dir, "physical.sp", "* root\nR1 a 0 1k\n.end\n");
+    write_file(
+        &dir,
+        "physical.sp.comment.rnl",
+        "* comments\n.include physical.sp\n* @RNL(type=\"comment\", text=\"keep\") {}\n",
+    );
+    let out = dir.join("out");
+    let (code, _, err) = rnl(&["solve", "--manifest", &mf, "--with-comments", "-o", &path_str(&out)]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--with-comments") && err.contains("physical.sp") && err.contains("logical.sp"), "{err}");
+    assert!(!out.exists());
 }

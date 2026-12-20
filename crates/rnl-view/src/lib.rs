@@ -1181,7 +1181,9 @@ impl Workspace<'_> {
         for (path, name) in formats {
             let path = normalize(&slashed(path));
             if name == package::NAME {
-                packages.push(path);
+                if files.registers_package(&path) {
+                    packages.push(path);
+                }
             } else {
                 others.push(files.path_key(&path));
             }
@@ -1259,6 +1261,9 @@ impl Provider for Workspace<'_> {
     }
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
+    }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(path)
     }
     fn allows_reference(&self, from: &str, to: &str) -> bool {
         self.files.allows_reference(from, to)
