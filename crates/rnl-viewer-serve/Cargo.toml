@@ -16,6 +16,9 @@ build = "build.rs"
 page-fonts-from-program = []
 
 [dependencies]
+base64 = "0.22"
+rnl-manifest = { path = "../rnl-manifest" }
+rnl-net = { path = "../rnl-net" }
 rnl-files = { path = "../rnl-files" }
 rnl-solve = { path = "../rnl-solve" }
 rnl-runtime = { path = "../rnl-runtime" }

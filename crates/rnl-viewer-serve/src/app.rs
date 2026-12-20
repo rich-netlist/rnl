@@ -59,6 +59,7 @@ pub struct App {
     pub auth: Auth,
     pub roots: Roots,
     pub settings: Settings,
+    pub network: crate::network::Network,
     pub watcher: Watcher,
     /// The files named on the command line, as absolute paths, for the page to open.
     pub initial: Vec<PathBuf>,
@@ -372,6 +373,7 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             200,
             &json!({
                 "version": app.version,
+                "capabilities": {"network": true},
                 "initial": app.initial.iter().map(|p| files::page_path(p)).collect::<Vec<_>>(),
                 "home": files::home().map(|h| files::page_path(&h)),
                 "allowed": app.roots.list().iter().map(|p| files::page_path(p)).collect::<Vec<_>>(),
@@ -403,6 +405,17 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
             }
             Ok(Response::json(200, &json!({})))
         }
+        "/api/network/fetch" if method == "POST" => {
+            let answer = app.network.fetch(&app.settings, request.header("x-rnl-window"), json_body(request)?);
+            Ok(Response::json(200, &answer))
+        }
+        "/api/network/grant" if method == "POST" => {
+            let answer = app
+                .network
+                .grant(&app.settings, request.header("x-rnl-window"), json_body(request)?)
+                .map_err(|e| Failure(500, e))?;
+            Ok(Response::json(200, &answer))
+        }
         "/api/settings" if get => Ok(Response::json(
             200,
             &json!({ "path": app.settings.path().to_string_lossy(), "values": app.settings.values() }),
@@ -414,6 +427,9 @@ fn route(app: &App, request: &Request, stream: &TcpStream) -> Result<Response, F
                 value: serde_json::Value,
             }
             let set: Set = json_body(request)?;
+            if set.key == "network-access" && set.value == false {
+                app.network.revoke();
+            }
             app.settings.set(set.key, set.value).map_err(|e| Failure(500, e))?;
             Ok(Response::json(200, &json!({})))
         }
@@ -850,6 +866,7 @@ pub(crate) mod tests {
             site,
             auth,
             roots: Roots::default(),
+            network: Default::default(),
             settings: Settings::open(dir.join("settings.json")).unwrap(),
             watcher: Watcher::default(),
             initial: vec![top.clone()],
@@ -919,6 +936,50 @@ pub(crate) mod tests {
         assert!(!headers.iter().any(|(n, _)| n == "set-cookie"));
         let location = headers.iter().find(|(n, _)| n == "location").unwrap().1.clone();
         location.strip_prefix("/?shell=local#k=").expect(&location).to_string()
+    }
+
+    #[test]
+    fn network_access_requires_the_page_and_a_window_or_persistent_grant() {
+        let (mut app, token, _) = app(Site::Embedded);
+        let key = sign_in(&app, &token);
+        let (control, agent_key) = crate::control::Control::new();
+        app.control = Some(control);
+        let parse = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+        assert_eq!(parse(&ask(&app, &get("/api/session", Some(&key)), b"").2)["capabilities"]["network"], true);
+        let grant = "/api/network/grant";
+        let fetch = "/api/network/fetch";
+        let session = json!({"scope":"session"});
+        let (head, body) =
+            agent(&agent_key, &json!({"command":"set-setting","args":{"key":"network-access","value":true}}));
+        assert_eq!(ask(&app, &head, &body).0, 400);
+        let (head, body) = post(grant, &agent_key, &session);
+        assert_eq!(ask(&app, &head, &body).0, 403);
+        let call = |path, window: &str, data| {
+            let (mut head, body) = post(path, &key, &data);
+            if !window.is_empty() {
+                head.push_str(&format!("X-RNL-Window: {window}\n"));
+            }
+            let (status, _, answer) = ask(&app, &head, &body);
+            assert_eq!(status, 200);
+            parse(&answer)
+        };
+        let a = "12345678-1111-4444-8888-000000000000";
+        let b = "12345678-1111-4444-8888-000000000001";
+        // The literal loopback address is rejected even after consent. No Internet access.
+        let probe = |id| call(fetch, id, json!({"url":"https://127.0.0.1/file","purpose":"file"}));
+        assert_eq!(probe(a)["origin"], "https://127.0.0.1");
+        assert_eq!(call(grant, "", session.clone())["ok"], false);
+        assert_eq!(call(grant, a, session)["ok"], true);
+        assert!(app.settings.values().get("network-access").is_none());
+        assert_eq!(probe(a)["kind"], "network-denied");
+        assert!(probe(a).get("origin").is_none());
+        assert!(probe(b).get("origin").is_some());
+        assert!(probe("").get("origin").is_some());
+        assert_eq!(call(grant, "", json!({"scope":"always"}))["ok"], true);
+        assert!(probe(b).get("origin").is_none());
+        assert_eq!(Settings::open(app.settings.path().to_owned()).unwrap().values()["network-access"], true);
+        call("/api/settings", "", json!({"key":"network-access","value":false}));
+        assert!(probe(a).get("origin").is_some());
     }
 
     #[test]

@@ -140,6 +140,7 @@ struct Options {
     minimal: bool,
     agent_control: bool,
     allow: Vec<PathBuf>,
+    manifests: Vec<PathBuf>,
     site: Option<PathBuf>,
     settings: Option<PathBuf>,
     files: Vec<PathBuf>,
@@ -158,6 +159,7 @@ usage: rnl-viewer-local [OPTIONS] [FILE]...
   --reload-on-change  read a file shown again at once when it changes on disk, keeping the view, in this
                     run (File > Reload Changed Files Automatically, which this does not save)
   --minimal         open the page in minimal mode for this launch
+  --manifest PATH   authorize a local Format 3 manifest and its declared local resources; may be repeated
   --allow FOLDER    let the page read and write below FOLDER too; may be repeated. The folder of each file
                     opened, and the one above it, are allowed already; for a library's manifest, the
                     folders it names
@@ -186,6 +188,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
         minimal: false,
         agent_control: false,
         allow: Vec::new(),
+        manifests: Vec::new(),
         site: None,
         settings: None,
         files: Vec::new(),
@@ -202,6 +205,7 @@ fn parse(program: &Program, args: impl Iterator<Item = String>) -> Result<Option
             "--minimal" => o.minimal = true,
             "--agent-control" => o.agent_control = true,
             "--browser" if finds => o.named_browser = Some(value("--browser")?),
+            "--manifest" => o.manifests.push(PathBuf::from(value("--manifest")?)),
             "--allow" => o.allow.push(PathBuf::from(value("--allow")?)),
             "--site" => o.site = Some(PathBuf::from(value("--site")?)),
             "--settings" => o.settings = Some(PathBuf::from(value("--settings")?)),
@@ -357,6 +361,9 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
     for dir in &options.allow {
         roots.allow(dir)?;
     }
+    for path in &options.manifests {
+        crate::library::authorize(&roots, path)?;
+    }
     let mut initial = Vec::new();
     for file in &options.files {
         let absolute = std::path::absolute(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -386,6 +393,7 @@ fn run(options: Options, program: &Program) -> Result<(), String> {
         auth,
         roots,
         settings,
+        network: Default::default(),
         watcher: rnl_viewer_files::watch::Watcher::default(),
         initial,
         heartbeat: Mutex::new(None),
@@ -906,6 +914,10 @@ mod tests {
         assert!(args(&["--reload-on-change", "a.sp"]).unwrap().reload_on_change);
         assert!(!o.minimal);
         assert!(args(&["--minimal", "a.sp"]).unwrap().minimal);
+        let options = args(&["--manifest", "a.json", "--manifest", "b.json", "entry.sp"]).unwrap();
+        assert_eq!(options.manifests, vec![PathBuf::from("a.json"), PathBuf::from("b.json")]);
+        assert_eq!(options.files, vec![PathBuf::from("entry.sp")]);
+        assert!(args(&["--manifest"]).is_err());
         assert!(args(&["--port"]).is_err());
         assert!(args(&["--port", "x"]).is_err());
         assert!(args(&["--port", "70000"]).is_err());

@@ -95,6 +95,19 @@ pub fn chosen_file(file: &Path) -> Result<PathBuf, String> {
 }
 
 impl Roots {
+    /// Publish a checked manifest as a single grant. Neither list changes if either lock fails.
+    pub(crate) fn allow_manifest(&self, dirs: Vec<PathBuf>, files: Vec<PathBuf>) -> Result<(), String> {
+        let mut allowed_dirs = self.dirs.lock().map_err(|e| e.to_string())?;
+        let mut allowed_files = self.files.lock().map_err(|e| e.to_string())?;
+        allowed_dirs.extend(dirs);
+        allowed_dirs.sort();
+        allowed_dirs.dedup();
+        allowed_files.extend(files);
+        allowed_files.sort();
+        allowed_files.dedup();
+        Ok(())
+    }
+
     /// Allow a folder, and everything below it that is not hidden. A folder already allowed, or below one, adds nothing.
     pub fn allow(&self, dir: &Path) -> Result<(), String> {
         let dir = canonical(dir).filter(|d| d.is_dir()).ok_or_else(|| format!("{} is not a folder", dir.display()))?;
