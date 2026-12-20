@@ -4173,6 +4173,41 @@
    ]
   },
   {
+   "number": "RNL8043",
+   "name": "cli-manifest-invalid",
+   "severity": "error",
+   "message": "{reason}",
+   "sections": []
+  },
+  {
+   "number": "RNL8044",
+   "name": "cli-network-denied",
+   "severity": "error",
+   "message": "{reason}",
+   "sections": []
+  },
+  {
+   "number": "RNL8045",
+   "name": "cli-offline",
+   "severity": "error",
+   "message": "{reason}",
+   "sections": []
+  },
+  {
+   "number": "RNL8046",
+   "name": "cli-integrity-mismatch",
+   "severity": "error",
+   "message": "{reason}",
+   "sections": []
+  },
+  {
+   "number": "RNL8047",
+   "name": "cli-in-place-forbidden",
+   "severity": "error",
+   "message": "{reason}",
+   "sections": []
+  },
+  {
    "number": "RNL8100",
    "name": "solve-cancelled",
    "severity": "error",

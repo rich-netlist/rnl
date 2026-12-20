@@ -149,6 +149,30 @@ impl<'a> Reading<'a> {
         includes: &[String],
         main_file: bool,
     ) -> Option<HostDocument> {
+        Self::read_in(path, provider, sink, formats, includes, main_file, false)
+    }
+
+    /// Read with Auto Include paths already resolved by the library index.
+    pub fn read_resolved(
+        path: &str,
+        provider: &'a dyn Provider,
+        sink: &'a mut Sink,
+        formats: &'a Formats<'a>,
+        includes: &[String],
+        main_file: bool,
+    ) -> Option<HostDocument> {
+        Self::read_in(path, provider, sink, formats, includes, main_file, true)
+    }
+
+    fn read_in(
+        path: &str,
+        provider: &'a dyn Provider,
+        sink: &'a mut Sink,
+        formats: &'a Formats<'a>,
+        includes: &[String],
+        main_file: bool,
+        resolved: bool,
+    ) -> Option<HostDocument> {
         let path = normalize(path);
         let text = provider.read(&path)?;
         let (k, default, set) = (formats.choose)(&path, &text, true);
@@ -183,7 +207,7 @@ impl<'a> Reading<'a> {
             &FileRead { path: &path, text: &text, level: 0, circ: 0, main: main_file, stack: &stack, section: None },
         );
         for extra in includes {
-            cx.include(extra, None, 1, &fname, &path, 0, 0, &stack, false);
+            cx.include(extra, None, 1, &fname, if resolved { "" } else { &path }, 0, 0, &stack, false);
         }
         for k in cx.used.clone() {
             formats.list[k].finish(&mut cx);

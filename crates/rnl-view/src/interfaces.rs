@@ -108,6 +108,15 @@ impl Provider for OneFile<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(path)
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.files.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.files.relative_path(from, base, target)
+    }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.files.redirect_include(from, target, section)
     }
@@ -182,24 +191,39 @@ fn file_interfaces(
 /// file through the cache of `reading` when there is one. The cache then keeps only the files
 /// these bindings read.
 pub(crate) fn read_interfaces(
-    bindings: &[Binding],
+    doc: &mut HostDocument,
     files: &dyn Provider,
     set: &[(String, usize)],
     reading: Option<&RefCell<ReadingCache>>,
-) -> Vec<Interface> {
-    if bindings.is_empty() {
-        return Vec::new();
+) {
+    if doc.interfaces.is_empty() {
+        return;
     }
     let mut own = InterfaceCache::default();
     let mut held = reading.map(|c| std::mem::take(&mut c.borrow_mut().interfaces));
     let cache = held.as_mut().unwrap_or(&mut own);
     let mut used = HashSet::new();
-    let out = bindings.iter().map(|b| interface(b, files, set, cache, &mut used)).collect();
+    let mut needed = std::collections::BTreeMap::new();
+    for inst in doc.levels.iter().flat_map(|level| &level.instances) {
+        if let Some(k) = doc.bound_of(inst) {
+            let binding = &doc.interfaces[k].binding;
+            let from = doc.instance_path(inst);
+            let allowed = files.allows_reference(from, &binding.entry)
+                && binding.symbol.as_deref().is_none_or(|s| files.allows_reference(from, s));
+            *needed.entry(k).or_insert(true) &= allowed;
+        }
+    }
+    for (k, allowed) in needed {
+        if allowed {
+            doc.interfaces[k] = interface(&doc.interfaces[k].binding, files, set, cache, &mut used);
+        } else {
+            doc.interfaces[k].error = Some("the binding crosses a source permission boundary".into());
+        }
+    }
     if let (Some(reading), Some(mut kept)) = (reading, held) {
         kept.files.retain(|key, _| used.contains(key.as_str()));
         reading.borrow_mut().interfaces = kept;
     }
-    out
 }
 
 /// The interface of one binding ([`read_interfaces`]).

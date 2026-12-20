@@ -10,7 +10,7 @@ use crate::diag::{codes, Code, Extra, Loc, Severity};
 use crate::host::language::Languages;
 use crate::host::{file_name, Level, LevelId, LevelKind};
 use crate::records::{package_lines, scan_run};
-use crate::source::{dirname, join, normalize};
+use crate::source::{dirname, normalize, relative_path};
 use crate::syntax::{self, Member, ObjExpr, Params, RecordAst, SetExpr, Value};
 use crate::words::{words, ParamType};
 
@@ -2823,7 +2823,8 @@ impl Interp<'_> {
         }
         let mut cand: Option<(String, String, String, PackageOrigin)> = None;
         if let Some(path) = &decl.path {
-            let target = join(&base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec))), path);
+            let dir = base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec)));
+            let target = relative_path(self.provider, &from, &dir, path);
             let mut reason = format!("path={path:?} for {kind} {} cannot be read", decl.name);
             if let Some(header) = self.path_header(&target) {
                 if let Some((n, v)) = header {

@@ -40,18 +40,28 @@ pub struct ParseOptions {
     pub allow_loopback_http: bool,
     /// True when reading a Format 1 manifest from inside a project ZIP archive.
     pub archive: bool,
+    /// Host-assigned archive slot. Independent archives can have identical member names.
+    pub archive_id: usize,
     pub format1_limits: Format1Limits,
     pub format2_limits: Format2Limits,
     pub format3_limits: Format3Limits,
 }
 
 impl ParseOptions {
+    pub(crate) fn anchor(&self, logical_path: &str, source: &FileSourceSpec) -> Result<PhysicalSource, ManifestError> {
+        let mut anchored = anchor_file_source(logical_path, source, &self.base, self.trust, self.allow_loopback_http)?;
+        if let PhysicalSource::Archive { archive_id, .. } = &mut anchored {
+            *archive_id = self.archive_id;
+        }
+        Ok(anchored)
+    }
     pub fn local_user(dir: impl Into<String>) -> Self {
         Self {
             trust: TrustOrigin::LocalUser,
             base: BaseAnchor::LocalDir { dir: dir.into() },
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -68,6 +78,7 @@ impl ParseOptions {
             base: BaseAnchor::RemoteUrl { url: url.into() },
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -80,6 +91,7 @@ impl ParseOptions {
             base: BaseAnchor::Archive,
             allow_loopback_http: false,
             archive: true,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -92,6 +104,7 @@ impl ParseOptions {
             base: BaseAnchor::Inline,
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -104,6 +117,7 @@ impl ParseOptions {
             base: BaseAnchor::Inline,
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -263,6 +277,41 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
         }
     }
 
+    let mut unit_edges: HashMap<&str, Vec<&str>> = HashMap::new();
+    // A patch can remove a non-entry file still named by a Format 2
+    // context. Validate the retained contexts before committing the merge.
+    if let CompatMode::Format2 { units, entry_unit_ids } = &manifest.compat {
+        for id in entry_unit_ids {
+            if !units.contains_key(id) {
+                return Err(ManifestError::reference(format!("Unknown entry unit {id:?}.")));
+            }
+        }
+        for (id, unit) in units.iter() {
+            let check = |path: &str| {
+                if !manifest.files.contains_key(path) {
+                    return Err(ManifestError::reference(format!("Unit {id:?} refers to missing file {path:?}."))
+                        .with_file(path));
+                }
+                Ok(())
+            };
+            check(&unit.logical_path)?;
+            if let Some(symbol) = &unit.symbol {
+                check(symbol)?;
+            }
+            for binding in &unit.uses {
+                let target = &binding.target_unit_id;
+                if units.get(target).is_none_or(|other| other.logical_path != binding.target_logical_path) {
+                    return Err(ManifestError::reference(format!("Unit {id:?} has an invalid binding to {target:?}.")));
+                }
+                check(&binding.target_logical_path)?;
+                unit_edges.entry(unit.logical_path.as_str()).or_default().push(binding.target_logical_path.as_str());
+                if let Some(symbol) = &binding.symbol {
+                    check(symbol)?;
+                }
+            }
+        }
+    }
+
     // Pool entries must exist in files and have no duplicates.
     let mut seen_pool = HashSet::with_capacity(manifest.pool.len());
     for p in &manifest.pool {
@@ -290,8 +339,8 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
     let mut total_redirects = manifest.redirects.rule_count();
     for (path, entry) in manifest.files.iter() {
         total_redirects += entry.redirects.rule_count();
-        if let Some(PhysicalSource::Archive { member, .. }) = &entry.anchored_source {
-            if !archive_members.insert(member.as_str()) {
+        if let Some(PhysicalSource::Archive { archive_id, member, .. }) = &entry.anchored_source {
+            if !archive_members.insert((*archive_id, member.as_str())) {
                 return Err(ManifestError::schema(format!("The manifest names archive member {member:?} twice."))
                     .with_file(path));
             }
@@ -315,10 +364,10 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
     }
     validate_redirect_table_targets(&manifest.redirects, &manifest.files, None)?;
 
-    // Check directed cycles across file-level subckt redirects (including every multi-version edge).
+    // Check one graph for retained unit uses and all file-level redirect candidates.
     let ids: Vec<&str> = manifest.files.keys().collect();
     if let Some(cycle) = find_cycle(&ids, |from| {
-        let mut next = Vec::new();
+        let mut next = unit_edges.get(from).cloned().unwrap_or_default();
         if let Some(entry) = manifest.files.get(from) {
             for rule in entry.redirects.subckt.values() {
                 for target in rule.targets() {
@@ -451,8 +500,7 @@ pub(crate) fn parse_file_entry(
     })?;
 
     let source = parse_file_source_spec(logical_path, obj, options)?;
-    let anchored_source =
-        Some(anchor_file_source(logical_path, &source, &options.base, options.trust, options.allow_loopback_http)?);
+    let anchored_source = Some(options.anchor(logical_path, &source)?);
 
     let sha256 = match obj.get("sha256") {
         None => None,
@@ -616,7 +664,7 @@ pub fn anchor_file_source(
                 ))
                 .with_file(logical_path));
             }
-            Ok(PhysicalSource::Archive { member: member.clone(), origin_url: origin_url.clone() })
+            Ok(PhysicalSource::Archive { archive_id: 0, member: member.clone(), origin_url: origin_url.clone() })
         }
         FileSourceSpec::Src { value } => {
             if has_scheme_or_drive(value) {
@@ -663,7 +711,7 @@ pub fn anchor_file_source(
                         &format!("The archive src of {logical_path:?}"),
                         true,
                     )?;
-                    Ok(PhysicalSource::Archive { member: clean, origin_url: None })
+                    Ok(PhysicalSource::Archive { archive_id: 0, member: clean, origin_url: None })
                 }
                 BaseAnchor::Inline => Err(ManifestError::trust(format!(
                     "Inline manifest cannot resolve relative src {value:?} for {logical_path:?} without a base."
@@ -693,7 +741,9 @@ pub fn anchor_file_source(
                     .map_err(|e| e.with_file(logical_path))?;
                 Ok(PhysicalSource::Remote { url: resolved })
             }
-            BaseAnchor::Archive => Ok(PhysicalSource::Archive { member: logical_path.to_string(), origin_url: None }),
+            BaseAnchor::Archive => {
+                Ok(PhysicalSource::Archive { archive_id: 0, member: logical_path.to_string(), origin_url: None })
+            }
             BaseAnchor::Inline => Err(ManifestError::schema(format!(
                 "File {logical_path:?} in an inline manifest must specify \"text\" or an \"https://\" \"src\"."
             ))
@@ -704,7 +754,11 @@ pub fn anchor_file_source(
 
 pub(crate) fn anchor_base_dir(raw: &str, logical_path: &str, options: &ParseOptions) -> Result<String, ManifestError> {
     if raw.is_empty() {
-        return Ok(String::new());
+        // An explicit root belongs to the declaring manifest, including in a patch.
+        return Ok(match &options.base {
+            BaseAnchor::LocalDir { dir } if options.trust.allows_local_disk() => dir.clone(),
+            _ => String::new(),
+        });
     }
     match &options.base {
         BaseAnchor::LocalDir { dir } if options.trust.allows_local_disk() => {

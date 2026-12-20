@@ -153,6 +153,8 @@ pub(crate) fn check_settings_read(
     let runtime = Options {
         std: options.std,
         include_std: options.include_std,
+        bindings: options.bindings.clone(),
+        leaves: options.leaves.clone(),
         solver_config: settings
             .iter()
             .filter(|(s, _)| !rnl_solver::is_run_setting(&s.key))

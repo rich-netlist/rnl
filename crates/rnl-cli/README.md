@@ -341,6 +341,53 @@ The crate's integration tests run the [conformance corpus](../../tests/conforman
 
 See the [roadmap](../../docs/roadmap.md) for planned work.
 
+## Manifests and project archives
+
+A manifest supplies logical file names, their sources and the context in which to read them.
+For example, to inspect a library, override its default entry, or solve a project into a new directory:
+
+```text
+rnl check --manifest library.json
+rnl view --manifest library.json --manifest patch.json --entry adc/top.sp
+rnl solve --manifest project.zip --with-comments -o solved
+rnl check --manifest https://example.org/library.json --allow-network
+```
+
+The first input can be Format 1, 2 or 3. Later inputs are Format 3 patches, applied in
+order. Each physical path retains its declaring directory or archive. A project ZIP has
+`rnl-project.json` at its root. The default entry is the first entry, even if a project
+opens showing a different file. Use `--entry` for a logical path or a Format 2 unit ID.
+For the entry, `--format PATH=NAME` wins over `--dialect`, then the manifest format,
+then detection. A setting for one file does not select the format of its includes.
+A manifest's `format: "rnl"` selects the parser. Use `--format PATH=rnl` to register
+a package explicitly ahead of the search paths. A package-only manifest needs no
+entry for `rnl catalog --manifest packages.json`.
+
+After redirects and relative lookup, a bare include searches the file's paths, the
+ordered pool, the manifest paths and then eligible global paths. Package searches use
+the same ordering, with the language's version selection rules. Auto Include uses
+file-specific candidates before the shared catalog and pool, then eligible global paths.
+Only an instantiated binding needs its selected interface. Format 1 still verifies every
+original file's size and SHA-256 before use, including when a patch replaces a member.
+Only the archive form of Format 1 applies the project's Auto Include setting.
+
+The native reader accepts stored and deflated ZIP32 members. The limits are 5,000
+project files and 1 GiB of expanded project data, excluding the manifest and directory
+entries. A member, including the manifest, can occupy at most 256 MiB expanded.
+The local archive input limit allows that payload, one manifest and 64 MiB of overhead.
+
+Network access is off unless `--allow-network` is given. `--offline` explicitly
+forbids it. HTTPS uses the bundled roots and accepts extra PEM roots from
+`SSL_CERT_FILE`. The CLI does not follow redirects. A remote manifest cannot borrow
+the local search paths of another manifest. `--confine` limits disk reads for
+`check`, `dump`, `view` and `preview`. Use `solve -o DIR` for remote and archive
+sources. The command checks output destinations together, including unchanged
+dependencies and local sibling comments requested with `--with-comments`.
+If the logical filename differs from the physical filename, the command refuses to
+copy a companion comment that could still reference the old name. Keep the same
+filename or omit `--with-comments`. In-place solving also refuses files shared by
+multiple source paths, including hard links.
+
 ## Search paths
 
 `rnl check top.sp --path ./models --path ./packages` searches both packages and bare include filenames. `--package-dir DIR` remains package-only. Both options participate in package directory order as written on the command line; only `--path` participates in include fallback. These options work for checks, rendering, views, previews and solving.

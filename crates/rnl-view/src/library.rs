@@ -219,7 +219,7 @@ impl LibraryIndex {
                 {
                     target.path = def.file.clone();
                 }
-                names.entry(def.name.to_lowercase()).or_default().push(target);
+                names.entry(def.name.to_ascii_lowercase()).or_default().push(target);
             }
         }
         // Catalog metadata hints for files whose actual text has not been parsed into `entries`.
@@ -229,7 +229,7 @@ impl LibraryIndex {
                 continue;
             }
             for name in defs {
-                names.entry(name.to_lowercase()).or_default().push(LibraryDefinition {
+                names.entry(name.to_ascii_lowercase()).or_default().push(LibraryDefinition {
                     name: name.clone(),
                     path: path.clone(),
                     file: path.clone(),
@@ -290,7 +290,7 @@ impl LibraryIndex {
 impl LibraryLookup for LibraryIndex {
     fn candidates(&self, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition> {
         self.names
-            .get(&name.to_lowercase())
+            .get(&name.to_ascii_lowercase())
             .into_iter()
             .flatten()
             .filter(|d| !case_sensitive || d.name == name)
@@ -345,6 +345,15 @@ impl Provider for LibraryProvider<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(path)
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.files.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.files.relative_path(from, base, target)
+    }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.files.redirect_include(from, target, section)
     }
@@ -374,6 +383,42 @@ struct Demand {
     by_file: Vec<Vec<LibraryDefinition>>,
 }
 
+/// The global subcircuit table can hide an earlier definition of the same
+/// name. Keep the actual declarations by source for checking catalog hints.
+#[derive(Default)]
+struct FileDefinitions<'a> {
+    complete: bool,
+    names: HashMap<String, Vec<(&'a str, bool)>>,
+}
+
+fn definitions_by_file<'a>(doc: &'a HostDocument, files: &dyn Provider) -> HashMap<String, FileDefinitions<'a>> {
+    let mut read = HashMap::<String, FileDefinitions<'a>>::new();
+    for level in &doc.levels {
+        let source = files.path_key(&normalize(&level.path));
+        let file = read.entry(source).or_default();
+        match level.kind {
+            LevelKind::File => file.complete |= level.section.is_none(),
+            LevelKind::Subckt => file
+                .names
+                .entry(level.name.to_ascii_lowercase())
+                .or_default()
+                .push((&level.name, doc.rules(&level.file).case_sensitive)),
+            LevelKind::Package => {}
+        }
+    }
+    read
+}
+
+impl FileDefinitions<'_> {
+    /// A section alone cannot disprove a claim about the whole file.
+    fn disproves(&self, name: &str, case_sensitive: bool) -> bool {
+        self.complete
+            && !self.names.get(&name.to_ascii_lowercase()).is_some_and(|defs| {
+                defs.iter().any(|&(written, sensitive)| !case_sensitive || !sensitive || written == name)
+            })
+    }
+}
+
 /// First resolve normal includes. Add uniquely indexed library files until no new dependency can
 /// be resolved. Each pass uses the host reader, so model cards, relative includes and line numbers
 /// retain their normal meaning. Discard intermediate diagnostics; only the final reading is shown.
@@ -397,36 +442,88 @@ pub(crate) fn resolve(
     let mut approved_for: HashMap<(bool, String), String> = HashMap::new();
     let mut path_conflicted: HashSet<(bool, String)> = HashSet::new();
     let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
-    let mut stale_rejected: HashSet<String> = HashSet::new();
+    // Keep withdrawals for the entire resolution. Each retry rules out
+    // another source for the request, even if the index changes its hint.
+    let mut withdrawn: HashMap<(bool, String), HashSet<String>> = HashMap::new();
     let main_norm = normalize(path);
     loop {
         let mut parsed = Sink::new();
         let mut doc = reader(&extra, &mut parsed)?;
+        let read = std::cell::OnceCell::new();
+        let disproved = |source: &str, name: &str, case: bool| {
+            read.get_or_init(|| definitions_by_file(&doc, files)).get(source).is_some_and(|f| f.disproves(name, case))
+        };
+        let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
+            index
+                .candidate_groups(from, name, case)
+                .into_iter()
+                .find_map(|mut group| {
+                    // Filter before choosing a tier or comparing different callers.
+                    group.retain(|d| {
+                        if d.line != 0 && rejected.is_none() {
+                            return true;
+                        }
+                        let source = files.path_key(&normalize(&d.path));
+                        !rejected.is_some_and(|paths| paths.contains(&source))
+                            && (d.line != 0 || !disproved(&source, name, case))
+                    });
+                    (!group.is_empty()).then_some(group)
+                })
+                .unwrap_or_default()
+        };
 
-        // Verify any newly read catalog-hinted file actually supplied at least one requested model.
-        // If the file WAS read (present in levels) yet defined none of its promised models, drop it
-        // from `extra` so stale catalog metadata cannot pollute the document with unrelated subckts.
-        let mut revoked_stale = Vec::new();
-        for (cat_path, models) in &catalog_chosen {
-            if !extra.contains(cat_path) {
-                continue;
+        // A hint can block a choice without ever being chosen. If a later
+        // read disproves it, discard that decision and retry the name. Each
+        // retry permanently excludes at least one more source for the name.
+        conflicts.retain(|(name, _, _, _, _, candidates)| {
+            let Some((case, defs)) = candidates else { return true };
+            let key = (*case, if *case { name.clone() } else { name.to_ascii_lowercase() });
+            let mut retry = false;
+            for def in defs.iter().filter(|d| d.line == 0) {
+                let source = files.path_key(&normalize(&def.path));
+                if disproved(&source, name, *case) {
+                    retry |= withdrawn.entry(key.clone()).or_default().insert(source);
+                }
             }
-            let was_read = doc.levels.iter().any(|lv| normalize(&lv.path) == *cat_path);
-            if !was_read {
-                continue;
+            if retry {
+                attempted.remove(&key);
+                path_conflicted.remove(&key);
             }
-            let supplied_any = models.iter().any(|(case, name)| doc.subckt_for(name, *case).is_some());
-            if !supplied_any {
-                revoked_stale.push(cat_path.clone());
+            !retry
+        });
+
+        // Verify each promised name against the file that claimed it. A
+        // definition in another file cannot validate this catalog entry.
+        let mut removed = false;
+        catalog_chosen.retain(|path, models| {
+            if !extra.contains(path) {
+                return false;
             }
-        }
-        if !revoked_stale.is_empty() {
-            for bad in revoked_stale {
-                extra.retain(|p| p != &bad);
-                approved_for.retain(|_, p| p != &bad);
-                catalog_chosen.remove(&bad);
-                stale_rejected.insert(bad);
+            let source = files.path_key(&normalize(path));
+            models.retain(|(case, name)| {
+                if !disproved(&source, name, *case) {
+                    return true;
+                }
+                let key = (*case, if *case { name.clone() } else { name.to_ascii_lowercase() });
+                withdrawn.entry(key.clone()).or_default().insert(source.clone());
+                if approved_for.get(&key) == Some(path) {
+                    approved_for.remove(&key);
+                    attempted.remove(&key);
+                }
+                // Do not credit this file when another one supplied the name.
+                if !doc.subckt_candidates(name, *case).is_empty() {
+                    automatic.retain(|(m, _, _)| m != name);
+                }
+                false
+            });
+            if models.is_empty() {
+                extra.retain(|p| p != path);
+                removed = true;
+                return false;
             }
+            true
+        });
+        if removed {
             continue;
         }
 
@@ -441,7 +538,7 @@ pub(crate) fn resolve(
                     if !inst.is_subckt || doc.bound_of(inst).is_some() {
                         continue;
                     }
-                    let key = if inst.case_sensitive { model.to_string() } else { model.to_lowercase() };
+                    let key = if inst.case_sensitive { model.to_string() } else { model.to_ascii_lowercase() };
                     let Some(chosen_path) = approved_for.get(&(inst.case_sensitive, key.clone())).cloned() else {
                         continue;
                     };
@@ -449,11 +546,12 @@ pub(crate) fn resolve(
                     if !checked_files.insert((files.path_key(from), inst.case_sensitive, key.clone())) {
                         continue;
                     }
-                    let cands: Vec<LibraryDefinition> = index
-                        .candidates_from(from, model, inst.case_sensitive)
-                        .into_iter()
-                        .filter(|d| !stale_rejected.contains(&d.path))
-                        .collect();
+                    let cands: Vec<LibraryDefinition> = candidates(
+                        from,
+                        model,
+                        inst.case_sensitive,
+                        withdrawn.get(&(inst.case_sensitive, key.clone())),
+                    );
                     let disagrees = !cands.is_empty() && (cands.len() != 1 || cands[0].path != chosen_path);
                     if disagrees {
                         let mut union: Vec<LibraryDefinition> = Vec::new();
@@ -519,7 +617,7 @@ pub(crate) fn resolve(
                 if !inst.is_subckt || !found.is_empty() || doc.bound_of(inst).is_some() || is_leaf {
                     continue;
                 }
-                let key = if inst.case_sensitive { model.to_string() } else { model.to_lowercase() };
+                let key = if inst.case_sensitive { model.to_string() } else { model.to_ascii_lowercase() };
                 let group_key = (inst.case_sensitive, key.clone());
                 if attempted.contains(&group_key) || path_conflicted.contains(&group_key) {
                     continue;
@@ -529,11 +627,8 @@ pub(crate) fn resolve(
                 if !seen_per_file.insert((from_key, inst.case_sensitive, key.clone())) {
                     continue;
                 }
-                let candidates: Vec<LibraryDefinition> = index
-                    .candidates_from(from, model, inst.case_sensitive)
-                    .into_iter()
-                    .filter(|d| !stale_rejected.contains(&d.path))
-                    .collect();
+                let candidates: Vec<LibraryDefinition> =
+                    candidates(from, model, inst.case_sensitive, withdrawn.get(&group_key));
                 let entry = demands.entry(group_key.clone()).or_insert_with(|| {
                     demand_order.push(group_key);
                     Demand {
@@ -589,6 +684,12 @@ pub(crate) fn resolve(
                 path_conflicted.insert(group_key);
                 continue;
             }
+            // A retry supersedes the earlier failed attempt, including its hint.
+            if withdrawn.contains_key(&group_key) {
+                automatic.retain(
+                    |(m, _, _)| if demand.case_sensitive { m != &model } else { !m.eq_ignore_ascii_case(&model) },
+                );
+            }
             let candidates = non_empty[0];
             if candidates.len() > 1 {
                 let names: Vec<_> = candidates.iter().map(|d| format!("{}:{}", d.source, d.line)).collect();
@@ -623,7 +724,7 @@ pub(crate) fn resolve(
                 // one format or the other may find both, and nothing is to change what a
                 // reference finds without saying so
                 let mixed = doc.mixed();
-                let key_of = |name: &str| if mixed { name.to_lowercase() } else { doc.key(name) };
+                let key_of = |name: &str| if mixed { name.to_ascii_lowercase() } else { doc.key(name) };
                 let conflict = definitions.iter().find(|d| {
                     let key = key_of(&d.name);
                     let other_place = |id: &usize| {
@@ -748,6 +849,43 @@ mod tests {
         let mut sink = Sink::new();
         let doc = crate::read_host(path, None, &provider, &mut sink).unwrap();
         (doc, sink)
+    }
+
+    #[test]
+    fn a_catalog_lookup_folds_only_ascii_and_terminates() {
+        let files = MemoryProvider::new()
+            .with("/top.sp", "* top\nX1 p n \u{3c9}1\n.end\n")
+            .with("/cell.sp", ".subckt \u{3a9}1 p n\n.ends\n");
+        let mut index = LibraryIndex::default();
+        index.set_catalog(BTreeMap::from([("/cell.sp".into(), vec!["\u{3a9}1".into()])]));
+        let check = |index: &LibraryIndex, expected: usize| {
+            let provider = LibraryProvider { files: &files, index, enabled: true };
+            let set = crate::formats::known_formats(&BTreeMap::new(), &files);
+            let main = crate::formats::main_format("/top.sp", &files.read("/top.sp").unwrap(), None, &set, &files);
+            let rounds = std::cell::Cell::new(0);
+            let doc = resolve("/top.sp", &provider, &[], &mut Sink::new(), |extra, sink| {
+                rounds.set(rounds.get() + 1);
+                assert!(rounds.get() <= 3, "repeated a withdrawn catalog choice");
+                crate::formats::with(main, true, &set, &files, |f| {
+                    Reading::read_resolved("/top.sp", &files, sink, f, extra, true)
+                })
+            })
+            .unwrap();
+            assert_eq!(rounds.get(), expected);
+            assert_eq!(doc.main().instances[0].model.as_deref(), Some("\u{3c9}1"));
+            assert!(doc.subckt("\u{3c9}1").is_none());
+        };
+        check(&index, 1);
+        assert_eq!(index.candidates("\u{3a9}1", false).len(), 1);
+        assert!(index.candidates("\u{3c9}1", false).is_empty());
+
+        // Even a provider that incorrectly offers the uppercase name for
+        // the lowercase request gets only one attempt at that source.
+        let wrong = index.candidates("\u{3a9}1", false);
+        Arc::make_mut(&mut index.names).insert("\u{3c9}1".into(), wrong);
+        check(&index, 3);
+        index.update(&["/cell.sp".into()], &files, true);
+        check(&index, 1);
     }
 
     #[test]

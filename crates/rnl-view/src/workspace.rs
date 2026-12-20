@@ -311,10 +311,6 @@ struct ContextProvider {
 }
 
 impl ContextProvider {
-    fn searched(&self) -> FilePool<'_> {
-        FilePool { files: &self.files, paths: &self.pool }
-    }
-
     fn include_candidates_in(&self, entries: &[RequestPathEntry], name: &str, out: &mut Vec<String>) {
         for entry in entries {
             if !entry.supports(PathUsage::Include) {
@@ -366,28 +362,20 @@ impl Provider for ContextProvider {
         self.files.too_large(path)
     }
     fn package_files(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for entry in &self.scope_paths {
-            if !entry.supports(PathUsage::Package) {
-                continue;
-            }
-            for f in self.files.files.keys() {
-                if package_in_path_entry(f, &entry.path, entry.subfolders) && !out.contains(f) {
-                    out.push(f.clone());
-                }
-            }
-        }
-        for p in self.searched().package_files() {
+        let mut out = FilePool { files: &MemoryProvider::default(), paths: &self.pool }.package_files();
+        self.package_candidates_in(&self.scope_paths, "", &mut out);
+        for p in self.files.package_files() {
             if !out.contains(&p) {
                 out.push(p);
             }
         }
         out
     }
+
     fn package_candidates(&self, name: &str) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = FilePool { files: &MemoryProvider::default(), paths: &self.pool }.package_candidates(name);
         self.package_candidates_in(&self.scope_paths, name, &mut out);
-        for p in self.searched().package_candidates(name) {
+        for p in self.files.package_candidates(name) {
             if !out.contains(&p) {
                 out.push(p);
             }
@@ -395,9 +383,9 @@ impl Provider for ContextProvider {
         out
     }
     fn include_candidates(&self, name: &str) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = FilePool { files: &MemoryProvider::default(), paths: &self.pool }.include_candidates(name);
         self.include_candidates_in(&self.scope_paths, name, &mut out);
-        for p in self.searched().include_candidates(name) {
+        for p in self.files.include_candidates(name) {
             if !out.contains(&p) {
                 out.push(p);
             }
@@ -545,6 +533,15 @@ impl Provider for Opened {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.inner.base_dir(from)
     }
+    fn registers_package(&self, path: &str) -> bool {
+        self.inner.registers_package(path)
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.inner.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.inner.relative_path(from, base, target)
+    }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.inner.redirect_include(from, target, section)
     }
@@ -598,6 +595,15 @@ impl Provider for Prefixed<'_> {
     }
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(&self.add(from)).map(|d| self.strip(d))
+    }
+    fn registers_package(&self, path: &str) -> bool {
+        self.files.registers_package(&self.add(path))
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.files.allows_reference(&self.add(from), &self.add(to))
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.files.relative_path(&self.add(from), &self.add(base), target).map(|p| self.strip(p))
     }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.files
@@ -654,6 +660,10 @@ impl LibraryLookup for Namespaced {
         all.into_iter().filter(|d| self.in_scope(&d.path)).collect()
     }
     fn candidates_from(&self, from: &str, name: &str, sensitive: bool) -> Vec<LibraryDefinition> {
+        self.candidate_groups(from, name, sensitive).into_iter().find(|g| !g.is_empty()).unwrap_or_default()
+    }
+    fn candidate_groups(&self, from: &str, name: &str, sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
+        let mut groups = Vec::new();
         let from_norm = normalize(&from.replace('\\', "/"));
         let all: Vec<LibraryDefinition> =
             self.index.candidates(name, sensitive).into_iter().map(|d| self.map(d)).collect();
@@ -675,13 +685,14 @@ impl LibraryLookup for Namespaced {
                 }
             }
             if !matched.is_empty() {
-                return matched;
+                groups.push(matched);
             }
         }
         if self.file_subckt_paths.is_empty() && self.scope_subckt_paths.is_empty() {
-            return all;
+            return vec![all];
         }
-        all.into_iter().filter(|d| self.in_scope(&d.path)).collect()
+        groups.push(all.into_iter().filter(|d| self.in_scope(&d.path)).collect());
+        groups
     }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {
         let path = path.strip_prefix(self.prefix.as_str()).unwrap_or(path);

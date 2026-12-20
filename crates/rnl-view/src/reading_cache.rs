@@ -173,6 +173,8 @@ struct KeptHost {
     sink: Sink,
 }
 
+type GroupQuery = (String, String, bool, Vec<Vec<LibraryDefinition>>);
+
 /// A question a reading asked of the files, with its answer.
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) enum Asked {
@@ -180,6 +182,9 @@ pub(crate) enum Asked {
     TooLarge(String, bool),
     PathKey(String, String),
     BaseDir(String, Option<String>),
+    Registered(String, bool),
+    Allowed(String, String, bool),
+    Relative(String, String, String, Option<String>),
     RedirectInclude(Box<(String, String, Option<String>, Option<RedirectedInclude>)>),
     RedirectPackage(Box<(String, String, Option<String>, Option<String>)>),
     PackageFiles(Vec<String>),
@@ -189,7 +194,7 @@ pub(crate) enum Asked {
     IncludeCandidatesFrom(Box<(String, String, Vec<String>)>),
     AutoInclude(bool),
     LibraryCandidates(String, bool, Vec<LibraryDefinition>),
-    LibraryCandidatesFrom(Box<(String, String, bool, Vec<LibraryDefinition>)>),
+    LibraryCandidatesFrom(Box<GroupQuery>),
     LibraryDefinitions(String, Vec<LibraryDefinition>),
 }
 
@@ -205,6 +210,9 @@ impl Hash for Asked {
             Asked::Read(path, text) => (path, text).hash(h),
             Asked::TooLarge(path, large) => (path, large).hash(h),
             Asked::PathKey(path, key) => (path, key).hash(h),
+            Asked::Registered(p, r) => (p, r).hash(h),
+            Asked::Allowed(f, t, r) => (f, t, r).hash(h),
+            Asked::Relative(f, b, t, r) => (f, b, t, r).hash(h),
             Asked::BaseDir(from, dir) => (from, dir).hash(h),
             Asked::RedirectInclude(b) => b.hash(h),
             Asked::RedirectPackage(b) => b.hash(h),
@@ -219,7 +227,10 @@ impl Hash for Asked {
             Asked::LibraryCandidatesFrom(b) => {
                 let (from, name, case_sensitive, found) = b.as_ref();
                 (from, name, case_sensitive).hash(h);
-                definitions(found, h);
+                for group in found {
+                    group.len().hash(h);
+                    definitions(group, h);
+                }
             }
             Asked::LibraryDefinitions(path, found) => {
                 path.hash(h);
@@ -236,6 +247,11 @@ impl Asked {
             Asked::Read(path, _) => Asked::Read(path.clone(), files.read(path)),
             Asked::TooLarge(path, _) => Asked::TooLarge(path.clone(), files.too_large(path)),
             Asked::PathKey(path, _) => Asked::PathKey(path.clone(), files.path_key(path)),
+            Asked::Registered(p, _) => Asked::Registered(p.clone(), files.registers_package(p)),
+            Asked::Allowed(f, t, _) => Asked::Allowed(f.clone(), t.clone(), files.allows_reference(f, t)),
+            Asked::Relative(f, b, t, _) => {
+                Asked::Relative(f.clone(), b.clone(), t.clone(), files.relative_path(f, b, t))
+            }
             Asked::BaseDir(from, _) => Asked::BaseDir(from.clone(), files.base_dir(from)),
             Asked::RedirectInclude(b) => {
                 let (from, target, section, _) = b.as_ref();
@@ -286,7 +302,7 @@ impl Asked {
                     from.clone(),
                     name.clone(),
                     *case_sensitive,
-                    files.auto_include().map_or_else(Vec::new, |l| l.candidates_from(from, name, *case_sensitive)),
+                    files.auto_include().map_or_else(Vec::new, |l| l.candidate_groups(from, name, *case_sensitive)),
                 )))
             }
             Asked::LibraryDefinitions(path, _) => Asked::LibraryDefinitions(
@@ -339,6 +355,21 @@ impl Provider for Noting<'_> {
         let found = self.files.include_candidates(name);
         self.asked.borrow_mut().push(Asked::IncludeCandidates(name.to_string(), found.clone()));
         found
+    }
+    fn registers_package(&self, path: &str) -> bool {
+        let value = self.files.registers_package(path);
+        self.asked.borrow_mut().push(Asked::Registered(path.into(), value));
+        value
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        let ok = self.files.allows_reference(from, to);
+        self.asked.borrow_mut().push(Asked::Allowed(from.into(), to.into(), ok));
+        ok
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        let path = self.files.relative_path(from, base, target);
+        self.asked.borrow_mut().push(Asked::Relative(from.into(), base.into(), target.into(), path.clone()));
+        path
     }
     fn base_dir(&self, from: &str) -> Option<String> {
         let dir = self.files.base_dir(from);
@@ -396,7 +427,13 @@ impl LibraryLookup for NotingLibrary<'_> {
         found
     }
     fn candidates_from(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<LibraryDefinition> {
-        let found = self.library.candidates_from(from, name, case_sensitive);
+        self.candidate_groups(from, name, case_sensitive)
+            .into_iter()
+            .find(|group| !group.is_empty())
+            .unwrap_or_default()
+    }
+    fn candidate_groups(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
+        let found = self.library.candidate_groups(from, name, case_sensitive);
         self.asked.borrow_mut().push(Asked::LibraryCandidatesFrom(Box::new((
             from.to_string(),
             name.to_string(),

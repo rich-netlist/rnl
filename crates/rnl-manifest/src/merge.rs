@@ -9,9 +9,9 @@ use crate::identity::{normalize_include_key, normalize_sha256, validate_logical_
 use crate::ordered::OrderedMap;
 use crate::schema::{CompatMode, IncludeRule, Manifest, ManifestKind, PackageRule, PathEntry, RedirectTable, FORMAT_3};
 use crate::validate::{
-    anchor_base_dir, anchor_file_source, parse_display_settings, parse_file_entry, parse_file_source_spec,
-    parse_include_rule, parse_include_target, parse_localized_text, parse_meta, parse_package_rule, parse_path_entries,
-    parse_string_list, parse_subckt_rule, validate_manifest, ParseOptions,
+    anchor_base_dir, parse_display_settings, parse_file_entry, parse_file_source_spec, parse_include_rule,
+    parse_include_target, parse_localized_text, parse_meta, parse_package_rule, parse_path_entries, parse_string_list,
+    parse_subckt_rule, validate_manifest, ParseOptions,
 };
 
 /// Merge a raw Format 3 JSON patch into `base` using the six-step deterministic pipeline:
@@ -170,12 +170,23 @@ pub fn merge_patch_value(
         merge_config(&mut next.config, cfg_val)?;
     }
 
-    // Merging a native F3 patch into a legacy compat manifest transitions compat to NativeFormat3
-    // unless it was already NativeFormat3 (format-specific F1/F2 flags remain only on untouched legacy loads).
+    // A patched project follows native merge rules. Format 2 keeps its unit
+    // table, including uses and symbols checked by validate_manifest below.
     if matches!(next.compat, CompatMode::Format1 { .. }) {
         next.compat = CompatMode::NativeFormat3;
     }
 
+    // The merged file entry owns the symbol. Refresh the legacy mirrors
+    // before validation so a replaced symbol file can be removed atomically.
+    if let CompatMode::Format2 { units, .. } = &mut next.compat {
+        let symbol = |path: &str| next.files.get(path).and_then(|file| file.symbol.clone());
+        for unit in units.values_mut() {
+            unit.symbol = symbol(&unit.logical_path);
+            for binding in &mut unit.uses {
+                binding.symbol = symbol(&binding.target_logical_path);
+            }
+        }
+    }
     validate_manifest(&next, patch_options.format3_limits)?;
     Ok(next)
 }
@@ -189,8 +200,7 @@ fn patch_existing_file(
     let replaces_physical = fobj.contains_key("src") || fobj.contains_key("text") || fobj.contains_key("member");
     if replaces_physical {
         let new_spec = parse_file_source_spec(logical_path, fobj, options)?;
-        let new_anchored =
-            anchor_file_source(logical_path, &new_spec, &options.base, options.trust, options.allow_loopback_http)?;
+        let new_anchored = options.anchor(logical_path, &new_spec)?;
         target.source = new_spec;
         target.anchored_source = Some(new_anchored);
         target.trust = options.trust;

@@ -9,12 +9,14 @@ use rnl_files::codec::{decode, encode, OutputEncoding};
 use rnl_files::FsProvider;
 use rnl_runtime::diag::{codes, Code, Severity, Sink};
 use rnl_runtime::source::{Layered, MemoryProvider, Provider};
-use rnl_runtime::{Interpretation, Options};
+use rnl_runtime::Options;
 use rnl_solve::solve::Target;
 use rnl_view::BuildOptions;
 
 mod comment_args;
+mod manifest_input;
 mod solver_args;
+mod zip_archive;
 
 const USAGE: &str = concat!(
     "usage:
@@ -62,6 +64,11 @@ options:
   --request           FILE is a solve request, JSON, as the WebAssembly solver takes it, and nothing is
                       read from disk: its entry, files, pool, package_dirs, search_paths, auto_include and
                       formats, read as every viewer reads them (check, dump, view and preview)
+  --manifest PATH|URL load an RNL manifest (Format 1, 2 or 3 JSON, project ZIP, or https:// URL);
+                      repeatable to merge patch manifests in order (mutually exclusive with --request)
+  --entry PATH        select the entry logical path (or Format 2 unit id) inside --manifest
+  --allow-network     allow fetching remote https:// manifests and files (disabled by default)
+  --offline           forbid all network access (conflicts with --allow-network)
   --package-dir DIR   look for packages in DIR as well (16.2), its .rnl files; repeatable
   --no-std            do not use the standard package at the root (16.3)
   --include-std       add the standard package to a main file that has no USE-PACKAGE of it (off
@@ -227,6 +234,8 @@ struct Args {
     confine: Option<PathBuf>,
     std: bool,
     include_std: bool,
+    /// Whether `--no-std` or `--include-std` was explicitly passed on the command line.
+    std_explicit: bool,
     std_version: Option<String>,
     generated: bool,
     /// `--ignore-circuit`: records of the solver take effect whatever their `circuit` (17).
@@ -264,6 +273,14 @@ struct Args {
     all_versions: bool,
     /// `--request`: FILE is a solve request, JSON.
     request: bool,
+    /// `--manifest`: repeatable manifest paths, project ZIPs, or URLs merged in order.
+    manifests: Vec<String>,
+    /// `--entry`: logical path (or Format 2 unit id) selected within `--manifest`.
+    entry: Option<String>,
+    /// `--allow-network`: opt in to fetching remote HTTPS resources (off by default).
+    allow_network: bool,
+    /// `--offline`: explicitly forbid all network access (conflicts with `--allow-network`).
+    offline: bool,
     encoding: OutputEncoding,
     /// `explain`'s REF, and `--json`.
     reference: Option<String>,
@@ -373,6 +390,10 @@ fn parse_args() -> Result<Args, Said> {
     let mut json = false;
     let mut all = false;
     let mut request = false;
+    let mut manifests = Vec::new();
+    let mut entry = None;
+    let mut allow_network = false;
+    let mut offline = false;
     let mut constraints = false;
     let mut bind_subckt: Option<String> = None;
     let mut bind_params: BTreeMap<String, String> = BTreeMap::new();
@@ -382,6 +403,7 @@ fn parse_args() -> Result<Args, Said> {
     let mut confine = None;
     let mut std = true;
     let mut include_std = false;
+    let mut std_explicit = false;
     let mut std_version = None;
     let mut generated = true;
     let mut ignore_circuit = false;
@@ -467,10 +489,12 @@ fn parse_args() -> Result<Args, Said> {
             "--no-std" => {
                 std = false;
                 include_std = false;
+                std_explicit = true;
             }
             "--include-std" => {
                 std = true;
                 include_std = true;
+                std_explicit = true;
             }
             "--std-version" => {
                 std_version = Some(it.next().ok_or_else(|| needs("--std-version needs a version, such as 0.4"))?)
@@ -517,6 +541,10 @@ fn parse_args() -> Result<Args, Said> {
             "--each-file" => each_file = true,
             "--all" => all = true,
             "--request" => request = true,
+            "--manifest" => manifests.push(it.next().ok_or_else(|| needs("--manifest needs a file path, ZIP or URL"))?),
+            "--entry" => entry = Some(it.next().ok_or_else(|| needs("--entry needs a logical path in the manifest"))?),
+            "--allow-network" => allow_network = true,
+            "--offline" => offline = true,
             "--bind" => bind_subckt = Some(it.next().ok_or_else(|| needs("--bind needs a subcircuit name"))?),
             "--param" => {
                 let set = it.next().ok_or_else(|| needs("--param needs NAME=VALUE, such as w=2u"))?;
@@ -565,6 +593,10 @@ fn parse_args() -> Result<Args, Said> {
             "--solver-options" | "--solver-config" | "--solver-opt" => &["problem", "solve", "preview"],
             "--progress=json" | "--respace" | "--timeall" | "--junction-work" => &["solve", "preview"],
             "--confine" | "--request" => &["check", "dump", "view", "preview"],
+            "--manifest" | "--entry" | "--allow-network" | "--offline" => &[
+                "check", "dump", "view", "explain", "groups", "snapshot", "render", "problem", "solve", "preview",
+                "comments", "catalog",
+            ],
             "--progress" | "--check" | "--with-comments" | "--external-solver" | "--external-arg"
             | "--external-timeout" => &["solve"],
             "--previous" | "--solver-input" => &["problem"],
@@ -586,20 +618,49 @@ fn parse_args() -> Result<Args, Said> {
             ));
         }
     }
+    if request && !manifests.is_empty() {
+        return Err(Said::new(codes::CLI_OPTION_WRONG_COMMAND, "--request and --manifest cannot be used together"));
+    }
+    if allow_network && offline {
+        return Err(Said::new(
+            codes::CLI_OPTION_WRONG_COMMAND,
+            "--allow-network and --offline cannot be used together",
+        ));
+    }
+    if entry.is_some() && manifests.is_empty() {
+        return Err(Said::new(codes::CLI_COMMAND_NEEDS_OPTION, "--entry requires --manifest"));
+    }
     if let Some(name) = &dialect {
         rnl_view::validate_format(name, "--dialect")
             .map_err(|message| Said::new(codes::VIEW_FORMAT_UNKNOWN, message))?;
     }
-    // explain takes FILE and REF; another command FILE, the last one given
+    // explain takes FILE and REF (or just REF with --manifest); another command takes FILE (optional with --manifest)
     let reference = if command == "explain" {
-        if positional.len() != 2 {
-            let text = format!("rnl explain takes FILE and REF, such as rnl explain top.sp '#M1'\n{USAGE}");
-            return Err(Said::new(codes::CLI_EXPLAIN_ARGS, text));
+        if !manifests.is_empty() {
+            if positional.len() == 1 || (positional.len() == 2 && entry.is_none()) {
+                positional.pop()
+            } else {
+                let text = format!(
+                    "rnl explain --manifest takes REF (and optional --entry PATH), such as rnl explain --manifest design.rnl.json '#M1'\n{USAGE}"
+                );
+                return Err(Said::new(codes::CLI_EXPLAIN_ARGS, text));
+            }
+        } else {
+            if positional.len() != 2 {
+                let text = format!("rnl explain takes FILE and REF, such as rnl explain top.sp '#M1'\n{USAGE}");
+                return Err(Said::new(codes::CLI_EXPLAIN_ARGS, text));
+            }
+            positional.pop()
         }
-        positional.pop()
     } else {
         None
     };
+    if !manifests.is_empty() && entry.is_some() && !positional.is_empty() {
+        return Err(Said::new(
+            codes::CLI_OPTION_WRONG_COMMAND,
+            "cannot pass both positional FILE and --entry with --manifest",
+        ));
+    }
     // comment takes its action, and its file from --into or after new
     let comment_file = comment.check(&command, &mut positional, level.is_some(), out.is_some())?;
     let file = positional.pop().map(PathBuf::from).or(comment_file);
@@ -643,14 +704,29 @@ fn parse_args() -> Result<Args, Said> {
         ("catalog" | "formats" | "solver-defaults", None) => PathBuf::new(),
         // solve --check without FILE checks the command line's settings alone
         ("solve", None) if solver.check => PathBuf::new(),
+        // with --manifest, the entry comes from --entry or the manifest's default entry
+        (_, None) if !manifests.is_empty() => PathBuf::new(),
         (c @ ("catalog" | "formats" | "solver-defaults"), Some(f)) => {
             let text = format!("rnl {c} takes no FILE, not {}\n{USAGE}", f.display());
             return Err(Said::new(codes::CLI_COMMAND_TAKES_NO_FILE, text));
         }
         (_, file) => file.ok_or_else(|| Said::new(codes::CLI_USAGE, USAGE))?,
     };
-    let formats = if request {
+    let formats = if request || !manifests.is_empty() {
         formats
+    } else if command == "catalog" {
+        // Without an entry file there is no reference directory. Use the
+        // same absolute spelling for directory listings and format keys.
+        for dir in &mut package_dirs {
+            *dir = std::path::absolute(&*dir).map_err(io)?;
+        }
+        formats
+            .into_iter()
+            .map(|(path, name)| {
+                let absolute = std::path::absolute(path).map_err(io)?;
+                Ok((rnl_files::path_str(&absolute), name))
+            })
+            .collect::<Result<_, Said>>()?
     } else {
         formats.into_iter().map(|(path, name)| (format_path(&path, &file), name)).collect()
     };
@@ -673,6 +749,7 @@ fn parse_args() -> Result<Args, Said> {
         confine,
         std,
         include_std,
+        std_explicit,
         std_version,
         generated,
         ignore_circuit,
@@ -697,6 +774,10 @@ fn parse_args() -> Result<Args, Said> {
         packages,
         all_versions,
         request,
+        manifests,
+        entry,
+        allow_network,
+        offline,
         encoding: encoding.unwrap_or_default(),
         reference,
         json,
@@ -752,13 +833,28 @@ fn options(args: &Args) -> Options {
     }
 }
 
-/// [`options`], with the bindings and leaves of the input's request.
+/// [`options`], with the effective standard-package defaults, bindings and leaves of the input.
 fn options_in(args: &Args, input: &OpenedInput<'_>) -> Options {
-    Options { bindings: input.bindings.clone(), leaves: input.leaves.clone(), ..options(args) }
+    Options {
+        std: input.std,
+        include_std: input.include_std,
+        bindings: input.bindings.clone(),
+        leaves: input.leaves.clone(),
+        ..options(args)
+    }
 }
 
-fn interpret(args: &Args, provider: &FsProvider) -> Result<Interpretation, String> {
-    rnl_solve::interpret_file_with(&args.file, args.dialect.as_deref(), &args.formats, provider, &options(args))
+/// Prefer a fatal manifest/network error recorded by `input` over a generic read error.
+fn map_input_err<T>(result: Result<T, String>, input: &OpenedInput<'_>) -> Result<T, Said> {
+    match result {
+        Ok(value) => {
+            if let Some(fatal) = input.fatal_error() {
+                return Err(fatal);
+            }
+            Ok(value)
+        }
+        Err(msg) => Err(input.fatal_error().unwrap_or_else(|| Said::from(msg))),
+    }
 }
 
 /// The path of a `--format` as the reading names the files of `file`: an include resolves against
@@ -806,17 +902,19 @@ struct SolveRequest {
     workspace: rnl_view::RequestFiles,
 }
 
-/// The entry and files a command reads: from disk through [`FsProvider`], or from a JSON solve
-/// request (`--request`) with nothing read from disk.
+/// The entry and files a command reads: from disk through [`FsProvider`], from a JSON solve
+/// request (`--request`), or from merged RNL manifests (`--manifest`).
 pub(crate) struct OpenedInput<'a> {
     pub entry: String,
     pub dialect: Option<String>,
     pub formats: BTreeMap<String, String>,
+    pub std: bool,
+    pub include_std: bool,
     /// `file` from the request JSON (used by `preview` with `--level`).
     pub request_file: Option<String>,
     /// The request's file paths by normalized path (for `preview`'s `files` output).
     pub asked: BTreeMap<String, String>,
-    /// The request's bindings and leaves ([`rnl_runtime::Options::bindings`]); none from disk.
+    /// The input's bindings and leaves ([`rnl_runtime::Options::bindings`]); none from plain disk.
     pub bindings: Vec<rnl_runtime::host::Binding>,
     pub leaves: Vec<String>,
     provider: InputProvider<'a>,
@@ -825,6 +923,7 @@ pub(crate) struct OpenedInput<'a> {
 enum InputProvider<'a> {
     Fs(&'a FsProvider),
     Request(Box<rnl_view::Opened>),
+    Manifest(Box<manifest_input::ManifestProvider>),
 }
 
 impl OpenedInput<'_> {
@@ -832,19 +931,67 @@ impl OpenedInput<'_> {
         match &self.provider {
             InputProvider::Fs(p) => *p,
             InputProvider::Request(p) => p.as_ref(),
+            InputProvider::Manifest(p) => p.as_ref(),
         }
+    }
+
+    pub(crate) fn manifest_provider(&self) -> Option<&manifest_input::ManifestProvider> {
+        match &self.provider {
+            InputProvider::Manifest(p) => Some(p.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_manifest(&self) -> bool {
+        matches!(self.provider, InputProvider::Manifest(_))
+    }
+
+    pub(crate) fn fatal_error(&self) -> Option<Said> {
+        self.manifest_provider().and_then(|m| m.fatal_error())
     }
 }
 
-/// Open the workspace a command reads: from disk (`fs`), or from the JSON solve request at
-/// `args.file` (`--request`) with nothing else read from disk. Shared by `check`, `dump`, `view`
-/// and `preview`.
+/// Open the workspace a command reads: from disk (`fs`), from `--manifest` (Format 1/2/3 JSON,
+/// project ZIP, or remote HTTPS URL), or from the JSON solve request at `args.file` (`--request`).
 fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Said> {
+    if !args.manifests.is_empty() {
+        let positional_entry = (!args.file.as_os_str().is_empty()).then(|| args.file.to_string_lossy());
+        let loaded = manifest_input::load_manifests(&manifest_input::LoadParams {
+            catalog: args.command == "catalog",
+            specs: &args.manifests,
+            entry_arg: args.entry.as_deref(),
+            positional_entry: positional_entry.as_deref(),
+            confine: args.confine.as_deref(),
+            cli_package_dirs: &args.package_dirs,
+            cli_search_paths: &args.search_paths,
+            cli_formats: &args.formats,
+            cli_dialect: args.dialect.as_deref(),
+            cli_std_explicit: args.std_explicit,
+            cli_std: args.std,
+            cli_include_std: args.include_std,
+            allow_network: args.allow_network,
+            offline: args.offline,
+        })?;
+        return Ok(OpenedInput {
+            entry: loaded.entry,
+            dialect: loaded.dialect,
+            formats: loaded.formats,
+            std: loaded.std,
+            include_std: loaded.include_std,
+            request_file: None,
+            asked: BTreeMap::new(),
+            bindings: loaded.bindings,
+            leaves: loaded.leaves,
+            provider: InputProvider::Manifest(loaded.provider),
+        });
+    }
     if !args.request {
         return Ok(OpenedInput {
             entry: args.file.to_string_lossy().into_owned(),
             dialect: args.dialect.clone(),
             formats: args.formats.clone(),
+            std: args.std,
+            include_std: args.include_std,
             request_file: None,
             asked: BTreeMap::new(),
             bindings: Vec::new(),
@@ -864,6 +1011,8 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
         entry: request.entry,
         dialect,
         formats,
+        std: args.std,
+        include_std: args.include_std,
         request_file: request.file,
         asked,
         bindings: request.bindings.into_iter().map(Into::into).collect(),
@@ -876,20 +1025,34 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
 /// path that FILE's netlist does not read is warned of, as it sets nothing, but for one set to `rnl`,
 /// a package that USE-PACKAGE finds by name. A package file FILE reads no other file.
 fn check_formats(args: &Args, input: &OpenedInput<'_>) -> Result<(), Said> {
-    if args.formats.is_empty() || matches!(args.command.as_str(), "catalog" | "formats" | "write") {
+    let formats = if args.command == "catalog" { &input.formats } else { &args.formats };
+    if formats.is_empty() || matches!(args.command.as_str(), "formats" | "write") {
         return Ok(());
     }
     let provider = input.provider();
-    for (path, name) in &args.formats {
+    for (path, name) in formats {
         rnl_view::validate_format(name, path).map_err(|message| Said::new(codes::VIEW_FORMAT_UNKNOWN, message))?;
     }
-    let format = rnl_view::entry_format(&input.entry, input.dialect.as_deref(), &input.formats, provider)?;
+    if args.command == "catalog" {
+        return Ok(());
+    }
+    let format =
+        map_input_err(rnl_view::entry_format(&input.entry, input.dialect.as_deref(), &input.formats, provider), input)?;
     let read: Vec<String> = if format == rnl_runtime::host::package::NAME {
         Vec::new()
     } else {
         let mut sink = Sink::new();
-        let doc =
-            rnl_view::read_host_with(&input.entry, input.dialect.as_deref(), &input.formats, provider, &mut sink)?;
+        let doc = map_input_err(
+            rnl_view::read_host_context(
+                &input.entry,
+                input.dialect.as_deref(),
+                &input.formats,
+                provider,
+                &options_in(args, input),
+                &mut sink,
+            ),
+            input,
+        )?;
         doc.levels
             .iter()
             .filter(|l| l.kind == rnl_runtime::host::LevelKind::File)
@@ -961,15 +1124,22 @@ fn level_is_empty(
 }
 
 fn run(args: &Args) -> Result<ExitCode, Said> {
+    let started = std::time::Instant::now();
+    let preflight = |said: &Said| solver_args::preflight_failure(args, started, said);
     let provider = FsProvider::new(&args.package_dirs).with_search_paths(&args.search_paths);
     let provider = match &args.confine {
         Some(dir) => provider
             .confined_to(dir)
-            .map_err(|e| Said::new(codes::CLI_CANNOT_RESOLVE_PATH, format!("--confine {}: {e}", dir.display())))?,
+            .map_err(|e| Said::new(codes::CLI_CANNOT_RESOLVE_PATH, format!("--confine {}: {e}", dir.display())))
+            .inspect_err(preflight)?,
         None => provider,
     };
-    let input = open_input(args, &provider)?;
-    check_formats(args, &input)?;
+    let input = open_input(args, &provider)
+        .and_then(|input| {
+            check_formats(args, &input)?;
+            Ok(input)
+        })
+        .inspect_err(preflight)?;
     match args.command.as_str() {
         "solver-defaults" => {
             if args.json {
@@ -984,12 +1154,15 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             // read with the problems too, for the lines of the records that place the objects the
             // geometry hints name
             let read = Options { problems: true, ..options_in(args, &input) };
-            let r = rnl_view::interpret_with(
-                &input.entry,
-                input.dialect.as_deref(),
-                &input.formats,
-                input.provider(),
-                &read,
+            let r = map_input_err(
+                rnl_view::interpret_with(
+                    &input.entry,
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    &read,
+                ),
+                &input,
             )?;
             let shown = r.diagnostics();
             for d in &shown {
@@ -1015,12 +1188,15 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             Ok(if e > 0 || v > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
         "dump" if args.each_file => {
-            let report = dump::each_file(
-                Path::new(&input.entry),
-                input.dialect.as_deref(),
-                &input.formats,
-                input.provider(),
-                &options_in(args, &input),
+            let report = map_input_err(
+                dump::each_file(
+                    Path::new(&input.entry),
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    &options_in(args, &input),
+                ),
+                &input,
             )?;
             println!("{}", serde_json::to_string_pretty(&report).unwrap());
             let differences = report["differences"].as_u64().unwrap_or(0);
@@ -1029,26 +1205,33 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
         "dump" => {
             let mut options = options_in(args, &input);
             if let Some(f) = &args.only_file {
-                let file = dump::file_in(
-                    Path::new(&input.entry),
-                    input.dialect.as_deref(),
-                    &input.formats,
-                    input.provider(),
-                    f,
+                let file = map_input_err(
+                    dump::file_in(
+                        Path::new(&input.entry),
+                        input.dialect.as_deref(),
+                        &input.formats,
+                        input.provider(),
+                        &options,
+                        f,
+                    ),
+                    &input,
                 )?;
                 options.only_file = Some(file);
             }
-            let r = rnl_view::interpret_with(
-                &input.entry,
-                input.dialect.as_deref(),
-                &input.formats,
-                input.provider(),
-                &options,
+            let r = map_input_err(
+                rnl_view::interpret_with(
+                    &input.entry,
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    &options,
+                ),
+                &input,
             )?;
             println!("{}", serde_json::to_string_pretty(&dump::interpretation(&r)).unwrap());
             Ok(ExitCode::SUCCESS)
         }
-        "problem" => solver_args::problem(args, &provider),
+        "problem" => solver_args::problem(args, &input),
         "view" => {
             let options = BuildOptions {
                 dialect: input.dialect.clone(),
@@ -1063,25 +1246,30 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 bind: args.bind.clone(),
             };
             if let Some(f) = &args.only_file {
-                let file = dump::file_in(
-                    Path::new(&input.entry),
-                    input.dialect.as_deref(),
-                    &input.formats,
-                    input.provider(),
-                    f,
+                let file = map_input_err(
+                    dump::file_in(
+                        Path::new(&input.entry),
+                        input.dialect.as_deref(),
+                        &input.formats,
+                        input.provider(),
+                        &options.runtime,
+                        f,
+                    ),
+                    &input,
                 )?;
-                let result = rnl_view::build_file(&input.entry, &file, input.provider(), &options)?;
+                let result =
+                    map_input_err(rnl_view::build_file(&input.entry, &file, input.provider(), &options), &input)?;
                 println!("{}", serde_json::to_string_pretty(&result).unwrap());
                 return Ok(ExitCode::SUCCESS);
             }
-            let doc = rnl_view::build(&input.entry, input.provider(), &options)?;
+            let doc = map_input_err(rnl_view::build(&input.entry, input.provider(), &options), &input)?;
             println!("{}", serde_json::to_string_pretty(&doc).unwrap());
             Ok(ExitCode::SUCCESS)
         }
         "explain" => {
             let options = BuildOptions {
-                dialect: args.dialect.clone(),
-                formats: args.formats.clone(),
+                dialect: input.dialect.clone(),
+                formats: input.formats.clone(),
                 runtime: options_in(args, &input),
                 svg: false,
                 primitives: false,
@@ -1091,7 +1279,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 constraints: false,
                 bind: None,
             };
-            let doc = rnl_view::build(&args.file.to_string_lossy(), &provider, &options)?;
+            let doc = map_input_err(rnl_view::build(&input.entry, input.provider(), &options), &input)?;
             let reference = args.reference.as_deref().unwrap_or_default();
             let found = rnl_cli::explain::find(&doc, reference, args.level.as_deref())?;
             if args.json {
@@ -1104,7 +1292,16 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             Ok(ExitCode::SUCCESS)
         }
         "groups" => {
-            let r = interpret(args, &provider)?;
+            let r = map_input_err(
+                rnl_view::interpret_with(
+                    &input.entry,
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    &options_in(args, &input),
+                ),
+                &input,
+            )?;
             let levels = rnl_cli::groups::levels(&r, args.level.as_deref())?;
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&rnl_cli::groups::json(&r, &levels)).unwrap());
@@ -1130,8 +1327,8 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 }
             }
             let options = BuildOptions {
-                dialect: args.dialect.clone(),
-                formats: args.formats.clone(),
+                dialect: input.dialect.clone(),
+                formats: input.formats.clone(),
                 runtime: options_in(args, &input),
                 svg: args.svg,
                 primitives: args.primitives,
@@ -1141,7 +1338,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 constraints: false,
                 bind: None,
             };
-            let snapshot = rnl_view::snapshot(&args.file.to_string_lossy(), &provider, &options, parts)?;
+            let snapshot = map_input_err(rnl_view::snapshot(&input.entry, input.provider(), &options, parts), &input)?;
             println!("{}", serde_json::to_string_pretty(&snapshot).unwrap());
             Ok(ExitCode::SUCCESS)
         }
@@ -1155,31 +1352,41 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 all_versions: args.all_versions,
                 runtime: options_in(args, &input),
             };
-            println!("{}", serde_json::to_string_pretty(&rnl_view::catalog(&provider, &options)).unwrap());
+            let cat = rnl_view::catalog_with_formats(input.provider(), &input.formats, &options);
+            if let Some(fatal) = input.fatal_error() {
+                return Err(fatal);
+            }
+            println!("{}", serde_json::to_string_pretty(&cat).unwrap());
             Ok(ExitCode::SUCCESS)
         }
         "render" => {
-            let reading = rnl_view::read_noting(
-                &input.entry,
-                input.dialect.as_deref(),
-                &input.formats,
-                input.provider(),
-                &options_in(args, &input),
+            let reading = map_input_err(
+                rnl_view::read_noting(
+                    &input.entry,
+                    input.dialect.as_deref(),
+                    &input.formats,
+                    input.provider(),
+                    &options_in(args, &input),
+                ),
+                &input,
             )?;
             let r = &reading.interpretation;
             let overlays =
                 if args.review.marks || args.overlays.usages != rnl_view::UsageMode::None || args.overlays.currents {
-                    Some(rnl_view::build_taking(
-                        &args.file.to_string_lossy(),
-                        &provider,
-                        &BuildOptions {
-                            dialect: args.dialect.clone(),
-                            formats: args.formats.clone(),
-                            runtime: options_in(args, &input),
-                            flylines: args.flylines,
-                            ..BuildOptions::default()
-                        },
-                        &[&reading],
+                    Some(map_input_err(
+                        rnl_view::build_taking(
+                            &input.entry,
+                            input.provider(),
+                            &BuildOptions {
+                                dialect: input.dialect.clone(),
+                                formats: input.formats.clone(),
+                                runtime: options_in(args, &input),
+                                flylines: args.flylines,
+                                ..BuildOptions::default()
+                            },
+                            &[&reading],
+                        ),
+                        &input,
                     )?)
                 } else {
                     None
@@ -1213,7 +1420,10 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 None
             };
             std::fs::create_dir_all(&out).map_err(io)?;
-            let stem = args.file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "out".into());
+            let stem = Path::new(&input.entry)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "out".into());
             let suffix = if args.png { "png" } else { "svg" };
             let titles: Vec<&str> = r.model.levels.iter().map(|lv| lv.title.as_str()).collect();
             let names = level_file_names(&stem, &titles, suffix);
@@ -1276,7 +1486,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        "solve" => solver_args::solve(args, &provider),
+        "solve" => solver_args::solve(args, &input),
         "preview" => solver_args::preview(args, &input),
         "replace-records" => replace_records(args, &provider),
         "comment" => comment_args::comment(args, &provider),
@@ -1293,7 +1503,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 constraints: false,
                 bind: None,
             };
-            let mut doc = rnl_view::build(&input.entry, input.provider(), &options)?;
+            let mut doc = map_input_err(rnl_view::build(&input.entry, input.provider(), &options), &input)?;
             if args.review.summary || args.review.marks || args.review.filter.host.is_some() {
                 let selected = rnl_view::review::select(&doc, &args.review.filter)?;
                 if args.review.summary {
