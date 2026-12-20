@@ -585,33 +585,32 @@ async function drive(app, port, profile, t0, session) {
   await until("the consent dialog to close", async () => !(await page.evaluate(`!!document.querySelector("dialog.dialog") || document.body.classList.contains("checking")`)), 10_000);
   same(checked("toggle-network-access"), false, "Allow Network Access stays off after Stay offline");
 
-  await page.evaluate(`(() => {
-    const orig = window.__TAURI__.core.invoke;
-    window.__smokeOrigInvoke = orig;
+  await page.evaluate(`(async () => {
+    const shell = (await import("./shells/desktop.js")).default;
+    const origFetch = shell.networkFetch;
+    const origGrant = shell.networkGrant;
+    window.__smokeOrigNetwork = { shell, origFetch, origGrant };
     window.__smokeNetwork = { denied: 0, granted: false, scopes: [], stubbed: 0 };
-    window.__TAURI__.core.invoke = async (cmd, args, options) => {
-      if (cmd === "network_grant") {
-        const res = await orig(cmd, args, options);
-        window.__smokeNetwork.scopes.push(args?.request?.scope ?? null);
-        if (res && res.ok === true) window.__smokeNetwork.granted = true;
+    shell.networkGrant = async (req) => {
+      const res = await origGrant(req);
+      window.__smokeNetwork.scopes.push(req?.scope ?? null);
+      if (res && res.ok === true) window.__smokeNetwork.granted = true;
+      return res;
+    };
+    shell.networkFetch = async (req) => {
+      if (!window.__smokeNetwork.granted) {
+        const res = await origFetch(req);
+        if (res && res.ok === false && res.kind === "network-denied") window.__smokeNetwork.denied += 1;
         return res;
       }
-      if (cmd === "network_fetch") {
-        if (!window.__smokeNetwork.granted) {
-          const res = await orig(cmd, args, options);
-          if (res && res.ok === false && res.kind === "network-denied") window.__smokeNetwork.denied += 1;
-          return res;
-        }
-        window.__smokeNetwork.stubbed += 1;
-        const releases = [{ tag_name: "viewer-v99.0.0", draft: false, prerelease: false }];
-        return {
-          ok: true,
-          bytes: btoa(JSON.stringify(releases)),
-          contentType: "application/json",
-          finalUrl: args?.request?.url || "https://api.github.com/repos/rich-netlist/rnl/releases?per_page=30",
-        };
-      }
-      return orig(cmd, args, options);
+      window.__smokeNetwork.stubbed += 1;
+      const releases = [{ tag_name: "viewer-v99.0.0", draft: false, prerelease: false }];
+      return {
+        ok: true,
+        bytes: btoa(JSON.stringify(releases)),
+        contentType: "application/json",
+        finalUrl: req?.url || "https://api.github.com/repos/rich-netlist/rnl/releases?per_page=30",
+      };
     };
   })()`);
   try {
@@ -635,8 +634,12 @@ async function drive(app, port, profile, t0, session) {
     same(checked("toggle-network-access"), false, "Allow Network Access stays unchecked after session grant");
   } finally {
     await page.evaluate(`(() => {
-      if (window.__smokeOrigInvoke) window.__TAURI__.core.invoke = window.__smokeOrigInvoke;
-      delete window.__smokeOrigInvoke;
+      const saved = window.__smokeOrigNetwork;
+      if (saved) {
+        saved.shell.networkFetch = saved.origFetch;
+        saved.shell.networkGrant = saved.origGrant;
+      }
+      delete window.__smokeOrigNetwork;
       delete window.__smokeNetwork;
     })()`).catch(() => {});
   }

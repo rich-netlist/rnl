@@ -345,9 +345,12 @@ export default {
     await poolReady;
     const args = readingArgs(source, edits);
     const core = await (readingCore ??= invoke("reading_core"));
+    const localFallbackPool = poolItems
+      .filter((item) => !item.builtin && !item.opened && !item.searchPath)
+      .map((item) => item.path);
     const explicitPool = args.remote
       ? (args.context?.pool ?? null)
-      : (args.context?.pool ?? poolItems.filter((item) => !item.builtin && !item.opened).map((item) => item.path));
+      : [...new Set([...(args.context?.pool ?? []), ...localFallbackPool])];
     const rulesVersion = source?.rulesVersion ?? await effectiveRulesVersion({
       ...(args.context ?? {}),
       pool: explicitPool,

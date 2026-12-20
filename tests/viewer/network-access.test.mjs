@@ -174,23 +174,11 @@ test("malformed host networkFetch/networkGrant responses fail explicitly instead
     (err) => err instanceof NetworkFetchError && err.kind === "fetch-failed",
   );
 
-  await assert.rejects(
-    networkFetch({
-      url: "https://example.org/a.sp",
-      purpose: "file",
-      foreground: true,
-      targetShell: {
-        platform: "desktop",
-        networkFetch: async () => ({ ok: false, kind: "network-denied", origin: "https://example.org", message: "off" }),
-        networkGrant: async () => ({}),
-      },
-      prompt: async () => "session",
-    }),
-    (err) => err instanceof NetworkFetchError && err.kind === "network-denied",
-  );
-
-  // P2-1: networkGrant returning null/undefined must be rejected, and networkFetch must provide a non-empty finalUrl.
-  for (const badGrant of [null, undefined]) {
+  // P2-1 / P2-2: invalid networkGrant responses ({}, null, undefined) must fail without retrying fetch
+  // and must leave session grant off; networkFetch must provide a non-empty finalUrl.
+  for (const badGrant of [{}, null, undefined]) {
+    resetNetworkSessionGrant();
+    let fetchCalls = 0;
     await assert.rejects(
       networkFetch({
         url: "https://example.org/a.sp",
@@ -198,13 +186,18 @@ test("malformed host networkFetch/networkGrant responses fail explicitly instead
         foreground: true,
         targetShell: {
           platform: "desktop",
-          networkFetch: async () => ({ ok: false, kind: "network-denied", origin: "https://example.org", message: "off" }),
+          networkFetch: async () => {
+            fetchCalls += 1;
+            return { ok: false, kind: "network-denied", origin: "https://example.org", message: "off" };
+          },
           networkGrant: async () => badGrant,
         },
         prompt: async () => "session",
       }),
       (err) => err instanceof NetworkFetchError && err.kind === "network-denied",
     );
+    assert.equal(fetchCalls, 1, "invalid grant must not retry networkFetch");
+    assert.equal(isNetworkSessionGranted(), false, "invalid grant must keep session grant disabled");
   }
 
   for (const badFinalUrl of [undefined, null, "", "   "]) {

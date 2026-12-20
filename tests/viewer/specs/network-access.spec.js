@@ -299,15 +299,16 @@ test.describe("local shell capabilities.network probe and X-RNL-Window", () => {
 });
 
 test("remote document skips local Library/setPool, disk watch, comment folder watch, and local sidecar discovery (P0-1, P0-2)", async ({ page, viewer }) => {
-  await viewer.open("04-hierarchy", { platform: "desktop" });
+  await viewer.open("04-hierarchy", { platform: "desktop", pool: true });
   const beforeSetPool = (await viewer.calls("setPool")).length;
   const beforeCommentNames = (await viewer.calls("commentNames")).length;
   const beforeConfirm = (await viewer.calls("confirmCommentFile")).length;
 
   await viewer.build(() => page.evaluate(async () => {
     const { openSource } = await import("./open.js");
-    // Omit explicit `readonly` to prove remote identity alone skips local Library / setPool.
-    await openSource({ name: "remote.sp", path: "/remote/remote.sp", fixture: "04-hierarchy", remote: true, trust: "remote" }, true);
+    // Omit explicit `readonly` and pass keep=false so open.js reaches sourceOpened(..., true)
+    // and proves remote identity alone skips local Library / setPool.
+    await openSource({ name: "remote.sp", path: "/remote/remote.sp", fixture: "04-hierarchy", remote: true, trust: "remote" }, false);
   }));
 
   expect((await viewer.calls("setPool")).length).toBe(beforeSetPool);
@@ -365,10 +366,31 @@ test("desktop shell solve(), newWindow(), and reader() preserve remote isolation
       path: [{ title: "top", via: null, entry: remoteSource }],
       pool: [{ path: "/local/pool.sp", name: "pool.sp", source: { path: "/local/pool.sp", name: "pool.sp" } }],
     });
+
+    // P1-1: Local BuildContext keeps BOTH context.pool and local fallback pool order in cache key / rulesVersion.
+    const localCtxSource = {
+      path: "/local/top.sp",
+      name: "top.sp",
+      buildContext: { pool: ["/ctx/first.inc"], auto_include: true },
+    };
+    await desktop.setPool([
+      { path: "/local/a.inc", name: "a.inc", source: { path: "/local/a.inc", name: "a.inc" } },
+      { path: "/local/b.inc", name: "b.inc", source: { path: "/local/b.inc", name: "b.inc" } },
+    ]);
+    const localReaderAB = await desktop.reader(localCtxSource, undefined);
+    await desktop.setPool([
+      { path: "/local/b.inc", name: "b.inc", source: { path: "/local/b.inc", name: "b.inc" } },
+      { path: "/local/a.inc", name: "a.inc", source: { path: "/local/a.inc", name: "a.inc" } },
+    ]);
+    const localReaderBA = await desktop.reader(localCtxSource, undefined);
+
     return {
       solveCall: calls.find(([c]) => c === "solve_preview")?.[1],
       newWindowCall: calls.find(([c]) => c === "new_window")?.[1],
       readerOptions: reader.options,
+      localPoolAB: localReaderAB.options.pool,
+      localPoolBA: localReaderBA.options.pool,
+      localRulesChanged: localReaderAB.options.rulesVersion !== localReaderBA.options.rulesVersion,
     };
   });
 
@@ -389,6 +411,9 @@ test("desktop shell solve(), newWindow(), and reader() preserve remote isolation
   expect(captured.readerOptions.rulesVersion).toBe("rv-1");
   expect(captured.readerOptions.bindings).toEqual([{ name: "dut", entry: "/remote/dut.sp", definition: "amp" }]);
   expect(captured.readerOptions.leaves).toEqual(["nch_leaf"]);
+  expect(captured.localPoolAB).toEqual(["/ctx/first.inc", "/local/a.inc", "/local/b.inc"]);
+  expect(captured.localPoolBA).toEqual(["/ctx/first.inc", "/local/b.inc", "/local/a.inc"]);
+  expect(captured.localRulesChanged).toBe(true);
 });
 
 test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes L3 bundled packages on remote, and preserves remote across New Window (P0-3, P1-2, P1-4, P1-6)", async ({ page }) => {
@@ -456,11 +481,20 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
     reader.finish(null, false);
 
     // Also verify catalog-carrying Format 3 buildContext aligns library_prefix === "" in web.reader(),
-    // and when 4A WASM (manifest-api) is present, verify outline()/readFile() hit catalog on demand.
+    // and genuinely resolves `/design/amp.sp` on demand via 4A WASM outline()/readFile() with zero errors.
     const catalogReadLog = [];
+    const catalogFiles = new Map([
+      ["/design/cat-top.sp", "* catalog top\nX1 a 0 amp\n.end\n"],
+      ["/design/amp.sp", remoteFiles.get("/design/amp.sp")],
+    ]);
     const catalogSource = {
-      ...f3Source,
-      read: async (p) => { catalogReadLog.push(p); return remoteFiles.get(p) ?? null; },
+      name: "cat-top.sp",
+      path: "/design/cat-top.sp",
+      remote: true,
+      trust: "remote",
+      files: new Map([...catalogFiles].map(([p, t]) => [p, () => new File([t], p.split("/").pop())])),
+      open: async () => ({ path: "/design/cat-top.sp", text: catalogFiles.get("/design/cat-top.sp") }),
+      read: async (p) => { catalogReadLog.push(p); return catalogFiles.get(p) ?? null; },
       buildContext: {
         catalog: { "/design/amp.sp": ["amp"] },
         auto_include: true,
@@ -474,15 +508,13 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
       trust: catalogReader.options.trust,
     };
     const has4aWasm = (await fetch("./core/manifest-api.js", { method: "HEAD" })).ok;
-    let catalogHit = true;
-    if (has4aWasm) {
-      const catOutline = await catalogReader.outline();
-      const catBuilt = await catalogReader.readFile(catOutline.files[0].path, false);
-      catalogHit = catOutline.files.some((f) => f.path.includes("amp.sp"))
-        && catOutline.levels.some((l) => l.title === "amp")
-        && catalogReadLog.includes("/design/amp.sp")
-        && catBuilt.diagnostics.every((d) => d.severity !== "error");
-    }
+    const catOutline = await catalogReader.outline();
+    const catBuilt = await catalogReader.readFile(catOutline.files[0].path, false);
+    const catErrors = catBuilt.diagnostics.filter((d) => d.severity === "error").map((d) => d.message);
+    const catalogHit = catOutline.files.some((f) => f.path.includes("amp.sp"))
+      && catOutline.levels.some((l) => l.title === "amp")
+      && catalogReadLog.includes("/design/amp.sp")
+      && catErrors.length === 0;
     catalogReader.finish(null, false);
 
     // 3. New Window handoff preserves remote/trust/buildContext and excludes local pool rows.
@@ -525,6 +557,8 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
       incInOutline: outline.files.some((f) => f.path.includes("inc.sp")),
       hasBoundX1: built.levels.some((l) => (l.children || []).some((c) => c.bound?.entry === "/design/amp.sp")),
       catalogOptions,
+      has4aWasm,
+      catErrors,
       catalogHit,
       readAmpOnDemand: readLog.includes("/design/amp.sp") && readLog.includes("/design/sub/inc.sp"),
       unpackedRemote: unpacked.entry.remote === true && unpacked.entry.trust === "remote" && unpacked.entry.buildContext?.catalog?.["/design/amp.sp"]?.[0] === "amp",
@@ -546,6 +580,8 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
     remote: true,
     trust: "remote",
   });
+  expect(report.has4aWasm).toBe(true);
+  expect(report.catErrors).toEqual([]);
   expect(report.catalogHit).toBe(true);
   expect(report.readAmpOnDemand).toBe(true);
   expect(report.unpackedRemote).toBe(true);

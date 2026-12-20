@@ -327,7 +327,7 @@ pub async fn save_solved_copy(
     let to = chosen.into_path().map_err(|e| e.to_string())?;
     let saved = tauri::async_runtime::spawn_blocking(move || {
         if in_memory {
-            save_in_memory_copy(&run, &snapshots, &to).map(|w| (w, to))
+            save_in_memory_manual(&run, &snapshots, &to).map(|w| (w, to))
         } else {
             save_copy_with_encoding(&run, &to, encoding).map(|w| (w, to))
         }
@@ -467,8 +467,70 @@ fn save_in_memory_copy(
     Ok(out)
 }
 
-/// Apply the agent scope and destination safety checks of `rnl_viewer_serve::save_solved`, then
-/// write the in-memory/remote copy purely from memory snapshots.
+/// Validate every destination path of an in-memory/remote copy before any file is written:
+/// enforces canonical directory boundaries, refuses hidden relative components and non-regular or
+/// symlink destinations, and reports existing destinations when `overwrite` is false.
+fn preflight_in_memory_destinations(copy: &Copy, to: &Path, overwrite: bool) -> Result<Option<PathBuf>, String> {
+    let one = one_file(copy);
+    let base_raw = if one {
+        to.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("no destination folder")?
+    } else {
+        if !to.is_dir() {
+            return Err(format!("{} is not a folder", to.display()));
+        }
+        to
+    };
+    let base = canonical_plain(base_raw)
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| format!("{} is not a folder", base_raw.display()))?;
+    let resolved_to = if one {
+        let name = to.file_name().ok_or("the path names no file")?;
+        base.join(name)
+    } else {
+        base.clone()
+    };
+    for dest in rnl_solve::preview::copy_destinations(copy, &resolved_to)? {
+        let relative = dest.strip_prefix(&base).map_err(|_| format!("{} leaves the chosen folder", dest.display()))?;
+        if has_hidden_component(relative) {
+            return Err(format!("{} is hidden", dest.display()));
+        }
+        let parent =
+            dest.ancestors().skip(1).find(|p| std::fs::symlink_metadata(p).is_ok()).ok_or("no destination folder")?;
+        let real = canonical_plain(parent).filter(|p| p.is_dir() && p.starts_with(&base));
+        if real.is_none() {
+            return Err(format!("{} leaves the chosen folder", dest.display()));
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&dest) {
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err(format!("{} is not a regular destination file", dest.display()));
+            }
+            if !overwrite {
+                return Ok(Some(dest));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Manual Save Solved Copy for in-memory/remote solves: runs the shared destination safety
+/// preflight first (refusing silent overwrites in multi-file folder copies, hidden segments,
+/// symlinks, and directory-boundary escapes) before writing solely from memory snapshots.
+fn save_in_memory_manual(
+    copy: &Copy,
+    snapshots: &BTreeMap<String, String>,
+    to: &Path,
+) -> Result<rnl_solve::solve::Writing, String> {
+    // A single-file OS save dialog already asks to replace an existing file; a folder picker never
+    // asks about existing files inside the folder, so refuse silently overwriting any of them.
+    let overwrite = one_file(copy);
+    if let Some(existing) = preflight_in_memory_destinations(copy, to, overwrite)? {
+        return Err(format!("{} exists already: choose another folder", existing.display()));
+    }
+    save_in_memory_copy(copy, snapshots, to)
+}
+
+/// Apply the agent scope and shared destination safety checks, then write the in-memory/remote
+/// copy purely from memory snapshots.
 fn save_in_memory_checked(
     roots: &rnl_viewer_serve::Roots,
     copy: &Copy,
@@ -486,26 +548,8 @@ fn save_in_memory_checked(
         }
         to
     };
-    let base = if one { to.parent().ok_or("no destination folder")? } else { &to };
-    for dest in rnl_solve::preview::copy_destinations(copy, &to)? {
-        let relative = dest.strip_prefix(base).map_err(|_| format!("{} leaves the chosen folder", dest.display()))?;
-        if has_hidden_component(relative) {
-            return Err(format!("{} is hidden", dest.display()));
-        }
-        let parent =
-            dest.ancestors().skip(1).find(|p| std::fs::symlink_metadata(p).is_ok()).ok_or("no destination folder")?;
-        let real = canonical_plain(parent).filter(|p| p.is_dir() && p.starts_with(base));
-        if real.is_none() {
-            return Err(format!("{} leaves the chosen folder", dest.display()));
-        }
-        if let Ok(meta) = std::fs::symlink_metadata(&dest) {
-            if !meta.is_file() || meta.file_type().is_symlink() {
-                return Err(format!("{} is not a regular destination file", dest.display()));
-            }
-            if !overwrite {
-                return Ok(rnl_viewer_serve::SavedSolve::Exists(dest));
-            }
-        }
+    if let Some(existing) = preflight_in_memory_destinations(copy, &to, overwrite)? {
+        return Ok(rnl_viewer_serve::SavedSolve::Exists(existing));
     }
     let saved = save_in_memory_copy(copy, snapshots, &to)?;
     Ok(rnl_viewer_serve::SavedSolve::Saved { to, written: saved.written.len(), copied: saved.copied.len() })
@@ -834,14 +878,14 @@ mod tests {
         // 1. Virtual remote paths that do not exist on disk at all.
         let virtual_saved = run_remote("/virtual-remote/top.sp".into(), "/virtual-remote/sub/dep.inc".into());
         assert!(!super::one_file(&virtual_saved.copy), "must be multi-file folder copy");
-        let w1 = super::save_in_memory_copy(&virtual_saved.copy, &virtual_saved.snapshots, &out_virtual).unwrap();
+        let w1 = super::save_in_memory_manual(&virtual_saved.copy, &virtual_saved.snapshots, &out_virtual).unwrap();
         assert_eq!(w1.written.len(), 1);
         assert_eq!(w1.copied.len(), 1);
         assert_eq!(std::fs::read_to_string(out_virtual.join("sub/dep.inc")).unwrap(), remote_dep);
 
         // 2. Remote paths colliding with real local disk files must still copy the remote memory snapshot.
         let collide_saved = run_remote(rnl_files::path_str(&disk_entry), rnl_files::path_str(&disk_dep));
-        let w2 = super::save_in_memory_copy(&collide_saved.copy, &collide_saved.snapshots, &out_collide).unwrap();
+        let w2 = super::save_in_memory_manual(&collide_saved.copy, &collide_saved.snapshots, &out_collide).unwrap();
         assert_eq!(w2.written.len(), 1);
         assert_eq!(w2.copied.len(), 1);
         let saved_dep = std::fs::read_to_string(out_collide.join("sub/dep.inc")).unwrap();
@@ -867,6 +911,40 @@ mod tests {
         let agent_dep = std::fs::read_to_string(out_agent.join("sub/dep.inc")).unwrap();
         assert!(agent_dep.contains("RREMOTE_DEP"));
         assert!(!agent_dep.contains("RDISK_SECRET"));
+
+        // 4. Manual multi-file save refuses existing destination files, non-regular targets, and hidden paths before writing any file.
+        let out_manual_conflict = dir.join("out-manual-conflict");
+        std::fs::create_dir_all(out_manual_conflict.join("sub")).unwrap();
+        std::fs::write(out_manual_conflict.join("sub/dep.inc"), "keep-manual").unwrap();
+        let err_exists =
+            super::save_in_memory_manual(&virtual_saved.copy, &virtual_saved.snapshots, &out_manual_conflict)
+                .unwrap_err();
+        assert!(err_exists.contains("exists already"), "unexpected error: {err_exists}");
+        assert!(!out_manual_conflict.join("top.sp").exists(), "preflight must refuse before writing top.sp");
+        assert_eq!(std::fs::read_to_string(out_manual_conflict.join("sub/dep.inc")).unwrap(), "keep-manual");
+
+        let out_manual_dir_collision = dir.join("out-manual-dir-collision");
+        std::fs::create_dir_all(out_manual_dir_collision.join("sub/dep.inc")).unwrap();
+        let err_non_regular =
+            super::save_in_memory_manual(&virtual_saved.copy, &virtual_saved.snapshots, &out_manual_dir_collision)
+                .unwrap_err();
+        assert!(err_non_regular.contains("not a regular destination file"), "unexpected error: {err_non_regular}");
+        assert!(!out_manual_dir_collision.join("top.sp").exists());
+
+        let out_manual_hidden = dir.join("out-manual-hidden");
+        std::fs::create_dir_all(&out_manual_hidden).unwrap();
+        let hidden_copy = rnl_solve::preview::Copy {
+            entry: "/virtual-remote/top.sp".into(),
+            files: vec![rnl_solve::solve::SolvedFile { path: "/virtual-remote/top.sp".into(), text: "solved".into() }],
+            read: vec!["/virtual-remote/top.sp".into(), "/virtual-remote/.hidden/dep.inc".into()],
+        };
+        let hidden_snapshots = std::collections::BTreeMap::from([
+            ("/virtual-remote/top.sp".to_string(), "top".to_string()),
+            ("/virtual-remote/.hidden/dep.inc".to_string(), "dep".to_string()),
+        ]);
+        let err_hidden = super::save_in_memory_manual(&hidden_copy, &hidden_snapshots, &out_manual_hidden).unwrap_err();
+        assert!(err_hidden.contains("hidden"), "unexpected error: {err_hidden}");
+        assert!(!out_manual_hidden.join("top.sp").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
