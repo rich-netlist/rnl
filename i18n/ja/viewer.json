@@ -1064,5 +1064,15 @@
   "Delete 1 comment on this level? Its record is taken out of the file.": "この階層のコメント 1 件を削除しますか？レコードはファイルから取り除かれます。",
   "Delete all {0} comments on this level? Their records are taken out of the file.": "この階層のコメント {0} 件をすべて削除しますか？レコードはファイルから取り除かれます。",
   "Finish or cancel the sketch draft before deleting comments.": "コメントを削除する前に、スケッチの下書きを完了またはキャンセルしてください。",
-  "Another comment change is in progress. Try again in a moment.": "別のコメント変更が進行中です。しばらくしてからもう一度お試しください。"
+  "Another comment change is in progress. Try again in a moment.": "別のコメント変更が進行中です。しばらくしてからもう一度お試しください。",
+  "&Open": "開く(&O)",
+  "Allow Network Access": "ネットワークアクセスを許可",
+  "Network Access": "ネットワークアクセス",
+  "Network access is currently turned off. Allow RNL Viewer to connect to this server?": "ネットワークアクセスは現在オフになっています。RNL Viewer がこのサーバーに接続することを許可しますか？",
+  "Allow for this session applies only to this window. Always allow turns on File › Allow Network Access.": "［このセッションのみ許可］はこのウィンドウのみに適用されます。［常に許可］は［ファイル］›［ネットワークアクセスを許可］をオンにします。",
+  "Network access is turned off": "ネットワークアクセスがオフになっています",
+  "Network access is unavailable": "ネットワークアクセスを利用できません",
+  "Choose Entry": "エントリを選択",
+  "Redirect Include": "インクルードをリダイレクト",
+  "Selected item details": "選択項目の詳細"
 }
