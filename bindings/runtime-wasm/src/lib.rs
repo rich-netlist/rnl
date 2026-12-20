@@ -39,6 +39,8 @@ use rnl_view::{
 };
 use serde::{Deserialize, Serialize};
 
+mod manifest;
+
 /// What to build: the workspace and how. Fields the core does not know are ignored, so that a
 /// frontend can ask for options an older core does not have yet.
 #[derive(Deserialize, Debug)]
@@ -51,29 +53,9 @@ pub struct Request {
     pub overlays: Option<rnl_view::OverlayOptions>,
     /// The path of the file to open, as the frontend names it (see [`rnl_view::build`]).
     pub entry: String,
-    /// Explicit temporary files, searched before package directories.
-    #[serde(default)]
-    pub pool: Vec<String>,
-    #[serde(default)]
-    pub auto_include: bool,
-    /// Namespace used by the browser to keep independently opened files ahead of pool files.
-    #[serde(default)]
-    pub library_prefix: String,
-    #[serde(default)]
-    pub library_edits: BTreeMap<String, String>,
-    /// The texts of the workspace by path, the entry's among them.
-    #[serde(default)]
-    pub files: BTreeMap<String, String>,
-    /// The directories, among the paths of `files`, whose packages are found by name (16.2), in
-    /// order, after the files of `pool`: in each, `NAME.rnl` first.
-    #[serde(default)]
-    pub package_dirs: Vec<String>,
-    /// The directories, among the paths of `files`, searched in order for a bare include name that
-    /// is not beside the file that includes it, after the files of `pool`: `DIR/NAME` in each. A
-    /// frontend gives its PATH folders as these and as `package_dirs`, and their files in `files`
-    /// but not in `pool`, so that they are searched as the desktop viewer and the CLI search them.
-    #[serde(default)]
-    pub search_paths: Vec<String>,
+    /// The same flat workspace fields are used for builds, edits and solves.
+    #[serde(flatten)]
+    pub context: Box<rnl_view::BuildContext>,
     /// "spice" or "spectre", instead of guessing from the entry.
     pub dialect: Option<String>,
     /// The format set for files, by path as in `files` ([`rnl_view::BuildOptions::formats`]); the
@@ -261,18 +243,13 @@ pub struct ReplaceRequest {
     pub replace_records: ReplaceQuery,
     /// The path of the main file of the netlist, as the frontend names it.
     pub entry: String,
-    /// Explicit temporary files, searched before package directories (a build's `pool`).
+    /// The same flat workspace fields are used for builds, edits and solves.
+    #[serde(flatten)]
+    pub context: Box<rnl_view::BuildContext>,
     #[serde(default)]
-    pub pool: Vec<String>,
-    /// The texts of the workspace by path, the entry's among them.
+    pub bindings: Vec<rnl_view::RequestBinding>,
     #[serde(default)]
-    pub files: BTreeMap<String, String>,
-    #[serde(default)]
-    pub package_dirs: Vec<String>,
-    /// As in a [`Request`].
-    #[serde(default)]
-    pub search_paths: Vec<String>,
-    /// "spice" or "spectre", instead of guessing from the entry.
+    pub leaves: Vec<String>,
     pub dialect: Option<String>,
     #[serde(default)]
     pub formats: BTreeMap<String, String>,
@@ -316,14 +293,13 @@ pub struct CommentRequest {
     pub stamp: StampQuery,
     /// The path of the file whose comments change, as the frontend names it.
     pub entry: String,
+    /// The same flat workspace fields are used for builds, edits and solves.
+    #[serde(flatten)]
+    pub context: Box<rnl_view::BuildContext>,
     #[serde(default)]
-    pub pool: Vec<String>,
+    pub bindings: Vec<rnl_view::RequestBinding>,
     #[serde(default)]
-    pub files: BTreeMap<String, String>,
-    #[serde(default)]
-    pub package_dirs: Vec<String>,
-    #[serde(default)]
-    pub search_paths: Vec<String>,
+    pub leaves: Vec<String>,
     pub dialect: Option<String>,
     #[serde(default)]
     pub formats: BTreeMap<String, String>,
@@ -481,6 +457,9 @@ pub struct PathFolder {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Response {
+    Manifest(Box<rnl_manifest::Manifest>),
+    #[serde(rename = "manifest_error")]
+    ManifestError(rnl_manifest::ManifestError),
     #[serde(rename = "comment_summary")]
     CommentSummary(Vec<serde_json::Value>),
     #[serde(rename = "comment_svg")]
@@ -560,7 +539,7 @@ fn invalid_request(e: serde_json::Error) -> Response {
 
 /// Answer a request given as JSON: a write when it has a `write` field, a replace when it has a
 /// `replace_records` field, a comment change when it has an `edit_comments` field, a comment file
-/// when it has a `comment_file` field, a catalog when it has a `catalog` field, drawings when it has a
+/// when it has a `comment_file` field, a catalog for `catalog` without an entry, drawings when it has a
 /// `drawings` field, the formats when it has a `formats` field and no `entry`, else a build.
 pub fn respond(request: &[u8]) -> Response {
     let value: serde_json::Value = match serde_json::from_slice(request) {
@@ -585,7 +564,10 @@ pub fn respond(request: &[u8]) -> Response {
     if value.get("comment_file").is_some() {
         return respond_comment_file(value);
     }
-    if value.get("catalog").is_some() {
+    if value.get("manifest").is_some() && value.get("entry").is_none() {
+        return manifest::respond(value);
+    }
+    if value.get("catalog").is_some() && value.get("entry").is_none() {
         return respond_catalog(value);
     }
     if value.get("drawings").is_some() {
@@ -822,27 +804,7 @@ fn parse_request(value: serde_json::Value) -> Result<Box<Request>, serde_json::E
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn open_workspace(
-    files: BTreeMap<String, String>,
-    pool: Vec<String>,
-    package_dirs: Vec<String>,
-    search_paths: Vec<String>,
-    auto_include: bool,
-    library_prefix: String,
-    library_edits: BTreeMap<String, String>,
-    formats: &BTreeMap<String, String>,
-) -> rnl_view::Opened {
-    let workspace = rnl_view::RequestFiles {
-        files,
-        pool,
-        package_dirs,
-        search_paths,
-        auto_include,
-        library_prefix,
-        library_edits,
-        ..Default::default()
-    };
+fn open_workspace(workspace: rnl_view::BuildContext, formats: &BTreeMap<String, String>) -> rnl_view::Opened {
     LIBRARY.with(|index| workspace.open_kept(formats, &mut index.borrow_mut()))
 }
 
@@ -866,16 +828,7 @@ fn prepare_request(value: serde_json::Value) -> Result<Box<PreparedRequest>, Res
     }
     let request = *request;
     // the files as every build and solve of a frontend reads them, with the index of the Library kept between builds
-    let files = open_workspace(
-        request.files,
-        request.pool,
-        request.package_dirs,
-        request.search_paths,
-        request.auto_include,
-        request.library_prefix,
-        request.library_edits,
-        &request.formats,
-    );
+    let files = open_workspace(*request.context, &request.formats);
     let options = Box::new(BuildOptions {
         dialect: request.dialect,
         formats: request.formats,
@@ -1214,11 +1167,10 @@ fn write(request: WriteRequest) -> Response {
 /// Replace the records of a level in the file that holds it, with the records the request gives.
 #[inline(never)]
 fn replace_records(request: ReplaceRequest) -> Response {
-    let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
-    let files = MemoryProvider { files, package_dirs: request.package_dirs, search_paths: request.search_paths };
-    let paths: Vec<String> = request.pool.iter().map(|p| normalize(p)).collect();
-    let files = rnl_runtime::source::FilePool { files: &files, paths: &paths };
+    let files = request.context.open(&request.formats);
     let options = Options {
+        bindings: request.bindings.into_iter().map(Into::into).collect(),
+        leaves: request.leaves,
         std: request.std,
         include_std: request.include_std,
         std_version: request.std_version,
@@ -1245,11 +1197,10 @@ fn replace_records(request: ReplaceRequest) -> Response {
 /// Make one change to the comments of the request's entry, with the caller's time and seed.
 #[inline(never)]
 fn edit_comments(request: CommentRequest) -> Response {
-    let files = request.files.into_iter().map(|(path, text)| (normalize(&path), text)).collect();
-    let files = MemoryProvider { files, package_dirs: request.package_dirs, search_paths: request.search_paths };
-    let paths: Vec<String> = request.pool.iter().map(|p| normalize(p)).collect();
-    let files = rnl_runtime::source::FilePool { files: &files, paths: &paths };
+    let files = request.context.open(&request.formats);
     let options = Options {
+        bindings: request.bindings.into_iter().map(Into::into).collect(),
+        leaves: request.leaves,
         std: request.std,
         include_std: request.include_std,
         std_version: request.std_version,

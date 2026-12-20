@@ -156,6 +156,49 @@ The request is about the last build that had `lazy_unplaced`, and is refused, wi
 
 ## Manifests
 
+### Unified manifests
+
+After `loadCore`, the `/manifest` entry point also offers synchronous operations on JSON text
+or objects. They use the same parser as the CLI. No files are fetched, opened or written.
+
+```js
+import { parseManifest, validateManifest, mergeManifests } from "@rich-netlist/runtime/manifest";
+
+const base = { format: 3, entries: ["top.sp"], files: { "top.sp": {} } };
+const options = { origin: "local", base: "/design" };
+const parsed = parseManifest(core, base, options);
+const checked = validateManifest(core, JSON.stringify(base), options);
+const merged = mergeManifests(core, [
+  { manifest: base, options },
+  { manifest: { format: 3, config: { autoInclude: true } }, options },
+]);
+```
+
+Both single-input functions validate and return a canonical `UnifiedManifest`. A merge takes
+a Format 1, 2 or 3 base followed by Format 3 patches in order. It returns a new, validated
+result or throws `ManifestError` without changing any input. Pass the original inputs to merge.
+The canonical result uses snake_case and includes compatibility metadata.
+
+Assign each input its origin in the host. Use `local` (the default) or `agent` with a directory,
+`remote` with the full HTTPS manifest URL as `base`, `archive` with an optional numeric
+`archiveId`, `embed` for inline messages or `panel` for pushed snapshots. The top-level
+`trust` describes the base. Use each file's `trust` and `anchored_source` and each search
+path's own origin when choosing which bytes the host can supply.
+
+Builds, workspace edits and solves accept the same flat `BuildContext` fields.
+Supply texts under their logical paths. Use `base_dirs`, `file_paths`, `scope_paths`,
+`include_redirects`, `package_redirects`, `bindings` and `leaves` for contextual resolution.
+For redirects the outer key is the referring file or the empty string for the whole scope.
+With an entry, `catalog` maps paths to subcircuit definition hints. A standalone
+`core.catalog({ catalog: {} })` still lists packages.
+
+When supplying manifest formats set `registered_packages: []` so a format of `rnl` only
+selects the parser. List paths explicitly to register those packages in addition to normal
+pool and directory lookup. Omitting the field keeps the original behavior of registering
+all files explicitly marked `rnl`.
+
+### Format 1 projects and Format 2 libraries
+
 `@rich-netlist/runtime/manifest` reads the files a manifest (format 1) lists, as the web viewer's `?manifest=` does, such as the manifests the RNL gallery writes: it fetches the files, checks each against the SHA-256 and size of its bytes, and gives what a build takes. The same format is a viewer project's `rnl-project.json` (`PROJECT_MANIFEST`), in a ZIP archive with its files, and a manifest of links.
 
 ```js

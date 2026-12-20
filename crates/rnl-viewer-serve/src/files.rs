@@ -95,6 +95,19 @@ pub fn chosen_file(file: &Path) -> Result<PathBuf, String> {
 }
 
 impl Roots {
+    /// Publish a checked manifest as a single grant. Neither list changes if either lock fails.
+    pub(crate) fn allow_manifest(&self, dirs: Vec<PathBuf>, files: Vec<PathBuf>) -> Result<(), String> {
+        let mut allowed_dirs = self.dirs.lock().map_err(|e| e.to_string())?;
+        let mut allowed_files = self.files.lock().map_err(|e| e.to_string())?;
+        allowed_dirs.extend(dirs);
+        allowed_dirs.sort();
+        allowed_dirs.dedup();
+        allowed_files.extend(files);
+        allowed_files.sort();
+        allowed_files.dedup();
+        Ok(())
+    }
+
     /// Allow a folder, and everything below it that is not hidden. A folder already allowed, or below one, adds nothing.
     pub fn allow(&self, dir: &Path) -> Result<(), String> {
         let dir = canonical(dir).filter(|d| d.is_dir()).ok_or_else(|| format!("{} is not a folder", dir.display()))?;
@@ -328,9 +341,31 @@ pub fn save_solved(
     encoding: OutputEncoding,
     overwrite: bool,
 ) -> Result<SavedSolve, String> {
+    save_copy(roots, copy, None, to, encoding, overwrite)
+}
+
+pub fn save_snapshot(
+    roots: &Roots,
+    snapshot: &crate::service::SavedPreview,
+    to: &Path,
+    encoding: OutputEncoding,
+    overwrite: bool,
+) -> Result<SavedSolve, String> {
+    save_copy(roots, &snapshot.copy, Some(snapshot), to, encoding, overwrite)
+}
+
+fn save_copy(
+    roots: &Roots,
+    copy: &rnl_solve::preview::Copy,
+    snapshot: Option<&crate::service::SavedPreview>,
+    to: &Path,
+    encoding: OutputEncoding,
+    overwrite: bool,
+) -> Result<SavedSolve, String> {
+    use rnl_runtime::source::{dirname, normalize, relative_to};
     let in_memory = copy.entry.starts_with("/<") && !copy.entry.starts_with("/<pool>/");
     let encoding = if in_memory { OutputEncoding::Utf8 } else { encoding };
-    let copy = rnl_solve::preview::Copy {
+    let mut copy = rnl_solve::preview::Copy {
         entry: solved_path(&copy.entry),
         files: copy
             .files
@@ -340,6 +375,23 @@ pub fn save_solved(
         read: copy.read.iter().map(|p| solved_path(p)).collect(),
     };
     let one = rnl_solve::preview::one_file(&copy);
+    let written = copy.files.len();
+    let mut originals = Vec::new();
+    if let Some(snapshot) = snapshot {
+        if written == 0 {
+            return Err("the solve wrote no file: there is nothing to save".into());
+        }
+        originals.extend(snapshot.copy.files.iter().map(|f| &f.path));
+        let dir = dirname(&normalize(&copy.entry));
+        for (path, text) in &snapshot.dependencies {
+            let name = solved_path(path);
+            // As in the native folder copy, inputs outside the entry folder have no destination.
+            if relative_to(&normalize(&name), &dir).is_some() {
+                copy.files.push(rnl_solve::solve::SolvedFile { path: name, text: text.clone() });
+                originals.push(path);
+            }
+        }
+    }
     let to = if one {
         roots.check(to, false)?
     } else {
@@ -350,7 +402,8 @@ pub fn save_solved(
         to
     };
     let base = if one { to.parent().ok_or("no destination folder")? } else { &to };
-    for dest in rnl_solve::preview::copy_destinations(&copy, &to)? {
+    let destinations = rnl_solve::preview::copy_destinations(&copy, &to)?;
+    for dest in &destinations {
         // Folder copies may create subdirectories. Check the nearest existing ancestor and refuse
         // linked destinations before the core begins writing, even when replacing files is allowed.
         let relative = dest.strip_prefix(base).map_err(|_| format!("{} leaves the chosen folder", dest.display()))?;
@@ -363,14 +416,39 @@ pub fn save_solved(
         if real.is_none() {
             return Err(format!("{} leaves the chosen folder", dest.display()));
         }
-        if let Ok(meta) = std::fs::symlink_metadata(&dest) {
+        if let Ok(meta) = std::fs::symlink_metadata(dest) {
             if !meta.is_file() || meta.file_type().is_symlink() {
                 return Err(format!("{} is not a regular destination file", dest.display()));
             }
             if !overwrite {
-                return Ok(SavedSolve::Exists(dest));
+                return Ok(SavedSolve::Exists(dest.clone()));
             }
         }
+    }
+    if let Some(snapshot) = snapshot {
+        // Check only destination paths on disk. A virtual name may coincide with a real file.
+        let mut inputs: std::collections::HashSet<_> = copy.read.iter().map(PathBuf::from).collect();
+        inputs.extend(copy.files.iter().map(|f| PathBuf::from(&f.path)));
+        inputs.extend(snapshot.local.values().map(|input| input.real.clone()));
+        let mut outputs = Vec::new();
+        for (i, (file, dest)) in copy.files.iter().zip(&destinations).enumerate() {
+            if inputs.contains(dest) || canonical(dest).is_some_and(|p| inputs.contains(&p)) {
+                return Err(rnl_solve::preview::OVER_A_FILE_READ.into());
+            }
+            let original = snapshot.local.get(originals[i]).map(|input| input.encoding);
+            let mode = if i < written { encoding } else { OutputEncoding::Preserve };
+            outputs.push((dest, rnl_files::codec::encode(original, &file.text, mode)?));
+        }
+        for (dest, bytes) in outputs {
+            std::fs::create_dir_all(dest.parent().ok_or("no destination folder")?).map_err(|e| e.to_string())?;
+            if overwrite {
+                rnl_files::atomic::write_own(dest, &bytes)
+            } else {
+                rnl_files::atomic::create(dest, &bytes)
+            }
+            .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
+        }
+        return Ok(SavedSolve::Saved { to, written, copied: copy.files.len() - written });
     }
     let saved = rnl_solve::preview::save_copy_with_encoding(&copy, &to, encoding)?;
     Ok(SavedSolve::Saved { to, written: saved.written.len(), copied: saved.copied.len() })

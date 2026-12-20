@@ -27,7 +27,7 @@ function withPackages(request) {
   if (packageDirs.length === 0) return request;
   const r = typeof request === "string" ? JSON.parse(request) : request;
   // the drawings of the last build need no files; a folders, PATH-listing or comment-file request reads no file
-  if (r.drawings !== undefined || r.folders !== undefined || r.path_listing !== undefined || r.comment_file !== undefined) {
+  if (r.manifest !== undefined || r.drawings !== undefined || r.folders !== undefined || r.path_listing !== undefined || r.comment_file !== undefined) {
     return request;
   }
   return { ...r, files: { ...packageFiles, ...r.files }, package_dirs: [...(r.package_dirs ?? []), ...packageDirs] };

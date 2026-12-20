@@ -3039,7 +3039,10 @@ dependencies = [
 name = "rnl-viewer-serve"
 version = "0.6.7"
 dependencies = [
+ "base64 0.22.1",
  "rnl-files",
+ "rnl-manifest",
+ "rnl-net",
  "rnl-runtime",
  "rnl-solve",
  "rnl-solver",

@@ -48,32 +48,14 @@ fn allow_standard() -> bool {
 #[derive(Debug, Deserialize)]
 pub struct Request {
     pub entry: String,
-    pub files: BTreeMap<String, String>,
-    /// The paths of the files of the Library among them: searched first, for packages by name and for bare includes, and
-    /// indexed for Auto Include.
-    #[serde(default)]
-    pub pool: Vec<String>,
-    /// The PATH folders among them, in order: searched for packages by name after the pool (`package_dirs`) and for bare
-    /// includes (`search_paths`), as a build request has them.
-    #[serde(default)]
-    pub package_dirs: Vec<String>,
-    #[serde(default)]
-    pub search_paths: Vec<String>,
-    /// Whether a subcircuit no file read defines is taken from the Library's files (Auto Include).
-    #[serde(default)]
-    pub auto_include: bool,
+    #[serde(flatten)]
+    pub context: rnl_view::BuildContext,
     /// As in the WebAssembly solver, an explicit false vetoes the implicit package only.
     #[serde(default = "allow_standard")]
     pub std: bool,
     /// The viewer sends its choice explicitly. Older clients did not request a standard package.
     #[serde(default)]
     pub include_std: bool,
-    /// The start of the Library's paths that its index leaves out, and the texts applied over its files, as a build
-    /// request has them.
-    #[serde(default)]
-    pub library_prefix: String,
-    #[serde(default)]
-    pub library_edits: BTreeMap<String, String>,
     /// The format set for each file by its path, such as `spectre`, as the page opened it with: the solve reads the files
     /// as the page did (`rnl --format`).
     #[serde(default)]
@@ -151,26 +133,16 @@ pub struct Prepared {
 
 /// Check a request and make what it solves: an error says what is wrong with it.
 pub fn prepare(request: &Request) -> Result<Prepared, String> {
-    if !request.entry.starts_with('/') || request.entry.contains("/../") || !request.files.contains_key(&request.entry)
+    if !request.entry.starts_with('/')
+        || request.entry.contains("/../")
+        || !request.context.files.contains_key(&request.entry)
     {
         return Err("the request has no entry file".into());
     }
     let inside = |path: &str| path.starts_with('/') && !path.split('/').any(|part| part == "..");
-    let workspace = rnl_view::RequestFiles {
-        files: request
-            .files
-            .iter()
-            .filter(|(path, _)| inside(path.as_str()))
-            .map(|(p, t)| (p.clone(), t.clone()))
-            .collect(),
-        pool: request.pool.clone(),
-        package_dirs: request.package_dirs.clone(),
-        search_paths: request.search_paths.clone(),
-        auto_include: request.auto_include,
-        library_prefix: request.library_prefix.clone(),
-        library_edits: request.library_edits.clone(),
-        ..Default::default()
-    };
+    // Resolution is confined to the supplied snapshot, never the host's disk or PATH.
+    let mut workspace = request.context.clone();
+    workspace.files.retain(|path, _| inside(path));
     let solver = SolverOptions::default().with_config(&request.config)?;
     let level = request.level.clone().filter(|title| !title.is_empty());
     if request.timeall.is_some_and(|s| !s.is_finite() || s <= 0.0) {
@@ -180,7 +152,7 @@ pub fn prepare(request: &Request) -> Result<Prepared, String> {
     let formats = request
         .formats
         .iter()
-        .filter(|(path, _)| request.files.contains_key(*path))
+        .filter(|(path, _)| request.context.files.contains_key(*path))
         .map(|(p, f)| (p.clone(), f.clone()));
     let options = SolveOptions {
         std: request.std,
@@ -232,7 +204,17 @@ fn solved_json(
             .map_err(|e| e.to_string())?;
     let entry = shown.copy.folder_entry(sources, options)?;
     shown.copy.files.extend(entry);
-    last.keep(id, shown.copy);
+    // A solve request supplies text, not permission to re-open paths on the server.
+    // Keep dependencies out of the response's edits but freeze them for Save Solved Copy.
+    let mut dependencies = BTreeMap::new();
+    let written: std::collections::HashSet<_> = shown.copy.files.iter().map(|file| &file.path).collect();
+    for path in &shown.copy.read {
+        if !written.contains(path) {
+            let text = sources.read(path).ok_or_else(|| format!("missing preview input {path}"))?;
+            dependencies.insert(path.clone(), text);
+        }
+    }
+    last.store(id, shown.copy, dependencies);
     Ok(answer)
 }
 
@@ -265,20 +247,63 @@ pub fn solve(request: &Request, peer: &TcpStream, last: &LastSolve) -> Result<St
 
 /// Several tabs can have previews at once. Never substitute another preview for an expired one.
 #[derive(Clone, Default)]
-pub struct LastSolve(Arc<Mutex<std::collections::VecDeque<SavedPreview>>>);
+pub struct LastSolve {
+    copies: Arc<Mutex<std::collections::VecDeque<Arc<SavedPreview>>>>,
+    local: Arc<Mutex<BTreeMap<String, LocalInput>>>,
+}
 
-struct SavedPreview {
+/// Only a read through the authenticated file route establishes a local encoding.
+/// The codec needs only a representative prefix, never the original file contents.
+#[derive(Clone)]
+pub struct LocalInput {
+    pub real: std::path::PathBuf,
+    pub encoding: &'static [u8],
+}
+
+pub struct SavedPreview {
     id: String,
-    copy: Arc<Copy>,
+    pub copy: Copy,
+    pub dependencies: BTreeMap<String, String>,
+    pub local: BTreeMap<String, LocalInput>,
     bytes: usize,
 }
 
 impl LastSolve {
+    pub fn note_read(&self, path: &str, real: &std::path::Path, bytes: &[u8]) {
+        let encoding: &[u8] = if std::str::from_utf8(bytes).is_err() {
+            &[0xff]
+        } else if bytes.starts_with(b"\xef\xbb\xbf") {
+            b"\xef\xbb\xbf"
+        } else {
+            &[]
+        };
+        let mut local = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        let input = LocalInput { real: real.to_owned(), encoding };
+        local.insert(path.into(), input.clone());
+        local.insert(crate::files::page_path(real), input);
+    }
+
+    #[cfg(test)]
     pub(crate) fn keep(&self, id: String, copy: Copy) {
+        self.store(id, copy, BTreeMap::new());
+    }
+
+    fn store(&self, id: String, copy: Copy, dependencies: BTreeMap<String, String>) {
+        let known = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        let mut local = BTreeMap::new();
+        for path in copy.read.iter().chain(copy.files.iter().map(|f| &f.path)) {
+            let key = path.strip_prefix("/<pool>").unwrap_or(path);
+            if let Some(input) = known.get(key) {
+                local.insert(path.clone(), input.clone());
+            }
+        }
+        drop(known);
         let bytes = copy.files.iter().map(|f| f.path.len() + f.text.len()).sum::<usize>()
-            + copy.read.iter().map(String::len).sum::<usize>();
-        let mut copies = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        copies.push_back(SavedPreview { id, copy: Arc::new(copy), bytes });
+            + copy.read.iter().map(String::len).sum::<usize>()
+            + dependencies.iter().map(|(p, t)| p.len() + t.len()).sum::<usize>()
+            + local.iter().map(|(p, i)| p.len() + i.real.as_os_str().len()).sum::<usize>();
+        let mut copies = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+        copies.push_back(Arc::new(SavedPreview { id, copy, dependencies, local, bytes }));
         // Bound memory across tabs, keeping at least the newest result even for a very large solve.
         while copies.len() > 8
             || (copies.len() > 1 && copies.iter().map(|c| c.bytes).sum::<usize>() > crate::app::MAX_BODY)
@@ -287,9 +312,9 @@ impl LastSolve {
         }
     }
 
-    pub(crate) fn get(&self, id: &str) -> Option<Arc<Copy>> {
-        let copies = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        copies.iter().find(|c| c.id == id).map(|c| c.copy.clone())
+    pub(crate) fn get(&self, id: &str) -> Option<Arc<SavedPreview>> {
+        let copies = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+        copies.iter().find(|c| c.id == id).cloned()
     }
 }
 
@@ -345,15 +370,12 @@ mod tests {
     fn request(entry: &str, text: &str) -> Request {
         Request {
             entry: entry.into(),
-            files: BTreeMap::from([(entry.to_string(), text.to_string())]),
-            pool: Vec::new(),
-            package_dirs: Vec::new(),
-            search_paths: Vec::new(),
-            auto_include: false,
+            context: rnl_view::BuildContext {
+                files: BTreeMap::from([(entry.to_string(), text.to_string())]),
+                ..Default::default()
+            },
             std: true,
             include_std: false,
-            library_prefix: String::new(),
-            library_edits: BTreeMap::new(),
             config: String::new(),
             timeall: None,
             level: None,
@@ -378,9 +400,9 @@ mod tests {
             let written = result["files"]["/top.sp"].as_str().unwrap();
             assert_eq!(written.contains("@USE-PACKAGE"), enabled);
             assert_eq!(result["document"]["files"][0]["text"], written);
-            let copy = last.get(result["solve_id"].as_str().unwrap()).unwrap();
-            assert_eq!(copy.files.iter().find(|f| f.path == "/top.sp").unwrap().text, written);
-            assert_eq!(request.files["/top.sp"], text);
+            let snapshot = last.get(result["solve_id"].as_str().unwrap()).unwrap();
+            assert_eq!(snapshot.copy.files.iter().find(|f| f.path == "/top.sp").unwrap().text, written);
+            assert_eq!(request.context.files["/top.sp"], text);
         };
         check(&wire, false);
         wire["include_std"] = false.into();
@@ -399,7 +421,7 @@ mod tests {
         let (_client, server) = pair();
         let mut r = request("/top.sp", "* top\n.include cells.inc\nX1 a b cell\nR9 b 0 1k\n.end\n");
         r.include_std = true;
-        r.files.insert("/cells.inc".into(), "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n".into());
+        r.context.files.insert("/cells.inc".into(), "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n".into());
         let solved = |r: &Request| -> serde_json::Value {
             serde_json::from_str(&solve(r, &server, &LastSolve::default()).unwrap()).unwrap()
         };
@@ -411,8 +433,8 @@ mod tests {
         let last = LastSolve::default();
         let child: serde_json::Value = serde_json::from_str(&solve(&r, &server, &last).unwrap()).unwrap();
         assert!(child["files"].get("/top.sp").is_none());
-        let copy = last.get(child["solve_id"].as_str().unwrap()).unwrap();
-        let entry = copy.files.iter().find(|f| f.path == "/top.sp").unwrap();
+        let snapshot = last.get(child["solve_id"].as_str().unwrap()).unwrap();
+        let entry = snapshot.copy.files.iter().find(|f| f.path == "/top.sp").unwrap();
         assert_eq!(entry.text.matches("@USE-PACKAGE").count(), 1);
         assert!(!child["files"]["/cells.inc"].as_str().unwrap().contains("@USE-PACKAGE"));
         assert_eq!(child["document"]["file"], "cells.inc");
@@ -487,7 +509,7 @@ mod tests {
     fn a_level_solved_with_its_file_comes_back_as_the_reading_of_that_file() {
         let (_client, server) = pair();
         let mut r = request("/top.sp", "* top\n.include \"cells.inc\"\nX1 a b cell\nR9 b 0 1k\n.end\n");
-        r.files.insert("/cells.inc".into(), "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n".into());
+        r.context.files.insert("/cells.inc".into(), "* cells\n.subckt cell p n\nR1 p m 1k\nR2 m n 1k\n.ends\n".into());
         r.level = Some("cell".into());
         let solved = |r: &Request| -> serde_json::Value {
             serde_json::from_str(&solve(r, &server, &LastSolve::default()).unwrap()).unwrap()
@@ -522,7 +544,7 @@ mod tests {
         assert!(json["document"]["levels"].as_array().is_some_and(|l| !l.is_empty()));
         assert!(json["report"]["levels"].as_array().is_some());
         // kept for Save Solved Copy As, as the desktop keeps it
-        assert_eq!(last.get(json["solve_id"].as_str().unwrap()).unwrap().entry, "/top.sp");
+        assert_eq!(last.get(json["solve_id"].as_str().unwrap()).unwrap().copy.entry, "/top.sp");
     }
 
     #[test]
@@ -536,7 +558,7 @@ X2 a 0 part
 .end
 ";
         let mut r = request("/w/top.sp", top);
-        r.files.insert(
+        r.context.files.insert(
             "/<pool>/lib/cell.inc".into(),
             "* cell
 .subckt cell a b
@@ -545,7 +567,7 @@ R1 a b 1k
 "
             .into(),
         );
-        r.files.insert(
+        r.context.files.insert(
             "/P/part.inc".into(),
             "* part
 .subckt part a b
@@ -554,9 +576,9 @@ R1 a b 1k
 "
             .into(),
         );
-        r.pool = vec!["/<pool>/lib/cell.inc".into()];
-        r.library_prefix = "/<pool>".into();
-        r.search_paths = vec!["/P".into()];
+        r.context.pool = vec!["/<pool>/lib/cell.inc".into()];
+        r.context.library_prefix = "/<pool>".into();
+        r.context.search_paths = vec!["/P".into()];
         let read = |r: &Request| {
             let json: serde_json::Value =
                 serde_json::from_str(&solve(r, &server, &LastSolve::default()).unwrap()).unwrap();
@@ -566,8 +588,55 @@ R1 a b 1k
         };
         // a bare include from a PATH folder; a subcircuit from the Library with Auto Include, not without
         assert_eq!(read(&r), (false, true));
-        r.auto_include = true;
+        r.context.auto_include = true;
         assert_eq!(read(&r), (true, true));
+    }
+
+    #[test]
+    fn solve_keeps_package_registration_separate_from_format_selection() {
+        use rnl_runtime::source::Provider;
+        let path = "/other/pdk.rnl";
+        let mut input = serde_json::json!({
+            "entry": "/top.sp", "files": {"/top.sp": "* top\n.end\n", (path): "* package"},
+            "formats": {(path): "rnl"}
+        });
+        let check = |body: &serde_json::Value, registered| {
+            let request: Request = serde_json::from_value(body.clone()).unwrap();
+            let prepared = prepare(&request).unwrap();
+            assert_eq!(prepared.options.formats[path], "rnl");
+            assert_eq!(prepared.files.registers_package(path), registered);
+        };
+        check(&input, true);
+        input["registered_packages"] = serde_json::json!([]);
+        check(&input, false);
+        input["registered_packages"] = serde_json::json!(["/unused.rnl"]);
+        check(&input, false);
+        input["registered_packages"] = serde_json::json!([path]);
+        check(&input, true);
+    }
+
+    #[test]
+    fn solve_uses_the_flat_build_context_without_a_disk_fallback() {
+        use rnl_runtime::source::Provider;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private.inc");
+        std::fs::write(&path, "* private").unwrap();
+        let local = crate::files::page_path(&path);
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "entry":"/board.sp", "files":{"/board.sp":"* top\n.end\n","/parts/a.inc":"* part"},
+            "base_dirs":{"/board.sp":"/parts"},
+            "include_redirects":{"/board.sp":{"alias.inc":{"kind":"direct","to":"/parts/a.inc"}}},
+            "search_paths":[crate::files::page_path(dir.path())]
+        }))
+        .unwrap();
+        let files = prepare(&request).unwrap().files;
+        assert_eq!(files.base_dir("/board.sp").as_deref(), Some("/parts"));
+        assert_eq!(files.redirect_include("/board.sp", "alias.inc", None).unwrap().path, "/parts/a.inc");
+        assert!(files.read(&local).is_none());
+        // Search paths generate candidate names even when there is no text in the snapshot.
+        let candidates = files.include_candidates("private.inc");
+        assert!(candidates.contains(&local));
+        assert!(candidates.iter().all(|path| files.read(path).is_none()));
     }
 
     #[test]

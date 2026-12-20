@@ -107,8 +107,9 @@ pub fn replace_records(
     records: &str,
 ) -> Result<Replacement, Failure> {
     let mut sink = Sink::new();
-    let doc = rnl_view::read_host_with(reading.entry, reading.dialect, reading.formats, files, &mut sink)
-        .map_err(Failure::Unreadable)?;
+    let doc =
+        rnl_view::read_host_context(reading.entry, reading.dialect, reading.formats, files, reading.options, &mut sink)
+            .map_err(Failure::Unreadable)?;
     let level = find_level(&doc, title).map_err(Failure::Refused)?;
     let lv = &doc.levels[level];
     let path = normalize(&lv.path);

@@ -1497,6 +1497,57 @@ test("the settings are kept in a file of the user's own, and survive the program
   expect(await page.evaluate(() => window.viewer.checked("toggle-currents"))).toBe(true);
 });
 
+test("a positional Format 3 manifest grants no enclosing folder before or after opening", async ({ request }) => {
+  server.kill();
+  const path = join(work, "design.data");
+  const text = JSON.stringify({ format: 3, files: { "entry.sp": {} }, entries: ["entry.sp"] });
+  writeFileSync(path, text);
+  writeFileSync(join(work, "entry.sp"), "* entry\n.end\n");
+  ({ child: server, base, address } = await start(path));
+  const headers = await sessionHeaders(request);
+  const read = (name) => request.get(base + "/f" + pagePath(join(work, name)), { headers });
+  expect((await read("outside.inc")).status()).toBe(403);
+  expect((await read("entry.sp")).status()).toBe(403);
+  const result = await request.post(base + "/api/library", { headers, data: { path: pagePath(path) } });
+  expect(await result.json()).toEqual({ library: { text, packages: [] } });
+  expect((await read("entry.sp")).status()).toBe(200);
+  expect((await read("outside.inc")).status()).toBe(403);
+});
+
+async function sessionHeaders(request) {
+  const startResponse = await request.get(address, { maxRedirects: 0 });
+  expect(startResponse.status()).toBe(302);
+  const key = new URL(startResponse.headers().location, base).hash.slice(3);
+  return { "X-RNL-Key": key, "X-RNL": "1" };
+}
+
+test("repeated --manifest grants only named files and network consent is separate", async ({ request }) => {
+  server.kill();
+  const paths = ["first", "second"].map((name) => {
+    const path = join(work, name + ".json");
+    writeFileSync(join(work, name + ".sp"), "* board\nR1 a 0 1k\n.end\n");
+    writeFileSync(path, JSON.stringify({ format: 3, files: { [name + ".sp"]: {} } }));
+    return path;
+  });
+  ({ child: server, base, address } = await start("--manifest", paths[0], "--manifest", paths[1]));
+  const headers = await sessionHeaders(request);
+  const session = await (await request.get(base + "/api/session", { headers })).json();
+  expect(session.capabilities.network).toBe(true);
+  expect(session.initial).toEqual([]);
+  for (const name of ["first.json", "first.sp", "second.json", "second.sp"]) {
+    expect((await request.get(base + "/f" + pagePath(join(work, name)), { headers })).status()).toBe(200);
+  }
+  expect((await request.get(base + "/f" + pagePath(join(work, "outside.inc")), { headers })).status()).toBe(403);
+  const result = await request.post(base + "/api/network/fetch", {
+    headers, data: { url: "https://example.org/design.json", purpose: "manifest" },
+  });
+  expect(await result.json()).toMatchObject({ ok: false, kind: "network-denied", origin: "https://example.org" });
+  const foreign = await request.post(base + "/api/network/grant", {
+    headers: { ...headers, Origin: "http://127.0.0.1:1" }, data: { scope: "always" },
+  });
+  expect(foreign.status()).toBe(403);
+});
+
 test("a page of another origin cannot read or change anything, though it knows the key it is not given", async ({ page, request }) => {
   await open(page);
   const key = await page.evaluate(() => sessionStorage.getItem("rnl-local-key"));

@@ -509,6 +509,7 @@ name = "rnl-runtime-wasm"
 version = "0.6.7"
 dependencies = [
  "rnl-edit",
+ "rnl-manifest",
  "rnl-runtime",
  "rnl-solver",
  "rnl-view",
@@ -609,7 +610,10 @@ dependencies = [
 name = "rnl-viewer-serve"
 version = "0.6.7"
 dependencies = [
+ "base64",
  "rnl-files",
+ "rnl-manifest",
+ "rnl-net",
  "rnl-runtime",
  "rnl-solve",
  "rnl-solver",

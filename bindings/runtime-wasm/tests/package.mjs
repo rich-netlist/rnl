@@ -51,6 +51,8 @@ const expected = [
   "core.d.ts",
   "core.js",
   "document.d.ts",
+  "manifest-api.d.ts",
+  "manifest-api.js",
   "manifest.d.ts",
   "manifest.js",
   "package.json",
@@ -64,6 +66,7 @@ const expected = [
   "version.js",
   "worker.js",
 ];
+want("unified and legacy APIs at ./manifest", pkg.exports?.["./manifest"]?.default === "./manifest-api.js");
 want("solver.js as ./solver", pkg.exports?.["./solver"]?.default === "./solver.js");
 want("the solver's module as ./solver.wasm", pkg.exports?.["./solver.wasm"] === "./rnl_solver_wasm.wasm");
 want(`the files ${expected.join(", ")}, not ${files.join(", ")}`, files.join() === expected.join());

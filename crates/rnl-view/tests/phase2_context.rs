@@ -904,3 +904,33 @@ fn relative_implicit_includes_prefer_the_entry_directory() {
     assert!(doc.levels.iter().any(|l| l.path == "adc/cell.sp"));
     assert!(!doc.levels.iter().any(|l| l.path == "cell.sp"));
 }
+
+#[test]
+fn package_registration_is_independent_of_manifest_formats_and_search_paths() {
+    let path = "/other/pdk.rnl";
+    let formats = BTreeMap::from([(path.to_owned(), "rnl".to_owned())]);
+    let options = BuildOptions { formats: formats.clone(), ..Default::default() };
+    let mut cache = ReadingCache::new();
+    for (registered_packages, in_pool, expected) in [
+        (None, false, true),
+        (Some(vec![]), false, false),
+        (Some(vec!["/other/./pdk.rnl".into()]), false, true),
+        (Some(vec!["/other/unused.rnl".into()]), false, false),
+        (Some(vec![]), true, true),
+    ] {
+        let ctx = BuildContext {
+            files: BTreeMap::from([
+                ("/w/top.sp".into(), "* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"pdk\", version=\"1.0\") }\nR1 a b 1k\n.end\n".into()),
+                (path.into(), sym_pkg("pdk", "dev", &[("p", -2.0), ("n", 2.0)], "PKG")),
+            ]),
+            registered_packages,
+            pool: if in_pool { vec![path.into()] } else { vec![] },
+            ..Default::default()
+        };
+        let opened = ctx.open(&formats);
+        let doc = build("/w/top.sp", &opened, &options).unwrap();
+        assert_eq!(doc.diagnostics.iter().all(|d| d.severity != "error"), expected, "{:?}", doc.diagnostics);
+        let cached = build_file_cached("/w/top.sp", "top.sp", &opened, &options, &mut cache).unwrap().document;
+        assert_eq!(cached.diagnostics.iter().all(|d| d.severity != "error"), expected, "{:?}", cached.diagnostics);
+    }
+}

@@ -1,3 +1,4 @@
+//! A Format 3 manifest grants only its explicitly declared paths and individual local files.
 //! A library read in place (apps/web/README.md, "Libraries read in place"): a manifest of format 2, opened from the
 //! command line, with File > Open or with File > Open Library Folder, and told by its content, whatever its name
 //! (rnl_viewer_files::library). The page reads the manifest and opens its units; the program allows exactly the folders
@@ -116,6 +117,51 @@ fn named(json: &serde_json::Value, root: &Path) -> Result<Named, String> {
     Ok(named)
 }
 
+/// Startup authorization alone does not open a document or grant the enclosing folder.
+pub fn authorize(roots: &Roots, path: &Path) -> Result<(), String> {
+    let real = files::chosen_file(path)?;
+    let text = std::fs::read_to_string(&real).map_err(|e| format!("{}: {e}", path.display()))?;
+    grant(roots, &real, &text)
+}
+
+fn grant(roots: &Roots, real: &Path, text: &str) -> Result<(), String> {
+    let root = real.parent().ok_or("the manifest has no folder")?;
+    let options = rnl_manifest::ParseOptions::local_user(root.to_str().ok_or("invalid manifest folder")?);
+    let manifest = rnl_manifest::parse_manifest_str(text, &options).map_err(|e| e.to_string())?;
+    if manifest.format != rnl_manifest::FORMAT_3 {
+        return Err("expected a Format 3 manifest".into());
+    }
+    let mut named = Named::default();
+    named.files.push(real.to_owned());
+    for entry in manifest.files.values() {
+        if let Some(rnl_manifest::PhysicalSource::Local { path }) = &entry.anchored_source {
+            named.files.push(checked(path, false)?);
+        }
+        if let Some(base) = &entry.base_dir {
+            named.dirs.push(checked(base, true)?);
+        }
+    }
+    for dir in manifest.paths.iter().chain(manifest.files.values().flat_map(|e| &e.paths)) {
+        named.dirs.push(checked(dir.anchored.as_deref().ok_or("missing local path")?, true)?);
+    }
+    roots.allow_manifest(named.dirs, named.files)
+}
+
+// The parser anchors paths at the real manifest folder, resolving explicit leading '..'.
+// A link may not silently substitute a different target for a declared name.
+fn checked(name: &str, folder: bool) -> Result<PathBuf, String> {
+    let path = Path::new(name);
+    let real = files::canonical(path).ok_or_else(|| format!("cannot resolve manifest resource {name}"))?;
+    if !path.is_absolute()
+        || real != path
+        || files::hidden(&real)
+        || if folder { !real.is_dir() || files::broad(&real) } else { !real.is_file() }
+    {
+        return Err(format!("manifest resource {name} is not allowed"));
+    }
+    Ok(real)
+}
+
 /// The text of the file at `path` when it is a library's manifest; None for any other file. The file is one the page
 /// may choose ([`files::chosen_file`]); nothing is allowed.
 pub fn manifest(path: &Path) -> Result<Option<String>, String> {
@@ -130,6 +176,10 @@ pub fn open(roots: &Roots, path: &Path) -> Result<Option<Opened>, String> {
     let Some(text) = rnl_viewer_files::library::manifest_text(&real) else { return Ok(None) };
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let root = real.parent().ok_or_else(|| format!("{} has no folder", real.display()))?;
+    if json["format"] == 3 {
+        grant(roots, &real, &text)?;
+        return Ok(Some(Opened { text, packages: Vec::new() }));
+    }
     let named = named(&json, root)?;
     for dir in &named.dirs {
         roots.allow(dir)?;
@@ -224,6 +274,105 @@ mod tests {
         );
         write(&lib.join("library.json"), &manifest);
         lib.join("library.json")
+    }
+
+    #[test]
+    fn opening_format3_by_content_grants_only_the_validated_snapshot() {
+        let tmp = tempfile::Builder::new().prefix("library-").tempdir().unwrap();
+        let dir = files::canonical(tmp.path()).unwrap();
+        let roots = Roots::default();
+        let path = dir.join("design.data");
+        let entry = dir.join("main.sp");
+        let sibling = dir.join("other.sp");
+        write(&entry, "* top");
+        write(&sibling, "* not declared");
+        write(&path, r#"{"format":3,"files":{"main.sp":{},"missing.sp":{}}}"#);
+        assert!(open(&roots, &path).is_err());
+        assert!(roots.check(&entry, true).is_err());
+        assert!(roots.check(&path, true).is_err());
+
+        let text = r#"{"format":3,"entries":["main.sp"],"files":{"main.sp":{}}}"#;
+        write(&path, text);
+        assert_eq!(manifest(&path).unwrap().as_deref(), Some(text));
+        assert!(roots.check(&entry, true).is_err());
+        let opened = open(&roots, &path).unwrap().unwrap();
+        assert_eq!(opened.text, text);
+        assert!(opened.packages.is_empty());
+        roots.check(&entry, true).unwrap();
+        assert!(roots.check(&sibling, true).is_err());
+        assert!(roots.list().is_empty());
+    }
+
+    #[test]
+    fn format3_checks_every_resource_before_granting_any() {
+        let tmp = tempfile::Builder::new().prefix("library-").tempdir().unwrap();
+        let dir = files::canonical(tmp.path()).unwrap();
+        let manifest = dir.join("board.json");
+        let roots = Roots::default();
+        let top = dir.join("src/top.sp");
+        write(&top, "* top");
+        write(&dir.join("src/sibling.sp"), "* private");
+        write(&dir.join("models/m.inc"), "* model");
+        write(&dir.join("cells/c.inc"), "* cell");
+        write(&dir.join(".hidden/x"), "hidden");
+        for invalid in [".hidden/x", "missing", "src/top.sp"] {
+            write(
+                &manifest,
+                &format!(
+                    r#"{{"format":3,"files":{{"board.sp":{{"src":"src/top.sp"}}}},"paths":["models","{invalid}"]}}"#
+                ),
+            );
+            assert!(authorize(&roots, &manifest).is_err());
+            assert!(roots.list().is_empty());
+            assert!(roots.check(&top, true).is_err());
+            assert!(roots.check(&manifest, true).is_err());
+        }
+        write(
+            &manifest,
+            r#"{"format":3,"files":{"board.sp":{"src":"src/top.sp","paths":["cells"]},"remote.sp":{"src":"https://example.org/remote.sp"}},"paths":["models"]}"#,
+        );
+        authorize(&roots, &manifest).unwrap();
+        for file in ["board.json", "src/top.sp", "models/m.inc", "cells/c.inc"] {
+            roots.check(&dir.join(file), true).unwrap();
+        }
+        assert!(roots.check(&dir.join("src/sibling.sp"), true).is_err());
+        assert!(checked(dir.ancestors().last().unwrap().to_str().unwrap(), true).is_err());
+        if let Some(home) = files::home() {
+            assert!(checked(home.to_str().unwrap(), true).is_err());
+        }
+    }
+
+    #[test]
+    fn remote_manifest_names_stay_remote_even_in_a_session() {
+        let options = rnl_manifest::ParseOptions::remote("https://example.org/library.json");
+        let parsed =
+            rnl_manifest::parse_manifest_str(r#"{"format":3,"kind":"session","files":{"board.sp":{}}}"#, &options)
+                .unwrap();
+        assert!(!rnl_manifest::allows_global_env_fallback(&parsed, "board.sp"));
+        assert!(matches!(&parsed.files.get("board.sp").unwrap().anchored_source,
+            Some(rnl_manifest::PhysicalSource::Remote {url}) if url == "https://example.org/board.sp"));
+        assert!(rnl_manifest::parse_manifest_str(
+            r#"{"format":3,"files":{"board.sp":{"src":"file:///private.sp"}}}"#,
+            &options
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn format3_refuses_a_link_in_a_declared_path() {
+        let tmp = tempfile::Builder::new().prefix("library-").tempdir().unwrap();
+        let dir = files::canonical(tmp.path()).unwrap();
+        write(&dir.join("outside/secret.sp"), "* private");
+        let alias = dir.join("project/alias");
+        if !link(&dir.join("outside"), &alias) {
+            return;
+        }
+        let manifest = dir.join("project/board.json");
+        write(&manifest, r#"{"format":3,"files":{"alias/secret.sp":{}}}"#);
+        let roots = Roots::default();
+        assert!(authorize(&roots, &manifest).is_err());
+        assert!(roots.check(&dir.join("outside/secret.sp"), true).is_err());
+        unlink(&alias);
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod files;
 mod http;
 mod launch;
 mod library;
+mod network;
 mod panel;
 mod security;
 mod service;
