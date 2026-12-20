@@ -56,6 +56,7 @@ const checkForUpdates = (page) => page.evaluate(() => window.fakeShell.menu("che
 test.describe("on the desktop", () => {
   test("a newer release is offered, and its button opens the release's page", async ({ page, viewer }) => {
     const asked = await github(page, json(LISTED));
+    await viewer.keep({ "network-access": true });
     await viewer.open("04-hierarchy", { platform: "desktop" });
     expect(asked).toEqual([]);
 
@@ -88,6 +89,7 @@ test.describe("on the desktop", () => {
 
   test("the same version is the latest, and a later one is newer than the latest release", async ({ page, viewer }) => {
     await github(page, json(LISTED));
+    await viewer.keep({ "network-access": true });
     const dialog = page.locator("dialog.dialog");
     await viewer.open("04-hierarchy", { platform: "desktop", version: "0.2.0" });
     await checkForUpdates(page);
@@ -118,6 +120,7 @@ test.describe("on the desktop", () => {
     ];
     let answer = null;
     await github(page, (route) => answer(route));
+    await viewer.keep({ "network-access": true });
     await viewer.open("04-hierarchy", { platform: "desktop" });
     const dialog = page.locator("dialog.dialog");
     const page0 = page.url();
@@ -138,6 +141,20 @@ test.describe("on the desktop", () => {
       await dialog.getByRole("button", { name: "Close" }).click();
       await expect(dialog).toHaveCount(0);
     }
+  });
+
+  test("stays offline by default until the user allows network access", async ({ page, viewer }) => {
+    const asked = await github(page, json(LISTED));
+    await viewer.open("04-hierarchy", { platform: "desktop" });
+    await checkForUpdates(page);
+    const dialog = page.locator("dialog.dialog");
+    await expect(dialog.locator(".dialog-title")).toHaveText("Network Access");
+    await expect(dialog.locator(".network-origin code")).toHaveText("https://api.github.com");
+    expect(asked).toEqual([]);
+
+    await dialog.getByRole("button", { name: "Stay offline" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(asked).toEqual([]);
   });
 });
 

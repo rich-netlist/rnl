@@ -32,7 +32,15 @@ pub fn load_settings(app: AppHandle, state: State<'_, Settings>, legacy: Map<Str
 }
 
 #[tauri::command]
-pub fn save_setting(state: State<'_, Settings>, key: String, value: Value) -> Result<(), String> {
+pub fn save_setting(
+    state: State<'_, Settings>,
+    network: State<'_, crate::network::NetworkAccess>,
+    key: String,
+    value: Value,
+) -> Result<(), String> {
+    if key == "network-access" && value != Value::Bool(true) {
+        network.clear_session();
+    }
     let mut state = state.0.lock().map_err(|e| e.to_string())?;
     let (path, values) = state.as_mut().ok_or("settings have not been loaded")?;
     *values = settings::update(path, key, value)?;
@@ -40,6 +48,20 @@ pub fn save_setting(state: State<'_, Settings>, key: String, value: Value) -> Re
 }
 
 impl Settings {
+    /// Whether persistent network access is enabled (`network-access` setting; defaults to `false`).
+    pub fn network_access(&self) -> bool {
+        let Ok(state) = self.0.lock() else { return false };
+        state.as_ref().and_then(|(_, values)| values.get("network-access")).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// Persist `network-access` in `settings.json`.
+    pub fn set_network_access(&self, enabled: bool) -> Result<(), String> {
+        let mut state = self.0.lock().map_err(|e| e.to_string())?;
+        let (path, values) = state.as_mut().ok_or("settings have not been loaded")?;
+        *values = settings::update(path, "network-access".to_string(), Value::Bool(enabled))?;
+        Ok(())
+    }
+
     /// The PATH directories in order, each followed by its sub-folders when it was added with them
     /// (`search-paths-subfolders`, [`rnl_files::walk::subfolders`]), as package and include lookup searches them. The public packages that
     /// this build bundles are searched for packages only, after these (`public_packages::provider`).
@@ -96,5 +118,26 @@ mod tests {
         assert_eq!(paths.len(), 2 + 5);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&flat).unwrap();
+    }
+
+    #[test]
+    fn network_access_defaults_to_false_and_persists_when_set() {
+        let dir = std::env::temp_dir().join(format!("rnl-net-setting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        assert!(!Settings::default().network_access());
+
+        let settings = Settings(Mutex::new(Some((path.clone(), Map::new()))));
+        assert!(!settings.network_access());
+        settings.set_network_access(true).unwrap();
+        assert!(settings.network_access());
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(on_disk["network-access"], Value::Bool(true));
+
+        settings.set_network_access(false).unwrap();
+        assert!(!settings.network_access());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

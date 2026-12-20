@@ -19,7 +19,9 @@ mod library;
 mod load_progress;
 #[cfg(target_os = "macos")]
 mod macos;
+mod manifest;
 mod menu;
+mod network;
 mod pool;
 mod project;
 mod public_packages;
@@ -409,6 +411,7 @@ fn main() {
         .manage(project::Choices::default())
         .manage(Watcher::default())
         .manage(menu::Drawn::default())
+        .manage(network::NetworkAccess::default())
         .manage(reading::KeptTexts::default())
         .manage(agent::Scope::default())
         .manage(startup)
@@ -439,6 +442,9 @@ fn main() {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(control) = webview.try_state::<agent::WindowControl>() {
                     agent::page_left(&control);
+                }
+                if let Some(network) = webview.try_state::<network::NetworkAccess>() {
+                    network.clear_session();
                 }
             }
         })
@@ -519,6 +525,11 @@ fn main() {
             formats::detect_format,
             units::library_manifest,
             units::pick_library,
+            manifest::parse_manifest,
+            manifest::merge_manifests,
+            manifest::detect_manifest,
+            network::network_fetch,
+            network::network_grant,
             menu::set_view_check,
             menu::set_command_enabled,
             menu::set_menu,

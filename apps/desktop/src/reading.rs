@@ -41,6 +41,11 @@ pub struct Source {
     formats: Option<formats::Formats>,
     unit: Option<Unit>,
     ignore_circuit: Option<bool>,
+    /// Optional serialized `rnl_view::BuildContext` (Format 3 rules, redirects, base_dirs, overlays).
+    context: Option<serde_json::Value>,
+    /// True when the source belongs to a remote trust origin (never reads local disk or global PATH).
+    #[serde(default)]
+    remote: bool,
 }
 
 /// The texts of the files that the answer of the reading to show left out (`read_file` with `keep` and `later`), by path
@@ -101,7 +106,9 @@ fn cache_key(source: &Source) -> String {
         source.include_std,
         source.formats,
         source.unit,
-        source.ignore_circuit.unwrap_or(false)
+        source.ignore_circuit.unwrap_or(false),
+        source.remote,
+        source.context
     ])
     .to_string()
 }
@@ -148,18 +155,63 @@ pub(crate) async fn with_files<T: Send + 'static>(
     let library = library.snapshot()?;
     tauri::async_runtime::spawn_blocking(move || {
         let read = move |drawn: &mut Drawn| {
-            let Source { path, name, text, edits, pool, auto_include, include_std, formats, unit, ignore_circuit } =
-                source;
+            let Source {
+                path,
+                name,
+                text,
+                edits,
+                pool,
+                auto_include,
+                include_std,
+                formats,
+                unit,
+                ignore_circuit,
+                context,
+                remote,
+            } = source;
+            let base =
+                base_options(formats.unwrap_or_default(), unit.as_ref(), ignore_circuit.unwrap_or(false), include_std);
+            if remote {
+                let entry = path
+                    .or_else(|| name.as_ref().map(|n| format!("/{n}")))
+                    .ok_or_else(|| "a remote source needs a logical path".to_string())?;
+                let held = match text {
+                    Some(text) => files::held_text(&entry, &text, &edits.unwrap_or_default()),
+                    None => files::held(&entry, &edits.unwrap_or_default()),
+                };
+                let ctx: rnl_view::BuildContext = match context {
+                    Some(val) => serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?,
+                    None => rnl_view::BuildContext::default(),
+                };
+                let opened = ctx.open(&base.formats);
+                let layered = files::layered(&held, &opened);
+                return match &progress {
+                    Some((window, id)) => {
+                        let provider = load_progress::LoadingProvider::new(&layered, window, Some(id));
+                        job(drawn, &entry, &provider, &base)
+                    }
+                    None => job(drawn, &entry, &layered, &base),
+                };
+            }
             let (entry, held) = files::entry_held(path, name, text, &edits.unwrap_or_default())?;
             let pool = pool.unwrap_or_default();
             let disk = Unit::provider(unit.as_ref(), &paths);
             let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
-            let layered = files::layered(&held, &disk);
+            let opened = match context {
+                Some(val) => {
+                    let ctx: rnl_view::BuildContext =
+                        serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?;
+                    Some(ctx.open(&base.formats))
+                }
+                None => None,
+            };
+            let layered = match &opened {
+                Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
+                None => files::layered(&held, &disk),
+            };
             let index = library.with_edits(&held, &layered);
             let files =
                 rnl_view::LibraryProvider { files: &layered, index: &index, enabled: auto_include.unwrap_or(false) };
-            let base =
-                base_options(formats.unwrap_or_default(), unit.as_ref(), ignore_circuit.unwrap_or(false), include_std);
             match &progress {
                 Some((window, id)) => {
                     let provider = load_progress::LoadingProvider::new(&files, window, Some(id));
@@ -567,5 +619,37 @@ mod tests {
         assert_eq!(texts.get("top.sp").map(String::as_str), Some(FIRST));
         assert_eq!(texts.len(), 1);
         assert!(kept.take("open-2").is_none());
+    }
+
+    #[test]
+    fn remote_build_context_never_reads_local_disk_and_applies_format3_redirects() {
+        let dir = std::env::temp_dir().join(format!("rnl-desktop-remote-iso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret.inc");
+        std::fs::write(&secret, "* secret\nRSECRET s 0 99k\n").unwrap();
+        let secret_path = rnl_files::path_str(&secret);
+
+        let top = format!("* remote\n.include \"{secret_path}\"\n.include \"model.inc\"\nR1 a 0 1k\n.end\n");
+        let redirected = "* redirected\nR2 a 0 2k\n";
+        let ctx: rnl_view::BuildContext = serde_json::from_value(serde_json::json!({
+            "files": {
+                "/remote/top.sp": top,
+                "/remote/alt/model_v2.inc": redirected,
+            },
+            "include_redirects": {
+                "/remote/top.sp": {
+                    "model.inc": { "kind": "direct", "to": "/remote/alt/model_v2.inc" }
+                }
+            }
+        }))
+        .unwrap();
+        let opened = ctx.open(&Default::default());
+        let doc = rnl_view::build("/remote/top.sp", &opened, &BuildOptions::default()).unwrap();
+        // Redirected remote file is read; local disk secret is NOT readable by remote context.
+        assert!(doc.objects.iter().any(|o| o.name == "R2"));
+        assert!(!doc.objects.iter().any(|o| o.name == "RSECRET"));
+        assert!(doc.missing.iter().any(|m| m.contains("secret.inc")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

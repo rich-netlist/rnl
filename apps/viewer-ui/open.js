@@ -13,7 +13,7 @@ import { commentDocumentKey } from "./comments.js";
 import { discardDocumentSketches, hasSketchDrafts, lockDocumentSketches, sketchState } from "./comment-sketch.js";
 import { decide, form, inform, modal } from "./dialog.js";
 import { sourceClosed, sourceOpened } from "./pool.js";
-import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
+import { clearWorkingSet, readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
 import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
 import { confirmLeave, note, pendingSave, resetEditing } from "./editor.js";
 import { shell } from "./shell.js";
@@ -148,6 +148,7 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     endPreview();
     resetBuffers(null);
     setDoc(null);
+    clearWorkingSet();
     clearDrawing(m`Could not open ${source.name}`);
     clearSource(m("The file could not be read."));
     renderHierarchy();
@@ -315,6 +316,7 @@ function clearClosedDocument() {
   lastSource = null;
   resetBuffers(null);
   setDoc(null);
+  clearWorkingSet();
   setCurrent(0);
   setExpanded(new Set(["0"]));
   setViewCache(new Map());

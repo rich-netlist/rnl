@@ -49,6 +49,8 @@ import { dirtyPaths, unappliedPaths } from "../edits.js";
  * @property {(session: object, file?: string) => Promise<unknown>} [newWindow] Open another host tab with a transferable session.
  * @property {() => Promise<object|null>} [initialSession] Consume that tab's startup session.
  * @property {(open: (path: string) => unknown) => void} [onOpen] Listen for disk paths passed to this tab.
+ * @property {(request: object) => Promise<object>} [networkFetch] Controlled host fetcher (`POST api/network/fetch`).
+ * @property {(request: { scope: "session" | "always" }) => Promise<object>} [networkGrant] Record a user network grant (`POST api/network/grant`).
  */
 
 /** Whether a workspace path is a file of the machine: rooted, and not one of the page's own virtual places. */
@@ -567,5 +569,12 @@ export async function machineShell(machine) {
     // the settings are the program's: in a file of the user's own
     loadSettings: async () => api("api/settings"),
     saveSetting: (key, value) => save(key, value).then(() => undefined),
+    // Controlled network access: wired only when the local server advertises `capabilities.network === true`.
+    ...(session.capabilities?.network === true && machine.networkFetch && machine.networkGrant
+      ? {
+          networkFetch: machine.networkFetch,
+          networkGrant: machine.networkGrant,
+        }
+      : { networkOffline: true }),
   };
 }

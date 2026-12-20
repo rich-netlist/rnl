@@ -6,6 +6,7 @@ import { append, m, setText, tr } from "./i18n.js";
 // GitHub's API.
 
 import { inform, modal, offer } from "./dialog.js";
+import { NetworkFetchError, networkFetch } from "./network.js";
 import { shell } from "./shell.js";
 
 /** The repository's releases, newest first: the language standard's as well as the viewer's. */
@@ -31,6 +32,7 @@ export async function checkForUpdates() {
     const [running, releases] = await Promise.all([shell.version(), fetchReleases()]);
     found = { running, newest: newestRelease(releases) };
   } catch (e) {
+    if (e?.offline) return;
     found = { why: e instanceof Error ? e.message : String(e) };
   } finally {
     checking = false;
@@ -70,32 +72,40 @@ export async function checkForUpdates() {
  * had, for the dialog to finish its sentence with.
  */
 async function fetchReleases() {
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), WAIT);
+  let result;
   try {
-    let response;
-    try {
-      response = await fetch(RELEASES_API, {
-        headers: { Accept: "application/vnd.github+json" },
-        cache: "no-store",
-        signal: stop.signal,
-      });
-    } catch {
-      throw new Error(stop.signal.aborted ? m`GitHub did not respond within ${WAIT / 1000} seconds` : m("GitHub could not be reached"));
-    }
-    if (!response.ok) {
-      // GitHub answers so many requests from one address an hour without an account
-      if (response.headers.get("x-ratelimit-remaining") === "0") {
-        throw new Error(m("GitHub API rate limit exceeded; please try again later"));
+    result = await networkFetch({
+      url: RELEASES_API,
+      accept: "application/vnd.github+json",
+      purpose: "update",
+      foreground: true,
+      timeoutMs: WAIT,
+    });
+  } catch (err) {
+    if (err instanceof NetworkFetchError) {
+      if (err.stayedOffline) {
+        const offline = new Error(m("Network access is turned off"));
+        offline.offline = true;
+        throw offline;
       }
-      throw new Error(m`GitHub returned ${`${response.status} ${response.statusText}`.trim()}`);
+      if (err.kind === "offline") throw new Error(m("Network access is unavailable"));
+      if (err.kind === "network-denied") throw new Error(m("Network access is turned off"));
+      if (err.rateLimited) throw new Error(m("GitHub API rate limit exceeded; please try again later"));
+      if (err.status) throw new Error(m`GitHub returned ${err.message}`);
+      if (err.timedOut) throw new Error(m`GitHub did not respond within ${WAIT / 1000} seconds`);
+      if (err.unreachable) throw new Error(m("GitHub could not be reached"));
+      throw new Error(err.message || m("GitHub could not be reached"));
     }
-    const releases = await response.json().catch(() => null);
-    if (!Array.isArray(releases)) throw new Error(m("GitHub's response is not a list of releases"));
-    return releases;
-  } finally {
-    clearTimeout(timer);
+    throw err;
   }
+  let releases = null;
+  try {
+    releases = JSON.parse(new TextDecoder().decode(result.bytes));
+  } catch {
+    releases = null;
+  }
+  if (!Array.isArray(releases)) throw new Error(m("GitHub's response is not a list of releases"));
+  return releases;
 }
 
 /**

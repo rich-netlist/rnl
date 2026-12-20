@@ -82,6 +82,17 @@
  * @property {(source: Source, path: string) => Source} [sourceForPath] The same for a Library file that the document does not read, by its canonical path, such as one of several definitions of a subcircuit.
  * @property {(legacy: object) => Promise<{ path: string, values: object }>} [loadSettings] Native settings and migration.
  * @property {(key: string, value: unknown) => Promise<void>} [saveSetting] Persist a native setting.
+ * @property {(request: { url: string, integrity?: { sha256?: string, size?: number }, accept?: string, purpose: "manifest" | "file" | "package" | "update" }) => Promise<{ ok: true, bytes: string, contentType?: string, finalUrl: string } | { ok: false, kind: string, message: string, origin?: string }>} [networkFetch]
+ *   Controlled host fetcher (Desktop Tauri IPC or Local HTTP `/api/network/fetch`) returning base64 bytes.
+ * @property {(request: { scope: "session" | "always" }) => Promise<unknown>} [networkGrant]
+ *   Record an explicit user network consent grant for this window (`session`) or persistently (`always`).
+ * @property {boolean} [networkOffline] True when the host cannot perform controlled network fetches (e.g. Local without `capabilities.network`).
+ * @property {(request: { text: string, origin?: string, base?: string, archiveId?: number }) => Promise<object>} [parseManifest]
+ *   Native Format 2/3 manifest parsing on Desktop (uses `rnl-manifest`, never WASM).
+ * @property {(request: { layers: Array<{ text: string, origin?: string, base?: string, archiveId?: number }> }) => Promise<{ manifest: object, fingerprint: string }>} [mergeManifests]
+ *   Native multi-layer manifest merge with canonical effective-rules fingerprint on Desktop.
+ * @property {(path: string) => Promise<string | null>} [detectManifest]
+ *   Detect a Format 2/3 manifest file on disk by content on Desktop.
  * @property {(session: object, doc?: object) => Promise<unknown>} [newWindow] Open an independent viewer with a session.
  *   On the desktop, a session's `edits` are the texts applied and not saved, by path, which the new window applies and
  *   shows as not saved (navigation.js restoreSession).

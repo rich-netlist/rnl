@@ -18,6 +18,9 @@ import { inform } from "../dialog.js";
 
 const unavailable = () => m("The local viewer server is unreachable. Keep this tab open to retry or copy unsaved changes. If the server restarted, open its new URL.");
 const localFetch = (url, options) => localIO(() => fetch(url, options), unavailable);
+// Fresh per-document window identifier sent on controlled network requests; never persisted in
+// sessionStorage so a `"session"` grant is never inherited across reloads or new windows.
+const networkWindowId = crypto.randomUUID();
 
 /**
  * The program's own API, as the page of the program may call it: with the header it asks of every request that does
@@ -65,10 +68,47 @@ async function encodeLike(path, text) {
   return new Uint8Array(await localBytes(response, unavailable));
 }
 
+/** Controlled network endpoint on the local program (`api/network/fetch`, `api/network/grant`). */
+async function networkRequest(path, body) {
+  let response;
+  try {
+    response = await localFetch(new URL(path, location.href), {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: {
+        "X-RNL": "1",
+        "X-RNL-Window": networkWindowId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    return { ok: false, kind: "offline", message: error instanceof Error ? error.message : String(error) };
+  }
+  let json = null;
+  try {
+    json = await localJson(response, unavailable);
+  } catch {
+    json = null;
+  }
+  if (json && typeof json === "object" && "ok" in json) return json;
+  if (!response.ok) {
+    return {
+      ok: false,
+      kind: response.status === 404 ? "not-found" : response.status === 403 ? "network-denied" : "fetch-failed",
+      message: json?.error ?? `the program answered ${response.status} ${response.statusText}`,
+    };
+  }
+  return json ?? { ok: true };
+}
+
 const shell = await machineShell({
   api,
   file,
   encodeLike,
+  networkFetch: (request) => networkRequest("api/network/fetch", request),
+  networkGrant: (request) => networkRequest("api/network/grant", request),
   // (a browser's own chooser gives the files of the computer the browser is on, which the program cannot read: not offered)
   choose: (options) => chooseOnServer(api, { ...options, browser: null }),
 });

@@ -29,6 +29,45 @@ export function preloadFiles(doc) {
   return out;
 }
 
+/**
+ * Structured preload edges starting from the current file:
+ *   1. Same-document subcircuit files in breadth-first order (`kind: "file"`).
+ *   2. Active primary `bound` targets (`kind: "bound"`) and their optional block `symbol` files
+ *      (`kind: "symbol"`). Secondary `bound_candidates` are NEVER preloaded.
+ */
+export function preloadEdges(doc) {
+  const out = [];
+  const seenFiles = new Set(doc?.file ? [doc.file] : []);
+  for (const path of preloadFiles(doc)) {
+    if (out.length >= MAX_CANDIDATES) break;
+    seenFiles.add(path);
+    out.push({ kind: "file", path });
+  }
+  const seenBound = new Set();
+  const seenSymbol = new Set();
+  const childLists = [
+    ...(Array.isArray(doc?.children) ? [doc.children] : []),
+    ...(Array.isArray(doc?.levels) ? doc.levels.map((l) => l?.children).filter(Array.isArray) : []),
+  ];
+  for (const children of childLists) {
+    for (const child of children) {
+      const bound = child?.bound;
+      if (!bound || typeof bound.entry !== "string" || !bound.entry) continue;
+      const boundInfo = { ...bound, ...(child.master ? { name: child.master } : {}) };
+      const boundKey = `${bound.entry}\0${bound.definition ?? ""}`;
+      if (!seenBound.has(boundKey) && !seenFiles.has(bound.entry) && out.length < MAX_CANDIDATES) {
+        seenBound.add(boundKey);
+        out.push({ kind: "bound", path: bound.entry, bound: boundInfo });
+      }
+      if (typeof bound.symbol === "string" && bound.symbol && !seenSymbol.has(bound.symbol) && !seenFiles.has(bound.symbol) && out.length < MAX_CANDIDATES) {
+        seenSymbol.add(bound.symbol);
+        out.push({ kind: "symbol", path: bound.symbol, bound: boundInfo });
+      }
+    }
+  }
+  return out;
+}
+
 /** One reading at a time; rest for 3x its duration (~25% of one core over repeated jobs).
  * This is a duty-cycle target, not a hard CPU cap during an individual compilation.
  */

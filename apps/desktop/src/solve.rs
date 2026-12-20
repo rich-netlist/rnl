@@ -160,11 +160,14 @@ pub async fn solve_preview(
     edits: Option<Edits>,
     formats: Option<crate::formats::Formats>,
     unit: Option<crate::units::Unit>,
+    context: Option<serde_json::Value>,
+    remote: Option<bool>,
 ) -> Result<Solved, String> {
     let paths = preferences.paths()?;
     let library = library.snapshot()?;
     let pool = pool.unwrap_or_default();
-    let in_memory = path.is_none();
+    let is_remote = remote.unwrap_or(false);
+    let in_memory = path.is_none() || is_remote;
     let settings = settings.unwrap_or_default();
     let spaced = settings.respace;
     let options = preview_options(&settings, include_std, formats, unit.as_ref())?;
@@ -180,8 +183,6 @@ pub async fn solve_preview(
             !running.load(Ordering::Relaxed)
         };
         let clock = StoppableClock::new(running.clone());
-        let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
-        let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
         let solve = |entry: &str, files: &dyn rnl_runtime::source::Provider| -> Result<_, String> {
             let shown = if spaced {
                 respace(entry, files, &options, &clock, &watch)
@@ -191,13 +192,42 @@ pub async fn solve_preview(
             let extra = shown.copy.folder_entry(files, &options)?;
             Ok((shown, extra))
         };
+        if is_remote {
+            let entry = path
+                .or_else(|| name.as_ref().map(|n| format!("/{n}")))
+                .ok_or_else(|| "nothing to solve: open a netlist first".to_string())?;
+            let held = match text {
+                Some(text) => files::held_text(&entry, &text, &edits.unwrap_or_default()),
+                None => files::held(&entry, &edits.unwrap_or_default()),
+            };
+            let ctx: rnl_view::BuildContext = match context {
+                Some(val) => serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?,
+                None => rnl_view::BuildContext::default(),
+            };
+            let opened = ctx.open(&options.formats);
+            let layered = files::layered(&held, &opened);
+            return solve(&entry, &layered);
+        }
+        let disk = crate::units::Unit::provider(unit.as_ref(), &paths);
+        let disk = rnl_runtime::source::FilePool { files: &disk, paths: &pool };
+        let opened = match context {
+            Some(val) => {
+                let ctx: rnl_view::BuildContext =
+                    serde_json::from_value(val).map_err(|e| format!("invalid build context: {e}"))?;
+                Some(ctx.open(&options.formats))
+            }
+            None => None,
+        };
         match (path, name, text) {
             (Some(path), _, _) => {
                 let path = std::path::absolute(&path).map_err(|e| format!("{path}: {e}"))?;
                 let entry = path.to_string_lossy().into_owned();
                 // the text applied is what is solved, over the files on disk
                 let held = files::held(&entry, &edits.unwrap_or_default());
-                let layered = files::layered(&held, &disk);
+                let layered = match &opened {
+                    Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
+                    None => files::layered(&held, &disk),
+                };
                 let index = library.with_edits(&held, &layered);
                 let files = rnl_view::LibraryProvider {
                     files: &layered,
@@ -209,7 +239,10 @@ pub async fn solve_preview(
             (None, Some(name), Some(text)) => {
                 let entry = format!("/{name}");
                 let held = files::held_text(&entry, &text, &edits.unwrap_or_default());
-                let layered = files::layered(&held, &disk);
+                let layered = match &opened {
+                    Some(ctx) => rnl_runtime::source::Layered { layers: vec![&held, ctx, &disk] },
+                    None => files::layered(&held, &disk),
+                };
                 let index = library.with_edits(&held, &layered);
                 let files = rnl_view::LibraryProvider {
                     files: &layered,

@@ -22,9 +22,11 @@
 
 import { MEMORY_LIMIT, ResultCache } from "./result-cache.js";
 import * as rules from "./file-results.js";
+import { isNetworkAllowed } from "./network.js";
 import { onlyRootOf } from "./roots.js";
 import { shell } from "./shell.js";
 import { constraintsWanted, doc as shownDoc } from "./state.js";
+import { boundSource } from "./units.js";
 import { load } from "./util.js";
 import { entrySource } from "./visit-source.js";
 
@@ -69,19 +71,32 @@ const keyOptions = (reader, constraints) => (constraints ? { ...reader.options, 
  */
 const shown = (result) => ({ ...result, files: result.files.map((f) => ({ ...f })) });
 
-/** The outline of the document `reader` reads: the one kept, while it holds, or one the core makes, which is kept. */
-async function outlineOf(reader, lib, fresh) {
+const isRemotePath = (p) => typeof p === "string" && /^https?:\/\//i.test(p);
+const isRemoteSource = (s) => !!(s && (s.remote === true || s.trust === "remote" || isRemotePath(s.url) || isRemotePath(s.path)));
+const remotePreloadBlocked = (s, p = "") => shell.platform === "desktop" && !isNetworkAllowed() && (isRemoteSource(s) || isRemotePath(p));
+
+/** The outline of the document `reader` reads, along with its cache key: kept while it holds, else read once. */
+async function outlineOfWithKey(reader, lib, fresh) {
   const key = reader.core ? await rules.outlineKey(reader.core, reader.entry, reader.options) : null;
   if (key && !fresh) {
     const found = await kept().get(key, async (k) => rules.outlineHolds(k, await reader.hashes(rules.outlinePaths(k.outline)), lib), { counted: false });
-    if (found) return found.outline;
+    if (found) return { outline: found.outline, key };
   }
-  const outline = await reader.outline();
-  if (key) {
-    const value = { outline, library: lib.all };
-    await kept().put(key, value, value, { counted: false });
-  }
-  return outline;
+  const loadOutline = async () => {
+    const outline = await reader.outline();
+    if (key) {
+      const value = { outline, library: lib.all };
+      await kept().put(key, value, value, { counted: false, category: "outline" });
+    }
+    return outline;
+  };
+  const outline = key && !fresh ? await kept().dedupe(`outline:${key}`, loadOutline) : await loadOutline();
+  return { outline, key };
+}
+
+/** The outline of the document `reader` reads: the one kept, while it holds, or one the core makes, which is kept. */
+async function outlineOf(reader, lib, fresh) {
+  return (await outlineOfWithKey(reader, lib, fresh)).outline;
 }
 
 /**
@@ -129,22 +144,25 @@ async function readOne(reader, outline, file, lib, { fresh = false, keep = false
   if (key && !fresh) {
     const holds = async (k) => rules.readingHolds(k, await reader.hashes(rules.readingPaths(k.result)), shape, lib);
     const found = preload ? await kept().peek(key, holds) : await kept().get(key, holds);
-    if (found) return { result: preload ? found.result : shown(found.result), hit: true, stored: false };
+    if (found) return { result: preload ? found.result : shown(found.result), hit: true, stored: false, key };
   }
   const started = performance.now();
   const restLater = later && reader.restLater === true;
-  const result = await reader.readFile(file, keep, restLater);
+  const loadFile = () => reader.readFile(file, keep, restLater);
+  const result = key && !fresh && !keep && !restLater
+    ? await kept().dedupe(`reading:${key}`, loadFile)
+    : await loadFile();
   // the rest asked for at once, before the core is asked anything else
   const rest = restLater ? addRest(reader, file, result) : null;
   // kept when the document has every file it asks for, with how long it took to read (the entry page tells it)
   const keepIt = async () => {
     if (!key || result.missing.length > 0) return false;
     const value = { result, shape, library: lib.all, took: performance.now() - started };
-    return kept().put(key, value, value, { evict: !preload });
+    return kept().put(key, value, value, { evict: !preload, category: "reading" });
   };
-  if (rest) return { result: shown(result), hit: false, stored: false, rest: rest.then((came) => (came ? keepIt().then(() => true, () => true) : false), () => false) };
+  if (rest) return { result: shown(result), hit: false, stored: false, key, rest: rest.then((came) => (came ? keepIt().then(() => true, () => true) : false), () => false) };
   const stored = await keepIt();
-  return { result: preload ? result : shown(result), hit: false, stored };
+  return { result: preload ? result : shown(result), hit: false, stored, key };
 }
 
 /** Whether the spans and the hints of `doc`, a Document `readDocument` gave, are still to come (`restIn`). */
@@ -182,12 +200,13 @@ export async function readDocument(source, edits, progress, signal, options = {}
   let done = false;
   try {
     const lib = await library(reader.entry);
-    const outline = await outlineOf(reader, lib, fresh);
+    const { outline, key: outlineCacheKey } = await outlineOfWithKey(reader, lib, fresh);
     // the entry's file draws nothing and its page would only open the one root: the root's file, read in its place
     const root = onlyRoot && !source.view ? onlyRootOf(outline) : null;
     if (root) onlyRoot(root);
     let rest;
-    ({ result: doc, hit, rest } = await readOne(reader, outline, root?.file ?? fileOf(source, outline, reader), lib,
+    let readingCacheKey = null;
+    ({ result: doc, hit, rest, key: readingCacheKey } = await readOne(reader, outline, root?.file ?? fileOf(source, outline, reader), lib,
       { fresh, keep: true, unkept: !!bind, constraints: !!constraints, later: true }));
     if (rest) {
       const to = { coming: rest, came: false, whole: null };
@@ -198,7 +217,9 @@ export async function readDocument(source, edits, progress, signal, options = {}
     if (hit) progress?.("cached");
     doc.outline = outline;
     await reader.texts(doc);
-    readWith.set(doc, { reader, outline });
+    const pinnedKeys = [outlineCacheKey, readingCacheKey].filter(Boolean);
+    readWith.set(doc, { reader, outline, keys: pinnedKeys });
+    kept().setPinned(pinnedKeys);
     done = true;
     return doc;
   } finally {
@@ -283,6 +304,7 @@ export function stopPreload() {
 export async function preloadFile(source, doc, file) {
   if (!preloadAllowed()) return "disabled";
   if (!source || !doc?.outline) return "skipped";
+  if (remotePreloadBlocked(source, file)) return "disabled";
   if (kept().full()) return "full";
   const number = preloadNumber;
   if (preloading?.doc !== doc) {
@@ -307,6 +329,61 @@ export async function preloadFile(source, doc, file) {
     throw e;
   }
 }
+
+/**
+ * Preload a structured edge (`file`, `bound` target, or `symbol`) while idle.
+ * Never opens a network consent dialog or mutates the Library.
+ */
+export async function preloadEdge(source, doc, edge) {
+  if (typeof edge === "string") return preloadFile(source, doc, edge);
+  if (!edge || !edge.path) return "skipped";
+  if (edge.kind === "file") return preloadFile(source, doc, edge.path);
+  if (!preloadAllowed()) return "disabled";
+  if (!source || !doc?.outline) return "skipped";
+  if (remotePreloadBlocked(source, edge.path)) return "disabled";
+  if (kept().full()) return "full";
+  if (edge.kind === "symbol" && doc.outline.files.some((f) => f.path === edge.path)) {
+    return preloadFile(source, doc, edge.path);
+  }
+  const target = edge.bound ? boundSource(source, edge.bound) : null;
+  if (!target) return "skipped";
+  if (remotePreloadBlocked(target, edge.path)) return "disabled";
+  const number = preloadNumber;
+  const controller = new AbortController();
+  const constraints = constraintsWanted;
+  const reader = await shell.reader(entrySource(target), undefined, { signal: controller.signal, background: true, constraints });
+  try {
+    if (preloadNumber !== number) return "cancelled";
+    const lib = await library(reader.entry);
+    const outline = await outlineOf(reader, lib, false);
+    if (preloadNumber !== number) return "cancelled";
+    if (edge.kind === "symbol") {
+      if (outline.files.some((f) => f.path === edge.path)) {
+        const read = await readOne(reader, outline, edge.path, lib, { preload: true, constraints });
+        return read.hit || read.stored || read.result.missing.length ? "ready" : "full";
+      }
+      return "ready";
+    }
+    const entryFile = fileOf(target, outline, reader);
+    const read = await readOne(reader, outline, entryFile, lib, { preload: true, constraints });
+    if (preloadNumber !== number) return "cancelled";
+    return read.hit || read.stored || read.result.missing.length ? "ready" : "full";
+  } finally {
+    reader.finish(null, false);
+  }
+}
+
+/** Release pinned working-set keys (e.g. when closing a document). */
+export const clearWorkingSet = () => { if (cache) cache.setPinned([]); };
+
+/** Update the active effective-rules version, invalidating derived entries when it changes. */
+export const setEffectiveRulesVersion = (version) => kept().setRulesVersion(version);
+
+/** Shared content lookup/fetch under the unified cache budget. */
+export const getOrFetchCachedContent = (options) => kept().getOrFetchContent(options);
+
+/** Detailed cache breakdown across `content`, `outline`, and `reading` categories. */
+export const cacheBreakdown = () => kept().breakdown();
 
 /** What the readings kept hold, as `ResultCache.stats` gives it. */
 export const readingStats = () => kept().stats();

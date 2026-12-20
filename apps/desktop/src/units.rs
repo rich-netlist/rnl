@@ -29,9 +29,22 @@ pub struct Unit {
 #[serde(default)]
 pub struct UnitBinding {
     pub name: String,
+    pub from: Option<String>,
     pub entry: String,
     pub definition: String,
     pub symbol: Option<String>,
+    pub label: Option<String>,
+    pub candidates: Vec<UnitBindingCandidate>,
+}
+
+/// One candidate target of a multi-version Format 3 subcircuit binding.
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct UnitBindingCandidate {
+    pub entry: String,
+    pub definition: String,
+    pub symbol: Option<String>,
+    pub label: Option<String>,
 }
 
 impl Unit {
@@ -39,10 +52,21 @@ impl Unit {
     pub fn bindings(&self) -> Vec<Binding> {
         let bound = |b: &UnitBinding| Binding {
             name: b.name.clone(),
+            from: b.from.clone(),
             entry: b.entry.clone(),
             definition: b.definition.clone(),
             symbol: b.symbol.clone(),
-            ..Binding::default()
+            label: b.label.clone(),
+            candidates: b
+                .candidates
+                .iter()
+                .map(|c| rnl_runtime::host::BindingCandidate {
+                    entry: c.entry.clone(),
+                    definition: c.definition.clone(),
+                    symbol: c.symbol.clone(),
+                    label: c.label.clone(),
+                })
+                .collect(),
         };
         self.bindings.iter().map(bound).collect()
     }

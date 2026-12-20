@@ -130,8 +130,20 @@ const circuitArgs = () => (outdatedLayouts ? { ignoreCircuit: true } : {});
 const reading = (source) => source.text === undefined ? { path: source.path } : { name: source.name, text: source.text };
 // The cache key, native reads, export and edits must agree on the same package policy.
 function readingArgs(source, edits, standard = includeStd()) {
-  return { ...reading(source), edits: edits || null, pool, autoInclude: load("auto-include", true) === true,
-    includeStd: standard, formats: fileFormats(), unit: unitArgs(source), ...circuitArgs() };
+  const remote = source?.remote === true || source?.trust === "remote";
+  const context = source?.buildContext ?? null;
+  return {
+    ...reading(source),
+    edits: edits || null,
+    pool: remote ? [] : pool,
+    autoInclude: load("auto-include", true) === true,
+    includeStd: standard,
+    formats: fileFormats(),
+    unit: remote ? null : unitArgs(source),
+    ...(context ? { context } : {}),
+    ...(remote ? { remote: true } : {}),
+    ...circuitArgs(),
+  };
 }
 let openingDrop = false;
 // the project archive this window opened or saved last, where Save Project offers to save again
@@ -170,6 +182,14 @@ export default {
   },
   loadSettings: (legacy) => invoke("load_settings", { legacy }),
   saveSetting: (key, value) => invoke("save_setting", { key, value }),
+  async networkFetch(request) {
+    await flushSettings();
+    return invoke("network_fetch", { request });
+  },
+  networkGrant: (request) => invoke("network_grant", { request }),
+  parseManifest: (request) => invoke("parse_manifest", { request }),
+  mergeManifests: (request) => invoke("merge_manifests", { request }),
+  detectManifest: (path) => invoke("detect_manifest", { path }),
   bundledFiles: () => invoke("bundled_files"),
   // the public packages this build bundles, found without a network (public_packages.rs)
   bundledPackages: () => invoke("public_packages"),
