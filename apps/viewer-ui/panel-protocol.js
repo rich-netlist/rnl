@@ -151,6 +151,12 @@ export function mergePushSnapshot(current, job) {
   if (!entryVpath || !Array.isArray(job?.files)) {
     return { ok: false, reason: "invalid-args", message: "Push requires entry and files." };
   }
+  const manifest = job.manifest ?? null;
+  if (manifest && (manifest.index?.format !== 3 || !manifest.index.files || typeof manifest.partial !== "boolean"
+      || !/^\/panel\/[a-f0-9]{64}$/.test(manifest.root) || entryVpath !== manifest.root + "/" + manifest.entry
+      || !Object.hasOwn(manifest.index.files, manifest.entry))) {
+    return { ok: false, reason: "invalid-args", message: "Invalid panel manifest index." };
+  }
   const force = job.force === true || job.overwrite === true;
   const incoming = new Map();
   for (const item of job.files) {
@@ -217,6 +223,7 @@ export function mergePushSnapshot(current, job) {
     ok: true,
     preservedPaths,
     snapshot: {
+      manifest,
       entry: entryWire,
       entryVpath,
       commentFile,
@@ -426,7 +433,7 @@ export function reconcileRemoteSnapshot(local, remote, { filesChanged = false, h
   if (!remote) return { action: "ignore" };
   if (!local) return { action: "replace" };
   const sameEntry = remote.entryVpath === local.entryVpath && remote.activeEntry === local.activeEntry;
-  const sameSettings = remote.autoInclude === local.autoInclude && remote.includeStd === local.includeStd;
+  const sameSettings = JSON.stringify(remote.manifest) === JSON.stringify(local.manifest) && remote.autoInclude === local.autoInclude && remote.includeStd === local.includeStd;
   let allTextsMatch = sameEntry && local.files.size === remote.files.size;
   if (allTextsMatch) {
     for (const [vpath, live] of local.files) {
@@ -526,6 +533,7 @@ export function deserializeSnapshot(raw) {
   const pendingCount = hasPending ? Math.max(1, Number(raw.pendingCount) || 1) : 0;
   return {
     rev: readSnapshotRev(raw),
+    manifest: raw.manifest ?? null,
     entry: raw.entry || raw.entryVpath,
     entryVpath: raw.entryVpath,
     activeEntry: typeof raw.activeEntry === "string" && raw.activeEntry ? raw.activeEntry : raw.entryVpath,
@@ -545,6 +553,7 @@ export function serializeSnapshot(snapshot) {
   return {
     version: 1,
     rev: readSnapshotRev(snapshot),
+    manifest: snapshot.manifest ?? null,
     entry: snapshot.entry,
     entryVpath: snapshot.entryVpath,
     activeEntry: snapshot.activeEntry,

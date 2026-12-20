@@ -22,7 +22,7 @@ pub(crate) fn help(name: &str) {
     println!(
         "
 usage: {name} --panel-push [--port P] [--key K] [--level NAME] [--lang TAG] [--timeout SEC]
-       [--no-browser] [--site DIR] [--include-std] [--auto-include] FILE
+       [--no-browser] [--site DIR] [--include-std] [--auto-include] (FILE | --manifest PATH [--entry NAME])
        {name} --panel-pull --port P [--key K] [--out FILE] [--force] [--keep] [--timeout SEC]
        {name} --panel-exec --port P [--key K] [--out FILE] [--timeout SEC] COMMAND
        [--arg KEY=VALUE]... [--json KEY=JSON]...
@@ -37,6 +37,8 @@ usage: {name} --panel-push [--port P] [--key K] [--level NAME] [--lang TAG] [--t
 
 struct Push {
     file: PathBuf,
+    manifest: bool,
+    entry: Option<String>,
     level: Option<String>,
     lang: Option<String>,
     browser: bool,
@@ -116,9 +118,14 @@ impl Push {
     }
 
     fn job(&self, id: &str, system_lang: Option<String>) -> Result<Value, Value> {
-        let (entry, comment, files) = files::collect(&self.file).map_err(|e| failure("read", e))?;
+        let (entry, comment, files, manifest) = if self.manifest {
+            files::collect_manifest(&self.file, self.entry.as_deref()).map_err(|e| failure("read", e))?
+        } else {
+            let (entry, comment, files) = files::collect(&self.file).map_err(|e| failure("read", e))?;
+            (entry, comment, files, Value::Null)
+        };
         Ok(json!({
-            "id": id, "op": "push", "entry": entry, "commentFile": comment, "files": files,
+            "id": id, "op": "push", "entry": entry, "commentFile": comment, "files": files, "manifest":manifest,
             "level": self.level, "lang": self.lang, "systemLang": system_lang,
             "includeStd": self.include_std, "autoInclude": self.auto_include
         }))
@@ -132,6 +139,7 @@ fn parse(mode: &str, mut args: impl Iterator<Item = String>, key: Option<String>
     let mut port = 0;
     let mut timeout = if push { 60 } else { 15 };
     let (mut level, mut out, mut operand) = (None, None, None);
+    let (mut manifest, mut entry) = (None, None);
     let mut lang = None;
     let (mut browser, mut include_std, mut auto_include) = (true, false, false);
     let (mut force, mut keep) = (false, false);
@@ -144,6 +152,8 @@ fn parse(mode: &str, mut args: impl Iterator<Item = String>, key: Option<String>
             "--port" => port = value()?.parse().map_err(|_| "invalid port")?,
             "--timeout" => timeout = value()?.parse::<u32>().map_err(|_| "invalid timeout")?,
             "--site" if push => site = Site::Directory(value()?.into()),
+            "--manifest" if push && manifest.is_none() => manifest = Some(value()?),
+            "--entry" if push && entry.is_none() => entry = Some(value()?),
             "--level" if push => level = Some(value()?),
             "--lang" if push => {
                 lang = Some(language_tag(&value()?).ok_or("--lang needs 1 to 32 ASCII letters, digits, '-' or '_'")?);
@@ -177,8 +187,13 @@ fn parse(mode: &str, mut args: impl Iterator<Item = String>, key: Option<String>
         None => return Err("give --key or set RNL_PANEL_KEY".into()),
     };
     let task = if push {
+        if manifest.is_some() && operand.is_some() || entry.is_some() && manifest.is_none() {
+            return Err("choose a file or --manifest PATH [--entry NAME]".into());
+        }
         Task::Push(Push {
-            file: operand.ok_or("--panel-push needs a file")?.into(),
+            manifest: manifest.is_some(),
+            entry,
+            file: manifest.or(operand).ok_or("--panel-push needs a file or --manifest")?.into(),
             level,
             lang,
             browser,

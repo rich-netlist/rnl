@@ -980,3 +980,16 @@ test("WASM runtime resolves @USE-PACKAGE local acme package with autoInclude fal
   });
   assert.ok((missingPkg.diagnostics || []).some((d) => d.code === "RNL2205"));
 });
+
+test("a partial manifest index survives persistence and changes trigger a new workspace", () => {
+  const root = "/panel/" + "a".repeat(64);
+  const manifest = { root, entry: "a.sp", partial: true, index: { format: 3, files: { "a.sp": {}, "b.sp": {} } } };
+  const entry = root + "/a.sp";
+  const job = { entry, manifest, files: [{ path: entry, text: "* a" }] };
+  const { snapshot } = mergePushSnapshot(null, job);
+  const restored = deserializeSnapshot(serializeSnapshot(snapshot));
+  assert.deepEqual(restored.manifest, manifest);
+  restored.manifest = { ...manifest, partial: false };
+  assert.equal(reconcileRemoteSnapshot(snapshot, restored).action, "replace");
+  assert.equal(mergePushSnapshot(null, { ...job, entry: "/unrelated.sp" }).ok, false);
+});

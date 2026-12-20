@@ -30,7 +30,7 @@
         { "id": "toggle-include-std", "label": "Use Standard Package", "check": true, "agent": "run" },
         { "id": "toggle-auto-include", "label": "Auto Includ&e", "check": true, "agent": "run" },
         { "id": "toggle-open-comment-files", "label": "Open Comment Files Directly", "check": true, "agent": "run" },
-        { "id": "toggle-network-access", "label": "Allow Network Access", "check": true, "platforms": ["desktop"], "agent": "person" },
+        { "id": "toggle-network-access", "unless": "networkOffline", "label": "Allow Network Access", "check": true, "platforms": ["desktop"], "agent": "person" },
         { "id": "memory-cache", "label": "Memory Cac&he...", "with": "reader", "agent": "person" },
         "-",
         { "id": "save", "label": "&Save", "keys": ["Ctrl+S"], "platforms": ["desktop"], "agent": "run" },
@@ -179,6 +179,10 @@
     { "id": "save-comment-copy", "label": "Save Comment Copy", "with": "editComments", "agent": "person" }
   ],
   "agent": [
+    { "id": "library-state", "label": "Library State", "agent": { "args": { "mountId": "string?" } } },
+    { "id": "library-load", "label": "Load Library", "agent": { "args": { "path": "path?", "url": "string?", "manifest": "any?", "mode": "string?", "entry": "string?", "applyConfig": "boolean?" } } },
+    { "id": "library-remove", "label": "Remove Library", "agent": { "args": { "mountId": "string", "logicalPath": "string?" } } },
+    { "id": "set-redirect", "label": "Set Redirect", "agent": { "args": { "mountId": "string", "logicalPath": "string", "kind": "string", "match": "string", "to": "string?", "clear": "boolean?", "definition": "string?", "section": "string?" } } },
     { "id": "list-comments", "label": "List comments", "agent": { "args": { "offset": "any?", "limit": "any?", "layer": "string?", "id": "string?", "source": "string?" } } },
     { "id": "delete-comment", "label": "Delete Comment", "with": "editComments", "agent": { "args": { "id": "string", "source": "string?" } } },
     { "id": "clear-comments", "label": "Clear Comments", "with": "editComments", "agent": { "args": { "source": "string?", "layer": "string?", "status": "string?" } } },

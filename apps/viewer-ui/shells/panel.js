@@ -7,11 +7,12 @@ import { stopCanvasGestures } from "../canvas-tools.js";
 import { isCommentFile } from "../comment-names.js";
 import { hasSketchDrafts } from "../comment-sketch.js";
 import { decodeText } from "../core/client.js";
+import { mountStore } from "../library-mounts.js";
 import { modal } from "../dialog.js";
 import { refreshEditing } from "../editor.js";
-import { markSaved } from "../edits.js";
+import { changes, markSaved } from "../edits.js";
 import { languageFor, locale, m, setAttr, setLanguage, setText } from "../i18n.js";
-import { currentSource } from "../open.js";
+import { currentSource, openSource } from "../open.js";
 import {
   applyPanelSetting,
   applyPullAck,
@@ -37,7 +38,7 @@ import {
   warmServiceWorker,
 } from "../panel-protocol.js";
 import { restoreIncludeStd } from "../standard-package.js";
-import { current, doc } from "../state.js";
+import { bindings, current, doc } from "../state.js";
 import { load, save } from "../util.js";
 import { entrySource } from "../visit-source.js";
 
@@ -88,6 +89,9 @@ const STATIC_WARM_URLS = [
   "about.json",
   "viewer-api.json",
   "panel-protocol.js",
+  "manifest-engine.js",
+  "library-mounts.js",
+  "core/manifest-api.js",
   "shells/panel.js",
   "shells/web.js",
   "locales/languages.json",
@@ -543,12 +547,24 @@ function mountPanelControls(toolbar) {
   syncFeedbackLine.setAttribute("aria-live", "polite");
 
   actions.append(syncDownloadButton, syncCopyButton);
-  syncPopover.append(syncStatusLine, syncDetailLine, actions, syncFeedbackLine);
+  const missing = document.createElement("div");
+  missing.style.cssText = "max-height:30vh;overflow:auto;overflow-wrap:anywhere";
+  syncPopover.append(syncStatusLine, syncDetailLine, missing, actions, syncFeedbackLine);
   syncWrap.append(syncButton, syncPopover);
   toolbar.append(syncWrap);
   stopCanvasGestures(syncWrap, syncPopover);
 
   syncButton.addEventListener("click", () => {
+    missing.replaceChildren();
+    if (state?.manifest?.partial && pushedMount) {
+      const mount = mountStore.getMount(pushedMount);
+      for (const [lp, file] of Object.entries(mount?.manifest.files ?? {})) {
+        if (file.source.text !== undefined) continue;
+        const line = document.createElement("p");
+        setText(line, m`This file is not in the current snapshot. Push the manifest again with --entry ${lp}`);
+        missing.append(line);
+      }
+    }
     const opening = syncPopover.hidden;
     syncPopover.hidden = !opening;
     syncButton.setAttribute("aria-expanded", String(opening));
@@ -687,6 +703,53 @@ async function goLevelIfNeeded(level) {
   return runViewerCommand("go-level", { name: level });
 }
 
+let pushedMount = null;
+const missingMessage = lp => "This file is not in the current snapshot. Push the manifest again with --entry " + lp;
+
+async function snapshotSource(snapshot, active) {
+  if (pushedMount) mountStore.unmountLibrary(pushedMount);
+  pushedMount = null;
+  if (!snapshot.manifest) return makeSource(workspaceFiles, active);
+  const { parseManifestViaRust, createMountSource } = await import("../manifest-engine.js");
+  const { root, index } = snapshot.manifest;
+  const input = structuredClone(index);
+  input.kind = "library";
+  const readers = new Map();
+  for (const [lp, meta] of Object.entries(input.files)) {
+    const record = snapshot.files.get(root + "/" + lp);
+    meta.text = record?.text ?? "";
+    if (!record) readers.set(lp, async () => {
+      throw new Error(missingMessage(lp));
+    });
+  }
+  for (const [path, record] of snapshot.files) {
+    if (isCommentFile(path) && path.startsWith(root + "/")) {
+      const lp = path.slice(root.length + 1);
+      if (!Object.hasOwn(input.files, lp)) input.files[lp] = { text: record.text };
+    }
+  }
+  const manifest = await parseManifestViaRust({ input, origin: "panel" });
+  // Keep missing names in the tree without treating an absent body as an empty file.
+  for (const lp of readers.keys()) delete manifest.files[lp].source.text;
+  const mount = mountStore.mountLibrary({ manifest, origin: "panel", workspaceRoot: root, readers, rawJson: JSON.stringify(input) });
+  pushedMount = mount.mountId;
+  const lp = active.slice(root.length + 1);
+  mount.activeEntry = lp;
+  const source = await createMountSource(pushedMount, lp);
+  return panelSource(source, active);
+}
+
+// Keep the isolated build context, but let the panel own editable in-memory
+// companions just as it does for ordinary pushes. Never resolve a host path.
+function panelSource(source, path) {
+  const entry = makeSource(workspaceFiles, path);
+  return {
+    ...source, ...entry, readonly: false, external: source.external ?? { files: {} },
+    physicalPathOf: undefined,
+    read: async (name, again) => workspaceFiles.has(name) ? entry.read(name) : source.read(name, again),
+  };
+}
+
 async function openSnapshot(snapshot) {
   if (!openHandler) return false;
   rebuildWorkspaceFiles(snapshot.files);
@@ -696,10 +759,10 @@ async function openSnapshot(snapshot) {
   snapshot.activeEntry = primary;
   openingPush = true;
   try {
-    let opened = Boolean(await openHandler(makeSource(workspaceFiles, primary))) && Boolean(doc);
+    let opened = Boolean(await openHandler(await snapshotSource(snapshot, primary))) && Boolean(doc);
     if (!opened && primary !== snapshot.entryVpath) {
       snapshot.activeEntry = snapshot.entryVpath;
-      opened = Boolean(await openHandler(makeSource(workspaceFiles, snapshot.entryVpath))) && Boolean(doc);
+      opened = Boolean(await openHandler(await snapshotSource(snapshot, snapshot.entryVpath))) && Boolean(doc);
     }
     return opened;
   } finally {
@@ -781,7 +844,12 @@ async function handlePush(job) {
   const prevPersisted = persistedEditSeq;
   localEditSeq += 1;
   state = next;
-  const opened = await openSnapshot(next);
+  let opened = false, openError;
+  try {
+    opened = await openSnapshot(next);
+  } catch (error) {
+    openError = String(error?.message ?? error);
+  }
   if (!opened) {
     state = previous;
     if (localEditSeq === prevSeq + 1 && prevSeq === prevPersisted) persistedEditSeq = localEditSeq;
@@ -790,7 +858,7 @@ async function handlePush(job) {
       workspaceFiles = new Map();
       await syncWorkspacePool(true);
     }
-    await postResult({ id: job.id, ok: false, reason: "failed", error: `Could not open ${next.entry}.` });
+    await postResult({ id: job.id, ok: false, reason: "failed", error: openError || `Could not open ${next.entry}.` });
     return;
   }
   let levelError = null;
@@ -821,7 +889,8 @@ async function handlePush(job) {
     });
     return;
   }
-  await postResult({ id: job.id, ok: true, result: { entry: next.entry, level: next.level } });
+  await postResult({ id: job.id, ok: true, result: { entry: next.entry, level: next.level,
+    ...(next.manifest ? { partial: next.manifest.partial, files: next.files.size } : {}) } });
 }
 
 async function handlePull(job) {
@@ -1299,10 +1368,26 @@ export default {
     await syncWorkspacePool(true);
     syncBeforeUnload();
     renderSyncUi();
-    return makeSource(workspaceFiles, saved.activeEntry);
+    return snapshotSource(saved, saved.activeEntry);
   },
   onOpen(handler) {
     openHandler = handler;
+  },
+  async rebuildActiveMount() {
+    const { createMountSource, rebuildActiveMount } = await import("../manifest-engine.js");
+    const active = entrySource(currentSource());
+    if (!pushedMount || active?.mountId !== pushedMount) return rebuildActiveMount();
+    // Only a pushed mount owns the panel's editable, in-memory sidecars.
+    const source = await createMountSource(pushedMount, active.logicalPath);
+    const bound = doc && bindings.get(doc);
+    return openSource(panelSource(source, source.path), true, changes(true), false, null, null, true, {
+      oneLine: true, keepDirty: true,
+      ...(bound ? { bound, bind: { subckt: bound.subckt, params: bound.given } } : {}),
+    });
+  },
+  sourceForPath(source, path) {
+    if (pushedMount && source.mountId === pushedMount && workspaceFiles.has(path)) return panelSource(source, path);
+    return web.sourceForPath(source, path);
   },
   defaultCommentFile(netlistPath) {
     if (!state?.commentVpath) return null;
@@ -1332,6 +1417,10 @@ export default {
     if (!vpath || vpath.startsWith("/<")) return;
     localEditSeq += 1;
     workspaceFiles.set(vpath, fileGetter(vpath, text));
+    if (pushedMount && state.manifest) {
+      const file = mountStore.getMount(pushedMount)?.manifest.files[vpath.slice(state.manifest.root.length + 1)];
+      if (file?.source.kind === "text") file.source.text = text;
+    }
     const existing = state.files.get(vpath);
     const record = existing
       ? { ...existing, text, pending: true }

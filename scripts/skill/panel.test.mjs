@@ -273,3 +273,11 @@ test("createPushHeaderFilter redacts headers across split chunks, CRLF, reuse, a
   assert.equal(errLine.out, `{"ok":false,"code":"usage","error":"bad arg"}\n`);
   assert.equal(errLine.aborts.length, 0);
 });
+
+test("manifest push has an exclusive file operand and an optional entry", () => {
+  for (const args of [["--entry", "a.sp", "board.sp"], ["--manifest", "board.json", "a.sp"]]) {
+    const result = spawnSync(process.execPath, [SCRIPT, "push", ...args], { encoding: "utf8", windowsHide: true });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout + result.stderr, /--manifest/);
+  }
+});

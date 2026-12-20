@@ -114,6 +114,7 @@ export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend
 
 /** The commands allowed in the ephemeral sidebar panel shell (`shell.panel`). */
 export const PANEL_COMMANDS = new Set([
+  "library-state", "library-load", "library-remove", "set-redirect",
   "fit", "zoom-in", "zoom-out",
   "background-light", "background-dark",
   "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes",

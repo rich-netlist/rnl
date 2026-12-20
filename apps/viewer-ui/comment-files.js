@@ -328,7 +328,7 @@ async function beside(d, run) {
   if (!shell.commentNames || !shell.confirmCommentFile) return NONE;
   const opened = currentSource();
   const source = entrySource(opened);
-  if (source?.temporary || isIsolatedSource(source)) return NONE;
+  if (source?.temporary || (isIsolatedSource(source) && !shell.panel)) return NONE;
   const entry = d.files[0];
   const path = sourcePath(d, entry);
   if (source?.physicalPathOf && !source.physicalPathOf(path)) return NONE;

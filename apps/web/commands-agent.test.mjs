@@ -70,3 +70,17 @@ test('the commands that ask a person for settings, or leave the page, are a pers
   }
   for (const id of ['solve', 'toggle-usages', 'fit', 'reload', 'save']) assert.equal(agentOf.get(id), 'run', id);
 });
+
+test("library commands leave the interactive manifest chooser and network permission with the user", () => {
+  const ids = new Set(table.agent.map(item => item.id));
+  for (const id of ["library-load", "library-state", "library-remove", "set-redirect"]) assert.ok(ids.has(id));
+  assert.equal(menuCommands.find(item => item.id === "load-manifest").agent, "person");
+  const source = readFileSync(new URL("../viewer-ui/agent-api.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source.slice(source.indexOf("const SETTINGS"), source.indexOf("const AGENT_ONLY")), /"network-access"\s*:/);
+});
+
+test("offline hosts hide network access and agents cannot toggle it", () => {
+  const toggle = menuCommands.find(item => item.id === "toggle-network-access");
+  assert.equal(toggle.unless, "networkOffline");
+  assert.equal(toggle.agent, "person");
+});

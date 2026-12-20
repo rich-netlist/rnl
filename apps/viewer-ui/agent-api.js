@@ -15,7 +15,8 @@ import { note } from "./editor.js";
 import { dirtyPaths, fileText, unappliedPaths } from "./edits.js";
 import { gridSettings, setGrid, validGridSetting } from "./grid.js";
 import { levelTree } from "./level-tree.js";
-import { isLoading } from "./open.js";
+import { mountStore, SESSION_MOUNT_ID, logicalPathFromWorkspace, isTrustCompatible } from "./library-mounts.js";
+import { closeDocument, currentSource, isLoading } from "./open.js";
 import { includeStd } from "./standard-package.js";
 import { toggleAutoInclude, toggleIncludeStd } from "./pool.js";
 import { problemCounts } from "./problems.js";
@@ -23,6 +24,7 @@ import { select } from "./selection.js";
 import { shell } from "./shell.js";
 import { previewShown, solving } from "./solve.js";
 import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "./solve-settings.js";
+import { sourcePath } from "./source-path.js";
 import { current, doc, path, selected } from "./state.js";
 import { isMinimal } from "./minimal.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
@@ -40,6 +42,7 @@ const MAX_FOUND = 200;
  */
 const PATH_KINDS = {
   open: "file",
+  "library-load": "file",
   "include-file": "file",
   "include-folder": "folder",
   "add-path-subfolders": "folder",
@@ -104,8 +107,152 @@ const SETTINGS = {
   },
 };
 
+function libraryState() {
+  const describe = (mount) => ({
+    mountId: mount.mountId, id: mount.manifest.id ?? null, kind: mount.manifest.kind,
+    entries: [...(mount.manifest.entries || [])], activeEntry: mount.activeEntry ?? null,
+    files: mountStore.getOrderedFiles(mount.mountId).map((logicalPath) => ({
+      logicalPath, overrides: json(mountStore.getFileOverrides(mount.mountId, logicalPath) ?? {}),
+    })),
+  });
+  return { session: describe(mountStore.getSession()), libraries: mountStore.getLibraries().map(describe) };
+}
+
+async function loadLibrary({ path, url, manifest, mode = "auto", entry, applyConfig = false }) {
+  if ([path, url, manifest].filter(v => v !== undefined).length !== 1 || !["auto", "library", "session"].includes(mode)) {
+    return failure("invalid-args", "Choose one manifest source and a valid mode.");
+  }
+  if (shell.panel && manifest === undefined) return failure("refused", "The panel accepts inline snapshots only.");
+  const { networkFetch } = await import("./network.js");
+  const { mountAndOpenManifest, openMountEntry, parseManifestViaRust, verifyIntegrity } = await import("./manifest-engine.js");
+  const decode = bytes => {
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+    catch {
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return text;
+    }
+  };
+  let input = manifest, base = "", origin = shell.panel ? "panel" : "embed";
+  // Never pass a path to a chooser or a host operation that grants access.
+  if (path) {
+    if (shell.platform !== "desktop" || !shell.readFile) return failure("refused", "Local files are unavailable.");
+    input = JSON.parse(decode(await shell.readFile(path)));
+  } else if (url !== undefined) {
+    if (!/^https:\/\//i.test(url)) return failure("invalid-args", "Use an HTTPS manifest URL.");
+    let fetched;
+    try { fetched = await networkFetch({ url, purpose: "manifest", foreground: false }); }
+    catch (error) { return failure(error.kind ?? "fetch-failed", error.message); }
+    input = JSON.parse(decode(fetched.bytes));
+    base = fetched.finalUrl || url;
+    origin = "remote";
+  }
+  if (!input || input.format !== 3 || Array.isArray(input)) return failure("invalid-args", "Expected a Format 3 manifest.");
+  const layer = structuredClone(input);
+  if (entry !== undefined && (!entry || !Object.hasOwn(layer.files || {}, entry) || !layer.files[entry])) {
+    return failure("invalid-args", "Unknown manifest entry.");
+  }
+  if (mode !== "auto") layer.kind = mode;
+  if (!applyConfig) delete layer.config;
+  if (layer.config && typeof layer.config === "object") delete layer.config["network-access"];
+  if (path) {
+    // Materialize each authorized file into a closed snapshot. This also confines
+    // implicit relative lookups on native hosts that have a filesystem provider.
+    const parsed = await parseManifestViaRust({ input: layer, origin: "agent", base: path.replace(/[\\/][^\\/]+$/, "") });
+    for (const [lp, file] of Object.entries(parsed.files)) {
+      if (file.anchored_source?.kind !== "local") continue;
+      const allowed = await shell.agentPath(file.anchored_source.path, "file");
+      const bytes = await shell.readFile(allowed);
+      await verifyIntegrity(bytes, file.sha256, file.size, lp);
+      const meta = layer.files[lp];
+      delete meta.src;
+      delete meta.sha256;
+      delete meta.size;
+      meta.text = decode(bytes);
+    }
+  }
+  if (shell.panel && Object.values(layer.files || {}).some(f => f !== null && typeof f?.text !== "string")) {
+    return failure("refused", "All panel files must contain inline text.");
+  }
+  const lp = entry ?? (applyConfig ? layer.config?.file : null) ?? layer.entries?.[0] ??
+    Object.keys(layer.files || {}).find(k => layer.files[k] !== null);
+  const fetchRemote = (url, integrity) => networkFetch({ url, purpose: "file", integrity, foreground: false });
+  const { mount, cancelled } = await mountAndOpenManifest({ text: layer, origin, base, open: false, fetchRemote });
+  if (cancelled) return failure("cancelled", "Loading cancelled.");
+  const configOverride = mount.mountId === SESSION_MOUNT_ID ? mountStore.consumeSessionOneShotConfig() : null;
+  let opened = false;
+  if (lp && Object.hasOwn(mount.manifest.files, lp)) {
+    const file = mount.manifest.files[lp];
+    if (!isTrustCompatible(origin === "remote" ? "remote" : shell.panel ? "panel-snapshot" : "embed-inline", file.trust)) {
+      return failure("refused", "The entry is outside the supplied source.");
+    }
+    opened = await openMountEntry(mount.mountId, lp, { configOverride, navigateLocation: applyConfig && !entry, promptDisplay: applyConfig });
+    if (!opened) return failure("failed", "Could not open the library entry.");
+  }
+  return done({ mountId: mount.mountId, opened, logicalPath: lp ?? null });
+}
+
+async function rebuildLibrary() {
+  if (shell.panel && shell.rebuildActiveMount) return shell.rebuildActiveMount();
+  return (await import("./manifest-engine.js")).rebuildActiveMount();
+}
+
+async function removeLibrary({ mountId, logicalPath }) {
+  const mount = mountStore.getMount(mountId);
+  if (!mount || (logicalPath !== undefined && !Object.hasOwn(mount.manifest.files, logicalPath))) {
+    return failure("not-found", "Unknown library or file.");
+  }
+  const { parseManifestViaRust, mergeManifestsViaRust } = await import("./manifest-engine.js");
+  const remove = async () => {
+    if (logicalPath !== undefined) {
+      await mountStore.removeLogicalFile(mountId, logicalPath, { parseManifest: parseManifestViaRust, mergeManifests: mergeManifestsViaRust });
+    } else if (mountId === SESSION_MOUNT_ID) mountStore.clearSession();
+    else mountStore.unmountLibrary(mountId);
+    return true;
+  };
+  const shown = currentSource();
+  const active = shown?.entrySource ?? shown;
+  const viewing = shown?.view && active?.mountId === mountId
+    ? logicalPathFromWorkspace(mount, sourcePath(active, { path: shown.view })) : null;
+  if (active?.mountId === mountId && (!logicalPath || logicalPath === active.logicalPath || logicalPath === viewing)) {
+    if (!await closeDocument({ beforeClose: remove })) return failure("cancelled", "Removal cancelled.");
+  } else {
+    await remove();
+    if (active?.mountId === mountId) await rebuildLibrary();
+  }
+  return done();
+}
+
+async function setRedirect({ mountId, logicalPath, kind, match, to, clear, definition, section }) {
+  const fields = { include: "Include", package: "Package", subckt: "Subckt" };
+  const mount = mountStore.getMount(mountId);
+  const files = mount?.manifest.files;
+  if (!files || !Object.hasOwn(files, logicalPath)) return failure("not-found", "Unknown library file.");
+  if (!Object.hasOwn(fields, kind) || !match.trim() || ["__proto__", "constructor", "prototype"].includes(match)
+      || (!clear && (!to || !Object.hasOwn(files, to)))) return failure("invalid-args", "Invalid redirect.");
+  if (!clear && !isTrustCompatible(files[logicalPath].trust, files[to].trust)) return failure("refused", "Incompatible file origins.");
+  const args = [mountId, logicalPath, match];
+  if (clear) mountStore["clear" + fields[kind] + "Override"](...args);
+  else if (kind === "include") mountStore.setIncludeOverride(...args, to, section);
+  else if (kind === "package") mountStore.setPackageOverride(...args, to);
+  else mountStore.setSubcktOverride(...args, { to, definition });
+  if ((currentSource()?.entrySource ?? currentSource())?.mountId === mountId) {
+    await rebuildLibrary();
+  }
+  return done();
+}
+
 /** The commands that only an agent runs (the table's `agent` list), by id: what each does with its arguments. */
 const AGENT_ONLY = {
+  "library-state": ({ mountId }) => {
+    const state = libraryState();
+    if (mountId === undefined) return done(state);
+    const found = [state.session, ...state.libraries].find(item => item.mountId === mountId);
+    return found ? done(found) : failure("not-found", "Unknown library.");
+  },
+  "library-load": loadLibrary,
+  "library-remove": removeLibrary,
+  "set-redirect": setRedirect,
   "list-comments": listComments,
   /** Show a circuit by its name, as the subcircuit index does. */
   "go-level": async ({ name }) => {
@@ -350,7 +497,7 @@ async function runNow(id, args) {
   const problem = argsProblem(spec, args);
   if (problem) return failure("invalid-args", problem);
   // A command takes a path from an agent only when the shell checks it.
-  const pathArg = spec ? Object.keys(spec).find((name) => spec[name].replace("?", "") === "path") : undefined;
+  const pathArg = spec ? Object.keys(spec).find((name) => (id !== "library-load" || args[name] !== undefined) && spec[name].replace("?", "") === "path") : undefined;
   if (pathArg !== undefined && (!PATH_KINDS[id] || !shell?.agentPath)) {
     return failure("refused", `${plain(item.label)} takes no path from an agent in this viewer.`);
   }
@@ -386,7 +533,7 @@ async function runNow(id, args) {
     stop = () => window.removeEventListener("dialog-shown", shown);
   });
   const ran = (async () => {
-    if (own) return await own(args);
+    if (own) return await own(checked === null ? args : { ...args, [pathArg]: checked });
     if (checked === null) {
       const result = await runCommand(id);
       return done(result === undefined ? null : json(result));
@@ -434,6 +581,7 @@ function state() {
   const object = doc && selected !== null ? doc.objects[selected] : null;
   return {
     version: 1,
+    library: libraryState(),
     file: doc?.files[0] ? { name: doc.files[0].name, path: doc.files[0].path } : null,
     files: doc ? doc.files.map((f) => f.path) : [],
     circuits: doc ? doc.levels.map((l) => l.title) : [],
