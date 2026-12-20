@@ -310,11 +310,10 @@ export function verifyFormat3Reading({
     }
   }
 
-  // Full offline completeness: any missing file (including `@USE-PACKAGE(path=...)` or missing include)
-  // or any error-level diagnostic disqualifies exporting a "complete offline project".
-  if (Array.isArray(afterOutline.missing) && afterOutline.missing.length > 0) {
-    throw new Error(`Cannot export a complete offline project: missing required file ${afterOutline.missing[0]}.`);
-  }
+  // Full offline completeness: any error-level diagnostic (unresolved include, missing section,
+  // unresolved package, broken binding) disqualifies exporting a "complete offline project".
+  // Do not reject solely on `afterOutline.missing` because legal `pool` fallbacks leave a
+  // local probe miss in `missing` while resolving cleanly with zero errors.
   const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
   if (errDiag) {
     throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);

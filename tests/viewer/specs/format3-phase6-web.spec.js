@@ -598,6 +598,26 @@ test("Embed ?embed=1&manifest=<URL>&entry=...&level=... lazily loads Format 3 wi
   const href = await openLink.getAttribute("href");
   expect(href).toContain("manifest=https%3A%2F%2Fexample.test%2Fembed-f3%2Fmanifest.json");
   expect(href).toContain("entry=secondary.sp");
+
+  // Relative `?embed=1&manifest=...` URL query parameter remains supported on initial load (P1-5).
+  const relTop = "* Relative Embed F1\nR1 a 0 5k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
+  const relManifest = {
+    format: 1,
+    id: "rel-embed-f1",
+    base: `${base}/rel-embed-f1/`,
+    entry: "top.sp",
+    files: [{ path: "top.sp", sha256: sha256Hex(relTop), size: Buffer.byteLength(relTop) }],
+    pool: [],
+  };
+  await page.route("**/rel-embed-f1/manifest.json", (route) => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify(relManifest),
+  }));
+  await page.route("**/rel-embed-f1/top.sp", (route) => route.fulfill({
+    status: 200, contentType: "text/plain", body: relTop,
+  }));
+  await startEmbed(page, { manifest: "rel-embed-f1/manifest.json" });
+  const relLoaded = await waitEmbedMessage(page, "loaded");
+  expect(relLoaded).toMatchObject({ name: "top.sp", errors: 0 });
 });
 
 test("Embed postMessage inline Format 3 object supports text + https src, rejects local paths, hides open link, cancels superseded opens, and full Viewer API guards unsaved drafts", async ({ page }) => {
@@ -791,8 +811,8 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
   }
   await openWeb(page);
 
-  const topSp = '* Hidden Pkg Top\n* @RNL { @USE-PACKAGE(custom-pkg 1.0, path=".packages/custom.rnl") #R1 @PLACE(0, 0) }\nR1 a 0 1k\n.end\n';
-  const pkgRnl = '* @RNL { @PACKAGE(custom-pkg 1.0) }\n';
+  const topSp = '* Hidden Pkg Top\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="custom-pkg", version="1.0", path=".packages/custom.rnl") }\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n';
+  const pkgRnl = '* @RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="custom-pkg", version="1.0") }\n';
 
   // 1. Export a Session archive with a hidden logical directory `.packages/custom.rnl`.
   await loadManifestJson(page, "hidden-session.json", {
@@ -878,7 +898,7 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
     try {
       shell.platform = "desktop";
       shell.pickProject = async () => ({ name: "hidden-session.zip", path: "C:/zips/hidden-session.zip", bytes: raw });
-      shell.projectRoot = (picked, manifest, archive) => desktopShell.projectRoot(picked, manifest, archive);
+      shell.projectRoot = (picked, manifest, archive, extractPaths) => desktopShell.projectRoot(picked, manifest, archive, extractPaths);
       shell.projectSource = async (read, picked) => {
         const res = await desktopShell.projectSource(read, picked);
         return {
@@ -896,8 +916,18 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
 
       await openProject();
       const session = mountStore.getSession();
+      const f3Checked = tauriCalls.existing;
+      // P0 anti-spoofing check: a Format 1 manifest JSON carrying a forged `resolvedExtractPaths: []` MUST be ignored!
+      tauriCalls.existing = null;
+      await desktopShell.projectRoot(
+        { name: "f1.zip", path: "C:/zips/f1.zip" },
+        { format: 1, resolvedExtractPaths: [], files: [{ path: "real.sp" }] },
+        null,
+      );
+      const f1Checked = tauriCalls.existing;
       return {
-        existingChecked: tauriCalls.existing,
+        existingChecked: f3Checked,
+        f1Checked,
         writtenFiles: tauriCalls.written,
         topAnchored: session.manifest.files["top.sp"]?.anchored_source?.path,
         topFormat: session.manifest.files["top.sp"]?.format ?? null,
@@ -915,6 +945,7 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
 
   // P0-2 + P1-4: preflight overwrite check paths match actual written non-hidden disk paths 100%!
   expect(desktopCheck.existingChecked).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
+  expect(desktopCheck.f1Checked).toEqual(["real.sp"]);
   expect(desktopCheck.writtenFiles).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
   // P0-1: extracted session points to C:/chosen-dir (NOT C:/old-proj), stale files/metadata/overrides wiped!
   expect(desktopCheck.topAnchored).toBe("C:/chosen-dir/top.sp");
@@ -970,15 +1001,24 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
     try {
       shell.platform = "desktop";
       shell.pickProject = async () => ({ name: "hidden-session.zip", path: "/local/zips/hidden-session.zip", bytes: raw });
-      shell.projectRoot = (picked, manifest, archive) => machine.projectRoot(picked, manifest, archive);
+      shell.projectRoot = (picked, manifest, archive, extractPaths) => machine.projectRoot(picked, manifest, archive, extractPaths);
       shell.projectSource = (read, picked) => machine.projectSource(read, picked);
       shell.readFile = async (p) => diskFiles.get(p);
       if (typeof setConfirmLeave === "function") setConfirmLeave(async () => true);
 
       await openProject();
+      const f3Checked = calls.existing;
+      // P0 anti-spoofing check on Local `machine.js` as well.
+      calls.existing = null;
+      await machine.projectRoot(
+        { name: "f1.zip", path: "/local/zips/f1.zip" },
+        { format: 1, resolvedExtractPaths: [], files: [{ path: "real-local.sp" }] },
+        null,
+      );
       const session = mountStore.getSession();
       return {
-        existingChecked: calls.existing,
+        existingChecked: f3Checked,
+        f1Checked: calls.existing,
         writtenFiles: calls.written,
         topAnchored: session.manifest.files["top.sp"]?.anchored_source?.path,
         pkgAnchored: session.manifest.files[".packages/custom.rnl"]?.anchored_source?.path,
@@ -988,11 +1028,14 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
     }
   }, zipBytesB64);
   expect(localCheck.existingChecked).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
+  expect(localCheck.f1Checked).toEqual(["real-local.sp"]);
   expect(localCheck.writtenFiles).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
   expect(localCheck.topAnchored).toBe("/local/extracted/top.sp");
   expect(localCheck.pkgAnchored).toBe("/local/extracted/_dot_packages/custom.rnl");
 
-  // 4. Web opening a `kind: "session"` archive that OMITS `member` over an existing remote Session MUST switch to `offline-archive` (P0-1).
+  // 4. Web opening a `kind: "session"` archive that OMITS `member` over an existing local/remote Session
+  // MUST transactionally wipe prior leaves/meta/trust/overrides while keeping L2 libraries intact, so top-level
+  // archive redirects resolve cleanly with zero remote fetches (P0-1 + P1 transactional reset).
   await openWeb(page);
   const remoteNetHits = [];
   await page.route("https://old.example/**", (route) => {
@@ -1003,11 +1046,33 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
     const { shell } = await import("./shell.js");
     const { openProject } = await import("./project.js");
     const { mountStore } = await import("./library-mounts.js");
-    const { mergeManifestsViaRust } = await import("./manifest-engine.js");
+    const { mergeManifestsViaRust, parseManifestViaRust } = await import("./manifest-engine.js");
     const { libraryZip } = await import("./zip.js");
     const { currentSource } = await import("./open.js");
 
-    // Seed Session with remote `top.sp` pointing to https://old.example/top.sp.
+    // Mount an unrelated L2 library to prove transactional Session reset never touches L2 libraries.
+    const l2Json = JSON.stringify({
+      format: 3, kind: "library", id: "keep-l2", entries: ["k.sp"],
+      files: { "k.sp": { text: "* Keep L2\nRk a 0 1k\n.end\n" } },
+    });
+    const l2Parsed = await parseManifestViaRust({ input: l2Json, origin: "local", base: "" });
+    const l2Mount = mountStore.mountLibrary({ manifest: l2Parsed, rawJson: l2Json, origin: "local", base: "", name: "keep-l2" });
+
+    // Seed Session with `local-user` trust, stale `leaves`, `author`, `license`, and a remote entry.
+    await mountStore.mergeSessionLayer({
+      input: JSON.stringify({
+        format: 3,
+        kind: "session",
+        author: "Stale Author",
+        license: "MIT",
+        leaves: ["stale_leaf"],
+        entries: ["top.sp"],
+        files: { "top.sp": { text: "* Stale Local\nR0 a 0 1k\n.end\n" } },
+      }),
+      origin: "local",
+      base: "/old-local",
+      mergeManifests: mergeManifestsViaRust,
+    });
     await mountStore.mergeSessionLayer({
       input: JSON.stringify({
         format: 3,
@@ -1020,20 +1085,31 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
       mergeManifests: mergeManifestsViaRust,
     });
 
-    // Build a valid Format 3 archive ZIP whose JSON intentionally omits `member` on `top.sp`.
-    const topText = "* Web Archive Over Remote\nR1 a 0 5k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
-    const bytes = new TextEncoder().encode(topText);
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
-      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    // Build a valid Format 3 archive ZIP whose JSON omits `member` and declares a top-level `redirects.include`.
+    const topText = '* Web Archive Over Remote\n.include "dep.inc"\nR1 a 0 5k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n';
+    const depText = "* Redirected Archive Dep\nRd a 0 77k\n";
+    const hashOf = async (s) => {
+      const b = new TextEncoder().encode(s);
+      return {
+        size: b.byteLength,
+        sha256: Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)))
+          .map((x) => x.toString(16).padStart(2, "0")).join(""),
+      };
+    };
     const manifest = {
       format: 3,
       kind: "session",
       entries: ["top.sp"],
-      files: { "top.sp": { sha256: digest, size: bytes.byteLength } },
+      redirects: { include: { "dep.inc": "dep_arch.inc" } },
+      files: {
+        "top.sp": await hashOf(topText),
+        "dep_arch.inc": await hashOf(depText),
+      },
     };
     const blob = await libraryZip([
       { path: "rnl-project.json", read: () => JSON.stringify(manifest) },
       { path: "top.sp", read: () => topText },
+      { path: "dep_arch.inc", read: () => depText },
     ], { named: true });
     const zipBytes = new Uint8Array(await blob.arrayBuffer());
     const origPick = shell.pickProject;
@@ -1044,16 +1120,27 @@ test("Session ZIP open clears prior physical sources/overrides, maps hidden path
       const src = currentSource();
       return {
         anchoredKind: session.manifest.files["top.sp"]?.anchored_source?.kind,
+        manifestTrust: session.manifest.trust,
+        leaves: session.manifest.leaves,
+        author: session.manifest.meta?.author ?? null,
+        license: session.manifest.meta?.license ?? null,
+        l2StillMounted: Boolean(mountStore.getMount(l2Mount.mountId)),
         trust: src?.trust,
-        text: window.viewer.doc?.files?.[0]?.text,
+        allText: window.viewer.doc?.files?.map((f) => f.text).join("\n") ?? "",
       };
     } finally {
       shell.pickProject = origPick;
     }
   });
   expect(webSessionRes.anchoredKind).toBe("archive");
+  expect(webSessionRes.manifestTrust).toBe("offline-archive");
+  expect(webSessionRes.leaves).toEqual([]);
+  expect(webSessionRes.author).toBeNull();
+  expect(webSessionRes.license).toBeNull();
+  expect(webSessionRes.l2StillMounted).toBe(true);
   expect(webSessionRes.trust).toBe("offline-archive");
-  expect(webSessionRes.text).toContain("Web Archive Over Remote");
+  expect(webSessionRes.allText).toContain("Web Archive Over Remote");
+  expect(webSessionRes.allText).toContain("77k");
   expect(remoteNetHits).toEqual([]);
 });
 
@@ -1133,4 +1220,36 @@ test("Full offline guard blocks secondary-entry missing includes and already-bro
   expect(f1Zip.manifest.format).toBe(1);
   expect(f1Zip.manifest.files.map((f) => f.path)).toEqual(["f1-ext/top.sp"]);
   expect(f1Zip.manifest.files.some((f) => f.path.includes("bg_session"))).toBe(false);
+
+  // 4. Legal `pool` fallback (`.include "part.inc"` resolved from `models/part.inc` in `pool`) +
+  // secondary entry `@USE-PACKAGE(path=...)` locking BOTH work cleanly (P1-1 / Item 3).
+  await loadManifestJson(page, "pool-fallback.json", {
+    format: 3,
+    kind: "library",
+    id: "pool-fb",
+    entries: ["top.sp", "alt.sp"],
+    pool: ["models/part.inc"],
+    files: {
+      "top.sp": { text: '* Pool Fallback Top\n.include "part.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n' },
+      "alt.sp": { text: '* Alt With Pkg\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="alt-pkg", version="1.0", path="alt_pkg.rnl") }\nR2 a 0 2k\n* @RNL { #R2 @PLACE(0, 0) }\n.end\n' },
+      "models/part.inc": { text: "* Pooled Part\nRp a 0 42k\n" },
+      "alt_pkg.rnl": { text: '* @RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="alt-pkg", version="1.0") }\n' },
+    },
+  }, { waitForDoc: false });
+  const fbChooser = page.locator("dialog.dialog[open]");
+  await expect(fbChooser).toBeVisible();
+  await fbChooser.getByRole("option", { name: /top\.sp/ }).first().click();
+  await fbChooser.getByRole("button", { name: "Open", exact: true }).click();
+  await waitIdle(page);
+
+  // Secondary entry's `alt_pkg.rnl` must be locked (disabled) in Review dialog, and export succeeds cleanly!
+  await page.evaluate(() => { window.viewer.command("save-project"); });
+  await page.locator("#write-display").waitFor();
+  await expect(page.locator("dialog.dialog[open] label.project-file", { hasText: "alt_pkg.rnl" }).locator('input[type="checkbox"]')).toBeDisabled();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+
+  const fbZip = await exportProjectZip(page);
+  expect(fbZip.manifest.format).toBe(3);
+  expect(fbZip.manifest.pool).toContain("models/part.inc");
+  expect(fbZip.manifest.files["alt_pkg.rnl"].member).toBe("alt_pkg.rnl");
 });

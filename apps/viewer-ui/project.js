@@ -690,16 +690,16 @@ async function format3DraftContents(saved, scope) {
     return byLogical.has(norm) ? norm : null;
   };
 
-  // Mark explicit `@USE-PACKAGE(path=...)` targets and registered packages referenced by the active document as required.
-  const docIncludesByWs = new Map();
-  const docFilesList = saved.doc?.files ?? [];
-  const docOutlineFiles = saved.doc?.outline?.files ?? [];
-  for (let i = 0; i < docFilesList.length; i++) {
-    const f = docFilesList[i];
-    const full = canonical(sourcePath(saved.doc, f));
-    if (full.startsWith("<")) continue;
-    const ownerLp = wsToLogical.get(full) ?? logicalPathFromWorkspace(mount, full);
-    const text = editedByFullWs.get(full) ?? f.text ?? "";
+  // Wrap every reader once before scanning local metadata so preflight and ZIP writing consume the exact same verified bytes.
+  for (const e of byLogical.values()) {
+    const read = e.read;
+    let pending;
+    e.read = () => (pending ??= Promise.resolve().then(() => read()).then(bytesOf));
+  }
+
+  // Mark explicit `@USE-PACKAGE(path=...)` targets referenced by any active document file or manifest entry as required.
+  const markUsePackageTargets = (ownerLp, text) => {
+    if (typeof text !== "string" || !text.includes("USE-PACKAGE")) return;
     const ownerEntry = ownerLp ? manifestFiles[ownerLp] : null;
     const ownerBaseDir = ownerEntry?.base_dir ?? null;
     const ownerDir = ownerLp && ownerLp.includes("/") ? ownerLp.slice(0, ownerLp.lastIndexOf("/") + 1) : "";
@@ -717,6 +717,20 @@ async function format3DraftContents(saved, scope) {
         }
       }
     }
+  };
+
+  const docIncludesByWs = new Map();
+  const docFilesList = saved.doc?.files ?? [];
+  const docOutlineFiles = saved.doc?.outline?.files ?? [];
+  const scannedPackageOwners = new Set();
+  for (let i = 0; i < docFilesList.length; i++) {
+    const f = docFilesList[i];
+    const full = canonical(sourcePath(saved.doc, f));
+    if (full.startsWith("<")) continue;
+    const ownerLp = wsToLogical.get(full) ?? logicalPathFromWorkspace(mount, full);
+    if (ownerLp) scannedPackageOwners.add(ownerLp);
+    const text = editedByFullWs.get(full) ?? f.text ?? "";
+    markUsePackageTargets(ownerLp, text);
     const outlineFile = docOutlineFiles[i] ?? f;
     if (Array.isArray(outlineFile?.includes) && outlineFile.includes.length) {
       const targets = [];
@@ -726,6 +740,22 @@ async function format3DraftContents(saved, scope) {
       }
       if (targets.length) docIncludesByWs.set(full, targets);
     }
+  }
+  // Also scan every declared `manifest.entries` file whose text is already available locally/inline
+  // (without eagerly fetching unvisited remote files) so secondary entries' `@USE-PACKAGE(path=...)` packages stay locked.
+  for (const ep of manifest.entries || []) {
+    const norm = normalizeLogicalPath(ep);
+    if (!norm || scannedPackageOwners.has(norm) || !byLogical.has(norm)) continue;
+    const rec = byLogical.get(norm);
+    let text = editedByFullWs.get(rec.path)
+      ?? docTextsByWs.get(rec.path)
+      ?? (rec.entry?.source?.kind === "text" ? rec.entry.source.text : null);
+    if (typeof text !== "string" && rec.entry?.anchored_source?.kind !== "remote") {
+      try {
+        text = archiveText(await rec.read());
+      } catch { text = null; }
+    }
+    if (typeof text === "string") markUsePackageTargets(norm, text);
   }
   for (const regPath of entrySrc?.buildContext?.registered_packages || []) {
     const mapped = mapTargetPath(canonical(regPath));
@@ -799,9 +829,16 @@ async function format3DraftContents(saved, scope) {
         }
       }
       if (!resolvedOwner && typeof shell.commentTargets === "function") {
-        const textForLookup = editedByFullWs.get(rec.path)
+        let textForLookup = editedByFullWs.get(rec.path)
           ?? docTextsByWs.get(rec.path)
           ?? (rec.entry?.source?.kind === "text" ? rec.entry.source.text : null);
+        // For local or in-memory (non-remote) comment files not yet opened in `saved.doc`,
+        // read their memoized bytes so actual `.include` ownership wins over filename guesses
+        // without triggering eager network fetches on unvisited remote comment files.
+        if (typeof textForLookup !== "string" && rec.entry?.anchored_source?.kind !== "remote") {
+          try { textForLookup = archiveText(await rec.read()); }
+          catch { textForLookup = null; }
+        }
         if (typeof textForLookup === "string") {
           try {
             const targets = await shell.commentTargets(rec.path, textForLookup, rec.entry?.format ?? null);
@@ -837,13 +874,6 @@ async function format3DraftContents(saved, scope) {
   // Assign portable ZIP member names once (distinct even case-insensitively).
   const members = archiveNames([PROJECT_MANIFEST, ...entries.map((e) => e.name)]).slice(1);
   entries.forEach((e, k) => { e.member = members[k]; });
-
-  // Wrap every reader once so preflight and ZIP writing consume the exact same verified bytes.
-  for (const e of entries) {
-    const read = e.read;
-    let pending;
-    e.read = () => (pending ??= Promise.resolve().then(() => read()).then(bytesOf));
-  }
 
   const pool = [];
   const seenPool = new Set();
@@ -1112,6 +1142,29 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
     };
     const mapAfterPath = (p) => logicalPathFromWorkspace(verifyMount, canonical(p)) ?? canonical(p);
 
+    // Verify every `@USE-PACKAGE(path=...)` target declared in the files read by an outline exists in the archive.
+    const checkUsePackagePathsPresent = (entryLabel, outlineObj) => {
+      for (const f of outlineObj.files || []) {
+        const full = canonical(sourcePath(outlineObj, f));
+        const text = archiveTexts[full];
+        if (typeof text !== "string" || !text.includes("USE-PACKAGE")) continue;
+        const ownerLp = logicalPathFromWorkspace(verifyMount, full);
+        const ownerBase = ownerLp ? parsedArchive.files?.[ownerLp]?.base_dir : null;
+        const ownerDir = ownerLp && ownerLp.includes("/") ? ownerLp.slice(0, ownerLp.lastIndexOf("/") + 1) : "";
+        for (const rawPkgPath of extractUsePackagePaths(text)) {
+          const cleanRel = rawPkgPath.replaceAll("\\", "/");
+          const candidates = [
+            ownerBase ? normalizeLogicalPath(`${ownerBase.replace(/\/+$/, "")}/${cleanRel}`) : null,
+            normalizeLogicalPath(ownerDir ? `${ownerDir}${cleanRel}` : cleanRel),
+            normalizeLogicalPath(cleanRel),
+          ].filter(Boolean);
+          if (!candidates.some((c) => selectedSet.has(c))) {
+            throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" requires package "${rawPkgPath}", which is missing from the archive.`);
+          }
+        }
+      }
+    };
+
     if (includeOverrides || !(scope.overrides?.size > 0)) {
       // Compare against the captured live outline, redirect rules, and bindings (exact match including overrides).
       if (scope.originalOutline) {
@@ -1139,15 +1192,13 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
           mapAfterPath,
         });
       } else {
-        if (Array.isArray(afterOutline.missing) && afterOutline.missing.length > 0) {
-          throw new Error(`Cannot export a complete offline project: missing required file ${afterOutline.missing[0]}.`);
-        }
         const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
         if (errDiag) throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
       }
+      checkUsePackagePathsPresent(contents.entry, afterOutline);
     } else {
       // User opted NOT to include session overrides: verify the un-overridden archive cleanly
-      // matches the base scope compiled without session overrides (with zero missing files or errors).
+      // matches the base scope compiled without session overrides (with zero errors).
       const baseStore = createMountStore();
       const baseMount = baseStore.mountLibrary({
         manifest: scope.manifest,
@@ -1196,12 +1247,10 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
           mapAfterPath,
         });
       } else {
-        if (Array.isArray(afterOutline.missing) && afterOutline.missing.length > 0) {
-          throw new Error(`Cannot export a complete offline project: missing required file ${afterOutline.missing[0]}.`);
-        }
         const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
         if (errDiag) throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
       }
+      checkUsePackagePathsPresent(contents.entry, afterOutline);
     }
 
     // Full offline guard across EVERY exported entry in `outManifest.entries` (not just the active entry).
@@ -1223,13 +1272,11 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
         autoInclude: secCompiled.buildContext.auto_include,
         includeStd: secCompiled.buildContext.include_std,
       });
-      if (Array.isArray(secOutline.missing) && secOutline.missing.length > 0) {
-        throw new Error(`Cannot export a complete offline project: entry "${secEntry}" is missing required file ${secOutline.missing[0]}.`);
-      }
       const secErr = (secOutline.diagnostics || []).find((d) => d.severity === "error");
       if (secErr) {
         throw new Error(`Cannot export a complete offline project: entry "${secEntry}" failed verification (${secErr.message}).`);
       }
+      checkUsePackagePathsPresent(secEntry, secOutline);
     }
   }
 
@@ -1349,41 +1396,26 @@ function archiveManifestWithExplicitMembers(rawJson, memberByLp) {
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
-/** Clear all active runtime Session temporary overrides (without mutating library-mounts.js). */
-function clearSessionOverrides() {
-  const existing = mountStore.getMountOverrides(SESSION_MOUNT_ID);
-  if (!existing || existing.size === 0) return;
-  for (const [lp, table] of [...existing.entries()]) {
-    for (const key of Object.keys(table.include || {})) mountStore.clearIncludeOverride(SESSION_MOUNT_ID, lp, key);
-    for (const key of Object.keys(table.package || {})) mountStore.clearPackageOverride(SESSION_MOUNT_ID, lp, key);
-    for (const key of Object.keys(table.subckt || {})) mountStore.clearSubcktOverride(SESSION_MOUNT_ID, lp, key);
-  }
-}
-
 /**
- * Build a Format 3 Session reset patch that clears all previously mounted Session files,
- * pool, paths, redirects, order, metadata, and config so opening a Session ZIP never inherits
- * state from an earlier project.
+ * Transactionally clear the existing Session (leaves, metadata, trust, layers, files, and
+ * Session overrides) while preserving all mounted L2 libraries and their overrides, then load
+ * the incoming Session archive cleanly with full rollback on error.
  */
-function buildSessionResetPatch() {
-  const session = mountStore.getSession();
-  const existingFiles = Object.keys(session.manifest?.files || {});
-  if (session.layers.length === 0 && existingFiles.length === 0) return null;
-  const files = {};
-  for (const oldLp of existingFiles) files[oldLp] = null;
-  return JSON.stringify({
-    format: 3,
-    kind: "session",
-    id: null,
-    name: null,
-    entries: [],
-    pool: [],
-    paths: [],
-    redirects: null,
-    order: null,
-    config: null,
-    files,
-  });
+async function replaceSessionWithArchiveLayer(mergeOpts) {
+  const prevSnap = mountStore.snapshot();
+  const cleanSnap = mountStore.snapshot();
+  cleanSnap.session = createMountStore().snapshot().session;
+  cleanSnap.overrides.delete(SESSION_MOUNT_ID);
+  mountStore.restore(cleanSnap);
+  try {
+    return await mountStore.mergeSessionLayer({
+      ...mergeOpts,
+      mergeManifests: mergeManifestsViaRust,
+    });
+  } catch (err) {
+    mountStore.restore(prevSnap);
+    throw err;
+  }
 }
 
 /** Open a Format 3 ZIP archive (in-memory offline archive on Web; extracted editable local working copy on Desktop/Local). */
@@ -1442,23 +1474,14 @@ async function openFormat3Project(picked, archive, rawManifestText, json, limits
 
   if (shell.platform === "desktop") {
     const { diskRelByLp, localText } = localPlan;
-    // Pass the exact resolved disk paths to `projectRoot` so overwrite checks match actual write destinations 100%.
-    const preflightManifest = { ...json, resolvedExtractPaths: [...diskRelByLp.values()] };
-    const root = await shell.projectRoot(picked, preflightManifest, archive);
+    // Pass the exact resolved disk paths as a separate 4th argument (never via untrusted manifest JSON fields).
+    const extractPaths = [...diskRelByLp.values()];
+    const root = await shell.projectRoot(picked, json, archive, extractPaths);
     if (!root) return;
     const rootBase = root.replace(/\/+$/, "");
 
-    // Validate the final local manifest (and session merge, if applicable) against `rootBase` BEFORE writing a single byte.
+    // Validate the final local manifest against `rootBase` BEFORE writing a single byte.
     const localParsed = await parseManifestViaRust({ input: localText, origin: "local", base: rootBase });
-    const resetPatchText = kind === "session" ? buildSessionResetPatch() : null;
-    if (kind === "session") {
-      const candidateLayers = [
-        ...mountStore.getSession().layers,
-        ...(resetPatchText ? [{ input: resetPatchText, origin: "local", base: rootBase }] : []),
-        { input: localText, origin: "local", base: rootBase },
-      ];
-      await mergeManifestsViaRust({ layers: candidateLayers, mountId: SESSION_MOUNT_ID });
-    }
 
     const bytesMap = {};
     for (const [lp, bytes] of memberBytes.entries()) {
@@ -1482,21 +1505,11 @@ async function openFormat3Project(picked, archive, rawManifestText, json, limits
         sourceFor,
       });
     } else {
-      clearSessionOverrides();
-      if (resetPatchText) {
-        await mountStore.mergeSessionLayer({
-          input: resetPatchText,
-          origin: "local",
-          base: rootBase,
-          mergeManifests: mergeManifestsViaRust,
-        });
-      }
-      const res = await mountStore.mergeSessionLayer({
+      const res = await replaceSessionWithArchiveLayer({
         input: localText,
         origin: "local",
         base: rootBase,
         sourceFor,
-        mergeManifests: mergeManifestsViaRust,
       });
       mounted = res.mount;
       effectiveManifest = res.manifest;
@@ -1517,30 +1530,12 @@ async function openFormat3Project(picked, archive, rawManifestText, json, limits
         readers,
       });
     } else {
-      const resetPatchText = buildSessionResetPatch();
-      const candidateLayers = [
-        ...mountStore.getSession().layers,
-        ...(resetPatchText ? [{ input: resetPatchText, origin: "archive", base: "", archiveId }] : []),
-        { input: explicitArchiveText, origin: "archive", base: "", archiveId },
-      ];
-      await mergeManifestsViaRust({ layers: candidateLayers, mountId: SESSION_MOUNT_ID });
-      clearSessionOverrides();
-      if (resetPatchText) {
-        await mountStore.mergeSessionLayer({
-          input: resetPatchText,
-          origin: "archive",
-          base: "",
-          archiveId,
-          mergeManifests: mergeManifestsViaRust,
-        });
-      }
-      const res = await mountStore.mergeSessionLayer({
+      const res = await replaceSessionWithArchiveLayer({
         input: explicitArchiveText,
         origin: "archive",
         base: "",
         archiveId,
         readers,
-        mergeManifests: mergeManifestsViaRust,
       });
       mounted = res.mount;
       effectiveManifest = res.manifest;

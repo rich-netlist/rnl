@@ -643,11 +643,11 @@ export default {
     return { name: path.split(/[\\/]/).pop(), path, bytes: new Uint8Array(await invoke("read_bytes", { path })) };
   },
   /** The folder to open a project in, which the user chooses; files of the project already there are replaced only when the user says. */
-  async projectRoot(picked, manifest) {
+  async projectRoot(picked, manifest, _archive, extractPaths = null) {
     const folder = await invoke("pick_project_folder", { near: picked.path });
     if (!folder) return null;
-    const manifestPaths = Array.isArray(manifest.resolvedExtractPaths)
-      ? manifest.resolvedExtractPaths
+    const manifestPaths = Array.isArray(extractPaths)
+      ? extractPaths
       : Array.isArray(manifest.files)
         ? manifest.files.map((f) => f.path)
         : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);

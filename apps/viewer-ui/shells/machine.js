@@ -435,13 +435,13 @@ export async function machineShell(machine) {
       return { name: path.split("/").pop(), path, bytes: await fileBytes(path) };
     },
     /** The folder to open a project in, which the user chooses; files of the project already there are replaced only when the user says. */
-    async projectRoot(picked, manifest) {
+    async projectRoot(picked, manifest, _archive, extractPaths = null) {
       extraction = null;
       const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), action: tr("Choose"), purpose: "open-project" });
       if (!chosen) return null;
       const { dir, project } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
-      const manifestPaths = Array.isArray(manifest.resolvedExtractPaths)
-        ? manifest.resolvedExtractPaths
+      const manifestPaths = Array.isArray(extractPaths)
+        ? extractPaths
         : Array.isArray(manifest.files)
           ? manifest.files.map((f) => f.path)
           : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);

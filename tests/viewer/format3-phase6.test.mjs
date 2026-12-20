@@ -144,12 +144,12 @@ test("verifyFormat3Reading accepts identical archive reopen and detects section,
     });
   }, /Cannot export a complete offline project.*section ff not found/);
 
-  // Drift 4: Missing file reported by core (e.g. unchecked `@USE-PACKAGE(path=...)`) is refused.
-  const withMissing = { ...sampleOutline(), missing: ["/mount-2/custom.rnl"] };
-  assert.throws(() => {
+  // Drift 4: Legal `pool` fallback probe misses in `afterOutline.missing` (with zero errors) must NOT be falsely rejected.
+  const withPoolProbeMiss = { ...sampleOutline(), missing: ["/mount-2/part.inc"] };
+  assert.doesNotThrow(() => {
     verifyFormat3Reading({
       beforeOutline: before,
-      afterOutline: withMissing,
+      afterOutline: withPoolProbeMiss,
       beforeNameOf: (f) => f.path,
       afterNameOf: (f) => f.path,
       expectedBindings: bindingsBefore,
@@ -157,7 +157,7 @@ test("verifyFormat3Reading accepts identical archive reopen and detects section,
       mapBeforePath: stripMount,
       mapAfterPath: stripMount,
     });
-  }, /missing required file \/mount-2\/custom\.rnl/);
+  });
 
   // Drift 5 (P2-1): Same-file `.lib` section drift `tt` <-> `ff` caught via normalized `includeRedirects`
   // even when both sections expose identical outline level shapes.

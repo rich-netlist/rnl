@@ -6,7 +6,7 @@ import { API_FEATURES, EMBED_FEATURES, MAX_COMMAND_BYTES, MAX_OPEN_BYTES } from 
 
 const validId = (value) => typeof value === "string" && value.length >= 1 && value.length <= 128;
 
-function validateOpen(message) {
+function validateOpen(message, { allowRelativeManifest = false } = {}) {
   let serialized;
   try { serialized = JSON.stringify(message); }
   catch { throw new Error("The open message must be serializable as JSON."); }
@@ -30,13 +30,17 @@ function validateOpen(message) {
   else if (hasUrl && hasManifest) throw new Error("open takes url or manifest, not both.");
   else if (hasUrl) source = sourceFromUrl(message.url);
   else if (typeof message.manifest === "string") {
-    let parsed;
-    try { parsed = new URL(message.manifest); }
-    catch { throw new Error("manifest URL must be an absolute https:// URL."); }
-    if (parsed.protocol !== "https:") {
-      throw new Error("manifest URL must be an absolute https:// URL.");
+    if (allowRelativeManifest) {
+      source = sourceFromManifest(message.manifest, { entry: message.entry ?? null });
+    } else {
+      let parsed;
+      try { parsed = new URL(message.manifest); }
+      catch { throw new Error("manifest URL must be an absolute https:// URL."); }
+      if (parsed.protocol !== "https:") {
+        throw new Error("manifest URL must be an absolute https:// URL.");
+      }
+      source = sourceFromManifest(parsed.href, { entry: message.entry ?? null });
     }
-    source = sourceFromManifest(parsed.href, { entry: message.entry ?? null });
   }
   else if (hasManifest) {
     const proto = typeof message.manifest === "object" ? Object.getPrototypeOf(message.manifest) : null;
@@ -92,7 +96,7 @@ export function startViewerApi({ version, opener = false, begin = () => null, op
     const fields = typeof message.requestId === "string" ? { requestId: message.requestId } : {};
     const request = { fields, done: false, controller: new AbortController() };
     let input;
-    try { input = validateOpen(message); }
+    try { input = validateOpen(message, { allowRelativeManifest: initial }); }
     catch (error) { fail(request, "invalid", String(error.message || error)); return; }
     if (pending && !pending.done) {
       supersede(pending);
