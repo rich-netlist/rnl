@@ -40,7 +40,10 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     resetBuffers(built);
     adoptSource(source);
     showBuilt(built, false);
-    if (source.external?.level) await showLevel(source.external.level, source.external.file);
+    const targetLevel = (typeof message.level === "string" ? message.level : null)
+      || source.external?.level || source.manifestLevel || null;
+    const targetFile = source.external?.file ?? source.manifestFile ?? null;
+    if (targetLevel || targetFile) await showLevel(targetLevel || "(top)", targetFile);
     if (!isCurrent()) return;
     sourceOpened(source, doc, true);
     return { name: built.name, levels: doc.levels.map(l => l.title), level: doc.levels[current]?.title ?? "",

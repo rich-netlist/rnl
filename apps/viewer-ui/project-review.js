@@ -185,6 +185,243 @@ export function verifyReading(before, after) {
   for (const path of after.keys()) if (!before.has(path) && !replacements.has(path)) changed(path);
 }
 
+/** Snapshot level definitions, calls, and include/section links per file so `.lib` section drift is detected even within one file. */
+function levelSignatures(outline, nameOf) {
+  const names = (outline.files || []).map((f, i) => nameOf(f, i));
+  const byFile = new Map();
+  for (const [i, file] of (outline.files || []).entries()) {
+    const name = names[i];
+    const sigs = (file.levels || []).map((idx) => {
+      const lv = outline.levels[idx];
+      if (!lv) return null;
+      const parentLv = lv.parent == null ? null : outline.levels[lv.parent];
+      const parentSig = parentLv ? [parentLv.kind, parentLv.title] : null;
+      const calls = (lv.calls || []).map((c) => [
+        c.master,
+        c.count ?? 0,
+        c.instances ?? [],
+        c.lines ?? [],
+      ]);
+      return JSON.stringify([lv.kind, lv.title, lv.lines ?? null, parentSig, lv.instances ?? 0, lv.ports ?? [], calls]);
+    });
+    const includes = (file.includes || []).map((inc) => JSON.stringify([
+      inc.line,
+      names[inc.file] ?? null,
+      inc.section ?? null,
+    ]));
+    byFile.set(name, { levels: sigs, includes });
+  }
+  return byFile;
+}
+
+/** Normalize a compiled BuildContext binding list onto portable archive logical paths for exact identity comparison. */
+function normalizedBindings(bindings, mapPath) {
+  return (bindings || []).map((b) => ({
+    from: b.from ? mapPath(b.from) : "",
+    name: b.name,
+    entry: mapPath(b.entry),
+    definition: b.definition,
+    symbol: b.symbol ? mapPath(b.symbol) : null,
+    candidates: (b.candidates || []).map((c) => ({
+      entry: mapPath(c.entry),
+      definition: c.definition,
+      symbol: c.symbol ? mapPath(c.symbol) : null,
+      label: c.label ?? null,
+    })),
+  })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+/** Normalize a BuildContext `include_redirects` map (including `.lib` section targets) onto portable logical paths. */
+function normalizedIncludeRedirects(redirects, mapPath) {
+  const out = [];
+  for (const [scopeKey, rules] of Object.entries(redirects || {})) {
+    const mappedScope = scopeKey ? mapPath(scopeKey) : "";
+    for (const [matchKey, rule] of Object.entries(rules || {})) {
+      if (!rule || typeof rule !== "object") continue;
+      if (rule.kind === "sections" && rule.sections) {
+        const secs = Object.entries(rule.sections)
+          .map(([sec, target]) => [sec, target?.to ? mapPath(target.to) : "", target?.section ?? null])
+          .sort((a, b) => a[0].localeCompare(b[0]));
+        out.push([mappedScope, matchKey, "sections", secs]);
+      } else if (rule.to) {
+        out.push([mappedScope, matchKey, "direct", mapPath(rule.to), rule.section ?? null]);
+      }
+    }
+  }
+  return out.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+/** Normalize a BuildContext `package_redirects` map onto portable logical paths. */
+function normalizedPackageRedirects(redirects, mapPath) {
+  const out = [];
+  for (const [scopeKey, rules] of Object.entries(redirects || {})) {
+    const mappedScope = scopeKey ? mapPath(scopeKey) : "";
+    for (const [pkgKey, rule] of Object.entries(rules || {})) {
+      if (!rule || typeof rule !== "object") continue;
+      if (rule.kind === "versions" && rule.versions) {
+        const vers = Object.entries(rule.versions)
+          .map(([ver, to]) => [ver, to ? mapPath(to) : ""])
+          .sort((a, b) => a[0].localeCompare(b[0]));
+        out.push([mappedScope, pkgKey, "versions", vers]);
+      } else if (rule.to) {
+        out.push([mappedScope, pkgKey, "direct", mapPath(rule.to)]);
+      }
+    }
+  }
+  return out.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+function normalizeWsPath(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  const slash = raw.replaceAll("\\", "/");
+  const lead = slash.startsWith("/") ? "/" : "";
+  const parts = [];
+  for (const seg of slash.slice(lead.length).split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
+    else parts.push(seg);
+  }
+  return lead + parts.join("/");
+}
+
+function wsDirname(path) {
+  const norm = normalizeWsPath(path);
+  const slash = norm.lastIndexOf("/");
+  if (slash < 0) return "";
+  if (slash === 0) return "/";
+  return norm.slice(0, slash);
+}
+
+function joinWsNormalized(baseDir, rel) {
+  const cleanRel = String(rel || "").replaceAll("\\", "/");
+  if (cleanRel.startsWith("/")) return normalizeWsPath(cleanRel);
+  const base = normalizeWsPath(baseDir);
+  if (!base) return normalizeWsPath(cleanRel);
+  if (base === "/") return normalizeWsPath(`/${cleanRel}`);
+  return normalizeWsPath(`${base}/${cleanRel}`);
+}
+
+/**
+ * Return any paths in `outline.missing` that are NOT explained by a benign `RNL9004`
+ * (`host-include-via-search-path`) probe miss preceding a successful pool/PATH fallback.
+ */
+export function unexplainedOutlineMissing(outline, buildContext = null) {
+  const missing = outline?.missing;
+  if (!Array.isArray(missing) || missing.length === 0) return [];
+  const allowedProbes = new Set();
+  const baseDirs = buildContext?.base_dirs || {};
+  const filePaths = buildContext?.file_paths || {};
+  const scopePaths = buildContext?.scope_paths || [];
+  const searchPaths = buildContext?.search_paths || [];
+  const addSearchDir = (entry, target) => {
+    const dir = typeof entry === "string" ? entry : entry?.path;
+    if (typeof dir === "string" && dir) {
+      allowedProbes.add(joinWsNormalized(dir, target));
+    }
+  };
+  for (const d of outline.diagnostics || []) {
+    if (!d || d.severity === "error") continue;
+    if (d.name !== "host-include-via-search-path" && d.code !== "RNL9004") continue;
+    const match = /^include (.+?) resolved through the file pool or PATH to (.+)$/.exec(d.message || "");
+    if (!match) continue;
+    const target = match[1];
+    if (!target || /[\\/:]/.test(target)) continue;
+    const rawFrom = d.full_path
+      || (typeof d.file_index === "number" ? outline.files?.[d.file_index]?.path : "")
+      || d.file
+      || "";
+    const entryDir = wsDirname(outline.path || "");
+    const from = rawFrom ? joinWsNormalized(entryDir, rawFrom) : normalizeWsPath(outline.path || "");
+    const baseDir = from && typeof baseDirs[from] === "string" ? baseDirs[from] : wsDirname(from);
+    allowedProbes.add(joinWsNormalized(baseDir, target));
+    if (from && Array.isArray(filePaths[from])) {
+      for (const entry of filePaths[from]) addSearchDir(entry, target);
+    }
+    if (Array.isArray(scopePaths)) {
+      for (const entry of scopePaths) addSearchDir(entry, target);
+    }
+    if (Array.isArray(searchPaths)) {
+      for (const entry of searchPaths) addSearchDir(entry, target);
+    }
+  }
+  return missing.filter((p) => !allowedProbes.has(normalizeWsPath(p)));
+}
+
+/**
+ * Verify that reopening a Format 3 offline archive in memory preserves every file hash, format,
+ * include & subckt link, `.lib` section / level structure, completeness (zero error diagnostics
+ * and zero unexplained `outline.missing` paths), redirect rules, and explicit binding/candidate identities.
+ */
+export function verifyFormat3Reading({
+  beforeOutline,
+  afterOutline,
+  beforeNameOf,
+  afterNameOf,
+  expectedBindings = [],
+  actualBindings = [],
+  expectedIncludeRedirects = null,
+  actualIncludeRedirects = null,
+  expectedPackageRedirects = null,
+  actualPackageRedirects = null,
+  afterBuildContext = null,
+  mapBeforePath = (p) => p,
+  mapAfterPath = (p) => p,
+}) {
+  const before = projectReading(beforeOutline, beforeNameOf);
+  const after = projectReading(afterOutline, afterNameOf);
+  verifyReading(before, after);
+
+  // Verify section / level structure and include links inside each file (catches `.lib` section drift within one file).
+  const beforeLevels = levelSignatures(beforeOutline, beforeNameOf);
+  const afterLevels = levelSignatures(afterOutline, afterNameOf);
+  for (const [name, sig] of beforeLevels) {
+    const reopened = afterLevels.get(name);
+    if (
+      !reopened
+      || reopened.levels.length !== sig.levels.length
+      || sig.levels.some((s, k) => reopened.levels[k] !== s)
+      || reopened.includes.length !== sig.includes.length
+      || sig.includes.some((s, k) => reopened.includes[k] !== s)
+    ) {
+      changed(name);
+    }
+  }
+
+  // Full offline completeness: any error-level diagnostic or any unexplained Rust `outline.missing`
+  // path (such as a missing direct or transitive `@USE-PACKAGE(path=...)` file) disqualifies export.
+  const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
+  if (errDiag) {
+    throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
+  }
+  const missing = unexplainedOutlineMissing(afterOutline, afterBuildContext);
+  if (missing.length > 0) {
+    throw new Error(`Cannot export a complete offline project: missing required file "${mapAfterPath(missing[0])}".`);
+  }
+
+  // Verify effective include/section and package redirects match when provided.
+  if (expectedIncludeRedirects !== null || actualIncludeRedirects !== null) {
+    const expInc = normalizedIncludeRedirects(expectedIncludeRedirects, mapBeforePath);
+    const actInc = normalizedIncludeRedirects(actualIncludeRedirects, mapAfterPath);
+    if (JSON.stringify(expInc) !== JSON.stringify(actInc)) {
+      throw new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+    }
+  }
+  if (expectedPackageRedirects !== null || actualPackageRedirects !== null) {
+    const expPkg = normalizedPackageRedirects(expectedPackageRedirects, mapBeforePath);
+    const actPkg = normalizedPackageRedirects(actualPackageRedirects, mapAfterPath);
+    if (JSON.stringify(expPkg) !== JSON.stringify(actPkg)) {
+      throw new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+    }
+  }
+
+  // Verify explicit binding & multi-version candidate identities match exactly.
+  const expB = normalizedBindings(expectedBindings, mapBeforePath);
+  const actB = normalizedBindings(actualBindings, mapAfterPath);
+  if (JSON.stringify(expB) !== JSON.stringify(actB)) {
+    throw new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+  }
+}
+
 /** A dependency is selected with its consumer. Removing a consumer never removes its
  * dependencies: in particular a sidecar can be excluded without excluding its netlist. */
 export function projectSelection(contents) {
@@ -254,7 +491,7 @@ function element(tag, className, text) {
   return el;
 }
 
-export async function reviewProject(contents, { title, action, row, box, prepare }) {
+export async function reviewProject(contents, { title, action, row, box, extraRows = [], prepare }) {
   const selection = projectSelection(contents);
   const { required, selected } = selection;
   const clipboard = [], extra = [], fixed = [];
@@ -324,6 +561,9 @@ export async function reviewProject(contents, { title, action, row, box, prepare
   if (selection.linked) parts.push(element("p", "dialog-note",
     m("Selecting a file includes its dependencies. Removing a dependency also removes the files that need it.")));
   parts.push(row);
+  for (const extraRow of extraRows) {
+    if (extraRow?.row) parts.push(extraRow.row);
+  }
   const conflict = element("p", "dialog-warning project-conflict");
   conflict.setAttribute("role", "alert");
   conflict.style.overflowWrap = "anywhere";
@@ -345,10 +585,12 @@ export async function reviewProject(contents, { title, action, row, box, prepare
   // The form stays open on a failed check. Freeze only the choices while checking:
   // Cancel and Escape must still work, and no host picker runs until the form accepts.
   return form({ title, action, parts, wide: true, focus: list, async answer() {
-    const choices = [box, ...groups.map(g => g.input), ...boxes.values()].filter(input => !input.disabled);
+    const extraInputs = extraRows.map((r) => r?.box).filter(Boolean);
+    const choices = [box, ...extraInputs, ...groups.map(g => g.input), ...boxes.values()].filter(input => !input.disabled);
     for (const input of choices) input.disabled = true;
     try {
-      const archive = await prepare(selection.snapshot(), box.checked);
+      const extraValues = Object.fromEntries(extraRows.filter((r) => r?.key && r?.box).map((r) => [r.key, r.box.checked]));
+      const archive = await prepare(selection.snapshot(), box.checked, extraValues);
       // close() can already have run while the form's close event is still queued.
       return list.closest("dialog")?.open ? archive : undefined;
     } catch (error) {

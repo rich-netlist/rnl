@@ -4,16 +4,46 @@ import { m, tr } from "./i18n.js";
 // the desktop's PATH and the Library's settings. Download Project (web) and Save Project (desktop)
 // write one; Open Project reads one back: its files go in the Library, and its entry opens as it was.
 import { form, inform, modal } from "./dialog.js";
+import { isCommentFile, sourcesOf } from "./comment-names.js";
 import { changes, fileText, unappliedPaths } from "./edits.js";
 import { confirmLeave, note } from "./editor.js";
+import { getOrFetchCachedContent } from "./file-reading.js";
 import { showLevel, showManifestLevel } from "./manifest-bar.js";
 import { currentDisplay, displayBox, offerDisplay } from "./display.js";
 import { prepareProjectFiles, resolveCommentTargets } from "./library-files.js";
+import {
+  SESSION_MOUNT_ID,
+  createMountStore,
+  logicalPathFromWorkspace,
+  mountStore,
+  normalizeLogicalPath,
+  physicalKeyOf,
+  serializeManifestForJson,
+  workspacePathOf,
+} from "./library-mounts.js";
 import { checkManifest, loadManifest, PROJECT_MANIFEST, writeManifest } from "./manifest.js";
+import {
+  buildIntegrityConstraint,
+  mergeManifestsViaRust,
+  openMountEntry,
+  parseManifestViaRust,
+  verifyIntegrity,
+} from "./manifest-engine.js";
+import { isNetworkAllowed, networkFetch } from "./network.js";
 import { currentSource, isLoading, openSource } from "./open.js";
 import { setPane, setSidebar } from "./panels.js";
 import { isLibraryChanging, pathGroups, projectSnapshot, setProjectFiles } from "./pool.js";
-import { bindingSnapshot, collectUnitReadings, expandBindings, projectReading, projectSelection, reviewProject, verifyReading } from "./project-review.js";
+import {
+  bindingSnapshot,
+  collectUnitReadings,
+  expandBindings,
+  projectReading,
+  projectSelection,
+  reviewProject,
+  unexplainedOutlineMissing,
+  verifyFormat3Reading,
+  verifyReading,
+} from "./project-review.js";
 import { shell } from "./shell.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
@@ -27,10 +57,1498 @@ import { archiveNames, libraryZip, projectPaths, readZip } from "./zip.js";
 
 const encoder = new TextEncoder();
 let busy = false;
+let nextProjectArchiveId = 1000;
 
 const canonical = (path) => path.replace(/^\/?<pool>(?=\/)/, "");
 const baseName = (path) => path.replace(/\/+$/, "").split("/").pop();
 const stem = (path) => baseName(path).replace(/\.[^.]*$/, "") || "project";
+
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Checkbox for choosing whether to bake active session overrides into an exported Format 3 archive. */
+function overrideBox() {
+  const row = document.createElement("label");
+  row.className = "dialog-choice";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.id = "include-overrides";
+  box.checked = true;
+  const text = document.createElement("span");
+  text.textContent = m("Include session overrides (redirects and version choices)");
+  row.append(box, text);
+  return { row, box, key: "includeOverrides" };
+}
+
+/** Identify the active Format 3 export scope (current mounted library or Session with F3 mounts/overrides), or null for Format 1. */
+function activeFormat3Scope(saved) {
+  const entrySrc = entrySource(saved.source);
+  if (entrySrc?.mountId) {
+    const mount = mountStore.getMount(entrySrc.mountId);
+    if (!mount) return null;
+    return {
+      mount,
+      kind: mount.mountId === SESSION_MOUNT_ID ? "session" : "library",
+      isMounted: true,
+      activeLogicalPath: normalizeLogicalPath(entrySrc.logicalPath || ""),
+    };
+  }
+  // Format 1 external manifests and legacy Format 2 library units always stay on the
+  // original Format 1 export path, never mixing in background Format 3 Session state.
+  if (entrySrc?.external || unitOf(saved.source)) return null;
+  const session = mountStore.getSession();
+  const hasSessionFiles = Object.keys(session.manifest?.files || {}).length > 0;
+  const hasSessionOverrides = mountStore.hasOverrides(SESSION_MOUNT_ID);
+  if (hasSessionFiles || hasSessionOverrides) {
+    return {
+      mount: session,
+      kind: "session",
+      isMounted: false,
+      activeLogicalPath: null,
+    };
+  }
+  return null;
+}
+
+/** Extract explicit `path="..."` / `path='...'` targets from `@USE-PACKAGE(...)` directives in a file's text. */
+function extractUsePackagePaths(text) {
+  const out = [];
+  if (typeof text !== "string" || !text.includes("USE-PACKAGE")) return out;
+  const re = /@USE-PACKAGE\s*\(([^)]*)\)/gi;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    const body = match[1];
+    const pathMatch = /\bpath\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(body);
+    if (pathMatch) {
+      const target = (pathMatch[1] ?? pathMatch[2] ?? "").trim();
+      if (target) out.push(target);
+    }
+  }
+  return out;
+}
+
+/** Collect every logical target referenced by a Format 3 redirect table (include, package, subckt + candidates + symbols). */
+function collectRedirectTargetPaths(redirects, mapTarget = (t) => normalizeLogicalPath(t)) {
+  const out = [];
+  if (!redirects || typeof redirects !== "object") return out;
+  const pushTarget = (raw) => {
+    if (typeof raw !== "string" || !raw) return;
+    const mapped = mapTarget(raw);
+    if (mapped && !out.includes(mapped)) out.push(mapped);
+  };
+  for (const rule of Object.values(redirects.include || {})) {
+    if (typeof rule === "string") pushTarget(rule);
+    else if (rule?.to) pushTarget(rule.to);
+    else if (rule?.sections) {
+      for (const target of Object.values(rule.sections)) {
+        if (typeof target === "string") pushTarget(target);
+        else if (target?.to) pushTarget(target.to);
+      }
+    }
+  }
+  for (const rule of Object.values(redirects.package || {})) {
+    if (typeof rule === "string") pushTarget(rule);
+    else if (rule?.to) pushTarget(rule.to);
+    else if (rule?.versions) {
+      for (const target of Object.values(rule.versions)) {
+        if (typeof target === "string") pushTarget(target);
+        else if (target?.to) pushTarget(target.to);
+      }
+    }
+  }
+  for (const rule of Object.values(redirects.subckt || {})) {
+    const list = Array.isArray(rule)
+      ? rule
+      : Array.isArray(rule?.candidates)
+        ? rule.candidates
+        : Array.isArray(rule?.targets)
+          ? rule.targets
+          : rule ? [rule] : [];
+    for (const item of list) {
+      if (typeof item === "string") pushTarget(item);
+      else if (item && typeof item === "object") {
+        if (item.to) pushTarget(item.to);
+        if (item.symbol) pushTarget(item.symbol);
+      }
+    }
+  }
+  return out;
+}
+
+/** Deep-clone and remap a serialized Format 3 redirect table onto archive logical paths, checking selected membership. */
+function remapJsonRedirects(redirects, mapTarget, selectedSet, ownerLabel) {
+  if (!redirects || typeof redirects !== "object") return undefined;
+  const out = {};
+  const resolveTarget = (raw) => {
+    const mapped = mapTarget(raw);
+    if (!mapped || !selectedSet.has(mapped)) {
+      throw new Error(`Cannot export: ${ownerLabel} references "${raw}", which is not selected.`);
+    }
+    return mapped;
+  };
+  if (redirects.include && Object.keys(redirects.include).length) {
+    out.include = {};
+    for (const [k, rule] of Object.entries(redirects.include)) {
+      if (typeof rule === "string") {
+        out.include[k] = resolveTarget(rule);
+      } else if (rule?.sections) {
+        const sections = {};
+        for (const [sec, target] of Object.entries(rule.sections)) {
+          sections[sec] = typeof target === "string"
+            ? resolveTarget(target)
+            : { ...target, to: resolveTarget(target.to) };
+        }
+        out.include[k] = { sections };
+      } else if (rule?.to) {
+        out.include[k] = { ...rule, to: resolveTarget(rule.to) };
+      }
+    }
+  }
+  if (redirects.package && Object.keys(redirects.package).length) {
+    out.package = {};
+    for (const [k, rule] of Object.entries(redirects.package)) {
+      if (typeof rule === "string") {
+        out.package[k] = resolveTarget(rule);
+      } else if (rule?.versions) {
+        const versions = {};
+        for (const [ver, target] of Object.entries(rule.versions)) {
+          versions[ver] = typeof target === "string" ? resolveTarget(target) : resolveTarget(target.to);
+        }
+        out.package[k] = { versions };
+      } else if (rule?.to) {
+        out.package[k] = resolveTarget(rule.to);
+      }
+    }
+  }
+  if (redirects.subckt && Object.keys(redirects.subckt).length) {
+    out.subckt = {};
+    for (const [k, rule] of Object.entries(redirects.subckt)) {
+      const mapEntry = (item) => {
+        if (typeof item === "string") return resolveTarget(item);
+        const mapped = { ...item, to: resolveTarget(item.to) };
+        if (mapped.symbol) mapped.symbol = resolveTarget(mapped.symbol);
+        return mapped;
+      };
+      out.subckt[k] = Array.isArray(rule) ? rule.map(mapEntry) : mapEntry(rule);
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Merge active runtime session overrides into a serialized file entry's `redirects` object. */
+function mergeOverridesIntoJsonRedirects(baseRedirects, overrideTable, mapTarget, selectedSet, ownerLabel) {
+  if (!overrideTable) return baseRedirects;
+  const merged = {
+    ...(baseRedirects?.include ? { include: { ...baseRedirects.include } } : {}),
+    ...(baseRedirects?.package ? { package: { ...baseRedirects.package } } : {}),
+    ...(baseRedirects?.subckt ? { subckt: { ...baseRedirects.subckt } } : {}),
+  };
+  const resolveTarget = (raw) => {
+    const mapped = mapTarget(raw);
+    if (!mapped || !selectedSet.has(mapped)) {
+      throw new Error(`Cannot export: session override on ${ownerLabel} references "${raw}", which is not selected.`);
+    }
+    return mapped;
+  };
+  if (overrideTable.include && Object.keys(overrideTable.include).length) {
+    merged.include ??= {};
+    for (const [k, rule] of Object.entries(overrideTable.include)) {
+      if (rule.kind === "direct") {
+        const to = resolveTarget(rule.to);
+        merged.include[k] = rule.section ? { to, section: rule.section } : to;
+      } else if (rule.kind === "sections" && rule.sections) {
+        const sections = {};
+        for (const [sec, target] of Object.entries(rule.sections)) {
+          const to = resolveTarget(target.to);
+          sections[sec] = target.section ? { to, section: target.section } : to;
+        }
+        merged.include[k] = { sections };
+      }
+    }
+  }
+  if (overrideTable.package && Object.keys(overrideTable.package).length) {
+    merged.package ??= {};
+    for (const [k, rule] of Object.entries(overrideTable.package)) {
+      if (rule.kind === "direct") {
+        merged.package[k] = resolveTarget(rule.to);
+      } else if (rule.kind === "versions" && rule.versions) {
+        const versions = {};
+        for (const [ver, to] of Object.entries(rule.versions)) {
+          versions[ver] = resolveTarget(to);
+        }
+        merged.package[k] = { versions };
+      }
+    }
+  }
+  if (overrideTable.subckt && Object.keys(overrideTable.subckt).length) {
+    merged.subckt ??= {};
+    for (const [k, rule] of Object.entries(overrideTable.subckt)) {
+      const targets = Array.isArray(rule?.candidates)
+        ? rule.candidates
+        : Array.isArray(rule?.targets)
+          ? rule.targets
+          : (rule ? [rule] : []);
+      const mapped = targets.map((t) => {
+        const entry = { to: resolveTarget(t.to) };
+        if (t.definition) entry.definition = t.definition;
+        if (t.symbol) entry.symbol = resolveTarget(t.symbol);
+        if (t.label) entry.label = t.label;
+        return entry;
+      });
+      if (mapped.length === 1) {
+        const single = mapped[0];
+        merged.subckt[k] = (!single.definition && !single.symbol && !single.label) ? single.to : single;
+      } else if (mapped.length > 1) {
+        merged.subckt[k] = mapped;
+      }
+    }
+  }
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/** Check whether a relative path is valid inside an offline Format 3 archive (no leading /, .., drive, or scheme). */
+function isArchiveSafeRelPath(raw) {
+  if (typeof raw !== "string") return false;
+  const clean = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!clean) return true;
+  if (clean.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(clean) || /^[A-Za-z]:/.test(clean)) return false;
+  const parts = clean.split("/").filter(Boolean);
+  return parts.every((p) => p !== "." && p !== "..");
+}
+
+/** Read raw bytes from a `sourceFor(diskPath)` handle, preserving BOM/Latin-1 bytes when available. */
+async function readRawFromHandle(handle, diskPath) {
+  if (!handle) return null;
+  if (typeof handle.poolBytes === "function") {
+    const raw = await handle.poolBytes(diskPath);
+    if (raw) return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  }
+  if (handle.files?.get?.(diskPath)) {
+    const blob = await handle.files.get(diskPath)();
+    if (blob) return new Uint8Array(await blob.arrayBuffer());
+  }
+  if (typeof handle.read === "function") {
+    const text = await handle.read(diskPath, false);
+    if (typeof text === "string") return encoder.encode(text);
+  }
+  if (typeof handle.open === "function") {
+    const opened = await handle.open(false);
+    if (opened?.text !== undefined) return encoder.encode(opened.text);
+  }
+  return null;
+}
+
+/** Create a single raw-byte reader for one file inside a Format 3 mount with strict offline remote guard. */
+function mountEntryByteReader(mount, lp, entry, editedText, docText) {
+  const wsPath = workspacePathOf(mount, lp);
+  return async () => {
+    if (typeof editedText === "string") {
+      if (shell.encodeLike && entry?.anchored_source?.kind === "local" && entry.anchored_source.path) {
+        try { return await shell.encodeLike(entry.anchored_source.path, editedText); } catch { /* fall back to UTF-8 */ }
+      }
+      return encoder.encode(editedText);
+    }
+    if (entry?.source?.kind === "text" && typeof entry.source.text === "string") {
+      const bytes = encoder.encode(entry.source.text);
+      await verifyIntegrity(bytes, entry.sha256, entry.size, lp);
+      return bytes;
+    }
+    if (mount.readers?.has(lp)) {
+      const bytes = await bytesOf(await mount.readers.get(lp)());
+      await verifyIntegrity(bytes, entry?.sha256, entry?.size, lp);
+      return bytes;
+    }
+    if (entry?.anchored_source?.kind === "local" && entry.anchored_source.path) {
+      const diskPath = entry.anchored_source.path;
+      const sourceFor = mount.fileSourceFor?.get(lp) ?? mount.sourceFor;
+      let bytes = sourceFor ? await readRawFromHandle(sourceFor(diskPath), diskPath).catch(() => null) : null;
+      if (!bytes && typeof shell.readFile === "function") {
+        try { bytes = new Uint8Array(await shell.readFile(diskPath)); } catch { bytes = null; }
+      }
+      if (!bytes && typeof docText === "string") bytes = encoder.encode(docText);
+      if (!bytes) throw new Error(`Could not read local file "${lp}" (${diskPath}).`);
+      await verifyIntegrity(bytes, entry.sha256, entry.size, lp);
+      return bytes;
+    }
+    if (entry?.anchored_source?.kind === "remote" && entry.anchored_source.url) {
+      const url = entry.anchored_source.url;
+      const physKey = physicalKeyOf(entry, `${mount.mountId}:${lp}`);
+      const integrity = buildIntegrityConstraint(entry);
+      const fetchRemote = mount.fileFetchRemote?.get(lp) ?? mount.fetchRemote;
+      let res;
+      try {
+        res = await getOrFetchCachedContent({
+          physicalKey: physKey,
+          integrity,
+          trustOrigin: "remote",
+          forceReload: false,
+          fetchRaw: async () => {
+            if (typeof docText === "string") {
+              const docBytes = encoder.encode(docText);
+              try {
+                await verifyIntegrity(docBytes, entry.sha256, entry.size, lp);
+                return { bytes: docBytes };
+              } catch { /* fall through to fetch or offline rejection */ }
+            }
+            if (shell.networkOffline === true || (shell.platform === "desktop" && !isNetworkAllowed())) {
+              throw new Error(
+                `Cannot export a complete offline project: remote file "${lp}" has not been downloaded and is unavailable offline.`,
+              );
+            }
+            const got = fetchRemote
+              ? await fetchRemote(url)
+              : await networkFetch({ url, purpose: "file", integrity, foreground: false });
+            const rawBytes = got?.bytes instanceof Uint8Array
+              ? got.bytes
+              : typeof got === "string"
+                ? encoder.encode(got)
+                : null;
+            if (!rawBytes) {
+              throw new Error(
+                `Cannot export a complete offline project: remote file "${lp}" could not be retrieved offline.`,
+              );
+            }
+            return { bytes: rawBytes };
+          },
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (detail.includes("Cannot export a complete offline project")) throw err;
+        throw new Error(
+          `Cannot export a complete offline project: remote file "${lp}" (${url}) is unavailable offline (${detail}).`,
+        );
+      }
+      await verifyIntegrity(res.bytes, entry.sha256, entry.size, lp);
+      return res.bytes;
+    }
+    if (typeof docText === "string") return encoder.encode(docText);
+    throw new Error(`Could not read "${lp}" (${wsPath}) for offline archive.`);
+  };
+}
+
+/** Snapshot and assemble a Format 3 single-scope export payload before opening the Review dialog. */
+async function format3DraftContents(saved, scope) {
+  const { mount, kind, isMounted, activeLogicalPath } = scope;
+  const manifest = mount.manifest || {};
+  const manifestFiles = manifest.files || {};
+  const entrySrc = entrySource(saved.source);
+  const editedByFullWs = new Map();
+  for (const [editPath, editText] of saved.texts.entries()) {
+    const full = canonical(saved.doc ? sourcePath(saved.doc, { path: editPath }) : editPath);
+    editedByFullWs.set(full, editText);
+  }
+  const docTextsByWs = new Map();
+  for (const f of saved.doc?.files ?? []) {
+    const full = canonical(sourcePath(saved.doc, f));
+    if (!full.startsWith("<")) docTextsByWs.set(full, f.text);
+  }
+  const docFileSet = new Set(docTextsByWs.keys());
+
+  const byLogical = new Map(); // logicalPath -> record
+  const wsToLogical = new Map(); // canonical workspace path -> logicalPath
+  const loosePathToLogical = new Map(); // loose canonical path -> logicalPath
+  const pathDirRewrites = new Map(); // original external/global path dir -> archive PATH/<dir>
+  const extraArchivePaths = [];
+
+  const uniqueLogical = (desired) => {
+    const norm = normalizeLogicalPath(desired) || "file.sp";
+    if (!byLogical.has(norm)) return norm;
+    const dot = norm.lastIndexOf(".") > norm.lastIndexOf("/") ? norm.lastIndexOf(".") : norm.length;
+    for (let n = 2; ; n++) {
+      const cand = `${norm.slice(0, dot)}-${n}${norm.slice(dot)}`;
+      if (!byLogical.has(cand)) return cand;
+    }
+  };
+
+  // 1. Add all files declared in the active scope's manifest (in display order).
+  const orderedKeys = [
+    ...(mount.fileOrder || []).filter((k) => Object.hasOwn(manifestFiles, k)),
+    ...Object.keys(manifestFiles).filter((k) => !(mount.fileOrder || []).includes(k)),
+  ];
+  for (const lp of orderedKeys) {
+    const entry = manifestFiles[lp];
+    const ws = workspacePathOf(mount, lp);
+    wsToLogical.set(ws, lp);
+    const editedText = editedByFullWs.get(ws) ?? null;
+    const docText = docTextsByWs.get(ws) ?? entrySrc?.buildContext?.files?.[ws] ?? null;
+    const url = entry?.anchored_source?.kind === "remote" ? entry.anchored_source.url : undefined;
+    byLogical.set(lp, {
+      name: lp,
+      path: ws,
+      logicalPath: lp,
+      fromManifest: true,
+      entry,
+      url,
+      required: docFileSet.has(ws),
+      read: mountEntryByteReader(mount, lp, entry, editedText, docText),
+      requires: [],
+    });
+  }
+
+  // 2. Capture any loose Session files when exporting Session scope (active loose file + loose Session items).
+  const addLooseFile = (canonPath, readFn, { required = false, url = undefined, source = null } = {}) => {
+    const clean = canonical(canonPath);
+    if (loosePathToLogical.has(clean)) {
+      const existing = byLogical.get(loosePathToLogical.get(clean));
+      if (existing && required) existing.required = true;
+      return loosePathToLogical.get(clean);
+    }
+    if (wsToLogical.has(clean)) {
+      const existing = byLogical.get(wsToLogical.get(clean));
+      if (existing && required) existing.required = true;
+      return wsToLogical.get(clean);
+    }
+    const stripped = clean
+      .replace(/^<temporary>\//, "temporary/")
+      .replace(/^\/+/, "")
+      .replace(/^[A-Za-z]:\//, "");
+    const lp = uniqueLogical(stripped);
+    loosePathToLogical.set(clean, lp);
+    wsToLogical.set(clean, lp);
+    const editedText = editedByFullWs.get(clean) ?? null;
+    byLogical.set(lp, {
+      name: lp,
+      path: clean,
+      logicalPath: lp,
+      fromManifest: false,
+      entry: null,
+      source,
+      url,
+      required,
+      read: async () => {
+        if (typeof editedText === "string") {
+          if (shell.encodeLike && !clean.startsWith("<")) {
+            try { return await shell.encodeLike(clean, editedText); } catch { /* fallback UTF-8 */ }
+          }
+          return encoder.encode(editedText);
+        }
+        return bytesOf(await readFn());
+      },
+      requires: [],
+    });
+    return lp;
+  };
+
+  let activeArchiveEntry = isMounted ? activeLogicalPath : null;
+  if (kind === "session") {
+    if (!isMounted && saved.source) {
+      const rawEntry = entryPath(saved.source, saved.doc);
+      const entryReader = saved.source.temporary
+        ? () => (saved.source.text ?? docTextsByWs.get(rawEntry) ?? "")
+        : () => (saved.source.files?.get?.(rawEntry)?.() ?? (shell.readFile ? shell.readFile(rawEntry) : docTextsByWs.get(rawEntry)));
+      activeArchiveEntry = addLooseFile(rawEntry, entryReader, {
+        required: true,
+        url: addressOf(rawEntry, saved.snapshot.items, saved.source) ?? undefined,
+        source: saved.source,
+      });
+    }
+    for (const item of saved.snapshot.items) {
+      if (item.builtin) continue;
+      if (entrySource(item.source)?.mountId && entrySource(item.source).mountId !== SESSION_MOUNT_ID) continue;
+      const canon = canonical(item.path);
+      if (wsToLogical.has(canon)) continue;
+      const readFn = item.read ?? (shell.readFile ? () => shell.readFile(canon) : () => docTextsByWs.get(canon));
+      addLooseFile(canon, readFn, {
+        required: docFileSet.has(canon),
+        url: addressOf(canon, saved.snapshot.items, saved.source) ?? undefined,
+        source: item.source,
+      });
+    }
+  }
+
+  // 3. Collect unlisted files actually read in `saved.doc` (unlisted mount-local includes, external paths, L3 Global PATH).
+  const groupEntries = (saved.groups || []).map((group, n) => ({
+    group,
+    dir: `PATH/${n + 1}-${baseName(group.dir) || "path"}`,
+    prefix: group.dir.replaceAll("\\", "/").replace(/\/?$/, "/"),
+  }));
+  const usedGroupDirs = new Set();
+
+  for (const f of saved.doc?.files ?? []) {
+    const full = canonical(sourcePath(saved.doc, f));
+    if (full.startsWith("<")) continue;
+    if (wsToLogical.has(full)) {
+      byLogical.get(wsToLogical.get(full)).required = true;
+      continue;
+    }
+    const inMountLp = logicalPathFromWorkspace(mount, full);
+    if (inMountLp && !byLogical.has(inMountLp)) {
+      const diskPath = entrySrc?.physicalPathOf?.(full) ?? null;
+      const editedText = editedByFullWs.get(full) ?? null;
+      wsToLogical.set(full, inMountLp);
+      byLogical.set(inMountLp, {
+        name: inMountLp,
+        path: full,
+        logicalPath: inMountLp,
+        fromManifest: false,
+        entry: null,
+        required: true,
+        read: async () => {
+          if (typeof editedText === "string") {
+            if (shell.encodeLike && diskPath) {
+              try { return await shell.encodeLike(diskPath, editedText); } catch { /* fallback UTF-8 */ }
+            }
+            return encoder.encode(editedText);
+          }
+          if (diskPath) {
+            const sourceFor = mount.sourceFor;
+            const raw = sourceFor ? await readRawFromHandle(sourceFor(diskPath), diskPath).catch(() => null) : null;
+            if (raw) return raw;
+            if (typeof shell.readFile === "function") {
+              try { return new Uint8Array(await shell.readFile(diskPath)); } catch { /* fallback doc text */ }
+            }
+          }
+          return encoder.encode(f.text);
+        },
+        requires: [],
+      });
+      continue;
+    }
+    // Check if the file came from an L3 Global PATH directory.
+    const matchedGroup = groupEntries.find((g) => full.startsWith(g.prefix));
+    if (matchedGroup) {
+      const rest = full.slice(matchedGroup.prefix.length);
+      const lp = uniqueLogical(`${matchedGroup.dir}/${rest}`);
+      wsToLogical.set(full, lp);
+      usedGroupDirs.add(matchedGroup.dir);
+      const editedText = editedByFullWs.get(full) ?? null;
+      byLogical.set(lp, {
+        name: lp,
+        path: full,
+        logicalPath: lp,
+        fromManifest: false,
+        entry: null,
+        required: true,
+        fromGlobalPath: true,
+        read: async () => {
+          if (typeof editedText === "string") return encoder.encode(editedText);
+          if (typeof shell.readFile === "function") {
+            try { return new Uint8Array(await shell.readFile(full)); } catch { /* fallback doc text */ }
+          }
+          return encoder.encode(f.text);
+        },
+        requires: [],
+      });
+      continue;
+    }
+    // Check if the file came from an external local `paths` directory outside `mount.base` (e.g. `../ext-models`).
+    let matchedExt = null;
+    for (const [idx, p] of (manifest.paths || []).entries()) {
+      const anchored = (p.anchored || "").replaceAll("\\", "/").replace(/\/?$/, "/");
+      if (anchored && full.startsWith(anchored)) {
+        const archiveDir = pathDirRewrites.get(p.path) ?? `PATH/ext-${idx + 1}-${baseName(anchored) || "ext"}`;
+        pathDirRewrites.set(p.path, archiveDir);
+        matchedExt = { archiveDir, rest: full.slice(anchored.length), subfolders: Boolean(p.subfolders), for: p.for_usages };
+        break;
+      }
+    }
+    if (matchedExt) {
+      const lp = uniqueLogical(`${matchedExt.archiveDir}/${matchedExt.rest}`);
+      wsToLogical.set(full, lp);
+      if (!extraArchivePaths.some((x) => x.path === matchedExt.archiveDir)) {
+        extraArchivePaths.push({ path: matchedExt.archiveDir, subfolders: matchedExt.subfolders });
+      }
+      byLogical.set(lp, {
+        name: lp,
+        path: full,
+        logicalPath: lp,
+        fromManifest: false,
+        entry: null,
+        required: true,
+        read: async () => {
+          const editedText = editedByFullWs.get(full) ?? null;
+          if (typeof editedText === "string") return encoder.encode(editedText);
+          if (typeof shell.readFile === "function") {
+            try { return new Uint8Array(await shell.readFile(full)); } catch { /* fallback doc text */ }
+          }
+          return encoder.encode(f.text);
+        },
+        requires: [],
+      });
+      continue;
+    }
+    // Fallback: only Session-scope exports absorb loose Session files; L2 library exports stay strictly scoped.
+    if (kind === "session") {
+      addLooseFile(full, () => (shell.readFile ? shell.readFile(full) : f.text), { required: true });
+    }
+  }
+
+  for (const g of groupEntries) {
+    if (usedGroupDirs.has(g.dir)) {
+      extraArchivePaths.push({ path: g.dir, subfolders: Boolean(g.group.subfolders) });
+    }
+  }
+
+  // 4. Mark required entries, explicit redirects (including all multi-version candidates & symbols), packages, and comment links.
+  const mapTargetPath = (raw) => {
+    const clean = String(raw || "").replaceAll("\\", "/");
+    if (clean.startsWith("/session/")) return normalizeLogicalPath(clean.slice("/session/".length));
+    if (wsToLogical.has(clean)) return wsToLogical.get(clean);
+    if (loosePathToLogical.has(clean)) return loosePathToLogical.get(clean);
+    const norm = normalizeLogicalPath(clean);
+    return byLogical.has(norm) ? norm : null;
+  };
+
+  // Wrap every reader once before scanning local metadata so preflight and ZIP writing consume the exact same verified bytes.
+  for (const e of byLogical.values()) {
+    const read = e.read;
+    let pending;
+    e.read = () => (pending ??= Promise.resolve().then(() => read()).then(bytesOf));
+  }
+
+  // Mark explicit `@USE-PACKAGE(path=...)` targets referenced by any active document file or manifest entry as required.
+  const markUsePackageTargets = (ownerLp, text) => {
+    if (typeof text !== "string" || !text.includes("USE-PACKAGE")) return;
+    const ownerEntry = ownerLp ? manifestFiles[ownerLp] : null;
+    const ownerBaseDir = ownerEntry?.base_dir ?? null;
+    const ownerDir = ownerLp && ownerLp.includes("/") ? ownerLp.slice(0, ownerLp.lastIndexOf("/") + 1) : "";
+    for (const rawPkgPath of extractUsePackagePaths(text)) {
+      const cleanRel = rawPkgPath.replaceAll("\\", "/");
+      const candidates = [
+        ownerBaseDir ? mapTargetPath(`${ownerBaseDir.replace(/\/+$/, "")}/${cleanRel}`) : null,
+        mapTargetPath(ownerDir ? `${ownerDir}${cleanRel}` : cleanRel),
+        mapTargetPath(cleanRel),
+      ];
+      for (const hit of candidates) {
+        if (hit && byLogical.has(hit)) {
+          byLogical.get(hit).required = true;
+          break;
+        }
+      }
+    }
+  };
+
+  const docIncludesByWs = new Map();
+  const docFilesList = saved.doc?.files ?? [];
+  const docOutlineFiles = saved.doc?.outline?.files ?? [];
+  const scannedPackageOwners = new Set();
+  for (let i = 0; i < docFilesList.length; i++) {
+    const f = docFilesList[i];
+    const full = canonical(sourcePath(saved.doc, f));
+    if (full.startsWith("<")) continue;
+    const ownerLp = wsToLogical.get(full) ?? logicalPathFromWorkspace(mount, full);
+    if (ownerLp) scannedPackageOwners.add(ownerLp);
+    const text = editedByFullWs.get(full) ?? f.text ?? "";
+    markUsePackageTargets(ownerLp, text);
+    const outlineFile = docOutlineFiles[i] ?? f;
+    if (Array.isArray(outlineFile?.includes) && outlineFile.includes.length) {
+      const targets = [];
+      for (const inc of outlineFile.includes) {
+        const targetFile = docFilesList[inc.file] ?? docOutlineFiles[inc.file];
+        if (targetFile) targets.push(canonical(sourcePath(saved.doc, targetFile)));
+      }
+      if (targets.length) docIncludesByWs.set(full, targets);
+    }
+  }
+  // Also scan every declared `manifest.entries` file whose text is already available locally/inline
+  // (without eagerly fetching unvisited remote files) so secondary entries' `@USE-PACKAGE(path=...)` packages stay locked.
+  for (const ep of manifest.entries || []) {
+    const norm = normalizeLogicalPath(ep);
+    if (!norm || scannedPackageOwners.has(norm) || !byLogical.has(norm)) continue;
+    const rec = byLogical.get(norm);
+    let text = editedByFullWs.get(rec.path)
+      ?? docTextsByWs.get(rec.path)
+      ?? (rec.entry?.source?.kind === "text" ? rec.entry.source.text : null);
+    if (typeof text !== "string" && rec.entry?.anchored_source?.kind !== "remote") {
+      try {
+        text = archiveText(await rec.read());
+      } catch { text = null; }
+    }
+    if (typeof text === "string") markUsePackageTargets(norm, text);
+  }
+  for (const regPath of entrySrc?.buildContext?.registered_packages || []) {
+    const mapped = mapTargetPath(canonical(regPath));
+    if (mapped && byLogical.has(mapped)) byLogical.get(mapped).required = true;
+  }
+
+  if (activeArchiveEntry && byLogical.has(activeArchiveEntry)) {
+    byLogical.get(activeArchiveEntry).required = true;
+  }
+  for (const ep of manifest.entries || []) {
+    const norm = normalizeLogicalPath(ep);
+    if (byLogical.has(norm)) byLogical.get(norm).required = true;
+  }
+  const shown = shownPath(saved.doc);
+  const shownLogical = shown ? (wsToLogical.get(shown) ?? logicalPathFromWorkspace(mount, shown)) : null;
+  if (shownLogical && byLogical.has(shownLogical)) byLogical.get(shownLogical).required = true;
+
+  for (const target of collectRedirectTargetPaths(manifest.redirects, mapTargetPath)) {
+    if (byLogical.has(target)) byLogical.get(target).required = true;
+  }
+  for (const poolLp of manifest.pool || []) {
+    const norm = normalizeLogicalPath(poolLp);
+    if (byLogical.has(norm) && /\.rnl$/i.test(norm)) byLogical.get(norm).required = true;
+  }
+
+  // Snapshot active session overrides for this scope (so toggling `#include-overrides` uses frozen rules).
+  const liveOverrides = mountStore.getMountOverrides(mount.mountId);
+  const frozenOverrides = new Map();
+  if (liveOverrides && liveOverrides.size > 0) {
+    for (const [callerKey, table] of liveOverrides.entries()) {
+      const cloned = JSON.parse(JSON.stringify(table));
+      frozenOverrides.set(callerKey, cloned);
+      // Ensure override targets belonging to this scope are present in the file table.
+      for (const target of collectRedirectTargetPaths(cloned, mapTargetPath)) {
+        if (byLogical.has(target)) {
+          // Keep reachable in selection; required when overrides are included.
+          byLogical.get(target).overrideTarget = true;
+        }
+      }
+    }
+  }
+
+  for (const [lp, rec] of byLogical.entries()) {
+    const deps = new Set();
+    if (rec.entry?.symbol) {
+      const sym = mapTargetPath(rec.entry.symbol);
+      if (sym && sym !== lp && byLogical.has(sym)) deps.add(sym);
+    }
+    for (const target of collectRedirectTargetPaths(rec.entry?.redirects, mapTargetPath)) {
+      if (target !== lp && byLogical.has(target)) deps.add(target);
+    }
+    if (isCommentFile(baseName(lp))) {
+      let resolvedOwner = false;
+      const docTargets = docIncludesByWs.get(rec.path);
+      if (docTargets?.length) {
+        for (const targetWs of docTargets) {
+          const targetLp = mapTargetPath(targetWs);
+          if (targetLp && targetLp !== lp && byLogical.has(targetLp)) {
+            deps.add(targetLp);
+            resolvedOwner = true;
+          }
+        }
+      }
+      if (!resolvedOwner && saved.snapshot?.resolvedComments?.has(rec.path)) {
+        for (const targetWs of saved.snapshot.resolvedComments.get(rec.path)) {
+          const targetLp = mapTargetPath(targetWs);
+          if (targetLp && targetLp !== lp && byLogical.has(targetLp)) {
+            deps.add(targetLp);
+            resolvedOwner = true;
+          }
+        }
+      }
+      if (!resolvedOwner && typeof shell.commentTargets === "function") {
+        let textForLookup = editedByFullWs.get(rec.path)
+          ?? docTextsByWs.get(rec.path)
+          ?? (rec.entry?.source?.kind === "text" ? rec.entry.source.text : null);
+        // For local or in-memory (non-remote) comment files not yet opened in `saved.doc`,
+        // read their memoized bytes so actual `.include` ownership wins over filename guesses
+        // without triggering eager network fetches on unvisited remote comment files.
+        if (typeof textForLookup !== "string" && rec.entry?.anchored_source?.kind !== "remote") {
+          try { textForLookup = archiveText(await rec.read()); }
+          catch { textForLookup = null; }
+        }
+        if (typeof textForLookup === "string") {
+          try {
+            const targets = await shell.commentTargets(rec.path, textForLookup, rec.entry?.format ?? null);
+            for (const rawTarget of targets || []) {
+              const targetLp = mapTargetPath(canonical(rawTarget));
+              if (targetLp && targetLp !== lp && byLogical.has(targetLp)) {
+                deps.add(targetLp);
+                resolvedOwner = true;
+              }
+            }
+          } catch { /* fall back to filename candidates below */ }
+        }
+      }
+      if (!resolvedOwner) {
+        const dir = lp.includes("/") ? lp.slice(0, lp.lastIndexOf("/") + 1) : "";
+        for (const cand of sourcesOf(baseName(lp))) {
+          const ownerLp = normalizeLogicalPath(dir + cand.source);
+          if (ownerLp !== lp && byLogical.has(ownerLp)) {
+            deps.add(ownerLp);
+            break;
+          }
+        }
+      }
+    }
+    if (deps.size) rec.requires = [...deps];
+  }
+
+  const entries = [...byLogical.values()];
+  if (!entries.length) throw new Error(m("Open a netlist first."));
+  if (!activeArchiveEntry || !byLogical.has(activeArchiveEntry)) activeArchiveEntry = entries[0].name;
+  byLogical.get(activeArchiveEntry).required = true;
+
+  // Assign portable ZIP member names once (distinct even case-insensitively).
+  const members = archiveNames([PROJECT_MANIFEST, ...entries.map((e) => e.name)]).slice(1);
+  entries.forEach((e, k) => { e.member = members[k]; });
+
+  const pool = [];
+  const seenPool = new Set();
+  for (const p of manifest.pool || []) {
+    const norm = normalizeLogicalPath(p);
+    if (byLogical.has(norm) && !seenPool.has(norm)) { seenPool.add(norm); pool.push(norm); }
+  }
+  for (const e of entries) {
+    if ((e.fromGlobalPath || (kind === "session" && !e.fromManifest)) && !seenPool.has(e.name)) {
+      seenPool.add(e.name);
+      pool.push(e.name);
+    }
+  }
+
+  const formats = {};
+  for (const e of entries) {
+    const chosen = saved.snapshot.chosenFormat(e.path, e.url, e.source ?? saved.source);
+    const fmt = chosen || e.entry?.format || null;
+    if (fmt) formats[e.name] = fmt;
+  }
+
+  // Capture current effective autoInclude / includeStd for this scope.
+  const effectiveAutoInclude = typeof entrySrc?.buildContext?.auto_include === "boolean"
+    ? entrySrc.buildContext.auto_include
+    : saved.autoInclude;
+  const effectiveIncludeStd = typeof entrySrc?.buildContext?.include_std === "boolean"
+    ? entrySrc.buildContext.include_std
+    : saved.standard;
+
+  return {
+    format3: true,
+    entries,
+    entry: activeArchiveEntry,
+    pool,
+    formats,
+    level: saved.level,
+    file: shownLogical && shownLogical !== activeArchiveEntry ? shownLogical : null,
+    paths: extraArchivePaths,
+    settings: { autoInclude: effectiveAutoInclude },
+    standard: effectiveIncludeStd,
+    name: stem(manifest.id || activeArchiveEntry),
+    hasOverrides: frozenOverrides.size > 0,
+    scope: {
+      mountId: mount.mountId,
+      kind,
+      isMounted,
+      manifest: JSON.parse(JSON.stringify(manifest)),
+      manifestBase: mount.base || "",
+      fileOrder: [...(mount.fileOrder || [])],
+      overrides: frozenOverrides,
+      wsToLogical,
+      loosePathToLogical,
+      pathDirRewrites,
+      extraArchivePaths,
+      originalOutline: saved.doc?.outline ?? null,
+      originalBindings: entrySrc?.buildContext?.bindings ?? [],
+      originalBuildContext: entrySrc?.buildContext ?? null,
+    },
+  };
+}
+
+/** Build, validate via Rust, and verify in memory a Format 3 single-scope offline ZIP archive. */
+async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides = false } = {}) {
+  const { scope } = contents;
+  const selectedSet = new Set(contents.entries.map((e) => e.name));
+  const files = [];
+  let totalSize = 0;
+  const limit = shell.projectLimits?.projectBytes;
+
+  for (const e of contents.entries) {
+    let bytes;
+    try {
+      bytes = await e.read();
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : `${e.name}: ${error}`);
+    }
+    totalSize += bytes.length;
+    if (limit && totalSize > limit) throw new Error(m("The project is too large to save in this viewer."));
+    const sha256 = await sha256Hex(bytes);
+    files.push({
+      path: e.name,
+      member: e.member,
+      bytes,
+      sha256,
+      size: bytes.length,
+      url: e.url,
+    });
+  }
+
+  const fileByPath = new Map(files.map((f) => [f.path, f]));
+  const mapTargetPath = (raw) => {
+    const clean = String(raw || "").replaceAll("\\", "/");
+    if (clean.startsWith("/session/")) return normalizeLogicalPath(clean.slice("/session/".length));
+    if (scope.wsToLogical.has(clean)) return scope.wsToLogical.get(clean);
+    if (scope.loosePathToLogical.has(clean)) return scope.loosePathToLogical.get(clean);
+    return normalizeLogicalPath(clean);
+  };
+
+  // Start from clean Format 3 serialization of the scope's manifest.
+  const baseJson = serializeManifestForJson(scope.manifest, {
+    fileOrder: scope.fileOrder,
+    includeOrder: false,
+    manifestBase: scope.manifestBase,
+  });
+
+  const remapPathList = (pathList) => {
+    if (!Array.isArray(pathList) || !pathList.length) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of pathList) {
+      const raw = typeof item === "string" ? item : item?.path;
+      if (typeof raw !== "string") continue;
+      const rewritten = scope.pathDirRewrites.get(raw) ?? raw;
+      if (!isArchiveSafeRelPath(rewritten)) continue;
+      const normalized = rewritten ? normalizeLogicalPath(rewritten) : "";
+      const key = JSON.stringify([normalized, Boolean(item?.subfolders), item?.for ?? null]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (typeof item === "string") {
+        out.push(normalized);
+      } else {
+        const entry = { path: normalized };
+        if (item.subfolders) entry.subfolders = true;
+        if (Array.isArray(item.for) && item.for.length) entry.for = item.for.slice();
+        out.push(entry);
+      }
+    }
+    return out;
+  };
+
+  const outManifest = {
+    format: 3,
+    kind: scope.kind,
+  };
+  if (baseJson.id) outManifest.id = baseJson.id;
+  if (baseJson.name) outManifest.name = baseJson.name;
+  if (baseJson.meta && Object.keys(baseJson.meta).length) outManifest.meta = baseJson.meta;
+
+  // Preserve ALL exported entries with the active shown entry first so reopening restores it immediately.
+  const exportedEntries = [contents.entry];
+  for (const ep of baseJson.entries || []) {
+    const norm = normalizeLogicalPath(ep);
+    if (selectedSet.has(norm) && !exportedEntries.includes(norm)) exportedEntries.push(norm);
+  }
+  outManifest.entries = exportedEntries;
+
+  if (Array.isArray(baseJson.leaves) && baseJson.leaves.length) outManifest.leaves = baseJson.leaves.slice();
+
+  const exportedPool = contents.pool.filter((p) => selectedSet.has(p));
+  if (exportedPool.length) outManifest.pool = exportedPool;
+
+  const combinedPaths = remapPathList([...(baseJson.paths || []), ...(contents.paths || [])]);
+  if (combinedPaths.length) outManifest.paths = combinedPaths;
+
+  const topRedirects = remapJsonRedirects(baseJson.redirects, mapTargetPath, selectedSet, "scope redirects");
+  if (topRedirects) outManifest.redirects = topRedirects;
+
+  // Build `files` map with `member`, `sha256`, `size`, informational `https://` `src`, and remapped rules.
+  const outFiles = {};
+  const orderedSelected = [
+    ...contents.entries.map((e) => e.name),
+  ];
+  for (const lp of orderedSelected) {
+    const f = fileByPath.get(lp);
+    const orig = baseJson.files?.[lp] ? { ...baseJson.files[lp] } : {};
+    delete orig.text;
+    delete orig.src;
+    delete orig.originUrl;
+    const entryOut = {
+      member: f.member,
+      ...(f.url && /^https:\/\//i.test(f.url) ? { src: f.url } : {}),
+      sha256: f.sha256,
+      size: f.size,
+    };
+    if (typeof orig.baseDir === "string" && isArchiveSafeRelPath(orig.baseDir)) {
+      entryOut.baseDir = orig.baseDir ? normalizeLogicalPath(orig.baseDir) : "";
+    }
+    const fmt = contents.formats[lp] || orig.format;
+    if (fmt) entryOut.format = fmt;
+    if (Array.isArray(orig.definitions)) entryOut.definitions = orig.definitions.slice();
+    if (orig.symbol) {
+      const sym = mapTargetPath(orig.symbol);
+      if (!sym || !selectedSet.has(sym)) {
+        throw new Error(`Cannot export: "${lp}" references symbol "${orig.symbol}", which is not selected.`);
+      }
+      entryOut.symbol = sym;
+    }
+    if (orig.label) entryOut.label = orig.label;
+    const entryPaths = remapPathList(orig.paths);
+    if (entryPaths.length) entryOut.paths = entryPaths;
+    const entryRedirects = remapJsonRedirects(orig.redirects, mapTargetPath, selectedSet, `"${lp}"`);
+    if (entryRedirects) entryOut.redirects = entryRedirects;
+    outFiles[lp] = entryOut;
+  }
+
+  // Optionally bake active session temporary overrides into the exported manifest.
+  if (includeOverrides && scope.overrides?.size) {
+    for (const [callerKey, table] of scope.overrides.entries()) {
+      const callerLp = mapTargetPath(callerKey);
+      if (!callerLp || !Object.hasOwn(outFiles, callerLp)) continue;
+      const merged = mergeOverridesIntoJsonRedirects(
+        outFiles[callerLp].redirects,
+        table,
+        mapTargetPath,
+        selectedSet,
+        `"${callerLp}"`,
+      );
+      if (merged) outFiles[callerLp].redirects = merged;
+    }
+  }
+
+  outManifest.files = outFiles;
+  const actualKeyOrder = Object.keys(outFiles);
+  if (orderedSelected.some((k, i) => actualKeyOrder[i] !== k) || Array.isArray(baseJson.order)) {
+    outManifest.order = orderedSelected.slice();
+  }
+
+  const outConfig = {};
+  if (contents.file && selectedSet.has(contents.file)) outConfig.file = contents.file;
+  if (contents.level) outConfig.level = contents.level;
+  outConfig.autoInclude = Boolean(contents.settings.autoInclude);
+  outConfig.includeStd = Boolean(contents.standard);
+  if (writeDisplay) {
+    const disp = currentDisplay();
+    if (disp && Object.keys(disp).length) outConfig.display = disp;
+  }
+  outManifest.config = outConfig;
+
+  // Validate the generated Format 3 archive manifest through the single-authority Rust engine.
+  const jsonText = `${JSON.stringify(outManifest, null, 2)}\n`;
+  const parsedArchive = await parseManifestViaRust({ input: jsonText, origin: "archive", archiveId: 0 });
+
+  // Pre-export in-memory reopen verification on the final archive bytes!
+  if (shell.projectOutline) {
+    const verifyStore = createMountStore();
+    const verifyMount = verifyStore.mountLibrary({
+      manifest: parsedArchive,
+      origin: "archive",
+      base: "",
+      archiveId: 0,
+    });
+    const verifyCompiled = await verifyStore.compileBuildContext(verifyMount.mountId, contents.entry, {
+      globalPaths: [],
+      autoIncludeDefault: outConfig.autoInclude,
+      includeStdDefault: outConfig.includeStd,
+    });
+    const archiveTexts = {};
+    for (const f of files) {
+      archiveTexts[workspacePathOf(verifyMount, f.path)] = archiveText(f.bytes);
+    }
+    const verifyEntryWs = workspacePathOf(verifyMount, contents.entry);
+    const afterOutline = await shell.projectOutline({
+      entry: verifyEntryWs,
+      files: archiveTexts,
+      pool: verifyCompiled.buildContext.pool,
+      formats: verifyCompiled.formats,
+      buildContext: { ...verifyCompiled.buildContext, files: archiveTexts },
+    }, {
+      autoInclude: verifyCompiled.buildContext.auto_include,
+      includeStd: verifyCompiled.buildContext.include_std,
+    });
+
+    const afterNameOf = (f) => {
+      const full = canonical(sourcePath(afterOutline, f));
+      return logicalPathFromWorkspace(verifyMount, full) ?? full;
+    };
+    const mapAfterPath = (p) => logicalPathFromWorkspace(verifyMount, canonical(p)) ?? canonical(p);
+
+    const checkOutlineComplete = (entryLabel, outlineObj, buildCtx) => {
+      const errDiag = (outlineObj.diagnostics || []).find((d) => d.severity === "error");
+      if (errDiag) {
+        throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" failed verification (${errDiag.message}).`);
+      }
+      const missing = unexplainedOutlineMissing(outlineObj, buildCtx);
+      if (missing.length > 0) {
+        throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" is missing required file "${mapAfterPath(missing[0])}".`);
+      }
+    };
+
+    if (includeOverrides || !(scope.overrides?.size > 0)) {
+      // Compare against the captured live outline, redirect rules, and bindings (exact match including overrides).
+      if (scope.originalOutline) {
+        const beforeNameOf = (f, i) => {
+          if (!i) return contents.entry;
+          const full = canonical(sourcePath(scope.originalOutline, f));
+          return scope.wsToLogical.get(full) ?? full;
+        };
+        const mapBeforePath = (p) => {
+          const full = canonical(p);
+          return scope.wsToLogical.get(full) ?? full;
+        };
+        verifyFormat3Reading({
+          beforeOutline: scope.originalOutline,
+          afterOutline,
+          beforeNameOf,
+          afterNameOf,
+          expectedBindings: scope.originalBindings,
+          actualBindings: verifyCompiled.buildContext.bindings,
+          expectedIncludeRedirects: scope.originalBuildContext?.include_redirects ?? null,
+          actualIncludeRedirects: scope.originalBuildContext ? verifyCompiled.buildContext.include_redirects : null,
+          expectedPackageRedirects: scope.originalBuildContext?.package_redirects ?? null,
+          actualPackageRedirects: scope.originalBuildContext ? verifyCompiled.buildContext.package_redirects : null,
+          afterBuildContext: verifyCompiled.buildContext,
+          mapBeforePath,
+          mapAfterPath,
+        });
+      } else {
+        checkOutlineComplete(contents.entry, afterOutline, verifyCompiled.buildContext);
+      }
+    } else {
+      // User opted NOT to include session overrides: verify the un-overridden archive cleanly
+      // matches the base scope compiled without session overrides (with zero errors or missing files).
+      const baseStore = createMountStore();
+      const baseMount = baseStore.mountLibrary({
+        manifest: scope.manifest,
+        origin: "archive",
+        base: "",
+        archiveId: 0,
+      });
+      if (Object.hasOwn(scope.manifest.files || {}, contents.entry)) {
+        const baseCompiled = await baseStore.compileBuildContext(baseMount.mountId, contents.entry, {
+          globalPaths: [],
+          autoIncludeDefault: outConfig.autoInclude,
+          includeStdDefault: outConfig.includeStd,
+        });
+        const baseTexts = {};
+        for (const f of files) {
+          baseTexts[workspacePathOf(baseMount, f.path)] = archiveText(f.bytes);
+        }
+        const baseEntryWs = workspacePathOf(baseMount, contents.entry);
+        const beforeOutline = await shell.projectOutline({
+          entry: baseEntryWs,
+          files: baseTexts,
+          pool: baseCompiled.buildContext.pool,
+          formats: baseCompiled.formats,
+          buildContext: { ...baseCompiled.buildContext, files: baseTexts },
+        }, {
+          autoInclude: baseCompiled.buildContext.auto_include,
+          includeStd: baseCompiled.buildContext.include_std,
+        });
+        const beforeNameOf = (f) => {
+          const full = canonical(sourcePath(beforeOutline, f));
+          return logicalPathFromWorkspace(baseMount, full) ?? full;
+        };
+        const mapBeforePath = (p) => logicalPathFromWorkspace(baseMount, canonical(p)) ?? canonical(p);
+        verifyFormat3Reading({
+          beforeOutline,
+          afterOutline,
+          beforeNameOf,
+          afterNameOf,
+          expectedBindings: baseCompiled.buildContext.bindings,
+          actualBindings: verifyCompiled.buildContext.bindings,
+          expectedIncludeRedirects: baseCompiled.buildContext.include_redirects,
+          actualIncludeRedirects: verifyCompiled.buildContext.include_redirects,
+          expectedPackageRedirects: baseCompiled.buildContext.package_redirects,
+          actualPackageRedirects: verifyCompiled.buildContext.package_redirects,
+          afterBuildContext: verifyCompiled.buildContext,
+          mapBeforePath,
+          mapAfterPath,
+        });
+      } else {
+        checkOutlineComplete(contents.entry, afterOutline, verifyCompiled.buildContext);
+      }
+    }
+
+    // Full offline guard across EVERY exported entry in `outManifest.entries` (not just the active entry).
+    const secondaryEntries = (outManifest.entries || []).filter((ep) => ep !== contents.entry);
+    for (const secEntry of secondaryEntries) {
+      const secCompiled = await verifyStore.compileBuildContext(verifyMount.mountId, secEntry, {
+        globalPaths: [],
+        autoIncludeDefault: outConfig.autoInclude,
+        includeStdDefault: outConfig.includeStd,
+      });
+      const secEntryWs = workspacePathOf(verifyMount, secEntry);
+      const secOutline = await shell.projectOutline({
+        entry: secEntryWs,
+        files: archiveTexts,
+        pool: secCompiled.buildContext.pool,
+        formats: secCompiled.formats,
+        buildContext: { ...secCompiled.buildContext, files: archiveTexts },
+      }, {
+        autoInclude: secCompiled.buildContext.auto_include,
+        includeStd: secCompiled.buildContext.include_std,
+      });
+      checkOutlineComplete(secEntry, secOutline, secCompiled.buildContext);
+    }
+  }
+
+  return { name: contents.name, files, manifest: outManifest };
+}
+
+function sanitizeLocalSegment(seg) {
+  return seg.startsWith(".") ? `_dot_${seg.slice(1) || "hidden"}` : seg;
+}
+
+/**
+ * Map verified archive member paths onto Rust-valid non-hidden local disk relative paths
+ * (so legal logical paths like `.packages/foo.rnl` extract safely without touching hidden
+ * segments on disk while keeping their original logical path inside `manifest.files`).
+ */
+function mapArchiveMembersToSafeLocalPaths(memberByLp) {
+  const diskRelByLp = new Map();
+  const usedLower = new Set();
+  const dirPrefixMap = new Map();
+
+  const makeUnique = (candidate) => {
+    const clean = normalizeLogicalPath(candidate);
+    if (!usedLower.has(clean.toLowerCase())) {
+      usedLower.add(clean.toLowerCase());
+      return clean;
+    }
+    const slash = clean.lastIndexOf("/");
+    const dot = clean.lastIndexOf(".") > slash ? clean.lastIndexOf(".") : clean.length;
+    for (let n = 2; ; n++) {
+      const next = `${clean.slice(0, dot)}-${n}${clean.slice(dot)}`;
+      if (!usedLower.has(next.toLowerCase())) {
+        usedLower.add(next.toLowerCase());
+        return next;
+      }
+    }
+  };
+
+  for (const [lp, rawMember] of memberByLp.entries()) {
+    const member = normalizeLogicalPath(rawMember || lp);
+    const segs = member.split("/");
+    if (!segs.some((s) => s.startsWith("."))) {
+      diskRelByLp.set(lp, makeUnique(member));
+      continue;
+    }
+    const safeSegs = segs.map(sanitizeLocalSegment);
+    for (let i = 1; i < segs.length; i++) {
+      const origDir = segs.slice(0, i).join("/");
+      const safeDir = safeSegs.slice(0, i).join("/");
+      if (origDir !== safeDir && !dirPrefixMap.has(origDir)) {
+        dirPrefixMap.set(origDir, safeDir);
+      }
+    }
+    diskRelByLp.set(lp, makeUnique(safeSegs.join("/")));
+  }
+
+  const mapDirPath = (rawDir) => {
+    if (typeof rawDir !== "string") return rawDir;
+    const trimmed = rawDir.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+    if (!trimmed || trimmed === ".") return rawDir;
+    if (dirPrefixMap.has(trimmed)) return dirPrefixMap.get(trimmed);
+    const parts = trimmed.split("/");
+    if (!parts.some((s) => s.startsWith("."))) return rawDir;
+    return parts.map(sanitizeLocalSegment).join("/");
+  };
+
+  return { diskRelByLp, mapDirPath };
+}
+
+function remapLocalPathEntries(list, mapDirPath) {
+  if (!Array.isArray(list)) return list;
+  return list.map((item) => {
+    if (typeof item === "string") return mapDirPath(item);
+    if (item && typeof item === "object" && typeof item.path === "string") {
+      return { ...item, path: mapDirPath(item.path) };
+    }
+    return item;
+  });
+}
+
+/**
+ * Build an editable local Format 3 manifest JSON for Desktop/Local extraction.
+ * Always writes explicit `entry.src = diskRel` for every file so Rust merge's `replaces_physical`
+ * triggers unconditionally and never inherits an earlier project's physical source.
+ */
+function localEditableManifestFromArchive(rawJson, diskRelByLp, mapDirPath = (p) => p) {
+  const out = JSON.parse(JSON.stringify(rawJson));
+  if (Array.isArray(out.paths)) out.paths = remapLocalPathEntries(out.paths, mapDirPath);
+  if (out.files && typeof out.files === "object") {
+    for (const [lp, entry] of Object.entries(out.files)) {
+      if (!entry || typeof entry !== "object") continue;
+      delete entry.member;
+      delete entry.sha256;
+      delete entry.size;
+      delete entry.src;
+      delete entry.originUrl;
+      const norm = normalizeLogicalPath(lp);
+      const diskRel = diskRelByLp.get(norm) ?? norm;
+      entry.src = diskRel;
+      if (typeof entry.baseDir === "string" && entry.baseDir) entry.baseDir = mapDirPath(entry.baseDir);
+      if (Array.isArray(entry.paths)) entry.paths = remapLocalPathEntries(entry.paths, mapDirPath);
+    }
+  }
+  return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/** Ensure every archive file entry explicitly declares `member` so Web session merges always trigger `replaces_physical`. */
+function archiveManifestWithExplicitMembers(rawJson, memberByLp) {
+  const out = JSON.parse(JSON.stringify(rawJson));
+  if (out.files && typeof out.files === "object") {
+    for (const [lp, entry] of Object.entries(out.files)) {
+      if (!entry || typeof entry !== "object") continue;
+      const norm = normalizeLogicalPath(lp);
+      const member = memberByLp.get(norm);
+      if (member) entry.member = member;
+    }
+  }
+  return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/**
+ * Transactionally clear the existing Session (leaves, metadata, trust, layers, files, and
+ * Session overrides) while preserving all mounted L2 libraries and their overrides, then load
+ * the incoming Session archive cleanly with full rollback on error.
+ */
+async function replaceSessionWithArchiveLayer(mergeOpts) {
+  const prevSnap = mountStore.snapshot();
+  const cleanSnap = mountStore.snapshot();
+  cleanSnap.session = createMountStore().snapshot().session;
+  cleanSnap.overrides.delete(SESSION_MOUNT_ID);
+  mountStore.restore(cleanSnap);
+  try {
+    return await mountStore.mergeSessionLayer({
+      ...mergeOpts,
+      mergeManifests: mergeManifestsViaRust,
+    });
+  } catch (err) {
+    mountStore.restore(prevSnap);
+    throw err;
+  }
+}
+
+/** Open a Format 3 ZIP archive (in-memory offline archive on Web; extracted editable local working copy on Desktop/Local). */
+async function openFormat3Project(picked, archive, rawManifestText, json, limits) {
+  const declaredTotal = Object.values(json.files || {}).reduce(
+    (sum, f) => sum + (f && typeof f === "object" ? (Number(f.size) || 0) : 0),
+    0,
+  );
+  if (limits?.projectBytes && declaredTotal > limits.projectBytes) {
+    const mb = (bytes) => Math.ceil(bytes / (1024 * 1024));
+    throw new Error(m`The project holds ${mb(declaredTotal)} MB, more than this page opens (${mb(limits.projectBytes)} MB). Open it in the desktop viewer.`);
+  }
+  const archiveId = ++nextProjectArchiveId;
+  const parsedArchive = await parseManifestViaRust({ input: rawManifestText, origin: "archive", archiveId });
+
+  // Strictly verify every archive member exists and matches its declared byte size and SHA-256 BEFORE extracting or mounting.
+  const memberBytes = new Map();
+  const memberByLp = new Map();
+  let actualTotal = 0;
+  for (const [lp, entry] of Object.entries(parsedArchive.files || {})) {
+    const member = entry.anchored_source?.member ?? entry.source?.member ?? lp;
+    const zipped = archive.get(member);
+    if (!zipped) throw new Error(m`${member} is missing or has a different size in the archive.`);
+    if (typeof entry.size === "number" && zipped.size !== entry.size) {
+      throw new Error(m`${member} is missing or has a different size in the archive.`);
+    }
+    const bytes = await zipped.read();
+    actualTotal += bytes.byteLength;
+    if (limits?.projectBytes && actualTotal > limits.projectBytes) {
+      const mb = (bytes) => Math.ceil(bytes / (1024 * 1024));
+      throw new Error(m`The project holds ${mb(actualTotal)} MB, more than this page opens (${mb(limits.projectBytes)} MB). Open it in the desktop viewer.`);
+    }
+    await verifyIntegrity(bytes, entry.sha256, entry.size, member);
+    memberBytes.set(lp, bytes);
+    memberByLp.set(lp, member);
+  }
+
+  const primaryEntry = parsedArchive.entries?.[0] ?? Object.keys(parsedArchive.files || {})[0];
+  if (!primaryEntry) throw new Error("The project manifest has no entry file.");
+  const kind = parsedArchive.kind || "session";
+
+  // Pre-compute non-hidden safe local paths and pre-validate BEFORE prompting or writing any file on Desktop/Local.
+  let localPlan = null;
+  if (shell.platform === "desktop") {
+    const { diskRelByLp, mapDirPath } = mapArchiveMembersToSafeLocalPaths(memberByLp);
+    const localText = localEditableManifestFromArchive(json, diskRelByLp, mapDirPath);
+    await parseManifestViaRust({ input: localText, origin: "local", base: "/preflight" });
+    localPlan = { diskRelByLp, localText };
+  }
+
+  if (!(await confirmLeave(m("open a project")))) return;
+
+  let mounted;
+  let oneShotConfig = null;
+  let effectiveManifest = parsedArchive;
+
+  if (shell.platform === "desktop") {
+    const { diskRelByLp, localText } = localPlan;
+    // Pass the exact resolved disk paths as a separate 4th argument (never via untrusted manifest JSON fields).
+    const extractPaths = [...diskRelByLp.values()];
+    const root = await shell.projectRoot(picked, json, archive, extractPaths);
+    if (!root) return;
+    const rootBase = root.replace(/\/+$/, "");
+
+    // Validate the final local manifest against `rootBase` BEFORE writing a single byte.
+    const localParsed = await parseManifestViaRust({ input: localText, origin: "local", base: rootBase });
+
+    const bytesMap = {};
+    for (const [lp, bytes] of memberBytes.entries()) {
+      bytesMap[root + diskRelByLp.get(lp)] = bytes;
+    }
+    const extracted = await shell.projectSource({
+      entry: root + diskRelByLp.get(primaryEntry),
+      bytes: bytesMap,
+      pool: (parsedArchive.pool || []).filter((lp) => diskRelByLp.has(lp)).map((lp) => root + diskRelByLp.get(lp)),
+    }, picked);
+    const sourceFor = extracted?.sourceFor
+      ?? (shell.sourceForPath && extracted?.source ? (p) => shell.sourceForPath(extracted.source, p) : null);
+    if (kind === "library") {
+      effectiveManifest = localParsed;
+      mounted = mountStore.mountLibrary({
+        manifest: localParsed,
+        rawJson: localText,
+        origin: "local",
+        base: rootBase,
+        name: picked.name,
+        sourceFor,
+      });
+    } else {
+      const res = await replaceSessionWithArchiveLayer({
+        input: localText,
+        origin: "local",
+        base: rootBase,
+        sourceFor,
+      });
+      mounted = res.mount;
+      effectiveManifest = res.manifest;
+      oneShotConfig = res.oneShotConfig;
+    }
+  } else {
+    // Web: keep archive strictly in memory with `offline-archive` isolation (never fetches remote URLs or local disk).
+    const readers = new Map([...memberBytes.entries()].map(([lp, bytes]) => [lp, () => bytes]));
+    const explicitArchiveText = archiveManifestWithExplicitMembers(json, memberByLp);
+    if (kind === "library") {
+      mounted = mountStore.mountLibrary({
+        manifest: parsedArchive,
+        rawJson: explicitArchiveText,
+        origin: "archive",
+        base: "",
+        archiveId,
+        name: picked.name,
+        readers,
+      });
+    } else {
+      const res = await replaceSessionWithArchiveLayer({
+        input: explicitArchiveText,
+        origin: "archive",
+        base: "",
+        archiveId,
+        readers,
+      });
+      mounted = res.mount;
+      effectiveManifest = res.manifest;
+      oneShotConfig = res.oneShotConfig;
+    }
+  }
+
+  setSidebar(true);
+  setPane("files");
+  const opened = await openMountEntry(mounted.mountId, primaryEntry, {
+    confirmed: true,
+    navigateLocation: kind === "library",
+    promptDisplay: kind === "library",
+    configOverride: kind === "session" ? oneShotConfig : null,
+  });
+
+  if (kind === "session") {
+    mountStore.consumeSessionOneShotConfig();
+    if (opened && oneShotConfig) {
+      const targetFile = oneShotConfig.file ? workspacePathOf(mounted, normalizeLogicalPath(oneShotConfig.file)) : null;
+      if (oneShotConfig.level || targetFile) {
+        await showLevel(oneShotConfig.level || "(top)", targetFile);
+      }
+      if (oneShotConfig.display && Object.keys(oneShotConfig.display).length) {
+        const wsPaths = new Set(Object.keys(effectiveManifest.files || {}).map((lp) => workspacePathOf(mounted, lp)));
+        await offerDisplay(oneShotConfig.display, picked.name, oneShotConfig.display_ignored || [], (p) => wsPaths.has(p));
+      }
+    }
+  }
+}
 
 async function bytesOf(value) {
   if (value == null) throw new Error("The file could not be read.");
@@ -132,6 +1650,11 @@ function stillCurrent(saved) {
 
 async function draftContents() {
   const saved = captureProject();
+  const f3Scope = activeFormat3Scope(saved);
+  if (f3Scope) {
+    if (saved.texts.size || (shell.reader && !saved.doc?.outline)) await readDraft(saved);
+    return format3DraftContents(saved, f3Scope);
+  }
   const original = { ...saved };
   if (saved.texts.size || (shell.reader && !saved.doc?.outline)) await readDraft(saved);
   const unit = unitOf(saved.source) ?? unitOf(saved.sourceOwner);
@@ -396,8 +1919,11 @@ export async function saveProject() {
   busy = true;
   let preparing = false;
   try {
-    const contents = await reviewProject(await draftContents(), {
-      title, action: shell.platform === "web" ? tr("Download") : tr("Save"), ...displayBox(), prepare: prepareArchive,
+    const draft = await draftContents();
+    const extraRows = draft.format3 && draft.hasOverrides ? [overrideBox()] : [];
+    const prepare = draft.format3 ? prepareFormat3Archive : prepareArchive;
+    const contents = await reviewProject(draft, {
+      title, action: shell.platform === "web" ? tr("Download") : tr("Save"), ...displayBox(), extraRows, prepare,
     });
     if (!contents) return;
     const saved = await shell.saveProject(`${contents.name}.zip`, async () => {
@@ -430,9 +1956,16 @@ export async function openProject() {
     if (!listed) throw new Error(m`${picked.name} is not a project: it has no ${PROJECT_MANIFEST}.`);
     const limits = shell.projectLimits;
     if (limits?.projectBytes && listed.size > limits.projectBytes) throw new Error(m`${PROJECT_MANIFEST} is too large.`);
+    let rawManifestText;
     let json;
-    try { json = JSON.parse(new TextDecoder().decode(await listed.read())); }
-    catch { throw new Error(m`${PROJECT_MANIFEST} is not JSON.`); }
+    try {
+      rawManifestText = new TextDecoder().decode(await listed.read());
+      json = JSON.parse(rawManifestText);
+    } catch { throw new Error(m`${PROJECT_MANIFEST} is not JSON.`); }
+    if (json && typeof json === "object" && json.format === 3) {
+      await openFormat3Project(picked, archive, rawManifestText, json, limits);
+      return;
+    }
     const size = Array.isArray(json.files) ? json.files.reduce((sum, file) => sum + (Number(file?.size) || 0), 0) : 0;
     if (limits?.projectBytes && size > limits.projectBytes) {
       const mb = (bytes) => Math.ceil(bytes / (1024 * 1024));

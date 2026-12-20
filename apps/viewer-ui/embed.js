@@ -106,8 +106,9 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     resetBuffers(built);
     adoptSource(source);
     showBuilt(built, false);
-    // the address's level first; else the manifest's; "(top)" keeps the entry's top level even when empty
-    const wanted = (initial && params.get("level")) || source.external?.level;
+    // the address's level first, then message.level, then the manifest's; "(top)" keeps the entry's top level even when empty
+    const wanted = (initial && params.get("level")) || (typeof message.level === "string" ? message.level : null)
+      || source.external?.level || source.manifestLevel;
     if (wanted) await level(wanted, signal);
     if (!isCurrent()) return;
     // A short embed fits visible ink, so its first view needs the drawing's actual font metrics.
@@ -119,12 +120,18 @@ async function open(source, packages, isCurrent, initial, message, signal) {
     fit();
     await nextPaint();
     if (!isCurrent()) return;
-    if (url !== null || manifest !== null) {
+    // Inline manifest objects must never generate an "Open in RNL Viewer" link.
+    if (typeof url === "string" || typeof manifest === "string") {
       const full = new URL(location.href);
       full.searchParams.delete("embed");
       full.searchParams.delete("minimal");
-      full.searchParams.delete(url !== null ? "manifest" : "url");
-      full.searchParams.set(url !== null ? "url" : "manifest", url ?? manifest);
+      full.searchParams.delete(typeof url === "string" ? "manifest" : "url");
+      full.searchParams.set(typeof url === "string" ? "url" : "manifest", typeof url === "string" ? url : manifest);
+      if (typeof manifest === "string" && typeof message.entry === "string" && message.entry.trim()) {
+        full.searchParams.set("entry", message.entry);
+      } else {
+        full.searchParams.delete("entry");
+      }
       link.href = full.href;
       link.hidden = false;
     }
@@ -232,7 +239,11 @@ export async function startEmbed() {
         }
     } });
     if (params.has("url")) void api.open({ url: params.get("url") }, true);
-    else if (params.has("manifest")) void api.open({ manifest: params.get("manifest") }, true);
+    else if (params.has("manifest")) {
+      const msg = { manifest: params.get("manifest") };
+      if (params.has("entry")) msg.entry = params.get("entry");
+      void api.open(msg, true);
+    }
   } catch (reason) {
     error(reason);
     // Initialization can fail before the shared API has announced readiness.
