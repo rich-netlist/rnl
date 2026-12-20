@@ -136,6 +136,13 @@ fn check_confine(confine: Option<&Path>, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// Physical parents must preserve the platform root. Normalizing a logical
+// name would turn a Windows drive root into a drive-relative path.
+fn local_options(path: &Path) -> ParseOptions {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    ParseOptions::local_user(absolute.parent().map(path_str).unwrap_or_default())
+}
+
 /// Load and merge all `--manifest` specs into a unified [`LoadedManifest`].
 pub(crate) fn load_manifests(params: &LoadParams<'_>) -> Result<LoadedManifest, Said> {
     let confine_root = match params.confine {
@@ -189,9 +196,7 @@ pub(crate) fn load_manifests(params: &LoadParams<'_>) -> Result<LoadedManifest, 
                 (text, opts)
             } else {
                 let text = decode(&bytes);
-                let abs = std::path::absolute(&path).unwrap_or(path);
-                let dir = abs.parent().map(path_str).map(|s| normalize(&s)).unwrap_or_default();
-                let mut opts = ParseOptions::local_user(dir);
+                let mut opts = local_options(&path);
                 opts.allow_loopback_http = allow_loopback_parse;
                 (text, opts)
             }
@@ -1659,4 +1664,21 @@ impl OutputPlan {
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn patch_at_a_drive_root_keeps_its_physical_anchor() {
+    let base =
+        parse_manifest_str(r#"{"format":3,"files":{"top.sp":{}}}"#, &ParseOptions::local_user("C:/old")).unwrap();
+    let opts = local_options(Path::new("D:/patch.json"));
+    let patch = serde_json::json!({"format":3,"files":{"top.sp":{"baseDir":""}}});
+    let merged = merge_patch_value(&base, &patch, &opts).unwrap();
+    let mut origins = Origins::default();
+    origins.record(&merged, &patch, &opts);
+    assert_eq!(origins.bases["top.sp"], "");
+    let dir = merged.files.get("top.sp").unwrap().base_dir.as_deref().unwrap();
+    assert_eq!(dir, "D:/");
+    assert!(Path::new(dir).is_absolute());
+    assert_eq!(join(dir, "dep.sp"), "D:/dep.sp");
 }

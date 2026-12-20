@@ -1553,3 +1553,87 @@ fn a_name_first_requested_inside_a_loaded_unit_can_fall_back() {
     assert_eq!(doc["files"][2]["path"], "pool/b.sp", "{}", doc["diagnostics"]);
     assert!(!doc["diagnostics"].to_string().contains("RNL9400"));
 }
+
+#[test]
+fn a_disproved_hint_in_the_same_tier_does_not_make_a_nested_request_ambiguous() {
+    let dir = scratch("same-tier");
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{"top.sp":{"text":"* top\nX1 p n A\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".subckt A p n\nX2 p n b\n.ends\n","definitions":["A","B"]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "first/a.sp", "pool/b.sp"], "{}", doc["diagnostics"]);
+    let diagnostics = doc["diagnostics"].to_string();
+    assert!(!diagnostics.contains("RNL8701") && !diagnostics.contains("RNL9400"), "{diagnostics}");
+}
+
+#[test]
+fn the_last_global_definition_does_not_disqualify_the_file_defining_the_requested_name() {
+    let dir = scratch("file-definitions");
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{"top.sp":{"text":"* top\nX1 p n A\nX2 p n B\n.end\n","paths":[{"path":"first"}]},
+                "first/good.sp":{"text":".subckt a p n\n.ends\n","definitions":["A"]},
+                "first/wrong.sp":{"text":".subckt A p n\n.ends\n","definitions":["B"]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "first/good.sp", "pool/b.sp"], "{}", doc["diagnostics"]);
+    let diagnostics = doc["diagnostics"].to_string();
+    assert!(!diagnostics.contains("wrong.sp") && !diagnostics.contains("RNL9400"), "{diagnostics}");
+}
+
+#[test]
+fn catalog_validates_the_effective_format_after_overrides() {
+    let dir = scratch("unknown-catalog-format");
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"files":{"part.rnl":{"format":"unknown","text":"* empty\n"}}
+        }),
+    );
+    let (code, _, err) = rnl(&["catalog", "--manifest", &mf]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("unknown format") && err.contains("part.rnl"), "{err}");
+    let (code, _, err) = rnl(&["catalog", "--manifest", &mf, "--format", "part.rnl=text"]);
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn catalog_matches_absolute_and_relative_paths_under_the_working_directory() {
+    let dir = std::path::absolute(scratch("catalog-cwd")).unwrap();
+    let file = write_file(
+        &dir,
+        "pkgs/test.rnl",
+        "@RNL(type=\"header\") { @VERSION(\"0.4\"); @PACKAGE(name=\"cwd-item\", version=\"1.0\") }\n\
+         @RNL { $item = @DEFINE-STYLE(linecolor=\"#0000ff\") {} }\n",
+    );
+    let run = |directory: &str, exclude: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rnl"));
+        cmd.current_dir(&dir).args(["catalog", "--package-dir", directory, "--package", "cwd-item"]);
+        if let Some(path) = exclude {
+            cmd.arg("--format").arg(format!("{path}=text"));
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().contains("cwd-item")
+    };
+    for directory in [path_str(&dir.join("pkgs")), "pkgs".into()] {
+        assert!(run(&directory, None));
+        assert!(!run(&directory, Some(&path_str(&file))));
+        assert!(!run(&directory, Some("pkgs/test.rnl")));
+    }
+}

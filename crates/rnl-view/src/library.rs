@@ -383,6 +383,42 @@ struct Demand {
     by_file: Vec<Vec<LibraryDefinition>>,
 }
 
+/// The global subcircuit table can hide an earlier definition of the same
+/// name. Keep the actual declarations by source for checking catalog hints.
+#[derive(Default)]
+struct FileDefinitions<'a> {
+    complete: bool,
+    names: HashMap<String, Vec<(&'a str, bool)>>,
+}
+
+fn definitions_by_file<'a>(doc: &'a HostDocument, files: &dyn Provider) -> HashMap<String, FileDefinitions<'a>> {
+    let mut read = HashMap::<String, FileDefinitions<'a>>::new();
+    for level in &doc.levels {
+        let source = files.path_key(&normalize(&level.path));
+        let file = read.entry(source).or_default();
+        match level.kind {
+            LevelKind::File => file.complete |= level.section.is_none(),
+            LevelKind::Subckt => file
+                .names
+                .entry(level.name.to_ascii_lowercase())
+                .or_default()
+                .push((&level.name, doc.rules(&level.file).case_sensitive)),
+            LevelKind::Package => {}
+        }
+    }
+    read
+}
+
+impl FileDefinitions<'_> {
+    /// A section alone cannot disprove a claim about the whole file.
+    fn disproves(&self, name: &str, case_sensitive: bool) -> bool {
+        self.complete
+            && !self.names.get(&name.to_ascii_lowercase()).is_some_and(|defs| {
+                defs.iter().any(|&(written, sensitive)| !case_sensitive || !sensitive || written == name)
+            })
+    }
+}
+
 /// First resolve normal includes. Add uniquely indexed library files until no new dependency can
 /// be resolved. Each pass uses the host reader, so model cards, relative includes and line numbers
 /// retain their normal meaning. Discard intermediate diagnostics; only the final reading is shown.
@@ -408,21 +444,30 @@ pub(crate) fn resolve(
     let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
     let mut stale_rejected: HashMap<(bool, String), HashSet<String>> = HashMap::new();
     let main_norm = normalize(path);
-    let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
-        index
-            .candidate_groups(from, name, case)
-            .into_iter()
-            .find_map(|mut group| {
-                if let Some(paths) = rejected {
-                    group.retain(|d| !paths.contains(&d.path));
-                }
-                (!group.is_empty()).then_some(group)
-            })
-            .unwrap_or_default()
-    };
     loop {
         let mut parsed = Sink::new();
         let mut doc = reader(&extra, &mut parsed)?;
+        let read = std::cell::OnceCell::new();
+        let disproved = |source: &str, name: &str, case: bool| {
+            read.get_or_init(|| definitions_by_file(&doc, files)).get(source).is_some_and(|f| f.disproves(name, case))
+        };
+        let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
+            index
+                .candidate_groups(from, name, case)
+                .into_iter()
+                .find_map(|mut group| {
+                    // Filter before choosing a tier or comparing different callers.
+                    group.retain(|d| {
+                        if d.line != 0 {
+                            return true;
+                        }
+                        let source = files.path_key(&normalize(&d.path));
+                        !rejected.is_some_and(|paths| paths.contains(&source)) && !disproved(&source, name, case)
+                    });
+                    (!group.is_empty()).then_some(group)
+                })
+                .unwrap_or_default()
+        };
 
         // Verify each promised name against the file that claimed it. A
         // definition in another file cannot validate this catalog entry.
@@ -431,22 +476,19 @@ pub(crate) fn resolve(
             if !extra.contains(path) {
                 return false;
             }
-            let source = files.path_key(path);
-            if !doc.levels.iter().any(|lv| files.path_key(&normalize(&lv.path)) == source) {
-                return true;
-            }
+            let source = files.path_key(&normalize(path));
             models.retain(|(case, name)| {
-                let resolved = doc.subckt_for(name, *case);
-                if resolved.is_some_and(|id| files.path_key(&normalize(&doc.levels[id].path)) == source) {
+                if !disproved(&source, name, *case) {
                     return true;
                 }
                 let key = (*case, if *case { name.clone() } else { name.to_lowercase() });
-                stale_rejected.entry(key.clone()).or_default().insert(path.clone());
+                stale_rejected.entry(key.clone()).or_default().insert(source.clone());
                 if approved_for.get(&key) == Some(path) {
                     approved_for.remove(&key);
                     attempted.remove(&key);
                 }
-                if resolved.is_some() {
+                // Do not credit this file when another one supplied the name.
+                if !doc.subckt_candidates(name, *case).is_empty() {
                     automatic.retain(|(m, _, _)| m != name);
                 }
                 false
@@ -577,7 +619,6 @@ pub(crate) fn resolve(
             }
         }
 
-        let mut retry = false;
         let mut next = Vec::new();
         let mut approved = HashSet::new();
         let mut reserved: HashMap<String, LibraryDefinition> = HashMap::new();
@@ -638,14 +679,6 @@ pub(crate) fn resolve(
                 conflicts.push((model, codes::VIEW_AUTOINCLUDE_AMBIGUOUS, Severity::Warning, message, loc, candidates));
             } else if let Some(def) = candidates.first() {
                 if extra.contains(&def.path) || main_norm == def.path {
-                    // A new dependency can first appear inside a file already
-                    // loaded for another name. This unresolved name was not
-                    // among the requests verified at the start of the pass.
-                    if def.line == 0 && doc.levels.iter().any(|lv| normalize(&lv.path) == def.path) {
-                        stale_rejected.entry(group_key.clone()).or_default().insert(def.path.clone());
-                        attempted.remove(&group_key);
-                        retry = true;
-                    }
                     continue;
                 }
                 // A library can define thousands of missing masters. Validate its complete
@@ -716,7 +749,7 @@ pub(crate) fn resolve(
                 }
             }
         }
-        if retry || !next.is_empty() {
+        if !next.is_empty() {
             extra.extend(next);
             continue;
         }

@@ -714,6 +714,19 @@ fn parse_args() -> Result<Args, Said> {
     };
     let formats = if request || !manifests.is_empty() {
         formats
+    } else if command == "catalog" {
+        // Without an entry file there is no reference directory. Use the
+        // same absolute spelling for directory listings and format keys.
+        for dir in &mut package_dirs {
+            *dir = std::path::absolute(&*dir).map_err(io)?;
+        }
+        formats
+            .into_iter()
+            .map(|(path, name)| {
+                let absolute = std::path::absolute(path).map_err(io)?;
+                Ok((rnl_files::path_str(&absolute), name))
+            })
+            .collect::<Result<_, Said>>()?
     } else {
         formats.into_iter().map(|(path, name)| (format_path(&path, &file), name)).collect()
     };
@@ -1012,11 +1025,12 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
 /// path that FILE's netlist does not read is warned of, as it sets nothing, but for one set to `rnl`,
 /// a package that USE-PACKAGE finds by name. A package file FILE reads no other file.
 fn check_formats(args: &Args, input: &OpenedInput<'_>) -> Result<(), Said> {
-    if args.formats.is_empty() || matches!(args.command.as_str(), "formats" | "write") {
+    let formats = if args.command == "catalog" { &input.formats } else { &args.formats };
+    if formats.is_empty() || matches!(args.command.as_str(), "formats" | "write") {
         return Ok(());
     }
     let provider = input.provider();
-    for (path, name) in &args.formats {
+    for (path, name) in formats {
         rnl_view::validate_format(name, path).map_err(|message| Said::new(codes::VIEW_FORMAT_UNKNOWN, message))?;
     }
     if args.command == "catalog" {
