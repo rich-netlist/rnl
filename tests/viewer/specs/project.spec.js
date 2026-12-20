@@ -86,7 +86,7 @@ test('the File menu offers the project and manifest commands, in both languages,
   await page.getByRole('menuitem', { name: zhMenu('&File'), exact: true }).click();
   await expect(page.locator('[data-id="save-project"]')).toHaveText(zhMenu('Download Pro&ject...'));
   await expect(page.locator('[data-id="download-manifest"]')).toHaveText(zhMenu('Do&wnload Manifest...'));
-  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
+  await page.locator('#menubar .menu-item.opens', { hasText: zhMenu('&Open') }).hover();
   await expect(page.locator('[data-id="open-project"]')).toHaveText(zhMenu('Open Projec&t...'));
   await expect(page.locator('[data-id="load-manifest"]')).toHaveText(zhMenu('Load &Manifest...'));
   if (process.env.RNL_REVIEW_DIR && test.info().project.name === 'chromium') {

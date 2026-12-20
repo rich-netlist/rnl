@@ -1064,5 +1064,15 @@
   "Delete 1 comment on this level? Its record is taken out of the file.": "Supprimer 1 commentaire de ce niveau ? Son enregistrement est retiré du fichier.",
   "Delete all {0} comments on this level? Their records are taken out of the file.": "Supprimer les {0} commentaires de ce niveau ? Leurs enregistrements sont retirés du fichier.",
   "Finish or cancel the sketch draft before deleting comments.": "Terminez ou annulez le brouillon de croquis avant de supprimer les commentaires.",
-  "Another comment change is in progress. Try again in a moment.": "Une autre modification de commentaire est en cours. Réessayez dans un instant."
+  "Another comment change is in progress. Try again in a moment.": "Une autre modification de commentaire est en cours. Réessayez dans un instant.",
+  "&Open": "&Ouvrir",
+  "Allow Network Access": "Autoriser l’accès au réseau",
+  "Network Access": "Accès au réseau",
+  "Network access is currently turned off. Allow RNL Viewer to connect to this server?": "L’accès au réseau est actuellement désactivé. Autoriser RNL Viewer à se connecter à ce serveur ?",
+  "Allow for this session applies only to this window. Always allow turns on File › Allow Network Access.": "Autoriser pour cette session s’applique uniquement à cette fenêtre. Toujours autoriser active Fichier › Autoriser l’accès au réseau.",
+  "Network access is turned off": "L’accès au réseau est désactivé",
+  "Network access is unavailable": "L’accès au réseau n’est pas disponible",
+  "Choose Entry": "Choisir une entrée",
+  "Redirect Include": "Rediriger l’inclusion",
+  "Selected item details": "Détails de l’élément sélectionné"
 }

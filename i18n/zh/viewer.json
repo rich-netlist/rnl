@@ -1064,5 +1064,15 @@
   "Delete 1 comment on this level? Its record is taken out of the file.": "要删除当前层级的 1 条评论吗？这条记录会从文件中移除。",
   "Delete all {0} comments on this level? Their records are taken out of the file.": "要删除当前层级的全部 {0} 条评论吗？这些记录会从文件中移除。",
   "Finish or cancel the sketch draft before deleting comments.": "请先完成或取消手绘草稿，再删除评论。",
-  "Another comment change is in progress. Try again in a moment.": "另一项评论更改正在进行中，请稍后再试。"
+  "Another comment change is in progress. Try again in a moment.": "另一项评论更改正在进行中，请稍后再试。",
+  "&Open": "打开(&O)",
+  "Allow Network Access": "允许网络访问",
+  "Network Access": "网络访问",
+  "Network access is currently turned off. Allow RNL Viewer to connect to this server?": "网络访问当前已关闭。是否允许 RNL Viewer 连接到此服务器？",
+  "Allow for this session applies only to this window. Always allow turns on File › Allow Network Access.": "“仅本次会话允许”仅对当前窗口生效。“始终允许”会开启“文件 › 允许网络访问”。",
+  "Network access is turned off": "网络访问已关闭",
+  "Network access is unavailable": "网络访问不可用",
+  "Choose Entry": "选择入口",
+  "Redirect Include": "重定向引入",
+  "Selected item details": "所选项详情"
 }
