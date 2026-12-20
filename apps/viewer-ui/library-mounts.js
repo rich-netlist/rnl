@@ -22,6 +22,42 @@ export const isRemoteTrust = (trust) => trust === "remote";
 /** Whether `trust` is isolated from local disk and global PATH. */
 export const isRestrictedTrust = (trust) => !allowsGlobalEnvFallback(trust);
 
+/**
+ * Whether a build started from `callerTrust` may read or inherit rules from `targetTrust`.
+ * Built-in standard packages (`"builtin"`) are readable by every trust tier; local-disk-capable
+ * tiers (`local-user`, `local-agent`) and restricted tiers (`remote`, `offline-archive`, etc.)
+ * are strictly isolated from one another so neither can leak local disk/PATH access across tiers.
+ */
+export function isTrustCompatible(callerTrust, targetTrust) {
+  const c = callerTrust ?? "local-user";
+  const t = targetTrust ?? "local-user";
+  if (t === "builtin") return true;
+  if (c === "builtin") return t === "builtin";
+  const cLocal = allowsLocalDisk(c);
+  const tLocal = allowsLocalDisk(t);
+  if (cLocal !== tLocal) return false;
+  if (!cLocal) return c === t;
+  return true;
+}
+
+/** Host-normalized canonical key for a local filesystem path (`\` -> `/`, `.`/`..`, case-folding on Win/Mac). */
+export function normalizePhysicalPath(rawPath, { caseless } = {}) {
+  if (typeof rawPath !== "string" || !rawPath) return "";
+  let s = rawPath.replaceAll("\\", "/");
+  const isWinDrive = /^\/?[A-Za-z]:\//.test(s);
+  if (isWinDrive && s.startsWith("/")) s = s.slice(1);
+  const lead = s.startsWith("//") ? "//" : s.startsWith("/") ? "/" : "";
+  const out = [];
+  for (const part of s.slice(lead.length).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === ".." && out.length && out.at(-1) !== ".." && !(out.length === 1 && /^[A-Za-z]:$/.test(out[0]))) out.pop();
+    else out.push(part);
+  }
+  const joined = lead + out.join("/");
+  const foldCase = caseless ?? (isWinDrive || /^(Win|Mac)/i.test(globalThis.navigator?.platform || ""));
+  return foldCase ? joined.toLowerCase() : joined;
+}
+
 /** Human-readable trust badge label for details cards and dialogs. */
 export function trustLabel(trust) {
   switch (trust) {
@@ -82,13 +118,13 @@ export function logicalFileId(mountId, logicalPath) {
 /**
  * Physical identity key (`PhysicalKey`) derived from an entry's immutable `anchored_source`.
  * Separate from logical path so two logical entries pointing to the same physical file
- * share draft/cache identity without conflating mount-scoped rules.
+ * share draft/cache/save identity without conflating mount-scoped rules.
  */
-export function physicalKeyOf(entry, fallback = "") {
+export function physicalKeyOf(entry, fallback = "", opts = {}) {
   const src = entry?.anchored_source;
   if (!src || typeof src !== "object") return fallback ? `logical:${fallback}` : "";
   switch (src.kind) {
-    case "local": return `local:${src.path}`;
+    case "local": return `local:${normalizePhysicalPath(src.path, opts)}`;
     case "remote": return `remote:${src.url}`;
     case "archive": return `archive:${src.archive_id ?? 0}:${src.member}`;
     case "inline": return `inline:${src.sha256 || fallback}`;
@@ -344,8 +380,49 @@ function pathEntryToJson(entry) {
   return out;
 }
 
+/** Convert an anchored or relative `base_dir` back into a valid relative Format 3 `baseDir` string. */
+function relativeBaseDirForJson(rawBaseDir, anchoredBaseDir, manifestBase = "", allowParent = true) {
+  if (typeof rawBaseDir === "string") return rawBaseDir;
+  if (typeof anchoredBaseDir !== "string") return undefined;
+  const cleanDir = anchoredBaseDir.replaceAll("\\", "/").replace(/\/+$/, "");
+  const isAbs = cleanDir.startsWith("/") || /^[A-Za-z]:(?:\/|$)/.test(cleanDir);
+  if (!isAbs) return cleanDir;
+  const cleanBase = String(manifestBase || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  if (!cleanBase) return undefined;
+  const normDir = cleanDir.replace(/^\/([A-Za-z]:\/)/, "$1");
+  const normBase = cleanBase.replace(/^\/([A-Za-z]:\/)/, "$1");
+  if (normDir === normBase) return "";
+  if (normDir.startsWith(`${normBase}/`)) return normDir.slice(normBase.length + 1);
+  if (!allowParent) return undefined;
+  const dirParts = normDir.split("/").filter(Boolean);
+  const baseParts = normBase.split("/").filter(Boolean);
+  if (/^[A-Za-z]:$/.test(dirParts[0] || "") !== /^[A-Za-z]:$/.test(baseParts[0] || "")) return undefined;
+  if (/^[A-Za-z]:$/.test(dirParts[0] || "") && dirParts[0].toLowerCase() !== baseParts[0].toLowerCase()) return undefined;
+  let shared = 0;
+  while (shared < dirParts.length && shared < baseParts.length && dirParts[shared] === baseParts[shared]) shared += 1;
+  const ups = Array(baseParts.length - shared).fill("..");
+  return [...ups, ...dirParts.slice(shared)].join("/");
+}
+
+/** Extract original raw `baseDir` declarations from a Format 3 JSON string/object. */
+function extractRawBaseDirs(rawJson) {
+  const out = new Map();
+  if (!rawJson) return out;
+  let parsed = rawJson;
+  if (typeof rawJson === "string") {
+    try { parsed = JSON.parse(rawJson); } catch { return out; }
+  }
+  if (!parsed || typeof parsed !== "object" || !parsed.files || typeof parsed.files !== "object") return out;
+  for (const [k, v] of Object.entries(parsed.files)) {
+    if (v && typeof v === "object" && typeof v.baseDir === "string") {
+      out.set(normalizeLogicalPath(k), v.baseDir);
+    }
+  }
+  return out;
+}
+
 /** Convert a Rust `FileEntry` back to clean Format 3 JSON form. */
-function fileEntryToJson(entry, logicalPath) {
+function fileEntryToJson(entry, logicalPath, { manifestBase = "", rawBaseDir = undefined } = {}) {
   const out = {};
   if (entry.source?.kind === "src") out.src = entry.source.value;
   else if (entry.source?.kind === "text") out.text = entry.source.text;
@@ -357,7 +434,8 @@ function fileEntryToJson(entry, logicalPath) {
   } else if (entry.anchored_source?.kind === "local" && entry.anchored_source.path && entry.anchored_source.path !== logicalPath) {
     // Keep relative `src` omitted if it matches logicalPath; preserve explicit `src` only when given.
   }
-  if (entry.base_dir) out.baseDir = entry.base_dir;
+  const relBaseDir = relativeBaseDirForJson(rawBaseDir, entry.base_dir, manifestBase, allowsLocalDisk(entry.trust));
+  if (relBaseDir !== undefined) out.baseDir = relBaseDir;
   if (entry.sha256) out.sha256 = entry.sha256;
   if (typeof entry.size === "number") out.size = entry.size;
   if (entry.format) out.format = entry.format;
@@ -375,7 +453,7 @@ function fileEntryToJson(entry, logicalPath) {
  * Emits `order` whenever explicit ordering is requested or numeric keys would otherwise
  * be reordered by JavaScript/JSON object property iteration.
  */
-export function serializeManifestForJson(manifest, { fileOrder = null, includeOrder = false } = {}) {
+export function serializeManifestForJson(manifest, { fileOrder = null, includeOrder = false, manifestBase = "", rawBaseDirs = null } = {}) {
   const out = { format: 3, kind: manifest.kind || "session" };
   if (manifest.id) out.id = manifest.id;
   if (manifest.name) out.name = clone(manifest.name);
@@ -395,7 +473,8 @@ export function serializeManifestForJson(manifest, { fileOrder = null, includeOr
 
   const filesObj = {};
   for (const key of orderedKeys) {
-    filesObj[key] = fileEntryToJson(rawFiles[key], key);
+    const rawBd = rawBaseDirs instanceof Map ? rawBaseDirs.get(key) : undefined;
+    filesObj[key] = fileEntryToJson(rawFiles[key], key, { manifestBase, rawBaseDir: rawBd });
   }
   out.files = filesObj;
 
@@ -551,11 +630,17 @@ export function createMountStore() {
   const session = {
     mountId: SESSION_MOUNT_ID,
     manifest: emptySessionManifest(),
+    layers: [], // raw Format 3 session layers merged via single-authority Rust engine
     origin: "local",
     base: "",
     name: "Session",
     workspaceRoot: "/session",
     readers: new Map(), // logicalPath -> () => Promise<string | Uint8Array>
+    fileSourceFor: new Map(), // logicalPath -> sourceFor(diskPath)
+    fileFetchRemote: new Map(), // logicalPath -> fetchRemote(url)
+    fileBase: new Map(), // logicalPath -> originating manifest base
+    rawBaseDirs: new Map(), // logicalPath -> original relative baseDir string
+    oneShotConfig: null, // one-shot build config from latest `kind: "session"` layer
     sourceFor: null,
     fetchRemote: null,
     fileOrder: [],
@@ -623,10 +708,12 @@ export function createMountStore() {
     if (!manifest || typeof manifest !== "object") throw new Error("mountLibrary requires a parsed manifest.");
     const mountId = `mount-${nextMountSeq++}`;
     const cloned = clone(manifest);
+    const rawText = rawJson ?? `${JSON.stringify(serializeManifestForJson(cloned, { manifestBase: base ?? "" }), null, 2)}\n`;
     const mount = {
       mountId,
       manifest: cloned,
-      rawJson: rawJson ?? `${JSON.stringify(serializeManifestForJson(cloned), null, 2)}\n`,
+      rawJson: rawText,
+      rawBaseDirs: extractRawBaseDirs(rawText),
       origin,
       base: base ?? "",
       name: name || cloned.id || mountId,
@@ -656,54 +743,117 @@ export function createMountStore() {
     return true;
   }
 
-  /** Merge a `kind: "session"` manifest directly into L1 Session without changing per-file trust. */
-  function mergeIntoSession({
-    manifest,
+  /**
+   * Merge a raw `kind: "session"` manifest layer into L1 Session exclusively through the
+   * single-authority Rust `mergeManifests` engine (supporting `files[k] = null` deletion,
+   * `[]` clearing, `paths` prepend priority, per-field inheritance, and atomic rollback on error).
+   */
+  async function mergeSessionLayer({
+    input,
+    origin = "local",
+    base = "",
+    archiveId,
     readers = null,
     sourceFor = null,
     fetchRemote = null,
+    mergeManifests,
   }) {
-    if (!manifest || typeof manifest !== "object") throw new Error("mergeIntoSession requires a parsed manifest.");
-    const incoming = clone(manifest);
-    const s = session.manifest;
+    if (typeof mergeManifests !== "function") {
+      throw new Error("mergeSessionLayer requires the Rust mergeManifests function.");
+    }
+    const rawText = typeof input === "string" ? input : JSON.stringify(input);
+    const layer = {
+      input: rawText,
+      origin,
+      base: base ?? "",
+      ...(archiveId !== undefined ? { archiveId } : {}),
+    };
+    const candidateLayers = [...session.layers, layer];
+    const result = await mergeManifests({ layers: candidateLayers, mountId: SESSION_MOUNT_ID });
+    const merged = clone(result?.manifest ?? result);
+    if (!merged || typeof merged !== "object") {
+      throw new Error("Rust mergeManifests did not return a manifest.");
+    }
 
-    for (const [lp, entry] of Object.entries(incoming.files || {})) {
-      const norm = normalizeLogicalPath(lp);
-      // Preserve immutable trust & anchored_source from the incoming Rust-validated manifest.
-      s.files[norm] = clone(entry);
-      if (!session.fileOrder.includes(norm)) session.fileOrder.push(norm);
-      if (readers?.has(lp)) session.readers.set(norm, readers.get(lp));
-      else if (readers?.has(norm)) session.readers.set(norm, readers.get(norm));
-    }
-    for (const entryPath of incoming.entries || []) {
-      const norm = normalizeLogicalPath(entryPath);
-      if (!s.entries.includes(norm)) s.entries.push(norm);
-    }
-    for (const leaf of incoming.leaves || []) {
-      if (!s.leaves.includes(leaf)) s.leaves.push(leaf);
-    }
-    for (const poolPath of incoming.pool || []) {
-      const norm = normalizeLogicalPath(poolPath);
-      if (!s.pool.includes(norm)) s.pool.push(norm);
-    }
-    const existingPathKeys = new Set(s.paths.map((p) => JSON.stringify([p.anchored || p.path, !!p.subfolders, p.for, p.trust])));
-    for (const p of incoming.paths || []) {
-      const k = JSON.stringify([p.anchored || p.path, !!p.subfolders, p.for, p.trust]);
-      if (!existingPathKeys.has(k)) {
-        existingPathKeys.add(k);
-        s.paths.push(clone(p));
+    // Parse raw layer ONLY to associate per-file readers/sourceFor/fetchRemote/baseDir/oneShotConfig.
+    let parsedRaw = null;
+    try { parsedRaw = JSON.parse(rawText); } catch { parsedRaw = null; }
+    const touchedFiles = new Set();
+    if (parsedRaw && typeof parsedRaw === "object" && parsedRaw.files && typeof parsedRaw.files === "object") {
+      for (const [k, v] of Object.entries(parsedRaw.files)) {
+        if (v !== null) touchedFiles.add(normalizeLogicalPath(k));
       }
     }
-    s.redirects = ensureRedirectTable(s.redirects);
-    Object.assign(s.redirects.include, clone(incoming.redirects?.include || {}));
-    Object.assign(s.redirects.package, clone(incoming.redirects?.package || {}));
-    Object.assign(s.redirects.subckt, clone(incoming.redirects?.subckt || {}));
+    const layerBaseDirs = extractRawBaseDirs(parsedRaw);
+
+    // Reconcile per-file maps with the authoritative merged file table (dropping deleted keys).
+    const mergedFiles = merged.files || {};
+    for (const lp of [...session.readers.keys()]) if (!Object.hasOwn(mergedFiles, lp)) session.readers.delete(lp);
+    for (const lp of [...session.fileSourceFor.keys()]) if (!Object.hasOwn(mergedFiles, lp)) session.fileSourceFor.delete(lp);
+    for (const lp of [...session.fileFetchRemote.keys()]) if (!Object.hasOwn(mergedFiles, lp)) session.fileFetchRemote.delete(lp);
+    for (const lp of [...session.fileBase.keys()]) if (!Object.hasOwn(mergedFiles, lp)) session.fileBase.delete(lp);
+    for (const lp of [...session.rawBaseDirs.keys()]) if (!Object.hasOwn(mergedFiles, lp)) session.rawBaseDirs.delete(lp);
+
+    for (const lp of Object.keys(mergedFiles)) {
+      if (readers?.has(lp)) session.readers.set(lp, readers.get(lp));
+      if (touchedFiles.has(lp) || candidateLayers.length === 1) {
+        if (sourceFor) session.fileSourceFor.set(lp, sourceFor);
+        if (fetchRemote) session.fileFetchRemote.set(lp, fetchRemote);
+        if (base) session.fileBase.set(lp, base);
+        if (layerBaseDirs.has(lp)) session.rawBaseDirs.set(lp, layerBaseDirs.get(lp));
+        else if (parsedRaw?.files?.[lp]?.baseDir === null) session.rawBaseDirs.delete(lp);
+      }
+    }
+    if (readers instanceof Map) {
+      for (const [rawKey, fn] of readers.entries()) {
+        const norm = normalizeLogicalPath(rawKey);
+        if (Object.hasOwn(mergedFiles, norm)) session.readers.set(norm, fn);
+      }
+    }
     if (sourceFor && !session.sourceFor) session.sourceFor = sourceFor;
     if (fetchRemote && !session.fetchRemote) session.fetchRemote = fetchRemote;
-    s.order = session.fileOrder.slice();
+
+    // Prune session overrides targeting files deleted by a `null` patch.
+    const sessionOverrides = overrides.get(SESSION_MOUNT_ID);
+    if (sessionOverrides) {
+      for (const lp of [...sessionOverrides.keys()]) {
+        if (!Object.hasOwn(mergedFiles, lp)) sessionOverrides.delete(lp);
+      }
+      if (sessionOverrides.size === 0) overrides.delete(SESSION_MOUNT_ID);
+    }
+
+    // Extract one-shot build config from THIS incoming session layer (never inherited permanently).
+    const rawCfg = parsedRaw && typeof parsedRaw === "object" && parsedRaw.config && typeof parsedRaw.config === "object"
+      ? parsedRaw.config
+      : null;
+    const oneShot = rawCfg
+      ? {
+          ...(typeof rawCfg.autoInclude === "boolean" ? { auto_include: rawCfg.autoInclude } : {}),
+          ...(typeof rawCfg.includeStd === "boolean" ? { include_std: rawCfg.includeStd } : {}),
+          ...(typeof rawCfg.file === "string" ? { file: normalizeLogicalPath(rawCfg.file) } : {}),
+          ...(typeof rawCfg.level === "string" ? { level: rawCfg.level } : {}),
+          ...(rawCfg.display && typeof rawCfg.display === "object" ? { display: clone(merged.config?.display || {}), display_ignored: (merged.config?.display_ignored || []).slice() } : {}),
+        }
+      : null;
+
+    const oldOrder = session.fileOrder;
+    const nextKeys = Object.keys(mergedFiles);
+    session.manifest = merged;
+    session.layers = candidateLayers;
+    session.oneShotConfig = oneShot && Object.keys(oneShot).length ? oneShot : null;
+    session.fileOrder = Array.isArray(merged.order) && merged.order.length
+      ? initialFileOrder(merged)
+      : [...oldOrder.filter((k) => Object.hasOwn(mergedFiles, k)), ...nextKeys.filter((k) => !oldOrder.includes(k))];
     session.revision += 1;
     notify();
-    return session;
+    return { mount: session, manifest: session.manifest, oneShotConfig: session.oneShotConfig };
+  }
+
+  /** Consume and clear any pending one-shot build config attached to L1 Session. */
+  function consumeSessionOneShotConfig() {
+    const cfg = session.oneShotConfig;
+    session.oneShotConfig = null;
+    return cfg;
   }
 
   /** Atomically replace a mounted library's manifest (used by View / Edit Manifest JSON). */
@@ -714,7 +864,9 @@ export function createMountStore() {
     const oldOrder = mount.fileOrder;
     const nextKeys = Object.keys(cloned.files || {});
     mount.manifest = cloned;
-    mount.rawJson = rawJson ?? `${JSON.stringify(serializeManifestForJson(cloned), null, 2)}\n`;
+    const nextRaw = rawJson ?? `${JSON.stringify(serializeManifestForJson(cloned, { manifestBase: mount.base }), null, 2)}\n`;
+    mount.rawJson = nextRaw;
+    mount.rawBaseDirs = extractRawBaseDirs(nextRaw);
     mount.fileOrder = Array.isArray(cloned.order) && cloned.order.length
       ? initialFileOrder(cloned)
       : [...oldOrder.filter((k) => Object.hasOwn(cloned.files || {}, k)), ...nextKeys.filter((k) => !oldOrder.includes(k))];
@@ -750,6 +902,22 @@ export function createMountStore() {
     const index = libraryOrder.indexOf(mountId);
     if (index < 0) return false;
     return reorderLibraries(index, index + delta);
+  }
+
+  /** Reset visual order of L2 mounted libraries (`"name"` or `"mount"`). */
+  function resetLibraryOrder(mode = "mount", lang = "en") {
+    if (mode === "name") {
+      libraryOrder = libraryOrder.slice().sort((a, b) => {
+        const ma = libraries.get(a);
+        const mb = libraries.get(b);
+        return mountDisplayName(ma, lang).localeCompare(mountDisplayName(mb, lang)) || a.localeCompare(b);
+      });
+    } else {
+      const seq = (id) => Number(/^mount-(\d+)$/.exec(id)?.[1] ?? Number.MAX_SAFE_INTEGER);
+      libraryOrder = libraryOrder.slice().sort((a, b) => seq(a) - seq(b) || a.localeCompare(b));
+    }
+    notify();
+    return libraryOrder.slice();
   }
 
   /** Get ordered logical file paths for a mount (`"session"` or L2 `mountId`). */
@@ -823,7 +991,11 @@ export function createMountStore() {
     if (!mount) throw new Error(`Unknown mountId: ${mountId}`);
     const key = normalizeIncludeKey(matchKey);
     if (!key) throw new Error("Include match key cannot be empty.");
-    const target = normalizeLogicalPath(targetLogicalPath);
+    const rawTarget = String(targetLogicalPath ?? "").replaceAll("\\", "/");
+    // Preserve rooted loose L1 Session workspace paths (e.g. "/alt.inc") when targeting outside session.manifest.
+    const target = mountId === SESSION_MOUNT_ID && rawTarget.startsWith("/") && !rawTarget.startsWith("/session/")
+      ? `/${normalizeLogicalPath(rawTarget.slice(1))}`
+      : normalizeLogicalPath(rawTarget);
     const table = ensureOverrideEntry(mountId, logicalPath);
     table.include[key] = section === undefined
       ? { kind: "direct", to: target }
@@ -909,6 +1081,18 @@ export function createMountStore() {
     return true;
   }
 
+  /** Restore a previously captured subcircuit override rule (or clear when `rule` is null). */
+  function restoreSubcktOverride(mountId, logicalPath, master, rule) {
+    if (!rule) return clearSubcktOverride(mountId, logicalPath, master);
+    const mount = getMount(mountId);
+    if (!mount) return false;
+    const table = ensureOverrideEntry(mountId, logicalPath);
+    table.subckt[master] = clone(rule);
+    mount.revision += 1;
+    notify();
+    return true;
+  }
+
   function getFileOverrides(mountId, logicalPath) {
     return overrides.get(mountId)?.get(normalizeLogicalPath(logicalPath)) ?? null;
   }
@@ -927,13 +1111,14 @@ export function createMountStore() {
   /**
    * Compile a canonical `rnl-view` `BuildContext` for `(mountId, entryLogicalPath)`,
    * merging manifest rules with per-`(mountId, logicalPath)` session overrides while
-   * enforcing immutable `TrustOrigin` isolation and deterministic `effectiveRulesVersion`.
+   * enforcing immutable per-source `TrustOrigin` isolation and deterministic `effectiveRulesVersion`.
    */
   async function compileBuildContext(mountId, entryLogicalPath, {
     loadedTexts = {},
     globalPaths = [],
     autoIncludeDefault = true,
     includeStdDefault = true,
+    configOverride = null,
     reloadEpoch = 0,
   } = {}) {
     const mount = getMount(mountId);
@@ -943,25 +1128,87 @@ export function createMountStore() {
     const entryMeta = manifest.files?.[normEntry];
     const trust = entryMeta?.trust ?? manifest.trust ?? "local-user";
     const remote = isRemoteTrust(trust);
+    const allowLocal = allowsLocalDisk(trust);
     const allowEnv = allowsGlobalEnvFallback(trust);
     const toWs = (lp) => workspacePathOf(mount, lp);
     const wsEntry = toWs(normEntry);
 
+    const fileTrustOf = (lp) => manifest.files?.[lp]?.trust ?? manifest.trust ?? "local-user";
+    const isAllowedFile = (lp) => {
+      const f = manifest.files?.[lp];
+      if (!f) return true;
+      if (!allowLocal && f.anchored_source?.kind === "local") return false;
+      return isTrustCompatible(trust, f.trust ?? manifest.trust ?? "local-user");
+    };
+    const isRootedLoosePath = (raw) =>
+      mountId === SESSION_MOUNT_ID && typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("/session/");
+    const toTargetWs = (raw) => (isRootedLoosePath(raw) ? raw : toWs(raw));
+
+    const assertTargetAllowed = (fromDesc, rawTarget) => {
+      if (isRootedLoosePath(rawTarget)) {
+        if (!allowLocal) {
+          throw new Error(`Cross-trust reference blocked: "${fromDesc}" (${trust}) cannot reference local session file "${rawTarget}".`);
+        }
+        return;
+      }
+      const normTarget = normalizeLogicalPath(rawTarget);
+      if (Object.hasOwn(manifest.files || {}, normTarget) && !isAllowedFile(normTarget)) {
+        throw new Error(
+          `Cross-trust reference blocked: "${fromDesc}" (${trust}) cannot reference "${normTarget}" (${fileTrustOf(normTarget)}) in the same build.`,
+        );
+      }
+    };
+
+    const includeRuleTargets = (rule) => {
+      if (!rule) return [];
+      if (rule.kind === "direct") return [rule.to];
+      if (rule.kind === "sections") return Object.values(rule.sections || {}).map((t) => t.to);
+      return [];
+    };
+    const packageRuleTargets = (rule) => {
+      if (!rule) return [];
+      if (rule.kind === "direct") return [rule.to];
+      if (rule.kind === "versions") return Object.values(rule.versions || {});
+      return [];
+    };
+    const subcktRuleTargets = (rule) => {
+      if (!rule) return [];
+      const list = rule.kind === "multi" ? (rule.candidates || []) : [rule];
+      const out = [];
+      for (const t of list) {
+        if (t?.to) out.push(t.to);
+        if (t?.symbol) out.push(t.symbol);
+      }
+      return out;
+    };
+
     const files = {};
     for (const [lp, text] of Object.entries(loadedTexts || {})) {
       if (typeof text !== "string") continue;
-      const ws = lp.startsWith("/") ? lp : toWs(lp);
-      files[ws] = text;
+      if (lp.startsWith("/")) {
+        const innerLp = logicalPathFromWorkspace(mount, lp);
+        if (innerLp !== null) {
+          if (!isAllowedFile(innerLp)) continue;
+        } else if (!allowLocal) {
+          continue;
+        }
+        files[lp] = text;
+      } else {
+        const normLp = normalizeLogicalPath(lp);
+        if (!isAllowedFile(normLp)) continue;
+        files[toWs(normLp)] = text;
+      }
     }
-    // Inline text entries from the manifest are always available in `files`.
+    // Inline text entries from the manifest are included ONLY when compatible with `entry`'s trust tier.
     for (const [lp, entry] of Object.entries(manifest.files || {})) {
+      if (!isAllowedFile(lp)) continue;
       if (entry?.source?.kind === "text" && typeof entry.source.text === "string") {
         const ws = toWs(lp);
         if (files[ws] === undefined) files[ws] = entry.source.text;
       }
     }
 
-    const pool = (manifest.pool || []).map(toWs);
+    const pool = (manifest.pool || []).filter((lp) => isAllowedFile(normalizeLogicalPath(lp))).map(toWs);
     const base_dirs = {};
     const file_paths = {};
     const catalog = {};
@@ -971,7 +1218,7 @@ export function createMountStore() {
     const toReqPath = (p) => {
       const usages = Array.isArray(p.for) && p.for.length ? p.for.slice() : ["include", "package", "autoInclude"];
       // Never leak a local disk directory path into a restricted/remote build.
-      const pathStr = !allowsLocalDisk(trust)
+      const pathStr = !allowLocal
         ? toWs(p.path || "")
         : (p.anchored && p.anchored.startsWith("/") ? p.anchored : toWs(p.path || ""));
       return { path: pathStr, subfolders: !!p.subfolders, for: usages };
@@ -979,9 +1226,9 @@ export function createMountStore() {
 
     const scope_paths = [];
     for (const p of manifest.paths || []) {
-      if (!allowsLocalDisk(trust) && !allowsLocalDisk(p.trust ?? trust) && (p.path?.startsWith("..") || p.path?.startsWith("/"))) {
-        continue;
-      }
+      const pTrust = p.trust ?? manifest.trust ?? "local-user";
+      if (!isTrustCompatible(trust, pTrust)) continue;
+      if (!allowLocal && (p.path?.startsWith("..") || p.path?.startsWith("/"))) continue;
       scope_paths.push(toReqPath(p));
     }
     if (allowEnv && Array.isArray(globalPaths) && globalPaths.length) {
@@ -992,12 +1239,19 @@ export function createMountStore() {
     }
 
     for (const [lp, entry] of Object.entries(manifest.files || {})) {
+      if (!isAllowedFile(lp)) continue;
       const ws = toWs(lp);
       if (entry.base_dir) {
-        base_dirs[ws] = !allowsLocalDisk(trust) ? toWs(entry.base_dir) : (entry.base_dir.startsWith("/") ? entry.base_dir : toWs(entry.base_dir));
+        base_dirs[ws] = !allowLocal ? toWs(entry.base_dir) : (entry.base_dir.startsWith("/") ? entry.base_dir : toWs(entry.base_dir));
       }
       if (Array.isArray(entry.paths) && entry.paths.length) {
-        file_paths[ws] = entry.paths.map(toReqPath);
+        const compatiblePaths = entry.paths.filter((p) => {
+          const pTrust = p.trust ?? entry.trust ?? manifest.trust ?? "local-user";
+          if (!isTrustCompatible(trust, pTrust)) return false;
+          if (!allowLocal && (p.path?.startsWith("..") || p.path?.startsWith("/"))) return false;
+          return true;
+        });
+        if (compatiblePaths.length) file_paths[ws] = compatiblePaths.map(toReqPath);
       }
       if (Array.isArray(entry.definitions)) {
         catalog[ws] = entry.definitions.slice();
@@ -1010,31 +1264,57 @@ export function createMountStore() {
     // Build include_redirects & package_redirects: scope ("") + per-file + session overrides (highest priority).
     const include_redirects = {};
     const package_redirects = {};
-    const mapIncRule = (rule) => remapIncludeRule(rule, toWs);
-    const mapPkgRule = (rule) => remapPackageRule(rule, toWs);
+    const mapIncRule = (rule) => remapIncludeRule(rule, toTargetWs);
+    const mapPkgRule = (rule) => remapPackageRule(rule, toTargetWs);
 
-    if (manifest.redirects?.include && Object.keys(manifest.redirects.include).length) {
-      include_redirects[""] = Object.fromEntries(
-        Object.entries(manifest.redirects.include).map(([k, v]) => [normalizeIncludeKey(k), mapIncRule(v)]),
-      );
+    const scopeTrustCompatible = isTrustCompatible(trust, manifest.trust ?? "local-user");
+    if (scopeTrustCompatible && manifest.redirects?.include && Object.keys(manifest.redirects.include).length) {
+      const entries = {};
+      for (const [k, v] of Object.entries(manifest.redirects.include)) {
+        const targets = includeRuleTargets(v);
+        if (targets.some((t) => !isAllowedFile(normalizeLogicalPath(t)))) continue;
+        entries[normalizeIncludeKey(k)] = mapIncRule(v);
+      }
+      if (Object.keys(entries).length) include_redirects[""] = entries;
     }
-    if (manifest.redirects?.package && Object.keys(manifest.redirects.package).length) {
-      package_redirects[""] = Object.fromEntries(
-        Object.entries(manifest.redirects.package).map(([k, v]) => [k, mapPkgRule(v)]),
-      );
+    if (scopeTrustCompatible && manifest.redirects?.package && Object.keys(manifest.redirects.package).length) {
+      const entries = {};
+      for (const [k, v] of Object.entries(manifest.redirects.package)) {
+        const targets = packageRuleTargets(v);
+        if (targets.some((t) => !isAllowedFile(normalizeLogicalPath(t)))) continue;
+        entries[k] = mapPkgRule(v);
+      }
+      if (Object.keys(entries).length) package_redirects[""] = entries;
     }
 
     for (const [lp, entry] of Object.entries(manifest.files || {})) {
+      if (!isAllowedFile(lp)) continue;
       const ws = toWs(lp);
       if (entry.redirects?.include && Object.keys(entry.redirects.include).length) {
-        include_redirects[ws] = Object.fromEntries(
-          Object.entries(entry.redirects.include).map(([k, v]) => [normalizeIncludeKey(k), mapIncRule(v)]),
-        );
+        const entries = {};
+        for (const [k, v] of Object.entries(entry.redirects.include)) {
+          const targets = includeRuleTargets(v);
+          if (lp === normEntry) {
+            for (const t of targets) assertTargetAllowed(lp, t);
+          } else if (targets.some((t) => Object.hasOwn(manifest.files || {}, normalizeLogicalPath(t)) && !isAllowedFile(normalizeLogicalPath(t)))) {
+            continue;
+          }
+          entries[normalizeIncludeKey(k)] = mapIncRule(v);
+        }
+        if (Object.keys(entries).length) include_redirects[ws] = entries;
       }
       if (entry.redirects?.package && Object.keys(entry.redirects.package).length) {
-        package_redirects[ws] = Object.fromEntries(
-          Object.entries(entry.redirects.package).map(([k, v]) => [k, mapPkgRule(v)]),
-        );
+        const entries = {};
+        for (const [k, v] of Object.entries(entry.redirects.package)) {
+          const targets = packageRuleTargets(v);
+          if (lp === normEntry) {
+            for (const t of targets) assertTargetAllowed(lp, t);
+          } else if (targets.some((t) => Object.hasOwn(manifest.files || {}, normalizeLogicalPath(t)) && !isAllowedFile(normalizeLogicalPath(t)))) {
+            continue;
+          }
+          entries[k] = mapPkgRule(v);
+        }
+        if (Object.keys(entries).length) package_redirects[ws] = entries;
       }
     }
 
@@ -1042,18 +1322,23 @@ export function createMountStore() {
     const mountOverrides = overrides.get(mountId);
     if (mountOverrides) {
       for (const [lp, table] of mountOverrides.entries()) {
+        if (!isAllowedFile(lp)) continue;
         const ws = toWs(lp);
         if (table.include && Object.keys(table.include).length) {
-          include_redirects[ws] = {
-            ...(include_redirects[ws] || {}),
-            ...Object.fromEntries(Object.entries(table.include).map(([k, v]) => [normalizeIncludeKey(k), mapIncRule(v)])),
-          };
+          const mapped = {};
+          for (const [k, v] of Object.entries(table.include)) {
+            for (const t of includeRuleTargets(v)) assertTargetAllowed(lp, t);
+            mapped[normalizeIncludeKey(k)] = mapIncRule(v);
+          }
+          include_redirects[ws] = { ...(include_redirects[ws] || {}), ...mapped };
         }
         if (table.package && Object.keys(table.package).length) {
-          package_redirects[ws] = {
-            ...(package_redirects[ws] || {}),
-            ...Object.fromEntries(Object.entries(table.package).map(([k, v]) => [k, mapPkgRule(v)])),
-          };
+          const mapped = {};
+          for (const [k, v] of Object.entries(table.package)) {
+            for (const t of packageRuleTargets(v)) assertTargetAllowed(lp, t);
+            mapped[k] = mapPkgRule(v);
+          }
+          package_redirects[ws] = { ...(package_redirects[ws] || {}), ...mapped };
         }
       }
     }
@@ -1074,9 +1359,15 @@ export function createMountStore() {
       const targetMeta = manifest.files?.[normalizeLogicalPath(target.to)];
       return targetMeta?.symbol ? toWs(targetMeta.symbol) : undefined;
     };
-    const pushSubcktRule = (fromWs, master, rule) => {
+    const pushSubcktRule = (fromWs, fromDesc, master, rule, strict = false) => {
       const dedup = `${fromWs || ""}\0${master.toLowerCase()}`;
       if (seenBindingKeys.has(dedup)) return;
+      const ruleTargets = subcktRuleTargets(rule);
+      if (strict) {
+        for (const t of ruleTargets) assertTargetAllowed(fromDesc, t);
+      } else if (ruleTargets.some((t) => Object.hasOwn(manifest.files || {}, normalizeLogicalPath(t)) && !isAllowedFile(normalizeLogicalPath(t)))) {
+        return;
+      }
       seenBindingKeys.add(dedup);
       const targets = rule.kind === "multi" ? (rule.candidates || []) : [rule];
       if (!targets.length) return;
@@ -1102,39 +1393,44 @@ export function createMountStore() {
 
     if (mountOverrides) {
       for (const [lp, table] of mountOverrides.entries()) {
+        if (!isAllowedFile(lp)) continue;
         const ws = toWs(lp);
         for (const [master, rule] of Object.entries(table.subckt || {})) {
-          pushSubcktRule(ws, master, rule);
+          pushSubcktRule(ws, lp, master, rule, true);
         }
       }
     }
     for (const [lp, entry] of Object.entries(manifest.files || {})) {
+      if (!isAllowedFile(lp)) continue;
       const ws = toWs(lp);
       for (const [master, rule] of Object.entries(entry.redirects?.subckt || {})) {
-        pushSubcktRule(ws, master, rule);
+        pushSubcktRule(ws, lp, master, rule, lp === normEntry);
       }
     }
-    for (const [master, rule] of Object.entries(manifest.redirects?.subckt || {})) {
-      pushSubcktRule(null, master, rule);
+    if (scopeTrustCompatible) {
+      for (const [master, rule] of Object.entries(manifest.redirects?.subckt || {})) {
+        pushSubcktRule(null, normEntry, master, rule, false);
+      }
     }
     // Format 2 unit-scoped bindings (document-wide for that unit).
     if (manifest.compat?.mode === "format2" && entryMeta?.origin_unit_id) {
       const unitCtx = manifest.compat.units?.[entryMeta.origin_unit_id];
       for (const use of unitCtx?.uses || []) {
-        pushSubcktRule(null, use.name, {
+        pushSubcktRule(null, normEntry, use.name, {
           kind: "single",
           to: use.target_logical_path,
           definition: use.definition,
           symbol: use.symbol,
-        });
+        }, true);
       }
     }
 
-    const auto_include = typeof manifest.config?.auto_include === "boolean"
-      ? manifest.config.auto_include
+    const cfgSource = configOverride ?? (mountId === SESSION_MOUNT_ID ? session.oneShotConfig : manifest.config);
+    const auto_include = typeof cfgSource?.auto_include === "boolean"
+      ? cfgSource.auto_include
       : autoIncludeDefault;
-    const include_std = typeof manifest.config?.include_std === "boolean"
-      ? manifest.config.include_std
+    const include_std = typeof cfgSource?.include_std === "boolean"
+      ? cfgSource.include_std
       : includeStdDefault;
 
     const buildContext = {
@@ -1144,6 +1440,7 @@ export function createMountStore() {
       package_dirs: [],
       search_paths: [],
       auto_include,
+      include_std,
       library_prefix: "",
       ...(Object.keys(base_dirs).length ? { base_dirs } : {}),
       ...(Object.keys(file_paths).length ? { file_paths } : {}),
@@ -1191,11 +1488,108 @@ export function createMountStore() {
     };
   }
 
+  /** Capture a full restorable snapshot of store state for transactional rollback (Dissolve / JSON edit). */
+  function snapshot() {
+    const cloneMount = (m) => ({
+      mountId: m.mountId,
+      manifest: clone(m.manifest),
+      rawJson: m.rawJson,
+      rawBaseDirs: new Map(m.rawBaseDirs || []),
+      origin: m.origin,
+      base: m.base,
+      name: m.name,
+      workspaceRoot: m.workspaceRoot,
+      readers: new Map(m.readers || []),
+      sourceFor: m.sourceFor,
+      fetchRemote: m.fetchRemote,
+      activeEntry: m.activeEntry,
+      configState: clone(m.configState),
+      fileOrder: (m.fileOrder || []).slice(),
+      orderMode: m.orderMode,
+      revision: m.revision,
+    });
+    const ovrSnap = new Map();
+    for (const [mId, byFile] of overrides.entries()) {
+      const mMap = new Map();
+      for (const [lp, table] of byFile.entries()) mMap.set(lp, clone(table));
+      ovrSnap.set(mId, mMap);
+    }
+    return {
+      nextMountSeq,
+      session: {
+        manifest: clone(session.manifest),
+        layers: clone(session.layers),
+        origin: session.origin,
+        base: session.base,
+        readers: new Map(session.readers),
+        fileSourceFor: new Map(session.fileSourceFor),
+        fileFetchRemote: new Map(session.fileFetchRemote),
+        fileBase: new Map(session.fileBase),
+        rawBaseDirs: new Map(session.rawBaseDirs),
+        oneShotConfig: clone(session.oneShotConfig),
+        sourceFor: session.sourceFor,
+        fetchRemote: session.fetchRemote,
+        fileOrder: session.fileOrder.slice(),
+        orderMode: session.orderMode,
+        revision: session.revision,
+      },
+      libraries: new Map([...libraries.entries()].map(([id, m]) => [id, cloneMount(m)])),
+      libraryOrder: libraryOrder.slice(),
+      overrides: ovrSnap,
+    };
+  }
+
+  /** Atomically restore a snapshot captured by `snapshot()`. */
+  function restore(snap) {
+    if (!snap) return;
+    nextMountSeq = snap.nextMountSeq;
+    session.manifest = clone(snap.session.manifest);
+    session.layers = clone(snap.session.layers);
+    session.origin = snap.session.origin;
+    session.base = snap.session.base;
+    session.readers = new Map(snap.session.readers);
+    session.fileSourceFor = new Map(snap.session.fileSourceFor);
+    session.fileFetchRemote = new Map(snap.session.fileFetchRemote);
+    session.fileBase = new Map(snap.session.fileBase);
+    session.rawBaseDirs = new Map(snap.session.rawBaseDirs);
+    session.oneShotConfig = clone(snap.session.oneShotConfig);
+    session.sourceFor = snap.session.sourceFor;
+    session.fetchRemote = snap.session.fetchRemote;
+    session.fileOrder = snap.session.fileOrder.slice();
+    session.orderMode = snap.session.orderMode;
+    session.revision = snap.session.revision;
+    libraries.clear();
+    for (const [id, m] of snap.libraries.entries()) {
+      libraries.set(id, {
+        ...m,
+        manifest: clone(m.manifest),
+        rawBaseDirs: new Map(m.rawBaseDirs || []),
+        readers: new Map(m.readers || []),
+        configState: clone(m.configState),
+        fileOrder: (m.fileOrder || []).slice(),
+      });
+    }
+    libraryOrder = snap.libraryOrder.slice();
+    overrides.clear();
+    for (const [mId, byFile] of snap.overrides.entries()) {
+      const mMap = new Map();
+      for (const [lp, table] of byFile.entries()) mMap.set(lp, clone(table));
+      overrides.set(mId, mMap);
+    }
+    notify();
+  }
+
   /** Clear all state (for tests). */
   function reset() {
     nextMountSeq = 1;
     session.manifest = emptySessionManifest();
+    session.layers = [];
     session.readers.clear();
+    session.fileSourceFor.clear();
+    session.fileFetchRemote.clear();
+    session.fileBase.clear();
+    session.rawBaseDirs.clear();
+    session.oneShotConfig = null;
     session.sourceFor = null;
     session.fetchRemote = null;
     session.fileOrder = [];
@@ -1214,10 +1608,12 @@ export function createMountStore() {
     getLibraryOrder: () => libraryOrder.slice(),
     mountLibrary,
     unmountLibrary,
-    mergeIntoSession,
+    mergeSessionLayer,
+    consumeSessionOneShotConfig,
     replaceLibraryManifest,
     reorderLibraries,
     moveLibrary,
+    resetLibraryOrder,
     getOrderedFiles,
     reorderFiles,
     moveFile,
@@ -1228,10 +1624,13 @@ export function createMountStore() {
     clearPackageOverride,
     setSubcktOverride,
     clearSubcktOverride,
+    restoreSubcktOverride,
     getFileOverrides,
     getMountOverrides,
     hasOverrides,
     compileBuildContext,
+    snapshot,
+    restore,
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -1369,6 +1768,7 @@ export async function executeDissolve(store, mountId, {
   unsavedPhysicalKeys = new Set(),
   unsavedLogicalPaths = new Set(),
   existingSessionPaths = null,
+  mergeManifests = null,
   validateManifest = null,
   commentOwners = null, // optional Map<commentLogicalPath, ownerLogicalPath>
   activeFile = null,
@@ -1409,6 +1809,10 @@ export async function executeDissolve(store, mountId, {
   candidateSession.redirects = ensureRedirectTable(candidateSession.redirects);
   const candidateOrder = session.fileOrder.slice();
   const candidateReaders = new Map(session.readers);
+  const candidateFileSourceFor = new Map(session.fileSourceFor || []);
+  const candidateFileFetchRemote = new Map(session.fileFetchRemote || []);
+  const candidateFileBase = new Map(session.fileBase || []);
+  const candidateRawBaseDirs = new Map(session.rawBaseDirs || []);
 
   // Materialize Format 2 unit `uses` into per-file redirects.subckt so Format 2 libraries
   // remain completely functional after dissolving into L1 Session.
@@ -1430,9 +1834,26 @@ export async function executeDissolve(store, mountId, {
     }
   }
 
-  // Step 3: remap files, preserving immutable `source`, `anchored_source`, and `trust`.
+  // Step 3: remap files first (preserving immutable `source`, `anchored_source`, `base_dir`, and `trust`).
   const incomingTopRedirects = remapRedirectTable(mount.manifest.redirects, remapPath);
   const incomingTopPaths = (mount.manifest.paths || []).map((p) => remapPathEntry(p, dirPrefixMap, mountLogicalDirs));
+  const dissolvedEntries = new Map(); // newLp -> { oldLp, entry, rawBaseDir }
+  const subcktAdj = new Map(); // newLp -> Set<targetNewLp>
+
+  // Seed adjacency graph with existing session subckt redirects (excluding keys being overwritten).
+  const overwrittenKeys = new Set(
+    conflictStrategy === "overwrite" ? plan.collisions.map((c) => c.logicalPath) : [],
+  );
+  const addRuleEdges = (fromLp, rule) => {
+    if (!subcktAdj.has(fromLp)) subcktAdj.set(fromLp, new Set());
+    const set = subcktAdj.get(fromLp);
+    const targets = rule.kind === "multi" ? (rule.candidates || []) : [rule];
+    for (const t of targets) if (t?.to) set.add(t.to);
+  };
+  for (const [lp, existing] of Object.entries(candidateSession.files || {})) {
+    if (overwrittenKeys.has(lp)) continue;
+    for (const rule of Object.values(existing?.redirects?.subckt || {})) addRuleEdges(lp, rule);
+  }
 
   for (const [rawOldLp, rawEntry] of Object.entries(mount.manifest.files || {})) {
     const oldLp = normalizeLogicalPath(rawOldLp);
@@ -1441,16 +1862,29 @@ export async function executeDissolve(store, mountId, {
     // Security invariant: trust & physical source NEVER escalate or rewrite netlist text.
     entry.trust = rawEntry.trust ?? mount.manifest.trust ?? "local-user";
     entry.anchored_source = clone(rawEntry.anchored_source);
-    // Preserve anchored HTTPS URL explicitly in `source` so mixed local+remote session
-    // re-serialization never mistakes a remote relative `src` for a local disk path.
-    entry.source = entry.anchored_source?.kind === "remote" && entry.anchored_source.url
-      ? { kind: "src", value: entry.anchored_source.url }
-      : clone(rawEntry.source);
-    if (entry.symbol) entry.symbol = remapPath(entry.symbol);
-    if (entry.base_dir) {
-      const normBase = normalizeLogicalPath(entry.base_dir);
-      if (dirPrefixMap.has(normBase)) entry.base_dir = dirPrefixMap.get(normBase);
+    // Preserve exact physical file binding when logical path is prefixed during Dissolve.
+    if (entry.anchored_source?.kind === "remote" && entry.anchored_source.url) {
+      entry.source = { kind: "src", value: entry.anchored_source.url };
+    } else if ((!rawEntry.source || rawEntry.source.kind === "default") && oldLp !== newLp) {
+      entry.source = { kind: "src", value: oldLp };
+    } else {
+      entry.source = clone(rawEntry.source);
     }
+    if (entry.symbol) entry.symbol = remapPath(entry.symbol);
+
+    // Keep physical local `base_dir` anchored to its original relative declaration (never write absolute paths back);
+    // only remap non-local logical `base_dir` prefixes.
+    let rawBaseDir = mount.rawBaseDirs?.get(oldLp);
+    if (!allowsLocalDisk(entry.trust) && entry.base_dir) {
+      const normBase = normalizeLogicalPath(entry.base_dir);
+      if (dirPrefixMap.has(normBase)) {
+        entry.base_dir = dirPrefixMap.get(normBase);
+        rawBaseDir = entry.base_dir;
+      }
+    } else if (allowsLocalDisk(entry.trust) && entry.base_dir && rawBaseDir === undefined) {
+      rawBaseDir = relativeBaseDirForJson(undefined, entry.base_dir, mount.base, true);
+    }
+
     entry.paths = (entry.paths || []).map((p) => remapPathEntry(p, dirPrefixMap, mountLogicalDirs));
     // If this file moved to a prefixed directory while some siblings stayed in `oldDir`,
     // preserve relative includes to those unmoved siblings without touching netlist text.
@@ -1469,8 +1903,6 @@ export async function executeDissolve(store, mountId, {
           });
         }
       } else {
-        // Root-level unmoved siblings: bind explicit include redirects so relative includes
-        // remain valid under both local and remote origins without emitting an empty `paths` string.
         entry.redirects = ensureRedirectTable(entry.redirects);
         for (const [sibOld, sibNew] of pathMap.entries()) {
           if (sibOld !== oldLp && logicalDirname(sibOld) === "" && sibOld === sibNew) {
@@ -1486,13 +1918,8 @@ export async function executeDissolve(store, mountId, {
     if (f2UnitRedirects.has(oldLp)) {
       entry.redirects.subckt = { ...f2UnitRedirects.get(oldLp), ...entry.redirects.subckt };
     }
-    // Scope-level redirects from the dissolved library attach to its dissolved files so they
-    // do not hijack unrelated pre-existing session files while preserving original semantics.
-    if (countTableRules(incomingTopRedirects) > 0) {
-      entry.redirects.include = { ...incomingTopRedirects.include, ...entry.redirects.include };
-      entry.redirects.package = { ...incomingTopRedirects.package, ...entry.redirects.package };
-      entry.redirects.subckt = { ...incomingTopRedirects.subckt, ...entry.redirects.subckt };
-    }
+    for (const rule of Object.values(entry.redirects.subckt || {})) addRuleEdges(newLp, rule);
+
     if (incomingTopPaths.length) {
       const seenP = new Set(entry.paths.map((p) => JSON.stringify([p.anchored || p.path, !!p.subfolders, p.for, p.trust])));
       for (const p of incomingTopPaths) {
@@ -1503,10 +1930,47 @@ export async function executeDissolve(store, mountId, {
         }
       }
     }
+    dissolvedEntries.set(newLp, { oldLp, rawOldLp, entry, rawBaseDir });
+  }
+
+  // Helper: check whether adding `fromLp -> targets(rule)` would introduce a self-loop or cycle.
+  const wouldCreateCycle = (fromLp, rule) => {
+    const targets = rule.kind === "multi" ? (rule.candidates || []).map((t) => t.to) : [rule.to];
+    const seen = new Set();
+    const stack = targets.filter(Boolean);
+    while (stack.length) {
+      const cur = stack.pop();
+      if (cur === fromLp) return true;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const nxt of subcktAdj.get(cur) || []) stack.push(nxt);
+    }
+    return false;
+  };
+
+  // Scope-level redirects from the dissolved library attach to its dissolved files without
+  // hijacking pre-existing session files AND without introducing self-loops/cycles on targets.
+  for (const [newLp, item] of dissolvedEntries.entries()) {
+    const { oldLp, rawOldLp, entry, rawBaseDir } = item;
+    if (countTableRules(incomingTopRedirects) > 0) {
+      entry.redirects.include = { ...incomingTopRedirects.include, ...entry.redirects.include };
+      entry.redirects.package = { ...incomingTopRedirects.package, ...entry.redirects.package };
+      for (const [master, rule] of Object.entries(incomingTopRedirects.subckt || {})) {
+        if (Object.hasOwn(entry.redirects.subckt, master)) continue;
+        if (wouldCreateCycle(newLp, rule)) continue;
+        entry.redirects.subckt[master] = clone(rule);
+        addRuleEdges(newLp, rule);
+      }
+    }
     candidateSession.files[newLp] = entry;
     if (!candidateOrder.includes(newLp)) candidateOrder.push(newLp);
     if (mount.readers?.has(oldLp)) candidateReaders.set(newLp, mount.readers.get(oldLp));
     else if (mount.readers?.has(rawOldLp)) candidateReaders.set(newLp, mount.readers.get(rawOldLp));
+    if (mount.sourceFor) candidateFileSourceFor.set(newLp, mount.sourceFor);
+    if (mount.fetchRemote) candidateFileFetchRemote.set(newLp, mount.fetchRemote);
+    if (mount.base) candidateFileBase.set(newLp, mount.base);
+    if (rawBaseDir !== undefined) candidateRawBaseDirs.set(newLp, rawBaseDir);
+    else candidateRawBaseDirs.delete(newLp);
   }
 
   for (const ep of mount.manifest.entries || []) {
@@ -1555,14 +2019,66 @@ export async function executeDissolve(store, mountId, {
     }
   }
 
-  // Step 5: Validate final merged session manifest via Rust engine before atomic commit.
-  if (typeof validateManifest === "function") {
+  // Build Format 3 session patch layer(s) representing the dissolved library for Rust merge/validation.
+  const dissolvedFilesObj = {};
+  for (const [newLp, { entry, rawBaseDir }] of dissolvedEntries.entries()) {
+    dissolvedFilesObj[newLp] = fileEntryToJson(entry, newLp, { manifestBase: mount.base || "", rawBaseDir });
+  }
+  const dissolvePatchObj = {
+    format: 3,
+    kind: "session",
+    ...(candidateSession.entries.length ? { entries: candidateSession.entries.slice() } : {}),
+    ...(candidateSession.leaves.length ? { leaves: candidateSession.leaves.slice() } : {}),
+    ...(candidateSession.pool.length ? { pool: candidateSession.pool.slice() } : {}),
+    files: dissolvedFilesObj,
+    ...(candidateOrder.length ? { order: candidateOrder.slice() } : {}),
+    ...(mount.manifest.config?.file ? { config: { file: remapPath(mount.manifest.config.file) } } : {}),
+  };
+  const dissolveLayers = [];
+  if (overwrittenKeys.size > 0 && session.layers.length > 0) {
+    dissolveLayers.push({
+      input: JSON.stringify({
+        format: 3,
+        kind: "session",
+        files: Object.fromEntries([...overwrittenKeys].map((k) => [k, null])),
+      }),
+      origin: "local",
+      base: "",
+    });
+  }
+  dissolveLayers.push({
+    input: JSON.stringify(dissolvePatchObj),
+    origin: mount.origin || "local",
+    base: mount.base || "",
+  });
+
+  // Step 5: Validate (and merge) final session manifest via single-authority Rust engine before atomic commit.
+  let finalManifest = candidateSession;
+  let nextLayers = session.layers.slice();
+  if (typeof mergeManifests === "function") {
+    const candidateLayers = [...session.layers, ...dissolveLayers];
+    try {
+      const mergedRes = await mergeManifests({ layers: candidateLayers, mountId: SESSION_MOUNT_ID });
+      finalManifest = clone(mergedRes?.manifest ?? mergedRes);
+      // Step 4: `config.display` is never persisted into session after dissolve.
+      finalManifest.config = { ...(finalManifest.config || {}), display: {}, display_ignored: [] };
+      nextLayers = candidateLayers;
+    } catch (error) {
+      return {
+        ok: false,
+        blocked: true,
+        reason: "validation-failed",
+        error,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  } else if (typeof validateManifest === "function") {
     const validationJson = serializeManifestForJson(candidateSession, {
       fileOrder: candidateOrder,
       includeOrder: candidateOrder.length > 0,
+      manifestBase: mount.base || session.base || "",
+      rawBaseDirs: candidateRawBaseDirs,
     });
-    // Ensure every file in validation payload has a valid source for schema validation while
-    // never escalating trust (trust is preserved verbatim from `candidateSession.files`).
     const allRemote = Object.values(candidateSession.files).every((f) => f.trust === "remote");
     const validationOrigin = allRemote && mount.origin === "remote" ? "remote" : "local";
     const validationBase = validationOrigin === "remote" ? mount.base : (session.base || mount.base || "/");
@@ -1572,8 +2088,8 @@ export async function executeDissolve(store, mountId, {
         origin: validationOrigin,
         base: validationBase,
       });
+      nextLayers = [...session.layers, ...dissolveLayers];
     } catch (error) {
-      // Full rollback: zero mutation occurred on `store`.
       return {
         ok: false,
         blocked: true,
@@ -1582,12 +2098,19 @@ export async function executeDissolve(store, mountId, {
         message: error instanceof Error ? error.message : String(error),
       };
     }
+  } else {
+    nextLayers = [...session.layers, ...dissolveLayers];
   }
 
   // Atomic commit: update session, transfer overrides, unmount source library.
-  session.manifest = candidateSession;
+  session.manifest = finalManifest;
+  session.layers = nextLayers;
   session.fileOrder = candidateOrder;
   session.readers = candidateReaders;
+  session.fileSourceFor = candidateFileSourceFor;
+  session.fileFetchRemote = candidateFileFetchRemote;
+  session.fileBase = candidateFileBase;
+  session.rawBaseDirs = candidateRawBaseDirs;
   if (!session.sourceFor && mount.sourceFor) session.sourceFor = mount.sourceFor;
   if (!session.fetchRemote && mount.fetchRemote) session.fetchRemote = mount.fetchRemote;
   session.revision += 1;

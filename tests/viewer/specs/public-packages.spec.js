@@ -29,7 +29,7 @@ test("a build that bundles the public packages lists them in a read-only group o
   await expect(bundled.locator(".format-chip")).toHaveCount(0);
   await expect(bundled.locator(".pool-open").first()).toHaveAttribute("title", /eda-style|analog-canvas-extensions/);
   // after the user's own groups, before the built-in ones
-  const order = await page.locator("#library-groups > .lib-group").evaluateAll((els) => els.map((e) => e.dataset.group));
+  const order = await page.locator("#library-groups .lib-group").evaluateAll((els) => els.map((e) => e.dataset.group));
   expect(order.at(-2)).toBe("public");
   expect(order.at(-1)).toBe("builtin");
   expect(order[0]).toBe("files");

@@ -1,31 +1,68 @@
 // Unified Format 3 manifest engine bridge: delegates all parsing, validation, and merging
 // strictly to the single-authority Rust rnl-manifest engine (Desktop native IPC or Web/Local WASM),
-// loads manifest files lazily through the unified ResultCache with TrustOrigin enforcement, and
-// drives mount lifecycle, config 3-part handling, and live rebuilds on overrides/edits.
+// loads manifest files lazily through the unified ResultCache with TrustOrigin & integrity enforcement,
+// and drives mount lifecycle, config 3-part handling, and live rebuilds on overrides/edits/PATH changes.
 
 import { m } from "./i18n.js";
 import { choose, inform } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
 import { changes } from "./edits.js";
 import { getOrFetchCachedContent, invalidateCachedContent } from "./file-reading.js";
+import { effectiveRulesVersion } from "./file-results.js";
 import { showLevel, showManifestBar } from "./manifest-bar.js";
+import { navigate } from "./navigation.js";
 import { networkFetch } from "./network.js";
 import { currentSource, openSource } from "./open.js";
 import { shell } from "./shell.js";
+import { sourcePath } from "./source-path.js";
+import { includeStd } from "./standard-package.js";
 import { bindings, doc } from "./state.js";
+import { showFile } from "./text.js";
+import { parseIncludeDirective } from "./text-lines.js";
+import { load } from "./util.js";
 import { entrySource } from "./visit-source.js";
 import {
   SESSION_MOUNT_ID,
   allowsLocalDisk,
   isRemoteTrust,
-  localizedText,
+  isTrustCompatible,
+  logicalDirname,
   logicalPathFromWorkspace,
   mountDisplayName,
   mountStore,
+  normalizeIncludeKey,
   normalizeLogicalPath,
+  normalizePhysicalPath,
   physicalKeyOf,
   workspacePathOf,
 } from "./library-mounts.js";
+
+/** Registered providers from `pool.js` for ordered global PATH groups and loose L1 Session items. */
+let globalPathsProvider = null;
+let looseSessionProvider = null;
+
+/** Register live Session/PATH context providers from `pool.js` without circular startup hazards. */
+export function setSessionContextProviders({ getGlobalPaths = null, getLooseSessionItems = null } = {}) {
+  if (typeof getGlobalPaths === "function") globalPathsProvider = getGlobalPaths;
+  if (typeof getLooseSessionItems === "function") looseSessionProvider = getLooseSessionItems;
+}
+
+/** Read current ordered global PATH directories (from live `pool.js` or persisted settings). */
+export function currentGlobalPaths() {
+  if (globalPathsProvider) return globalPathsProvider();
+  if (!shell.pathPackages) return [];
+  const raw = load("search-paths", []);
+  const deepRaw = load("search-paths-subfolders", []);
+  const deep = new Set(Array.isArray(deepRaw) ? deepRaw.filter((p) => typeof p === "string") : []);
+  return Array.isArray(raw)
+    ? raw.filter((p) => typeof p === "string").map((dir) => ({ dir, subfolders: deep.has(dir), files: [] }))
+    : [];
+}
+
+/** Read current loose L1 Session items (non-builtin files in `pool.js`). */
+export function currentLooseSessionItems() {
+  return looseSessionProvider ? looseSessionProvider() : [];
+}
 
 /** Decode UTF-8 bytes with Latin-1 fallback matching `rnl-runtime`. */
 function decodeBytes(bytes) {
@@ -48,18 +85,54 @@ async function sha256Hex(bytes) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Build structured `{ sha256?, size? }` integrity constraint object for `ResultCache` & `networkFetch`. */
+export function buildIntegrityConstraint(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const hasSha = typeof entry.sha256 === "string" && entry.sha256.length > 0;
+  const hasSize = typeof entry.size === "number";
+  if (!hasSha && !hasSize) return null;
+  return {
+    ...(hasSha ? { sha256: entry.sha256.toLowerCase() } : {}),
+    ...(hasSize ? { size: entry.size } : {}),
+  };
+}
+
 /** Verify optional `size` and `sha256` integrity declarations on fetched/read bytes. */
 export async function verifyIntegrity(bytes, expectedSha256, expectedSize, label = "file") {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (typeof expectedSize === "number" && u8.byteLength !== expectedSize) {
-    throw new Error(`${label} size mismatch: expected ${expectedSize} bytes, got ${u8.byteLength}.`);
+    const err = new Error(`${label} size mismatch: expected ${expectedSize} bytes, got ${u8.byteLength}.`);
+    err.kind = "integrity-mismatch";
+    throw err;
   }
   if (typeof expectedSha256 === "string" && expectedSha256) {
     const actual = await sha256Hex(u8);
     if (actual !== expectedSha256.toLowerCase()) {
-      throw new Error(`${label} SHA-256 integrity mismatch.`);
+      const err = new Error(`${label} SHA-256 integrity mismatch.`);
+      err.kind = "integrity-mismatch";
+      throw err;
     }
   }
+}
+
+/** Read raw bytes from a loose `pool.js` item (`item.read` or `item.source`). */
+async function readLooseItemText(item, reload = false) {
+  if (!item) return null;
+  if (typeof item.read === "function") {
+    const raw = await item.read(reload);
+    if (typeof raw === "string") return raw;
+    if (raw instanceof Blob) return decodeBytes(new Uint8Array(await raw.arrayBuffer()));
+    if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) return decodeBytes(raw);
+  }
+  if (item.source?.text !== undefined) return item.source.text;
+  if (item.source?.open) {
+    const opened = await item.source.open(reload);
+    return typeof opened?.text === "string" ? opened.text : null;
+  }
+  if (item.path && shell.readFile) {
+    return decodeBytes(new Uint8Array(await shell.readFile(item.path)));
+  }
+  return null;
 }
 
 /** Single-authority Rust manifest parser/validator (Desktop IPC or Web/Local WASM). */
@@ -92,44 +165,72 @@ export async function mergeManifestsViaRust({ layers = [], mountId = SESSION_MOU
   });
 }
 
+/** Create a structured cross-trust security error. */
+function trustError(message) {
+  const err = new Error(message);
+  err.kind = "trust-denied";
+  return err;
+}
+
 /**
  * Read one logical file of `mount` through the unified evictable ResultCache while
- * strictly enforcing `entry.trust` and optional `sha256`/`size` integrity checks.
+ * strictly enforcing BOTH `callerTrust` and `entry.trust` isolation and raw-byte
+ * `{ sha256, size }` integrity verification.
  */
-export async function readMountFileText(mount, logicalPath, { reload = false, foreground = true } = {}) {
+export async function readMountFileText(mount, logicalPath, {
+  reload = false,
+  foreground = true,
+  callerTrust = null,
+  callerBase = null,
+} = {}) {
   const norm = normalizeLogicalPath(logicalPath);
   const entry = mount.manifest?.files?.[norm];
 
   // Unlisted relative fallback within the mount's base directory or remote URL.
   if (!entry) {
-    const trust = mount.manifest?.trust ?? "local-user";
-    if (mount.readers?.has(norm)) {
+    const effectiveCallerTrust = callerTrust ?? mount.manifest?.trust ?? "local-user";
+    if (!allowsLocalDisk(effectiveCallerTrust)) {
+      if (isRemoteTrust(effectiveCallerTrust)) {
+        const remoteBase = (callerBase && /^https?:\/\//i.test(callerBase))
+          ? callerBase
+          : (mount.base && /^https?:\/\//i.test(mount.base) ? mount.base : null);
+        if (!remoteBase) return null;
+        const url = new URL(norm, remoteBase.endsWith("/") ? remoteBase : `${remoteBase}/`).href;
+        try {
+          const res = await getOrFetchCachedContent({
+            physicalKey: `remote:${url}`,
+            integrity: null,
+            trustOrigin: "remote",
+            forceReload: reload,
+            fetchRaw: async () => {
+              const got = mount.fetchRemote
+                ? await mount.fetchRemote(url)
+                : await networkFetch({ url, purpose: "file", foreground });
+              const bytes = got?.bytes instanceof Uint8Array ? got.bytes : new TextEncoder().encode(String(got ?? ""));
+              return { bytes };
+            },
+          });
+          return decodeBytes(res.bytes);
+        } catch (e) {
+          if (e?.kind === "not-found" || e?.status === 404) return null;
+          throw e;
+        }
+      }
+      // Restricted non-remote trust never falls back to local disk or local readers.
+      return null;
+    }
+
+    // Local-disk-capable caller: only allow local mount readers/disk when the mount itself allows local disk.
+    if (allowsLocalDisk(mount.manifest?.trust ?? "local-user") && mount.readers?.has(norm)) {
       const read = mount.readers.get(norm);
       const raw = await read(reload);
       if (typeof raw === "string") return raw;
       if (raw instanceof Blob) return decodeBytes(new Uint8Array(await raw.arrayBuffer()));
       if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) return decodeBytes(raw);
     }
-    if (isRemoteTrust(trust) && mount.base) {
-      const url = new URL(norm, mount.base.endsWith("/") ? mount.base : `${mount.base}/`).href;
-      try {
-        const res = await getOrFetchCachedContent({
-          physicalKey: `remote:${url}`,
-          trustOrigin: "remote",
-          forceReload: reload,
-          fetchRaw: async () => {
-            const got = await networkFetch({ url, purpose: "file", foreground });
-            return { bytes: got.bytes };
-          },
-        });
-        return decodeBytes(res.bytes);
-      } catch (e) {
-        if (e?.kind === "not-found" || e?.status === 404) return null;
-        throw e;
-      }
-    }
-    if (allowsLocalDisk(trust) && mount.sourceFor && mount.base) {
-      const diskPath = `${mount.base.replace(/\/+$/, "")}/${norm}`;
+    const baseDir = callerBase && !/^https?:\/\//i.test(callerBase) ? callerBase : mount.base;
+    if (baseDir && !/^https?:\/\//i.test(baseDir) && mount.sourceFor) {
+      const diskPath = `${baseDir.replace(/\/+$/, "")}/${norm}`;
       const src = mount.sourceFor(diskPath);
       if (src?.read) return src.read(diskPath, reload);
       if (src?.open) {
@@ -141,6 +242,16 @@ export async function readMountFileText(mount, logicalPath, { reload = false, fo
   }
 
   const trust = entry.trust ?? mount.manifest?.trust ?? "local-user";
+  if (callerTrust !== null) {
+    if (!isTrustCompatible(callerTrust, trust)) {
+      throw trustError(`Security policy blocked cross-trust read of "${norm}" (${trust}) from ${callerTrust}.`);
+    }
+    if (!allowsLocalDisk(callerTrust) && entry.anchored_source?.kind === "local") {
+      throw trustError(`Security policy blocked local disk read of "${norm}" from ${callerTrust}.`);
+    }
+  }
+
+  const integrity = buildIntegrityConstraint(entry);
   const physKey = physicalKeyOf(entry, `${mount.mountId}:${norm}`);
   if (reload) invalidateCachedContent(physKey);
 
@@ -154,21 +265,22 @@ export async function readMountFileText(mount, logicalPath, { reload = false, fo
   // 2. Remote HTTPS source (never touches local disk).
   if (entry.anchored_source?.kind === "remote" && entry.anchored_source.url) {
     const url = entry.anchored_source.url;
+    const fetchRemote = mount.fileFetchRemote?.get(norm) ?? mount.fetchRemote;
     const res = await getOrFetchCachedContent({
       physicalKey: physKey,
+      integrity,
       trustOrigin: trust,
       forceReload: reload,
       fetchRaw: async () => {
-        const got = mount.fetchRemote
-          ? await mount.fetchRemote(url)
+        const got = fetchRemote
+          ? await fetchRemote(url, integrity)
           : await networkFetch({
               url,
               purpose: "file",
               foreground,
-              ...(entry.sha256 ? { integrity: `sha256:${entry.sha256}` } : {}),
+              ...(integrity ? { integrity } : {}),
             });
         const bytes = got?.bytes instanceof Uint8Array ? got.bytes : new TextEncoder().encode(String(got ?? ""));
-        await verifyIntegrity(bytes, entry.sha256, entry.size, norm);
         return { bytes };
       },
     });
@@ -180,6 +292,7 @@ export async function readMountFileText(mount, logicalPath, { reload = false, fo
     const read = mount.readers.get(norm);
     const res = await getOrFetchCachedContent({
       physicalKey: physKey,
+      integrity,
       trustOrigin: trust,
       forceReload: reload,
       fetchRaw: async () => {
@@ -190,40 +303,44 @@ export async function readMountFileText(mount, logicalPath, { reload = false, fo
         else if (raw instanceof Uint8Array) bytes = raw;
         else if (raw instanceof ArrayBuffer) bytes = new Uint8Array(raw);
         else throw new Error(`Could not read ${norm}.`);
-        await verifyIntegrity(bytes, entry.sha256, entry.size, norm);
         return { bytes };
       },
     });
     return decodeBytes(res.bytes);
   }
 
-  // 4. Local disk file (strictly guarded by `allowsLocalDisk(trust)`).
+  // 4. Local disk file (strictly guarded by `allowsLocalDisk(trust)` and raw-byte integrity verification).
   if (entry.anchored_source?.kind === "local" && entry.anchored_source.path) {
-    if (!allowsLocalDisk(trust)) {
-      throw new Error(`Security policy blocked local disk read for ${norm} (trust: ${trust}).`);
+    if (!allowsLocalDisk(trust) || (callerTrust !== null && !allowsLocalDisk(callerTrust))) {
+      throw trustError(`Security policy blocked local disk read for ${norm} (trust: ${trust}).`);
     }
     const diskPath = entry.anchored_source.path;
+    const sourceFor = mount.fileSourceFor?.get(norm) ?? mount.sourceFor;
     const res = await getOrFetchCachedContent({
       physicalKey: physKey,
+      integrity,
       trustOrigin: trust,
       forceReload: reload,
       fetchRaw: async () => {
         let bytes = null;
-        if (mount.sourceFor) {
-          const src = mount.sourceFor(diskPath);
+        if (sourceFor) {
+          const src = sourceFor(diskPath);
           if (src?.poolBytes) {
             const raw = await src.poolBytes(diskPath);
             if (raw) bytes = new Uint8Array(raw);
-          } else if (src?.open) {
-            const opened = await src.open(reload);
-            if (opened?.text !== undefined) bytes = new TextEncoder().encode(opened.text);
           }
         }
         if (!bytes && shell.readFile) {
           bytes = new Uint8Array(await shell.readFile(diskPath));
         }
+        if (!bytes && sourceFor) {
+          const src = sourceFor(diskPath);
+          if (src?.open) {
+            const opened = await src.open(reload);
+            if (opened?.text !== undefined) bytes = new TextEncoder().encode(opened.text);
+          }
+        }
         if (!bytes) throw new Error(`Could not read ${diskPath}.`);
-        await verifyIntegrity(bytes, entry.sha256, entry.size, norm);
         return { bytes };
       },
     });
@@ -233,28 +350,140 @@ export async function readMountFileText(mount, logicalPath, { reload = false, fo
   return null;
 }
 
+/** Resolve all target workspace paths referenced by an `IncludeRule` or `PackageRule`. */
+function collectRuleTargets(rule) {
+  if (!rule || typeof rule !== "object") return [];
+  if (rule.kind === "direct" && rule.to) return [rule.to];
+  if (rule.kind === "sections") return Object.values(rule.sections || {}).map((t) => t?.to).filter(Boolean);
+  if (rule.kind === "versions") return Object.values(rule.versions || {}).filter(Boolean);
+  return [];
+}
+
+/**
+ * Scan one loaded file's `.include`/`.lib`/`include`/`ahdl_include` directives and active redirects
+ * to discover directly reachable logical files for native Desktop builds (which cannot call back
+ * into JS `source.read()` on demand), WITHOUT preloading unselected multi-version `candidates`.
+ */
+function discoverDirectDependencies(mount, compiled, lp, text) {
+  const found = [];
+  const ws = workspacePathOf(mount, lp);
+  const incRedirects = compiled.buildContext.include_redirects || {};
+  const pkgRedirects = compiled.buildContext.package_redirects || {};
+  const manifestFiles = mount.manifest?.files || {};
+  const entry = manifestFiles[lp];
+  const dir = logicalDirname(lp);
+
+  // Include & package redirect targets scoped to this file or scope root.
+  for (const table of [incRedirects[ws], incRedirects[""], pkgRedirects[ws], pkgRedirects[""]]) {
+    if (!table) continue;
+    for (const rule of Object.values(table)) {
+      for (const targetWs of collectRuleTargets(rule)) {
+        const targetLp = logicalPathFromWorkspace(mount, targetWs);
+        if (targetLp) found.push(targetLp);
+      }
+    }
+  }
+
+  // Ordinary relative `.include` / `.lib` / `include` / `ahdl_include` directives.
+  const lines = String(text || "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const parsed = parseIncludeDirective(lines, i);
+    if (!parsed?.target) continue;
+    const key = normalizeIncludeKey(parsed.target);
+    if (!key) continue;
+
+    // 1. Check explicit redirect rule for this key first.
+    const rule = incRedirects[ws]?.[key] ?? incRedirects[""]?.[key];
+    if (rule) {
+      for (const targetWs of collectRuleTargets(rule)) {
+        const targetLp = logicalPathFromWorkspace(mount, targetWs);
+        if (targetLp) found.push(targetLp);
+      }
+      continue;
+    }
+
+    // 2. Relative to entry's logical directory (or non-absolute base_dir).
+    const relBase = (entry?.base_dir && !entry.base_dir.startsWith("/") && !/^[A-Za-z]:\//.test(entry.base_dir))
+      ? normalizeLogicalPath(entry.base_dir)
+      : dir;
+    const relCandidate = normalizeLogicalPath(relBase ? `${relBase}/${key}` : key);
+    if (relCandidate) found.push(relCandidate);
+
+    // 3. Per-file & scope-level `paths` within the mount.
+    const allPaths = [...(entry?.paths || []), ...(mount.manifest?.paths || [])];
+    for (const p of allPaths) {
+      if (Array.isArray(p.for) && p.for.length && !p.for.includes("include")) continue;
+      const pDir = normalizeLogicalPath(p.path || "");
+      const direct = normalizeLogicalPath(pDir ? `${pDir}/${key}` : key);
+      if (Object.hasOwn(manifestFiles, direct)) found.push(direct);
+      if (p.subfolders) {
+        const prefix = pDir ? `${pDir}/` : "";
+        for (const cand of Object.keys(manifestFiles)) {
+          if (cand.startsWith(prefix) && (cand === key || cand.endsWith(`/${key}`))) found.push(cand);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Resolve a physical disk path for a file of `mount` (only when local-disk-capable and writable).
+ */
+function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust) {
+  if (!allowsLocalDisk(callerTrust)) return null;
+  const fullWs = sourcePath({ path: wsRootPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
+  const lp = logicalPathFromWorkspace(mount, fullWs);
+  if (lp === null) return null;
+  const entry = mount.manifest?.files?.[lp];
+  if (entry) {
+    const t = entry.trust ?? mount.manifest?.trust ?? "local-user";
+    if (!allowsLocalDisk(t) || entry.source?.kind === "text" || entry.sha256) return null;
+    if (entry.anchored_source?.kind === "local" && entry.anchored_source.path) {
+      return entry.anchored_source.path;
+    }
+    return null;
+  }
+  const base = mount.fileBase?.get(lp) ?? mount.base;
+  if (base && !/^https?:\/\//i.test(base) && allowsLocalDisk(mount.manifest?.trust ?? "local-user")) {
+    return `${base.replace(/\/+$/, "")}/${lp}`;
+  }
+  return null;
+}
+
 /**
  * Create a live Viewer source bound to `(mountId, logicalPath)` with a freshly compiled
- * Format 3 `BuildContext`, preloaded entry & binding targets, and on-demand file reader.
+ * Format 3 `BuildContext`, lazy-safe preloading (zero unselected multi-version candidates),
+ * strict per-source TrustOrigin isolation, real global PATHs, and physical disk/key identity.
  */
-export async function createMountSource(mountId, logicalPath, { reload = false, globalPaths = [] } = {}) {
+export async function createMountSource(mountId, logicalPath, {
+  reload = false,
+  globalPaths = null,
+  configOverride = null,
+} = {}) {
   const mount = mountStore.getMount(mountId);
   if (!mount) throw new Error(`Mount ${mountId} is not available.`);
   const norm = normalizeLogicalPath(logicalPath);
   const entryMeta = mount.manifest?.files?.[norm];
   const trust = entryMeta?.trust ?? mount.manifest?.trust ?? "local-user";
   const remote = isRemoteTrust(trust);
+  const allowLocal = allowsLocalDisk(trust);
   const wsPath = workspacePathOf(mount, norm);
+  const effectiveGlobalPaths = globalPaths ?? currentGlobalPaths();
+  const callerBase = mount.fileBase?.get(norm)
+    ?? (entryMeta?.anchored_source?.kind === "remote" ? entryMeta.anchored_source.url : mount.base)
+    ?? "";
 
-  // Compile rules first so we know which binding targets / symbols / pool files to preload.
+  // Compile rules first with user's actual defaults when manifest omits `autoInclude`/`includeStd`.
   const compiled = await mountStore.compileBuildContext(mountId, norm, {
-    globalPaths,
-    autoIncludeDefault: undefined,
-    includeStdDefault: undefined,
+    globalPaths: effectiveGlobalPaths,
+    autoIncludeDefault: load("auto-include", true) === true,
+    includeStdDefault: includeStd(),
+    configOverride,
   });
 
-  // Preload entry + binding targets + binding symbols + explicit include targets so the core
-  // has all referenced interfaces without forcing an eager read of unrelated library files.
+  // Preload ONLY the entry, active primary binding targets (`b.entry`/`b.symbol`, NEVER unselected
+  // `b.candidates`!), and compatible `pool` files.
   const preloadSet = new Set([norm]);
   for (const b of compiled.buildContext.bindings || []) {
     const bEntry = logicalPathFromWorkspace(mount, b.entry);
@@ -263,46 +492,93 @@ export async function createMountSource(mountId, logicalPath, { reload = false, 
       const bSym = logicalPathFromWorkspace(mount, b.symbol);
       if (bSym) preloadSet.add(bSym);
     }
-    for (const c of b.candidates || []) {
-      const cEntry = logicalPathFromWorkspace(mount, c.entry);
-      if (cEntry) preloadSet.add(cEntry);
-      if (c.symbol) {
-        const cSym = logicalPathFromWorkspace(mount, c.symbol);
-        if (cSym) preloadSet.add(cSym);
-      }
-    }
   }
   for (const poolWs of compiled.buildContext.pool || []) {
     const lp = logicalPathFromWorkspace(mount, poolWs);
     if (lp) preloadSet.add(lp);
   }
 
+  // Native Desktop core runs in Tauri backend without JS `source.read()` callbacks, so preload
+  // transitively reachable ordinary `.include` / redirect targets (still excluding unselected candidates).
+  const isNativeDesktop = shell.nativeCore === true;
   const loadedTexts = {};
-  for (const lp of preloadSet) {
+  const visited = new Set();
+  const queue = [...preloadSet];
+
+  while (queue.length > 0) {
+    const lp = queue.shift();
+    if (!lp || visited.has(lp)) continue;
+    visited.add(lp);
     try {
-      const text = await readMountFileText(mount, lp, { reload });
-      if (typeof text === "string") loadedTexts[workspacePathOf(mount, lp)] = text;
+      const text = await readMountFileText(mount, lp, {
+        reload,
+        callerTrust: trust,
+        callerBase,
+      });
+      if (typeof text === "string") {
+        loadedTexts[workspacePathOf(mount, lp)] = text;
+        if (isNativeDesktop) {
+          for (const dep of discoverDirectDependencies(mount, compiled, lp, text)) {
+            if (!visited.has(dep)) queue.push(dep);
+          }
+        }
+      }
     } catch (error) {
       if (lp === norm) throw error;
     }
   }
+
   if (loadedTexts[wsPath] === undefined) {
     throw new Error(`Could not read ${norm}.`);
   }
 
-  // Merge loaded texts into compiled buildContext (desktop remote builds also use context.files).
+  // If L1 Session overrides redirect to loose Session items (non-mount files in `pool.js`),
+  // inject their texts into `buildContext.files` when caller trust allows local files.
+  const looseMap = allowLocal && mountId === SESSION_MOUNT_ID
+    ? new Map(currentLooseSessionItems().map((item) => [item.path, item]))
+    : new Map();
+  if (looseMap.size > 0) {
+    for (const rules of Object.values(compiled.buildContext.include_redirects || {})) {
+      for (const rule of Object.values(rules || {})) {
+        for (const targetWs of collectRuleTargets(rule)) {
+          if (loadedTexts[targetWs] === undefined && looseMap.has(targetWs)) {
+            const text = await readLooseItemText(looseMap.get(targetWs), reload);
+            if (typeof text === "string") loadedTexts[targetWs] = text;
+          }
+        }
+      }
+    }
+  }
+
   const buildContext = {
     ...compiled.buildContext,
     files: { ...compiled.buildContext.files, ...loadedTexts },
   };
-  const readonly = remote || !allowsLocalDisk(trust) || entryMeta?.source?.kind === "text" || Boolean(entryMeta?.sha256);
+  const readonly = remote || !allowLocal || entryMeta?.source?.kind === "text" || Boolean(entryMeta?.sha256);
+  const diskPath = allowLocal && entryMeta?.anchored_source?.kind === "local" ? entryMeta.anchored_source.path : null;
 
   const read = async (reqPath, again = false) => {
     const clean = String(reqPath || "").replaceAll("\\", "/").replace(/^\/?<pool>(?=\/)/, "");
     if (Object.hasOwn(buildContext.files, clean) && !again) return buildContext.files[clean];
     const lp = logicalPathFromWorkspace(mount, clean);
     if (lp !== null) {
-      const text = await readMountFileText(mount, lp, { reload: again });
+      try {
+        const text = await readMountFileText(mount, lp, {
+          reload: again,
+          callerTrust: trust,
+          callerBase,
+        });
+        if (typeof text === "string") {
+          buildContext.files[clean] = text;
+          return text;
+        }
+      } catch (err) {
+        if (err?.kind === "trust-denied") return null;
+        throw err;
+      }
+    }
+    if (allowLocal && mountId === SESSION_MOUNT_ID && looseMap.has(clean)) {
+      const text = await readLooseItemText(looseMap.get(clean), again);
       if (typeof text === "string") {
         buildContext.files[clean] = text;
         return text;
@@ -319,11 +595,21 @@ export async function createMountSource(mountId, logicalPath, { reload = false, 
     trust,
     ...(remote ? { remote: true } : {}),
     ...(readonly ? { readonly: true } : {}),
+    ...(diskPath ? { diskPath } : {}),
     buildContext,
     manifestFormats: compiled.formats,
     rulesVersion: compiled.rulesVersion,
-    // Keep desktop non-remote local files mapped cleanly when opening via local disk.
-    ...(shell.platform === "desktop" && !remote ? { text: loadedTexts[wsPath] } : {}),
+    physicalPathOf: (docFilePath) => resolveMountPhysicalPath(mount, wsPath, docFilePath, trust),
+    physicalKeyOf: (docFilePath) => {
+      const fullWs = sourcePath({ path: wsPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
+      const lp = logicalPathFromWorkspace(mount, fullWs);
+      if (lp !== null && Object.hasOwn(mount.manifest?.files || {}, lp)) {
+        return physicalKeyOf(mount.manifest.files[lp], `${mountId}:${lp}`);
+      }
+      const disk = resolveMountPhysicalPath(mount, wsPath, docFilePath, trust);
+      if (disk) return `local:${normalizePhysicalPath(disk)}`;
+      return `logical:${mountId}:${fullWs}`;
+    },
     async open(again = false) {
       const text = await read(wsPath, again);
       if (text === null) throw new Error(`Could not read ${norm}.`);
@@ -332,6 +618,125 @@ export async function createMountSource(mountId, logicalPath, { reload = false, 
     read,
   };
   return source;
+}
+
+/**
+ * Apply L1 Session include overrides (targeting EITHER loose Session items OR mounted/dissolved
+ * Session files) onto a plain non-mount Session `source`, enforcing per-source trust isolation
+ * and recomputing `rulesVersion`.
+ */
+export async function applyPlainSessionOverrides(source) {
+  const entry = entrySource(source);
+  if (!entry || entry.mountId) return false;
+  const session = mountStore.getSession();
+  const byFile = mountStore.getMountOverrides(SESSION_MOUNT_ID);
+  const callerTrust = entry.trust || (entry.remote ? "remote" : "local-user");
+  const allowLocal = allowsLocalDisk(callerTrust);
+  const looseMap = new Map(currentLooseSessionItems().map((item) => [item.path, item]));
+
+  const includeRedirects = {};
+  const injectedFiles = {};
+  const mapTarget = async (rawTo) => {
+    const clean = String(rawTo || "").replaceAll("\\", "/");
+    // Check if target is a mounted/dissolved Session file (`lp` or `/session/<lp>`).
+    const sessionLp = clean.startsWith("/session/")
+      ? normalizeLogicalPath(clean.slice("/session/".length))
+      : (!clean.startsWith("/") && Object.hasOwn(session.manifest.files || {}, normalizeLogicalPath(clean)))
+        ? normalizeLogicalPath(clean)
+        : null;
+    if (sessionLp && Object.hasOwn(session.manifest.files || {}, sessionLp)) {
+      const targetMeta = session.manifest.files[sessionLp];
+      const targetTrust = targetMeta?.trust ?? session.manifest.trust ?? "local-user";
+      if (!isTrustCompatible(callerTrust, targetTrust)) {
+        throw trustError(`Cross-trust reference blocked: Session file cannot redirect to "${sessionLp}" (${targetTrust}).`);
+      }
+      const targetWs = workspacePathOf(session, sessionLp);
+      const text = await readMountFileText(session, sessionLp, { callerTrust });
+      if (typeof text === "string") injectedFiles[targetWs] = text;
+      return targetWs;
+    }
+    const rooted = clean.startsWith("/") ? clean : `/${normalizeLogicalPath(clean)}`;
+    if (!allowLocal) {
+      throw trustError(`Cross-trust reference blocked: remote source cannot redirect to local file "${rooted}".`);
+    }
+    if (looseMap.has(rooted)) {
+      const text = await readLooseItemText(looseMap.get(rooted), false);
+      if (typeof text === "string") injectedFiles[rooted] = text;
+    }
+    return rooted;
+  };
+
+  if (byFile) {
+    for (const [lp, table] of byFile.entries()) {
+      if (!table.include || !Object.keys(table.include).length) continue;
+      const fromWs = lp.startsWith("/") ? lp : `/${lp}`;
+      const mapped = {};
+      for (const [k, r] of Object.entries(table.include)) {
+        if (r.kind === "direct") {
+          mapped[k] = { ...r, to: await mapTarget(r.to) };
+        } else if (r.kind === "sections") {
+          const sections = {};
+          for (const [sec, t] of Object.entries(r.sections || {})) {
+            sections[sec] = { ...t, to: await mapTarget(t.to) };
+          }
+          mapped[k] = { kind: "sections", sections };
+        }
+      }
+      if (Object.keys(mapped).length) includeRedirects[fromWs] = mapped;
+    }
+  }
+
+  const baseCtx = { ...(entry.buildContext || {}) };
+  if (Object.keys(includeRedirects).length) {
+    baseCtx.include_redirects = includeRedirects;
+    baseCtx.files = { ...(baseCtx.files || {}), ...injectedFiles };
+    entry.buildContext = baseCtx;
+    entry.rulesVersion = await effectiveRulesVersion({
+      trust: callerTrust,
+      include_redirects: includeRedirects,
+      files_keys: Object.keys(injectedFiles).sort(),
+    });
+  } else {
+    delete baseCtx.include_redirects;
+    if (Object.keys(baseCtx).length) entry.buildContext = baseCtx;
+    else delete entry.buildContext;
+    delete entry.rulesVersion;
+  }
+  return true;
+}
+
+/**
+ * Navigate to the initial `config.file` / `config.level` of a manifest (without confirmation prompt).
+ * Handles both `config.level` (with optional `config.file`) AND `config.file`-only manifests.
+ */
+async function navigateMountLocation(mount, cfg) {
+  if (!mount || !cfg) return;
+  if (cfg.level) {
+    const fileWs = cfg.file ? workspacePathOf(mount, cfg.file) : null;
+    await showLevel(cfg.level, fileWs);
+    return;
+  }
+  if (cfg.file) {
+    const normFile = normalizeLogicalPath(cfg.file);
+    const fileWs = workspacePathOf(mount, normFile);
+    if (doc?.files?.length) {
+      const idx = doc.files.findIndex((f) => sourcePath(doc, f).replace(/^\/?<pool>(?=\/)/, "") === fileWs);
+      if (idx > 0) {
+        await navigate({ file: idx });
+        return;
+      }
+      if (idx === 0) {
+        showFile(0);
+        return;
+      }
+    }
+    if (Object.hasOwn(mount.manifest?.files || {}, normFile) && mount.activeEntry !== normFile) {
+      await openMountEntry(mount.mountId, normFile, {
+        navigateLocation: false,
+        promptDisplay: false,
+      });
+    }
+  }
 }
 
 /**
@@ -356,9 +761,8 @@ export async function applyMountConfig(mount, { navigateLocation = true, promptD
   }
 
   // Part 1: initial file / level (no prompt).
-  if (navigateLocation && cfg.level) {
-    const fileWs = cfg.file ? workspacePathOf(mount, cfg.file) : null;
-    await showLevel(cfg.level, fileWs);
+  if (navigateLocation && (cfg.level || cfg.file)) {
+    await navigateMountLocation(mount, cfg);
   }
 
   // Part 3: one-time prompt for `config.display`, scoped to files of this mount.
@@ -381,18 +785,19 @@ export async function openMountEntry(mountId, logicalPath, {
   confirmed = false,
   navigateLocation = false,
   promptDisplay = true,
+  configOverride = null,
   options = {},
 } = {}) {
   const mount = mountStore.getMount(mountId);
   if (!mount) return false;
   const norm = normalizeLogicalPath(logicalPath);
-  const source = await createMountSource(mountId, norm, { reload: fresh });
+  const source = await createMountSource(mountId, norm, { reload: fresh, configOverride });
   const ok = await openSource(source, keep, edited, fresh, navigation, null, confirmed, options);
   if (ok) {
     mount.activeEntry = norm;
     await applyMountConfig(mount, { navigateLocation, promptDisplay });
   }
-  return ok;
+  return Boolean(ok);
 }
 
 /** Choose an entry when a mounted Format 3 library exposes multiple `entries`. */
@@ -416,9 +821,9 @@ export async function chooseMountEntry(mount, forcePrompt = false) {
 }
 
 /**
- * Parse a Format 3 (or adapted F1/F2) manifest via the Rust engine and mount it strictly
- * according to `manifest.kind` (`"library"` -> L2 isolated; `"session"` -> L1 session merge),
- * with NO mode-choice popup.
+ * Parse/merge a Format 3 (or adapted F1/F2) manifest via the single-authority Rust engine
+ * and mount it strictly according to `manifest.kind` (`"library"` -> L2 isolated;
+ * `"session"` -> L1 session merge via Rust `mergeManifests`), with NO mode-choice popup.
  */
 export async function mountAndOpenManifest({
   text,
@@ -431,49 +836,111 @@ export async function mountAndOpenManifest({
   fetchRemote = null,
   open = true,
 } = {}) {
-  const manifest = await parseManifestViaRust({ input: text, origin, base, archiveId });
-  const kind = manifest.kind || "session";
+  const rawText = typeof text === "string" ? text : JSON.stringify(text);
+  let rawJson = null;
+  try { rawJson = JSON.parse(rawText); } catch { rawJson = null; }
+
+  const isFormat3Session = Boolean(
+    rawJson && typeof rawJson === "object" && rawJson.format === 3
+    && (rawJson.kind === undefined || rawJson.kind === "session"),
+  );
+
   let mount;
-  if (kind === "library") {
-    mount = mountStore.mountLibrary({
-      manifest,
-      rawJson: typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`,
+  let manifest;
+  let kind;
+  let oneShotConfig = null;
+
+  if (isFormat3Session) {
+    kind = "session";
+    const res = await mountStore.mergeSessionLayer({
+      input: rawText,
       origin,
       base,
-      name,
+      archiveId,
       readers,
       sourceFor,
       fetchRemote,
+      mergeManifests: mergeManifestsViaRust,
     });
+    mount = res.mount;
+    manifest = res.manifest;
+    oneShotConfig = res.oneShotConfig;
   } else {
-    mount = mountStore.mergeIntoSession({
-      manifest,
-      readers,
-      sourceFor,
-      fetchRemote,
-    });
+    manifest = await parseManifestViaRust({ input: rawText, origin, base, archiveId });
+    kind = manifest.kind || "session";
+    if (kind === "library") {
+      mount = mountStore.mountLibrary({
+        manifest,
+        rawJson: typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`,
+        origin,
+        base,
+        name,
+        readers,
+        sourceFor,
+        fetchRemote,
+      });
+    } else {
+      const res = await mountStore.mergeSessionLayer({
+        input: rawText,
+        origin,
+        base,
+        archiveId,
+        readers,
+        sourceFor,
+        fetchRemote,
+        mergeManifests: mergeManifestsViaRust,
+      });
+      mount = res.mount;
+      manifest = res.manifest;
+      oneShotConfig = res.oneShotConfig;
+    }
   }
+
   if (!open) return { mount, manifest, opened: false };
 
-  const entryPath = kind === "library"
-    ? await chooseMountEntry(mount, false)
-    : (manifest.entries?.[0] ?? Object.keys(manifest.files || {})[0] ?? null);
-  if (!entryPath) return { mount, manifest, opened: false };
+  let entryPath = null;
+  if (kind === "library") {
+    entryPath = await chooseMountEntry(mount, false);
+  } else {
+    const incomingEntries = Array.isArray(rawJson?.entries)
+      ? rawJson.entries.map(normalizeLogicalPath).filter((p) => Object.hasOwn(manifest.files || {}, p))
+      : [];
+    const incomingFiles = rawJson?.files && typeof rawJson.files === "object"
+      ? Object.entries(rawJson.files).filter(([, v]) => v !== null).map(([k]) => normalizeLogicalPath(k)).filter((p) => Object.hasOwn(manifest.files || {}, p))
+      : [];
+    entryPath = incomingEntries[0]
+      ?? manifest.entries?.[0]
+      ?? incomingFiles[0]
+      ?? Object.keys(manifest.files || {})[0]
+      ?? null;
+  }
+  if (!entryPath) {
+    if (kind === "session") mountStore.consumeSessionOneShotConfig();
+    return { mount, manifest, opened: false };
+  }
 
   const opened = await openMountEntry(mount.mountId, entryPath, {
-    navigateLocation: true,
+    navigateLocation: kind === "library",
     promptDisplay: kind === "library",
+    configOverride: kind === "session" ? oneShotConfig : null,
   });
 
-  // For `kind: "session"`, offer `config.display` once immediately, then never persist it.
-  if (opened && kind === "session") {
-    const cfg = manifest.config || {};
-    if (cfg.level) {
-      await showLevel(cfg.level, cfg.file ? workspacePathOf(mount, cfg.file) : null);
-    }
-    if (cfg.display && Object.keys(cfg.display).length > 0) {
-      const sessionPaths = new Set(Object.keys(manifest.files || {}).map((lp) => workspacePathOf(mount, lp)));
-      await offerDisplay(cfg.display, `session-manifest:${name}:${Date.now()}`, cfg.display_ignored || [], (p) => sessionPaths.has(p));
+  // For `kind: "session"`, apply one-shot location & display once, then clear one-shot config.
+  if (kind === "session") {
+    mountStore.consumeSessionOneShotConfig();
+    if (opened && oneShotConfig) {
+      if (oneShotConfig.level || oneShotConfig.file) {
+        await navigateMountLocation(mount, oneShotConfig);
+      }
+      if (oneShotConfig.display && Object.keys(oneShotConfig.display).length > 0) {
+        const sessionPaths = new Set(Object.keys(manifest.files || {}).map((lp) => workspacePathOf(mount, lp)));
+        await offerDisplay(
+          oneShotConfig.display,
+          `session-manifest:${name}:${Date.now()}`,
+          oneShotConfig.display_ignored || [],
+          (p) => sessionPaths.has(p),
+        );
+      }
     }
   }
   return { mount, manifest, opened, entryPath };
@@ -483,19 +950,28 @@ export async function mountAndOpenManifest({
  * Rebuild the currently displayed mount document after session overrides, manifest JSON edits,
  * or PATH priority changes, preserving the current level, view, and pending edits.
  */
-export async function rebuildActiveMount({ keepDirty = true, navigation = null } = {}) {
+export async function rebuildActiveMount({
+  keepDirty = true,
+  navigation = null,
+  targetLogicalPath = null,
+  silentError = false,
+} = {}) {
   const src = entrySource(currentSource());
   if (!src?.mountId || !src?.logicalPath) return false;
   const mount = mountStore.getMount(src.mountId);
   if (!mount) return false;
+  const lp = targetLogicalPath ?? src.logicalPath;
   const bound = doc ? bindings.get(doc) : null;
   const bind = bound ? { subckt: bound.subckt, params: bound.given } : undefined;
-  const nextSource = await createMountSource(src.mountId, src.logicalPath);
-  return openSource(nextSource, true, changes(true), false, navigation, null, true, {
+  const nextSource = await createMountSource(src.mountId, lp);
+  const ok = await openSource(nextSource, true, changes(true), false, navigation, null, true, {
     oneLine: true,
     keepDirty,
+    silentError,
     ...(bind ? { bind, bound } : {}),
   });
+  if (ok) mount.activeEntry = normalizeLogicalPath(lp);
+  return Boolean(ok);
 }
 
 /**

@@ -38,6 +38,26 @@ import { entrySource, fileView } from "./visit-source.js";
 import { titleName } from "./window-title.js";
 import { watchShown } from "./disk-changes.js";
 import { isRemoteSource } from "./network.js";
+import { fileIdentity, sourcePath } from "./source-path.js";
+
+/** Derive a host-normalized `PhysicalKey` for `file` inside `document` opened from `source`. */
+function physicalKeyForDocFile(source, document, file) {
+  if (!file) return null;
+  const root = entrySource(source);
+  if (typeof root?.physicalKeyOf === "function") {
+    const key = root.physicalKeyOf(file.path);
+    if (key) return key;
+  }
+  if (document?.path) {
+    const full = sourcePath(document, file).replace(/^\/?<pool>(?=\/)/, "");
+    if (full && !full.startsWith("<")) {
+      if (isRemoteSource(root)) return `remote:${full}`;
+      const id = fileIdentity(full);
+      if (id) return `local:${id}`;
+    }
+  }
+  return null;
+}
 
 let lastSource = null; // what was last opened, also when it failed to open, for reloading
 let loading = false;
@@ -125,9 +145,10 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     lastSource = source;
     // a visit from the preview of a solve back to the file solved shows the preview again (solve.js)
     const preview = previewOnOpen(source, d, { navigation, edited, fresh });
-    if (options.keepDirty) refreshBuffers(d, edited);
-    else if (edited) adoptBuffers(d);
-    else resetBuffers(d);
+    const keyOf = (file) => physicalKeyForDocFile(source, d, file);
+    if (options.keepDirty) refreshBuffers(d, edited, keyOf);
+    else if (edited) adoptBuffers(d, keyOf);
+    else resetBuffers(d, keyOf);
     if (preview) shell.commitBuild?.(d);
     // an entry page of one root shown now is left at once (the `finally` below)
     setOpensOnlyRoot(!keep && !edited && !navigation && !signal);
@@ -140,6 +161,10 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     return true;
   } catch (e) {
     if (operation.signal.aborted) return;
+    if (options.silentError) {
+      progress.finish();
+      throw e;
+    }
     lastSource = source;
     progress.finish();
     if (keep && (edited || options.keepDirty)) {
@@ -235,7 +260,7 @@ export async function applyEdits(navigation = null) {
     // a preview shown does not hold the changes: the netlist is shown, and the layout it has can lie outside the view of the solve
     const ended = previewing();
     endPreview();
-    adoptBuffers(d);
+    adoptBuffers(d, (file) => physicalKeyForDocFile(lastSource, d, file));
     showBuilt(d, !navigation, navigation);
     if (ended) fit();
     await sourceOpened(entrySource(lastSource), d, false, true);

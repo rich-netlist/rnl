@@ -185,6 +185,7 @@ let projectFolder = null;
 /** @type {import("../shell.js").Shell} */
 export default {
   platform: "desktop",
+  nativeCore: true,
   perFile: true,
   // a file of an earlier version of the language: the release of the old viewer, to download (old-version.js)
   oldViewer: "release",
@@ -360,6 +361,7 @@ export default {
     const rulesVersion = source?.rulesVersion ?? await effectiveRulesVersion({
       ...(args.context ?? {}),
       pool: explicitPool,
+      paths: args.remote ? [] : load("search-paths", []),
       bindings: args.bindings ?? args.unit?.bindings ?? null,
       leaves: args.leaves ?? args.unit?.leaves ?? null,
       formats: args.formats,
@@ -505,11 +507,20 @@ export default {
   },
   // decision 0011: the files changed, written where they were read, and the netlist saved as another file
   // a file that is not what was read, because another program changed it, is not written: its name comes back
-  save: (source, files, overwrite, encoding) =>
-    invoke("save_files", { entry: source.path, files, overwrite: overwrite === true, encoding }).then((saved) => {
+  save: (source, files, overwrite, encoding) => {
+    const entry = source?.diskPath || source?.path;
+    const mapped = source?.physicalPathOf
+      ? files.map((f) => {
+          const disk = source.physicalPathOf(f.path);
+          if (!disk) throw new Error(`${f.name} is not backed by a writable local file.`);
+          return { ...f, path: disk };
+        })
+      : files;
+    return invoke("save_files", { entry, files: mapped, overwrite: overwrite === true, encoding }).then((saved) => {
       if (saved.readOnly) return { readOnly: true };
       return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
-    }),
+    });
+  },
   // Called only for a save that needs the implicit dependency. Use its entry snapshot,
   // not the currently viewed include or the preference at the end of the asynchronous save.
   async prepareSave({ source, file, edits }) {
@@ -531,7 +542,10 @@ export default {
   createFile: (_source, path, text) => invoke("create_comment_file", { path, text }).catch((e) => { throw new Error(String(e)); }),
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
-  commentNames: (_source, path) => invoke("comment_names", { dir: path.slice(0, path.lastIndexOf("/")) || "/" }),
+  commentNames: (source, path) => {
+    const physical = source?.physicalPathOf?.(path) ?? path;
+    return invoke("comment_names", { dir: physical.slice(0, physical.lastIndexOf("/")) || "/" });
+  },
   async commentTargets(path, text, format) {
     const outline = await invoke("project_outline", {
       entry: path, workspace: { files: { [path]: text } }, formats: format ? { [path]: format } : {}, includeStd: null,
@@ -544,14 +558,19 @@ export default {
       formats: read.formats, includeStd,
     });
   },
-  confirmCommentFile: (_source, candidate, netlist, format) => invoke("confirm_comment_file", { candidate, source: netlist, format: format ?? null }),
+  confirmCommentFile: (source, candidate, netlist, format) => {
+    const physicalNetlist = source?.physicalPathOf?.(netlist) ?? netlist;
+    const physicalCandidate = source?.physicalPathOf?.(candidate) ?? candidate;
+    return invoke("confirm_comment_file", { candidate: physicalCandidate, source: physicalNetlist, format: format ?? null });
+  },
   async saveAs(source, saved, encoding, { newOnly = false } = {}) {
     const to = newOnly ? null : choice.take();
+    const baseEntry = source?.diskPath || source?.path || null;
     if (to === null) {
-      return file(await invoke("save_file_as", { entry: source.path || null, name: saved.name, text: saved.text, encoding, newOnly }));
+      return file(await invoke("save_file_as", { entry: baseEntry, name: saved.name, text: saved.text, encoding, newOnly }));
     }
     return file(await agentWrite((overwrite) =>
-      invoke("agent_save_as", { source: source.path || null, to, text: saved.text, encoding, overwrite })));
+      invoke("agent_save_as", { source: baseEntry, to, text: saved.text, encoding, overwrite })));
   },
   setDirty(dirty) {
     dirtyFiles = dirty;

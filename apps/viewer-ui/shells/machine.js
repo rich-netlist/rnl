@@ -343,11 +343,17 @@ export async function machineShell(machine) {
     sourceForPath: (source, full) => (!isRemoteSource(source) && onMachine(full) ? machineSource(full) : web.sourceForPath(source, full)),
     /** Write the files where they were read from, as the desktop does (decision 0011): asked about one that changed on disk. */
     async save(source, files, overwrite, encoding) {
+      const entry = source?.diskPath || source?.path || files[0].path;
+      const mapped = files.map(({ path, name, text, read, copy_if_read_only }) => {
+        const disk = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+        if (!disk) throw new Error(`${name} is not backed by a writable local file.`);
+        return { path: disk, name, text, read, copy_if_read_only };
+      });
       const saved = await api("api/save", {
         method: "POST",
         body: {
-          entry: source?.path ?? files[0].path,
-          files: files.map(({ path, name, text, read, copy_if_read_only }) => ({ path, name, text, read, copy_if_read_only })),
+          entry,
+          files: mapped,
           overwrite: overwrite === true,
           encoding: encoding ?? "preserve",
         },
@@ -367,7 +373,8 @@ export async function machineShell(machine) {
       const chosen = await (newOnly ? machine.choose({ ...options, remember, purpose: "comment-copy" }) : choose(options));
       if (!chosen) return null;
       if (newOnly && !session.nativeSaveTarget) await api("api/allow", { method: "POST", body: { dir: folderOf(chosen.path) } });
-      const body = { source: onMachine(source?.path) ? source.path : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
+      const baseSource = source?.diskPath || source?.path;
+      const body = { source: onMachine(baseSource) ? baseSource : null, to: chosen.path, text: file.text, encoding: encoding ?? "preserve",
         ...(newOnly ? { newOnly: true } : {}) };
       let written = await api("api/save-as", { method: "POST", body });
       if (written.exists) {
@@ -504,19 +511,26 @@ export async function machineShell(machine) {
     },
     // the comment files beside a netlist read from the machine (comment-files.js): the names of its folder, in a folder the
     // program allows only, and the core's answer on disk; a netlist the page was given is looked at as the web page does
-    commentNames: (source, path) =>
-      machineFiles.has(path)
-        ? api(`api/comment-names?${new URLSearchParams({ dir: path.slice(0, path.lastIndexOf("/")) || "/" })}`)
-        : shared.commentNames(source, path),
-    confirmCommentFile: async (source, candidate, netlist, format) =>
-      machineFiles.has(netlist)
-        ? (await api("api/comment-file", { method: "POST", body: { candidate, source: netlist, format: format ?? null } })).confirmed === true
-        : shared.confirmCommentFile(source, candidate, netlist, format),
+    commentNames: (source, path) => {
+      const physical = source?.physicalPathOf?.(path) ?? path;
+      return (machineFiles.has(physical) || onMachine(physical))
+        ? api(`api/comment-names?${new URLSearchParams({ dir: physical.slice(0, physical.lastIndexOf("/")) || "/" })}`)
+        : shared.commentNames(source, path);
+    },
+    confirmCommentFile: async (source, candidate, netlist, format) => {
+      const physicalNetlist = source?.physicalPathOf?.(netlist) ?? netlist;
+      const physicalCandidate = source?.physicalPathOf?.(candidate) ?? candidate;
+      return (machineFiles.has(physicalNetlist) || onMachine(physicalNetlist))
+        ? (await api("api/comment-file", { method: "POST", body: { candidate: physicalCandidate, source: physicalNetlist, format: format ?? null } })).confirmed === true
+        : shared.confirmCommentFile(source, candidate, netlist, format);
+    },
     // a new comment file beside a netlist read from the machine (comment-files.js), in a folder the program allows, never
     // over a file there; beside a netlist the page was given, as the web page makes one
     createFile: async (source, path, text) => {
-      if (!machineFiles.has(source?.path)) return shared.createFile(source, path, text);
-      await api("api/create", { method: "POST", body: { path, text } });
+      const base = source?.diskPath || source?.path;
+      const physical = source?.physicalPathOf?.(path) ?? path;
+      if (!machineFiles.has(base) && !onMachine(base)) return shared.createFile(source, path, text);
+      await api("api/create", { method: "POST", body: { path: physical, text } });
     },
     /**
      * What changed on disk since the version `since` (disk-changes.js): the program looks at the files the page read. The

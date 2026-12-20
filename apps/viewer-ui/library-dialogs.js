@@ -6,9 +6,16 @@
 
 import { append, m, setAttr, setText } from "./i18n.js";
 import { form, inform, modal } from "./dialog.js";
-import { offerDisplay } from "./display.js";
-import { dirtyPaths, unappliedPaths } from "./edits.js";
+import { displayFollows, offerDisplay } from "./display.js";
+import { appliedByPhysicalKey, dirtyPaths, dirtyPhysicalKeys, unappliedPaths } from "./edits.js";
+import {
+  collectMountCommentOwners,
+  migrateCommentChoices,
+  restoreCommentChoices,
+  snapshotCommentChoices,
+} from "./comment-files.js";
 import { currentSource } from "./open.js";
+import { current, doc } from "./state.js";
 import { entrySource } from "./visit-source.js";
 import {
   SESSION_MOUNT_ID,
@@ -28,6 +35,7 @@ import {
 } from "./library-mounts.js";
 export { extractSubcktPorts, portsDiffer };
 import {
+  mergeManifestsViaRust,
   openMountEntry,
   parseManifestViaRust,
   readMountFileText,
@@ -38,7 +46,7 @@ import {
 function currentUnsavedSets() {
   const dirty = [...new Set([...dirtyPaths(), ...unappliedPaths()])];
   const unsavedLogicalPaths = new Set();
-  const unsavedPhysicalKeys = new Set();
+  const unsavedPhysicalKeys = new Set(dirtyPhysicalKeys());
   const src = entrySource(currentSource());
   const session = mountStore.getSession();
   const activeMount = src?.mountId ? mountStore.getMount(src.mountId) : null;
@@ -204,6 +212,8 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
 
   const activeSrc = entrySource(currentSource());
   const activeFromMount = activeSrc?.mountId === mountId ? activeSrc.logicalPath : null;
+  const activeLevel = doc?.levels?.[current];
+  const savedSubcktLevel = activeLevel?.kind === "subckt" ? activeLevel.title : null;
 
   const committed = await form({
     title,
@@ -217,12 +227,18 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
         blocker.hidden = false;
         return undefined;
       }
+      const storeSnap = mountStore.snapshot();
+      const commentSnap = snapshotCommentChoices();
+      const appliedByKey = appliedByPhysicalKey();
+      const commentOwners = collectMountCommentOwners(mount);
       const result = await executeDissolve(mountStore, mountId, {
         conflictStrategy: strategy,
         unsavedPhysicalKeys,
         unsavedLogicalPaths,
         existingSessionPaths,
+        mergeManifests: mergeManifestsViaRust,
         validateManifest: parseManifestViaRust,
+        commentOwners,
         activeFile: activeFromMount,
         applyDisplay: Boolean(applyDisplayBox?.checked),
       });
@@ -231,6 +247,36 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
         errorBanner.hidden = false;
         return undefined;
       }
+      if (result.remappedActiveFile) {
+        try {
+          const sessionMount = mountStore.getSession();
+          const remappedEdits = {};
+          if (appliedByKey.size > 0) {
+            for (const [lp, entry] of Object.entries(sessionMount.manifest.files || {})) {
+              const pk = physicalKeyOf(entry, `${SESSION_MOUNT_ID}:${lp}`);
+              if (appliedByKey.has(pk)) {
+                remappedEdits[workspacePathOf(sessionMount, lp)] = appliedByKey.get(pk);
+              }
+            }
+          }
+          const ok = await openMountEntry(SESSION_MOUNT_ID, result.remappedActiveFile, {
+            keep: true,
+            edited: Object.keys(remappedEdits).length ? remappedEdits : undefined,
+            navigation: savedSubcktLevel ? { level: savedSubcktLevel } : null,
+            confirmed: true,
+            promptDisplay: false,
+            options: { oneLine: true, keepDirty: true, silentError: true },
+          });
+          if (!ok) throw new Error(`Could not reopen ${result.remappedActiveFile} after dissolving.`);
+        } catch (error) {
+          mountStore.restore(storeSnap);
+          restoreCommentChoices(commentSnap);
+          setText(errorBanner, error instanceof Error ? error.message : String(error));
+          errorBanner.hidden = false;
+          return undefined;
+        }
+      }
+      migrateCommentChoices(mount, result.remappedCommentOwners, result.pathMap);
       return result;
     },
   });
@@ -248,15 +294,8 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
       committed.displayIgnored,
       (p) => dissolvedWs.has(p),
     );
-  }
-
-  if (committed.remappedActiveFile) {
-    await openMountEntry(SESSION_MOUNT_ID, committed.remappedActiveFile, {
-      keep: true,
-      confirmed: true,
-      promptDisplay: false,
-      options: { oneLine: true, keepDirty: true },
-    });
+  } else if (committed.remappedActiveFile) {
+    displayFollows(workspacePathOf(mountStore.getSession(), committed.remappedActiveFile));
   }
   onCommitted?.(committed);
   return committed;
@@ -264,8 +303,8 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
 
 /**
  * Open the `View / Edit Manifest JSON…` modal for a mounted L2 library.
- * Validates strictly via Rust (`parseManifestViaRust`); preserves edits & state on error,
- * atomically replaces manifest and rebuilds current document on success.
+ * Validates strictly via Rust (`parseManifestViaRust`) AND verifies rebuild before committing;
+ * restores previous snapshot & preserves edits on any error.
  */
 export async function openManifestEditorDialog(mountId, { onUpdated = null } = {}) {
   if (modal()) return null;
@@ -276,6 +315,8 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
     serializeManifestForJson(mount.manifest, {
       fileOrder: mountStore.getOrderedFiles(mountId),
       includeOrder: mount.orderMode === "custom",
+      manifestBase: mount.base || "",
+      rawBaseDirs: mount.rawBaseDirs || null,
     }),
     null,
     2,
@@ -316,6 +357,7 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
     wide: true,
     answer: async () => {
       const text = editor.value;
+      const storeSnap = mountStore.snapshot();
       try {
         const parsed = await parseManifestViaRust({
           input: text,
@@ -323,8 +365,23 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
           base: mount.base || "",
         });
         mountStore.replaceLibraryManifest(mountId, parsed, text);
+        const activeSrc = entrySource(currentSource());
+        if (activeSrc?.mountId === mountId) {
+          const updatedMount = mountStore.getMount(mountId);
+          const targetLp = Object.hasOwn(parsed.files || {}, activeSrc.logicalPath)
+            ? activeSrc.logicalPath
+            : updatedMount?.activeEntry;
+          if (!targetLp) throw new Error("The updated manifest has no entry file to display.");
+          const rebuilt = await rebuildActiveMount({
+            keepDirty: true,
+            targetLogicalPath: targetLp,
+            silentError: true,
+          });
+          if (!rebuilt) throw new Error("The updated manifest could not be rebuilt.");
+        }
         return { parsed, text };
       } catch (error) {
+        mountStore.restore(storeSnap);
         setText(errorBanner, error instanceof Error ? error.message : String(error));
         errorBanner.hidden = false;
         return undefined;
@@ -333,10 +390,6 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
   });
 
   if (!saved) return null;
-  const activeSrc = entrySource(currentSource());
-  if (activeSrc?.mountId === mountId) {
-    await rebuildActiveMount({ keepDirty: true });
-  }
   onUpdated?.(saved);
   return saved;
 }
@@ -351,6 +404,7 @@ export async function openIncludeRedirectDialog({
   logicalPath,
   matchKey,
   currentTarget = "",
+  currentSection = "",
   hasOverride = false,
   targetOptions = [],
   onApplied = null,
@@ -406,6 +460,7 @@ export async function openIncludeRedirectDialog({
   sectionInput.type = "text";
   sectionInput.className = "redirect-section-input";
   sectionInput.placeholder = "e.g. tt";
+  sectionInput.value = typeof currentSection === "string" ? currentSection : "";
   sectionInput.spellcheck = false;
   sectionLabel.append(sectionInput);
 
@@ -485,6 +540,9 @@ export async function openSubcktVersionPicker({
   warn.setAttribute("role", "status");
   warn.hidden = true;
 
+  const callerTrust = (mount && logicalPath ? mount.manifest?.files?.[logicalPath]?.trust : null)
+    ?? mount?.manifest?.trust
+    ?? "local-user";
   const portCache = new Map();
   const resolvePorts = async (candidate) => {
     const key = `${candidate.entry}\0${candidate.definition}`;
@@ -493,7 +551,7 @@ export async function openSubcktVersionPicker({
     if (mount) {
       const lp = logicalPathFromWorkspace(mount, candidate.entry) ?? normalizeLogicalPath(candidate.entry);
       try {
-        const text = await readMountFileText(mount, lp);
+        const text = await readMountFileText(mount, lp, { callerTrust });
         if (typeof text === "string") ports = extractSubcktPorts(text, candidate.definition);
       } catch {
         ports = null;

@@ -1980,10 +1980,11 @@ button.pool-include-open:hover .pool-include-name { text-decoration: underline; 
 .lib-layer { border-bottom: 1px solid var(--line); padding-bottom: 2px; }
 .lib-layer:last-child { border-bottom: 0; }
 .lib-layer-head {
-  display: flex; align-items: center; padding: 6px 10px 3px;
+  display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 10px 3px;
   font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
   color: var(--muted); user-select: none;
 }
+.lib-layer-title { flex: 1 1 auto; min-width: 0; }
 .lib-mounted[aria-current="true"] > .lib-mounted-head { box-shadow: inset 3px 0 0 var(--select); }
 .lib-mounted-head .lib-toggle { gap: 5px; overflow: hidden; }
 .lib-mounted-head .lib-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

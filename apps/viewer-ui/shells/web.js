@@ -2412,10 +2412,10 @@ export default {
       .map(([path, file]) => ({ path, name: path.slice(1), size: file().size, read: () => file().text() }));
     return { root, manifests, sourceFor: (path) => filesSource(all, path) };
   },
-  /** A manifest file the user chooses (File > Load Manifest): its name and text, or null. */
+  /** A manifest file the user chooses (File > Load Manifest): its name, size and text, or null. */
   async pickManifest() {
     const [file] = await chooseFiles(manifestInput);
-    return file ? { name: file.name, text: await file.text() } : null;
+    return file ? { name: file.name, size: file.size, text: await file.text() } : null;
   },
   sourceFromManifestJson,
   /** Download Manifest: the manifest of links, as a download. */

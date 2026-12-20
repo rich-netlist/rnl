@@ -28,9 +28,24 @@ function eolOf(text) {
 const endsOf = (text) => text.match(/\r\n|\r|\n/g) ?? [];
 
 /** A buffer for a file of a Document, whose text is as it was read. */
-function add(file) {
+function makeBuffer(file, physicalKey = null) {
   const text = lf(file.text);
-  buffers.set(file.path, { name: file.name, original: text, base: text, text, applied: text, eol: eolOf(file.text), ends: endsOf(file.text) });
+  return {
+    name: file.name,
+    original: text,
+    base: text,
+    text,
+    applied: text,
+    eol: eolOf(file.text),
+    ends: endsOf(file.text),
+    ...(physicalKey ? { physicalKey } : {}),
+  };
+}
+
+function add(file, physicalKey = null) {
+  const b = makeBuffer(file, physicalKey);
+  buffers.set(file.path, b);
+  return b;
 }
 
 /** The most lines a diff of the lines changes (`common`); past it, the lines between the first and last change pair up in order. */
@@ -133,27 +148,66 @@ function written(b, text) {
 }
 
 /** A Document built from the files as they are on disk: nothing is edited. */
-export function resetBuffers(doc) {
+export function resetBuffers(doc, keyOf = null) {
   buffers.clear();
-  if (doc) for (const file of doc.files) add(file);
-}
-
-/** Refresh a disk reading, retaining drafts and the snapshots they were edited from. */
-export function refreshBuffers(doc, applied = {}) {
-  const paths = new Set();
+  if (!doc) return;
+  const byKey = new Map();
   for (const file of doc.files) {
-    paths.add(file.path);
-    const b = buffers.get(file.path);
-    // A preview reload read this buffer's applied text over disk. It is not a new save baseline.
-    if (b && Object.hasOwn(applied, file.path)) continue;
-    if (!b || b.text === b.original) add(file);
-    else {
-      b.applied = b.base = lf(file.text);
-      b.diskLineEnds = { eol: eolOf(file.text), ends: endsOf(file.text) };
+    const pk = typeof keyOf === "function" ? keyOf(file) : null;
+    if (pk && byKey.has(pk)) {
+      buffers.set(file.path, byKey.get(pk));
+    } else {
+      const b = add(file, pk);
+      if (pk) byKey.set(pk, b);
     }
   }
-  for (const path of buffers.keys()) {
-    if (!paths.has(path) && !isDirty(path) && !Object.hasOwn(applied, path)) buffers.delete(path);
+}
+
+/** Refresh a disk reading, retaining drafts and the snapshots they were edited from (shared across PhysicalKey aliases). */
+export function refreshBuffers(doc, applied = {}, keyOf = null) {
+  const existingByKey = new Map();
+  for (const b of buffers.values()) {
+    if (b.physicalKey && !existingByKey.has(b.physicalKey)) existingByKey.set(b.physicalKey, b);
+  }
+  const paths = new Set();
+  const seenKeys = new Map();
+  const updatedBuffers = new Set();
+  for (const file of doc.files) {
+    paths.add(file.path);
+    const pk = typeof keyOf === "function" ? keyOf(file) : null;
+    if (pk && seenKeys.has(pk)) {
+      buffers.set(file.path, seenKeys.get(pk));
+      continue;
+    }
+    const b = buffers.get(file.path) ?? (pk ? existingByKey.get(pk) : null);
+    if (b) {
+      if (pk) b.physicalKey = pk;
+      buffers.set(file.path, b);
+      if (pk) seenKeys.set(pk, b);
+      if (updatedBuffers.has(b)) continue;
+      updatedBuffers.add(b);
+      // A preview reload read this buffer's applied text over disk. It is not a new save baseline.
+      if (Object.hasOwn(applied, file.path)) continue;
+      if (b.text === b.original) {
+        const fresh = makeBuffer(file, pk);
+        Object.assign(b, fresh);
+        delete b.diskLineEnds;
+        delete b.solved;
+      } else {
+        b.applied = b.base = lf(file.text);
+        b.diskLineEnds = { eol: eolOf(file.text), ends: endsOf(file.text) };
+      }
+    } else {
+      const created = add(file, pk);
+      if (pk) seenKeys.set(pk, created);
+      updatedBuffers.add(created);
+    }
+  }
+  const activeRecords = new Set([...paths].map((p) => buffers.get(p)).filter(Boolean));
+  for (const [path, b] of [...buffers.entries()]) {
+    if (!paths.has(path) && (activeRecords.has(b) || (!isDirty(path) && !Object.hasOwn(applied, path)))) {
+      buffers.delete(path);
+    }
   }
 }
 
@@ -161,11 +215,28 @@ export function refreshBuffers(doc, applied = {}) {
  * A Document built from the files with the edits applied: its texts are what is applied now. A file
  * that it has and the buffers have not, such as one an edit made the netlist include, is as it was read.
  */
-export function adoptBuffers(doc) {
+export function adoptBuffers(doc, keyOf = null) {
+  const existingByKey = new Map();
+  for (const b of buffers.values()) {
+    if (b.physicalKey && !existingByKey.has(b.physicalKey)) existingByKey.set(b.physicalKey, b);
+  }
+  const seenKeys = new Map();
   for (const file of doc.files) {
-    const b = buffers.get(file.path);
-    if (b) b.applied = lf(file.text);
-    else add(file);
+    const pk = typeof keyOf === "function" ? keyOf(file) : null;
+    if (pk && seenKeys.has(pk)) {
+      buffers.set(file.path, seenKeys.get(pk));
+      continue;
+    }
+    const b = buffers.get(file.path) ?? (pk ? existingByKey.get(pk) : null);
+    if (b) {
+      if (pk) b.physicalKey = pk;
+      b.applied = lf(file.text);
+      buffers.set(file.path, b);
+      if (pk) seenKeys.set(pk, b);
+    } else {
+      const created = add(file, pk);
+      if (pk) seenKeys.set(pk, created);
+    }
   }
 }
 
@@ -318,8 +389,32 @@ export function discard(path) {
  */
 export function dirty() {
   const out = [];
+  const seen = new Set();
   for (const [path, b] of buffers) {
-    if (b.text !== b.original) out.push({ path, name: b.name, text: written(b, b.text), read: b.original });
+    if (b.text !== b.original && !seen.has(b)) {
+      seen.add(b);
+      out.push({ path, name: b.name, text: written(b, b.text), read: b.original });
+    }
+  }
+  return out;
+}
+
+/** Physical keys of all buffers that currently hold unsaved or unapplied edits. */
+export function dirtyPhysicalKeys() {
+  const out = new Set();
+  for (const b of buffers.values()) {
+    if (b.physicalKey && (b.text !== b.original || b.text !== b.applied)) out.add(b.physicalKey);
+  }
+  return out;
+}
+
+/** Applied-but-unsaved texts keyed by `physicalKey`, for migrating edits across logical path remaps. */
+export function appliedByPhysicalKey() {
+  const out = new Map();
+  for (const b of buffers.values()) {
+    if (b.physicalKey && b.applied !== b.base && !out.has(b.physicalKey)) {
+      out.set(b.physicalKey, written(b, b.applied));
+    }
   }
   return out;
 }

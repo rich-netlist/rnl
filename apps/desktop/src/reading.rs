@@ -343,9 +343,24 @@ pub(crate) fn with_resolved_provider<T>(
         let layered = files::layered(&held, &opened);
         return job(&entry, &layered);
     }
-    let (entry, held) = match (src.path, src.name, src.text) {
-        (None, None, _) | (None, Some(_), None) => return Err(missing_entry_msg.to_string()),
-        (p, n, t) => files::entry_held(p, n, t, &src.edits.unwrap_or_default())?,
+    let in_context = src.path.as_deref().is_some_and(|p| {
+        ctx.as_ref().is_some_and(|c| {
+            let norm = rnl_runtime::source::normalize(&p.replace('\\', "/"));
+            c.files.keys().any(|k| rnl_runtime::source::normalize(&k.replace('\\', "/")) == norm)
+        })
+    });
+    let (entry, held) = if in_context {
+        let entry = rnl_runtime::source::normalize(&src.path.unwrap().replace('\\', "/"));
+        let held = match src.text {
+            Some(text) => files::held_text(&entry, &text, &src.edits.unwrap_or_default()),
+            None => files::held(&entry, &src.edits.unwrap_or_default()),
+        };
+        (entry, held)
+    } else {
+        match (src.path, src.name, src.text) {
+            (None, None, _) | (None, Some(_), None) => return Err(missing_entry_msg.to_string()),
+            (p, n, t) => files::entry_held(p, n, t, &src.edits.unwrap_or_default())?,
+        }
     };
     let disk = Unit::provider(src.unit.as_ref(), paths);
     let disk = rnl_runtime::source::FilePool { files: &disk, paths: &src.pool };
@@ -976,5 +991,46 @@ mod tests {
         assert!(doc.objects.iter().any(|o| o.name == "RCTX"), "context catalog must win over global library");
         assert!(!doc.objects.iter().any(|o| o.name == "RGLOBAL"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_mounted_build_context_preserves_logical_entry_path_and_resolves_includes_and_redirects() {
+        let mut edits = Edits::new();
+        edits.insert("dep.inc".into(), "* edited dep\nRDEP_EDITED a 0 3k\n".into());
+        let resolved = ResolvedSource {
+            path: Some("/mount-1/top.sp".into()),
+            name: Some("Top Amplifier".into()),
+            text: None,
+            edits: Some(edits),
+            pool: Vec::new(),
+            auto_include: Some(false),
+            unit: None,
+            context: Some(serde_json::json!({
+                "files": {
+                    "/mount-1/top.sp": "* top\n.include \"dep.inc\"\n.include \"models.inc\"\nRTOP a 0 1k\n.end\n",
+                    "/mount-1/dep.inc": "* orig dep\nRDEP_ORIG a 0 2k\n",
+                    "/mount-1/alt/v2.inc": "* redirected\nRALT a 0 99k\n"
+                },
+                "include_redirects": {
+                    "/mount-1/top.sp": {
+                        "models.inc": { "kind": "direct", "to": "/mount-1/alt/v2.inc" }
+                    }
+                }
+            })),
+            remote: false,
+        };
+        let (entry_used, doc) =
+            with_resolved_provider(resolved, &Default::default(), &[], None, "missing entry", |entry, provider| {
+                let doc = rnl_view::build(entry, provider, &BuildOptions::default())?;
+                Ok((entry.to_string(), doc))
+            })
+            .unwrap();
+        assert_eq!(entry_used, "/mount-1/top.sp");
+        assert_eq!(doc.path, "/mount-1/top.sp");
+        assert!(doc.objects.iter().any(|o| o.name == "RTOP"));
+        assert!(doc.objects.iter().any(|o| o.name == "RDEP_EDITED"));
+        assert!(!doc.objects.iter().any(|o| o.name == "RDEP_ORIG"));
+        assert!(doc.objects.iter().any(|o| o.name == "RALT"));
+        assert!(doc.missing.is_empty(), "unexpected missing files: {:?}", doc.missing);
     }
 }

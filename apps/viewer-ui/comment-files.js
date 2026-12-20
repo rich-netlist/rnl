@@ -60,11 +60,102 @@ function fileState(file) {
   return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed && !remote, sealed };
 }
 
-// A browser path is only meaningful within the file selection that supplied it.
-export const commentKey = (path) => JSON.stringify([workspaceId(currentSource()), path]);
+// A browser path is only meaningful within the file selection that supplied it;
+// mounted/local files with a host-normalized PhysicalKey share companion comment targets across logical aliases.
+export const commentKey = (path) => {
+  const root = entrySource(currentSource());
+  const phys = typeof root?.physicalKeyOf === "function" ? root.physicalKeyOf(path) : null;
+  if (phys && phys.startsWith("local:")) return JSON.stringify(["physical", phys]);
+  return JSON.stringify([workspaceId(currentSource()), path]);
+};
 
 // The netlist itself, its default comment file, or a file path.
 const chosen = new Map();
+
+/** Snapshot current user-chosen companion comment destinations (for transactional rollback). */
+export function snapshotCommentChoices() {
+  return new Map(chosen);
+}
+
+/** Restore previously captured companion comment destinations. */
+export function restoreCommentChoices(snap) {
+  if (!(snap instanceof Map)) return;
+  chosen.clear();
+  for (const [k, v] of snap.entries()) chosen.set(k, v);
+  tellTarget();
+}
+
+/**
+ * Collect real companion comment ownership (`Map<commentLogicalPath, ownerLogicalPath>`) for files
+ * belonging to `mount` (combining manifest comment files and active discovered comment files).
+ */
+export function collectMountCommentOwners(mount) {
+  const owners = new Map();
+  if (!mount?.manifest?.files) return owners;
+  const files = Object.keys(mount.manifest.files);
+  const byBase = new Map();
+  for (const lp of files) {
+    const slash = lp.lastIndexOf("/");
+    const dir = slash < 0 ? "" : lp.slice(0, slash);
+    const name = slash < 0 ? lp : lp.slice(slash + 1);
+    const key = `${dir}\0${name.toLowerCase()}`;
+    if (!byBase.has(key)) byBase.set(key, lp);
+  }
+  for (const lp of files) {
+    const slash = lp.lastIndexOf("/");
+    const dir = slash < 0 ? "" : lp.slice(0, slash);
+    const name = slash < 0 ? lp : lp.slice(slash + 1);
+    if (!isCommentFile(name)) continue;
+    for (const cand of sourcesOf(name)) {
+      const ownerLp = byBase.get(`${dir}\0${cand.source.toLowerCase()}`);
+      if (ownerLp) {
+        owners.set(lp, ownerLp);
+        break;
+      }
+    }
+  }
+  return owners;
+}
+
+/** Migrate non-physical companion comment target choices after Dissolve remaps logical paths into Session. */
+export function migrateCommentChoices(mount, remappedCommentOwners, pathMap) {
+  if (!mount || !(pathMap instanceof Map)) return;
+  const oldRoot = (mount.workspaceRoot || `/${mount.mountId}`).replaceAll("\\", "/").replace(/\/+$/, "");
+  const newRoot = "/session";
+  const remapWs = (ws) => {
+    if (typeof ws !== "string") return ws;
+    if (!ws.startsWith(`${oldRoot}/`)) return ws;
+    const oldLp = ws.slice(oldRoot.length + 1);
+    const newLp = pathMap.get(oldLp) ?? oldLp;
+    return `${newRoot}/${newLp}`;
+  };
+  for (const [key, val] of [...chosen.entries()]) {
+    let parsed;
+    try { parsed = JSON.parse(key); } catch { continue; }
+    if (!Array.isArray(parsed) || parsed[0] === "physical") continue;
+    const [, oldWs] = parsed;
+    if (typeof oldWs === "string" && oldWs.startsWith(`${oldRoot}/`)) {
+      const nextWs = remapWs(oldWs);
+      const nextVal = val === HERE || val === NEW ? val : remapWs(val);
+      chosen.set(JSON.stringify([parsed[0], nextWs]), nextVal);
+    }
+  }
+  if (remappedCommentOwners instanceof Map) {
+    for (const [commentLp, ownerLp] of remappedCommentOwners.entries()) {
+      const commentWs = `${newRoot}/${commentLp}`;
+      const ownerWs = `${newRoot}/${ownerLp}`;
+      const ownerEntry = mount.manifest?.files?.[ownerLp];
+      if (!ownerEntry && chosen.has(JSON.stringify([workspaceId(currentSource()), ownerWs]))) continue;
+      if (commentWs && ownerWs) {
+        const wsKey = JSON.stringify([workspaceId(currentSource()), ownerWs]);
+        if (chosen.has(wsKey) && chosen.get(wsKey) !== HERE && chosen.get(wsKey) !== NEW) {
+          chosen.set(wsKey, commentWs);
+        }
+      }
+    }
+  }
+  tellTarget();
+}
 const HERE = "netlist";
 const NEW = "new";
 

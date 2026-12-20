@@ -7,6 +7,7 @@ import { append, m, setAttr, setText } from "./i18n.js";
 
 import { choose } from "./dialog.js";
 import { shell } from "./shell.js";
+import { sourcePath } from "./source-path.js";
 import { current, doc, path, setPath, viewCache } from "./state.js";
 import { showLevel, view, notice } from "./drawing.js";
 import { rootPath } from "./hierarchy.js";
@@ -263,14 +264,16 @@ async function descendBound(o, bound, options) {
   let chosen = bound;
   let primaryPorts = null;
   let remembered = false;
+  let rememberedMeta = null;
 
   if (Array.isArray(bound.candidates) && bound.candidates.length >= 2) {
     const mountId = entry?.mountId || null;
     const mount = mountId ? mountStore.getMount(mountId) : null;
     const fileIndex = obj.lines?.[0] ?? 0;
     const fromFile = doc.files[fileIndex];
+    const fromWs = fromFile ? sourcePath(doc, fromFile).replace(/^\/?<pool>(?=\/)/, "") : null;
     const logicalPath = mount
-      ? (fromFile ? logicalPathFromWorkspace(mount, fromFile.path) : null) ?? entry?.logicalPath ?? null
+      ? (fromWs ? logicalPathFromWorkspace(mount, fromWs) : null) ?? entry?.logicalPath ?? null
       : null;
 
     const picked = await openSubcktVersionPicker({
@@ -286,6 +289,13 @@ async function descendBound(o, bound, options) {
     remembered = Boolean(picked.remember && mountId && logicalPath && mount);
 
     if (remembered) {
+      const prevRule = mountStore.getFileOverrides(mountId, logicalPath)?.subckt?.[bound.name] ?? null;
+      rememberedMeta = {
+        mountId,
+        logicalPath,
+        master: bound.name,
+        prevRule: prevRule ? structuredClone(prevRule) : null,
+      };
       const toLp = (c) => ({
         to: logicalPathFromWorkspace(mount, c.entry) ?? normalizeLogicalPath(c.entry),
         definition: c.definition,
@@ -299,8 +309,24 @@ async function descendBound(o, bound, options) {
   // Capture instance parameters (bound to chosen target's definition) before any parent rebuild.
   const boundParams = parametersOf(obj, chosen.definition);
   if (remembered) {
-    // Rebuild parent first so parent interface/bindings reflect the remembered primary before descending.
-    await rebuildActiveMount({ keepDirty: true });
+    // Rebuild parent first; roll back override and abort descent if rebuild fails.
+    let rebuilt = false;
+    try {
+      rebuilt = await rebuildActiveMount({ keepDirty: true });
+    } catch {
+      rebuilt = false;
+    }
+    if (!rebuilt) {
+      if (rememberedMeta) {
+        mountStore.restoreSubcktOverride(
+          rememberedMeta.mountId,
+          rememberedMeta.logicalPath,
+          rememberedMeta.master,
+          rememberedMeta.prevRule,
+        );
+      }
+      return false;
+    }
   }
 
   const activeSource = currentSource();

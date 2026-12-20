@@ -15,8 +15,18 @@ import { currentSource, openSource } from "./open.js";
 import { changes } from "./edits.js";
 import { poolSnapshot } from "./pool.js";
 import { entrySource } from "./visit-source.js";
-import { SESSION_MOUNT_ID, logicalPathFromWorkspace, mountStore, normalizeIncludeKey, normalizeLogicalPath } from "./library-mounts.js";
+import {
+  SESSION_MOUNT_ID,
+  allowsLocalDisk,
+  isTrustCompatible,
+  logicalPathFromWorkspace,
+  mountStore,
+  normalizeIncludeKey,
+  normalizeLogicalPath,
+  workspacePathOf,
+} from "./library-mounts.js";
 import { openIncludeRedirectDialog } from "./library-dialogs.js";
+import { inform } from "./dialog.js";
 import { LineWindow } from "./line-window.js";
 import { TextFind } from "./text-find.js";
 import { $, save } from "./util.js";
@@ -169,51 +179,49 @@ source.addEventListener("contextmenu", (e) => {
   const resolvedLink = (doc.files[fileShown].includes || []).find((inc) => inc.line === lineNo);
   const resolvedFile = resolvedLink !== undefined ? doc.files[resolvedLink.file] : null;
   const currentTarget = existingOverride?.to
-    ?? (resolvedFile ? (logicalPathFromWorkspace(mount, sourcePath(doc, resolvedFile)) ?? normalizeLogicalPath(resolvedFile.path)) : "");
+    ?? (resolvedFile ? (logicalPathFromWorkspace(mount, sourcePath(doc, resolvedFile)) ?? sourcePath(doc, resolvedFile).replace(/^\/?<pool>(?=\/)/, "")) : "");
+  const currentSection = typeof existingOverride?.section === "string"
+    ? existingOverride.section
+    : (parsed.section || "");
 
   includeMenu = document.createElement("div");
   includeMenu.className = "context-menu include-context-menu";
   includeMenu.setAttribute("role", "menu");
 
   const rebuildAfterOverride = async () => {
-    if (entry.mountId) {
-      const { rebuildActiveMount } = await import("./manifest-engine.js");
-      await rebuildActiveMount({ keepDirty: true });
-      return;
-    }
-    // Apply session include overrides to a plain (non-mount) Session source.
-    const byFile = mountStore.getMountOverrides(SESSION_MOUNT_ID);
-    const includeRedirects = {};
-    if (byFile) {
-      for (const [lp, table] of byFile.entries()) {
-        if (!table.include || !Object.keys(table.include).length) continue;
-        const fromWs = lp.startsWith("/") ? lp : `/${lp}`;
-        includeRedirects[fromWs] = Object.fromEntries(
-          Object.entries(table.include).map(([k, r]) => [k, { ...r, to: r.to.startsWith("/") ? r.to : `/${r.to}` }]),
-        );
+    try {
+      if (entry.mountId) {
+        const { rebuildActiveMount } = await import("./manifest-engine.js");
+        await rebuildActiveMount({ keepDirty: true });
+        return;
       }
+      const { applyPlainSessionOverrides } = await import("./manifest-engine.js");
+      await applyPlainSessionOverrides(currentSource());
+      await openSource(currentSource(), true, changes(true), false, null, null, true, { oneLine: true, keepDirty: true });
+    } catch (error) {
+      if (existingOverride) {
+        mountStore.setIncludeOverride(mountId, logicalPath, matchKey, existingOverride.to, existingOverride.section);
+      } else {
+        mountStore.clearIncludeOverride(mountId, logicalPath, matchKey);
+      }
+      await inform({ title: m("Redirect Include"), paragraphs: [error instanceof Error ? error.message : String(error)] });
     }
-    const baseCtx = { ...(entry.buildContext || {}) };
-    if (Object.keys(includeRedirects).length) {
-      baseCtx.include_redirects = includeRedirects;
-      entry.buildContext = baseCtx;
-    } else {
-      delete baseCtx.include_redirects;
-      if (Object.keys(baseCtx).length) entry.buildContext = baseCtx;
-      else delete entry.buildContext;
-    }
-    await openSource(currentSource(), true, changes(true), false, null, null, true, { oneLine: true, keepDirty: true });
   };
 
-  const targetOptions = entry.mountId
-    ? []
-    : [...new Map([
-        ...poolSnapshot().map((i) => {
-          const lp = normalizeLogicalPath(i.path.replace(/^\//, ""));
-          return [lp, { value: lp, label: i.name || lp }];
-        }),
-        ...Object.keys(mountStore.getSession().manifest.files || {}).map((lp) => [lp, { value: lp, label: lp }]),
-      ]).values()];
+  const callerTrust = entry.trust || (entry.remote ? "remote" : "local-user");
+  const targetOptions = mountId === SESSION_MOUNT_ID
+    ? [...new Map([
+        ...(allowsLocalDisk(callerTrust)
+          ? poolSnapshot().map((i) => [i.path, { value: i.path, label: i.name || i.path }])
+          : []),
+        ...Object.entries(mountStore.getSession().manifest.files || {})
+          .filter(([, meta]) => isTrustCompatible(callerTrust, meta?.trust ?? "local-user"))
+          .map(([lp, meta]) => {
+            const val = entry.mountId ? lp : workspacePathOf(mountStore.getSession(), lp);
+            return [val, { value: val, label: meta?.label ? `${lp} — ${meta.label}` : lp }];
+          }),
+      ]).values()]
+    : [];
 
   const redirectItem = document.createElement("button");
   redirectItem.type = "button";
@@ -228,6 +236,7 @@ source.addEventListener("contextmenu", (e) => {
       logicalPath,
       matchKey,
       currentTarget,
+      currentSection,
       hasOverride: Boolean(existingOverride),
       targetOptions,
       onApplied: rebuildAfterOverride,

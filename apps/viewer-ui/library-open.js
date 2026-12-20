@@ -20,17 +20,60 @@ let busy = false;
 /** The folder of the file at `path`, without the slash at its end. */
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
 
-/** Whether a Format 3 JSON object can be read without picking a local folder (all files inline or HTTPS). */
+/** Whether a Format 3 JSON object can be read without picking a local folder (all files inline or HTTPS, or null deletions only). */
 function isSelfContainedFormat3(json) {
   if (!json?.files || typeof json.files !== "object" || Array.isArray(json.files)) return false;
   const entries = Object.values(json.files);
-  if (!entries.length) return false;
+  if (!entries.length) return true;
   return entries.every((entry) => {
+    if (entry === null) return true;
     if (!entry || typeof entry !== "object") return false;
     if (typeof entry.text === "string") return true;
     if (typeof entry.src === "string" && /^https:\/\//i.test(entry.src.trim())) return true;
     return false;
   });
+}
+
+/**
+ * Shared browser entry for Format 3 manifests (used by Open File, drop, and Load Manifest):
+ * mounts self-contained manifests immediately, or validates via Rust and asks for the containing
+ * folder with exact manifest identity verification when local files are referenced.
+ */
+export async function openBrowserFormat3Manifest({ name, text, size = null, json = null } = {}) {
+  const parsedJson = json ?? JSON.parse(text);
+  const { mergeManifestsViaRust, mountAndOpenManifest, parseManifestViaRust } = await import("./manifest-engine.js");
+  const { SESSION_MOUNT_ID, mountStore } = await import("./library-mounts.js");
+  if (isSelfContainedFormat3(parsedJson)) {
+    await mountAndOpenManifest({ text, origin: "local", base: "", name });
+    return true;
+  }
+  // Validate via Rust before prompting for a folder (using merge for session patches when layers exist).
+  const isSession = parsedJson.kind === undefined || parsedJson.kind === "session";
+  const sessionLayers = mountStore.getSession().layers;
+  if (isSession && sessionLayers.length > 0) {
+    await mergeManifestsViaRust({
+      layers: [...sessionLayers, { input: text, origin: "local", base: "/preview" }],
+      mountId: SESSION_MOUNT_ID,
+    });
+  } else {
+    await parseManifestViaRust({ input: text, origin: "local", base: "/preview" });
+  }
+  if (!shell.pickLibrary) {
+    throw new Error(m`Choose the folder containing ${name} so the browser can read the library's files.`);
+  }
+  if (!await offer({
+    title: m("Open Library Folder"),
+    paragraphs: [m`Choose the folder containing ${name} so the browser can read the library's files.`],
+    action: m("Choose Folder"),
+  })) return false;
+  const picked = await shell.pickLibrary();
+  if (!picked) return false;
+  const manifest = picked.manifests.find((f) => f.path === `${picked.root}/${name}`);
+  if (!manifest || (typeof size === "number" && manifest.size !== size) || await manifest.read() !== text) {
+    throw new Error(m`The selected folder does not contain the same ${name}.`);
+  }
+  await mountAndOpenManifest({ text, origin: "local", base: picked.root, name, sourceFor: picked.sourceFor });
+  return true;
 }
 
 /** A browser gives Open File and drops no access to sibling folders. Ask for the library folder
@@ -50,25 +93,7 @@ export async function openBrowserManifest(file) {
   busy = true;
   try {
     if (isFormat3) {
-      const { mountAndOpenManifest, parseManifestViaRust } = await import("./manifest-engine.js");
-      if (isSelfContainedFormat3(json)) {
-        await mountAndOpenManifest({ text, origin: "local", base: "", name: file.name });
-        return true;
-      }
-      // Validate via Rust before asking for a folder.
-      await parseManifestViaRust({ input: text, origin: "local", base: "/preview" });
-      if (!await offer({
-        title: m("Open Library Folder"),
-        paragraphs: [m`Choose the folder containing ${file.name} so the browser can read the library's files.`],
-        action: m("Choose Folder"),
-      })) return true;
-      const picked = await shell.pickLibrary();
-      if (!picked) return true;
-      const manifest = picked.manifests.find((f) => f.path === `${picked.root}/${file.name}`);
-      if (!manifest || manifest.size !== file.size || await manifest.read() !== text) {
-        throw new Error(m`The selected folder does not contain the same ${file.name}.`);
-      }
-      await mountAndOpenManifest({ text, origin: "local", base: picked.root, name: file.name, sourceFor: picked.sourceFor });
+      await openBrowserFormat3Manifest({ name: file.name, text, size: file.size, json });
       return true;
     }
     checkLibrary(json);

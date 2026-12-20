@@ -544,8 +544,8 @@ export async function openManifest() {
     try { json = JSON.parse(picked.text); }
     catch { throw new Error(m`${picked.name} is not JSON.`); }
     if (json && typeof json === "object" && json.format === 3) {
-      const { mountAndOpenManifest } = await import("./manifest-engine.js");
-      await mountAndOpenManifest({ text: picked.text, origin: "local", base: "", name: picked.name });
+      const { openBrowserFormat3Manifest } = await import("./library-open.js");
+      await openBrowserFormat3Manifest({ name: picked.name, text: picked.text, size: picked.size ?? null, json });
       return;
     }
     checkManifest(json);
