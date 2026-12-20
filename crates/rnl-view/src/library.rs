@@ -65,28 +65,6 @@ impl LibraryIndex {
         self.reindex();
     }
 
-    /// Merge matching declarations from this reading only. Never promote
-    /// arbitrary files or replace the index of a parsed library root.
-    pub fn candidates_with(&self, name: &str, sensitive: bool, known: &[LibraryDefinition]) -> Vec<LibraryDefinition> {
-        let mut found = self.candidates(name, sensitive);
-        let mut replaced = HashSet::new();
-        for d in known {
-            if self.catalog.contains_key(&d.path)
-                && !self.entries.contains_key(&d.path)
-                && !self.imports.contains_key(&d.path)
-            {
-                replaced.insert(&d.path);
-                found.push(d.clone());
-            }
-        }
-        if !replaced.is_empty() {
-            found.retain(|d| d.line != 0 || !replaced.contains(&d.path));
-            found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-            found.dedup();
-        }
-        found
-    }
-
     /// Read the library files with the formats set for files by path, as a build reads them
     /// ([`crate::BuildOptions::formats`]); call it before [`LibraryIndex::update`]. The files whose
     /// format changed, and those that read them, are read again at the next update. A format name
@@ -319,15 +297,6 @@ impl LibraryLookup for LibraryIndex {
             .cloned()
             .collect()
     }
-    fn candidate_groups_with(
-        &self,
-        _from: &str,
-        name: &str,
-        sensitive: bool,
-        known: &[LibraryDefinition],
-    ) -> Vec<Vec<LibraryDefinition>> {
-        vec![self.candidates_with(name, sensitive, known)]
-    }
     fn definitions(&self, path: &str) -> Vec<LibraryDefinition> {
         if let Some(entry) = self.imports.get(path).or_else(|| self.entries.get(path)) {
             return entry.definitions.clone();
@@ -405,23 +374,7 @@ impl Provider for LibraryProvider<'_> {
     }
 }
 
-type ConflictNote = (String, Code, Severity, String, Option<Loc>, ConflictEvidence);
-
-#[derive(PartialEq, Eq, Hash)]
-enum Blocker {
-    Reserved(String),
-    Read { source: String, name: String, section: Option<String> },
-}
-
-enum ConflictEvidence {
-    Candidates(bool, Vec<LibraryDefinition>),
-    // The requested model can differ from the name that blocked the file.
-    Reservation { request: (bool, String), blockers: Vec<Blocker>, hints: Vec<(String, String)> },
-}
-
-fn request_key(name: &str, case: bool) -> (bool, String) {
-    (case, if case { name.to_string() } else { name.to_ascii_lowercase() })
-}
+type ConflictNote = (String, Code, Severity, String, Option<Loc>, Option<(bool, Vec<LibraryDefinition>)>);
 
 struct Demand {
     model: String,
@@ -430,99 +383,39 @@ struct Demand {
     by_file: Vec<Vec<LibraryDefinition>>,
 }
 
-/// Store the disproved (source, name) pairs by complement: once a file
-/// has been read in full, every name absent from its declarations is
-/// disproved, even if the file leaves the reading. This also covers hints
-/// not yet requested without querying the library for unrelated files.
+/// The global subcircuit table can hide an earlier definition of the same
+/// name. Keep the actual declarations by source for checking catalog hints.
 #[derive(Default)]
-struct CatalogEvidence {
-    complete: HashMap<String, FileDefinitions>,
-    by_name: HashMap<String, Vec<String>>,
+struct FileDefinitions<'a> {
+    complete: bool,
+    names: HashMap<String, Vec<(&'a str, bool)>>,
 }
 
-#[derive(Default)]
-struct FileDefinitions {
-    path: String,
-    names: HashMap<String, Vec<(String, bool, u32)>>,
+fn definitions_by_file<'a>(doc: &'a HostDocument, files: &dyn Provider) -> HashMap<String, FileDefinitions<'a>> {
+    let mut read = HashMap::<String, FileDefinitions<'a>>::new();
+    for level in &doc.levels {
+        let source = files.path_key(&normalize(&level.path));
+        let file = read.entry(source).or_default();
+        match level.kind {
+            LevelKind::File => file.complete |= level.section.is_none(),
+            LevelKind::Subckt => file
+                .names
+                .entry(level.name.to_ascii_lowercase())
+                .or_default()
+                .push((&level.name, doc.rules(&level.file).case_sensitive)),
+            LevelKind::Package => {}
+        }
+    }
+    read
 }
 
-impl FileDefinitions {
-    fn declaration(&self, name: &str, line: u32) -> LibraryDefinition {
-        LibraryDefinition {
-            name: name.to_string(),
-            line,
-            path: self.path.clone(),
-            file: self.path.clone(),
-            source: self.path.clone(),
-        }
-    }
-
-    /// Re-entering a catalog file must check every actual definition, even
-    /// those the catalog omitted. Keep diagnostics in source order.
-    fn declarations(&self) -> Vec<LibraryDefinition> {
-        let mut defs: Vec<_> =
-            self.names.values().flatten().map(|(name, _, line)| self.declaration(name, *line)).collect();
-        defs.sort_by_key(|d| d.line);
-        defs.dedup();
-        defs
-    }
-}
-
-impl CatalogEvidence {
-    fn observe(&mut self, doc: &HostDocument, files: &dyn Provider) {
-        let mut new = HashMap::<String, FileDefinitions>::new();
-        for level in &doc.levels {
-            if level.kind == LevelKind::File && level.section.is_none() {
-                let source = files.path_key(&normalize(&level.path));
-                if !self.complete.contains_key(&source) {
-                    new.entry(source)
-                        .or_insert_with(|| FileDefinitions { path: normalize(&level.path), ..Default::default() });
-                }
-            }
-        }
-        if new.is_empty() {
-            return;
-        }
-        for (id, level) in doc.levels.iter().enumerate() {
-            if level.kind == LevelKind::Subckt && doc.levels[doc.file_level(id)].section.is_none() {
-                if let Some(file) = new.get_mut(&files.path_key(&normalize(&level.path))) {
-                    file.names.entry(level.name.to_ascii_lowercase()).or_default().push((
-                        level.name.clone(),
-                        doc.rules(&level.file).case_sensitive,
-                        level.line,
-                    ));
-                }
-            }
-        }
-        for (source, file) in new {
-            for name in file.names.keys() {
-                self.by_name.entry(name.clone()).or_default().push(source.clone());
-            }
-            self.complete.insert(source, file);
-        }
-    }
-
-    fn matching(&self, name: &str, case: bool) -> Vec<LibraryDefinition> {
-        let key = name.to_ascii_lowercase();
-        let mut matching = Vec::new();
-        for source in self.by_name.get(&key).into_iter().flatten() {
-            let file = &self.complete[source];
-            for (written, sensitive, line) in &file.names[&key] {
-                if !case || !sensitive || written == name {
-                    matching.push(file.declaration(written, *line));
-                }
-            }
-        }
-        matching.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
-        matching
-    }
-
-    fn disproves(&self, source: &str, name: &str, case_sensitive: bool) -> bool {
-        self.complete.get(source).is_some_and(|file| {
-            !file.names.get(&name.to_ascii_lowercase()).is_some_and(|defs| {
-                defs.iter().any(|(written, sensitive, _)| !case_sensitive || !sensitive || written == name)
+impl FileDefinitions<'_> {
+    /// A section alone cannot disprove a claim about the whole file.
+    fn disproves(&self, name: &str, case_sensitive: bool) -> bool {
+        self.complete
+            && !self.names.get(&name.to_ascii_lowercase()).is_some_and(|defs| {
+                defs.iter().any(|&(written, sensitive)| !case_sensitive || !sensitive || written == name)
             })
-        })
     }
 }
 
@@ -544,38 +437,60 @@ pub(crate) fn resolve(
     let Some(index) = files.auto_include() else { return reader(&[], sink) };
     let mut extra: Vec<String> = Vec::new();
     let mut conflicts: Vec<ConflictNote> = Vec::new();
-    let mut automatic: Vec<(bool, String, String, Option<Loc>)> = Vec::new();
+    let mut automatic: Vec<(String, String, Option<Loc>)> = Vec::new();
     let mut attempted: HashSet<(bool, String)> = HashSet::new();
     let mut approved_for: HashMap<(bool, String), String> = HashMap::new();
-    let mut checked_files: HashSet<(String, (bool, String))> = HashSet::new();
     let mut path_conflicted: HashSet<(bool, String)> = HashSet::new();
     let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
-    let mut catalog = CatalogEvidence::default();
-    // A provider may return a candidate under a different name. Never
-    // reselect a source that failed verification for this exact request.
+    // Keep withdrawals for the entire resolution. Each retry rules out
+    // another source for the request, even if the index changes its hint.
     let mut withdrawn: HashMap<(bool, String), HashSet<String>> = HashMap::new();
-    let claim = |d: &LibraryDefinition| (files.path_key(&normalize(&d.path)), d.name.clone());
     let main_norm = normalize(path);
     loop {
         let mut parsed = Sink::new();
         let mut doc = reader(&extra, &mut parsed)?;
-        let read = std::cell::LazyCell::new(|| {
-            catalog.observe(&doc, files);
-            &catalog
-        });
-        let mixed = doc.mixed();
-        let stale = |d: &LibraryDefinition, case: bool| {
-            d.line == 0 && read.disproves(&files.path_key(&normalize(&d.path)), &d.name, case)
+        let read = std::cell::OnceCell::new();
+        let disproved = |source: &str, name: &str, case: bool| {
+            read.get_or_init(|| definitions_by_file(&doc, files)).get(source).is_some_and(|f| f.disproves(name, case))
         };
-        let definitions = |path: &str| {
-            let defs = index.definitions(path);
-            if defs.first().is_none_or(|d| d.line == 0) {
-                if let Some(file) = read.complete.get(&files.path_key(&normalize(path))) {
-                    return file.declarations();
+        let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
+            index
+                .candidate_groups(from, name, case)
+                .into_iter()
+                .find_map(|mut group| {
+                    // Filter before choosing a tier or comparing different callers.
+                    group.retain(|d| {
+                        if d.line != 0 && rejected.is_none() {
+                            return true;
+                        }
+                        let source = files.path_key(&normalize(&d.path));
+                        !rejected.is_some_and(|paths| paths.contains(&source))
+                            && (d.line != 0 || !disproved(&source, name, case))
+                    });
+                    (!group.is_empty()).then_some(group)
+                })
+                .unwrap_or_default()
+        };
+
+        // A hint can block a choice without ever being chosen. If a later
+        // read disproves it, discard that decision and retry the name. Each
+        // retry permanently excludes at least one more source for the name.
+        conflicts.retain(|(name, _, _, _, _, candidates)| {
+            let Some((case, defs)) = candidates else { return true };
+            let key = (*case, if *case { name.clone() } else { name.to_ascii_lowercase() });
+            let mut retry = false;
+            for def in defs.iter().filter(|d| d.line == 0) {
+                let source = files.path_key(&normalize(&def.path));
+                if disproved(&source, name, *case) {
+                    retry |= withdrawn.entry(key.clone()).or_default().insert(source);
                 }
             }
-            defs
-        };
+            if retry {
+                attempted.remove(&key);
+                path_conflicted.remove(&key);
+            }
+            !retry
+        });
 
         // Verify each promised name against the file that claimed it. A
         // definition in another file cannot validate this catalog entry.
@@ -586,10 +501,10 @@ pub(crate) fn resolve(
             }
             let source = files.path_key(&normalize(path));
             models.retain(|(case, name)| {
-                if !read.disproves(&source, name, *case) {
+                if !disproved(&source, name, *case) {
                     return true;
                 }
-                let key = request_key(name, *case);
+                let key = (*case, if *case { name.clone() } else { name.to_ascii_lowercase() });
                 withdrawn.entry(key.clone()).or_default().insert(source.clone());
                 if approved_for.get(&key) == Some(path) {
                     approved_for.remove(&key);
@@ -597,7 +512,7 @@ pub(crate) fn resolve(
                 }
                 // Do not credit this file when another one supplied the name.
                 if !doc.subckt_candidates(name, *case).is_empty() {
-                    automatic.retain(|(_, m, _, _)| m != name);
+                    automatic.retain(|(m, _, _)| m != name);
                 }
                 false
             });
@@ -608,105 +523,42 @@ pub(crate) fn resolve(
             }
             true
         });
-        // Reservations last only while their source stays selected. A true
-        // collateral name is free on exit, but can conflict again on reentry.
-        // Retry only on a disproved hint or the loss of a reservation.
-        let declaration = |id: usize| {
-            let lv = &doc.levels[id];
-            Blocker::Read {
-                source: files.path_key(&normalize(&lv.path)),
-                name: lv.name.clone(),
-                section: doc.levels[doc.file_level(id)].section.clone(),
-            }
-        };
-        let active = std::cell::LazyCell::new(|| {
-            let reserved = extra.iter().map(|path| Blocker::Reserved(files.path_key(&normalize(path))));
-            doc.levels
-                .iter()
-                .enumerate()
-                .filter(|(_, lv)| lv.kind == LevelKind::Subckt)
-                .map(|(id, _)| declaration(id))
-                .chain(reserved)
-                .collect::<HashSet<_>>()
-        });
-        conflicts.retain(|(name, _, _, _, _, evidence)| {
-            let key = match evidence {
-                ConflictEvidence::Candidates(case, defs) => {
-                    if !defs.iter().any(|d| stale(d, *case)) {
-                        return true;
-                    }
-                    request_key(name, *case)
-                }
-                ConflictEvidence::Reservation { request, blockers, hints } => {
-                    let left = blockers.iter().any(|source| !active.contains(source));
-                    if !left
-                        && !hints.iter().any(|(source, symbol)| {
-                            read.disproves(source, symbol, !mixed && doc.dialect.case_sensitive)
-                        })
-                    {
-                        return true;
-                    }
-                    request.clone()
-                }
-            };
-            attempted.remove(&key);
-            path_conflicted.remove(&key);
-            false
-        });
         if removed {
             continue;
         }
 
-        let candidates = |from: &str, name: &str, key: &(bool, String)| {
-            let case = key.0;
-            let rejected = withdrawn.get(key);
-            let mut known = read.matching(name, case);
-            known.retain(|d| files.allows_reference(from, &d.path));
-            index
-                .candidate_groups_with(from, name, case, &known)
-                .into_iter()
-                .find_map(|mut group| {
-                    group.retain(|d| {
-                        !stale(d, case)
-                            && files.allows_reference(from, &d.path)
-                            && !rejected.is_some_and(|paths| paths.contains(&files.path_key(&normalize(&d.path))))
-                    });
-                    (!group.is_empty()).then_some(group)
-                })
-                .unwrap_or_default()
-        };
         // Cross-pass check: if a newly auto-included file instantiates a subcircuit that an earlier
         // pass auto-included from another file's PATH, verify this file's PATH agrees.
-        // A later discovery does not turn the original caller into a
-        // second caller. Forget its decision when the selection is revoked.
-        checked_files.retain(|(_, key)| approved_for.contains_key(key));
         let mut cross_pass_conflict = false;
         if !approved_for.is_empty() {
+            let mut checked_files: HashSet<(String, bool, String)> = HashSet::new();
             for lv in &doc.levels {
                 for inst in &lv.instances {
                     let Some(model) = inst.model.as_deref() else { continue };
                     if !inst.is_subckt || doc.bound_of(inst).is_some() {
                         continue;
                     }
-                    let key = request_key(model, inst.case_sensitive);
-                    let Some(chosen_path) = approved_for.get(&key).cloned() else {
+                    let key = if inst.case_sensitive { model.to_string() } else { model.to_ascii_lowercase() };
+                    let Some(chosen_path) = approved_for.get(&(inst.case_sensitive, key.clone())).cloned() else {
                         continue;
                     };
                     let from = doc.instance_path(inst);
-                    if !checked_files.insert((files.path_key(from), key.clone())) {
+                    if !checked_files.insert((files.path_key(from), inst.case_sensitive, key.clone())) {
                         continue;
                     }
-                    let cands = candidates(from, model, &key);
+                    let cands: Vec<LibraryDefinition> = candidates(
+                        from,
+                        model,
+                        inst.case_sensitive,
+                        withdrawn.get(&(inst.case_sensitive, key.clone())),
+                    );
                     let disagrees = !cands.is_empty() && (cands.len() != 1 || cands[0].path != chosen_path);
                     if disagrees {
                         let mut union: Vec<LibraryDefinition> = Vec::new();
-                        for d in definitions(&chosen_path) {
+                        for d in index.definitions(&chosen_path) {
                             let same =
                                 if inst.case_sensitive { d.name == model } else { d.name.eq_ignore_ascii_case(model) };
-                            if same
-                                && !stale(&d, inst.case_sensitive)
-                                && !union.iter().any(|u| u.path == d.path && u.line == d.line)
-                            {
+                            if same && !union.iter().any(|u| u.path == d.path && u.line == d.line) {
                                 union.push(d);
                             }
                         }
@@ -726,11 +578,11 @@ pub(crate) fn resolve(
                             Severity::Error,
                             message,
                             Some(Loc::line(&inst.file, inst.line)),
-                            ConflictEvidence::Candidates(inst.case_sensitive, union),
+                            Some((inst.case_sensitive, union)),
                         ));
-                        approved_for.remove(&key);
-                        path_conflicted.insert(key);
-                        automatic.retain(|(_, m, _, _)| {
+                        path_conflicted.insert((inst.case_sensitive, key.clone()));
+                        approved_for.remove(&(inst.case_sensitive, key));
+                        automatic.retain(|(m, _, _)| {
                             !(if inst.case_sensitive { m == model } else { m.eq_ignore_ascii_case(model) })
                         });
                         if !approved_for.values().any(|p| p == &chosen_path) {
@@ -752,6 +604,7 @@ pub(crate) fn resolve(
         // Gather unresolved subcircuit demands grouped across all instantiating files in this pass.
         let mut demand_order: Vec<(bool, String)> = Vec::new();
         let mut demands: HashMap<(bool, String), Demand> = HashMap::new();
+        let mut seen_per_file: HashSet<(String, bool, String)> = HashSet::new();
         for lv in &doc.levels {
             for inst in &lv.instances {
                 let Some(model) = inst.model.as_deref() else { continue };
@@ -764,16 +617,18 @@ pub(crate) fn resolve(
                 if !inst.is_subckt || !found.is_empty() || doc.bound_of(inst).is_some() || is_leaf {
                     continue;
                 }
-                let group_key = request_key(model, inst.case_sensitive);
+                let key = if inst.case_sensitive { model.to_string() } else { model.to_ascii_lowercase() };
+                let group_key = (inst.case_sensitive, key.clone());
                 if attempted.contains(&group_key) || path_conflicted.contains(&group_key) {
                     continue;
                 }
                 let from = doc.instance_path(inst);
                 let from_key = files.path_key(from);
-                if !checked_files.insert((from_key, group_key.clone())) {
+                if !seen_per_file.insert((from_key, inst.case_sensitive, key.clone())) {
                     continue;
                 }
-                let candidates = candidates(from, model, &group_key);
+                let candidates: Vec<LibraryDefinition> =
+                    candidates(from, model, inst.case_sensitive, withdrawn.get(&group_key));
                 let entry = demands.entry(group_key.clone()).or_insert_with(|| {
                     demand_order.push(group_key);
                     Demand {
@@ -787,11 +642,6 @@ pub(crate) fn resolve(
             }
         }
 
-        // A retry with candidates supersedes the earlier failed hint.
-        automatic.retain(|(case, name, _, _)| {
-            let key = request_key(name, *case);
-            !demands.get(&key).is_some_and(|d| d.by_file.iter().any(|group| !group.is_empty()))
-        });
         let mut next = Vec::new();
         let mut approved = HashSet::new();
         let mut reserved: HashMap<String, LibraryDefinition> = HashMap::new();
@@ -829,10 +679,16 @@ pub(crate) fn resolve(
                     Severity::Error,
                     message,
                     loc,
-                    ConflictEvidence::Candidates(demand.case_sensitive, union),
+                    Some((demand.case_sensitive, union)),
                 ));
                 path_conflicted.insert(group_key);
                 continue;
+            }
+            // A retry supersedes the earlier failed attempt, including its hint.
+            if withdrawn.contains_key(&group_key) {
+                automatic.retain(
+                    |(m, _, _)| if demand.case_sensitive { m != &model } else { !m.eq_ignore_ascii_case(&model) },
+                );
             }
             let candidates = non_empty[0];
             if candidates.len() > 1 {
@@ -842,7 +698,7 @@ pub(crate) fn resolve(
                     candidates.len(),
                     names.join(", ")
                 );
-                let candidates = ConflictEvidence::Candidates(demand.case_sensitive, candidates.clone());
+                let candidates = Some((demand.case_sensitive, candidates.clone()));
                 conflicts.push((model, codes::VIEW_AUTOINCLUDE_AMBIGUOUS, Severity::Warning, message, loc, candidates));
             } else if let Some(def) = candidates.first() {
                 if extra.contains(&def.path) || main_norm == def.path {
@@ -858,41 +714,34 @@ pub(crate) fn resolve(
                             .or_default()
                             .push((demand.case_sensitive, model.clone()));
                     }
-                    automatic.push((demand.case_sensitive, model, def.source.clone(), loc));
+                    automatic.push((model, def.source.clone(), loc));
                     continue;
                 }
-                let definitions = definitions(&def.path);
+                let definitions = index.definitions(&def.path);
                 let mut own: HashMap<String, LibraryDefinition> = HashMap::new();
                 // in a netlist whose files are of several formats, a library definition, whose
                 // format the index does not keep, clashes with any of the same name in any case:
                 // one format or the other may find both, and nothing is to change what a
                 // reference finds without saying so
+                let mixed = doc.mixed();
                 let key_of = |name: &str| if mixed { name.to_ascii_lowercase() } else { doc.key(name) };
-                let mut present = None;
                 let conflict = definitions.iter().find(|d| {
                     let key = key_of(&d.name);
                     let other_place = |id: &usize| {
                         let existing = &doc.levels[*id];
                         normalize(&existing.path) != d.file || existing.line != d.line
                     };
-                    present = if mixed {
-                        doc.subckt_candidates(&d.name, false).into_iter().find(other_place)
+                    let present = if mixed {
+                        doc.subckt_candidates(&d.name, false).iter().any(other_place)
                     } else {
-                        doc.subckt(&d.name).filter(other_place)
+                        doc.subckt(&d.name).as_ref().is_some_and(other_place)
                     };
                     let other = reserved.get(&key).or_else(|| own.get(&key));
                     let duplicate = other.is_some_and(|other| other.file != d.file || other.line != d.line);
                     own.insert(key, (*d).clone());
-                    present.is_some() || duplicate
+                    present || duplicate
                 });
                 if let Some(other) = conflict {
-                    let blocker = reserved.get(&key_of(&other.name));
-                    let blockers = present
-                        .map(declaration)
-                        .into_iter()
-                        .chain(blocker.map(|d| Blocker::Reserved(files.path_key(&normalize(&d.path)))))
-                        .collect();
-                    let hints = std::iter::once(other).chain(blocker).filter(|d| d.line == 0).map(claim).collect();
                     conflicts.push((
                         model.clone(),
                         codes::VIEW_AUTOINCLUDE_CONFLICT,
@@ -902,7 +751,7 @@ pub(crate) fn resolve(
                             def.source, other.name
                         ),
                         loc,
-                        ConflictEvidence::Reservation { request: group_key, blockers, hints },
+                        None,
                     ));
                 } else {
                     approved.insert(def.path.clone());
@@ -913,7 +762,7 @@ pub(crate) fn resolve(
                             .or_default()
                             .push((demand.case_sensitive, model.clone()));
                     }
-                    automatic.push((demand.case_sensitive, model, def.source.clone(), loc));
+                    automatic.push((model, def.source.clone(), loc));
                     for d in definitions {
                         reserved.insert(key_of(&d.name), d);
                     }
@@ -928,7 +777,7 @@ pub(crate) fn resolve(
             continue;
         }
         *sink = parsed;
-        for (model, code, severity, message, loc, evidence) in conflicts {
+        for (model, code, severity, message, loc, candidates) in conflicts {
             if doc.subckt(&model).is_none() {
                 match severity {
                     Severity::Error | Severity::Violation => {
@@ -942,12 +791,12 @@ pub(crate) fn resolve(
                     }
                 }
                 // for a viewer to offer the definitions when the instance is entered
-                if let ConflictEvidence::Candidates(case_sensitive, candidates) = evidence {
+                if let Some((case_sensitive, candidates)) = candidates {
                     doc.library_candidates.push((model, case_sensitive, candidates));
                 }
             }
         }
-        for (_, model, file, loc) in automatic {
+        for (model, file, loc) in automatic {
             let (code, message) = if doc.subckt(&model).is_some() {
                 (
                     codes::VIEW_AUTOINCLUDE_ADDED,

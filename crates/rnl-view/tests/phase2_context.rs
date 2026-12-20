@@ -693,60 +693,6 @@ fn auto_include_leaves_suppression_per_file_path_isolation_conflict_and_catalog(
 }
 
 #[test]
-fn an_unlisted_definition_respects_namespace_path_and_cached_permissions() {
-    struct Permission(bool);
-    impl Provider for Permission {
-        fn read(&self, _: &str) -> Option<String> {
-            None
-        }
-        fn allows_reference(&self, from: &str, to: &str) -> bool {
-            self.0 || from != "/<pool>/C.sp" || to != "/<pool>/first/a.sp"
-        }
-    }
-    let ctx = BuildContext {
-        auto_include: true,
-        library_prefix: "/<pool>".into(),
-        files: BTreeMap::from([
-            ("/top.sp".into(), "* top\nX1 p n A\nX2 p n C\n.end\n".into()),
-            ("/<pool>/real.sp".into(), ".subckt A p n\n.ends\n".into()),
-            ("/<pool>/C.sp".into(), ".subckt C p n\nX3 p n E\n.ends\n.subckt B p n\n.ends\n".into()),
-            ("/<pool>/pool/e.sp".into(), ".subckt E p n\n.ends\n".into()),
-        ]),
-        pool: vec!["/<pool>/real.sp".into(), "/<pool>/C.sp".into(), "/<pool>/pool/e.sp".into()],
-        catalog: BTreeMap::from([("/<pool>/first/a.sp".into(), vec!["A".into(), "B".into(), "D".into()])]),
-        file_paths: BTreeMap::from([
-            ("/top.sp".into(), vec![RequestPathEntry::new("/<pool>/first")]),
-            ("/<pool>/C.sp".into(), vec![RequestPathEntry::new("/<pool>/first")]),
-        ]),
-        ..Default::default()
-    };
-    // Supply the text only to the reader, after the catalog has been indexed.
-    let loaded = MemoryProvider::new().with("/<pool>/first/a.sp", ".subckt D p n\n.ends\n.subckt E p n\n.ends\n");
-    let mut cache = ReadingCache::new();
-    for (allowed, local) in [(true, true), (true, true), (false, true), (true, false), (true, true)] {
-        let mut context = ctx.clone();
-        if !local {
-            context.file_paths.insert("/<pool>/C.sp".into(), vec![RequestPathEntry::new("/<pool>/pool")]);
-        }
-        let opened = context.open(&BTreeMap::new());
-        let permission = Permission(allowed);
-        let files = Layered { layers: vec![&permission, &opened, &loaded] };
-        let opts = BuildOptions::default();
-        let fresh = build("/top.sp", &files, &opts).unwrap();
-        let cached = build_file_cached("/top.sp", "top.sp", &files, &opts, &mut cache).unwrap().document;
-        for doc in [&fresh, &cached] {
-            assert_eq!(
-                doc.files.iter().any(|f| f.path == "<pool>/first/a.sp"),
-                allowed && local,
-                "{:?}",
-                doc.diagnostics
-            );
-            assert_eq!(doc.files.iter().any(|f| f.path == "<pool>/pool/e.sp"), !(allowed && local));
-        }
-    }
-}
-
-#[test]
 fn reading_cache_invalidates_on_redirect_base_dir_paths_and_leaves_changes() {
     let mut cache = ReadingCache::new();
     let base_files = BTreeMap::from([

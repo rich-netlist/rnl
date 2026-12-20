@@ -1513,24 +1513,11 @@ impl LibraryLookup for ManifestProvider {
         self.candidate_groups(from, name, case_sensitive).into_iter().find(|g| !g.is_empty()).unwrap_or_default()
     }
     fn candidate_groups(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
-        self.candidate_groups_with(from, name, case_sensitive, &[])
-    }
-    fn candidate_groups_with(
-        &self,
-        from: &str,
-        name: &str,
-        case_sensitive: bool,
-        known: &[LibraryDefinition],
-    ) -> Vec<Vec<LibraryDefinition>> {
         self.ensure_auto_index(from);
         let indexes = self.auto_index.borrow();
         let state = &indexes[&self.trust(from)];
-        let all: Vec<_> = state
-            .index
-            .candidates_with(name, case_sensitive, known)
-            .into_iter()
-            .filter(|d| self.visible(from, &d.path))
-            .collect();
+        let all: Vec<_> =
+            state.index.candidates(name, case_sensitive).into_iter().filter(|d| self.visible(from, &d.path)).collect();
         let matches = |d: &LibraryDefinition, p: &PathEntry| {
             (self.in_directory(&d.path, p) && path_in_dir(&d.path, &p.path, p.subfolders))
                 || p.anchored.as_ref().is_some_and(|dir| {

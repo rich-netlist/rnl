@@ -173,7 +173,7 @@ struct KeptHost {
     sink: Sink,
 }
 
-type GroupQuery = (String, String, bool, Vec<LibraryDefinition>, Vec<Vec<LibraryDefinition>>);
+type GroupQuery = (String, String, bool, Vec<Vec<LibraryDefinition>>);
 
 /// A question a reading asked of the files, with its answer.
 #[derive(PartialEq, Eq, Debug)]
@@ -225,10 +225,8 @@ impl Hash for Asked {
                 definitions(found, h);
             }
             Asked::LibraryCandidatesFrom(b) => {
-                let (from, name, case_sensitive, known, found) = b.as_ref();
+                let (from, name, case_sensitive, found) = b.as_ref();
                 (from, name, case_sensitive).hash(h);
-                known.len().hash(h);
-                definitions(known, h);
                 for group in found {
                     group.len().hash(h);
                     definitions(group, h);
@@ -299,15 +297,12 @@ impl Asked {
                 files.auto_include().map_or_else(Vec::new, |l| l.candidates(name, *case_sensitive)),
             ),
             Asked::LibraryCandidatesFrom(b) => {
-                let (from, name, case_sensitive, known, _) = b.as_ref();
+                let (from, name, case_sensitive, _) = b.as_ref();
                 Asked::LibraryCandidatesFrom(Box::new((
                     from.clone(),
                     name.clone(),
                     *case_sensitive,
-                    known.clone(),
-                    files
-                        .auto_include()
-                        .map_or_else(Vec::new, |l| l.candidate_groups_with(from, name, *case_sensitive, known)),
+                    files.auto_include().map_or_else(Vec::new, |l| l.candidate_groups(from, name, *case_sensitive)),
                 )))
             }
             Asked::LibraryDefinitions(path, _) => Asked::LibraryDefinitions(
@@ -438,21 +433,11 @@ impl LibraryLookup for NotingLibrary<'_> {
             .unwrap_or_default()
     }
     fn candidate_groups(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
-        self.candidate_groups_with(from, name, case_sensitive, &[])
-    }
-    fn candidate_groups_with(
-        &self,
-        from: &str,
-        name: &str,
-        case_sensitive: bool,
-        known: &[LibraryDefinition],
-    ) -> Vec<Vec<LibraryDefinition>> {
-        let found = self.library.candidate_groups_with(from, name, case_sensitive, known);
+        let found = self.library.candidate_groups(from, name, case_sensitive);
         self.asked.borrow_mut().push(Asked::LibraryCandidatesFrom(Box::new((
             from.to_string(),
             name.to_string(),
             case_sensitive,
-            known.to_vec(),
             found.clone(),
         ))));
         found
