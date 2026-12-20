@@ -137,12 +137,7 @@ fn patch_resources(text: &str, options: &rnl_manifest::ParseOptions) -> Result<r
         files.retain(|_, entry| !entry.is_null());
         for entry in files.values_mut() {
             let file = entry.as_object_mut().ok_or("expected a file declaration")?;
-            let empty = file.is_empty();
             file.retain(|key, _| matches!(key.as_str(), "src" | "text" | "member" | "paths" | "baseDir"));
-            if !empty && !["src", "text", "member"].iter().any(|key| file.contains_key(*key)) {
-                // A metadata update does not authorize the logical name as a new disk path.
-                file.insert("text".into(), "".into());
-            }
         }
     }
     let base = rnl_manifest::Manifest::empty_session(options.trust);
@@ -313,6 +308,10 @@ mod tests {
         write(&dir.join("new.sp"), "* new");
         write(&dir.join("old.sp"), "* old");
         let mut patch = serde_json::json!({"format":3,"files":{"old.sp":null,"new.sp":{},"missing.sp":{}}});
+        write(&path, &patch.to_string());
+        assert!(open(&roots, &path).is_err());
+        assert!(roots.check(&dir.join("new.sp"), true).is_err());
+        patch["files"]["missing.sp"] = serde_json::json!({"label":"missing"});
         write(&path, &patch.to_string());
         assert!(open(&roots, &path).is_err());
         assert!(roots.check(&dir.join("new.sp"), true).is_err());

@@ -7,6 +7,7 @@ import { stopCanvasGestures } from "../canvas-tools.js";
 import { isCommentFile } from "../comment-names.js";
 import { hasSketchDrafts } from "../comment-sketch.js";
 import { decodeText } from "../core/client.js";
+import { mountStore } from "../library-mounts.js";
 import { modal } from "../dialog.js";
 import { refreshEditing } from "../editor.js";
 import { markSaved } from "../edits.js";
@@ -546,12 +547,24 @@ function mountPanelControls(toolbar) {
   syncFeedbackLine.setAttribute("aria-live", "polite");
 
   actions.append(syncDownloadButton, syncCopyButton);
-  syncPopover.append(syncStatusLine, syncDetailLine, actions, syncFeedbackLine);
+  const missing = document.createElement("div");
+  missing.style.cssText = "max-height:30vh;overflow:auto;overflow-wrap:anywhere";
+  syncPopover.append(syncStatusLine, syncDetailLine, missing, actions, syncFeedbackLine);
   syncWrap.append(syncButton, syncPopover);
   toolbar.append(syncWrap);
   stopCanvasGestures(syncWrap, syncPopover);
 
   syncButton.addEventListener("click", () => {
+    missing.replaceChildren();
+    if (state?.manifest?.partial && pushedMount) {
+      const mount = mountStore.getMount(pushedMount);
+      for (const [lp, file] of Object.entries(mount?.manifest.files ?? {})) {
+        if (file.source.text !== undefined) continue;
+        const line = document.createElement("p");
+        setText(line, m`This file is not in the current snapshot. Push the manifest again with --entry ${lp}`);
+        missing.append(line);
+      }
+    }
     const opening = syncPopover.hidden;
     syncPopover.hidden = !opening;
     syncButton.setAttribute("aria-expanded", String(opening));
@@ -691,9 +704,9 @@ async function goLevelIfNeeded(level) {
 }
 
 let pushedMount = null;
+const missingMessage = lp => "This file is not in the current snapshot. Push the manifest again with --entry " + lp;
 
 async function snapshotSource(snapshot, active) {
-  const { mountStore } = await import("../library-mounts.js");
   if (pushedMount) mountStore.unmountLibrary(pushedMount);
   pushedMount = null;
   if (!snapshot.manifest) return makeSource(workspaceFiles, active);
@@ -706,7 +719,7 @@ async function snapshotSource(snapshot, active) {
     const record = snapshot.files.get(root + "/" + lp);
     meta.text = record?.text ?? "";
     if (!record) readers.set(lp, async () => {
-      throw new Error("This file is not in the current snapshot. Push the manifest again with --entry " + lp);
+      throw new Error(missingMessage(lp));
     });
   }
   for (const [path, record] of snapshot.files) {
@@ -1393,7 +1406,6 @@ export default {
     localEditSeq += 1;
     workspaceFiles.set(vpath, fileGetter(vpath, text));
     if (pushedMount && state.manifest) {
-      const { mountStore } = await import("../library-mounts.js");
       const file = mountStore.getMount(pushedMount)?.manifest.files[vpath.slice(state.manifest.root.length + 1)];
       if (file?.source.kind === "text") file.source.text = text;
     }

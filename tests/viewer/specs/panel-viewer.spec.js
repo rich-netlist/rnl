@@ -1673,12 +1673,21 @@ test("a partial manifest keeps its directory and rejects missing files and exter
       op: "push", entry, commentFile: entry + ".comment.rnl",
       files: [{ path: entry, text, encoding: "utf-8", baseHash: sha256(text) }],
       manifest: { root, entry: "top.sp", partial: true, index: {
-        format: 3, entries: ["top.sp"], files: { "top.sp": {}, "missing.sp": {} },
+        format: 3, entries: ["top.sp"], files: { "top.sp": {}, "missing.sp": {}, "extra.sp": {} },
       } },
     });
     expect(response, JSON.stringify(response)).toMatchObject({ ok: true });
     const state = await page.evaluate(() => window.rnlViewer.state().library);
-    expect(state.libraries[0].files.map(f => f.logicalPath)).toEqual(["top.sp", "missing.sp"]);
+    expect(state.libraries[0].files.map(f => f.logicalPath)).toEqual(["top.sp", "missing.sp", "extra.sp"]);
+    const mountId = state.libraries[0].mountId;
+    expect(await bridge.enqueue({ op: "exec", command: "library-remove", args: { mountId, logicalPath: "extra.sp" } })).toMatchObject({ ok: true });
+    expect(await page.evaluate(async id => {
+      const { mountStore } = await import("./library-mounts.js");
+      return Object.keys((await mountStore.compileBuildContext(id, "top.sp")).buildContext.files);
+    }, mountId)).toEqual([entry]);
+    await page.locator("#panel-sync-button").click();
+    await expect(page.locator("#panel-sync-popover")).toContainText("This file is not in the current snapshot. Push the manifest again with --entry missing.sp");
+    await page.locator("#panel-sync-button").click();
     for (const args of [{ path: "/local.sp" }, { url: "https://example.org/" }]) {
       expect((await bridge.enqueue({ op: "exec", command: "library-load", args })).ok).toBe(false);
     }
@@ -1707,13 +1716,31 @@ test("a complete manifest keeps pending comments through an offline reload", asy
     });
     expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true });
     await expect(page.locator("body")).toHaveAttribute("data-panel-cache", "ready");
-    await bridge.stop();
     await page.locator("#minimal-comment-pen").click();
     await dispatchStroke(page, [[2, 2], [4, 3.5], [7, 3.5], [9, 2]]);
     await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
     await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    const pull = await bridge.enqueue({ op: "pull", keep: true }, { resultBody: { ok: true, ack: false } });
+    expect(pull.result.files).toHaveLength(1);
+    expect(pull.result.files[0]).toMatchObject({ path: entry + ".comment.rnl", created: true });
+    expect(pull.result.files[0].text).toContain("@LINE");
+    // A newly created file has no disk baseline until acknowledged. The entry keeps its hash.
+    expect(pull.result.files[0]).not.toHaveProperty("baseHash");
+    const sidecar = entry + ".comment.rnl";
+    const baseHash = sha256(pull.result.files[0].text);
+    await bridge.enqueue({ op: "pull", keep: true }, {
+      resultBody: { ok: true, ack: true, baseHashes: { [sidecar]: baseHash } },
+    });
+    const again = await bridge.enqueue({ op: "pull", keep: true });
+    expect(again.result.files).toMatchObject([{ path: sidecar, created: false, baseHash }]);
+    await bridge.stop();
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+    expect(await page.evaluate(async key => {
+      const { createSnapshotStore, snapshotStorageKey } = await import("./panel-protocol.js");
+      const { snapshot } = await createSnapshotStore({ storageKey: snapshotStorageKey(location.origin, key) }).load();
+      return snapshot.files.get(snapshot.entryVpath);
+    }, bridge.key)).toMatchObject({ text: simpleNetlist, baseHash: sha256(simpleNetlist), pending: false });
     await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
   } finally {
     await bridge.stop();

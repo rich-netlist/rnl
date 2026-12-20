@@ -769,6 +769,8 @@ export function createMountStore() {
    */
   async function mergeSessionLayer({
     input,
+    restorePool = null,
+    beforeNotify = null,
     origin = "local",
     base = "",
     archiveId,
@@ -788,6 +790,9 @@ export function createMountStore() {
       ...(archiveId !== undefined ? { archiveId } : {}),
     };
     const candidateLayers = [...session.layers, layer];
+    if (restorePool?.length) {
+      candidateLayers.push({ ...layer, input: JSON.stringify({ format: 3, pool: restorePool }) });
+    }
     const result = await mergeManifests({ layers: candidateLayers, mountId: SESSION_MOUNT_ID });
     const merged = clone(result?.manifest ?? result);
     if (!merged || typeof merged !== "object") {
@@ -868,6 +873,7 @@ export function createMountStore() {
       ? initialFileOrder(merged)
       : [...oldOrder.filter((k) => Object.hasOwn(mergedFiles, k)), ...nextKeys.filter((k) => !oldOrder.includes(k))];
     session.revision += 1;
+    beforeNotify?.();
     notify();
     return { mount: session, manifest: session.manifest, oneShotConfig: session.oneShotConfig };
   }
@@ -1672,14 +1678,36 @@ export function createMountStore() {
     const mount = getMount(mountId);
     if (!mount || !Object.hasOwn(mount.manifest.files, lp)) throw new Error("Unknown library file.");
     const remaining = (paths) => paths.filter((path) => path !== lp);
-    const { entries, order, config } = mount.manifest;
+    const { entries, order, config, pool } = mount.manifest;
+    const removed = path => path === lp || (mount === session && path === `/session/${lp}`);
+    function pruneTargets() {
+      for (const [owner, table] of overrides.get(mountId) ?? []) {
+        for (const rules of [table.include, table.package, table.subckt]) {
+          for (const [key, rule] of Object.entries(rules)) {
+            if (rule.kind === "multi") {
+              rule.candidates = rule.candidates.filter(c => !removed(c.to));
+              if (!rule.candidates.length) delete rules[key];
+              else if (rule.candidates.length === 1) rules[key] = { kind: "single", ...rule.candidates[0] };
+            } else if (removed(rule.to)) delete rules[key];
+          }
+        }
+        pruneEmptyOverride(mountId, owner);
+      }
+    }
     if (mount === session) {
       const patch = { format: 3, files: { [lp]: null }, entries: remaining(entries || []) };
       if (order) patch.order = remaining(order);
       if (config?.file === lp) patch.config = { file: null };
-      await mergeSessionLayer({ input: patch, origin: "panel", mergeManifests });
-      overrides.get(mountId)?.delete(lp);
-      if (session.activeEntry === lp) session.activeEntry = session.fileOrder[0] ?? null;
+      // Nonempty pool patches prepend, so clear and restore in one validated merge.
+      const restorePool = pool?.includes(lp) ? remaining(pool) : null;
+      if (restorePool) patch.pool = [];
+      await mergeSessionLayer({
+        input: patch, origin: "panel", restorePool, mergeManifests,
+        beforeNotify() {
+          pruneTargets();
+          if (session.activeEntry === lp) session.activeEntry = session.fileOrder[0] ?? null;
+        },
+      });
     } else {
       const input = JSON.parse(mount.rawJson);
       if (input.format !== 3) throw new Error("Only Format 3 supports removing individual files.");
@@ -1689,6 +1717,13 @@ export function createMountStore() {
       const revision = mount.revision;
       const next = await parseManifest({ input, origin: mount.origin, base: mount.base });
       if (getMount(mountId) !== mount || mount.revision !== revision) throw new Error("The library changed.");
+      for (const [key, file] of Object.entries(mount.manifest.files)) {
+        if (next.files[key] && file.source.kind === "text") {
+          if (file.source.text === undefined) delete next.files[key].source.text;
+          else next.files[key].source.text = file.source.text;
+        }
+      }
+      pruneTargets();
       replaceLibraryManifest(mountId, next, JSON.stringify(input));
       mount.readers.delete(lp);
     }

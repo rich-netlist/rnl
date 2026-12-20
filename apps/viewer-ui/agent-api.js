@@ -15,7 +15,7 @@ import { note } from "./editor.js";
 import { dirtyPaths, fileText, unappliedPaths } from "./edits.js";
 import { gridSettings, setGrid, validGridSetting } from "./grid.js";
 import { levelTree } from "./level-tree.js";
-import { mountStore, SESSION_MOUNT_ID, isTrustCompatible } from "./library-mounts.js";
+import { mountStore, SESSION_MOUNT_ID, logicalPathFromWorkspace, isTrustCompatible } from "./library-mounts.js";
 import { closeDocument, currentSource, isLoading } from "./open.js";
 import { includeStd } from "./standard-package.js";
 import { toggleAutoInclude, toggleIncludeStd } from "./pool.js";
@@ -24,6 +24,7 @@ import { select } from "./selection.js";
 import { shell } from "./shell.js";
 import { previewShown, solving } from "./solve.js";
 import { keptTimeall, setSolverSettings, setTimeall, solverSettingsKept } from "./solve-settings.js";
+import { sourcePath } from "./source-path.js";
 import { current, doc, path, selected } from "./state.js";
 import { isMinimal } from "./minimal.js";
 import { enterHost, enterRoot } from "./subcircuits.js";
@@ -204,8 +205,11 @@ async function removeLibrary({ mountId, logicalPath }) {
     else mountStore.unmountLibrary(mountId);
     return true;
   };
-  const active = currentSource()?.entrySource ?? currentSource();
-  if (active?.mountId === mountId && (!logicalPath || logicalPath === active.logicalPath)) {
+  const shown = currentSource();
+  const active = shown?.entrySource ?? shown;
+  const viewing = shown?.view && active?.mountId === mountId
+    ? logicalPathFromWorkspace(mount, sourcePath(active, { path: shown.view })) : null;
+  if (active?.mountId === mountId && (!logicalPath || logicalPath === active.logicalPath || logicalPath === viewing)) {
     if (!await closeDocument({ beforeClose: remove })) return failure("cancelled", "Removal cancelled.");
   } else {
     await remove();

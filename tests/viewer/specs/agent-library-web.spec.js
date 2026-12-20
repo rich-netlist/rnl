@@ -81,3 +81,49 @@ test("a machine checks the manifest and every source without invoking a chooser 
   expect(await page.evaluate(() => window.reads)).toEqual(["/allowed/design.json", "/allowed/top.sp", "/allowed/other.json"]);
   expect(await run(page, "library-load", { url: "https://example.org/lib.json" })).toMatchObject({ ok: false, reason: "offline" });
 });
+
+for (const mode of ["session", "library"]) {
+  test('removing a file prunes incoming redirects and preserves pool order in ' + mode, async ({ page }) => {
+    const input = structuredClone(manifest);
+    input.files["keep.inc"] = { text: "* kept\n" };
+    input.pool = ["keep.inc", "spare.inc", "top.sp"];
+    const { mountId } = (await run(page, "library-load", { manifest: input, mode })).result;
+    await page.evaluate(async id => {
+      const { mountStore: store } = await import("./library-mounts.js");
+      store.setIncludeOverride(id, "top.sp", "inc", id === "session" ? "/session/spare.inc" : "spare.inc");
+      store.setPackageOverride(id, "top.sp", "device", "spare.inc");
+      store.setSubcktOverride(id, "top.sp", "cell", { to: "spare.inc" }, [{ to: "spare.inc" }, { to: "keep.inc" }]);
+    }, mountId);
+    expect(await run(page, "library-remove", { mountId, logicalPath: "spare.inc" })).toMatchObject({ ok: true });
+    const result = await page.evaluate(async id => {
+      const { mountStore: store } = await import("./library-mounts.js");
+      return {
+        pool: store.getMount(id).manifest.pool,
+        rules: store.getFileOverrides(id, "top.sp"),
+        context: (await store.compileBuildContext(id, "top.sp")).buildContext,
+      };
+    }, mountId);
+    expect(result.pool).toEqual(["keep.inc", "top.sp"]);
+    expect(result.rules).toEqual({ include: {}, package: {}, subckt: { cell: { kind: "single", to: "keep.inc" } } });
+    expect(JSON.stringify(result.context)).not.toContain("spare.inc");
+  });
+}
+
+test("removing the file in a single-file view asks before discarding edits", async ({ page }) => {
+  const input = structuredClone(manifest);
+  input.files["top.sp"].text = "* top\n.include spare.inc\n.end\n";
+  const { mountId } = (await run(page, "library-load", { manifest: input })).result;
+  await page.evaluate(async () => {
+    const { adoptSource, currentSource } = await import("./open.js");
+    const { fileView } = await import("./visit-source.js");
+    const { setText } = await import("./edits.js");
+    const [entry, dep] = window.viewer.doc.files;
+    adoptSource(fileView(currentSource(), dep.path, entry.path));
+    setText(dep.path, "* unsaved\n");
+  });
+  const result = await run(page, "library-remove", { mountId, logicalPath: "spare.inc" });
+  expect(result, JSON.stringify(result)).toMatchObject({ waiting: true });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  expect((await run(page, "library-state", { mountId })).result.files).toHaveLength(2);
+});

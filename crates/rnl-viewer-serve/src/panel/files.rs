@@ -183,6 +183,40 @@ impl Provider for ManifestFiles<'_> {
         Some(rnl_runtime::source::RedirectedInclude { path: format!("/{}", rule.to), section: rule.section })
     }
 
+    fn redirect_package(&self, from: &str, name: &str, version: Option<&str>) -> Option<String> {
+        let rule = rnl_manifest::resolve_package_redirect(
+            &rnl_manifest::MountId("panel".into()),
+            self.manifest,
+            &Default::default(),
+            from.trim_start_matches('/'),
+            name,
+            version,
+        )?;
+        Some(format!("/{}", rule.to))
+    }
+
+    fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        let mut candidates = Vec::new();
+        for dir in
+            rnl_manifest::effective_paths(self.manifest, from.trim_start_matches('/'), rnl_manifest::PathUsage::Package)
+        {
+            let prefix = match dir.path.trim_matches('/') {
+                "" | "." => String::new(),
+                path => format!("{path}/"),
+            };
+            let start = candidates.len();
+            for key in self.manifest.files.keys() {
+                let Some(rest) = key.strip_prefix(&prefix) else { continue };
+                if (dir.subfolders || !rest.contains('/')) && rest.to_ascii_lowercase().ends_with(".rnl") {
+                    candidates.push(format!("/{key}"));
+                }
+            }
+            let preferred = format!("/{prefix}{name}.rnl");
+            candidates[start..].sort_by_key(|path| path != &preferred);
+        }
+        candidates
+    }
+
     fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
         rnl_manifest::effective_paths(self.manifest, from.trim_start_matches('/'), rnl_manifest::PathUsage::Include)
             .into_iter()
@@ -262,8 +296,8 @@ pub(super) fn collect_manifest(
         }
         queue.extend(file.symbol.clone());
         rule_targets(&file.redirects, &mut queue);
-        if !key.ends_with(".rnl") || key.ends_with(".comment.rnl") {
-            rnl_view::read_host(&format!("/{key}"), file.format.as_deref(), &inputs, &mut Sink::new())?;
+        if file.format.is_some() || !key.ends_with(".rnl") || key.ends_with(".comment.rnl") {
+            rnl_view::interpret(&format!("/{key}"), file.format.as_deref(), &inputs, &Default::default())?;
             if let Some(e) = inputs.error.take() {
                 return Err(e);
             }

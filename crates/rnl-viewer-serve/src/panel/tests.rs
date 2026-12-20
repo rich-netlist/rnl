@@ -36,6 +36,26 @@ fn a_panel_uses_explicit_inputs_and_the_same_command_arguments_as_control() {
 }
 
 #[test]
+fn partial_manifest_resolves_explicit_netlist_formats_and_package_paths() {
+    let (_guard, dir) = test_dir("panel-packages");
+    let path = dir.join("design.json");
+    std::fs::create_dir_all(dir.join("pkg/nested")).unwrap();
+    for package in ["pkg/device.rnl", "pkg/nested/device.rnl"] {
+        let manifest = serde_json::json!({"format":3,"paths":[{"path":"pkg","subfolders":true}],"files":{
+            "top.rnl":{"format":"spice","text":"* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"device\") }\n.include leaf.inc\n.end\n"},
+            "leaf.inc":{"text":"* leaf\n"}, (package):{"text":"* package\n"}, "other.sp":{"text":"* unrelated"}
+        }});
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        let (_, _, files, _) = super::files::collect_manifest(&path, Some("top.rnl")).unwrap();
+        let paths = serde_json::to_value(&files).unwrap();
+        for suffix in ["/leaf.inc", package] {
+            assert!(paths.as_array().unwrap().iter().any(|f| f["path"].as_str().unwrap().ends_with(suffix)), "{paths}");
+        }
+        assert_eq!(files.len(), 3);
+    }
+}
+
+#[test]
 fn manifest_push_keeps_the_index_and_only_sends_reachable_files_on_request() {
     let (_guard, dir) = test_dir("manifest-push");
     let path = dir.join("design.json");
