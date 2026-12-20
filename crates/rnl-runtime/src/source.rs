@@ -30,6 +30,19 @@ pub trait LibraryLookup {
     fn candidate_groups(&self, from: &str, name: &str, case_sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
         vec![self.candidates_from(from, name, case_sensitive)]
     }
+
+    /// Matching declarations seen in complete readings can fill gaps in a
+    /// catalog. Only accept sources in the library, with the same visibility
+    /// and priority as their hints. Other lookups keep their existing tiers.
+    fn candidate_groups_with(
+        &self,
+        from: &str,
+        name: &str,
+        case_sensitive: bool,
+        _known: &[LibraryDefinition],
+    ) -> Vec<Vec<LibraryDefinition>> {
+        self.candidate_groups(from, name, case_sensitive)
+    }
 }
 
 /// Resolve a relative file reference using the same context for previews and interpretation.

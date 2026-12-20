@@ -1600,6 +1600,73 @@ fn an_earlier_read_withdrawn_for_a_path_conflict_releases_its_collateral_name() 
 }
 
 #[test]
+fn a_section_does_not_keep_a_withdrawn_whole_file_blocker_alive() {
+    let dir = scratch("section-blocker");
+    let mf = manifest_file(
+        &dir,
+        "manifest.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["S.sp","C.sp","T.sp"],
+            "files":{
+                "top.sp":{"text":"* top\n.lib first/a.sp tt\nX1 p n A\nX2 p n S\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".subckt A p n\n.ends\n.subckt B p n\n.ends\n.lib tt\n.subckt Z p n\n.ends\n.endl tt\n"},
+                "S.sp":{"text":".subckt S p n\nX3 p n C\nX4 p n T\n.ends\n"},
+                "C.sp":{"text":".subckt C p n\n.ends\n.subckt B p n\n.ends\n"},
+                "T.sp":{"text":".subckt T p n\nX5 p n A\n.ends\n","paths":[{"path":"second"}]},
+                "second/a.sp":{"text":".subckt A p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "first/a.sp", "S.sp", "T.sp", "C.sp"], "{}", doc["diagnostics"]);
+    let levels = doc["levels"].as_array().unwrap();
+    assert!(levels.iter().any(|l| l["title"] == "Z"));
+    assert!(levels.iter().any(|l| l["title"] == "C"));
+    let diag = doc["diagnostics"].to_string();
+    assert_eq!(diag.matches("RNL8722").count(), 1, "{diag}");
+    assert!(!diag.contains("RNL8702"), "{diag}");
+}
+
+#[test]
+fn a_section_does_not_add_declarations_to_whole_file_evidence() {
+    let dir = scratch("section-evidence");
+    let mf = manifest_file(
+        &dir,
+        "manifest.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["real.sp","C.sp","realx.sp"],
+            "files":{
+                "top.sp":{"text":"* top\nX1 p n A\nX2 p n X\nX3 p n C\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".subckt D p n\n.ends\n.lib tt\n.subckt E p n\n.ends\n.endl tt\n","definitions":["A","B","D"]},
+                "first/x.sp":{"text":".lib a.sp tt\n","definitions":["X"]},
+                "realx.sp":{"text":".subckt X p n\n.ends\n"},
+                "real.sp":{"text":".subckt A p n\n.ends\n"},
+                "C.sp":{"text":".subckt C p n\nX3 p n D\n.ends\n.subckt B p n\n.ends\n.subckt E p n\n.ends\n"}}
+        }),
+    );
+    assert_reservation_cleared(&document(&mf, &[]), &["top.sp", "real.sp", "realx.sp", "C.sp", "first/a.sp"]);
+}
+
+#[test]
+fn an_unlisted_definition_uses_the_callers_path_before_the_pool() {
+    let dir = scratch("unlisted-primary");
+    let mf = manifest_file(
+        &dir,
+        "manifest.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["real.sp","C.sp","pool/e.sp"],
+            "files":{
+                "top.sp":{"text":"* top\nX1 p n A\nX2 p n C\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".subckt D p n\n.ends\n.subckt E p n\n.ends\n","definitions":["A","B","D"]},
+                "real.sp":{"text":".subckt A p n\n.ends\n"},
+                "C.sp":{"text":".subckt C p n\nX3 p n E\n.ends\n.subckt B p n\n.ends\n","paths":[{"path":"first"}]},
+                "pool/e.sp":{"text":".subckt E p n\n.ends\n"}}
+        }),
+    );
+    assert_reservation_cleared(&document(&mf, &[]), &["top.sp", "real.sp", "C.sp", "first/a.sp"]);
+}
+
+#[test]
 fn a_catalog_reentry_checks_real_definitions_absent_from_the_catalog() {
     let dir = scratch("unlisted-collision");
     let mf = manifest_file(
@@ -1624,6 +1691,32 @@ fn a_catalog_reentry_checks_real_definitions_absent_from_the_catalog() {
         message.contains("first/a.sp") && message.contains("subcircuit D") && message.contains("definition of E"),
         "{message}"
     );
+}
+
+#[test]
+fn an_unlisted_definition_from_an_empty_catalog_still_checks_collisions() {
+    let dir = scratch("empty-catalog-collision");
+    let mf = manifest_file(
+        &dir,
+        "manifest.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["real.sp","C.sp","pool/e.sp"],
+            "files":{
+                "top.sp":{"text":"* top\nX1 p n A\nX2 p n C\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".include e.sp\n","definitions":["A","B"]},
+                "first/e.sp":{"text":".subckt E p n\n.ends\n.subckt F p n\n.ends\n","definitions":[]},
+                "real.sp":{"text":".subckt A p n\n.ends\n"},
+                "C.sp":{"text":".subckt C p n\nX3 p n E\n.ends\n.subckt B p n\n.ends\n.subckt F p n\n.ends\n","paths":[{"path":"first"}]},
+                "pool/e.sp":{"text":".subckt E p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "real.sp", "C.sp"], "{}", doc["diagnostics"]);
+    let conflicts: Vec<_> = doc["diagnostics"].as_array().unwrap().iter().filter(|d| d["code"] == "RNL8702").collect();
+    assert_eq!(conflicts.len(), 1, "{}", doc["diagnostics"]);
+    let message = conflicts[0]["message"].as_str().unwrap();
+    assert!(message.contains("first/e.sp") && message.contains("definition of F"), "{message}");
 }
 
 fn check_catalog_conflict(mut manifest: serde_json::Value, code: &str) {

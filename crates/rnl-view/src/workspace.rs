@@ -663,10 +663,26 @@ impl LibraryLookup for Namespaced {
         self.candidate_groups(from, name, sensitive).into_iter().find(|g| !g.is_empty()).unwrap_or_default()
     }
     fn candidate_groups(&self, from: &str, name: &str, sensitive: bool) -> Vec<Vec<LibraryDefinition>> {
+        self.candidate_groups_with(from, name, sensitive, &[])
+    }
+    fn candidate_groups_with(
+        &self,
+        from: &str,
+        name: &str,
+        sensitive: bool,
+        known: &[LibraryDefinition],
+    ) -> Vec<Vec<LibraryDefinition>> {
+        let known: Vec<_> = known
+            .iter()
+            .filter_map(|d| {
+                let path = d.path.strip_prefix(&self.prefix)?.to_string();
+                Some(LibraryDefinition { path: path.clone(), file: path.clone(), source: path, ..d.clone() })
+            })
+            .collect();
         let mut groups = Vec::new();
         let from_norm = normalize(&from.replace('\\', "/"));
         let all: Vec<LibraryDefinition> =
-            self.index.candidates(name, sensitive).into_iter().map(|d| self.map(d)).collect();
+            self.index.candidates_with(name, sensitive, &known).into_iter().map(|d| self.map(d)).collect();
         let file_entries = self.file_subckt_paths.get(&from_norm).or_else(|| {
             (!self.prefix.is_empty())
                 .then(|| from_norm.strip_prefix(self.prefix.as_str()))
