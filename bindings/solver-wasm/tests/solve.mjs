@@ -63,6 +63,19 @@ const fromPackageDir = solver.solve({
 assert.deepEqual([...fromPackageDir.copy.read].sort(), [request.entry, model]);
 assert.equal(fromPackageDir.report.one_file, false);
 
+// The solver must read the same redirected bytes as the build, even when the original exists.
+const redirected = {
+  ...request,
+  files: {
+    [request.entry]: source.replace("R1 in", ".include model.inc\nR1 in"),
+    "/w/model.inc": "* unselected\n",
+    "/lib/model.inc": "* selected\n",
+  },
+  include_redirects: { [request.entry]: { "model.inc": { kind: "direct", to: "/lib/model.inc" } } },
+  registered_packages: [],
+};
+assert.deepEqual([...solver.solve(redirected).copy.read].sort(), ["/lib/model.inc", request.entry]);
+
 // the record just written, spaced again
 const respaced = solver.solve(
   { ...request, files: { "/w/main.sp": written }, respace: true, solver_config: 'spacing_x=4,limit="work",work=100000000000' },

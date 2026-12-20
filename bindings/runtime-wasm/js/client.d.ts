@@ -31,6 +31,7 @@ import type {
 } from "./core.js";
 
 export type {
+  BuildContext,
   EditError,
   Catalog,
   CatalogRequest,

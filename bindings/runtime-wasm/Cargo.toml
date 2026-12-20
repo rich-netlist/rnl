@@ -18,6 +18,7 @@ test-panic = []
 
 [dependencies]
 rnl-runtime.workspace = true
+rnl-manifest.workspace = true
 rnl-view.workspace = true
 rnl-edit.workspace = true
 serde.workspace = true

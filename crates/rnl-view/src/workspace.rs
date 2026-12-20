@@ -125,6 +125,10 @@ pub struct RequestFiles {
     /// The texts by path, the entry's among them.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// Paths whose explicit rnl format also registers a package. Omitted means all such paths,
+    /// empty means none. Normal package searches in the pool and directories are independent.
+    #[serde(default)]
+    pub registered_packages: Option<Vec<String>>,
     /// The paths, among those of `files`, of the Library's files: searched first, for packages by
     /// name and for bare includes, and indexed for Auto Include.
     #[serde(default)]
@@ -259,6 +263,7 @@ impl RequestFiles {
         let mem = MemoryProvider { files, package_dirs: self.package_dirs, search_paths: self.search_paths };
         let inner = Box::new(ContextProvider {
             files: mem,
+            registered_packages: self.registered_packages.map(|paths| paths.iter().map(|p| normalize(p)).collect()),
             pool,
             base_dirs,
             file_paths,
@@ -301,6 +306,7 @@ impl RequestFiles {
 }
 
 struct ContextProvider {
+    registered_packages: Option<HashSet<String>>,
     files: MemoryProvider,
     pool: Vec<String>,
     base_dirs: BTreeMap<String, String>,
@@ -355,6 +361,9 @@ impl ContextProvider {
 }
 
 impl Provider for ContextProvider {
+    fn registers_package(&self, path: &str) -> bool {
+        self.registered_packages.as_ref().is_none_or(|paths| paths.contains(&normalize(path)))
+    }
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(path)
     }

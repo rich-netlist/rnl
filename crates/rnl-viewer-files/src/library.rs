@@ -1,7 +1,7 @@
 //! A library read in place (apps/web/README.md, "Libraries read in place"; apps/viewer-ui/units.js), as the viewers that
-//! read the user's files find one: a manifest of format 2 is told by its content, whatever its name ([`manifest_text`]),
+//! read the user's files find one: a manifest is told by its content, whatever its name ([`manifest_text`]),
 //! and File > Open Library Folder looks for it among the JSON files of the folder chosen ([`folder_candidates`]). The page
-//! checks the rest of the manifest and opens its units; where the files it names are, and which of them a viewer reads,
+//! checks the rest of the manifest and opens its entries; where the files it names are, and which of them a viewer reads,
 //! is each viewer's own.
 
 use std::io::Read;
@@ -10,12 +10,15 @@ use std::path::{Path, PathBuf};
 /// The most bytes of a file looked at for a library's manifest, as the page looks at one (library-open.js).
 pub const MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Whether the text `text` is a library's manifest: JSON of format 2 with units, as the page tells one
-/// (library-open.js); the page checks the rest of it.
+/// Recognize a unit library or a Format 3 manifest by content. The caller validates
+/// the rest, including Format 3 patches that need not list any files.
 pub fn is_manifest(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text).is_ok_and(|json| {
-        json.get("format").and_then(serde_json::Value::as_u64) == Some(2)
-            && json.get("units").is_some_and(serde_json::Value::is_object)
+        match json.get("format").and_then(serde_json::Value::as_u64) {
+            Some(2) => json.get("units").is_some_and(serde_json::Value::is_object),
+            Some(3) => true,
+            _ => false,
+        }
     })
 }
 
@@ -71,10 +74,21 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_unified_manifests_but_leaves_projects_to_the_project_reader() {
+        assert!(!is_manifest(r#"{"format":1,"files":["a.sp"]}"#));
+        assert!(is_manifest(r#"{"format":3,"files":{"a.sp":{}}}"#));
+        assert!(is_manifest(r#"{"format":3,"config":{"autoInclude":true}}"#));
+        assert!(!is_manifest(r#"{"format":4}"#));
+    }
+
+    #[test]
     fn a_manifest_is_told_by_its_content_whatever_its_suffix() {
         let dir = temp("manifest");
         let library = r#"{ "format": 2, "entries": ["tb"], "units": { "tb": { "dir": ".", "entry": "tb.sp" } } }"#;
+        let unified = r#"{ "format": 3, "entries": ["tb.sp"], "files": { "tb.sp": {} } }"#;
         for (name, text, told) in [
+            ("unified.json", unified, true),
+            ("patch.json", r#"{ "format": 3 }"#, true),
             ("library.json", library, true),
             ("library.txt", library, true),
             ("bom.json", &format!("\u{feff}  {library}") as &str, true),
@@ -86,6 +100,7 @@ mod tests {
             std::fs::write(dir.join(name), text).unwrap();
             assert_eq!(manifest_text(&dir.join(name)).is_some(), told, "{name}");
         }
+        assert_eq!(manifest_text(&dir.join("unified.json")).as_deref(), Some(unified));
         assert_eq!(manifest_text(&dir.join("library.json")).as_deref(), Some(library));
         assert_eq!(manifest_text(&dir.join("bom.json")).map(|t| t.trim().to_string()).as_deref(), Some(library));
         assert_eq!(manifest_text(&dir.join("missing.json")), None);
