@@ -298,16 +298,19 @@ test.describe("local shell capabilities.network probe and X-RNL-Window", () => {
   });
 });
 
-test("remote document skips disk watch, comment folder watch, and local sidecar discovery (P0-2)", async ({ page, viewer }) => {
+test("remote document skips local Library/setPool, disk watch, comment folder watch, and local sidecar discovery (P0-1, P0-2)", async ({ page, viewer }) => {
   await viewer.open("04-hierarchy", { platform: "desktop" });
+  const beforeSetPool = (await viewer.calls("setPool")).length;
   const beforeCommentNames = (await viewer.calls("commentNames")).length;
   const beforeConfirm = (await viewer.calls("confirmCommentFile")).length;
 
   await viewer.build(() => page.evaluate(async () => {
     const { openSource } = await import("./open.js");
-    await openSource({ name: "remote.sp", path: "/remote/remote.sp", fixture: "04-hierarchy", remote: true, trust: "remote" }, false);
+    // Omit explicit `readonly` to prove remote identity alone skips local Library / setPool.
+    await openSource({ name: "remote.sp", path: "/remote/remote.sp", fixture: "04-hierarchy", remote: true, trust: "remote" }, true);
   }));
 
+  expect((await viewer.calls("setPool")).length).toBe(beforeSetPool);
   await expect.poll(() => page.evaluate(() => window.fakeShell.watched)).toEqual([]);
   await expect.poll(async () => (await viewer.calls("watchCommentFolder")).at(-1)).toEqual([null]);
   expect((await viewer.calls("commentNames")).length).toBe(beforeCommentNames);
@@ -400,7 +403,10 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
 
     // 1. Register a synthetic L3 host-bundled public package and confirm a remote build excludes it.
     webMod.useBundledPackages(Promise.resolve({
-      files: { "/host-bundled/secret-l3/0.1/secret-l3.rnl": '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="secret-l3", version="0.1"); }\n' },
+      files: {
+        "/host-bundled/secret-l3/0.1/secret-l3.rnl":
+          '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="secret-l3", version="0.1"); }\n@RNL { $l3 = @DEFINE-STYLE(linecolor="#ff0000") {}; }\n',
+      },
       dirs: ["/host-bundled"],
     }));
     const l3Source = {
@@ -418,7 +424,7 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
     const l3Outline = await l3Reader.outline();
     const l3Res = await l3Reader.readFile(l3Outline.files[0].path, false);
     l3Reader.finish(null, false);
-    const l3Blocked = l3Res.diagnostics.some((d) => /secret-l3/.test(d.message));
+    const l3Blocked = l3Res.diagnostics.some((d) => /secret-l3 0\.1 cannot be found/.test(d.message));
 
     // 2. Real WASM Format 3 buildContext resolves unloaded files on demand in the logical namespace
     // (library_prefix === "", no /<pool> mismatch) and forwards catalog hints through reader.options.
@@ -449,9 +455,12 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
     const f3Prefix = reader.options.library_prefix;
     reader.finish(null, false);
 
-    // Also verify catalog-carrying Format 3 buildContext aligns library_prefix === "" in web.reader().
+    // Also verify catalog-carrying Format 3 buildContext aligns library_prefix === "" in web.reader(),
+    // and when 4A WASM (manifest-api) is present, verify outline()/readFile() hit catalog on demand.
+    const catalogReadLog = [];
     const catalogSource = {
       ...f3Source,
+      read: async (p) => { catalogReadLog.push(p); return remoteFiles.get(p) ?? null; },
       buildContext: {
         catalog: { "/design/amp.sp": ["amp"] },
         auto_include: true,
@@ -464,6 +473,16 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
       remote: catalogReader.options.remote,
       trust: catalogReader.options.trust,
     };
+    const has4aWasm = (await fetch("./core/manifest-api.js", { method: "HEAD" })).ok;
+    let catalogHit = true;
+    if (has4aWasm) {
+      const catOutline = await catalogReader.outline();
+      const catBuilt = await catalogReader.readFile(catOutline.files[0].path, false);
+      catalogHit = catOutline.files.some((f) => f.path.includes("amp.sp"))
+        && catOutline.levels.some((l) => l.title === "amp")
+        && catalogReadLog.includes("/design/amp.sp")
+        && catBuilt.diagnostics.every((d) => d.severity !== "error");
+    }
     catalogReader.finish(null, false);
 
     // 3. New Window handoff preserves remote/trust/buildContext and excludes local pool rows.
@@ -506,6 +525,7 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
       incInOutline: outline.files.some((f) => f.path.includes("inc.sp")),
       hasBoundX1: built.levels.some((l) => (l.children || []).some((c) => c.bound?.entry === "/design/amp.sp")),
       catalogOptions,
+      catalogHit,
       readAmpOnDemand: readLog.includes("/design/amp.sp") && readLog.includes("/design/sub/inc.sp"),
       unpackedRemote: unpacked.entry.remote === true && unpacked.entry.trust === "remote" && unpacked.entry.buildContext?.catalog?.["/design/amp.sp"]?.[0] === "amp",
       unpackedPoolLen: unpacked.pool.length,
@@ -526,6 +546,7 @@ test("web Format 3 catalog resolves on demand without /<pool> mismatch, excludes
     remote: true,
     trust: "remote",
   });
+  expect(report.catalogHit).toBe(true);
   expect(report.readAmpOnDemand).toBe(true);
   expect(report.unpackedRemote).toBe(true);
   expect(report.unpackedPoolLen).toBe(0);
@@ -570,4 +591,208 @@ test("binary New Window handoff avoids decoding unvisited library files", async 
   expect(report.snapshotKeys).toEqual([]);
   expect(report.handleCount).toBe(20);
   expect(report.readZero).toContain("20k");
+});
+
+test("Local machineShell preserves remote identity across initialSession() and never reads disk during remote preload (P0-2, P0-3)", async ({ page }) => {
+  test.skip(!process.env.RNL_WEB_URL, "the web site is not built");
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ initial: [], home: "/" }) }),
+  );
+  await page.route("**/api/public-packages", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ bundled: false, packages: [], dirs: [], licenses: [] }) }),
+  );
+  await page.route("**/api/settings", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "/settings.json", values: {} }) }),
+  );
+  const diskCalls = [];
+  await page.route("**/api/file**", (route) => {
+    diskCalls.push(route.request().url());
+    return route.fulfill({ status: 200, contentType: "text/plain", body: "* local disk secret\nRSECRET a 0 99k\n.end\n" });
+  });
+
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html?shell=local`);
+  await expect(page.locator("#menubar")).toBeVisible();
+
+  const report = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const webMod = await import("./shells/web.js");
+    const { preloadEdge } = await import("./file-reading.js");
+
+    const remoteFiles = new Map([
+      ["/design/top.sp", "* remote top\nX1 a 0 amp\n.end\n"],
+      ["/design/amp.sp", "* remote amp\n.subckt amp p q\nRREMOTE p q 5k\n.ends\n"],
+      ["/design/amp.rnl", '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="amp-sym", version="0.1"); }\n'],
+    ]);
+    const remoteEntry = {
+      name: "top.sp",
+      path: "/design/top.sp",
+      remote: true,
+      trust: "remote",
+      files: new Map([...remoteFiles].map(([p, t]) => [p, () => new File([t], p.split("/").pop())])),
+      open: async () => ({ path: "/design/top.sp", text: remoteFiles.get("/design/top.sp") }),
+      read: async (p) => remoteFiles.get(p) ?? null,
+      buildContext: {
+        files: Object.fromEntries(remoteFiles),
+        bindings: [{ name: "amp", entry: "/design/amp.sp", definition: "amp", symbol: "/design/amp.rnl" }],
+      },
+    };
+
+    // P0-2: Local initialSession() must preserve remote/trust/buildContext on rooted paths and drop local pool.
+    const packed = await webMod.packWindowSession({
+      entry: remoteEntry,
+      path: [{ title: "top", via: null, entry: remoteEntry }],
+      pool: [{ path: "/local/leak.sp", name: "leak.sp", read: () => new File(["* leak\n"], "leak.sp"), source: { path: "/local/leak.sp", name: "leak.sp" } }],
+    }, null, { binary: false });
+    const origInit = webMod.default.initialSession;
+    webMod.default.initialSession = async () => webMod.unpackWindowSession(structuredClone(packed));
+    let restored;
+    try {
+      restored = await shell.initialSession();
+    } finally {
+      webMod.default.initialSession = origInit;
+    }
+
+    // P0-3: sourceForPath, sourceForFile, and remote preloadEdge (bound + symbol) must never construct machineSource.
+    const childFromPath = shell.sourceForPath(remoteEntry, "/design/amp.sp");
+    const childFromFile = shell.sourceForFile(remoteEntry, { path: "/design/top.sp", files: [{ path: "amp.sp", name: "amp.sp" }] }, 0);
+    const reader = await shell.reader(remoteEntry, undefined);
+    const outline = await reader.outline();
+    reader.finish(null, false);
+    const fakeDoc = { file: "top.sp", outline };
+    // Even with network-access allowed on Local, remote preload must read from remoteEntry context, never disk.
+    const { setNetworkAccess } = await import("./network.js");
+    await setNetworkAccess(true, { persist: true });
+    const boundStatus = await preloadEdge(remoteEntry, fakeDoc, { kind: "bound", path: "/design/amp.sp", bound: { entry: "/design/amp.sp", definition: "amp" } });
+    const symStatus = await preloadEdge(remoteEntry, fakeDoc, { kind: "symbol", path: "/design/amp.rnl", bound: { entry: "/design/amp.sp", definition: "amp", symbol: "/design/amp.rnl" } });
+    await setNetworkAccess(false, { persist: true });
+
+    return {
+      restoredRemote: restored.entry.remote === true && restored.entry.trust === "remote",
+      restoredNotMachine: !restored.entry.machineFile,
+      restoredHasContext: Boolean(restored.entry.buildContext?.bindings?.length === 1),
+      restoredPoolLen: restored.pool.length,
+      childPathRemote: childFromPath.remote === true && !childFromPath.machineFile,
+      childFileRemote: childFromFile.remote === true && !childFromFile.machineFile,
+      boundStatus,
+      symStatus,
+    };
+  });
+
+  expect(diskCalls).toEqual([]);
+  expect(report.restoredRemote).toBe(true);
+  expect(report.restoredNotMachine).toBe(true);
+  expect(report.restoredHasContext).toBe(true);
+  expect(report.restoredPoolLen).toBe(0);
+  expect(report.childPathRemote).toBe(true);
+  expect(report.childFileRemote).toBe(true);
+  expect(report.boundStatus).toBe("ready");
+  expect(report.symStatus).toBe("ready");
+});
+
+test("pool order swap refreshes outline while keeping content cache, PATH packages work with Auto Include off, and Library UI does not decode lazy handles (P1-1, P1-2, P1-3)", async ({ page }) => {
+  test.skip(!process.env.RNL_WEB_URL, "the web site is not built");
+  await page.goto(`${process.env.RNL_WEB_URL}/index.html`);
+  await expect(page.locator("#menubar")).toBeVisible();
+
+  const report = await page.evaluate(async () => {
+    const web = (await import("./shells/web.js")).default;
+    const { readDocument, getOrFetchCachedContent } = await import("./file-reading.js");
+    const { save } = await import("./util.js");
+    const poolUi = await import("./pool.js");
+
+    // P1-1: Put a raw content entry in unified ResultCache, then open a source with ordered pool [A, B],
+    // then swap pool order to [B, A] without manually setting source.rulesVersion.
+    let contentFetches = 0;
+    await getOrFetchCachedContent({
+      physicalKey: "content:p1-1-keep",
+      trustOrigin: "local",
+      fetchRaw: async () => { contentFetches += 1; return { bytes: new TextEncoder().encode("keep-me") }; },
+    });
+
+    const filesMap = new Map([
+      ["/work/top.sp", '* top\n.include "cell.inc"\nX1 a 0 cell\n.end\n'],
+      ["/a/cell.inc", "* A\n.subckt cell p q\nR_A p q 1k\n.ends\n"],
+      ["/b/cell.inc", "* B\n.subckt cell p q\nR_B p q 9k\n.ends\n"],
+    ]);
+    const makeSource = (poolOrder) => ({
+      name: "top.sp",
+      path: "/work/top.sp",
+      open: async () => ({ path: "/work/top.sp", text: filesMap.get("/work/top.sp") }),
+      read: async (p) => filesMap.get(p) ?? null,
+      buildContext: {
+        files: Object.fromEntries(filesMap),
+        pool: poolOrder,
+        auto_include: false,
+      },
+    });
+    const docAB = await readDocument(makeSource(["/a/cell.inc", "/b/cell.inc"]), undefined);
+    const docBA = await readDocument(makeSource(["/b/cell.inc", "/a/cell.inc"]), undefined);
+    await getOrFetchCachedContent({
+      physicalKey: "content:p1-1-keep",
+      trustOrigin: "local",
+      fetchRaw: async () => { contentFetches += 1; return { bytes: new TextEncoder().encode("refetched") }; },
+    });
+
+    // P1-2: Turning Auto Include OFF must still resolve named .rnl packages from PATH.
+    await save("auto-include", false);
+    const pathPkgText = '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="path-demo", version="0.1"); }\n@RNL { $demo = @DEFINE-STYLE(linecolor="#123456") {}; }\n';
+    await web.setPool([
+      {
+        path: "/pathpkg/path-demo.rnl",
+        name: "path-demo.rnl",
+        searchPath: true,
+        read: () => new File([pathPkgText], "path-demo.rnl"),
+        source: { path: "/pathpkg/path-demo.rnl", name: "path-demo.rnl" },
+      },
+    ], true, [], ["/pathpkg"]);
+    const pkgUser = {
+      name: "uses-path.sp",
+      path: "/work/uses-path.sp",
+      open: async () => ({
+        path: "/work/uses-path.sp",
+        text: '* uses path pkg\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="path-demo", version="0.1"); }\nR1 a 0 1k\n.end\n',
+      }),
+      read: async () => null,
+    };
+    const pkgReader = await web.reader(pkgUser, undefined);
+    const pkgOutline = await pkgReader.outline();
+    const pkgBuilt = await pkgReader.readFile(pkgOutline.files[0].path, false);
+    pkgReader.finish(null, false);
+    await save("auto-include", true);
+
+    // P1-3: Rendering a lazy: true item in the real Library UI sidebar must NOT call read() via detectFormat.
+    let lazyUiReads = 0;
+    const lazyUiItem = {
+      path: "/lazy-ui/huge.sp",
+      name: "huge.sp",
+      lazy: true,
+      read: () => { lazyUiReads += 1; return new File(["* huge\nR1 a 0 1k\n.end\n"], "huge.sp"); },
+      source: { path: "/lazy-ui/huge.sp", name: "huge.sp" },
+    };
+    await poolUi.restorePool([lazyUiItem]);
+    await new Promise((r) => setTimeout(r, 50));
+    const renderedLazyChip = Boolean(document.querySelector(".format-chip"));
+    const directDetect = await web.detectFormat("/lazy-ui/huge.sp");
+    await web.setPool([], true, [], []);
+
+    return {
+      abPickedA: docAB.outline.files.some((f) => f.path === "/a/cell.inc"),
+      baPickedB: docBA.outline.files.some((f) => f.path === "/b/cell.inc"),
+      contentKept: contentFetches === 1,
+      pkgErrors: pkgBuilt.diagnostics.filter((d) => d.severity === "error").map((d) => d.message),
+      pathPkgResolved: pkgBuilt.diagnostics.filter((d) => d.severity === "error").length === 0,
+      renderedLazyChip,
+      lazyUiReads,
+      directDetect,
+    };
+  });
+
+  expect(report.abPickedA).toBe(true);
+  expect(report.baPickedB).toBe(true);
+  expect(report.contentKept).toBe(true);
+  expect(report.pkgErrors).toEqual([]);
+  expect(report.pathPkgResolved).toBe(true);
+  expect(report.renderedLazyChip).toBe(true);
+  expect(report.lazyUiReads).toBe(0);
+  expect(report.directDetect).toBeNull();
 });

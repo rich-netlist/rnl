@@ -18,6 +18,7 @@ import { workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
 import { chooseLibraryEntry } from "./library-open.js";
 import { bindings, doc as shownDoc } from "./state.js";
+import { isRemoteSource } from "./network.js";
 
 let items = [];
 let bundledPackages = []; // the desktop's bundled public packages: { name, version, kind, path }
@@ -170,7 +171,8 @@ function documentFormats(doc) {
 
 /** Each independently opened entry, including cross-file navigation, joins Files here. */
 export async function sourceOpened(source, doc, add, applied = false) {
-  if (source?.external && source.external !== external) {
+  const remote = isRemoteSource(source);
+  if (!remote && source?.external && source.external !== external) {
     external = source.external;
     expanded.set("external", true);
     // its files join the Library's search; the build that opened it searched them already (shells/web.js)
@@ -194,7 +196,7 @@ export async function sourceOpened(source, doc, add, applied = false) {
   } else {
     const path = filePath(source.path || doc?.path || source.name);
     currentPath = path;
-    if (add && !source.readonly && !items.some((i) => i.path === path && i.builtin)) {
+    if (add && !source.readonly && !remote && !items.some((i) => i.path === path && i.builtin)) {
       source.path = path;
       // (it joined the Library by being opened: the readings kept are not emptied for it, file-results.js libraryStamps)
       const item = { ...(shell.poolItem?.(source) || { path, name: source.name, source }), ...(source.library ? {} : { opened: true }) };
@@ -362,9 +364,10 @@ function formatChip(path, name, source = currentSource()) {
   setAttr(chip, "aria-label", m`Parse format of ${name}: ${formatTitle(current) || ""}`);
   chip.disabled = !formatList().length || (!shown && !auto);
   chip.addEventListener("click", () => formatMenu(chip, path, chosen, auto, source));
-  if (!shown && !detected.has(path) && shell.detectFormat) {
+  const lazy = !shown && items.some((i) => i.path === path && i.lazy === true);
+  if (!shown && !lazy && !detected.has(path) && shell.detectFormat) {
     detected.set(path, undefined);
-    shell.detectFormat(path).then((format) => { detected.set(path, format); render(); }, () => detected.delete(path));
+    shell.detectFormat(path).then((format) => { detected.set(path, format ?? null); render(); }, () => detected.delete(path));
   }
   return chip;
 }

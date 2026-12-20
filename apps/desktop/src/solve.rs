@@ -4,6 +4,7 @@
 //! preview; and a copy of the files solved saved where the user says. The core does the work
 //! (`rnl_solve::preview`); nothing here writes a file the viewer opened.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,11 +44,13 @@ impl Solves {
     }
 }
 
-/// A copy and its source provenance: a memory source has UTF-8 text and no original disk bytes.
+/// A copy and its source provenance: a memory or remote source has UTF-8 text snapshots and never
+/// reads original source paths from disk when saving solved copies.
 #[derive(Clone)]
 struct SavedCopy {
     copy: Copy,
     in_memory: bool,
+    snapshots: BTreeMap<String, String>,
 }
 
 /// What a solve gives the page: the netlist drawn as solved, and the report. A level solved in its
@@ -222,7 +225,21 @@ pub async fn solve_preview(
                     preview_progress(entry, files, &options, &clock, &watch)
                 }?;
                 let extra = shown.copy.folder_entry(files, &options)?;
-                Ok((shown, extra))
+                let mut snapshots = BTreeMap::new();
+                if in_memory {
+                    for read_path in &shown.copy.read {
+                        let norm = rnl_runtime::source::normalize(read_path);
+                        if let std::collections::btree_map::Entry::Vacant(slot) = snapshots.entry(norm) {
+                            if let Some(body) = files.read(read_path).or_else(|| files.read(slot.key())) {
+                                slot.insert(body);
+                            }
+                        }
+                    }
+                    if let Some(f) = &extra {
+                        snapshots.entry(rnl_runtime::source::normalize(&f.path)).or_insert_with(|| f.text.clone());
+                    }
+                }
+                Ok((shown, extra, snapshots))
             },
         )
     })
@@ -234,8 +251,8 @@ pub async fn solve_preview(
             *running = None;
         }
     }
-    let (shown, extra) = shown?;
-    hold_preview(&solves, shown, extra, in_memory)
+    let (shown, extra, snapshots) = shown?;
+    hold_preview(&solves, shown, extra, in_memory, snapshots)
 }
 
 /// Only Save Solved Copy gets the additional entry of a child-only solve.
@@ -244,11 +261,12 @@ fn hold_preview(
     mut shown: rnl_solve::preview::Preview,
     extra: Option<rnl_solve::solve::SolvedFile>,
     in_memory: bool,
+    snapshots: BTreeMap<String, String>,
 ) -> Result<Solved, String> {
     let document = serde_json::to_value(shown.shown()).map_err(|e| e.to_string())?;
     let files = shown.copy.written_by(&Default::default());
     shown.copy.files.extend(extra);
-    *solves.last.lock().map_err(|e| e.to_string())? = Some(SavedCopy { copy: shown.copy, in_memory });
+    *solves.last.lock().map_err(|e| e.to_string())? = Some(SavedCopy { copy: shown.copy, in_memory, snapshots });
     Ok(Solved { document, report: shown.report, files })
 }
 
@@ -273,17 +291,21 @@ pub async fn save_solved_copy(
     encoding: Option<rnl_files::codec::OutputEncoding>,
 ) -> Result<Option<SavedSolve>, String> {
     let run = solves.last.lock().map_err(|e| e.to_string())?.clone();
-    let Some(SavedCopy { copy: run, in_memory }) = run else {
+    let Some(SavedCopy { copy: run, in_memory, snapshots }) = run else {
         return Err("solve the netlist first: there is no solve to save".to_string());
     };
-    // A clipboard source has no original bytes. Preserve means its native UTF-8 text; a named
-    // disk source must remain distinguishable from one that has disappeared since the preview.
+    // A clipboard or remote source has no original local bytes. Preserve means its UTF-8 text;
+    // never read source paths from disk or open the save dialog at a virtual source folder.
     let encoding = if in_memory { rnl_files::codec::OutputEncoding::Utf8 } else { encoding.unwrap_or_default() };
     let entry = PathBuf::from(&run.entry);
     let dialog = window.dialog().file().set_parent(&window);
-    let dialog = match entry.parent().filter(|p| p.is_dir()) {
-        Some(dir) => dialog.set_directory(dir),
-        None => dialog,
+    let dialog = if in_memory {
+        dialog
+    } else {
+        match entry.parent().filter(|p| p.is_dir()) {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        }
     };
     let one = one_file(&run);
     let title = if one {
@@ -303,10 +325,15 @@ pub async fn save_solved_copy(
     .map_err(|e| e.to_string())?;
     let Some(chosen) = chosen else { return Ok(None) };
     let to = chosen.into_path().map_err(|e| e.to_string())?;
-    let saved =
-        tauri::async_runtime::spawn_blocking(move || save_copy_with_encoding(&run, &to, encoding).map(|w| (w, to)))
-            .await
-            .map_err(|e| e.to_string())??;
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        if in_memory {
+            save_in_memory_copy(&run, &snapshots, &to).map(|w| (w, to))
+        } else {
+            save_copy_with_encoding(&run, &to, encoding).map(|w| (w, to))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(Some(SavedSolve::of(&saved.0, &saved.1)))
 }
 
@@ -319,14 +346,19 @@ pub async fn agent_save_solved(
     encoding: rnl_files::codec::OutputEncoding,
     overwrite: bool,
 ) -> Result<serde_json::Value, String> {
-    let Some(SavedCopy { copy, in_memory }) = solves.last.lock().map_err(|e| e.to_string())?.clone() else {
+    let Some(SavedCopy { copy, in_memory, snapshots }) = solves.last.lock().map_err(|e| e.to_string())?.clone() else {
         return Err("solve the netlist first: there is no solve to save".into());
     };
     let roots = scope.0.clone();
     let encoding = if in_memory { rnl_files::codec::OutputEncoding::Utf8 } else { encoding };
     tauri::async_runtime::spawn_blocking(move || {
         use rnl_viewer_serve::SavedSolve;
-        Ok(match rnl_viewer_serve::save_solved(&roots, &copy, Path::new(&to), encoding, overwrite)? {
+        let result = if in_memory {
+            save_in_memory_checked(&roots, &copy, &snapshots, Path::new(&to), overwrite)?
+        } else {
+            rnl_viewer_serve::save_solved(&roots, &copy, Path::new(&to), encoding, overwrite)?
+        };
+        Ok(match result {
             SavedSolve::Saved { to, written, copied } => {
                 serde_json::json!({ "to": rnl_files::path_str(&to), "written": written, "copied": copied })
             }
@@ -335,6 +367,148 @@ pub async fn agent_save_solved(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn in_memory_name_in(path: &str, dir: &str) -> Option<String> {
+    let path = rnl_runtime::source::normalize(path);
+    if dir.is_empty() {
+        let outside =
+            path.starts_with('/') || path == ".." || path.starts_with("../") || path.as_bytes().get(1) == Some(&b':');
+        return (!outside).then_some(path);
+    }
+    rnl_runtime::source::relative_to(&path, dir).map(String::from)
+}
+
+fn canonical_plain(path: &Path) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(path).ok()?;
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return Some(PathBuf::from(format!(r"\\{rest}")));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return Some(PathBuf::from(rest));
+        }
+    }
+    Some(path)
+}
+
+fn has_hidden_component(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+}
+
+/// Write a solved copy solely from memory snapshots (`copy.files` and `snapshots`), never reading
+/// source paths from disk or running `std::fs::copy`.
+fn save_in_memory_copy(
+    copy: &Copy,
+    snapshots: &BTreeMap<String, String>,
+    to: &Path,
+) -> Result<rnl_solve::solve::Writing, String> {
+    if copy.files.is_empty() {
+        return Err("the solve wrote no file: there is nothing to save".to_string());
+    }
+    let make_parent = |path: &Path| -> Result<(), String> {
+        match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(parent) => {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))
+            }
+            None => Ok(()),
+        }
+    };
+    if one_file(copy) {
+        make_parent(to)?;
+        std::fs::write(to, copy.files[0].text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+        return Ok(rnl_solve::solve::Writing { written: vec![to.to_path_buf()], ..Default::default() });
+    }
+    let base = rnl_runtime::source::dirname(&rnl_runtime::source::normalize(&copy.entry));
+    let written_dests: Vec<PathBuf> = copy
+        .files
+        .iter()
+        .map(|f| match in_memory_name_in(&f.path, &base) {
+            Some(rel) => Ok(to.join(rel)),
+            None => Err(format!(
+                "{} is not in the directory of {}, so it has no name under {}; write it with --in-place",
+                f.path,
+                copy.entry,
+                to.display()
+            )),
+        })
+        .collect::<Result<_, _>>()?;
+    let written_norms: std::collections::HashSet<String> =
+        copy.files.iter().map(|f| rnl_runtime::source::normalize(&f.path)).collect();
+    let mut copies: Vec<(PathBuf, &str)> = Vec::new();
+    let mut outside: Vec<String> = Vec::new();
+    for path in &copy.read {
+        let norm = rnl_runtime::source::normalize(path);
+        if written_norms.contains(&norm) {
+            continue;
+        }
+        let Some(rel) = in_memory_name_in(path, &base) else {
+            outside.push(path.clone());
+            continue;
+        };
+        let Some(body) = snapshots.get(&norm) else {
+            return Err(format!("missing in-memory snapshot for {path}"));
+        };
+        copies.push((to.join(rel), body.as_str()));
+    }
+    let mut out = rnl_solve::solve::Writing { outside, ..Default::default() };
+    for (file, dest) in copy.files.iter().zip(written_dests) {
+        make_parent(&dest)?;
+        std::fs::write(&dest, file.text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
+        out.written.push(dest);
+    }
+    for (dest, body) in copies {
+        make_parent(&dest)?;
+        std::fs::write(&dest, body.as_bytes()).map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
+        out.copied.push(dest);
+    }
+    Ok(out)
+}
+
+/// Apply the agent scope and destination safety checks of `rnl_viewer_serve::save_solved`, then
+/// write the in-memory/remote copy purely from memory snapshots.
+fn save_in_memory_checked(
+    roots: &rnl_viewer_serve::Roots,
+    copy: &Copy,
+    snapshots: &BTreeMap<String, String>,
+    to: &Path,
+    overwrite: bool,
+) -> Result<rnl_viewer_serve::SavedSolve, String> {
+    let one = one_file(copy);
+    let to = if one {
+        roots.check(to, false)?
+    } else {
+        let to = roots.check(to, true)?;
+        if !to.is_dir() {
+            return Err(format!("{} is not a folder", to.display()));
+        }
+        to
+    };
+    let base = if one { to.parent().ok_or("no destination folder")? } else { &to };
+    for dest in rnl_solve::preview::copy_destinations(copy, &to)? {
+        let relative = dest.strip_prefix(base).map_err(|_| format!("{} leaves the chosen folder", dest.display()))?;
+        if has_hidden_component(relative) {
+            return Err(format!("{} is hidden", dest.display()));
+        }
+        let parent =
+            dest.ancestors().skip(1).find(|p| std::fs::symlink_metadata(p).is_ok()).ok_or("no destination folder")?;
+        let real = canonical_plain(parent).filter(|p| p.is_dir() && p.starts_with(base));
+        if real.is_none() {
+            return Err(format!("{} leaves the chosen folder", dest.display()));
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&dest) {
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err(format!("{} is not a regular destination file", dest.display()));
+            }
+            if !overwrite {
+                return Ok(rnl_viewer_serve::SavedSolve::Exists(dest));
+            }
+        }
+    }
+    let saved = save_in_memory_copy(copy, snapshots, &to)?;
+    Ok(rnl_viewer_serve::SavedSolve::Saved { to, written: saved.written.len(), copied: saved.copied.len() })
 }
 
 /// The name a copy of one file is offered under: the file's, with `-solved` before its extension.
@@ -390,7 +564,7 @@ mod tests {
             let options = super::preview_options(&Settings::default(), choice, None, false, None, None, None).unwrap();
             let result = preview("/w/top.sp", &files, &options, &WallClock::new(), &|_| true).unwrap();
             let solves = Solves::default();
-            let page = super::hold_preview(&solves, result, None, false).unwrap();
+            let page = super::hold_preview(&solves, result, None, false, Default::default()).unwrap();
             let written = &page.files["/w/top.sp"];
             assert_eq!(written.contains("@USE-PACKAGE"), choice == Some(true));
             assert_eq!(&solves.last.lock().unwrap().as_ref().unwrap().copy.files[0].text, written);
@@ -410,7 +584,7 @@ mod tests {
             .with("/w/cell.inc", "* cell\r\n.subckt cell a b\r\nR2 a b 1k\r\n.ends\r\n");
         let result = preview("/w/top.sp", &files, &SolveOptions::default(), &WallClock::new(), &|_| true).unwrap();
         let solves = Solves::default();
-        let page = super::hold_preview(&solves, result, None, false).unwrap();
+        let page = super::hold_preview(&solves, result, None, false, Default::default()).unwrap();
         let last = solves.last.lock().unwrap();
         let copy = &last.as_ref().unwrap().copy;
         assert_eq!(page.files.len(), 2);
@@ -436,7 +610,7 @@ mod tests {
             files: vec![SolvedFile { path: "/w/amp.sp".into(), text: "solved text".into() }],
             read: vec![],
         };
-        *solves.last.lock().unwrap() = Some(SavedCopy { copy, in_memory: false });
+        *solves.last.lock().unwrap() = Some(SavedCopy { copy, in_memory: false, snapshots: Default::default() });
         let written = solves.written().unwrap().unwrap();
         assert_eq!(written.read("/w/amp.sp").as_deref(), Some("solved text"));
         assert_eq!(written.read("/w/other.sp"), None);
@@ -578,6 +752,122 @@ mod tests {
         assert!(doc.objects.iter().any(|o| o.name == "R1"));
         assert!(!doc.objects.iter().any(|o| o.name == "RSECRET"));
         assert!(doc.missing.iter().any(|m| m.contains("secret.inc")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_multi_file_save_solved_copy_uses_memory_snapshots_without_reading_disk() {
+        let dir = std::env::temp_dir().join(format!("rnl-desktop-remote-save-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let colliding = dir.join("collide");
+        let out_virtual = dir.join("out-virtual");
+        let out_collide = dir.join("out-collide");
+        let out_agent = dir.join("out-agent");
+        std::fs::create_dir_all(colliding.join("sub")).unwrap();
+        std::fs::create_dir_all(&out_virtual).unwrap();
+        std::fs::create_dir_all(&out_collide).unwrap();
+        std::fs::create_dir_all(&out_agent).unwrap();
+
+        // Plant a colliding local disk file with different content to prove remote save never reads disk.
+        let disk_entry = colliding.join("top.sp");
+        let disk_dep = colliding.join("sub/dep.inc");
+        std::fs::write(&disk_entry, "* disk entry\nRDISK_ENTRY a 0 1k\n.end\n").unwrap();
+        std::fs::write(&disk_dep, "* disk dep\n.subckt cell a b\nRDISK_SECRET a b 99k\n.ends\n").unwrap();
+
+        let remote_top = "* remote top\n.include \"sub/dep.inc\"\nX1 a 0 cell\nR1 a 0 1k\n.end\n";
+        let remote_dep = "* remote dep\n.subckt cell a b\nRREMOTE_DEP a b 2k\n.ends\n";
+
+        let run_remote = |entry_path: String, dep_path: String| {
+            let options = super::preview_options(
+                &Settings { config: "limit=\"seed\"".into(), level: Some("top.sp".into()), ..Settings::default() },
+                Some(false),
+                None,
+                true,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let resolved = crate::reading::ResolvedSource {
+                path: Some(entry_path.clone()),
+                name: None,
+                text: None,
+                edits: None,
+                pool: Vec::new(),
+                auto_include: Some(false),
+                unit: None,
+                context: Some(json!({
+                    "files": {
+                        entry_path: remote_top,
+                        dep_path: remote_dep
+                    }
+                })),
+                remote: true,
+            };
+            let clock = super::StoppableClock::new(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let (shown, extra, snapshots) = crate::reading::with_resolved_provider(
+                resolved,
+                &options.formats,
+                &[],
+                None,
+                "missing",
+                |entry, files| {
+                    let shown = super::preview_progress(entry, files, &options, &clock, &|_| true)?;
+                    let extra = shown.copy.folder_entry(files, &options)?;
+                    let mut snapshots = std::collections::BTreeMap::new();
+                    for read_path in &shown.copy.read {
+                        let norm = rnl_runtime::source::normalize(read_path);
+                        if let Some(body) = files.read(read_path).or_else(|| files.read(&norm)) {
+                            snapshots.insert(norm, body);
+                        }
+                    }
+                    Ok((shown, extra, snapshots))
+                },
+            )
+            .unwrap();
+            let solves = Solves::default();
+            super::hold_preview(&solves, shown, extra, true, snapshots).unwrap();
+            let saved = solves.last.lock().unwrap().clone().unwrap();
+            saved
+        };
+
+        // 1. Virtual remote paths that do not exist on disk at all.
+        let virtual_saved = run_remote("/virtual-remote/top.sp".into(), "/virtual-remote/sub/dep.inc".into());
+        assert!(!super::one_file(&virtual_saved.copy), "must be multi-file folder copy");
+        let w1 = super::save_in_memory_copy(&virtual_saved.copy, &virtual_saved.snapshots, &out_virtual).unwrap();
+        assert_eq!(w1.written.len(), 1);
+        assert_eq!(w1.copied.len(), 1);
+        assert_eq!(std::fs::read_to_string(out_virtual.join("sub/dep.inc")).unwrap(), remote_dep);
+
+        // 2. Remote paths colliding with real local disk files must still copy the remote memory snapshot.
+        let collide_saved = run_remote(rnl_files::path_str(&disk_entry), rnl_files::path_str(&disk_dep));
+        let w2 = super::save_in_memory_copy(&collide_saved.copy, &collide_saved.snapshots, &out_collide).unwrap();
+        assert_eq!(w2.written.len(), 1);
+        assert_eq!(w2.copied.len(), 1);
+        let saved_dep = std::fs::read_to_string(out_collide.join("sub/dep.inc")).unwrap();
+        assert!(saved_dep.contains("RREMOTE_DEP"), "must write remote snapshot: {saved_dep}");
+        assert!(!saved_dep.contains("RDISK_SECRET"), "must never copy local disk file: {saved_dep}");
+
+        // 3. Agent checked save respects overwrite=false and writes remote memory snapshot on overwrite=true.
+        let roots = rnl_viewer_serve::Roots::default();
+        roots.allow(&out_agent).unwrap();
+        std::fs::create_dir_all(out_agent.join("sub")).unwrap();
+        std::fs::write(out_agent.join("sub/dep.inc"), "existing").unwrap();
+        assert!(matches!(
+            super::save_in_memory_checked(&roots, &collide_saved.copy, &collide_saved.snapshots, &out_agent, false)
+                .unwrap(),
+            rnl_viewer_serve::SavedSolve::Exists(_)
+        ));
+        assert_eq!(std::fs::read_to_string(out_agent.join("sub/dep.inc")).unwrap(), "existing");
+        assert!(matches!(
+            super::save_in_memory_checked(&roots, &collide_saved.copy, &collide_saved.snapshots, &out_agent, true)
+                .unwrap(),
+            rnl_viewer_serve::SavedSolve::Saved { written: 1, copied: 1, .. }
+        ));
+        let agent_dep = std::fs::read_to_string(out_agent.join("sub/dep.inc")).unwrap();
+        assert!(agent_dep.contains("RREMOTE_DEP"));
+        assert!(!agent_dep.contains("RDISK_SECRET"));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

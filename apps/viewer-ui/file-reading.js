@@ -200,8 +200,11 @@ export async function readDocument(source, edits, progress, signal, options = {}
   let done = false;
   try {
     const entry = entrySource(source);
-    if (typeof entry?.rulesVersion === "string") {
-      kept().setRulesVersion(entry.rulesVersion);
+    const rulesVersion = reader.options?.rulesVersion
+      ?? entry?.rulesVersion
+      ?? (reader.options ? await rules.effectiveRulesVersion(reader.options) : null);
+    if (typeof rulesVersion === "string") {
+      kept().setRulesVersion(rulesVersion);
     }
     const lib = await library(reader.entry, isRemoteSource(entry));
     const { outline, key: outlineCacheKey } = await outlineOfWithKey(reader, lib, fresh);
@@ -244,8 +247,11 @@ export async function checkFiles(source, edits, files, each, signal) {
   const stopped = () => { if (signal?.aborted) throw new Error("superseded"); };
   try {
     const entry = entrySource(source);
-    if (typeof entry?.rulesVersion === "string") {
-      kept().setRulesVersion(entry.rulesVersion);
+    const rulesVersion = reader.options?.rulesVersion
+      ?? entry?.rulesVersion
+      ?? (reader.options ? await rules.effectiveRulesVersion(reader.options) : null);
+    if (typeof rulesVersion === "string") {
+      kept().setRulesVersion(rulesVersion);
     }
     const lib = await library(reader.entry, isRemoteSource(entry));
     const outline = await outlineOf(reader, lib, false);
@@ -338,23 +344,62 @@ export async function preloadFile(source, doc, file) {
   }
 }
 
+function remoteTargetSource(base, path) {
+  const trust = base?.trust ?? "remote";
+  const read = typeof base?.read === "function" || base?.files || base?.buildContext?.files
+    ? async (reqPath, again) => {
+      if (base?.buildContext?.files && Object.hasOwn(base.buildContext.files, reqPath)) {
+        return base.buildContext.files[reqPath];
+      }
+      if (base?.files?.has?.(reqPath)) {
+        const blob = await base.files.get(reqPath)();
+        return typeof blob === "string" ? blob : await blob.text();
+      }
+      if (typeof base?.read === "function") return base.read(reqPath, again);
+      return null;
+    }
+    : null;
+  return {
+    path,
+    name: path.split("/").pop(),
+    remote: true,
+    trust,
+    readonly: true,
+    ...(base?.files ? { files: base.files } : {}),
+    ...(base?.buildContext ? { buildContext: base.buildContext } : {}),
+    ...(base?.rulesVersion ? { rulesVersion: base.rulesVersion } : {}),
+    ...(read ? {
+      read,
+      async open(again) {
+        const text = await read(path, again);
+        if (text === null) throw new Error(`${path} could not be read.`);
+        return { path, text };
+      },
+    } : {}),
+  };
+}
+
 /**
  * Resolve a preload target source for both Format 2 `unit` bindings and Format 3 non-`unit`
  * `buildContext` bindings or standalone external symbol files, preserving trust/context metadata.
+ * Remote sources never construct local machine/disk readers.
  */
 function resolvePreloadTarget(source, edge) {
+  const entry = entrySource(source);
+  if (!edge.path) return null;
+  if (isRemoteSource(entry)) {
+    return remoteTargetSource(entry, edge.path);
+  }
   if (edge.kind === "bound" && edge.bound) {
     const unitTarget = boundSource(source, edge.bound);
     if (unitTarget) return unitTarget;
   }
-  const entry = entrySource(source);
-  if (!edge.path) return null;
   if (edge.kind === "symbol" && edge.bound) {
     const unitTarget = boundSource(source, edge.bound);
     const base = unitTarget ? entrySource(unitTarget) : entry;
+    if (isRemoteSource(base)) return remoteTargetSource(base, edge.path);
     const sym = shell.sourceForPath?.(base, edge.path);
     if (sym) {
-      if (isRemoteSource(base)) sym.remote = true;
       if (base?.trust) sym.trust = base.trust;
       if (base?.buildContext && !sym.buildContext) sym.buildContext = base.buildContext;
       if (base?.rulesVersion && !sym.rulesVersion) sym.rulesVersion = base.rulesVersion;
@@ -364,7 +409,6 @@ function resolvePreloadTarget(source, edge) {
   if (entry?.buildContext || entry?.files?.has?.(edge.path)) {
     const next = shell.sourceForPath?.(entry, edge.path);
     if (next) {
-      if (isRemoteSource(entry)) next.remote = true;
       if (entry.trust) next.trust = entry.trust;
       if (entry.buildContext && !next.buildContext) next.buildContext = entry.buildContext;
       if (entry.rulesVersion && !next.rulesVersion) next.rulesVersion = entry.rulesVersion;

@@ -562,35 +562,85 @@ async function drive(app, port, profile, t0, session) {
   await until("X2's name beside the pointer", async () => (await tipText()) === "X2", 10_000);
   console.log("the pointer at rest showed X3's and X2's names, and View > Show Names on Hover took them away and brought them back");
 
-  // Help > Check for Updates: the app's version, from Tauri; the page asks GitHub's API, which the
-  // content security policy lets it reach, for the releases, answered here with a newer one, and
-  // offers it; Cancel closes the dialog, which opens no browser
+  // Help > Check for Updates: desktop stays offline by default; the first request goes through the
+  // real native network_fetch IPC, which refuses with the origin and opens the Network Access
+  // consent dialog. Staying offline leaves Allow Network Access unchecked; allowing for this
+  // session invokes the real native network_grant IPC, then a test stub supplies a newer release
+  // without contacting the public internet, leaving Allow Network Access unchecked (non-persistent).
   same(await page.evaluate("window.__TAURI__.app.getVersion()"), version, "the app's version");
-  page.on("Fetch.requestPaused", ({ requestId }) => {
-    const releases = [{ tag_name: "viewer-v99.0.0", draft: false, prerelease: false }];
-    const headers = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" };
-    page
-      .send("Fetch.fulfillRequest", {
-        requestId,
-        responseCode: 200,
-        responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
-        body: Buffer.from(JSON.stringify(releases)).toString("base64"),
-      })
-      .catch(() => {});
-  });
-  await page.send("Fetch.enable", { patterns: [{ urlPattern: "https://api.github.com/*" }] });
+  same(checked("toggle-network-access"), false, "Allow Network Access off by default");
   chooseItem(app.pid, at("check-updates"));
-  const said = await until("the dialog of Check for Updates", () =>
+  const consent = await until("the Network Access consent dialog", () =>
     page.evaluate(`(() => {
-      const p = document.querySelector("dialog.dialog .dialog-body p");
-      return p && p.textContent;
+      const d = document.querySelector("dialog.dialog");
+      if (!d) return null;
+      const title = d.querySelector(".dialog-title")?.textContent;
+      const body = d.querySelector(".dialog-body p")?.textContent;
+      const origin = d.querySelector(".network-origin code")?.textContent;
+      return title === "Network Access" && origin ? { title, body, origin } : null;
     })()`),
   );
-  same(said, "RNL Viewer 99.0.0 is available.", "what Check for Updates found");
-  await page.evaluate(`[...document.querySelectorAll("dialog.dialog button")].find((b) => b.textContent === "Cancel").click()`);
-  await until("the dialog to close", async () => !(await page.evaluate(`!!document.querySelector("dialog.dialog")`)), 10_000);
-  await page.send("Fetch.disable");
-  console.log(`Help > Check for Updates offered the newer release GitHub was made to list, against ${version}`);
+  same(consent.origin, "https://api.github.com", "the consent dialog's target origin");
+  await page.evaluate(`[...document.querySelectorAll("dialog.dialog button")].find((b) => b.textContent === "Stay offline").click()`);
+  await until("the consent dialog to close", async () => !(await page.evaluate(`!!document.querySelector("dialog.dialog") || document.body.classList.contains("checking")`)), 10_000);
+  same(checked("toggle-network-access"), false, "Allow Network Access stays off after Stay offline");
+
+  await page.evaluate(`(() => {
+    const orig = window.__TAURI__.core.invoke;
+    window.__smokeOrigInvoke = orig;
+    window.__smokeNetwork = { denied: 0, granted: false, scopes: [], stubbed: 0 };
+    window.__TAURI__.core.invoke = async (cmd, args, options) => {
+      if (cmd === "network_grant") {
+        const res = await orig(cmd, args, options);
+        window.__smokeNetwork.scopes.push(args?.request?.scope ?? null);
+        if (res && res.ok === true) window.__smokeNetwork.granted = true;
+        return res;
+      }
+      if (cmd === "network_fetch") {
+        if (!window.__smokeNetwork.granted) {
+          const res = await orig(cmd, args, options);
+          if (res && res.ok === false && res.kind === "network-denied") window.__smokeNetwork.denied += 1;
+          return res;
+        }
+        window.__smokeNetwork.stubbed += 1;
+        const releases = [{ tag_name: "viewer-v99.0.0", draft: false, prerelease: false }];
+        return {
+          ok: true,
+          bytes: btoa(JSON.stringify(releases)),
+          contentType: "application/json",
+          finalUrl: args?.request?.url || "https://api.github.com/repos/rich-netlist/rnl/releases?per_page=30",
+        };
+      }
+      return orig(cmd, args, options);
+    };
+  })()`);
+  try {
+    chooseItem(app.pid, at("check-updates"));
+    await until("the Network Access dialog before session grant", () =>
+      page.evaluate(`document.querySelector("dialog.dialog .dialog-title")?.textContent === "Network Access"`),
+    );
+    await page.evaluate(`[...document.querySelectorAll("dialog.dialog button")].find((b) => b.textContent === "Allow for this session").click()`);
+    const said = await until("the dialog of Check for Updates", () =>
+      page.evaluate(`(() => {
+        const d = document.querySelector("dialog.dialog");
+        if (!d || d.querySelector(".dialog-title")?.textContent !== "Check for Updates") return null;
+        return d.querySelector(".dialog-body p")?.textContent ?? null;
+      })()`),
+    );
+    same(said, "RNL Viewer 99.0.0 is available.", "what Check for Updates found");
+    const netLog = await page.evaluate(`window.__smokeNetwork`);
+    same(netLog, { denied: 1, granted: true, scopes: ["session"], stubbed: 1 }, "native network_fetch denial and network_grant session flow");
+    await page.evaluate(`[...document.querySelectorAll("dialog.dialog button")].find((b) => b.textContent === "Cancel").click()`);
+    await until("the dialog to close", async () => !(await page.evaluate(`!!document.querySelector("dialog.dialog")`)), 10_000);
+    same(checked("toggle-network-access"), false, "Allow Network Access stays unchecked after session grant");
+  } finally {
+    await page.evaluate(`(() => {
+      if (window.__smokeOrigInvoke) window.__TAURI__.core.invoke = window.__smokeOrigInvoke;
+      delete window.__smokeOrigInvoke;
+      delete window.__smokeNetwork;
+    })()`).catch(() => {});
+  }
+  console.log(`Help > Check for Updates stayed offline by default and offered the newer release after session grant, against ${version}`);
 
   // Solve > Solve: the app solves the netlist natively, on a thread of its own, and the page draws
   // it as a preview, with the report; the file on disk is as it was; Close Preview reads it again

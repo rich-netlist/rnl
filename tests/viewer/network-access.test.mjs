@@ -188,6 +188,39 @@ test("malformed host networkFetch/networkGrant responses fail explicitly instead
     }),
     (err) => err instanceof NetworkFetchError && err.kind === "network-denied",
   );
+
+  // P2-1: networkGrant returning null/undefined must be rejected, and networkFetch must provide a non-empty finalUrl.
+  for (const badGrant of [null, undefined]) {
+    await assert.rejects(
+      networkFetch({
+        url: "https://example.org/a.sp",
+        purpose: "file",
+        foreground: true,
+        targetShell: {
+          platform: "desktop",
+          networkFetch: async () => ({ ok: false, kind: "network-denied", origin: "https://example.org", message: "off" }),
+          networkGrant: async () => badGrant,
+        },
+        prompt: async () => "session",
+      }),
+      (err) => err instanceof NetworkFetchError && err.kind === "network-denied",
+    );
+  }
+
+  for (const badFinalUrl of [undefined, null, "", "   "]) {
+    await assert.rejects(
+      networkFetch({
+        url: "https://example.org/a.sp",
+        purpose: "file",
+        foreground: true,
+        targetShell: {
+          platform: "desktop",
+          networkFetch: async () => ({ ok: true, bytes: toBase64(Buffer.from("ok")), finalUrl: badFinalUrl }),
+        },
+      }),
+      (err) => err instanceof NetworkFetchError && err.kind === "fetch-failed",
+    );
+  }
 });
 
 test("isRemoteSource identifies remote trust sources and nested view entrySource cleanly", () => {

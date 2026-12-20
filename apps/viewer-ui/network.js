@@ -147,7 +147,7 @@ async function applyGrant(decision, targetShell) {
   if (decision === "session") {
     if (targetShell?.networkGrant) {
       const res = await targetShell.networkGrant({ scope: "session" });
-      if (res != null && (typeof res !== "object" || res.ok !== true)) {
+      if (!res || typeof res !== "object" || res.ok !== true) {
         throw new NetworkFetchError(res?.kind || "network-denied", res?.message || "Network grant failed.");
       }
     }
@@ -157,7 +157,7 @@ async function applyGrant(decision, targetShell) {
   if (decision === "always") {
     if (targetShell?.networkGrant) {
       const res = await targetShell.networkGrant({ scope: "always" });
-      if (res != null && (typeof res !== "object" || res.ok !== true)) {
+      if (!res || typeof res !== "object" || res.ok !== true) {
         throw new NetworkFetchError(res?.kind || "network-denied", res?.message || "Network grant failed.");
       }
     }
@@ -224,7 +224,12 @@ export async function networkFetch({
       await applyGrant(decision, targetShell);
       res = await targetShell.networkFetch(request);
     }
-    if (res?.ok !== true || typeof res.bytes !== "string" || (res.finalUrl !== undefined && typeof res.finalUrl !== "string")) {
+    if (
+      res?.ok !== true ||
+      typeof res.bytes !== "string" ||
+      typeof res.finalUrl !== "string" ||
+      !res.finalUrl.trim()
+    ) {
       throw new NetworkFetchError(res?.kind || "fetch-failed", res?.message || "Network request failed.", {
         origin: res?.origin ?? null,
         url,
@@ -240,7 +245,7 @@ export async function networkFetch({
       ok: true,
       bytes,
       contentType: res.contentType ?? null,
-      finalUrl: res.finalUrl || url,
+      finalUrl: res.finalUrl,
     };
   }
 

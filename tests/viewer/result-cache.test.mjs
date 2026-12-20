@@ -233,6 +233,16 @@ test("effectiveRulesVersion ignores pure display order and invalidates only deri
   assert.equal(cache.memory.has("c1"), true, "raw content entry must survive rules invalidation");
   assert.equal(cache.memory.has("o1"), false, "derived outline must be invalidated");
   assert.equal(cache.memory.has("r1"), false, "derived reading must be invalidated");
+
+  // P1-1: swapping ordered pool candidates changes effectiveRulesVersion and invalidates only derived entries.
+  const vPoolAB = await effectiveRulesVersion({ pool: ["/a/cell.inc", "/b/cell.inc"], autoInclude: true });
+  const vPoolBA = await effectiveRulesVersion({ pool: ["/b/cell.inc", "/a/cell.inc"], autoInclude: true });
+  assert.notEqual(vPoolAB, vPoolBA, "pool priority order must change effectiveRulesVersion");
+  cache.setRulesVersion(vPoolAB);
+  await cache.put("o2", { files: ["/a/cell.inc"] }, [], { counted: false, category: "outline" });
+  assert.equal(cache.setRulesVersion(vPoolBA), true);
+  assert.equal(cache.memory.has("c1"), true, "raw content must still survive pool-order change");
+  assert.equal(cache.memory.has("o2"), false, "outline must invalidate on pool-order change");
 });
 
 test("solveRequestFiles forwards leaves independently of bindings and forwards all Format 3 fields", () => {

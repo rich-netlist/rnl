@@ -184,9 +184,34 @@ export default {
   oldViewer: "release",
   sourceForFile(source, document, index) {
     const f = document.files[index], path = sourcePath(document, f);
-    return path.startsWith('<') ? { path, name: f.name, text: f.text, readonly: true } : file(path);
+    if (path.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true };
+    if (isRemoteSource(source, { platform: "desktop" })) {
+      return {
+        path,
+        name: f.name || path.split("/").pop(),
+        remote: true,
+        trust: source.trust ?? "remote",
+        readonly: true,
+        ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+        ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
+      };
+    }
+    return file(path);
   },
-  sourceForPath: (source, path) => file(path),
+  sourceForPath(source, path) {
+    if (isRemoteSource(source, { platform: "desktop" })) {
+      return {
+        path,
+        name: path.split("/").pop(),
+        remote: true,
+        trust: source.trust ?? "remote",
+        readonly: true,
+        ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+        ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
+      };
+    }
+    return file(path);
+  },
   // the menu bar as the page plans it, in the language shown (native-menu.js): the app only draws it
   setMenu: (plan) => invoke("set_menu", { plan }),
   startMinimal: () => invoke("initial_minimal"),
@@ -320,8 +345,12 @@ export default {
     await poolReady;
     const args = readingArgs(source, edits);
     const core = await (readingCore ??= invoke("reading_core"));
+    const explicitPool = args.remote
+      ? (args.context?.pool ?? null)
+      : (args.context?.pool ?? poolItems.filter((item) => !item.builtin && !item.opened).map((item) => item.path));
     const rulesVersion = source?.rulesVersion ?? await effectiveRulesVersion({
       ...(args.context ?? {}),
+      pool: explicitPool,
       bindings: args.bindings ?? args.unit?.bindings ?? null,
       leaves: args.leaves ?? args.unit?.leaves ?? null,
       formats: args.formats,
@@ -345,6 +374,7 @@ export default {
         autoInclude: args.autoInclude,
         includeStd: args.includeStd,
         formats: args.formats,
+        ...(explicitPool?.length ? { pool: explicitPool } : {}),
         ...(args.unit ? { unit: args.unit } : {}),
         ...(args.bindings !== undefined ? { bindings: args.bindings } : {}),
         ...(args.leaves !== undefined ? { leaves: args.leaves } : {}),

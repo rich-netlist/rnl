@@ -330,7 +330,7 @@ const stamped = new WeakMap();
 /** The options of a request that change a reading, as the key of one kept has them (file-reading.js). */
 const READING_OPTIONS = [
   "svg", "primitives", "flylines", "hints", "lazy_unplaced", "auto_include", "include_std",
-  "library_prefix", "formats", "dialect", "bindings", "leaves", "ignore_circuit",
+  "library_prefix", "package_dirs", "search_paths", "formats", "dialect", "bindings", "leaves", "ignore_circuit",
   ...FORMAT3_REQUEST_FIELDS,
 ];
 // The files the core asked for that readers of an entry found, by the entry's path. A reader reads them before its first
@@ -389,6 +389,10 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const review = source.files && source.path && isCommentFile(source.path);
   const owner = review && commentOwner(source);
   const fromPool = source.fromPool && !review;
+  const remote = source.remote === true || source.trust === "remote";
+  if (remote && source.machineFile) {
+    throw new Error("Remote source cannot read from local machine disk.");
+  }
   const again = built.has(source);
   built.add(source);
   // an error of the file asked for early is told where it is awaited
@@ -402,7 +406,6 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   const entry = held ? { path: source.path || `/${source.name}`, text: source.text } : await (reading ?? source.open(again, progress));
   const dir = entry.path.slice(0, entry.path.lastIndexOf("/"));
   const files = {};
-  const remote = source.remote === true || source.trust === "remote";
   const useContextNamespace = Boolean(source.buildContext);
   // An independently opened source owns its relative paths. Put the pool in a separate
   // namespace so preloaded pool text cannot hide a source-relative file collect has yet to read.
@@ -417,7 +420,9 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
       ? source.buildContext.auto_include
       : load("auto-include", true) === true;
   const libPaths = remote ? [] : libraryPaths(library);
-  if (!remote && (autoInclude || project)) {
+  if (!remote) {
+    // Load all non-lazy Library and PATH files independently of Auto Include so named packages
+    // and PATH search paths remain available even when Auto Include is turned off.
     for (const path of libPaths) {
       if (subjects.includes(path) || library.lazyPaths?.has(path)) continue;
       if (path === entry.path) {
@@ -515,7 +520,21 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
     }
     return null;
   };
-  return { source, entry, request, read, library: remote ? EMPTY_LIBRARY : library, remote };
+  // Explicit ordered pool (excluding self-added `opened: true` rows so revisiting an opened
+  // file stays a cache hit while reordering pool candidates invalidates derived cache entries).
+  const rulePool = [];
+  const seenRulePool = new Set();
+  for (const p of [
+    ...(source.buildContext?.pool || []),
+    ...(source.pool || []),
+    ...(remote ? [] : libPaths.filter((path) => !library.path?.files.has(path) && !library.opened?.has(path) && !subjects.includes(path)).map(poolPath)),
+  ]) {
+    if (!seenRulePool.has(p)) {
+      seenRulePool.add(p);
+      rulePool.push(p);
+    }
+  }
+  return { source, entry, request, read, library: remote ? EMPTY_LIBRARY : library, remote, rulePool };
 }
 
 /**
@@ -1027,7 +1046,7 @@ function serverPath(url) {
  * @param {boolean} again
  * @returns {Promise<{ bytes: Uint8Array, url: string } | { bytes?: undefined, why: string }>}
  */
-async function fetchBytes(href, again) {
+async function fetchBytes(href, again, { integrity = null, cache = false, trustOrigin = "remote" } = {}) {
   const url = new URL(href);
   const library = new URL("libraries/", location.href);
   const legacy = url.origin === library.origin && url.pathname.startsWith(library.pathname)
@@ -1041,55 +1060,61 @@ async function fetchBytes(href, again) {
       return { why: error.message || String(error) };
     }
   }
-  try {
-    const fetched = await getOrFetchCachedContent({
-      physicalKey: href,
-      trustOrigin: "remote",
-      forceReload: Boolean(again),
-      fetchRaw: async () => {
-        const stop = new AbortController();
-        let timer = 0;
-        const wait = () => {
-          clearTimeout(timer);
-          timer = setTimeout(() => stop.abort(), STALL);
-        };
-        wait();
-        try {
-          const response = await fetch(href, { cache: again ? "reload" : "no-cache", signal: stop.signal });
-          if (!response.ok) {
-            const err = new Error(`${response.status} ${response.statusText}`.trim());
-            err.why = err.message;
-            throw err;
-          }
-          const chunks = [];
-          if (response.body) {
-            const reader = response.body.getReader();
-            for (;;) {
-              wait();
-              const { done, value } = await reader.read();
-              if (done) break;
-              chunks.push(value);
-            }
-          }
-          const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-          let at = 0;
-          for (const c of chunks) {
-            bytes.set(c, at);
-            at += c.length;
-          }
-          return { bytes, contentType: response.headers.get("content-type"), finalUrl: response.url || href };
-        } catch (err) {
-          if (err?.why) throw err;
-          const wrapped = new Error(stop.signal.aborted
-            ? `the server did not respond for ${STALL / 1000} seconds`
-            : "the server did not respond, or blocked cross-origin access (CORS)");
-          wrapped.why = wrapped.message;
-          throw wrapped;
-        } finally {
-          clearTimeout(timer);
+  const fetchRaw = async () => {
+    const stop = new AbortController();
+    let timer = 0;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => stop.abort(), STALL);
+    };
+    wait();
+    try {
+      const response = await fetch(href, { cache: again ? "reload" : "no-cache", signal: stop.signal });
+      if (!response.ok) {
+        const err = new Error(`${response.status} ${response.statusText}`.trim());
+        err.why = err.message;
+        throw err;
+      }
+      const chunks = [];
+      if (response.body) {
+        const reader = response.body.getReader();
+        for (;;) {
+          wait();
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
         }
-      },
-    });
+      }
+      const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let at = 0;
+      for (const c of chunks) {
+        bytes.set(c, at);
+        at += c.length;
+      }
+      return { bytes, contentType: response.headers.get("content-type"), finalUrl: response.url || href };
+    } catch (err) {
+      if (err?.why) throw err;
+      const wrapped = new Error(stop.signal.aborted
+        ? `the server did not respond for ${STALL / 1000} seconds`
+        : "the server did not respond, or blocked cross-origin access (CORS)");
+      wrapped.why = wrapped.message;
+      throw wrapped;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    // Only reuse ResultCache across opens for integrity-verified or explicitly cached Format 3 resources.
+    // Plain legacy HTTP `sourceFromUrl` opens revalidate via browser HTTP `no-cache` / `reload`.
+    const fetched = cache || integrity
+      ? await getOrFetchCachedContent({
+          physicalKey: href,
+          integrity,
+          trustOrigin,
+          forceReload: Boolean(again),
+          fetchRaw,
+        })
+      : await fetchRaw();
     return { bytes: fetched.bytes, url: fetched.finalUrl || href };
   } catch (err) {
     return { why: err?.why || (err instanceof Error ? err.message : String(err)) };
@@ -1501,6 +1526,36 @@ async function buildInfo() {
  */
 function sourceAt(source, full, f) {
   const path = full.replace(/^\/<pool>(?=\/)/, '');
+  const remote = source?.remote === true || source?.trust === "remote";
+  if (remote) {
+    if (full.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true, remote: true, trust: source.trust ?? "remote" };
+    const read = async (reqPath, again) => {
+      if (source.buildContext?.files && Object.hasOwn(source.buildContext.files, reqPath)) {
+        return source.buildContext.files[reqPath];
+      }
+      if (source.files?.has?.(reqPath)) {
+        return decodeText(await (await source.files.get(reqPath)()).arrayBuffer());
+      }
+      if (typeof source.read === "function") return source.read(reqPath, again);
+      return null;
+    };
+    return {
+      path,
+      name: f?.name || path.split("/").pop(),
+      remote: true,
+      trust: source.trust ?? "remote",
+      readonly: true,
+      files: source.files,
+      ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+      ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
+      read,
+      async open(again) {
+        const text = await read(path, again);
+        if (text === null) throw new Error(`${path} could not be read.`);
+        return { path, text };
+      },
+    };
+  }
   if (full === path && includedComments.has(source.files?.get?.(path))) return filesSource(source.files, path);
   // A sidecar and the netlist that owns it must use the same readers, even if
   // another file with that name has since replaced the Library row.
@@ -1571,6 +1626,7 @@ export default {
   },
   async detectFormat(path) {
     await poolReady;
+    if (librarySnapshot.lazyPaths?.has(path)) return null;
     const text = await readPoolText(librarySnapshot, path);
     if (text === null) throw new Error(`${path} is not in the Library`);
     return (await (await someCore()).formats({ formats: { detect: { [path]: text } } })).detected[path];
@@ -1586,7 +1642,7 @@ export default {
   // (or a file of the Library by its workspace path, such as a comment file beside the netlist shown, which the source
   // shown was not given itself: comment-bar.js)
   sourceForPath: (source, full) => sourceAt(source,
-    !full.startsWith('/<pool>/') && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
+    !full.startsWith('/<pool>/') && !(source?.remote === true || source?.trust === "remote") && poolSources.has(full) && !source.files?.has?.(full) ? `/<pool>${full}` : full,
     { name: full.split('/').pop() }),
   newWindow(session, doc) {
     return openWebWindow(() => packWindowSession(session, doc, { binary: true }));
@@ -1764,9 +1820,10 @@ export default {
      */
     async reader(source, edits, { progress, signal, bind, constraints, background = false } = {}) {
       const prepared = await prepare(source, edits, [], progress, { bind, constraints });
-      const { entry, request, read, library, remote } = prepared;
+      const { entry, request, read, library, remote, rulePool } = prepared;
       const rulesVersion = prepared.source?.rulesVersion ?? await effectiveRulesVersion({
         ...request,
+        pool: rulePool,
         trust: remote ? "remote" : (prepared.source?.trust ?? "local"),
       });
       // the texts known, by the paths of the request, and those read, once each
@@ -1844,6 +1901,7 @@ export default {
         entry: entry.path,
         options: {
           ...Object.fromEntries(READING_OPTIONS.filter((k) => request[k] !== undefined).map((k) => [k, request[k]])),
+          pool: rulePool,
           ...(remote ? { remote: true } : {}),
           trust: remote ? "remote" : (prepared.source?.trust ?? "local"),
           rulesVersion,

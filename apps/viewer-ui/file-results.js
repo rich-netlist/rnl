@@ -162,6 +162,7 @@ export const FORMAT3_REQUEST_FIELDS = [
 export function effectiveRulesVersion(rules = {}) {
   return cacheKey({
     trust: rules.trust ?? (rules.remote ? "remote" : null),
+    pool: rules.pool ?? null,
     paths: rules.paths ?? rules.searchPaths ?? rules.search_paths ?? null,
     packageDirs: rules.packageDirs ?? rules.package_dirs ?? null,
     redirects: rules.redirects ?? null,
