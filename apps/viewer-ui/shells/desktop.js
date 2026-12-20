@@ -6,6 +6,8 @@ import { m, tr } from "../i18n.js";
 // of the reading shown. What is kept, and when it holds, is the page's.
 
 import { hasSketchDrafts } from "../comment-sketch.js";
+import { physicalKeyOfBuffer } from "../edits.js";
+import { normalizePhysicalPath } from "../library-mounts.js";
 import { flushSettings, load } from "../util.js";
 import { decide, inform, modal, offer } from "../dialog.js";
 import { chooseEntry, listedText, sayListedInPart } from "../incoming.js";
@@ -207,7 +209,7 @@ export default {
         ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
       };
     }
-    return file(path);
+    return file(source?.physicalPathOf?.(path) ?? path);
   },
   sourceForPath(source, path) {
     if (isIsolatedSource(source, { platform: "desktop" })) {
@@ -223,7 +225,7 @@ export default {
         ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
       };
     }
-    return file(path);
+    return file(source?.physicalPathOf?.(path) ?? path);
   },
   // the menu bar as the page plans it, in the language shown (native-menu.js): the app only draws it
   setMenu: (plan) => invoke("set_menu", { plan }),
@@ -513,19 +515,25 @@ export default {
   },
   // decision 0011: the files changed, written where they were read, and the netlist saved as another file
   // a file that is not what was read, because another program changed it, is not written: its name comes back
-  save: (source, files, overwrite, encoding) => {
+  async save(source, files, overwrite, encoding) {
     const entry = source?.diskPath || source?.path;
     const mapped = source?.physicalPathOf
       ? files.map((f) => {
           const disk = source.physicalPathOf(f.path);
           if (!disk) throw new Error(`${f.name} is not backed by a writable local file.`);
+          const bufKey = physicalKeyOfBuffer(f.path);
+          if (bufKey && bufKey.startsWith("local:")) {
+            const targetKey = `local:${normalizePhysicalPath(disk)}`;
+            if (bufKey !== targetKey) {
+              throw new Error(`${f.name} no longer matches its original physical file and was not saved.`);
+            }
+          }
           return { ...f, path: disk };
         })
       : files;
-    return invoke("save_files", { entry, files: mapped, overwrite: overwrite === true, encoding }).then((saved) => {
-      if (saved.readOnly) return { readOnly: true };
-      return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
-    });
+    const saved = await invoke("save_files", { entry, files: mapped, overwrite: overwrite === true, encoding });
+    if (saved.readOnly) return { readOnly: true };
+    return saved.changed.length > 0 ? { changed: saved.changed } : { written: saved.written };
   },
   // Called only for a save that needs the implicit dependency. Use its entry snapshot,
   // not the currently viewed include or the preference at the end of the asynchronous save.
@@ -546,13 +554,15 @@ export default {
   commentFile: (source, dialect) => invoke("comment_file", { source, dialect }).catch((e) => { throw editError(e); }),
   // a new comment file beside the netlist shown (comment-files.js), never over a file there
   createFile: (source, path, text) => {
-    const physical = source?.physicalPathOf?.(path) ?? path;
+    const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+    if (!physical) return Promise.reject(new Error("This file is not backed by a writable local folder."));
     return invoke("create_comment_file", { path: physical, text }).catch((e) => { throw new Error(String(e)); });
   },
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (source, path) => {
-    const physical = source?.physicalPathOf?.(path) ?? path;
+    const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+    if (!physical) return Promise.resolve({ names: [], caseless: false });
     return invoke("comment_names", { dir: physical.slice(0, physical.lastIndexOf("/")) || "/" });
   },
   async commentTargets(path, text, format) {
@@ -568,8 +578,9 @@ export default {
     });
   },
   confirmCommentFile: (source, candidate, netlist, format) => {
-    const physicalNetlist = source?.physicalPathOf?.(netlist) ?? netlist;
-    const physicalCandidate = source?.physicalPathOf?.(candidate) ?? candidate;
+    const physicalNetlist = source?.physicalPathOf ? source.physicalPathOf(netlist) : netlist;
+    const physicalCandidate = source?.physicalPathOf ? source.physicalPathOf(candidate) : candidate;
+    if (!physicalNetlist || !physicalCandidate) return Promise.resolve(false);
     return invoke("confirm_comment_file", { candidate: physicalCandidate, source: physicalNetlist, format: format ?? null });
   },
   async saveAs(source, saved, encoding, { newOnly = false } = {}) {

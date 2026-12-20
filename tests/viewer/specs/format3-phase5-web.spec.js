@@ -1629,3 +1629,382 @@ test("Dissolve overwrite & bidirectional collision, includeStd toggle, bidirecti
   await expect(pinBtn).toBeDisabled();
   expect(await pinBtn.getAttribute("title")).toContain("outside this mounted library");
 });
+
+test("Mounted rows skip shell.detectFormat, isolated origins skip shell.commentNames, and mounted comment creation maps physical paths cleanly (P0-A, P1-C)", async ({ page }) => {
+  await openWeb(page);
+
+  // 1. P0-A: Install spies on `shell.detectFormat` and `shell.commentNames`, open local & isolated mounts
+  await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    window.__detectFormatCalls = [];
+    window.__commentNamesCalls = [];
+    const origDetect = shell.detectFormat;
+    const origCommentNames = shell.commentNames;
+    shell.detectFormat = async (p) => {
+      window.__detectFormatCalls.push(p);
+      return origDetect ? origDetect.call(shell, p) : null;
+    };
+    shell.commentNames = async (src, p) => {
+      window.__commentNamesCalls.push({ mountId: src?.mountId ?? null, trust: src?.trust ?? null, path: p });
+      return origCommentNames ? origCommentNames.call(shell, src, p) : { names: [], caseless: false };
+    };
+  });
+
+  // Load a local mounted library containing an extensionless file with no explicit format
+  await loadManifestJson(page, "detect-guard.json", {
+    format: 3,
+    kind: "library",
+    id: "detect-guard",
+    name: "Detect Guard Lib",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { text: "* Local top\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" },
+      "mystery": { text: "* Extensionless file\nR2 a 0 2k\n" },
+    },
+  });
+  await page.locator("#tab-files").click();
+  await expect(page.locator('.lib-mounted .lib-mount-file[data-logical-path="mystery"]')).toBeVisible();
+
+  // Open archive (`offline-archive`) and embed (`embed-inline`) mounts and inspect spy logs + comment capability
+  const p0a = await page.evaluate(async () => {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    const { canChooseCommentTarget, commentTarget } = await import("./comment-files.js");
+    const topText = "* Isolated top\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
+    window.__commentNamesCalls.length = 0;
+
+    await mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "iso-archive",
+        entries: ["top.sp"],
+        files: { "top.sp": { member: "top.sp" } },
+      }),
+      origin: "archive",
+      base: "",
+      archiveId: 11,
+      name: "iso-arch.json",
+      readers: new Map([["top.sp", async () => topText]]),
+    });
+    const archState = {
+      canChoose: canChooseCommentTarget(),
+      writable: commentTarget()?.writable,
+    };
+
+    await mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "iso-embed",
+        entries: ["top.sp"],
+        files: { "top.sp": { text: topText } },
+      }),
+      origin: "embed",
+      base: "",
+      name: "iso-embed.json",
+    });
+    const embedState = {
+      canChoose: canChooseCommentTarget(),
+      writable: commentTarget()?.writable,
+    };
+    return {
+      mountedDetectCalls: window.__detectFormatCalls.filter((p) => /^\/(?:mount-\d+|session)\//.test(String(p))),
+      isolatedCommentNameCalls: [...window.__commentNamesCalls],
+      archState,
+      embedState,
+    };
+  });
+  expect(p0a.mountedDetectCalls).toEqual([]);
+  expect(p0a.isolatedCommentNameCalls).toEqual([]);
+  expect(p0a.archState).toEqual({ canChoose: false, writable: false });
+  expect(p0a.embedState).toEqual({ canChoose: false, writable: false });
+
+  // 2. P1-C: Mounted comment file creation on Desktop/Local maps `aim.path` & netlist include name through `physicalPathOf`
+  const p1c = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { parseManifestViaRust, openMountEntry } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { writeComment, refreshCommentFiles } = await import("./comment-files.js");
+
+    const disk = new Map([
+      ["/disk/lib/sub/real.sp", "* Real disk netlist\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n"],
+    ]);
+    const parsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "comment-disk-lib",
+        entries: ["alias.sp"],
+        files: { "alias.sp": { src: "sub/real.sp" } },
+      }),
+      origin: "local",
+      base: "/disk/lib",
+    });
+    const m = mountStore.mountLibrary({
+      manifest: parsed,
+      origin: "local",
+      base: "/disk/lib",
+      sourceFor: (p) => ({
+        path: p,
+        name: p.split("/").pop(),
+        async open() { return { path: p, text: disk.get(p) }; },
+        async read(q) { return disk.get(q) ?? null; },
+      }),
+    });
+
+    const orig = {
+      platform: shell.platform,
+      commentNames: shell.commentNames,
+      confirmCommentFile: shell.confirmCommentFile,
+      createFile: shell.createFile,
+      sourceForPath: shell.sourceForPath,
+      save: shell.save,
+    };
+    const recorded = { createdAt: null, createdText: null, savedPath: null };
+    try {
+      shell.platform = "desktop";
+      shell.commentNames = async () => ({ names: [], caseless: false });
+      shell.confirmCommentFile = async () => false;
+      shell.createFile = async (src, p, txt) => {
+        const physical = src?.physicalPathOf ? src.physicalPathOf(p) : p;
+        recorded.createdAt = physical;
+        recorded.createdText = txt;
+        disk.set(physical, txt);
+      };
+      shell.sourceForPath = (src, p) => {
+        const physical = src?.physicalPathOf ? src.physicalPathOf(p) : p;
+        return {
+          path: physical,
+          name: physical.split("/").pop(),
+          async open() { return { path: physical, text: disk.get(physical) }; },
+          async read(q) { return disk.get(q) ?? null; },
+        };
+      };
+      shell.save = async (src, files) => {
+        const dir = src.path.slice(0, src.path.lastIndexOf("/") + 1);
+        const full = files[0].path.startsWith("/") ? files[0].path : dir + files[0].path;
+        recorded.savedEntry = src.path;
+        recorded.savedPath = full;
+        disk.set(full, files[0].text);
+        return { written: [full] };
+      };
+
+      await openMountEntry(m.mountId, "alias.sp");
+      await refreshCommentFiles();
+      const result = await writeComment({
+        op: { op: "add-comment", by: "tester", text: "Mounted comment via physical path" },
+      });
+      return {
+        result,
+        recorded,
+        openedPath: window.viewer?.doc?.path,
+        savedContent: disk.get("/disk/lib/sub/alias.sp.comment.rnl") || "",
+      };
+    } finally {
+      Object.assign(shell, orig);
+    }
+  });
+  expect(p1c.recorded.createdAt).toBe("/disk/lib/sub/alias.sp.comment.rnl");
+  expect(p1c.recorded.createdText).toContain("real.sp");
+  expect(p1c.result).not.toBeNull();
+  expect(p1c.openedPath).toBe("/disk/lib/sub/alias.sp.comment.rnl");
+  expect(p1c.recorded.savedPath).toBe("/disk/lib/sub/alias.sp.comment.rnl");
+  expect(p1c.savedContent).toContain("Mounted comment via physical path");
+});
+
+test("JSON editor guards unlisted relative dirty deps, Session merge confirms before mutating, save rejects stale PhysicalKey, and Windows drive-letter redirects work (P0-B, P1-G)", async ({ page }) => {
+  await openWeb(page);
+
+  // 1. P0-B part 1: Unlisted relative dependency (`helper.inc`) included from `src: "a/top.sp"`
+  const setup = await page.evaluate(async () => {
+    const { parseManifestViaRust, openMountEntry } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { setText, isDirty } = await import("./edits.js");
+
+    const disk = {
+      "/disk/lib/a/top.sp": '* Top A\n.include "helper.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n',
+      "/disk/lib/a/helper.inc": "* Helper A\nRh a 0 11k\n",
+      "/disk/lib/b/top.sp": '* Top B\n.include "helper.inc"\nR1 a 0 2k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n',
+      "/disk/lib/b/helper.inc": "* Helper B\nRh a 0 99k\n",
+    };
+    const raw = JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "unlisted-guard",
+      name: "Unlisted Guard Lib",
+      entries: ["top.sp"],
+      files: { "top.sp": { src: "a/top.sp" } },
+    }, null, 2);
+    const parsed = await parseManifestViaRust({ input: raw, origin: "local", base: "/disk/lib" });
+    const m = mountStore.mountLibrary({
+      manifest: parsed,
+      rawJson: raw,
+      origin: "local",
+      base: "/disk/lib",
+      sourceFor: (p) => ({
+        path: p,
+        name: p.split("/").pop(),
+        async open() { return { path: p, text: disk[p] }; },
+        async read(q) { return disk[q] ?? null; },
+      }),
+    });
+    await openMountEntry(m.mountId, "top.sp");
+    const helperFile = window.viewer.doc.files.find((f) => f.path.endsWith("helper.inc"));
+    // Mark ONLY the unlisted `helper.inc` dirty; keep `top.sp` clean!
+    setText(helperFile.path, "* Edited Helper A\nRh a 0 55k\n");
+    return {
+      mountId: m.mountId,
+      helperPath: helperFile.path,
+      helperOrigHas11k: helperFile.text.includes("11k"),
+      helperDirty: isDirty(helperFile.path),
+      topDirty: isDirty(window.viewer.doc.files[0].path),
+    };
+  });
+  expect(setup.helperOrigHas11k).toBe(true);
+  expect(setup.helperDirty).toBe(true);
+  expect(setup.topDirty).toBe(false);
+
+  // Open Manifest JSON editor and try to rebind `top.sp` from `a/top.sp` to `b/top.sp` -> MUST reject!
+  await page.locator("#tab-files").click();
+  await page.locator(".lib-mounted", { hasText: "Unlisted Guard Lib" }).locator(".lib-more-btn").click();
+  await page.locator('.lib-action-menu [data-action="edit-manifest-json"]').click();
+  const editorDlg = page.locator("dialog.dialog[open]");
+  await expect(editorDlg).toBeVisible();
+  await editorDlg.locator("textarea.manifest-json-input").fill(JSON.stringify({
+    format: 3,
+    kind: "library",
+    id: "unlisted-guard",
+    name: "Unlisted Guard Lib",
+    entries: ["top.sp"],
+    files: { "top.sp": { src: "b/top.sp" } },
+  }, null, 2));
+  await editorDlg.getByRole("button", { name: "Validate & Apply" }).click();
+
+  const errBanner = editorDlg.locator(".manifest-json-error");
+  await expect(errBanner).toBeVisible();
+  await expect(errBanner).toContainText("helper.inc");
+  await expect(errBanner).toContainText("unsaved edits");
+  await editorDlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(editorDlg).toHaveCount(0);
+
+  // 2. P0-B part 2: Session merge asks `confirmLeave` BEFORE mutating `session` when dirty edits exist!
+  const pendingMerge = page.evaluate(async () => {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    return mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "session",
+        entries: ["should-not-merge.sp"],
+        files: {
+          "should-not-merge.sp": { text: "* Should not mutate before confirm\nR1 a 0 3k\n.end\n" },
+        },
+      }),
+      origin: "local",
+      base: "/sess-confirm",
+      name: "sess-confirm.json",
+    });
+  });
+  const confirmDlg = page.locator("dialog.dialog[open]");
+  await expect(confirmDlg).toBeVisible();
+  // While dialog is still waiting, `session` MUST NOT have merged `should-not-merge.sp`!
+  const mutatedWhileWaiting = await page.evaluate(async () => {
+    const { mountStore } = await import("./library-mounts.js");
+    return Object.hasOwn(mountStore.getSession().manifest.files || {}, "should-not-merge.sp");
+  });
+  expect(mutatedWhileWaiting).toBe(false);
+  await confirmDlg.getByRole("button", { name: "Cancel" }).click();
+  const mergeRes = await pendingMerge;
+  expect(mergeRes.opened).toBe(false);
+  expect(mergeRes.cancelled).toBe(true);
+  const mutatedAfterCancel = await page.evaluate(async () => {
+    const { mountStore } = await import("./library-mounts.js");
+    return Object.hasOwn(mountStore.getSession().manifest.files || {}, "should-not-merge.sp");
+  });
+  expect(mutatedAfterCancel).toBe(false);
+
+  // 3. P0-B part 3 + P1-C: real `shells/desktop.js` save guard rejects stale `PhysicalKey`, and `sourceForPath`/`createFile`/`commentNames` honor `physicalPathOf`
+  await page.route("**/shells/desktop.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: fs.readFileSync(new URL("../../../apps/viewer-ui/shells/desktop.js", import.meta.url)),
+  }));
+  await page.route("**/shells/agent-choice.js", (route) => route.fulfill({
+    contentType: "text/javascript",
+    body: fs.readFileSync(new URL("../../../apps/viewer-ui/shells/agent-choice.js", import.meta.url)),
+  }));
+  const saveGuard = await page.evaluate(async (helperPath) => {
+    const invokeCalls = [];
+    const origTauri = window.__TAURI__;
+    window.__TAURI__ = {
+      core: {
+        invoke: async (cmd, args) => {
+          invokeCalls.push({ cmd, args });
+          return { written: [], changed: [], names: [], caseless: false };
+        },
+      },
+      event: { listen: async () => () => {} },
+    };
+    try {
+      const { default: desktopShell } = await import("./shells/desktop.js");
+      let errMsg = null;
+      try {
+        await desktopShell.save(
+          {
+            diskPath: "/disk/lib/b/top.sp",
+            physicalPathOf: () => "/disk/lib/b/helper.inc",
+          },
+          [{ path: helperPath, name: "helper.inc", text: "* edited\n", read: "* orig\n" }],
+          false,
+          "preserve",
+        );
+      } catch (e) {
+        errMsg = e?.message || String(e);
+      }
+      const mappedSidecar = desktopShell.sourceForPath(
+        { physicalPathOf: (p) => (p.endsWith(".comment.rnl") ? "/disk/lib/a/top.sp.comment.rnl" : null) },
+        "/mount-1/top.sp.comment.rnl",
+      );
+      let nullCreateErr = null;
+      try {
+        await desktopShell.createFile({ physicalPathOf: () => null }, "/mount-1/top.sp.comment.rnl", "* c\n");
+      } catch (e) {
+        nullCreateErr = e?.message || String(e);
+      }
+      const nullNames = await desktopShell.commentNames({ physicalPathOf: () => null }, "/mount-1/top.sp");
+      return { errMsg, invokeCalls, mappedSidecarPath: mappedSidecar.path, nullCreateErr, nullNames };
+    } finally {
+      window.__TAURI__ = origTauri;
+    }
+  }, setup.helperPath);
+  expect(saveGuard.errMsg).toContain("no longer matches its original physical file");
+  expect(saveGuard.invokeCalls).toEqual([]);
+  expect(saveGuard.mappedSidecarPath).toBe("/disk/lib/a/top.sp.comment.rnl");
+  expect(saveGuard.nullCreateErr).toContain("writable local folder");
+  expect(saveGuard.nullNames).toEqual({ names: [], caseless: false });
+
+  // 4. P1-G: `applyPlainSessionOverrides` preserves Windows drive-letter caller (`fromWs`) and target paths without bogus leading `/`
+  const winOverride = await page.evaluate(async () => {
+    const { mountStore, SESSION_MOUNT_ID } = await import("./library-mounts.js");
+    const { applyPlainSessionOverrides, mergeManifestsViaRust } = await import("./manifest-engine.js");
+    await mountStore.mergeSessionLayer({
+      input: JSON.stringify({
+        format: 3,
+        kind: "session",
+        files: { "m-dep.inc": { text: "* Mounted 77k\nRm a 0 77k\n" } },
+      }),
+      origin: "local",
+      base: "D:/work/sess",
+      mergeManifests: mergeManifestsViaRust,
+    });
+    mountStore.setIncludeOverride(SESSION_MOUNT_ID, "D:/work/top.sp", "dep1.inc", "/session/m-dep.inc");
+    mountStore.setIncludeOverride(SESSION_MOUNT_ID, "D:/work/top.sp", "dep2.inc", "D:/other/dep2.inc");
+    const plainSource = { path: "D:/work/top.sp", name: "top.sp" };
+    await applyPlainSessionOverrides(plainSource);
+    return {
+      redirects: plainSource.buildContext?.include_redirects,
+      injectedMDep: plainSource.buildContext?.files?.["/session/m-dep.inc"],
+    };
+  });
+  expect(winOverride.redirects?.["D:/work/top.sp"]?.["dep1.inc"]?.to).toBe("/session/m-dep.inc");
+  expect(winOverride.redirects?.["D:/work/top.sp"]?.["dep2.inc"]?.to).toBe("D:/other/dep2.inc");
+  expect(winOverride.injectedMDep).toContain("77k");
+});

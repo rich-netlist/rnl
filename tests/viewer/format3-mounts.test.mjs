@@ -947,3 +947,122 @@ test("Session overrides preserve /session/<lp> targets and survive unrelated ses
     "/session/dep.inc",
   );
 });
+
+test("Dissolve overwrite handles loose-file-only collisions without format null and prefix preserves explicit top-level redirects", async () => {
+  // Part 1: Overwriting a path that exists ONLY as a loose Session file (absent from session.manifest.files)
+  const store1 = createMountStore();
+  const libLoose = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "loose-over-lib",
+      entries: ["top.sp"],
+      files: {
+        "top.sp": { text: "* Library top replacing loose file\nR1 a 0 5k\n.end\n" },
+      },
+    }),
+    origin: "local",
+    base: "/loose-over",
+  });
+  const mLoose = store1.mountLibrary({ manifest: libLoose, origin: "local", base: "/loose-over" });
+  const resLoose = await executeDissolve(store1, mLoose.mountId, {
+    conflictStrategy: "overwrite",
+    existingSessionPaths: ["top.sp"],
+    mergeManifests: rustMerge,
+  });
+  assert.equal(resLoose.ok, true, resLoose.message);
+  assert.equal(store1.getSession().manifest.files["top.sp"].source.text, "* Library top replacing loose file\nR1 a 0 5k\n.end\n");
+
+  // Part 2: Explicit top-level redirect on library is NOT shadowed by auto-generated sibling collision redirect
+  const store2 = createMountStore();
+  await store2.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      entries: ["dep.inc"],
+      files: {
+        "dep.inc": { text: "* Session dep 1k\nRd a 0 1k\n" },
+      },
+    }),
+    origin: "local",
+    base: "/sess-explicit",
+    mergeManifests: rustMerge,
+  });
+  const libExplicit = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "explicit-kit",
+      entries: ["top.sp"],
+      redirects: {
+        include: { "dep.inc": "alt.inc" },
+      },
+      files: {
+        "top.sp": { text: '* Top\n.include "dep.inc"\nR1 a 0 2k\n.end\n' },
+        "dep.inc": { text: "* Sibling dep 99k\nRd a 0 99k\n" },
+        "alt.inc": { text: "* Explicit alt 44k\nRa a 0 44k\n" },
+      },
+    }),
+    origin: "local",
+    base: "/explicit-kit",
+  });
+  const mExplicit = store2.mountLibrary({ manifest: libExplicit, origin: "local", base: "/explicit-kit" });
+  const resExplicit = await executeDissolve(store2, mExplicit.mountId, {
+    conflictStrategy: "prefix",
+    mergeManifests: rustMerge,
+  });
+  assert.equal(resExplicit.ok, true, resExplicit.message);
+  assert.equal(resExplicit.pathMap.get("dep.inc"), "explicit-kit/dep.inc");
+  assert.equal(resExplicit.pathMap.get("top.sp"), "top.sp");
+  assert.equal(
+    store2.getSession().manifest.files["top.sp"].redirects.include["dep.inc"].to,
+    "alt.inc",
+  );
+});
+
+test("Session overrides support Windows drive-letter loose targets without /session/ prefix and block remote callers", async () => {
+  const store = createMountStore();
+  await store.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      entries: ["m-top.sp"],
+      files: {
+        "m-top.sp": { text: '* Local mounted\n.include "dep.inc"\nR1 a 0 1k\n.end\n' },
+      },
+    }),
+    origin: "local",
+    base: "D:/work/sess",
+    mergeManifests: rustMerge,
+  });
+
+  store.setIncludeOverride(SESSION_MOUNT_ID, "m-top.sp", "dep.inc", "D:\\work\\dep.inc");
+  assert.equal(
+    store.getFileOverrides(SESSION_MOUNT_ID, "m-top.sp")?.include?.["dep.inc"]?.to,
+    "D:/work/dep.inc",
+  );
+
+  const compiled = await store.compileBuildContext(SESSION_MOUNT_ID, "m-top.sp");
+  assert.equal(
+    compiled.buildContext.include_redirects["/session/m-top.sp"]["dep.inc"].to,
+    "D:/work/dep.inc",
+  );
+
+  await store.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      files: {
+        "r-top.sp": { src: "https://example.test/r/top.sp" },
+      },
+    }),
+    origin: "remote",
+    base: "https://example.test/r/manifest.json",
+    mergeManifests: rustMerge,
+  });
+  store.setIncludeOverride(SESSION_MOUNT_ID, "r-top.sp", "dep.inc", "D:/work/dep.inc");
+  await assert.rejects(
+    () => store.compileBuildContext(SESSION_MOUNT_ID, "r-top.sp"),
+    /Cross-trust reference blocked/,
+  );
+});

@@ -21,8 +21,8 @@ import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
 import { downloads, shell } from "./shell.js";
-import { isIsolatedSource, isRemoteSource } from "./network.js";
-import { sourcePath } from "./source-path.js";
+import { isIsolatedSource } from "./network.js";
+import { fileIdentity, sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { showFile } from "./text.js";
 import { unitOf, unitSource } from "./units.js";
@@ -56,8 +56,8 @@ function fileState(file) {
   const entry = opened ? entrySource(opened) : null;
   const sealed = Object.hasOwn(entry?.external?.files ?? {}, sourcePath(doc, file))
     || !!(entry?.readonly && (entry.manifest || entry.library));
-  const remote = isRemoteSource(entry) && !entry?.external;
-  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed && !remote, sealed };
+  const isolated = isIsolatedSource(entry) && !entry?.external;
+  return { writable: !file.path.startsWith("<") && !entry?.readonly && !sealed && !isolated, sealed };
 }
 
 // A browser path is only meaningful within the file selection that supplied it;
@@ -175,7 +175,8 @@ function foundForShown() {
 /** A new comment file needs a workspace that the shell can add files to. */
 function canCreateCommentFile() {
   const source = entrySource(currentSource());
-  if (isRemoteSource(source) && !source.external) return false;
+  if (isIsolatedSource(source) && !source.external) return false;
+  if (source?.physicalPathOf && !source.physicalPathOf(source.path)) return false;
   return !!(shell.createFile && source && !source.temporary && source.text === undefined
     && (!downloads() || source.files || source.external));
 }
@@ -327,9 +328,10 @@ async function beside(d, run) {
   if (!shell.commentNames || !shell.confirmCommentFile) return NONE;
   const opened = currentSource();
   const source = entrySource(opened);
-  if (source?.temporary || isRemoteSource(source)) return NONE;
+  if (source?.temporary || isIsolatedSource(source)) return NONE;
   const entry = d.files[0];
   const path = sourcePath(d, entry);
+  if (source?.physicalPathOf && !source.physicalPathOf(path)) return NONE;
   const cut = path.lastIndexOf("/");
   const name = path.slice(cut + 1);
   const { names, caseless } = await shell.commentNames(source, path);
@@ -339,7 +341,8 @@ async function beside(d, run) {
     const at = `${path.slice(0, cut)}/${f.name}`;
     if (await shell.confirmCommentFile(source, at, path, entry.format ?? null)) {
       confirmed.push({ path: at, name: f.name, label: f.label });
-      if (entry.format && chosenFormat(at) === undefined) rememberFormat(source, at, entry.format);
+      const physicalAt = source?.physicalPathOf?.(at) ?? at;
+      if (entry.format && chosenFormat(physicalAt) === undefined) rememberFormat(source, physicalAt, entry.format);
     }
     if (run !== looks) return null;
   }
@@ -482,12 +485,15 @@ async function writeInto(shown, aim, op, k, marks, person, retryOnChange = true)
   const change = { ...op, ...(subckt ? { scope: subckt.title } : {}) };
   if (marks?.length) change.marks = marks;
   const source = entrySource(currentSource());
+  const expectedPath = source?.physicalPathOf?.(aim.path) ?? aim.path;
   if (!aim.exists) {
     const netlist = shown.files[0];
-    const text = await shell.commentFile(baseName(netlist.name), netlist.format === "spectre" ? "spectre" : "spice");
+    const physicalNetlist = source?.physicalPathOf?.(sourcePath(shown, netlist));
+    const includeName = physicalNetlist ? baseName(physicalNetlist) : baseName(netlist.name);
+    const text = await shell.commentFile(includeName, netlist.format === "spectre" ? "spectre" : "spice");
     if (doc !== shown || isLoading() || unappliedPaths().length) return null;
     await shell.createFile(source, aim.path, text);
-    if (netlist.format) rememberFormat(source, aim.path, netlist.format);
+    if (netlist.format) rememberFormat(source, expectedPath, netlist.format);
   }
   const sidecar = commentSource(source, aim.path);
   if (!sidecar) return null;
@@ -497,13 +503,16 @@ async function writeInto(shown, aim, op, k, marks, person, retryOnChange = true)
   const navigation = subckt ? {
     level: subckt.title,
     path: [
-      { title: baseName(aim.path), via: null, entry: sidecar },
+      { title: baseName(expectedPath), via: null, entry: sidecar },
       { title: subckt.title, via: null, entry: view },
     ],
   } : null;
   if (doc !== shown || isLoading() || unappliedPaths().length) return null;
-  if (!(await openSource(view, false, undefined, false, navigation, null, true))
-      || !doc || sourcePath(doc, doc.files[0]) !== aim.path || workspaceId(currentSource()) !== workspaceId(source)) return null;
+  if (!(await openSource(view, false, undefined, false, navigation, null, true)) || !doc) return null;
+  const openedPath = sourcePath(doc, doc.files[0]);
+  const pathMatches = openedPath === aim.path || openedPath === expectedPath
+    || fileIdentity(openedPath) === fileIdentity(expectedPath);
+  if (!pathMatches || workspaceId(currentSource()) !== workspaceId(source)) return null;
   // A candidate may have changed since discovery. Check the actual include before posting.
   if (source.files && !doc.files[0].includes?.some(({ file }) =>
     doc.files[file] && sourcePath(doc, doc.files[file]) === sourcePath(shown, shown.files[0]))) return null;

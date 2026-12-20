@@ -25,7 +25,8 @@ import { offer } from "../dialog.js";
 import { sayListedInPart } from "../incoming.js";
 import { sourcePath } from "../source-path.js";
 import { doc } from "../state.js";
-import { dirtyPaths, unappliedPaths } from "../edits.js";
+import { dirtyPaths, physicalKeyOfBuffer, unappliedPaths } from "../edits.js";
+import { normalizePhysicalPath } from "../library-mounts.js";
 import { isIsolatedSource, isRemoteSource } from "../network.js";
 
 /**
@@ -338,15 +339,29 @@ export async function machineShell(machine) {
     sourceForFile(source, document, index) {
       if (isIsolatedSource(source)) return web.sourceForFile(source, document, index);
       const full = sourcePath(document, document.files[index]);
-      return onMachine(full) ? machineSource(full) : web.sourceForFile(source, document, index);
+      const physical = source?.physicalPathOf ? source.physicalPathOf(full) : full;
+      return physical && onMachine(physical) ? machineSource(physical) : web.sourceForFile(source, document, index);
     },
-    sourceForPath: (source, full) => (!isIsolatedSource(source) && onMachine(full) ? machineSource(full) : web.sourceForPath(source, full)),
+    sourceForPath: (source, full) => {
+      if (isIsolatedSource(source)) return web.sourceForPath(source, full);
+      const physical = source?.physicalPathOf ? source.physicalPathOf(full) : full;
+      return physical && onMachine(physical) ? machineSource(physical) : web.sourceForPath(source, full);
+    },
     /** Write the files where they were read from, as the desktop does (decision 0011): asked about one that changed on disk. */
     async save(source, files, overwrite, encoding) {
       const entry = source?.diskPath || source?.path || files[0].path;
       const mapped = files.map(({ path, name, text, read, copy_if_read_only }) => {
         const disk = source?.physicalPathOf ? source.physicalPathOf(path) : path;
         if (!disk) throw new Error(`${name} is not backed by a writable local file.`);
+        if (source?.physicalPathOf) {
+          const bufKey = physicalKeyOfBuffer(path);
+          if (bufKey && bufKey.startsWith("local:")) {
+            const targetKey = `local:${normalizePhysicalPath(disk)}`;
+            if (bufKey !== targetKey) {
+              throw new Error(`${name} no longer matches its original physical file and was not saved.`);
+            }
+          }
+        }
         return { path: disk, name, text, read, copy_if_read_only };
       });
       const saved = await api("api/save", {
@@ -512,14 +527,16 @@ export async function machineShell(machine) {
     // the comment files beside a netlist read from the machine (comment-files.js): the names of its folder, in a folder the
     // program allows only, and the core's answer on disk; a netlist the page was given is looked at as the web page does
     commentNames: (source, path) => {
-      const physical = source?.physicalPathOf?.(path) ?? path;
+      const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+      if (!physical) return Promise.resolve({ names: [], caseless: false });
       return (machineFiles.has(physical) || onMachine(physical))
         ? api(`api/comment-names?${new URLSearchParams({ dir: physical.slice(0, physical.lastIndexOf("/")) || "/" })}`)
         : shared.commentNames(source, path);
     },
     confirmCommentFile: async (source, candidate, netlist, format) => {
-      const physicalNetlist = source?.physicalPathOf?.(netlist) ?? netlist;
-      const physicalCandidate = source?.physicalPathOf?.(candidate) ?? candidate;
+      const physicalNetlist = source?.physicalPathOf ? source.physicalPathOf(netlist) : netlist;
+      const physicalCandidate = source?.physicalPathOf ? source.physicalPathOf(candidate) : candidate;
+      if (!physicalNetlist || !physicalCandidate) return false;
       return (machineFiles.has(physicalNetlist) || onMachine(physicalNetlist))
         ? (await api("api/comment-file", { method: "POST", body: { candidate: physicalCandidate, source: physicalNetlist, format: format ?? null } })).confirmed === true
         : shared.confirmCommentFile(source, candidate, netlist, format);
@@ -528,7 +545,8 @@ export async function machineShell(machine) {
     // over a file there; beside a netlist the page was given, as the web page makes one
     createFile: async (source, path, text) => {
       const base = source?.diskPath || source?.path;
-      const physical = source?.physicalPathOf?.(path) ?? path;
+      const physical = source?.physicalPathOf ? source.physicalPathOf(path) : path;
+      if (!physical) throw new Error("This file is not backed by a writable local folder.");
       if (!machineFiles.has(base) && !onMachine(base)) return shared.createFile(source, path, text);
       await api("api/create", { method: "POST", body: { path: physical, text } });
     },

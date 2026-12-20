@@ -6,7 +6,8 @@
 import { m } from "./i18n.js";
 import { choose, inform } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
-import { changes, physicalKeyOfBuffer } from "./edits.js";
+import { confirmLeave } from "./editor.js";
+import { changes, dirtyPaths, physicalKeyOfBuffer, unappliedPaths } from "./edits.js";
 import { getOrFetchCachedContent, invalidateCachedContent } from "./file-reading.js";
 import { effectiveRulesVersion } from "./file-results.js";
 import { showLevel, showManifestBar } from "./manifest-bar.js";
@@ -549,8 +550,10 @@ function discoverDirectDependencies(mount, compiled, lp, text, parentPhysicalPat
 
 /**
  * Resolve a physical disk path for a file of `mount` (only when local-disk-capable and writable).
+ * For unlisted relative dependencies (e.g. `helper.inc` included from `src: "a/top.sp"` or custom
+ * `baseDir`), prefers the active root entry's physical directory over `mount.base`.
  */
-function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust, unlistedPhysicalPaths = null) {
+export function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust, unlistedPhysicalPaths = null) {
   if (!allowsLocalDisk(callerTrust)) return null;
   const fullWs = sourcePath({ path: wsRootPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
   const lp = logicalPathFromWorkspace(mount, fullWs);
@@ -565,21 +568,42 @@ function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust, u
     return null;
   }
   if (unlistedPhysicalPaths?.has(lp)) return unlistedPhysicalPaths.get(lp);
+  // Prefer the owning root entry's actual physical directory (handles `src: "a/top.sp"`, `baseDir`,
+  // and newly created `.comment.rnl` files beside dissolved local entries).
+  const rootLp = logicalPathFromWorkspace(mount, wsRootPath);
+  if (rootLp) {
+    const rootEntry = mount.manifest?.files?.[rootLp];
+    const rootTrust = rootEntry?.trust ?? mount.manifest?.trust ?? "local-user";
+    if (rootEntry && allowsLocalDisk(rootTrust)) {
+      const rootDir = logicalDirname(rootLp);
+      if (!rootDir || lp.startsWith(`${rootDir}/`)) {
+        const relFromRoot = rootDir ? lp.slice(rootDir.length + 1) : lp;
+        const rootPhysDir = isAbsoluteLocalPath(rootEntry.base_dir)
+          ? rootEntry.base_dir
+          : (rootEntry.anchored_source?.kind === "local" && rootEntry.anchored_source.path
+              ? localDirname(rootEntry.anchored_source.path)
+              : null);
+        if (rootPhysDir) return joinLocalPath(rootPhysDir, relFromRoot);
+      }
+    }
+  }
   const base = mount.fileBase?.get(lp) ?? mount.base;
   if (base && !/^https?:\/\//i.test(base) && allowsLocalDisk(mount.manifest?.trust ?? "local-user")) {
     return joinLocalPath(base, lp);
   }
-  // Sibling file (e.g. newly created `.comment.rnl`) beside a dissolved local entry whose base lives on the root entry.
-  const rootLp = logicalPathFromWorkspace(mount, wsRootPath);
-  if (rootLp && logicalDirname(lp) === logicalDirname(rootLp)) {
-    const rootEntry = mount.manifest?.files?.[rootLp];
-    const rootTrust = rootEntry?.trust ?? mount.manifest?.trust ?? "local-user";
-    if (allowsLocalDisk(rootTrust) && rootEntry?.anchored_source?.kind === "local" && rootEntry.anchored_source.path) {
-      const dir = localDirname(rootEntry.anchored_source.path);
-      if (dir) return joinLocalPath(dir, pathBasename(lp));
-    }
-  }
   return null;
+}
+
+/** Resolve the host-normalized `PhysicalKey` for any listed or unlisted file inside `mount`. */
+export function resolveMountPhysicalKey(mount, wsRootPath, docFilePath, callerTrust, unlistedPhysicalPaths = null) {
+  const fullWs = sourcePath({ path: wsRootPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
+  const lp = logicalPathFromWorkspace(mount, fullWs);
+  if (lp !== null && Object.hasOwn(mount.manifest?.files || {}, lp)) {
+    return physicalKeyOf(mount.manifest.files[lp], `${mount.mountId}:${lp}`);
+  }
+  const disk = resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust, unlistedPhysicalPaths);
+  if (disk) return `local:${normalizePhysicalPath(disk)}`;
+  return `logical:${mount.mountId}:${fullWs}`;
 }
 
 /**
@@ -702,13 +726,18 @@ export async function createMountSource(mountId, logicalPath, {
     const lp = logicalPathFromWorkspace(mount, clean);
     if (lp !== null) {
       try {
+        const fallbackPhysical = !Object.hasOwn(mount.manifest?.files || {}, lp)
+          ? resolveMountPhysicalPath(mount, wsPath, clean, trust, unlistedPhysicalPaths)
+          : null;
         const text = await readMountFileText(mount, lp, {
           reload: again,
           callerTrust: trust,
           callerBase,
+          physicalPath: fallbackPhysical,
         });
         if (typeof text === "string") {
           buildContext.files[clean] = text;
+          if (fallbackPhysical) unlistedPhysicalPaths.set(lp, fallbackPhysical);
           return text;
         }
       } catch (err) {
@@ -740,16 +769,7 @@ export async function createMountSource(mountId, logicalPath, {
     manifestFormats: compiled.formats,
     rulesVersion: compiled.rulesVersion,
     physicalPathOf: (docFilePath) => resolveMountPhysicalPath(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths),
-    physicalKeyOf: (docFilePath) => {
-      const fullWs = sourcePath({ path: wsPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
-      const lp = logicalPathFromWorkspace(mount, fullWs);
-      if (lp !== null && Object.hasOwn(mount.manifest?.files || {}, lp)) {
-        return physicalKeyOf(mount.manifest.files[lp], `${mountId}:${lp}`);
-      }
-      const disk = resolveMountPhysicalPath(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths);
-      if (disk) return `local:${normalizePhysicalPath(disk)}`;
-      return `logical:${mountId}:${fullWs}`;
-    },
+    physicalKeyOf: (docFilePath) => resolveMountPhysicalKey(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths),
     async open(again = false) {
       const text = await read(wsPath, again);
       if (text === null) throw new Error(`Could not read ${norm}.`);
@@ -778,10 +798,11 @@ export async function applyPlainSessionOverrides(source) {
   const injectedFiles = {};
   const mapTarget = async (rawTo) => {
     const clean = String(rawTo || "").replaceAll("\\", "/");
+    const isWinDrive = /^[A-Za-z]:\//.test(clean);
     // Check if target is a mounted/dissolved Session file (`lp` or `/session/<lp>`).
     const sessionLp = clean.startsWith("/session/")
       ? normalizeLogicalPath(clean.slice("/session/".length))
-      : (!clean.startsWith("/") && Object.hasOwn(session.manifest.files || {}, normalizeLogicalPath(clean)))
+      : (!clean.startsWith("/") && !isWinDrive && Object.hasOwn(session.manifest.files || {}, normalizeLogicalPath(clean)))
         ? normalizeLogicalPath(clean)
         : null;
     if (sessionLp && Object.hasOwn(session.manifest.files || {}, sessionLp)) {
@@ -795,7 +816,7 @@ export async function applyPlainSessionOverrides(source) {
       if (typeof text === "string") injectedFiles[targetWs] = text;
       return targetWs;
     }
-    const rooted = clean.startsWith("/") ? clean : `/${normalizeLogicalPath(clean)}`;
+    const rooted = (clean.startsWith("/") || isWinDrive) ? clean : `/${normalizeLogicalPath(clean)}`;
     if (!allowLocal) {
       throw trustError(`Cross-trust reference blocked: remote source cannot redirect to local file "${rooted}".`);
     }
@@ -809,7 +830,7 @@ export async function applyPlainSessionOverrides(source) {
   if (byFile) {
     for (const [lp, table] of byFile.entries()) {
       if (!table.include || !Object.keys(table.include).length) continue;
-      const fromWs = lp.startsWith("/") ? lp : `/${lp}`;
+      const fromWs = (lp.startsWith("/") || /^[A-Za-z]:\//.test(lp)) ? lp : `/${lp}`;
       const mapped = {};
       for (const [k, r] of Object.entries(table.include)) {
         if (r.kind === "direct") {
@@ -1018,9 +1039,45 @@ export async function mountAndOpenManifest({
   let manifest;
   let kind;
   let oneShotConfig = null;
+  let leaveConfirmed = false;
+
+  // Before mutating `session` with a Session merge, confirm leaving unsaved edits whenever
+  // we will open/switch entries or the incoming patch touches an active dirty Session file.
+  const confirmBeforeSessionMerge = async () => {
+    const dirty = [...dirtyPaths(), ...unappliedPaths()];
+    if (!dirty.length) return true;
+    let touchesDirtySession = false;
+    if (!open && rawJson?.files && typeof rawJson.files === "object" && doc) {
+      const activeSrc = entrySource(currentSource());
+      if (activeSrc?.mountId === SESSION_MOUNT_ID) {
+        const sessionMount = mountStore.getSession();
+        const incomingKeys = new Set(Object.keys(rawJson.files).map(normalizeLogicalPath));
+        if (activeSrc.logicalPath && incomingKeys.has(normalizeLogicalPath(activeSrc.logicalPath))) {
+          touchesDirtySession = true;
+        } else {
+          for (const p of dirty) {
+            const ws = sourcePath(doc, { path: p }).replace(/^\/?<pool>(?=\/)/, "");
+            const lp = logicalPathFromWorkspace(sessionMount, ws);
+            if (lp && incomingKeys.has(lp)) {
+              touchesDirtySession = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!open && !touchesDirtySession) return true;
+    const ok = await confirmLeave(m("open another file"));
+    if (ok) leaveConfirmed = true;
+    return ok;
+  };
 
   if (isFormat3Session) {
     kind = "session";
+    if (!(await confirmBeforeSessionMerge())) {
+      const session = mountStore.getSession();
+      return { mount: session, manifest: session.manifest, opened: false, cancelled: true };
+    }
     const res = await mountStore.mergeSessionLayer({
       input: rawText,
       origin,
@@ -1049,6 +1106,10 @@ export async function mountAndOpenManifest({
         fetchRemote,
       });
     } else {
+      if (!(await confirmBeforeSessionMerge())) {
+        const session = mountStore.getSession();
+        return { mount: session, manifest: session.manifest, opened: false, cancelled: true };
+      }
       const res = await mountStore.mergeSessionLayer({
         input: rawText,
         origin,
@@ -1099,6 +1160,7 @@ export async function mountAndOpenManifest({
   }
 
   const opened = await openMountEntry(mount.mountId, entryPath, {
+    confirmed: leaveConfirmed,
     navigateLocation: kind === "library",
     promptDisplay: kind === "library",
     configOverride: kind === "session" ? oneShotConfig : null,

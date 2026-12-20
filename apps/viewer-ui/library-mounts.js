@@ -1015,11 +1015,14 @@ export function createMountStore() {
     const key = normalizeIncludeKey(matchKey);
     if (!key) throw new Error("Include match key cannot be empty.");
     const rawTarget = String(targetLogicalPath ?? "").replaceAll("\\", "/");
+    const isWinDrive = /^[A-Za-z]:\//.test(rawTarget);
     // Preserve rooted L1 Session targets: `/session/<lp>` stays explicit mounted Session path,
-    // and `/<loose>` stays rooted loose L1 Session workspace path.
+    // and `/<loose>` or Windows `D:/<loose>` stays rooted loose L1 Session workspace path.
     let target;
     if (mountId === SESSION_MOUNT_ID && rawTarget.startsWith("/session/")) {
       target = `/session/${normalizeLogicalPath(rawTarget.slice("/session/".length))}`;
+    } else if (mountId === SESSION_MOUNT_ID && isWinDrive) {
+      target = normalizeLogicalPath(rawTarget);
     } else if (mountId === SESSION_MOUNT_ID && rawTarget.startsWith("/")) {
       target = `/${normalizeLogicalPath(rawTarget.slice(1))}`;
     } else {
@@ -1170,7 +1173,8 @@ export function createMountStore() {
       return isTrustCompatible(trust, f.trust ?? manifest.trust ?? "local-user");
     };
     const isRootedLoosePath = (raw) =>
-      mountId === SESSION_MOUNT_ID && typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("/session/");
+      mountId === SESSION_MOUNT_ID && typeof raw === "string"
+      && ((raw.startsWith("/") && !raw.startsWith("/session/")) || /^[A-Za-z]:\//.test(raw));
     const toSessionLp = (raw) =>
       mountId === SESSION_MOUNT_ID && typeof raw === "string" && raw.startsWith("/session/")
         ? normalizeLogicalPath(raw.slice("/session/".length))
@@ -1977,7 +1981,11 @@ export async function executeDissolve(store, mountId, {
       const resolvedFromNew = normalizeLogicalPath(newDir ? `${newDir}/${relFromOld}` : relFromOld);
       if (resolvedFromNew !== sibNew) {
         const key = normalizeIncludeKey(relFromOld);
-        if (key && !Object.hasOwn(entry.redirects.include, key)) {
+        if (
+          key
+          && !Object.hasOwn(entry.redirects.include, key)
+          && !Object.hasOwn(incomingTopRedirects.include || {}, key)
+        ) {
           entry.redirects.include[key] = { kind: "direct", to: sibNew };
         }
       }
@@ -2093,8 +2101,8 @@ export async function executeDissolve(store, mountId, {
   const clearExistingPathsObj = {};
   for (const [newLp, { oldLp, entry, rawBaseDir }] of dissolvedEntries.entries()) {
     const serialized = fileEntryToJson(entry, newLp, { manifestBase: mount.base || "", rawBaseDir });
-    if (overwrittenKeys.has(newLp)) {
-      const prevExisting = session.manifest.files?.[newLp];
+    const prevExisting = session.manifest.files?.[newLp];
+    if (overwrittenKeys.has(newLp) && prevExisting) {
       // Ensure Rust `patch_existing_file` triggers `replaces_physical` to wipe stale metadata & trust.
       if (serialized.src === undefined && serialized.text === undefined && serialized.member === undefined) {
         serialized.src = oldLp;

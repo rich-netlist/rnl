@@ -49,6 +49,7 @@ import {
   parseManifestViaRust,
   readMountFileText,
   rebuildActiveMount,
+  resolveMountPhysicalKey,
 } from "./manifest-engine.js";
 
 /** Collect current unsaved physical keys and logical paths from open editor buffers. */
@@ -396,15 +397,18 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
           }
           const activeSrcCheck = entrySource(currentSource());
           if (activeSrcCheck?.mountId === mountId && doc) {
+            const candidateMount = { ...mount, manifest: parsed };
+            const candidateRootLp = Object.hasOwn(parsed.files || {}, activeSrcCheck.logicalPath)
+              ? activeSrcCheck.logicalPath
+              : (parsed.entries?.[0] ?? Object.keys(parsed.files || {})[0] ?? activeSrcCheck.logicalPath);
+            const candidateWsRoot = workspacePathOf(candidateMount, candidateRootLp);
+            const candidateTrust = parsed.files?.[candidateRootLp]?.trust ?? parsed.trust ?? mount.manifest?.trust ?? "local-user";
             for (const [pk, info] of dirtyMap.entries()) {
               const ws = sourcePath(doc, { path: info.path }).replace(/^\/?<pool>(?=\/)/, "");
               const lp = logicalPathFromWorkspace(mount, ws);
               if (!lp || affected.includes(lp)) continue;
-              const nextEntry = parsed.files?.[lp];
-              if (nextEntry) {
-                const nextPk = physicalKeyOf(nextEntry, `${mountId}:${lp}`);
-                if (nextPk !== pk) affected.push(lp);
-              }
+              const nextPk = resolveMountPhysicalKey(candidateMount, candidateWsRoot, ws, candidateTrust);
+              if (nextPk !== pk) affected.push(lp);
             }
           }
           if (affected.length > 0) {

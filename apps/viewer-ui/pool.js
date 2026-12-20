@@ -748,7 +748,8 @@ function formatChip(path, name, source = currentSource()) {
   chip.disabled = !formatList().length || (!shown && !auto);
   chip.addEventListener("click", () => formatMenu(chip, path, chosen, auto, source));
   const lazy = !shown && items.some((i) => i.path === path && i.lazy === true);
-  if (!shown && !lazy && !detected.has(path) && shell.detectFormat) {
+  const skipDetect = Boolean(source?.mountId || isIsolatedSource(source));
+  if (!shown && !lazy && !skipDetect && !detected.has(path) && shell.detectFormat) {
     detected.set(path, undefined);
     shell.detectFormat(path).then((format) => { detected.set(path, format ?? null); render(); }, () => detected.delete(path));
   }
@@ -1121,7 +1122,10 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
     tag.title = "Remote (HTTPS) origin — isolated from local disk and PATH";
     append(row, tag);
   }
-  append(row, formatChip(wsPath, pathBasename(logicalPath)));
+  append(row, formatChip(wsPath, pathBasename(logicalPath), {
+    mountId: mount.mountId,
+    trust: entry?.trust ?? mount.manifest?.trust ?? "local-user",
+  }));
 
   if (total > 1 && onReorder) {
     wireDrag(row, {
