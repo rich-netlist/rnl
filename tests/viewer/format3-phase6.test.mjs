@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 import { loadCore } from "../../bindings/runtime-wasm/dist/core.js";
-import { parseManifest } from "../../bindings/runtime-wasm/dist/manifest-api.js";
+import { mergeManifests, parseManifest } from "../../bindings/runtime-wasm/dist/manifest-api.js";
 import { verifyFormat3Reading } from "../../apps/viewer-ui/project-review.js";
 import { API_FEATURES, MAX_OPEN_BYTES } from "../../apps/viewer-ui/viewer-api-contract.js";
 
@@ -127,14 +127,14 @@ test("verifyFormat3Reading accepts identical archive reopen and detects section,
     });
   }, /could not be verified/);
 
-  // Drift 3: Reopening introduces a new error diagnostic (e.g. ambiguity or missing section).
-  const withNewError = sampleOutline({
+  // Drift 3: Reopening produces an error diagnostic (even if pre-existing, incomplete projects are refused).
+  const withError = sampleOutline({
     diagnostics: [{ severity: "error", code: "E123", message: "section ff not found" }],
   });
   assert.throws(() => {
     verifyFormat3Reading({
-      beforeOutline: before,
-      afterOutline: withNewError,
+      beforeOutline: withError,
+      afterOutline: withError,
       beforeNameOf: (f) => f.path,
       afterNameOf: (f) => f.path,
       expectedBindings: bindingsBefore,
@@ -142,7 +142,65 @@ test("verifyFormat3Reading accepts identical archive reopen and detects section,
       mapBeforePath: stripMount,
       mapAfterPath: stripMount,
     });
-  }, /section ff not found/);
+  }, /Cannot export a complete offline project.*section ff not found/);
+
+  // Drift 4: Missing file reported by core (e.g. unchecked `@USE-PACKAGE(path=...)`) is refused.
+  const withMissing = { ...sampleOutline(), missing: ["/mount-2/custom.rnl"] };
+  assert.throws(() => {
+    verifyFormat3Reading({
+      beforeOutline: before,
+      afterOutline: withMissing,
+      beforeNameOf: (f) => f.path,
+      afterNameOf: (f) => f.path,
+      expectedBindings: bindingsBefore,
+      actualBindings: bindingsAfter,
+      mapBeforePath: stripMount,
+      mapAfterPath: stripMount,
+    });
+  }, /missing required file \/mount-2\/custom\.rnl/);
+
+  // Drift 5 (P2-1): Same-file `.lib` section drift `tt` <-> `ff` caught via normalized `includeRedirects`
+  // even when both sections expose identical outline level shapes.
+  assert.throws(() => {
+    verifyFormat3Reading({
+      beforeOutline: before,
+      afterOutline: after,
+      beforeNameOf: (f) => f.path,
+      afterNameOf: (f) => f.path,
+      expectedBindings: bindingsBefore,
+      actualBindings: bindingsAfter,
+      expectedIncludeRedirects: {
+        "/mount-1/top.sp": {
+          "models.lib": { kind: "sections", sections: { tt: { to: "/mount-1/models.lib", section: "ff" } } },
+        },
+      },
+      actualIncludeRedirects: {
+        "/mount-2/top.sp": {
+          "models.lib": { kind: "sections", sections: { tt: { to: "/mount-2/models.lib", section: "tt" } } },
+        },
+      },
+      mapBeforePath: stripMount,
+      mapAfterPath: stripMount,
+    });
+  }, /could not be verified/);
+
+  // Drift 6 (P2-1): Direct `include.section` field drift caught in `levelSignatures`.
+  const beforeWithSec = sampleOutline();
+  beforeWithSec.files[0].includes = [{ line: 2, file: 1, section: "ff" }];
+  const afterWithSec = sampleOutline();
+  afterWithSec.files[0].includes = [{ line: 2, file: 1, section: "tt" }];
+  assert.throws(() => {
+    verifyFormat3Reading({
+      beforeOutline: beforeWithSec,
+      afterOutline: afterWithSec,
+      beforeNameOf: (f) => f.path,
+      afterNameOf: (f) => f.path,
+      expectedBindings: bindingsBefore,
+      actualBindings: bindingsAfter,
+      mapBeforePath: stripMount,
+      mapAfterPath: stripMount,
+    });
+  }, /could not be verified/);
 });
 
 test("Rust manifest parser validates Format 3 archive members strictly as OfflineArchive and blocks local paths in embed manifests", () => {
@@ -211,4 +269,88 @@ test("Viewer API contract advertises manifestObject and retains 64 MiB open limi
   assert.ok(API_FEATURES.includes("manifest"));
   assert.ok(API_FEATURES.includes("manifestObject"));
   assert.equal(MAX_OPEN_BYTES, 64 * 1024 * 1024);
+});
+
+test("Rust session reset + explicit src/member guarantees replaces_physical and safe hidden-path extraction", () => {
+  // 1. Desktop local extraction over an existing session replaces `/old/top.sp` with `/chosen/top.sp` and wipes stale files/metadata.
+  const oldSession = JSON.stringify({
+    format: 3,
+    kind: "session",
+    entries: ["top.sp"],
+    config: { file: "stale.sp" },
+    files: {
+      "top.sp": { src: "top.sp", format: "spectre", label: "Old Label" },
+      "stale.sp": { src: "stale.sp" },
+    },
+  });
+  const resetPatch = JSON.stringify({
+    format: 3,
+    kind: "session",
+    id: null,
+    name: null,
+    entries: [],
+    pool: [],
+    paths: [],
+    redirects: null,
+    order: null,
+    config: null,
+    files: { "top.sp": null, "stale.sp": null },
+  });
+  const extractedLocal = JSON.stringify({
+    format: 3,
+    kind: "session",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { src: "top.sp" },
+      ".packages/custom.rnl": { src: "_dot_packages/custom.rnl" },
+    },
+  });
+  const mergedLocal = mergeManifests(core, [
+    { manifest: oldSession, options: { origin: "local", base: "/old" } },
+    { manifest: resetPatch, options: { origin: "local", base: "/chosen" } },
+    { manifest: extractedLocal, options: { origin: "local", base: "/chosen" } },
+  ]);
+  assert.equal(mergedLocal.files["top.sp"].anchored_source.path, "/chosen/top.sp");
+  assert.equal(mergedLocal.files["top.sp"].format ?? null, null);
+  assert.equal(mergedLocal.files["top.sp"].label ?? null, null);
+  assert.equal(Object.hasOwn(mergedLocal.files, "stale.sp"), false);
+  assert.equal(mergedLocal.files[".packages/custom.rnl"].anchored_source.path, "/chosen/_dot_packages/custom.rnl");
+
+  // 2. Unmapped hidden local `src` is rejected by Rust (proving why pre-write sanitization is required).
+  assert.throws(() => parseManifest(core, JSON.stringify({
+    format: 3,
+    kind: "library",
+    files: { ".packages/custom.rnl": { src: ".packages/custom.rnl" } },
+  }), { origin: "local", base: "/chosen" }), /hidden/i);
+
+  // 3. Web archive with explicit `member` overrides an earlier remote session entry cleanly.
+  const remoteSession = JSON.stringify({
+    format: 3,
+    kind: "session",
+    entries: ["top.sp"],
+    files: { "top.sp": { src: "https://old.example/top.sp" } },
+  });
+  const topText = "* archive top\n.end\n";
+  const webArchive = JSON.stringify({
+    format: 3,
+    kind: "session",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { member: "top.sp", sha256: sha256(topText), size: Buffer.byteLength(topText) },
+    },
+  });
+  const mergedWeb = mergeManifests(core, [
+    { manifest: remoteSession, options: { origin: "remote", base: "https://old.example/manifest.json" } },
+    {
+      manifest: JSON.stringify({
+        format: 3, kind: "session", id: null, name: null, entries: [], pool: [], paths: [],
+        redirects: null, order: null, config: null, files: { "top.sp": null },
+      }),
+      options: { origin: "archive", archiveId: 7 },
+    },
+    { manifest: webArchive, options: { origin: "archive", archiveId: 7 } },
+  ]);
+  assert.equal(mergedWeb.files["top.sp"].trust, "offline-archive");
+  assert.equal(mergedWeb.files["top.sp"].anchored_source.kind, "archive");
+  assert.equal(mergedWeb.files["top.sp"].anchored_source.member, "top.sp");
 });

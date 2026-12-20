@@ -519,6 +519,8 @@ pub async fn project_outline(
     mut workspace: rnl_view::RequestFiles,
     formats: std::collections::BTreeMap<String, String>,
     include_std: Option<bool>,
+    bindings: Option<Vec<rnl_view::RequestBinding>>,
+    leaves: Option<Vec<String>>,
 ) -> Result<tauri::ipc::Response, String> {
     let json = tauri::async_runtime::spawn_blocking(move || {
         if include_std.is_some() {
@@ -530,7 +532,14 @@ pub async fn project_outline(
                 }
             }
         }
-        let outline = archive_outline(&entry, workspace, formats, include_std.unwrap_or(false))?;
+        let outline = archive_outline(
+            &entry,
+            workspace,
+            formats,
+            include_std.unwrap_or(false),
+            bindings.as_deref(),
+            leaves.as_deref(),
+        )?;
         serde_json::to_string(&outline).map_err(|e| e.to_string())
     })
     .await
@@ -543,9 +552,14 @@ fn archive_outline(
     workspace: rnl_view::RequestFiles,
     formats: std::collections::BTreeMap<String, String>,
     include_std: bool,
+    bindings: Option<&[rnl_view::RequestBinding]>,
+    leaves: Option<&[String]>,
 ) -> Result<rnl_view::Outline, String> {
     let mut options = BuildOptions { formats, ..Default::default() };
     options.runtime.include_std = include_std;
+    let (resolved_bindings, resolved_leaves) = resolve_bindings_and_leaves(false, None, bindings, leaves);
+    options.runtime.bindings = resolved_bindings;
+    options.runtime.leaves = resolved_leaves;
     let files = workspace.open(&options.formats);
     rnl_view::outline(entry, &files, &options)
 }
@@ -741,7 +755,7 @@ mod tests {
         let entry = "/project/top.sp";
         let part = "/project/models/cell.inc";
         request.files.insert(entry.into(), FIRST.into());
-        let read = |files| archive_outline(entry, files, Default::default(), true).unwrap();
+        let read = |files| archive_outline(entry, files, Default::default(), true, None, None).unwrap();
         assert!(read(request.clone()).missing.contains(&"/project/cell.inc".to_owned()));
         request.files.insert(part.into(), CELL.into());
         request.pool.push(part.into());
@@ -1032,5 +1046,59 @@ mod tests {
         assert!(!doc.objects.iter().any(|o| o.name == "RDEP_ORIG"));
         assert!(doc.objects.iter().any(|o| o.name == "RALT"));
         assert!(doc.missing.is_empty(), "unexpected missing files: {:?}", doc.missing);
+    }
+
+    #[test]
+    fn archive_outline_forwards_bindings_and_leaves() {
+        let mut files = std::collections::BTreeMap::new();
+        files.insert("/arch/top.sp".into(), "* archive top\nX1 a b dut\nX2 a b leaf_dev\n.end\n".into());
+        files.insert("/arch/dut.sp".into(), "* bound dut\n.subckt amp p q\nRBOUND p q 1k\n.ends\n".into());
+        files.insert(
+            "/arch/pool_competing.sp".into(),
+            "* competing pool\n.subckt dut p q\nRPOOL p q 99k\n.ends\n.subckt leaf_dev p q\nRLEAF p q 88k\n.ends\n"
+                .into(),
+        );
+        let workspace = rnl_view::RequestFiles {
+            files,
+            pool: vec!["/arch/pool_competing.sp".into()],
+            auto_include: true,
+            ..Default::default()
+        };
+        let bindings = vec![rnl_view::RequestBinding {
+            name: "dut".into(),
+            from: Some("/arch/top.sp".into()),
+            entry: "/arch/dut.sp".into(),
+            definition: "amp".into(),
+            symbol: None,
+            label: Some("Primary".into()),
+            candidates: Vec::new(),
+        }];
+        let leaves = vec!["leaf_dev".into()];
+        let workspace_without = workspace.clone();
+        let outline = archive_outline(
+            "/arch/top.sp",
+            workspace,
+            std::collections::BTreeMap::new(),
+            true,
+            Some(&bindings),
+            Some(&leaves),
+        )
+        .expect("archive_outline should succeed");
+        let loaded: Vec<&str> = outline.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(loaded, vec!["top.sp"], "explicit bindings and leaves must suppress Auto Include: {loaded:?}");
+        assert!(
+            outline.diagnostics.iter().all(|d| d.severity != "error"),
+            "unexpected error diagnostics: {:?}",
+            outline.diagnostics
+        );
+        // Control: without bindings and leaves, Auto Include pulls in `pool_competing.sp`.
+        let without =
+            archive_outline("/arch/top.sp", workspace_without, std::collections::BTreeMap::new(), true, None, None)
+                .expect("control archive_outline should succeed");
+        let loaded_without: Vec<&str> = without.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(
+            loaded_without.contains(&"pool_competing.sp"),
+            "control without bindings/leaves should Auto Include pool_competing.sp: {loaded_without:?}"
+        );
     }
 }

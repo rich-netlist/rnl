@@ -801,6 +801,7 @@ test("Consecutive Session manifests merge via Rust engine (null deletion, bad pa
   });
   await expect(page.locator('.lib-mount-file[data-logical-path="obsolete.sp"]')).toHaveCount(0);
   await expect(page.locator('.lib-mount-file[data-logical-path="top.sp"]')).toBeVisible();
+  await waitIdle(page);
 
   // Session bad patch 3: dangling redirect -> error dialog, previous session state preserved!
   await loadManifestJson(page, "s3-bad.json", {

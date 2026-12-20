@@ -575,8 +575,10 @@ export default {
     const workspace = read.buildContext
       ? { ...read.buildContext, files: read.files, pool: read.pool, auto_include: autoInclude }
       : { files: read.files, pool: read.pool, auto_include: autoInclude };
+    const bindings = read.buildContext?.bindings ?? null;
+    const leaves = read.buildContext?.leaves ?? null;
     return invoke("project_outline", {
-      entry: read.entry, workspace, formats: read.formats, includeStd,
+      entry: read.entry, workspace, formats: read.formats, includeStd, bindings, leaves,
     });
   },
   confirmCommentFile: (source, candidate, netlist, format) => {
@@ -644,9 +646,11 @@ export default {
   async projectRoot(picked, manifest) {
     const folder = await invoke("pick_project_folder", { near: picked.path });
     if (!folder) return null;
-    const manifestPaths = Array.isArray(manifest.files)
-      ? manifest.files.map((f) => f.path)
-      : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);
+    const manifestPaths = Array.isArray(manifest.resolvedExtractPaths)
+      ? manifest.resolvedExtractPaths
+      : Array.isArray(manifest.files)
+        ? manifest.files.map((f) => f.path)
+        : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);
     const existing = await invoke("existing_files", { paths: manifestPaths });
     if (existing.length) {
       const shown = existing.slice(0, 5).join(", ") + (existing.length > 5 ? m`, and ${existing.length - 5} more` : "");

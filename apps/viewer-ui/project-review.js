@@ -185,17 +185,31 @@ export function verifyReading(before, after) {
   for (const path of after.keys()) if (!before.has(path) && !replacements.has(path)) changed(path);
 }
 
-/** Snapshot level definitions & section structure per file so `.lib` section drift is detected even within one file. */
+/** Snapshot level definitions, calls, and include/section links per file so `.lib` section drift is detected even within one file. */
 function levelSignatures(outline, nameOf) {
+  const names = (outline.files || []).map((f, i) => nameOf(f, i));
   const byFile = new Map();
-  for (const [i, file] of outline.files.entries()) {
-    const name = nameOf(file, i);
+  for (const [i, file] of (outline.files || []).entries()) {
+    const name = names[i];
     const sigs = (file.levels || []).map((idx) => {
       const lv = outline.levels[idx];
       if (!lv) return null;
-      return JSON.stringify([lv.kind, lv.title, lv.lines ?? null, lv.instances ?? 0, lv.ports ?? []]);
+      const parentLv = lv.parent == null ? null : outline.levels[lv.parent];
+      const parentSig = parentLv ? [parentLv.kind, parentLv.title] : null;
+      const calls = (lv.calls || []).map((c) => [
+        c.master,
+        c.count ?? 0,
+        c.instances ?? [],
+        c.lines ?? [],
+      ]);
+      return JSON.stringify([lv.kind, lv.title, lv.lines ?? null, parentSig, lv.instances ?? 0, lv.ports ?? [], calls]);
     });
-    byFile.set(name, sigs);
+    const includes = (file.includes || []).map((inc) => JSON.stringify([
+      inc.line,
+      names[inc.file] ?? null,
+      inc.section ?? null,
+    ]));
+    byFile.set(name, { levels: sigs, includes });
   }
   return byFile;
 }
@@ -217,10 +231,50 @@ function normalizedBindings(bindings, mapPath) {
   })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
+/** Normalize a BuildContext `include_redirects` map (including `.lib` section targets) onto portable logical paths. */
+function normalizedIncludeRedirects(redirects, mapPath) {
+  const out = [];
+  for (const [scopeKey, rules] of Object.entries(redirects || {})) {
+    const mappedScope = scopeKey ? mapPath(scopeKey) : "";
+    for (const [matchKey, rule] of Object.entries(rules || {})) {
+      if (!rule || typeof rule !== "object") continue;
+      if (rule.kind === "sections" && rule.sections) {
+        const secs = Object.entries(rule.sections)
+          .map(([sec, target]) => [sec, target?.to ? mapPath(target.to) : "", target?.section ?? null])
+          .sort((a, b) => a[0].localeCompare(b[0]));
+        out.push([mappedScope, matchKey, "sections", secs]);
+      } else if (rule.to) {
+        out.push([mappedScope, matchKey, "direct", mapPath(rule.to), rule.section ?? null]);
+      }
+    }
+  }
+  return out.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+/** Normalize a BuildContext `package_redirects` map onto portable logical paths. */
+function normalizedPackageRedirects(redirects, mapPath) {
+  const out = [];
+  for (const [scopeKey, rules] of Object.entries(redirects || {})) {
+    const mappedScope = scopeKey ? mapPath(scopeKey) : "";
+    for (const [pkgKey, rule] of Object.entries(rules || {})) {
+      if (!rule || typeof rule !== "object") continue;
+      if (rule.kind === "versions" && rule.versions) {
+        const vers = Object.entries(rule.versions)
+          .map(([ver, to]) => [ver, to ? mapPath(to) : ""])
+          .sort((a, b) => a[0].localeCompare(b[0]));
+        out.push([mappedScope, pkgKey, "versions", vers]);
+      } else if (rule.to) {
+        out.push([mappedScope, pkgKey, "direct", mapPath(rule.to)]);
+      }
+    }
+  }
+  return out.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
 /**
  * Verify that reopening a Format 3 offline archive in memory preserves every file hash, format,
- * include & subckt link, `.lib` section / level structure, error-free diagnostics, and explicit
- * binding/candidate identities.
+ * include & subckt link, `.lib` section / level structure, completeness (zero missing files or
+ * error diagnostics), redirect rules, and explicit binding/candidate identities.
  */
 export function verifyFormat3Reading({
   beforeOutline,
@@ -229,6 +283,10 @@ export function verifyFormat3Reading({
   afterNameOf,
   expectedBindings = [],
   actualBindings = [],
+  expectedIncludeRedirects = null,
+  actualIncludeRedirects = null,
+  expectedPackageRedirects = null,
+  actualPackageRedirects = null,
   mapBeforePath = (p) => p,
   mapAfterPath = (p) => p,
 }) {
@@ -236,26 +294,46 @@ export function verifyFormat3Reading({
   const after = projectReading(afterOutline, afterNameOf);
   verifyReading(before, after);
 
-  // Verify section / level structure inside each file (catches `.lib` section drift within the same file).
+  // Verify section / level structure and include links inside each file (catches `.lib` section drift within one file).
   const beforeLevels = levelSignatures(beforeOutline, beforeNameOf);
   const afterLevels = levelSignatures(afterOutline, afterNameOf);
-  for (const [name, sigs] of beforeLevels) {
+  for (const [name, sig] of beforeLevels) {
     const reopened = afterLevels.get(name);
-    if (!reopened || reopened.length !== sigs.length || sigs.some((s, k) => reopened[k] !== s)) {
+    if (
+      !reopened
+      || reopened.levels.length !== sig.levels.length
+      || sig.levels.some((s, k) => reopened.levels[k] !== s)
+      || reopened.includes.length !== sig.includes.length
+      || sig.includes.some((s, k) => reopened.includes[k] !== s)
+    ) {
       changed(name);
     }
   }
 
-  // Verify zero new error diagnostics (ambiguity, missing section, package version mismatch, broken binding).
-  const diagKey = (d) => JSON.stringify([d.code ?? null, d.message]);
-  const beforeErrors = new Set(
-    (beforeOutline.diagnostics || []).filter((d) => d.severity === "error").map(diagKey),
-  );
-  const newError = (afterOutline.diagnostics || []).find(
-    (d) => d.severity === "error" && !beforeErrors.has(diagKey(d)),
-  );
-  if (newError) {
-    throw new Error(`Reopening this project produced an error: ${newError.message}`);
+  // Full offline completeness: any missing file (including `@USE-PACKAGE(path=...)` or missing include)
+  // or any error-level diagnostic disqualifies exporting a "complete offline project".
+  if (Array.isArray(afterOutline.missing) && afterOutline.missing.length > 0) {
+    throw new Error(`Cannot export a complete offline project: missing required file ${afterOutline.missing[0]}.`);
+  }
+  const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
+  if (errDiag) {
+    throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
+  }
+
+  // Verify effective include/section and package redirects match when provided.
+  if (expectedIncludeRedirects !== null || actualIncludeRedirects !== null) {
+    const expInc = normalizedIncludeRedirects(expectedIncludeRedirects, mapBeforePath);
+    const actInc = normalizedIncludeRedirects(actualIncludeRedirects, mapAfterPath);
+    if (JSON.stringify(expInc) !== JSON.stringify(actInc)) {
+      throw new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+    }
+  }
+  if (expectedPackageRedirects !== null || actualPackageRedirects !== null) {
+    const expPkg = normalizedPackageRedirects(expectedPackageRedirects, mapBeforePath);
+    const actPkg = normalizedPackageRedirects(actualPackageRedirects, mapAfterPath);
+    if (JSON.stringify(expPkg) !== JSON.stringify(actPkg)) {
+      throw new Error(m("The project dependencies could not be verified. Check the draft and try again. Your edits are still kept."));
+    }
   }
 
   // Verify explicit binding & multi-version candidate identities match exactly.

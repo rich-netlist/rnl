@@ -440,9 +440,11 @@ export async function machineShell(machine) {
       const chosen = await choose({ kind: "folder", start: folderOf(picked.path) || lastDir, title: m("Choose the folder to open the project in"), action: tr("Choose"), purpose: "open-project" });
       if (!chosen) return null;
       const { dir, project } = await api("api/project-folder", { method: "POST", body: { dir: chosen.path } });
-      const manifestPaths = Array.isArray(manifest.files)
-        ? manifest.files.map((f) => f.path)
-        : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);
+      const manifestPaths = Array.isArray(manifest.resolvedExtractPaths)
+        ? manifest.resolvedExtractPaths
+        : Array.isArray(manifest.files)
+          ? manifest.files.map((f) => f.path)
+          : Object.entries(manifest.files || {}).map(([lp, f]) => f?.member ?? lp);
       const { existing } = await api("api/project-existing", { method: "POST", body: { project, paths: manifestPaths } });
       if (existing.length) {
         const shown = existing.slice(0, 5).join(", ") + (existing.length > 5 ? m`, and ${existing.length - 5} more` : "");

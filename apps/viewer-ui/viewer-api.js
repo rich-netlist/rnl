@@ -29,7 +29,15 @@ function validateOpen(message) {
     source = { name: message.name, text: message.text, temporary: true };
   else if (hasUrl && hasManifest) throw new Error("open takes url or manifest, not both.");
   else if (hasUrl) source = sourceFromUrl(message.url);
-  else if (typeof message.manifest === "string") source = sourceFromManifest(message.manifest, { entry: message.entry ?? null });
+  else if (typeof message.manifest === "string") {
+    let parsed;
+    try { parsed = new URL(message.manifest); }
+    catch { throw new Error("manifest URL must be an absolute https:// URL."); }
+    if (parsed.protocol !== "https:") {
+      throw new Error("manifest URL must be an absolute https:// URL.");
+    }
+    source = sourceFromManifest(parsed.href, { entry: message.entry ?? null });
+  }
   else if (hasManifest) {
     const proto = typeof message.manifest === "object" ? Object.getPrototypeOf(message.manifest) : null;
     if (typeof message.manifest !== "object" || Array.isArray(message.manifest) || (proto !== Object.prototype && proto !== null)) {

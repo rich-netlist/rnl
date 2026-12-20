@@ -802,13 +802,9 @@ async function configureEphemeralFormat3Source(source, rawText, { origin, base =
   };
 
   const preloadLps = new Set([entryLp]);
-  // Lazily fetch remote binding targets/symbols on demand via `source.read` only when
-  // the opened entry actually instantiates them; only preload explicit `pool` entries
-  // and zero-cost inline `text` entries upfront.
-  for (const poolWs of compiled.buildContext.pool || []) {
-    const lp = logicalPathFromWorkspace(mount, poolWs);
-    if (lp) preloadLps.add(lp);
-  }
+  // Lazily fetch remote pool, binding targets, and symbols on demand via `source.read`
+  // only when the opened entry actually references them; only preload zero-cost inline
+  // `text` entries upfront so an unused 404 pool entry never breaks an independent entry.
   for (const [lp, meta] of Object.entries(parsed.files || {})) {
     if (meta?.source?.kind === "text") preloadLps.add(lp);
   }
@@ -818,7 +814,7 @@ async function configureEphemeralFormat3Source(source, rawText, { origin, base =
       const text = await readLogical(lp, signal);
       if (typeof text === "string") preloadedFiles[workspacePathOf(mount, lp)] = text;
     } catch (err) {
-      if (lp === entryLp || compiled.buildContext.pool?.includes(workspacePathOf(mount, lp))) throw err;
+      if (lp === entryLp) throw err;
     }
   }
   if (preloadedFiles[entryWs] === undefined) throw new Error(`Could not read ${entryLp}.`);

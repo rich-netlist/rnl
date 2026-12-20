@@ -209,6 +209,26 @@ test("Single-scope Format 3 ZIP export preserves entries, candidates, symbols, p
   await expect(redirDlg).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.viewer.doc.files.map((f) => f.text).join("\n"))).toContain("99k");
 
+  // Also apply a multi-version subckt override promoting PEX (`amp_v2.sp`) ahead of Schematic (`amp_v1.sp`).
+  await page.evaluate(async () => {
+    const { currentSource } = await import("./open.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { rebuildActiveMount } = await import("./manifest-engine.js");
+    const src = currentSource();
+    mountStore.setSubcktOverride(
+      src.mountId,
+      "top.sp",
+      "AMP",
+      { to: "amp_v2.sp", definition: "amp_v2", label: "PEX" },
+      [
+        { to: "amp_v1.sp", definition: "amp_v1", symbol: "amp.rnl", label: "Schematic" },
+        { to: "amp_v2.sp", definition: "amp_v2", label: "PEX" },
+      ],
+    );
+    await rebuildActiveMount({ reload: false });
+  });
+  await waitIdle(page);
+
   // 1. Export WITH session overrides baked in (also capture review screenshot when configured).
   const shot = SHOT_DIR ? path.join(SHOT_DIR, "project-review-overrides.png") : "";
   const zipWithOv = await exportProjectZip(page, { includeOverrides: true, screenshotPath: shot });
@@ -226,8 +246,8 @@ test("Single-scope Format 3 ZIP export preserves entries, candidates, symbols, p
   expect(m1.files["top.sp"].text).toBeUndefined();
   expect(m1.files["top.sp"].redirects.include["dep.inc"]).toBe("dep_override.inc");
   expect(m1.files["top.sp"].redirects.subckt.AMP).toEqual([
-    { to: "amp_v1.sp", definition: "amp_v1", symbol: "amp.rnl", label: "Schematic" },
     { to: "amp_v2.sp", definition: "amp_v2", label: "PEX" },
+    { to: "amp_v1.sp", definition: "amp_v1", symbol: "amp.rnl", label: "Schematic" },
   ]);
   expect(m1.files["top.sp.comment.rnl"].member).toBe("top.sp.comment.rnl");
   expect(contentOf(zipWithOv.files, "amp_v2.sp")).toBe(ampV2);
@@ -236,6 +256,10 @@ test("Single-scope Format 3 ZIP export preserves entries, candidates, symbols, p
   const zipNoOv = await exportProjectZip(page, { includeOverrides: false });
   expect(zipNoOv.manifest.format).toBe(3);
   expect(zipNoOv.manifest.files["top.sp"].redirects?.include).toBeUndefined();
+  expect(zipNoOv.manifest.files["top.sp"].redirects.subckt.AMP).toEqual([
+    { to: "amp_v1.sp", definition: "amp_v1", symbol: "amp.rnl", label: "Schematic" },
+    { to: "amp_v2.sp", definition: "amp_v2", label: "PEX" },
+  ]);
 
   // 3. Reopen ZIP #1 in a fresh offline Viewer page -> strictly `offline-archive`, zero network, 99k & multi-version preserved!
   await page.goto(`${base}/index.html`);
@@ -267,7 +291,7 @@ test("Single-scope Format 3 ZIP export preserves entries, candidates, symbols, p
   expect(reopened.isolated).toBe(true);
   expect(reopened.readonly).toBe(true);
   expect(reopened.entries).toEqual(["top.sp", "alt_top.sp"]);
-  expect(reopened.candidates).toEqual(["Schematic", "PEX"]);
+  expect(reopened.candidates).toEqual(["PEX", "Schematic"]);
   expect(reopened.allText).toContain("99k");
   expect(netHits).toEqual([]);
 });
@@ -525,6 +549,8 @@ test("Embed ?embed=1&manifest=<URL>&entry=...&level=... lazily loads Format 3 wi
     kind: "library",
     id: "embed-f3",
     entries: ["main.sp", "secondary.sp"],
+    // Place `main.sp` in `pool` and serve 404 for it so P1-6 proves remote `pool` is NOT eagerly prefetched.
+    pool: ["main.sp"],
     files: {
       "main.sp": {
         redirects: {
@@ -544,7 +570,7 @@ test("Embed ?embed=1&manifest=<URL>&entry=...&level=... lazily loads Format 3 wi
     const u = route.request().url();
     requested.push(u);
     if (u.endsWith("/manifest.json")) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(manifestObj) });
-    if (u.endsWith("/main.sp")) return route.fulfill({ status: 200, contentType: "text/plain", body: mainSp });
+    if (u.endsWith("/main.sp")) return route.fulfill({ status: 404, contentType: "text/plain", body: "not found" });
     if (u.endsWith("/secondary.sp")) return route.fulfill({ status: 200, contentType: "text/plain", body: secSp });
     if (u.endsWith("/dep.inc")) return route.fulfill({ status: 200, contentType: "text/plain", body: depInc });
     if (u.endsWith("/unused_cand.sp")) return route.fulfill({ status: 200, contentType: "text/plain", body: unusedCand });
@@ -637,6 +663,18 @@ test("Embed postMessage inline Format 3 object supports text + https src, reject
     const err = await waitEmbedMessage(page, "error", errCount);
     expect(err.requestId).toBe(id);
     expect(err.reason).toBe("open-failed");
+  }
+
+  // 2b. Non-HTTPS string `manifest` URLs via postMessage are strictly rejected as invalid (P1-5).
+  for (const { id, manifest } of [
+    { id: "bad-http-str", manifest: "http://example.test/m.json" },
+    { id: "bad-rel-str", manifest: "relative/m.json" },
+  ]) {
+    await postToEmbed(page, { type: "open", requestId: id, manifest });
+    errCount += 1;
+    const err = await waitEmbedMessage(page, "error", errCount);
+    expect(err.requestId).toBe(id);
+    expect(err.reason).toBe("invalid");
   }
 
   // 3. Superseding cancellation: a later inline open cancels an in-flight slow remote fetch!
@@ -739,4 +777,360 @@ test("Embed postMessage inline Format 3 object supports text + https src, reject
     type: "loaded", errors: 0,
   });
   await fullPage.close();
+});
+
+test("Session ZIP open clears prior physical sources/overrides, maps hidden paths safely, and matches real Desktop/Local projectRoot and projectSource paths", async ({ page }) => {
+  const viewerUiShellsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "../../../apps/viewer-ui/shells");
+  for (const fileName of ["desktop.js", "machine.js", "agent-choice.js"]) {
+    const body = fs.readFileSync(path.join(viewerUiShellsDir, fileName), "utf8");
+    await page.route(`**/shells/${fileName}`, (route) => route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body,
+    }));
+  }
+  await openWeb(page);
+
+  const topSp = '* Hidden Pkg Top\n* @RNL { @USE-PACKAGE(custom-pkg 1.0, path=".packages/custom.rnl") #R1 @PLACE(0, 0) }\nR1 a 0 1k\n.end\n';
+  const pkgRnl = '* @RNL { @PACKAGE(custom-pkg 1.0) }\n';
+
+  // 1. Export a Session archive with a hidden logical directory `.packages/custom.rnl`.
+  await loadManifestJson(page, "hidden-session.json", {
+    format: 3,
+    kind: "session",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { text: topSp },
+      ".packages/custom.rnl": { text: pkgRnl },
+    },
+  });
+
+  // Verify `@USE-PACKAGE(path=".packages/custom.rnl")` is locked as required in the review dialog (P1-1).
+  await page.evaluate(() => { window.viewer.command("save-project"); });
+  await page.locator("#write-display").waitFor();
+  const pkgRow = page.locator("dialog.dialog[open] label.project-file", { hasText: ".packages/custom.rnl" });
+  await expect(pkgRow.locator('input[type="checkbox"]')).toBeDisabled();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+
+  const exported = await exportProjectZip(page);
+  expect(exported.manifest.format).toBe(3);
+  expect(exported.manifest.kind).toBe("session");
+  expect(exported.manifest.files[".packages/custom.rnl"].member).toBe(".packages/custom.rnl");
+  const zipBytesB64 = fs.readFileSync(exported.savedPath).toString("base64");
+
+  // 2. Real Desktop `projectRoot` + `projectSource` over a pre-populated Session (`/old/top.sp`, `stale.sp`, stale metadata & override).
+  const desktopCheck = await page.evaluate(async (b64) => {
+    const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const { shell } = await import("./shell.js");
+    const { openProject } = await import("./project.js");
+    const { mountStore, SESSION_MOUNT_ID } = await import("./library-mounts.js");
+    const { mergeManifestsViaRust } = await import("./manifest-engine.js");
+    const { setConfirmLeave } = await import("./open.js");
+
+    // Seed an existing Session with `/old/top.sp`, stale `format`/`label`, `stale.sp`, and an active override.
+    await mountStore.mergeSessionLayer({
+      input: JSON.stringify({
+        format: 3,
+        kind: "session",
+        entries: ["top.sp"],
+        files: {
+          "top.sp": { src: "top.sp", format: "spectre", label: "Old Top" },
+          "stale.sp": { src: "stale.sp" },
+        },
+      }),
+      origin: "local",
+      base: "C:/old-proj",
+      mergeManifests: mergeManifestsViaRust,
+    });
+    mountStore.setIncludeOverride(SESSION_MOUNT_ID, "top.sp", "foo.inc", "stale.sp");
+
+    // Wire real `shells/desktop.js` `projectRoot` & `projectSource` against mocked Tauri IPC calls.
+    const tauriCalls = { existing: null, written: [] };
+    const prevTauri = window.__TAURI__;
+    const prevInternals = window.__TAURI_INTERNALS__;
+    const writtenMap = new Map();
+    window.__TAURI__ = {
+      core: {
+        invoke: async (cmd, payload, opts) => {
+          if (cmd === "pick_project_folder") return "C:/chosen-dir";
+          if (cmd === "existing_files") { tauriCalls.existing = payload.paths; return []; }
+          if (cmd === "write_project_file") {
+            const rel = decodeURIComponent(opts?.headers?.path || "");
+            tauriCalls.written.push(rel);
+            writtenMap.set(`C:/chosen-dir/${rel}`, new TextDecoder().decode(payload));
+            return null;
+          }
+          if (cmd === "read_file" || cmd === "read_text") return writtenMap.get(payload.path) ?? null;
+          return null;
+        },
+      },
+      event: { listen: async () => () => {} },
+    };
+    const desktopMod = await import("./shells/desktop.js");
+    const desktopShell = desktopMod.default;
+    const orig = {
+      platform: shell.platform,
+      pickProject: shell.pickProject,
+      projectRoot: shell.projectRoot,
+      projectSource: shell.projectSource,
+      readFile: shell.readFile,
+    };
+    try {
+      shell.platform = "desktop";
+      shell.pickProject = async () => ({ name: "hidden-session.zip", path: "C:/zips/hidden-session.zip", bytes: raw });
+      shell.projectRoot = (picked, manifest, archive) => desktopShell.projectRoot(picked, manifest, archive);
+      shell.projectSource = async (read, picked) => {
+        const res = await desktopShell.projectSource(read, picked);
+        return {
+          ...res,
+          sourceFor: (diskPath) => ({
+            path: diskPath,
+            name: diskPath.split("/").pop(),
+            open: async () => ({ path: diskPath, text: writtenMap.get(diskPath) ?? "" }),
+            read: async (p) => writtenMap.get(p) ?? null,
+          }),
+        };
+      };
+      shell.readFile = async (p) => new TextEncoder().encode(writtenMap.get(p) ?? "");
+      if (typeof setConfirmLeave === "function") setConfirmLeave(async () => true);
+
+      await openProject();
+      const session = mountStore.getSession();
+      return {
+        existingChecked: tauriCalls.existing,
+        writtenFiles: tauriCalls.written,
+        topAnchored: session.manifest.files["top.sp"]?.anchored_source?.path,
+        topFormat: session.manifest.files["top.sp"]?.format ?? null,
+        topLabel: session.manifest.files["top.sp"]?.label ?? null,
+        hasStale: Object.hasOwn(session.manifest.files, "stale.sp"),
+        pkgAnchored: session.manifest.files[".packages/custom.rnl"]?.anchored_source?.path,
+        hasOverrides: mountStore.hasOverrides(SESSION_MOUNT_ID),
+      };
+    } finally {
+      Object.assign(shell, orig);
+      window.__TAURI__ = prevTauri;
+      window.__TAURI_INTERNALS__ = prevInternals;
+    }
+  }, zipBytesB64);
+
+  // P0-2 + P1-4: preflight overwrite check paths match actual written non-hidden disk paths 100%!
+  expect(desktopCheck.existingChecked).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
+  expect(desktopCheck.writtenFiles).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
+  // P0-1: extracted session points to C:/chosen-dir (NOT C:/old-proj), stale files/metadata/overrides wiped!
+  expect(desktopCheck.topAnchored).toBe("C:/chosen-dir/top.sp");
+  expect(desktopCheck.topFormat).toBeNull();
+  expect(desktopCheck.topLabel).toBeNull();
+  expect(desktopCheck.hasStale).toBe(false);
+  expect(desktopCheck.pkgAnchored).toBe("C:/chosen-dir/_dot_packages/custom.rnl");
+  expect(desktopCheck.hasOverrides).toBe(false);
+
+  // 3. Real Local `shells/machine.js` `projectRoot` + `projectSource` end-to-end extraction parity check!
+  const localCheck = await page.evaluate(async (b64) => {
+    const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const { machineShell } = await import("./shells/machine.js");
+    const { shell } = await import("./shell.js");
+    const { openProject } = await import("./project.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { setConfirmLeave } = await import("./open.js");
+
+    const calls = { existing: null, written: [] };
+    const diskFiles = new Map();
+    const machine = await machineShell({
+      api: async (route, opts) => {
+        if (route === "api/session") return { initial: [], home: "/local", settings: {}, paths: [] };
+        if (route === "api/public-packages") return { dirs: [], packages: [] };
+        if (route === "api/project-folder") return { dir: "/local/extracted", project: "p1" };
+        if (route === "api/project-existing") {
+          calls.existing = opts?.body?.paths ?? [];
+          return { existing: [] };
+        }
+        if (route.startsWith("api/project-file?")) {
+          const params = new URLSearchParams(route.slice("api/project-file?".length));
+          const rel = params.get("path");
+          calls.written.push(rel);
+          diskFiles.set(`/local/extracted/${rel}`, opts.bytes);
+          return { ok: true };
+        }
+        return {};
+      },
+      file: async (p) => {
+        const bytes = diskFiles.get(p);
+        return bytes ? { status: 200, path: p, bytes } : { status: 404, why: "not found" };
+      },
+      choose: async () => ({ path: "/local/extracted" }),
+    });
+
+    const orig = {
+      platform: shell.platform,
+      pickProject: shell.pickProject,
+      projectRoot: shell.projectRoot,
+      projectSource: shell.projectSource,
+      readFile: shell.readFile,
+    };
+    try {
+      shell.platform = "desktop";
+      shell.pickProject = async () => ({ name: "hidden-session.zip", path: "/local/zips/hidden-session.zip", bytes: raw });
+      shell.projectRoot = (picked, manifest, archive) => machine.projectRoot(picked, manifest, archive);
+      shell.projectSource = (read, picked) => machine.projectSource(read, picked);
+      shell.readFile = async (p) => diskFiles.get(p);
+      if (typeof setConfirmLeave === "function") setConfirmLeave(async () => true);
+
+      await openProject();
+      const session = mountStore.getSession();
+      return {
+        existingChecked: calls.existing,
+        writtenFiles: calls.written,
+        topAnchored: session.manifest.files["top.sp"]?.anchored_source?.path,
+        pkgAnchored: session.manifest.files[".packages/custom.rnl"]?.anchored_source?.path,
+      };
+    } finally {
+      Object.assign(shell, orig);
+    }
+  }, zipBytesB64);
+  expect(localCheck.existingChecked).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
+  expect(localCheck.writtenFiles).toEqual(["top.sp", "_dot_packages/custom.rnl"]);
+  expect(localCheck.topAnchored).toBe("/local/extracted/top.sp");
+  expect(localCheck.pkgAnchored).toBe("/local/extracted/_dot_packages/custom.rnl");
+
+  // 4. Web opening a `kind: "session"` archive that OMITS `member` over an existing remote Session MUST switch to `offline-archive` (P0-1).
+  await openWeb(page);
+  const remoteNetHits = [];
+  await page.route("https://old.example/**", (route) => {
+    remoteNetHits.push(route.request().url());
+    return route.abort("failed");
+  });
+  const webSessionRes = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { openProject } = await import("./project.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { mergeManifestsViaRust } = await import("./manifest-engine.js");
+    const { libraryZip } = await import("./zip.js");
+    const { currentSource } = await import("./open.js");
+
+    // Seed Session with remote `top.sp` pointing to https://old.example/top.sp.
+    await mountStore.mergeSessionLayer({
+      input: JSON.stringify({
+        format: 3,
+        kind: "session",
+        entries: ["top.sp"],
+        files: { "top.sp": { src: "https://old.example/top.sp" } },
+      }),
+      origin: "remote",
+      base: "https://old.example/manifest.json",
+      mergeManifests: mergeManifestsViaRust,
+    });
+
+    // Build a valid Format 3 archive ZIP whose JSON intentionally omits `member` on `top.sp`.
+    const topText = "* Web Archive Over Remote\nR1 a 0 5k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
+    const bytes = new TextEncoder().encode(topText);
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    const manifest = {
+      format: 3,
+      kind: "session",
+      entries: ["top.sp"],
+      files: { "top.sp": { sha256: digest, size: bytes.byteLength } },
+    };
+    const blob = await libraryZip([
+      { path: "rnl-project.json", read: () => JSON.stringify(manifest) },
+      { path: "top.sp", read: () => topText },
+    ], { named: true });
+    const zipBytes = new Uint8Array(await blob.arrayBuffer());
+    const origPick = shell.pickProject;
+    try {
+      shell.pickProject = async () => ({ name: "omit-member.zip", bytes: zipBytes });
+      await openProject();
+      const session = mountStore.getSession();
+      const src = currentSource();
+      return {
+        anchoredKind: session.manifest.files["top.sp"]?.anchored_source?.kind,
+        trust: src?.trust,
+        text: window.viewer.doc?.files?.[0]?.text,
+      };
+    } finally {
+      shell.pickProject = origPick;
+    }
+  });
+  expect(webSessionRes.anchoredKind).toBe("archive");
+  expect(webSessionRes.trust).toBe("offline-archive");
+  expect(webSessionRes.text).toContain("Web Archive Over Remote");
+  expect(remoteNetHits).toEqual([]);
+});
+
+test("Full offline guard blocks secondary-entry missing includes and already-broken circuits, and F1 external manifest stays Format 1 despite background F3 Session", async ({ page }) => {
+  await openWeb(page);
+
+  // 1. Multi-entry library: unchecking `alt_dep.inc` (used ONLY by secondary entry `alt_top.sp`) MUST block export (P1-1).
+  await loadManifestJson(page, "multi-entry-guard.json", {
+    format: 3,
+    kind: "library",
+    id: "multi-guard",
+    entries: ["top.sp", "alt_top.sp"],
+    files: {
+      "top.sp": { text: "* Primary\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" },
+      "alt_top.sp": { text: '* Secondary\n.include "alt_dep.inc"\nR2 a 0 2k\n* @RNL { #R2 @PLACE(0, 0) }\n.end\n' },
+      "alt_dep.inc": { text: "* Alt dep\nRalt a 0 3k\n" },
+    },
+  }, { waitForDoc: false });
+  const chooser = page.locator("dialog.dialog[open]");
+  await expect(chooser).toBeVisible();
+  await chooser.getByRole("option", { name: /top\.sp/ }).first().click();
+  await chooser.getByRole("button", { name: "Open", exact: true }).click();
+  await waitIdle(page);
+
+  await page.evaluate(() => { window.viewer.command("save-project"); });
+  await page.locator("#write-display").waitFor();
+  const altDepBox = page.locator("dialog.dialog[open] label.project-file", { hasText: "alt_dep.inc" }).locator('input[type="checkbox"]');
+  await expect(altDepBox).toBeEnabled();
+  await altDepBox.uncheck();
+  await page.getByRole("dialog").getByRole("button", { name: "Download", exact: true }).click();
+  const secAlert = page.locator(".project-conflict[role='alert']");
+  await expect(secAlert).toBeVisible();
+  await expect(secAlert).toContainText("Cannot export a complete offline project");
+  await expect(secAlert).toContainText("alt_top.sp");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // 2. Pre-existing broken include on active entry MUST refuse claiming complete offline export (P1-1).
+  await loadManifestJson(page, "broken-lib.json", {
+    format: 3,
+    kind: "library",
+    id: "broken-lib",
+    entries: ["broken.sp"],
+    files: {
+      "broken.sp": { text: '* Broken\n.include "nonexistent.inc"\nR1 a 0 1k\n.end\n' },
+    },
+  });
+  await page.evaluate(() => { window.viewer.command("save-project"); });
+  await page.locator("#write-display").waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Download", exact: true }).click();
+  const brokenAlert = page.locator(".project-conflict[role='alert']");
+  await expect(brokenAlert).toBeVisible();
+  await expect(brokenAlert).toContainText("Cannot export a complete offline project");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // 3. With a background Format 3 Session mounted, opening a Format 1 external manifest MUST still export Format 1 cleanly (P1-2).
+  await loadManifestJson(page, "bg-session.json", {
+    format: 3,
+    kind: "session",
+    entries: ["bg_session.sp"],
+    files: { "bg_session.sp": { text: "* Background F3\nRb a 0 1k\n.end\n" } },
+  });
+  const f1Top = "* F1 External Top\nRf1 a 0 4k\n* @RNL { #Rf1 @PLACE(0, 0) }\n.end\n";
+  await page.route("https://example.test/f1-ext/**", (route) => {
+    const u = route.request().url();
+    if (u.endsWith("/top.sp")) return route.fulfill({ status: 200, contentType: "text/plain", body: f1Top });
+    return route.fulfill({ status: 404, body: "missing" });
+  });
+  await loadManifestJson(page, "f1-ext.json", {
+    format: 1,
+    id: "f1-ext",
+    base: "https://example.test/f1-ext/",
+    entry: "top.sp",
+    files: [{ path: "top.sp", sha256: sha256Hex(f1Top), size: Buffer.byteLength(f1Top) }],
+    pool: [],
+  });
+  const f1Zip = await exportProjectZip(page);
+  expect(f1Zip.manifest.format).toBe(1);
+  expect(f1Zip.manifest.files.map((f) => f.path)).toEqual(["f1-ext/top.sp"]);
+  expect(f1Zip.manifest.files.some((f) => f.path.includes("bg_session"))).toBe(false);
 });
