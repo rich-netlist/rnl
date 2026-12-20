@@ -145,7 +145,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     table.className = "dissolve-table";
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const label of [m("Library Path"), m("Target in Session"), m("Origin")]) {
+    for (const label of [m("Library Path"), m("Target in Session"), m("Source")]) {
       const th = document.createElement("th");
       setText(th, label);
       hr.append(th);

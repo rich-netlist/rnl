@@ -52,6 +52,7 @@ let mountSubscribed = false;
 export const isLibraryChanging = () => changing;
 let scanVersion = 0;
 const expanded = new Map([["files", true], ["manifests", true]]); // session only; never written to settings
+const expandedRules = new Set(); // open state of per-mount `<details class="lib-rules-summary">` across re-renders
 let scanned = new Map();
 let libraryErrors = [];
 const refreshPaths = new Set();
@@ -262,6 +263,27 @@ function renderDetailsCard() {
   const card = $("library-details");
   if (!card) return;
   let info = inspected;
+  if (info?.mountId) {
+    const mount = mountStore.getMount(info.mountId);
+    if (!mount) {
+      inspected = null;
+      info = null;
+    } else if (info.kind === "mount-library") {
+      info = {
+        ...info,
+        title: mountDisplayName(mount, locale()),
+        logicalPath: mount.activeEntry || m("(library root)"),
+        physicalPath: mount.base || mount.name || m("(in memory)"),
+      };
+    } else if (info.kind === "mount-file") {
+      const entry = mount.manifest?.files?.[info.logicalPath];
+      info = {
+        ...info,
+        scope: mount.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount, locale()),
+        physicalPath: entry ? physicalDisplayOf(entry) : info.physicalPath,
+      };
+    }
+  }
   if (!info) {
     const src = currentSource();
     const rootSrc = src?.entrySource ?? src;
@@ -272,9 +294,10 @@ function renderDetailsCard() {
         const entry = mount.manifest.files[lp];
         const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(rootSrc.mountId));
         info = {
+          kind: "mount-file",
           mountId: rootSrc.mountId,
           title: entry.label || pathBasename(lp),
-          scope: rootSrc.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount),
+          scope: rootSrc.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount, locale()),
           trust: entry.trust || mount.manifest.trust || "local-user",
           logicalPath: lp,
           physicalPath: physicalDisplayOf(entry),
@@ -1102,9 +1125,10 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
   const open = button(label, (e) => {
     const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(mount.mountId));
     inspected = {
+      kind: "mount-file",
       mountId: mount.mountId,
       title: entry?.label || pathBasename(logicalPath),
-      scope: mount.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount),
+      scope: mount.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount, locale()),
       trust: entry?.trust || mount.manifest.trust || "local-user",
       logicalPath,
       physicalPath: physicalDisplayOf(entry),
@@ -1176,7 +1200,8 @@ async function removeMountedLibrary(mountId) {
   } else {
     mountStore.unmountLibrary(mountId);
   }
-  if (inspected?.mountId === mountId || inspected?.scope === mountDisplayName(mount)) inspected = null;
+  expandedRules.delete(mountId);
+  if (inspected?.mountId === mountId) inspected = null;
   render();
   return true;
 }
@@ -1185,8 +1210,7 @@ async function removeMountedLibrary(mountId) {
 function mountedLibraryGroup(mount, libIndex, totalLibs) {
   const key = `mount:${mount.mountId}`;
   if (!expanded.has(key)) expanded.set(key, true);
-  const lang = uiLanguages().find((l) => l.code === locale())?.lang || "en";
-  const title = mountDisplayName(mount, lang);
+  const title = mountDisplayName(mount, locale());
   const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(mount.mountId));
   const orderedFiles = mountStore.getOrderedFiles(mount.mountId);
   const rootSrc = currentSource()?.entrySource ?? currentSource();
@@ -1251,7 +1275,10 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
         action: "dissolve-library",
         run: () => void openDissolveDialog(mount.mountId, {
           existingSessionPaths: items.filter((i) => !i.builtin && !unitOf(i.source)).map((i) => i.path.replace(/^\//, "")),
-          onCommitted: () => render(),
+          onCommitted: () => {
+            expandedRules.delete(mount.mountId);
+            render();
+          },
         }),
       },
       {
@@ -1281,8 +1308,9 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
   // Clicking/focusing header updates details card with library-level info.
   head.addEventListener("click", () => {
     inspected = {
+      kind: "mount-library",
       mountId: mount.mountId,
-      title,
+      title: mountDisplayName(mount, locale()),
       scope: m`Library (${mount.mountId})`,
       trust: mount.manifest.trust || "local-user",
       logicalPath: mount.activeEntry || m("(library root)"),
@@ -1317,6 +1345,11 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
   if (rules.pathCount > 0 || rules.redirectCount > 0 || rules.hasConfig) {
     const details = document.createElement("details");
     details.className = "lib-rules-summary";
+    details.open = expandedRules.has(mount.mountId);
+    details.addEventListener("toggle", () => {
+      if (details.open) expandedRules.add(mount.mountId);
+      else expandedRules.delete(mount.mountId);
+    });
     const summary = document.createElement("summary");
     const summaryParts = [];
     if (rules.pathCount) summaryParts.push(countPaths(rules.pathCount));
@@ -1341,16 +1374,22 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
       const li = document.createElement("li");
       const targetRef = `${r.target}${r.definition ? `#${r.definition}` : ""}`;
       const baseRule = `${r.kind} [${r.scope}]: ${r.match} → ${targetRef}`;
+      const extra = r.candidatesCount ? r.candidatesCount - 1 : 0;
+      const isOverride = r.sourceKind === "override";
       let lineText = baseRule;
-      if (r.candidatesCount && r.sourceKind === "override") {
-        lineText = m`${baseRule} (+${r.candidatesCount - 1} versions) [session override]`;
-      } else if (r.candidatesCount) {
-        lineText = m`${baseRule} (+${r.candidatesCount - 1} versions)`;
-      } else if (r.sourceKind === "override") {
+      if (extra === 1 && isOverride) {
+        lineText = m`${baseRule} (+1 version) [session override]`;
+      } else if (extra > 1 && isOverride) {
+        lineText = m`${baseRule} (+${extra} versions) [session override]`;
+      } else if (extra === 1) {
+        lineText = m`${baseRule} (+1 version)`;
+      } else if (extra > 1) {
+        lineText = m`${baseRule} (+${extra} versions)`;
+      } else if (isOverride) {
         lineText = m`${baseRule} [session override]`;
       }
       setText(li, lineText);
-      if (r.sourceKind === "override") li.classList.add("is-override");
+      if (isOverride) li.classList.add("is-override");
       ruleList.append(li);
     }
     details.append(ruleList);

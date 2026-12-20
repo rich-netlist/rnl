@@ -4,7 +4,7 @@
 // invariant directly against the Rust rnl-manifest engine.
 
 import { effectiveRulesVersion } from "./file-results.js";
-import { tr } from "./i18n.js";
+import { locale, m, tr, uiLanguages } from "./i18n.js";
 import { verifyIntegrity as verifyRawBytesIntegrity } from "./result-cache.js";
 
 export const SESSION_MOUNT_ID = "session";
@@ -158,25 +158,50 @@ export function physicalDisplayOf(entry) {
   const src = entry?.anchored_source;
   if (!src || typeof src !== "object") {
     if (entry?.source?.kind === "src") return entry.source.value;
-    if (entry?.source?.kind === "text") return "(inline text)";
+    if (entry?.source?.kind === "text") return String(m("(inline text)"));
     if (entry?.source?.kind === "member") return `archive:${entry.source.member}`;
-    return "(default)";
+    return String(m("(default)"));
   }
   switch (src.kind) {
     case "local": return src.path;
     case "remote": return src.url;
     case "archive": return `archive#${src.archive_id ?? 0}:${src.member}`;
-    case "inline": return `(inline text, ${src.sha256 ? src.sha256.slice(0, 12) : "in memory"})`;
+    case "inline":
+      return src.sha256
+        ? String(m`(inline text, ${src.sha256.slice(0, 12)})`)
+        : String(m("(inline text, in memory)"));
     case "builtin": return src.path;
-    default: return "(unknown)";
+    default: return String(m("(unknown)"));
   }
 }
 
 /** Extract a localized string from a Rust `LocalizedText` (`string` or `{ en, zh, ... }`). */
-export function localizedText(value, lang = "en") {
+export function localizedText(value, lang = locale()) {
   if (typeof value === "string") return value;
   if (value && typeof value === "object") {
-    if (lang && typeof value[lang] === "string" && value[lang]) return value[lang];
+    const candidates = [];
+    if (typeof lang === "string" && lang) {
+      candidates.push(lang);
+      const mapped = uiLanguages().find((l) => l.code === lang)?.lang;
+      if (mapped && !candidates.includes(mapped)) candidates.push(mapped);
+      const lower = lang.toLowerCase();
+      if (!candidates.includes(lower)) candidates.push(lower);
+      const primary = lower.split("-")[0];
+      if (primary && primary !== "zh" && !candidates.includes(primary)) candidates.push(primary);
+      if (lower === "zh-cn" || lower === "zh-sg") {
+        if (!candidates.includes("zh")) candidates.push("zh");
+      } else if (lower.startsWith("zh-")) {
+        for (const tag of ["zh-hant", "zh-tw", "zh-hk", "zh"]) {
+          if (!candidates.includes(tag)) candidates.push(tag);
+        }
+      }
+    }
+    const keys = Object.keys(value);
+    for (const cand of candidates) {
+      if (typeof value[cand] === "string" && value[cand]) return value[cand];
+      const ci = keys.find((k) => k.toLowerCase() === cand.toLowerCase());
+      if (ci && typeof value[ci] === "string" && value[ci]) return value[ci];
+    }
     if (typeof value.en === "string" && value.en) return value.en;
     for (const v of Object.values(value)) if (typeof v === "string" && v) return v;
   }
@@ -184,7 +209,7 @@ export function localizedText(value, lang = "en") {
 }
 
 /** Display title for a mounted library header. */
-export function mountDisplayName(mount, lang = "en") {
+export function mountDisplayName(mount, lang = locale()) {
   if (!mount) return "";
   const title = localizedText(mount.manifest?.name, lang);
   if (title) return title;

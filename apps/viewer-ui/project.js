@@ -340,6 +340,12 @@ async function readRawFromHandle(handle, diskPath) {
   return null;
 }
 
+function offlineExportError(message) {
+  const err = new Error(String(message));
+  err.offlineExportError = true;
+  return err;
+}
+
 /** Create a single raw-byte reader for one file inside a Format 3 mount with strict offline remote guard. */
 function mountEntryByteReader(mount, lp, entry, editedText, docText) {
   const wsPath = workspacePathOf(mount, lp);
@@ -393,8 +399,8 @@ function mountEntryByteReader(mount, lp, entry, editedText, docText) {
               } catch { /* fall through to fetch or offline rejection */ }
             }
             if (shell.networkOffline === true || (shell.platform === "desktop" && !isNetworkAllowed())) {
-              throw new Error(
-                `Cannot export a complete offline project: remote file "${lp}" has not been downloaded and is unavailable offline.`,
+              throw offlineExportError(
+                m`Cannot export a complete offline project: remote file "${lp}" has not been downloaded and is unavailable offline.`,
               );
             }
             const got = fetchRemote
@@ -406,18 +412,18 @@ function mountEntryByteReader(mount, lp, entry, editedText, docText) {
                 ? encoder.encode(got)
                 : null;
             if (!rawBytes) {
-              throw new Error(
-                `Cannot export a complete offline project: remote file "${lp}" could not be retrieved offline.`,
+              throw offlineExportError(
+                m`Cannot export a complete offline project: remote file "${lp}" could not be retrieved offline.`,
               );
             }
             return { bytes: rawBytes };
           },
         });
       } catch (err) {
+        if (err?.offlineExportError) throw err;
         const detail = err instanceof Error ? err.message : String(err);
-        if (detail.includes("Cannot export a complete offline project")) throw err;
-        throw new Error(
-          `Cannot export a complete offline project: remote file "${lp}" (${url}) is unavailable offline (${detail}).`,
+        throw offlineExportError(
+          m`Cannot export a complete offline project: remote file "${lp}" (${url}) is unavailable offline (${detail}).`,
         );
       }
       await verifyIntegrity(res.bytes, entry.sha256, entry.size, lp);
@@ -1146,11 +1152,15 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
     const checkOutlineComplete = (entryLabel, outlineObj, buildCtx) => {
       const errDiag = (outlineObj.diagnostics || []).find((d) => d.severity === "error");
       if (errDiag) {
-        throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" failed verification (${errDiag.message}).`);
+        throw offlineExportError(
+          m`Cannot export a complete offline project: entry "${entryLabel}" failed verification (${errDiag.message}).`,
+        );
       }
       const missing = unexplainedOutlineMissing(outlineObj, buildCtx);
       if (missing.length > 0) {
-        throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" is missing required file "${mapAfterPath(missing[0])}".`);
+        throw offlineExportError(
+          m`Cannot export a complete offline project: entry "${entryLabel}" is missing required file "${mapAfterPath(missing[0])}".`,
+        );
       }
     };
 

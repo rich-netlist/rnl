@@ -1189,5 +1189,19 @@
   "This file is not in the current snapshot. Push the manifest again with --entry {0}": "Ce fichier ne figure pas dans l’instantané actuel. Renvoyez le manifeste avec --entry {0}",
   "Library State": "État de la bibliothèque",
   "Load Library": "Charger une bibliothèque",
-  "Set Redirect": "Définir une redirection"
+  "Set Redirect": "Définir une redirection",
+  "(inline text, {0})": "(texte en ligne, {0})",
+  "(inline text)": "(texte en ligne)",
+  "(default)": "(par défaut)",
+  "(inline text, in memory)": "(texte en ligne, en mémoire)",
+  "(unknown)": "(inconnu)",
+  "{0} (+1 version) [session override]": "{0} (+1 version) [surcharge de session]",
+  "{0} (+1 version)": "{0} (+1 version)",
+  "Cannot export a complete offline project: {0}": "Impossible d’exporter un projet hors ligne complet : {0}",
+  "Cannot export a complete offline project: missing required file \"{0}\".": "Impossible d’exporter un projet hors ligne complet : le fichier requis « {0} » est manquant.",
+  "Cannot export a complete offline project: remote file \"{0}\" has not been downloaded and is unavailable offline.": "Impossible d’exporter un projet hors ligne complet : le fichier distant « {0} » n’a pas été téléchargé et n’est pas disponible hors ligne.",
+  "Cannot export a complete offline project: remote file \"{0}\" could not be retrieved offline.": "Impossible d’exporter un projet hors ligne complet : le fichier distant « {0} » n’a pas pu être récupéré hors ligne.",
+  "Cannot export a complete offline project: remote file \"{0}\" ({1}) is unavailable offline ({2}).": "Impossible d’exporter un projet hors ligne complet : le fichier distant « {0} » ({1}) n’est pas disponible hors ligne ({2}).",
+  "Cannot export a complete offline project: entry \"{0}\" failed verification ({1}).": "Impossible d’exporter un projet hors ligne complet : la vérification de l’entrée « {0} » a échoué ({1}).",
+  "Cannot export a complete offline project: entry \"{0}\" is missing required file \"{1}\".": "Impossible d’exporter un projet hors ligne complet : le fichier requis « {1} » manque pour l’entrée « {0} »."
 }

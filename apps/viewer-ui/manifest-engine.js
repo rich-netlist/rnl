@@ -3,7 +3,7 @@
 // loads manifest files lazily through the unified ResultCache with TrustOrigin & integrity enforcement,
 // and drives mount lifecycle, config 3-part handling, and live rebuilds on overrides/edits/PATH changes.
 
-import { m } from "./i18n.js";
+import { locale, m } from "./i18n.js";
 import { isCommentFile } from "./comment-names.js";
 import { choose, inform } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
@@ -1013,7 +1013,7 @@ export async function chooseMountEntry(mount, forcePrompt = false) {
     : Object.keys(mount.manifest?.files || {});
   if (!entries.length) return null;
   if (!forcePrompt && entries.length === 1) return entries[0];
-  const title = mountDisplayName(mount);
+  const title = mountDisplayName(mount, locale());
   const picked = await choose({
     title: m("Choose Entry"),
     text: m`${title} offers ${entries.length} entries to open.`,

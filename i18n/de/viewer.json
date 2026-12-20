@@ -1189,5 +1189,19 @@
   "This file is not in the current snapshot. Push the manifest again with --entry {0}": "Diese Datei ist nicht im aktuellen Schnappschuss enthalten. Übertragen Sie das Manifest erneut mit --entry {0}",
   "Library State": "Bibliotheksstatus",
   "Load Library": "Bibliothek laden",
-  "Set Redirect": "Umleitung festlegen"
+  "Set Redirect": "Umleitung festlegen",
+  "(inline text, {0})": "(Inline-Text, {0})",
+  "(inline text)": "(Inline-Text)",
+  "(default)": "(Standard)",
+  "(inline text, in memory)": "(Inline-Text, im Speicher)",
+  "(unknown)": "(unbekannt)",
+  "{0} (+1 version) [session override]": "{0} (+1 Version) [Sitzungsüberschreibung]",
+  "{0} (+1 version)": "{0} (+1 Version)",
+  "Cannot export a complete offline project: {0}": "Vollständiges Offline-Projekt kann nicht exportiert werden: {0}",
+  "Cannot export a complete offline project: missing required file \"{0}\".": "Vollständiges Offline-Projekt kann nicht exportiert werden: Erforderliche Datei „{0}“ fehlt.",
+  "Cannot export a complete offline project: remote file \"{0}\" has not been downloaded and is unavailable offline.": "Vollständiges Offline-Projekt kann nicht exportiert werden: Die Remote-Datei „{0}“ wurde noch nicht heruntergeladen und ist offline nicht verfügbar.",
+  "Cannot export a complete offline project: remote file \"{0}\" could not be retrieved offline.": "Vollständiges Offline-Projekt kann nicht exportiert werden: Die Remote-Datei „{0}“ konnte offline nicht abgerufen werden.",
+  "Cannot export a complete offline project: remote file \"{0}\" ({1}) is unavailable offline ({2}).": "Vollständiges Offline-Projekt kann nicht exportiert werden: Die Remote-Datei „{0}“ ({1}) ist offline nicht verfügbar ({2}).",
+  "Cannot export a complete offline project: entry \"{0}\" failed verification ({1}).": "Vollständiges Offline-Projekt kann nicht exportiert werden: Die Überprüfung des Eintrags „{0}“ ist fehlgeschlagen ({1}).",
+  "Cannot export a complete offline project: entry \"{0}\" is missing required file \"{1}\".": "Vollständiges Offline-Projekt kann nicht exportiert werden: Dem Eintrag „{0}“ fehlt die erforderliche Datei „{1}“."
 }

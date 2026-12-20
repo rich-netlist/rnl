@@ -1189,5 +1189,19 @@
   "This file is not in the current snapshot. Push the manifest again with --entry {0}": "此文件不在当前快照中。请使用 --entry {0} 重新推送清单。",
   "Library State": "资源库状态",
   "Load Library": "加载资源库",
-  "Set Redirect": "设置重定向"
+  "Set Redirect": "设置重定向",
+  "(inline text, {0})": "（内联文本，{0}）",
+  "(inline text)": "（内联文本）",
+  "(default)": "（默认）",
+  "(inline text, in memory)": "（内联文本，内存中）",
+  "(unknown)": "（未知）",
+  "{0} (+1 version) [session override]": "{0}（另含 1 个版本）[会话覆盖]",
+  "{0} (+1 version)": "{0}（另含 1 个版本）",
+  "Cannot export a complete offline project: {0}": "无法导出完整的离线工程：{0}",
+  "Cannot export a complete offline project: missing required file \"{0}\".": "无法导出完整的离线工程：缺少必需文件“{0}”。",
+  "Cannot export a complete offline project: remote file \"{0}\" has not been downloaded and is unavailable offline.": "无法导出完整的离线工程：远程文件“{0}”尚未下载，离线状态下不可用。",
+  "Cannot export a complete offline project: remote file \"{0}\" could not be retrieved offline.": "无法导出完整的离线工程：无法在离线状态下获取远程文件“{0}”。",
+  "Cannot export a complete offline project: remote file \"{0}\" ({1}) is unavailable offline ({2}).": "无法导出完整的离线工程：远程文件“{0}”（{1}）在离线状态下不可用（{2}）。",
+  "Cannot export a complete offline project: entry \"{0}\" failed verification ({1}).": "无法导出完整的离线工程：入口“{0}”未通过校验（{1}）。",
+  "Cannot export a complete offline project: entry \"{0}\" is missing required file \"{1}\".": "无法导出完整的离线工程：入口“{0}”缺少必需文件“{1}”。"
 }

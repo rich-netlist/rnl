@@ -1189,5 +1189,19 @@
   "This file is not in the current snapshot. Push the manifest again with --entry {0}": "Este archivo no está en la instantánea actual. Vuelve a enviar el manifiesto con --entry {0}",
   "Library State": "Estado de la biblioteca",
   "Load Library": "Cargar biblioteca",
-  "Set Redirect": "Establecer redirección"
+  "Set Redirect": "Establecer redirección",
+  "(inline text, {0})": "(texto en línea, {0})",
+  "(inline text)": "(texto en línea)",
+  "(default)": "(predeterminado)",
+  "(inline text, in memory)": "(texto en línea, en memoria)",
+  "(unknown)": "(desconocido)",
+  "{0} (+1 version) [session override]": "{0} (+1 versión) [sustitución de sesión]",
+  "{0} (+1 version)": "{0} (+1 versión)",
+  "Cannot export a complete offline project: {0}": "No se puede exportar un proyecto completo sin conexión: {0}",
+  "Cannot export a complete offline project: missing required file \"{0}\".": "No se puede exportar un proyecto completo sin conexión: falta el archivo obligatorio «{0}».",
+  "Cannot export a complete offline project: remote file \"{0}\" has not been downloaded and is unavailable offline.": "No se puede exportar un proyecto completo sin conexión: el archivo remoto «{0}» no se ha descargado y no está disponible sin conexión.",
+  "Cannot export a complete offline project: remote file \"{0}\" could not be retrieved offline.": "No se puede exportar un proyecto completo sin conexión: no se pudo recuperar sin conexión el archivo remoto «{0}».",
+  "Cannot export a complete offline project: remote file \"{0}\" ({1}) is unavailable offline ({2}).": "No se puede exportar un proyecto completo sin conexión: el archivo remoto «{0}» ({1}) no está disponible sin conexión ({2}).",
+  "Cannot export a complete offline project: entry \"{0}\" failed verification ({1}).": "No se puede exportar un proyecto completo sin conexión: falló la verificación de la entrada «{0}» ({1}).",
+  "Cannot export a complete offline project: entry \"{0}\" is missing required file \"{1}\".": "No se puede exportar un proyecto completo sin conexión: a la entrada «{0}» le falta el archivo obligatorio «{1}»."
 }

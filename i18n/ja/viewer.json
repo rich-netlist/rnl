@@ -1189,5 +1189,19 @@
   "This file is not in the current snapshot. Push the manifest again with --entry {0}": "このファイルは現在のスナップショットに含まれていません。--entry {0} を指定してマニフェストを再プッシュしてください。",
   "Library State": "ライブラリの状態",
   "Load Library": "ライブラリを読み込む",
-  "Set Redirect": "リダイレクトを設定"
+  "Set Redirect": "リダイレクトを設定",
+  "(inline text, {0})": "（インラインテキスト、{0}）",
+  "(inline text)": "（インラインテキスト）",
+  "(default)": "（既定）",
+  "(inline text, in memory)": "（インラインテキスト、メモリ内）",
+  "(unknown)": "（不明）",
+  "{0} (+1 version) [session override]": "{0}（+1 バージョン）［セッションオーバーライド］",
+  "{0} (+1 version)": "{0}（+1 バージョン）",
+  "Cannot export a complete offline project: {0}": "完全なオフラインプロジェクトをエクスポートできません: {0}",
+  "Cannot export a complete offline project: missing required file \"{0}\".": "完全なオフラインプロジェクトをエクスポートできません: 必要なファイル「{0}」が見つかりません。",
+  "Cannot export a complete offline project: remote file \"{0}\" has not been downloaded and is unavailable offline.": "完全なオフラインプロジェクトをエクスポートできません: リモートファイル「{0}」はダウンロードされておらず、オフラインでは利用できません。",
+  "Cannot export a complete offline project: remote file \"{0}\" could not be retrieved offline.": "完全なオフラインプロジェクトをエクスポートできません: リモートファイル「{0}」をオフラインで取得できませんでした。",
+  "Cannot export a complete offline project: remote file \"{0}\" ({1}) is unavailable offline ({2}).": "完全なオフラインプロジェクトをエクスポートできません: リモートファイル「{0}」（{1}）はオフラインでは利用できません（{2}）。",
+  "Cannot export a complete offline project: entry \"{0}\" failed verification ({1}).": "完全なオフラインプロジェクトをエクスポートできません: エントリ「{0}」の検証に失敗しました（{1}）。",
+  "Cannot export a complete offline project: entry \"{0}\" is missing required file \"{1}\".": "完全なオフラインプロジェクトをエクスポートできません: エントリ「{0}」に必要なファイル「{1}」がありません。"
 }
