@@ -1746,3 +1746,37 @@ test("a complete manifest keeps pending comments through an offline reload", asy
     await bridge.stop();
   }
 });
+
+test("a panel manifest still writes a sidecar after redirect and removal rebuilds", async ({ page }) => {
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const root = "/panel/" + "c".repeat(64);
+    const entry = root + "/top.sp";
+    const files = { "top.sp": simpleNetlist, "part.inc": "* part\n", "unused.inc": "* unused\n" };
+    const response = await bridge.enqueue({
+      op: "push", entry, commentFile: entry + ".comment.rnl",
+      files: Object.entries(files).map(([lp, text]) => ({ path: root + "/" + lp, text, encoding: "utf-8", baseHash: sha256(text) })),
+      manifest: { root, entry: "top.sp", partial: false, index: {
+        format: 3, entries: ["top.sp"], files: { "top.sp": {}, "part.inc": {}, "unused.inc": {} },
+      } },
+    });
+    expect(response).toMatchObject({ ok: true });
+    const mountId = await page.evaluate(() => window.rnlViewer.state().library.libraries[0].mountId);
+    for (const [command, args] of [
+      ["set-redirect", { mountId, logicalPath: "top.sp", kind: "include", match: "part", to: "part.inc" }],
+      ["library-remove", { mountId, logicalPath: "unused.inc" }],
+    ]) {
+      expect(await bridge.enqueue({ op: "exec", command, args })).toMatchObject({ ok: true });
+      await expect.poll(() => page.evaluate(async () => (await import("./comment-files.js")).commentTarget()?.path)).toBe(entry + ".comment.rnl");
+    }
+    await page.locator("#minimal-comment-pen").click();
+    await dispatchStroke(page, [[2, 2], [4, 3.5], [7, 3.5], [9, 2]]);
+    await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    const pull = await bridge.enqueue({ op: "pull", keep: true });
+    expect(pull.result.files).toMatchObject([{ path: entry + ".comment.rnl", created: true, text: expect.stringContaining("@LINE") }]);
+  } finally {
+    await bridge.stop();
+  }
+});

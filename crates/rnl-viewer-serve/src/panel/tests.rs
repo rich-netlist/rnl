@@ -36,6 +36,36 @@ fn a_panel_uses_explicit_inputs_and_the_same_command_arguments_as_control() {
 }
 
 #[test]
+fn partial_manifest_finds_packages_in_version_directories_without_recursion() {
+    let (_guard, dir) = test_dir("panel-version");
+    let path = dir.join("design.json");
+    std::fs::create_dir_all(dir.join("pkg/1.0")).unwrap();
+    let manifest = serde_json::json!({"format":3,"paths":["pkg"],"files":{
+        "top.sp":{"text":"* top\n* @RNL(type=\"header\") { @VERSION(\"0.4\"); @USE-PACKAGE(name=\"device\") }\n.end\n"},
+        "pkg/1.0/device.rnl":{"text":"* package\n"}, "pkg/other/device.rnl":{"text":"* unrelated\n"}
+    }});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let (_, _, files, _) = super::files::collect_manifest(&path, Some("top.sp")).unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(serde_json::to_value(&files).unwrap()[1]["path"].as_str().unwrap().ends_with("/pkg/1.0/device.rnl"));
+}
+
+#[test]
+fn partial_manifest_finds_includes_in_search_subfolders() {
+    let (_guard, dir) = test_dir("panel-recursive");
+    let path = dir.join("design.json");
+    std::fs::create_dir_all(dir.join("models/tt")).unwrap();
+    let manifest = serde_json::json!({"format":3,"paths":[{"path":"models","subfolders":true}],"files":{
+        "top.sp":{"text":"* top\n.include leaf.inc\n.end\n"},
+        "models/tt/leaf.inc":{"text":"* leaf\n"}, "models2/tt/leaf.inc":{"text":"* unrelated\n"}
+    }});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let (_, _, files, _) = super::files::collect_manifest(&path, Some("top.sp")).unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(serde_json::to_value(&files).unwrap()[1]["path"].as_str().unwrap().ends_with("/models/tt/leaf.inc"));
+}
+
+#[test]
 fn partial_manifest_resolves_explicit_netlist_formats_and_package_paths() {
     let (_guard, dir) = test_dir("panel-packages");
     let path = dir.join("design.json");

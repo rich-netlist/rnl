@@ -207,7 +207,11 @@ impl Provider for ManifestFiles<'_> {
             let start = candidates.len();
             for key in self.manifest.files.keys() {
                 let Some(rest) = key.strip_prefix(&prefix) else { continue };
-                if (dir.subfolders || !rest.contains('/')) && rest.to_ascii_lowercase().ends_with(".rnl") {
+                let in_scope = dir.subfolders
+                    || rest.split_once('/').is_none_or(|(version, file)| {
+                        rnl_runtime::source::version_directory(version) && !file.contains('/')
+                    });
+                if in_scope && rest.to_ascii_lowercase().ends_with(".rnl") {
                     candidates.push(format!("/{key}"));
                 }
             }
@@ -218,10 +222,27 @@ impl Provider for ManifestFiles<'_> {
     }
 
     fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
-        rnl_manifest::effective_paths(self.manifest, from.trim_start_matches('/'), rnl_manifest::PathUsage::Include)
-            .into_iter()
-            .map(|p| format!("/{}/{name}", p.path))
-            .collect()
+        let mut candidates = Vec::new();
+        for dir in
+            rnl_manifest::effective_paths(self.manifest, from.trim_start_matches('/'), rnl_manifest::PathUsage::Include)
+        {
+            let prefix = match dir.path.trim_matches('/') {
+                "" | "." => String::new(),
+                path => format!("{path}/"),
+            };
+            candidates.push(format!("/{prefix}{name}"));
+            if dir.subfolders {
+                for key in self.manifest.files.keys() {
+                    if key.starts_with(&prefix) && key.rsplit('/').next() == Some(name) {
+                        let path = format!("/{key}");
+                        if !candidates.contains(&path) {
+                            candidates.push(path);
+                        }
+                    }
+                }
+            }
+        }
+        candidates
     }
 }
 

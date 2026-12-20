@@ -192,12 +192,17 @@ async function loadLibrary({ path, url, manifest, mode = "auto", entry, applyCon
   return done({ mountId: mount.mountId, opened, logicalPath: lp ?? null });
 }
 
+async function rebuildLibrary() {
+  if (shell.panel && shell.rebuildActiveMount) return shell.rebuildActiveMount();
+  return (await import("./manifest-engine.js")).rebuildActiveMount();
+}
+
 async function removeLibrary({ mountId, logicalPath }) {
   const mount = mountStore.getMount(mountId);
   if (!mount || (logicalPath !== undefined && !Object.hasOwn(mount.manifest.files, logicalPath))) {
     return failure("not-found", "Unknown library or file.");
   }
-  const { parseManifestViaRust, mergeManifestsViaRust, rebuildActiveMount } = await import("./manifest-engine.js");
+  const { parseManifestViaRust, mergeManifestsViaRust } = await import("./manifest-engine.js");
   const remove = async () => {
     if (logicalPath !== undefined) {
       await mountStore.removeLogicalFile(mountId, logicalPath, { parseManifest: parseManifestViaRust, mergeManifests: mergeManifestsViaRust });
@@ -213,7 +218,7 @@ async function removeLibrary({ mountId, logicalPath }) {
     if (!await closeDocument({ beforeClose: remove })) return failure("cancelled", "Removal cancelled.");
   } else {
     await remove();
-    if (active?.mountId === mountId) await rebuildActiveMount();
+    if (active?.mountId === mountId) await rebuildLibrary();
   }
   return done();
 }
@@ -232,7 +237,7 @@ async function setRedirect({ mountId, logicalPath, kind, match, to, clear, defin
   else if (kind === "package") mountStore.setPackageOverride(...args, to);
   else mountStore.setSubcktOverride(...args, { to, definition });
   if ((currentSource()?.entrySource ?? currentSource())?.mountId === mountId) {
-    await (await import("./manifest-engine.js")).rebuildActiveMount();
+    await rebuildLibrary();
   }
   return done();
 }

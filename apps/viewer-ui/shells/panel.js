@@ -10,9 +10,9 @@ import { decodeText } from "../core/client.js";
 import { mountStore } from "../library-mounts.js";
 import { modal } from "../dialog.js";
 import { refreshEditing } from "../editor.js";
-import { markSaved } from "../edits.js";
+import { changes, markSaved } from "../edits.js";
 import { languageFor, locale, m, setAttr, setLanguage, setText } from "../i18n.js";
-import { currentSource } from "../open.js";
+import { currentSource, openSource } from "../open.js";
 import {
   applyPanelSetting,
   applyPullAck,
@@ -38,7 +38,7 @@ import {
   warmServiceWorker,
 } from "../panel-protocol.js";
 import { restoreIncludeStd } from "../standard-package.js";
-import { current, doc } from "../state.js";
+import { bindings, current, doc } from "../state.js";
 import { load, save } from "../util.js";
 import { entrySource } from "../visit-source.js";
 
@@ -1372,6 +1372,18 @@ export default {
   },
   onOpen(handler) {
     openHandler = handler;
+  },
+  async rebuildActiveMount() {
+    const { createMountSource, rebuildActiveMount } = await import("../manifest-engine.js");
+    const active = entrySource(currentSource());
+    if (!pushedMount || active?.mountId !== pushedMount) return rebuildActiveMount();
+    // Only a pushed mount owns the panel's editable, in-memory sidecars.
+    const source = await createMountSource(pushedMount, active.logicalPath);
+    const bound = doc && bindings.get(doc);
+    return openSource(panelSource(source, source.path), true, changes(true), false, null, null, true, {
+      oneLine: true, keepDirty: true,
+      ...(bound ? { bound, bind: { subckt: bound.subckt, params: bound.given } } : {}),
+    });
   },
   sourceForPath(source, path) {
     if (pushedMount && source.mountId === pushedMount && workspaceFiles.has(path)) return panelSource(source, path);
