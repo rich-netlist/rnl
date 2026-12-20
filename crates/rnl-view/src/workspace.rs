@@ -20,7 +20,7 @@ use serde::Deserialize;
 use crate::LibraryIndex;
 
 /// One search path entry in a build or solve request (`file_paths` or `scope_paths`).
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Deserialize, serde::Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct RequestPathEntry {
     /// Directory path to search.
     pub path: String,
@@ -125,6 +125,10 @@ pub struct RequestFiles {
     /// The texts by path, the entry's among them.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// Paths whose explicit rnl format also registers a package. Omitted means all such paths,
+    /// empty means none. Normal package searches in the pool and directories are independent.
+    #[serde(default)]
+    pub registered_packages: Option<Vec<String>>,
     /// The paths, among those of `files`, of the Library's files: searched first, for packages by
     /// name and for bare includes, and indexed for Auto Include.
     #[serde(default)]
@@ -181,13 +185,39 @@ impl RequestFiles {
     }
 
     /// [`RequestFiles::open`] with the index a frontend keeps from one build to the next, brought up to
-    /// date with the pool: only the files that are new to it, or whose format changed, are read.
+    /// date with the pool and resolution rules. Unsaved library edits apply to this reading only.
     pub fn open_kept(self, formats: &BTreeMap<String, String>, index: &mut LibraryIndex) -> Opened {
-        self.open_with(formats, Some(index))
+        if self.library_edits.is_empty() {
+            return self.open_with(formats, Some(index));
+        }
+        // The supplied files already contain the edits. Even a full reload under new rules
+        // must leave both the retained definitions and their rules fingerprint untouched.
+        let mut draft = self.auto_include.then(|| index.clone());
+        self.open_with(formats, draft.as_mut())
+    }
+
+    fn rules_fingerprint(&self) -> crate::library::Fingerprint {
+        let rules = (
+            &self.library_prefix,
+            &self.pool,
+            &self.package_dirs,
+            &self.search_paths,
+            &self.registered_packages,
+            &self.base_dirs,
+            &self.file_paths,
+            &self.scope_paths,
+            &self.include_redirects,
+            &self.package_redirects,
+            &self.catalog,
+        );
+        crate::library::fingerprint(&serde_json::to_string(&rules).expect("workspace rules have string keys"))
     }
 
     #[inline(never)]
     fn open_with(self, formats: &BTreeMap<String, String>, kept: Option<&mut LibraryIndex>) -> Opened {
+        // Only a retained index can have entries built under different rules. Formats already
+        // have dependency-aware invalidation and unsaved edits apply to a copy below.
+        let rules = kept.as_ref().map(|_| self.rules_fingerprint());
         let files: BTreeMap<String, String> = self.files.into_iter().map(|(p, t)| (normalize(&p), t)).collect();
         let pool: Vec<String> = self.pool.iter().map(|p| normalize(p)).collect();
         let prefix = self.library_prefix;
@@ -259,6 +289,7 @@ impl RequestFiles {
         let mem = MemoryProvider { files, package_dirs: self.package_dirs, search_paths: self.search_paths };
         let inner = Box::new(ContextProvider {
             files: mem,
+            registered_packages: self.registered_packages.map(|paths| paths.iter().map(|p| normalize(p)).collect()),
             pool,
             base_dirs,
             file_paths,
@@ -276,8 +307,9 @@ impl RequestFiles {
             // the index reads the pool by the paths without the prefix, as the formats set for them name them
             let canonical: Vec<String> =
                 to_index.iter().map(|p| p.strip_prefix(&prefix).unwrap_or(p).to_string()).collect();
-            let named = Prefixed { files: inner.as_ref(), prefix: &prefix };
-            let read = FilePool { files: &named, paths: &canonical };
+            // The workspace already searches the pool after file-specific paths. Index roots
+            // also include catalog and PATH entries, which must not become extra pool members.
+            let read = Prefixed { files: inner.as_ref(), prefix: &prefix };
             let set =
                 formats.iter().map(|(p, f)| (p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string(), f.clone()));
             index.set_formats(set.collect());
@@ -286,7 +318,7 @@ impl RequestFiles {
                 .map(|(p, defs)| (p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string(), defs.clone()))
                 .collect();
             index.set_catalog(index_catalog);
-            index.update(&canonical, &read, false);
+            index.update_with_rules(&canonical, &read, false, rules);
             // with Auto Include off nothing reads the index: the edits are not applied to a copy of it
             self.auto_include.then(|| {
                 let edits = self.library_edits.iter().map(|(p, t)| (normalize(p), t.clone())).collect();
@@ -301,6 +333,7 @@ impl RequestFiles {
 }
 
 struct ContextProvider {
+    registered_packages: Option<HashSet<String>>,
     files: MemoryProvider,
     pool: Vec<String>,
     base_dirs: BTreeMap<String, String>,
@@ -355,6 +388,9 @@ impl ContextProvider {
 }
 
 impl Provider for ContextProvider {
+    fn registers_package(&self, path: &str) -> bool {
+        self.registered_packages.as_ref().is_none_or(|paths| paths.contains(&normalize(path)))
+    }
     fn read(&self, path: &str) -> Option<String> {
         self.files.read(path)
     }
@@ -731,6 +767,60 @@ mod tests {
         let mut kept = LibraryIndex::default();
         assert!(workspace(false).open_kept(&none, &mut kept).auto_include().is_none());
         assert_eq!(kept.candidates("cell", false).len(), 1);
+    }
+
+    #[test]
+    fn an_edited_workspace_never_updates_the_retained_index() {
+        let formats = BTreeMap::new();
+        let mut kept = LibraryIndex::default();
+        workspace(true).open_kept(&formats, &mut kept);
+        for auto_include in [false, true] {
+            let mut draft = workspace(auto_include);
+            draft.search_paths.push("/models".into());
+            let text = CELL.replace("cell", "edited");
+            draft.files.insert("/<pool>/lib/cell.inc".into(), text.clone());
+            draft.library_edits.insert("/lib/cell.inc".into(), text);
+            let opened = draft.open_kept(&formats, &mut kept);
+            assert_eq!(opened.auto_include().map(|i| i.candidates("edited", false).len()), auto_include.then_some(1));
+            assert_eq!(kept.candidates("cell", false).len(), 1);
+            assert!(kept.candidates("edited", false).is_empty());
+        }
+    }
+
+    #[test]
+    fn indexed_includes_follow_the_same_file_pool_and_scope_order_as_direct_reads() {
+        let root = "/index/lib.sp";
+        let includes =
+            |dir: &str| RequestPathEntry { path: dir.into(), for_usages: vec![PathUsage::Include], subfolders: false };
+        let mut request = RequestFiles {
+            files: BTreeMap::from([
+                (root.into(), "* library\n.include part.inc\n".into()),
+                ("/local/part.inc".into(), CELL.into()),
+                ("/pool/part.inc".into(), CELL.replace("cell", "pooled")),
+                ("/scope/part.inc".into(), CELL.replace("cell", "scoped")),
+            ]),
+            pool: vec![root.into(), "/pool/part.inc".into()],
+            file_paths: BTreeMap::from([(root.into(), vec![includes("/local")])]),
+            scope_paths: vec![includes("/scope")],
+            auto_include: true,
+            ..Default::default()
+        };
+        let mut index = LibraryIndex::default();
+        for (name, expected) in
+            [("cell", "/local/part.inc"), ("pooled", "/pool/part.inc"), ("scoped", "/scope/part.inc")]
+        {
+            let opened = request.clone().open_kept(&BTreeMap::new(), &mut index);
+            let doc = crate::build(root, &opened, &crate::BuildOptions::default()).unwrap();
+            assert!(doc.levels.iter().any(|level| level.title == name));
+            let found = opened.auto_include().unwrap().definitions(root);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].name, name);
+            assert_eq!(found[0].file, expected);
+            if request.file_paths.is_empty() {
+                request.pool.truncate(1);
+            }
+            request.file_paths.clear();
+        }
     }
 
     #[test]

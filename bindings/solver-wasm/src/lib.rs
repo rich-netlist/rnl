@@ -53,32 +53,9 @@ pub struct SolveRequest {
     /// leave it out, to check `solver_config` alone.
     #[serde(default)]
     pub entry: Option<String>,
-    /// The texts of the workspace by path, the entry's among them. Two paths that are one file,
-    /// such as `a/b.sp` and `a\b.sp`, are an error. The answer names each file written by the
-    /// path it has here.
-    #[serde(default)]
-    pub files: BTreeMap<String, String>,
-    /// The directories, among the paths of `files`, whose packages are found by name (16.2), in
-    /// order: in each, `NAME.rnl` first.
-    #[serde(default)]
-    pub package_dirs: Vec<String>,
-    /// The directories, among the paths of `files`, searched in order for a bare include name that
-    /// is not beside the file that includes it: `DIR/NAME` in each.
-    #[serde(default)]
-    pub search_paths: Vec<String>,
-    /// The paths, among those of `files`, of the Library's files: searched first, for packages by
-    /// name and for bare includes, and indexed for Auto Include.
-    #[serde(default)]
-    pub pool: Vec<String>,
-    /// A subcircuit that no file read defines is taken from the pool's files that define it.
-    #[serde(default)]
-    pub auto_include: bool,
-    /// The start of the pool's paths that the index leaves out, as in a build request.
-    #[serde(default)]
-    pub library_prefix: String,
-    /// Texts applied over the pool's files that the index reads, as in a build request.
-    #[serde(default)]
-    pub library_edits: BTreeMap<String, String>,
+    /// The same flat workspace fields are used for builds, edits and solves.
+    #[serde(flatten)]
+    pub context: Box<rnl_view::BuildContext>,
     /// "spice" or "spectre", instead of guessing from the entry.
     pub dialect: Option<String>,
     /// The format set for files, by path as in `files`.
@@ -182,17 +159,8 @@ impl Clock for Now<'_> {
 /// and each normal path with the path of the request; an error when two paths of the request are
 /// one file.
 fn workspace(request: &mut SolveRequest) -> Result<(rnl_view::Opened, BTreeMap<String, String>), String> {
-    let asked = rnl_solve::preview::request_paths(request.files.keys())?;
-    let workspace = rnl_view::RequestFiles {
-        files: std::mem::take(&mut request.files),
-        pool: std::mem::take(&mut request.pool),
-        package_dirs: std::mem::take(&mut request.package_dirs),
-        search_paths: std::mem::take(&mut request.search_paths),
-        auto_include: request.auto_include,
-        library_prefix: std::mem::take(&mut request.library_prefix),
-        library_edits: std::mem::take(&mut request.library_edits),
-        ..Default::default()
-    };
+    let asked = rnl_solve::preview::request_paths(request.context.files.keys())?;
+    let workspace = std::mem::take(&mut request.context);
     Ok((workspace.open(&request.formats), asked))
 }
 

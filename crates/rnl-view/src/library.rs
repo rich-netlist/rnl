@@ -19,6 +19,8 @@ struct Entry {
 
 #[derive(Clone, Default)]
 pub struct LibraryIndex {
+    /// Resolution rules used for both the roots and their imported definitions.
+    rules: Option<Fingerprint>,
     entries: BTreeMap<String, Arc<Entry>>,
     // Standalone readings of the physical definition files reached through library roots.
     // These are import targets, not additional library roots or a second source of candidates.
@@ -107,6 +109,20 @@ impl LibraryIndex {
     /// Only new files are read normally. Reload reads every file, packages included. Failed reads
     /// remove stale definitions and are reported to the caller; subsequent updates may retry them.
     pub fn update(&mut self, paths: &[String], files: &dyn Provider, reload: bool) -> Vec<String> {
+        self.update_with_rules(paths, files, reload, None)
+    }
+
+    pub(crate) fn update_with_rules(
+        &mut self,
+        paths: &[String],
+        files: &dyn Provider,
+        reload: bool,
+        rules: Option<Fingerprint>,
+    ) -> Vec<String> {
+        // A standalone library update has no workspace rules. Switching in either direction
+        // must also refresh imports, even when all root paths and formats are unchanged.
+        let reload = reload || self.rules != rules;
+        self.rules = rules;
         self.drop_reformatted(files);
         let paths: HashSet<_> = paths.iter().map(|p| normalize(p)).collect();
         let count = self.entries.len();

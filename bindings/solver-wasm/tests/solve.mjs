@@ -11,10 +11,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSolver } from "../js/solver.js";
+import { checkLibraryRules } from "../../runtime-wasm/tests/library-rules.mjs";
 
 const [wasm, rnl] = process.argv.slice(2);
 assert.ok(wasm, "usage: node solve.mjs RNL_SOLVER_WASM [RNL]");
 const solver = await loadSolver(readFileSync(wasm), { now: () => 0 });
+
+checkLibraryRules((request) => solver.solve({ ...request, solver_config: 'limit="seed"' }).document);
 
 const source = `* wasm
 * @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(lines_weights=[1, 4]) }
@@ -62,6 +65,19 @@ const fromPackageDir = solver.solve({
 });
 assert.deepEqual([...fromPackageDir.copy.read].sort(), [request.entry, model]);
 assert.equal(fromPackageDir.report.one_file, false);
+
+// The solver must read the same redirected bytes as the build, even when the original exists.
+const redirected = {
+  ...request,
+  files: {
+    [request.entry]: source.replace("R1 in", ".include model.inc\nR1 in"),
+    "/w/model.inc": "* unselected\n",
+    "/lib/model.inc": "* selected\n",
+  },
+  include_redirects: { [request.entry]: { "model.inc": { kind: "direct", to: "/lib/model.inc" } } },
+  registered_packages: [],
+};
+assert.deepEqual([...solver.solve(redirected).copy.read].sort(), ["/lib/model.inc", request.entry]);
 
 // the record just written, spaced again
 const respaced = solver.solve(

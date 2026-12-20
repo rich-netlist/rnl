@@ -71,12 +71,26 @@ export interface OverlayOptions {
   style?: OverlayStyle;
 }
 
-/** What to build: the workspace and how. Fields the core does not know are ignored. */
-export interface Request {
-  /** Opt-in SVG overlays. Level.usages[].frame and Level.currents always give geometry. */
-  overlays?: OverlayOptions;
-  /** The path of the file to open, as the frontend names it, such as `/w/top.sp`. */
+export interface BindingTarget {
   entry: string;
+  definition: string;
+  symbol?: string;
+  label?: string;
+}
+
+export interface SearchPath {
+  path: string;
+  subfolders?: boolean;
+  for?: ("include" | "package" | "autoInclude")[];
+}
+
+/** Missing section preserves it, null drops it, a string replaces it. */
+export interface IncludeTarget { to: string; section?: string | null }
+export type IncludeRule = ({ kind: "direct" } & IncludeTarget) | { kind: "sections"; sections: Record<string, IncludeTarget> };
+export type PackageRule = { kind: "direct"; to: string } | { kind: "versions"; versions: Record<string, string> };
+
+/** Flat fields shared by a build, a workspace edit and a solve. */
+export interface BuildContext {
   /** The texts of the workspace by path, the entry's among them. */
   files?: Record<string, string>;
   /** The directories, among the paths of `files`, whose packages are found by name (16.2), in order, after `pool`: in each, `NAME.rnl` first. */
@@ -91,6 +105,42 @@ export interface Request {
   library_prefix?: string;
   /** Applied overrides, by canonical library path. */
   library_edits?: Record<string, string>;
+  /**
+   * Omitted: every explicit rnl format registers a package (legacy behavior).
+   * []: formats select parsers only. Otherwise only listed paths with format rnl
+   * register extra packages. Pool and directory searches are independent.
+   */
+  registered_packages?: string[];
+  base_dirs?: Record<string, string>;
+  file_paths?: Record<string, SearchPath[]>;
+  scope_paths?: SearchPath[];
+  /** Rules keyed by referring path, then by include key or package name. */
+  include_redirects?: Record<string, Record<string, IncludeRule>>;
+  package_redirects?: Record<string, Record<string, PackageRule>>;
+  /** With an entry, definition hints keyed by logical file path. */
+  catalog?: Record<string, string[]>;
+  /**
+   * The names the instances of the build's own files name, bound to subcircuits of other files,
+   * read for their ports alone: a library read in place, one unit at a time. Instances that name
+   * `name` take the ports of `definition` as the file `entry`, a path among `files`, defines it,
+   * and give `Child.bound`. A binding comes before a definition of the same name in the files
+   * read, and Auto Include does not look for a bound name. Use `from` to scope the binding to
+   * one file and `candidates` for ordered alternatives to the primary target.
+   */
+  bindings?: (BindingTarget & { name: string; from?: string; candidates?: BindingTarget[] })[];
+  /**
+   * The subcircuit names meant to stay outside a library read in place: an instance of one that
+   * no file defines is drawn as a box, with no hint of a missing include. Empty when not given.
+   */
+  leaves?: string[];
+}
+
+/** What to build: the workspace and how. Fields the core does not know are ignored. */
+export interface Request extends BuildContext {
+  /** Opt-in SVG overlays. Level.usages[].frame and Level.currents always give geometry. */
+  overlays?: OverlayOptions;
+  /** The path of the file to open, as the frontend names it, such as `/w/top.sp`. */
+  entry: string;
   /** The format of the entry, instead of guessing it from the entry. */
   dialect?: "spice" | "spectre" | "rnl" | "text";
   /**
@@ -142,20 +192,6 @@ export interface Request {
    * parameters, is a warning.
    */
   bind?: { subckt: string; params?: Record<string, string> };
-  /**
-   * The names the instances of the build's own files name, bound to subcircuits of other files,
-   * read for their ports alone: a library read in place, one unit at a time. Instances that name
-   * `name` take the ports of `definition` as the file `entry`, a path among `files`, defines it,
-   * and give `Child.bound`. A binding comes before a definition of the same name in the files
-   * read, and Auto Include does not look for a bound name. `symbol` is not read yet. Empty when
-   * not given.
-   */
-  bindings?: { name: string; entry: string; definition: string; symbol?: string }[];
-  /**
-   * The subcircuit names meant to stay outside a library read in place: an instance of one that
-   * no file defines is drawn as a box, with no hint of a missing include. Empty when not given.
-   */
-  leaves?: string[];
   /**
    * Let a record of the solver whose circuit has changed take effect all the same, with no hint;
    * the language reading is that it takes no effect (17). False when not given.
@@ -475,7 +511,7 @@ export interface Written {
  * What to replace: the records of one level of a netlist that has records already, in the file that
  * holds the level. The netlist is read from `entry` among `files`, as a build reads it.
  */
-export interface ReplaceRecordsRequest {
+export interface ReplaceRecordsRequest extends BuildContext {
   replace_records: {
     /** The title of the level: a subcircuit name or, for a file level, the name of its file. */
     level: string;
@@ -488,12 +524,6 @@ export interface ReplaceRecordsRequest {
   };
   /** The path of the main file of the netlist, as the frontend names it, such as `/w/top.sp`. */
   entry: string;
-  /** The texts of the workspace by path, the entry's among them. */
-  files?: Record<string, string>;
-  /** Explicit temporary files, searched before package directories. */
-  pool?: string[];
-  package_dirs?: string[];
-  search_paths?: string[];
   /** The format of the entry, instead of guessing it from the entry. */
   dialect?: "spice" | "spectre";
   /** The format set for files, by path as in `files`. */
@@ -613,7 +643,7 @@ export type CommentOp =
  * What to change: the comments of the file at `entry`, read among `files` as a build reads it. Only
  * that file changes, and only the comment records named in it.
  */
-export interface EditCommentsRequest {
+export interface EditCommentsRequest extends BuildContext {
   edit_comments: CommentOp;
   /** The module has no system time and no randomness: the caller gives both. */
   stamp: {
@@ -624,10 +654,6 @@ export interface EditCommentsRequest {
   };
   /** The path of the file whose comments change, as the frontend names it, such as `/w/review.sp`. */
   entry: string;
-  files?: Record<string, string>;
-  pool?: string[];
-  package_dirs?: string[];
-  search_paths?: string[];
   dialect?: "spice" | "spectre";
   formats?: Record<string, string>;
   std?: boolean;
@@ -775,6 +801,7 @@ export interface Core {
       | ReplaceRecordsRequest
       | EditCommentsRequest
       | { comment_file: { source: string; dialect: "spice" | "spectre" } }
+      | { manifest: { manifest: string; options?: import("./manifest-api.js").ManifestOptions }[] }
       | CatalogRequest
       | DrawingsRequest
       | LibraryRequest
@@ -798,6 +825,8 @@ export interface Core {
     | { comment_svg: CommentSvg[] }
     | { commented: Commented }
     | { comment_file: string }
+    | { manifest: import("./manifest-api.js").UnifiedManifest }
+    | { manifest_error: { kind: string; message: string; file?: string } }
     | { catalog: Catalog }
     | { drawings: UnplacedDrawing[] }
     | { library: string[] }

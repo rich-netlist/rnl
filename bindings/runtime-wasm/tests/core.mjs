@@ -15,6 +15,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { checkLibraryRules } from "./library-rules.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,6 +40,138 @@ C1 a 0 1p
 const untitled = { entry: "untitled-1", files: { "untitled-1": NETLIST } };
 
 const core = await loadCore(wasm);
+
+test("unified manifests validate and merge synchronously with per-input origins", async () => {
+  const { parseManifest, validateManifest, mergeManifests, ManifestError } = await import(new URL("manifest-api.js", dist));
+  const legacy = await import(new URL("manifest.js", dist));
+  assert.equal(ManifestError, legacy.ManifestError);
+  const base = { format: 3, entries: ["top.sp"], files: { "top.sp": { format: "spice" } } };
+  const options = { origin: "agent", base: "/first" };
+  const parsed = parseManifest(core, JSON.stringify(base), options);
+  assert.deepEqual(validateManifest(core, base, options), parsed);
+  assert.equal(parsed.trust, "local-agent");
+  assert.deepEqual(parsed.files["top.sp"].anchored_source, { kind: "local", path: "/first/top.sp" });
+  const inputs = [
+    { manifest: base, options },
+    { manifest: { format: 3, files: { "cell.sp": { definitions: ["cell"] } } },
+      options: { origin: "remote", base: "https://example.org/models/lib.json" } },
+    { manifest: { format: 3, pool: ["cell.sp"], config: { autoInclude: true } } },
+  ];
+  const result = mergeManifests(core, inputs);
+  assert.deepEqual(result.files["top.sp"], parsed.files["top.sp"]);
+  assert.equal(result.files["cell.sp"].trust, "remote");
+  assert.equal(result.files["cell.sp"].anchored_source.url, "https://example.org/models/cell.sp");
+  assert.deepEqual(result.pool, ["cell.sp"]);
+  assert.equal(result.config.auto_include, true);
+  assert.throws(() => mergeManifests(core, [...inputs, { manifest: { format: 3, entries: ["missing.sp"] } }]), ManifestError);
+  assert.deepEqual(mergeManifests(core, inputs), result);
+  assert.throws(() => mergeManifests(core, []), ManifestError);
+  assert.throws(() => parseManifest(core, "{"), ManifestError);
+  assert.throws(() => parseManifest(core, base, { origin: "remote", base: "/local" }), ManifestError);
+  assert.throws(() => parseManifest(core, base, { origin: "unknown" }), ManifestError);
+});
+
+test("legacy adapters and inline inputs preserve source identity", async () => {
+  const { parseManifest, ManifestError } = await import(new URL("manifest-api.js", dist));
+  const archive = { origin: "archive", archiveId: 3 };
+  const file = { path: "main.sp", sha256: "0".repeat(64), size: 0 };
+  const project = { format: 1, entry: "main.sp", files: [file] };
+  const read = parseManifest(core, project, archive);
+  assert.equal(read.compat.mode, "format1");
+  assert.deepEqual(read.files["main.sp"].anchored_source, { kind: "archive", member: "main.sp", archive_id: 3 });
+  assert.throws(() => parseManifest(core, { ...project, files: [{ path: "main.sp" }] }, archive),
+    (e) => e instanceof ManifestError && e.file === "main.sp");
+  const units = { tb: { dir: "test", entry: "tb.sp" } };
+  const library = parseManifest(core, { format: 2, entries: ["tb"], units });
+  assert.equal(library.compat.mode, "format2");
+  assert.deepEqual(library.compat.entry_unit_ids, ["tb"]);
+  for (const [origin, trust] of [["panel", "panel-snapshot"], ["embed", "embed-inline"]]) {
+    const inline = parseManifest(core, { format: 3, files: { "a.sp": { text: "* a" } } }, { origin });
+    assert.equal(inline.files["a.sp"].trust, trust);
+    assert.equal(inline.files["a.sp"].anchored_source.kind, "inline");
+    assert.throws(() => parseManifest(core, { format: 3, files: { "a.sp": {} } }, { origin }), ManifestError);
+  }
+});
+
+test("package registration applies to cached file requests in memory and in a Worker", async () => {
+  const entry = "/w/t.sp";
+  const pkg = "/outside/acme.rnl";
+  const files = {
+    [entry]: '* t\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="acme", version="1.0") }\nR1 a 0 1k\n',
+    [pkg]: '@RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme", version="1.0") }\n@RNL {}\n',
+  };
+  const request = { entry, files, file: "t.sp", formats: { [pkg]: "rnl" }, cache: true };
+  const worker = startCore();
+  try {
+    for (const api of [core, worker]) {
+      for (const [registered_packages, available] of [[undefined, true], [[], false], [[pkg], true]]) {
+        const document = await api.buildFile({ ...request, registered_packages });
+        assert.equal(document.diagnostics.every((d) => d.severity !== "error"), available);
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
+});
+
+test("a retained library index follows changed rules without retaining temporary edits", () => {
+  checkLibraryRules((request) => core.build({ ...request, cache: true }), core.library);
+});
+
+test("workspace edits use leaves and bindings on the first read and on reread", () => {
+  const entry = "/w/top.sp";
+  const device = "/pool/device.sp";
+  const amp = "/pool/amp.sp";
+  const files = {
+    [entry]: "* top\nX1 n 0 device\nX2 n 0 amp\n.end\n",
+    [amp]: "* amp\n.subckt amp p n\nR1 p n 1k\n.ends\n",
+    [device]: "* device\n.subckt device p n\nR2 p n 1k\n.ends\n",
+  };
+  const request = { entry, files, pool: [device, amp], auto_include: true };
+  const add = { edit_comments: { op: "add-comment", text: "Check" }, stamp: { seed: 3, seconds: 1796812285 } };
+  // Only a device actually included in the document can reserve a comment ID.
+  const { id } = core.editComments({ ...request, ...add });
+  files[device] = files[device].replace(".ends", '* @RNL(type="comment", id="' + id + '", text="Existing") {}\n.ends');
+  assert.notEqual(core.editComments({ ...request, ...add }).id, id);
+  for (const context of [
+    { leaves: ["device"] },
+    { bindings: [{ name: "device", definition: "device", entry: device }] },
+  ]) {
+    const replace_records = { level: "amp", records: "@RNL { #R1 @PLACE(1, 0) }" };
+    const done = core.replaceRecords({ ...request, ...context, replace_records });
+    assert.equal(done.path, amp);
+    assert.match(done.text, /#R1 @PLACE/);
+    assert.equal(core.editComments({ ...request, ...context, ...add }).id, id);
+  }
+});
+
+test("build contexts keep include rules and catalog hints separate from package queries", () => {
+  const entry = "/w/top.sp";
+  const files = {
+    [entry]: "* top\n.lib parts.sp tt\nX1 n 0 cell\n.end\n",
+    "/lib/parts.sp": "* parts\nR1 n 0 1k\n",
+    "/lib/cell.sp": "* cell\n.subckt cell n g\nR2 n g 2k\n.ends cell\n",
+  };
+  const request = {
+    entry, files, auto_include: true, cache: true,
+    include_redirects: { [entry]: { "parts.sp": { kind: "direct", to: "/lib/parts.sp", section: null } } },
+    scope_paths: [{ path: "/lib", for: ["autoInclude"] }],
+    catalog: { "/lib/cell.sp": ["cell"] },
+  };
+  const doc = core.build(request);
+  assert.deepEqual(doc.diagnostics.filter((d) => d.severity === "error"), []);
+  assert.ok(doc.levels.some((l) => l.title === "cell"));
+  assert.ok(doc.files.some((f) => f.path === "/lib/parts.sp"));
+  assert.ok(core.catalog({ catalog: {} }).packages.length > 0);
+  const primary = { entry: "/lib/cell.sp", definition: "cell" };
+  const other = { entry: "/lib/alt.sp", definition: "cell", label: "Alternative" };
+  const scoped = core.buildFile({
+    ...request, file: "top.sp",
+    bindings: [{ name: "cell", from: entry, ...primary, candidates: [primary, other] }],
+  });
+  assert.equal(scoped.children[0].bound_candidates[1].label, other.label);
+  assert.ok(!scoped.missing.includes(other.entry));
+});
 /** Whether the module panics on request: built with the test-panic feature. */
 const panics = (() => {
   try {
@@ -474,6 +607,12 @@ const given = '@RNL(author="ac") { #R1 @PLACE(2, 2) }\n';
 
 test("replaceRecords gives the file of a level with its records replaced, through the core and through the Worker", async () => {
   const done = core.replaceRecords(replace("amp", given));
+  const redirected = core.replaceRecords({
+    ...replace("amp", given),
+    files: { "/w/top.sp": TOP, "/lib/real.inc": AMP },
+    include_redirects: { "/w/top.sp": { "amp.inc": { kind: "direct", to: "/lib/real.inc" } } },
+  });
+  assert.deepEqual(redirected, { ...done, path: "/lib/real.inc" });
   // the included file, in its line endings, with the one record of the level replaced
   assert.deepEqual(done, {
     path: "/w/amp.inc",

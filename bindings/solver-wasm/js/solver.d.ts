@@ -1,16 +1,13 @@
 // solver.js as TypeScript declarations, written by hand; keep them with the JSDoc in solver.js.
 // The Document is rnl-view's (document.d.ts), which build.mjs copies next to this file.
 
+import type { BuildContext } from "./core.js";
 import type { Document } from "./document.js";
 
 /** What to solve. Fields the solver does not know are ignored. */
-export interface SolveRequest {
+export interface SolveRequest extends BuildContext {
   /** The path of the file to solve, as the frontend names it. */
   entry: string;
-  /** The texts of the workspace by path, the entry's among them. */
-  files?: Record<string, string>;
-  /** The directories, among the paths of `files`, whose packages are found by name. */
-  package_dirs?: string[];
   /** The format of the entry, instead of guessing it. */
   dialect?: "spice" | "spectre";
   /** The format set for files, by path as in `files`. */
@@ -33,13 +30,6 @@ export interface SolveRequest {
   respace?: boolean;
   /** The whole file's time in seconds, as `rnl solve --timeall` takes it: what the levels of a time limit share. */
   timeall?: number;
-  /**
-   * The names bound to subcircuits of other files, as the core's build request binds them: a library read in place,
-   * solved with the ports it is drawn with. Empty when not given.
-   */
-  bindings?: { name: string; entry: string; definition: string; symbol?: string }[];
-  /** The subcircuit names meant to stay outside a library read in place, as the build request gives them. */
-  leaves?: string[];
 }
 
 /** The Document drawn as solved, the report and the texts written, by the paths of the request. */

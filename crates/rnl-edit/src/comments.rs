@@ -124,8 +124,9 @@ pub fn edit_comments(
     stamp: &Stamp,
 ) -> Result<CommentWritten, Failure> {
     let mut sink = Sink::new();
-    let doc = rnl_view::read_host_with(reading.entry, reading.dialect, reading.formats, files, &mut sink)
-        .map_err(Failure::Unreadable)?;
+    let doc =
+        rnl_view::read_host_context(reading.entry, reading.dialect, reading.formats, files, reading.options, &mut sink)
+            .map_err(Failure::Unreadable)?;
     let file = doc.main().file.clone();
     let path = normalize(&doc.main().path);
     let text = match doc.source(&file) {

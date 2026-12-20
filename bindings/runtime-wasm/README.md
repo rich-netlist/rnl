@@ -111,6 +111,18 @@ A panic aborts, which traps: the call throws in JavaScript, with a `WebAssembly.
 
 The request, the answer and the panic message are buffers owned by the module, in statics, so the exports need no unsafe code: the caller writes only into the room `rnl_request` made. The only unsafe code is the allocator's.
 
+### Unified manifests and build contexts
+
+`manifest-api.js` re-exports the standalone functions of `manifest.js`. Its synchronous
+`parseManifest`, `validateManifest` and `mergeManifests` take a loaded core as their first
+argument. See [the runtime API](../../packages/runtime/README.md#unified-manifests) for
+examples and the host's responsibilities. The wire request is
+`{ manifest: [{ manifest: jsonText, options }, ...] }`. The answer contains either
+`manifest` or `manifest_error` with `kind`, `message` and an optional `file`.
+
+The fields of `BuildContext` in `core.d.ts` are top-level request fields. With an entry,
+`catalog` holds per-file definition hints. Without an entry it asks for the package catalog.
+
 ### Writing
 
 A request with a `write` field writes an edit transaction's ops into a netlist ([`rnl-edit`](../../crates/rnl-edit/README.md)), and builds what was written:

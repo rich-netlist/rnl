@@ -118,3 +118,21 @@ export async function commentInWorker(core: Core): Promise<Commented> {
     worker.terminate();
   }
 }
+
+import { mergeManifests, parseManifest, validateManifest, type TrustOrigin } from "../dist/manifest-api.js";
+import type { BuildContext } from "../dist/client.js";
+
+export function unified(core: Core): TrustOrigin {
+  const manifest = { format: 3, files: { "main.sp": {} } };
+  const parsed = parseManifest(core, manifest, { origin: "agent", base: "/w" });
+  validateManifest(core, manifest);
+  const context: BuildContext = {
+    registered_packages: [],
+    file_paths: { "main.sp": [{ path: "lib", for: ["autoInclude"] }] },
+    include_redirects: { "": { "a.lib": { kind: "direct", to: "b.lib", section: null } } },
+    catalog: { "lib/cell.sp": ["cell"] },
+    bindings: [{ name: "x", from: "main.sp", entry: "a.sp", definition: "x", candidates: [] }],
+  };
+  core.build({ ...context, entry: "main.sp" });
+  return mergeManifests(core, [{ manifest }]).files["main.sp"].trust ?? parsed.trust;
+}

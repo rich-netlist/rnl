@@ -152,8 +152,26 @@ pub struct IncludeRedirectTarget {
     /// - `None`: preserve the section written by the netlist (if any)
     /// - `Some(None)`: drop the section (`"section": null`)
     /// - `Some(Some(sec))`: rewrite the section to `sec`
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present_section", skip_serializing_if = "Option::is_none")]
     pub section: Option<Option<String>>,
+}
+
+// Serde calls this only for a present key. A missing key uses the outer Option's default.
+fn present_section<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(de).map(Some)
+}
+
+#[test]
+fn include_section_preserves_drops_or_replaces() {
+    for (input, expected) in [
+        (serde_json::json!({"to":"lib.sp"}), None),
+        (serde_json::json!({"to":"lib.sp","section":null}), Some(None)),
+        (serde_json::json!({"to":"lib.sp","section":"tt"}), Some(Some("tt".to_owned()))),
+    ] {
+        let target: IncludeRedirectTarget = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(target.section, expected);
+        assert_eq!(serde_json::to_value(target).unwrap(), input);
+    }
 }
 
 /// `redirects.include[match]` rule value.
