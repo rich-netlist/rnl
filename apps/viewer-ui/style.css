@@ -1826,7 +1826,17 @@ body.menubar-shown { grid-template-rows: auto minmax(0, 1fr) auto; }
 .objective-together { font-size: 12px; min-height: 20px; }
 .dialog-name { font-weight: 600; }
 .dialog-body a { color: var(--accent); }
-.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 16px 14px; }
+.network-origin { margin: 2px 0; }
+.network-origin code {
+  display: inline-block;
+  padding: 4px 8px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace, var(--ui-cjk);
+  font-size: 12.5px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 16px 14px; }
 .dialog-buttons button { min-width: 76px; padding: 3px 12px; border-color: var(--line); background: var(--tab); }
 .dialog-buttons button.default { color: var(--panel); background: var(--accent); border-color: var(--accent); }
 .dialog-buttons button.default:hover:not(:disabled) { background: var(--accent); filter: brightness(1.15); }

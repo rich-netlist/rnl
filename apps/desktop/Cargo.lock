@@ -3007,6 +3007,8 @@ dependencies = [
  "dirs",
  "rnl-edit",
  "rnl-files",
+ "rnl-manifest",
+ "rnl-net",
  "rnl-runtime",
  "rnl-solve",
  "rnl-solver",

@@ -18,6 +18,7 @@
 
 import { fileFormats } from "../formats.js";
 import { sourcePath } from "../source-path.js";
+import { load, save } from "../util.js";
 
 const params = new URLSearchParams(location.search);
 // the core's parse formats, as Document.formats lists them, with the suffixes a frontend lists (rnl_view::formats)
@@ -209,6 +210,10 @@ const fake = {
   releaseDrawings() {
     for (const resolve of heldDrawings.splice(0)) resolve();
   },
+  /** Recorded controlled network calls when `?network=ipc` is active. */
+  networkCalls: [],
+  /** Optional custom handler for `?network=ipc` allowed fetches. */
+  networkHandler: null,
 };
 window.fakeShell = fake;
 
@@ -220,6 +225,74 @@ let kept = null; // the drawings of the last build that left them out of its Doc
 let closing = null; // the page's handler of a request to close the window
 let progress = null; // the page's handler of the events of a solve
 let opening = null;
+let fakeNetworkSession = false;
+window.addEventListener("network-access-changed", (e) => {
+  if (e.detail?.enabled === false) fakeNetworkSession = false;
+});
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+const networkMode = params.get("network");
+const networkTransport = networkMode === "offline"
+  ? { networkOffline: true }
+  : networkMode === "ipc"
+    ? {
+        async networkFetch(request) {
+          fake.calls.push(["networkFetch", request]);
+          fake.networkCalls.push({ kind: "fetch", request });
+          let origin = null;
+          try {
+            const parsed = new URL(request.url);
+            if (parsed.protocol === "https:" || parsed.protocol === "http:") origin = parsed.origin;
+          } catch {
+            origin = null;
+          }
+          if (!origin || !["manifest", "file", "package", "update"].includes(request.purpose)) {
+            return { ok: false, kind: "network-denied", message: "Unsupported network request." };
+          }
+          const allowed = fakeNetworkSession || load("network-access", false) === true;
+          if (!allowed) {
+            return { ok: false, kind: "network-denied", message: "Network access is turned off.", origin };
+          }
+          if (fake.networkHandler) return fake.networkHandler(request);
+          try {
+            const response = await fetch(request.url, {
+              ...(request.accept ? { headers: { Accept: request.accept } } : {}),
+              cache: "no-store",
+            });
+            if (response.status === 404) {
+              return { ok: false, kind: "not-found", message: `404 ${response.statusText || "Not Found"}`.trim() };
+            }
+            if (!response.ok) {
+              return { ok: false, kind: "fetch-failed", message: `${response.status} ${response.statusText || ""}`.trim() };
+            }
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            return {
+              ok: true,
+              bytes: bytesToBase64(bytes),
+              contentType: response.headers.get("content-type") ?? undefined,
+              finalUrl: response.url || request.url,
+            };
+          } catch {
+            return { ok: false, kind: "fetch-failed", message: "The server could not be reached" };
+          }
+        },
+        async networkGrant(request) {
+          fake.calls.push(["networkGrant", request]);
+          fake.networkCalls.push({ kind: "grant", request });
+          if (request?.scope === "session") fakeNetworkSession = true;
+          else if (request?.scope === "always") {
+            fakeNetworkSession = true;
+            await save("network-access", true);
+          }
+          return { ok: true };
+        },
+      }
+    : {};
 
 /**
  * The desktop's Solve menu: a solve records ["solve", name, settings] and gives the fixture
@@ -604,6 +677,7 @@ export default {
         },
       }
     : {}),
+  ...networkTransport,
   setDirty(dirty) {
     fake.calls.push(["setDirty", dirty]);
   },

@@ -13,7 +13,7 @@ import { commentDocumentKey } from "./comments.js";
 import { discardDocumentSketches, hasSketchDrafts, lockDocumentSketches, sketchState } from "./comment-sketch.js";
 import { decide, form, inform, modal } from "./dialog.js";
 import { sourceClosed, sourceOpened } from "./pool.js";
-import { readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
+import { clearWorkingSet, readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
 import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
 import { confirmLeave, note, pendingSave, resetEditing } from "./editor.js";
 import { shell } from "./shell.js";
@@ -37,6 +37,7 @@ import { offerMissingPackages } from "./package-offers.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { titleName } from "./window-title.js";
 import { watchShown } from "./disk-changes.js";
+import { isRemoteSource } from "./network.js";
 
 let lastSource = null; // what was last opened, also when it failed to open, for reloading
 let loading = false;
@@ -148,6 +149,7 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     endPreview();
     resetBuffers(null);
     setDoc(null);
+    clearWorkingSet();
     clearDrawing(m`Could not open ${source.name}`);
     clearSource(m("The file could not be read."));
     renderHierarchy();
@@ -315,6 +317,7 @@ function clearClosedDocument() {
   lastSource = null;
   resetBuffers(null);
   setDoc(null);
+  clearWorkingSet();
   setCurrent(0);
   setExpanded(new Set(["0"]));
   setViewCache(new Map());
@@ -342,7 +345,7 @@ function clearClosedDocument() {
  */
 export function showBuilt(d, keep, navigation = null) {
   shell.commitBuild?.(d);
-  watchShown(d);
+  watchShown(isRemoteSource(lastSource) ? null : d);
   titleName(d.name);
   const before = keep && doc ? snapshot() : null;
   setDoc(d);

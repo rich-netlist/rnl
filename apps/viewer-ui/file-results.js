@@ -137,3 +137,136 @@ export function outlineHolds(kept, hashes, library) {
 
 /** The paths whose hashes `outlineHolds` compares. */
 export const outlinePaths = (outline) => [...outline.files.map((f) => f.path), ...outline.missing];
+
+/**
+ * Format 3 flat build/solve request fields forwarded between the page and the WASM core.
+ * Matches the shared Phase 4A/4C contract (`registered_packages` omitted = existing behavior,
+ * `[]` = parser-only, explicit `.rnl` paths = register as packages).
+ */
+export const FORMAT3_REQUEST_FIELDS = [
+  "registered_packages",
+  "base_dirs",
+  "file_paths",
+  "scope_paths",
+  "include_redirects",
+  "package_redirects",
+  "catalog",
+];
+
+/**
+ * Canonical `effectiveRulesVersion` digest over the semantic inputs that affect outline/reading
+ * resolution. Accepts both camelCase and snake_case keys uniformly so Web, Local, and Desktop
+ * requests hash identically. Pure display fields (`order`, `title`, `description`, `label`,
+ * `display`, `ui`) are excluded so changing presentation never invalidates derived caches.
+ */
+export function effectiveRulesVersion(rules = {}) {
+  return cacheKey({
+    trust: rules.trust ?? (rules.remote ? "remote" : null),
+    pool: rules.pool ?? null,
+    paths: rules.paths ?? rules.searchPaths ?? rules.search_paths ?? null,
+    packageDirs: rules.packageDirs ?? rules.package_dirs ?? null,
+    redirects: rules.redirects ?? null,
+    includeRedirects: rules.includeRedirects ?? rules.include_redirects ?? null,
+    packageRedirects: rules.packageRedirects ?? rules.package_redirects ?? null,
+    baseDirs: rules.baseDirs ?? rules.base_dirs ?? null,
+    filePaths: rules.filePaths ?? rules.file_paths ?? null,
+    scopePaths: rules.scopePaths ?? rules.scope_paths ?? null,
+    bindings: rules.bindings ?? null,
+    leaves: rules.leaves ?? null,
+    formats: rules.formats ?? null,
+    catalog: rules.catalog ?? null,
+    registeredPackages: rules.registeredPackages ?? rules.registered_packages ?? null,
+    edits: rules.edits ?? null,
+    reloadEpoch: rules.reloadEpoch ?? rules.reload_epoch ?? 0,
+    autoInclude: rules.autoInclude ?? rules.auto_include ?? true,
+    includeStd: rules.includeStd ?? rules.include_std ?? true,
+    ignoreCircuit: rules.ignoreCircuit ?? rules.ignore_circuit ?? false,
+  });
+}
+
+/**
+ * Merge a Format 3 `buildContext` into a Web/Local flat build `request`, keeping one consistent
+ * logical namespace (avoiding `/<pool>` prefix mismatches with `catalog`, `scope_paths`, and
+ * redirect rules) and preserving explicit user edits on top.
+ */
+export function applyBuildContextToRequest(request, buildContext, { remote = false, editOverrides = null } = {}) {
+  if (!buildContext) return request;
+  const dedupeList = (lists) => {
+    const out = [];
+    const seen = new Set();
+    for (const list of lists) {
+      for (const item of list || []) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          out.push(item);
+        }
+      }
+    }
+    return out;
+  };
+  if (buildContext.files && typeof buildContext.files === "object") {
+    request.files = { ...request.files, ...buildContext.files, ...(editOverrides || {}) };
+  }
+  request.library_prefix = buildContext.library_prefix ?? "";
+  request.pool = dedupeList([buildContext.pool, remote ? [] : request.pool]);
+  request.package_dirs = dedupeList([buildContext.package_dirs, remote ? [] : request.package_dirs]);
+  request.search_paths = dedupeList([buildContext.search_paths, remote ? [] : request.search_paths]);
+  if (typeof buildContext.auto_include === "boolean") {
+    request.auto_include = buildContext.auto_include;
+  }
+  for (const field of ["bindings", "leaves", ...FORMAT3_REQUEST_FIELDS]) {
+    const value = buildContext[field];
+    if (value === undefined) continue;
+    // Omit an empty catalog map so pre-4A WASM builds do not route the request to standalone catalog().
+    if (field === "catalog" && (value === null || typeof value !== "object" || Object.keys(value).length === 0)) continue;
+    request[field] = value;
+  }
+  return request;
+}
+
+function joinWorkspacePath(dir, path) {
+  const names = (path.startsWith("/") ? path : `${dir}/${path}`).split("/");
+  const out = [];
+  for (const name of names) {
+    if (name === "" || name === ".") continue;
+    if (name === ".." && out.length > 0 && out[out.length - 1] !== "..") out.pop();
+    else out.push(name);
+  }
+  return `/${out.join("/")}`;
+}
+
+/**
+ * Build the flat request payload for a solve (`crates/rnl-view RequestFiles`), applying `edits`
+ * over `request.files` and forwarding `bindings`, `leaves` (independently of `bindings`), and all
+ * Format 3 build-context fields whenever present.
+ */
+export function solveRequestFiles(request, edits) {
+  const dir = request.entry.slice(0, request.entry.lastIndexOf("/"));
+  const files = { ...request.files };
+  const libraryEdits = { ...(request.library_edits || {}) };
+  for (const [path, text] of Object.entries(edits || {})) {
+    const full = joinWorkspacePath(dir, path);
+    files[full] = text;
+    libraryEdits[full.replace(/^\/<pool>(?=\/)/, "")] = text;
+  }
+  const extra = {};
+  if (request.bindings !== undefined) extra.bindings = request.bindings;
+  if (request.leaves !== undefined) extra.leaves = request.leaves;
+  else if (request.bindings !== undefined) extra.leaves = [];
+  for (const field of FORMAT3_REQUEST_FIELDS) {
+    if (request[field] !== undefined) extra[field] = request[field];
+  }
+  return {
+    entry: request.entry,
+    files,
+    pool: request.pool ?? [],
+    package_dirs: request.package_dirs ?? [],
+    search_paths: request.search_paths ?? [],
+    include_std: request.include_std,
+    auto_include: request.auto_include === true,
+    library_prefix: request.library_prefix ?? "",
+    library_edits: libraryEdits,
+    formats: request.formats ?? {},
+    ...extra,
+  };
+}

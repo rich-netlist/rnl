@@ -16,6 +16,7 @@ import { hoverNamesOn, hoverRolesOn, setHoverNames, setHoverRoles } from "./hove
 import { loadClipboard, pickAndOpen, reload } from "./open.js";
 import { toggleReloadChanged } from "./disk-changes.js";
 import { toggleOpenCommentFilesDirectly } from "./comment-bar.js";
+import { toggleNetworkAccess } from "./network.js";
 import { saveCommentCopy } from "./comment-files.js";
 import { setProblems, setSidebar, showPane } from "./panels.js";
 import { clearSelection } from "./selection.js";
@@ -106,6 +107,7 @@ function languageChecks() {
   for (const l of uiLanguages()) setCheck(`language-${l.lang}`, locale() === l.code);
 }
 window.addEventListener("language-changed", languageChecks);
+window.addEventListener("network-access-changed", (e) => setCheck("toggle-network-access", e.detail?.enabled === true));
 
 /** The commands that the web shell's canvas-only mode (`shell.embed`) runs: none of the others. */
 export const EMBED_COMMANDS = ["fit", "zoom-in", "zoom-out", "descend", "descend-new-window", "ascend"];
@@ -132,7 +134,7 @@ const isPanelCommand = (id) => typeof id === "string" && (PANEL_COMMANDS.has(id)
  * added that opens a dialog, solves or reads goes into this list too.
  */
 const GOES_ON = new Set([
-  "toggle-include-std", "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
+  "toggle-include-std", "toggle-network-access", "open", "include-file", "include-folder", "add-path-subfolders", "include-library", "open-url", "load-clipboard", "reload",
   "save", "save-as", "save-utf8", "save-as-utf8", "save-comment-copy", "toggle-edit", "apply-edits", "discard-edits", "fit", "zoom-in", "zoom-out",
   "background-light", "background-dark", "toggle-grid", "grid-none", "grid-dots", "grid-lines", "grid-axes", "grid-settings",
   "toggle-hover-names", "toggle-hover-roles", "toggle-netlist", "toggle-problems", "solve", "solve-all", "solve-respace",
@@ -173,6 +175,7 @@ export function runCommand(id, options = {}) {
     case "toggle-include-std": return toggleIncludeStd();
     case "toggle-auto-include": return toggleAutoInclude();
     case "toggle-open-comment-files": return toggleOpenCommentFilesDirectly();
+    case "toggle-network-access": return toggleNetworkAccess();
     case "memory-cache": return memoryCache();
     case "save": return save();
     case "save-project": return saveProject();

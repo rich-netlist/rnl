@@ -20,6 +20,7 @@
         { "id": "toggle-include-std", "label": "Use Standard Package", "check": true, "agent": "run" },
         { "id": "toggle-auto-include", "label": "Auto Includ&e", "check": true, "agent": "run" },
         { "id": "toggle-open-comment-files", "label": "Open Comment Files Directly", "check": true, "agent": "run" },
+        { "id": "toggle-network-access", "label": "Allow Network Access", "check": true, "platforms": ["desktop"], "agent": "person" },
         { "id": "memory-cache", "label": "Memory Cac&he...", "with": "reader", "agent": "person" },
         "-",
         { "id": "save", "label": "&Save", "keys": ["Ctrl+S"], "platforms": ["desktop"], "agent": "run" },

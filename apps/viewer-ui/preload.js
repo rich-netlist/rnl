@@ -1,9 +1,9 @@
 import { modal } from './dialog.js';
 import { dirtyPaths, unappliedPaths } from './edits.js';
 import { editing } from './editor.js';
-import { preloadAllowed, preloadFile, stopPreload } from './file-reading.js';
+import { preloadAllowed, preloadEdge, stopPreload } from './file-reading.js';
 import { currentSource, isLoading } from './open.js';
-import { preloadFiles, PreloadQueue } from './preload-queue.js';
+import { preloadEdges, PreloadQueue } from './preload-queue.js';
 import { shell } from './shell.js';
 import { previewing } from './solve.js';
 import { doc } from './state.js';
@@ -16,8 +16,8 @@ import { doc } from './state.js';
 export function startPreload() {
   if (!shell.reader || shell.embed) return;
   const queue = new PreloadQueue({
-    candidates: () => preloadFiles(doc),
-    prepare: file => preloadFile(currentSource(), doc, file),
+    candidates: () => preloadEdges(doc),
+    prepare: edge => preloadEdge(currentSource(), doc, edge),
     cancel: () => stopPreload(),
     allowed: () => preloadAllowed() && !document.hidden && !isLoading() && !modal() && !editing && !previewing() &&
       !document.body.classList.contains('solving') && !dirtyPaths().length && !unappliedPaths().length,
