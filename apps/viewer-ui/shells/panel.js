@@ -704,7 +704,7 @@ async function goLevelIfNeeded(level) {
 }
 
 let pushedMount = null;
-const missingMessage = lp => "This file is not in the current snapshot. Push the manifest again with --entry " + lp;
+const missingMessage = lp => String(m`This file is not in the current snapshot. Push the manifest again with --entry ${lp}`);
 
 async function snapshotSource(snapshot, active) {
   if (pushedMount) mountStore.unmountLibrary(pushedMount);

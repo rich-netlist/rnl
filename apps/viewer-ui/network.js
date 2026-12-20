@@ -4,7 +4,7 @@
 // A `"session"` grant stays strictly in memory for the current document/window: it is never persisted
 // to storage or transferred to a new window. Background preloads (`foreground: false`) never open a dialog.
 
-import { append, m, setText } from "./i18n.js";
+import { append, m, setText, tr } from "./i18n.js";
 import { decide, modal } from "./dialog.js";
 import { shell } from "./shell.js";
 import { load, save } from "./util.js";
@@ -141,9 +141,9 @@ export function promptNetworkConsent(origin, ask = decide) {
         box,
         m("Allow for this session applies only to this window. Always allow turns on File › Allow Network Access."),
       ],
-      action: "Allow for this session",
-      others: ["Always allow"],
-      cancel: "Stay offline",
+      action: tr("Allow for this session"),
+      others: [tr("Always allow")],
+      cancel: tr("Stay offline"),
     });
     if (choice === "Allow for this session") return "session";
     if (choice === "Always allow") return "always";

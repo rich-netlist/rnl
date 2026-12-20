@@ -391,11 +391,11 @@ export function verifyFormat3Reading({
   // path (such as a missing direct or transitive `@USE-PACKAGE(path=...)` file) disqualifies export.
   const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
   if (errDiag) {
-    throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
+    throw new Error(String(m`Cannot export a complete offline project: ${errDiag.message}`));
   }
   const missing = unexplainedOutlineMissing(afterOutline, afterBuildContext);
   if (missing.length > 0) {
-    throw new Error(`Cannot export a complete offline project: missing required file "${mapAfterPath(missing[0])}".`);
+    throw new Error(String(m`Cannot export a complete offline project: missing required file "${mapAfterPath(missing[0])}".`));
   }
 
   // Verify effective include/section and package redirects match when provided.

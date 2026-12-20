@@ -4,7 +4,7 @@
 //   - Include Redirect picker (session overrides on `.include`/`.lib`/`ahdl_include`)
 //   - Multi-version subcircuit version picker (temporary descent, Remember override, port warning)
 
-import { append, m, setAttr, setText } from "./i18n.js";
+import { append, m, setAttr, setText, tr } from "./i18n.js";
 import { form, inform, modal } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
 import {
@@ -99,15 +99,19 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     existingSessionPaths,
   });
 
-  const title = `Dissolve into Session — ${mountDisplayName(mount)}`;
+  const title = m`Dissolve into Session — ${mountDisplayName(mount)}`;
   const fileCount = Object.keys(mount.manifest.files || {}).length;
   const parts = [];
 
   const summary = document.createElement("p");
   summary.className = "dissolve-summary";
+  const mountName = mountDisplayName(mount);
+  const originLabel = m(trustLabel(mount.manifest.trust));
   setText(
     summary,
-    `Dissolve "${mountDisplayName(mount)}" (${fileCount} ${fileCount === 1 ? "file" : "files"}, ${trustLabel(mount.manifest.trust)}) into Session. Physical sources, trust origins, and netlist text remain unchanged.`,
+    fileCount === 1
+      ? m`Dissolve "${mountName}" (1 file, ${originLabel}) into Session. Physical sources, trust origins, and netlist text remain unchanged.`
+      : m`Dissolve "${mountName}" (${fileCount} files, ${originLabel}) into Session. Physical sources, trust origins, and netlist text remain unchanged.`,
   );
   parts.push(summary);
 
@@ -116,6 +120,10 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
   blocker.className = "dialog-error dissolve-blocker";
   blocker.setAttribute("role", "alert");
   blocker.hidden = true;
+  const overwriteBlockedMessage = () =>
+    overwritePlan.reason === "unsaved-drafts" && overwritePlan.unsavedConflicts?.length
+      ? m`Cannot overwrite files with unsaved edits: ${overwritePlan.unsavedConflicts.map((c) => c.logicalPath).join(", ")}.`
+      : overwritePlan.message;
 
   const errorBanner = document.createElement("p");
   errorBanner.className = "dialog-error dissolve-error";
@@ -127,7 +135,9 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     warn.className = "dialog-warning";
     setText(
       warn,
-      `${prefixPlan.collisions.length} logical ${prefixPlan.collisions.length === 1 ? "path collides" : "paths collide"} with existing Session files.`,
+      prefixPlan.collisions.length === 1
+        ? m("1 logical path collides with existing Session files.")
+        : m`${prefixPlan.collisions.length} logical paths collide with existing Session files.`,
     );
     parts.push(warn);
 
@@ -135,7 +145,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     table.className = "dissolve-table";
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const label of ["Library Path", "Target in Session", "Origin"]) {
+    for (const label of [m("Library Path"), m("Target in Session"), m("Source")]) {
       const th = document.createElement("th");
       setText(th, label);
       hr.append(th);
@@ -144,7 +154,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     const tbody = document.createElement("tbody");
     const targetCells = [];
     for (const col of prefixPlan.collisions) {
-      const tr = document.createElement("tr");
+      const rowEl = document.createElement("tr");
       const c1 = document.createElement("td");
       c1.className = "mono";
       setText(c1, col.logicalPath);
@@ -153,9 +163,9 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
       setText(c2, col.prefixedPath);
       targetCells.push({ cell: c2, col });
       const c3 = document.createElement("td");
-      setText(c3, trustLabel(col.incomingTrust));
-      tr.append(c1, c2, c3);
-      tbody.append(tr);
+      setText(c3, m(trustLabel(col.incomingTrust)));
+      rowEl.append(c1, c2, c3);
+      tbody.append(rowEl);
     }
     table.append(thead, tbody);
     parts.push(table);
@@ -163,7 +173,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     const fieldset = document.createElement("fieldset");
     fieldset.className = "dissolve-strategy";
     const legend = document.createElement("legend");
-    setText(legend, "Collision handling");
+    setText(legend, m("Collision handling"));
     fieldset.append(legend);
 
     const makeRadio = (value, text, checked) => {
@@ -174,19 +184,19 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
       input.name = "dissolve-strategy";
       input.value = value;
       input.checked = checked;
-      label.append(input, document.createTextNode(text));
+      append(label, input, text);
       return { label, input };
     };
 
-    const rPrefix = makeRadio("prefix", `Keep both using prefix "${prefixPlan.prefix}/" (recommended)`, true);
-    const rOverwrite = makeRadio("overwrite", "Overwrite colliding Session files", false);
+    const rPrefix = makeRadio("prefix", m`Keep both using prefix "${prefixPlan.prefix}/" (recommended)`, true);
+    const rOverwrite = makeRadio("overwrite", m("Overwrite colliding Session files"), false);
     const updateStrategy = () => {
       strategy = rOverwrite.input.checked ? "overwrite" : "prefix";
       for (const { cell, col } of targetCells) {
-        setText(cell, strategy === "overwrite" ? `${col.logicalPath} (overwrite)` : col.prefixedPath);
+        setText(cell, strategy === "overwrite" ? m`${col.logicalPath} (overwrite)` : col.prefixedPath);
       }
       if (strategy === "overwrite" && overwritePlan.blocked) {
-        setText(blocker, overwritePlan.message);
+        setText(blocker, overwriteBlockedMessage());
         blocker.hidden = false;
       } else {
         blocker.hidden = true;
@@ -200,7 +210,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
   } else {
     const cleanNote = document.createElement("p");
     cleanNote.className = "dialog-note";
-    setText(cleanNote, "No logical path collisions detected. All files will merge directly into Session.");
+    setText(cleanNote, m("No logical path collisions detected. All files will merge directly into Session."));
     parts.push(cleanNote);
   }
 
@@ -211,9 +221,10 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
     applyDisplayBox = document.createElement("input");
     applyDisplayBox.type = "checkbox";
     applyDisplayBox.checked = true;
-    row.append(
+    append(
+      row,
       applyDisplayBox,
-      document.createTextNode("Apply this library's unapplied display settings once before discarding them"),
+      m("Apply this library's unapplied display settings once before discarding them"),
     );
     parts.push(row);
   }
@@ -228,12 +239,12 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
   const committed = await form({
     title,
     parts,
-    action: "Dissolve into Session",
+    action: tr("Dissolve into Session"),
     wide: true,
     answer: async () => {
       errorBanner.hidden = true;
       if (strategy === "overwrite" && overwritePlan.blocked) {
-        setText(blocker, overwritePlan.message);
+        setText(blocker, overwriteBlockedMessage());
         blocker.hidden = false;
         return undefined;
       }
@@ -254,7 +265,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
         applyDisplay: Boolean(applyDisplayBox?.checked),
       });
       if (!result.ok) {
-        setText(errorBanner, result.message || "Could not dissolve library.");
+        setText(errorBanner, result.message || m("Could not dissolve library."));
         errorBanner.hidden = false;
         return undefined;
       }
@@ -278,7 +289,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
             promptDisplay: false,
             options: { oneLine: true, keepDirty: true, silentError: true },
           });
-          if (!ok) throw new Error(`Could not reopen ${result.remappedActiveFile} after dissolving.`);
+          if (!ok) throw new Error(m`Could not reopen ${result.remappedActiveFile} after dissolving.`);
         } catch (error) {
           mountStore.restore(storeSnap);
           restoreBuffers(bufferSnap);
@@ -338,7 +349,7 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
   info.className = "dialog-note manifest-editor-meta";
   setText(
     info,
-    `Mount: ${mount.mountId} · Origin: ${trustLabel(mount.manifest.trust)} · Validated by the Rust manifest engine before applying.`,
+    m`Mount: ${mount.mountId} · Origin: ${m(trustLabel(mount.manifest.trust))} · Validated by the Rust manifest engine before applying.`,
   );
 
   const editor = document.createElement("textarea");
@@ -346,7 +357,7 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
   editor.value = initialJson;
   editor.rows = 18;
   editor.spellcheck = false;
-  setAttr(editor, "aria-label", "Manifest JSON");
+  setAttr(editor, "aria-label", m("Manifest JSON"));
 
   const errorBanner = document.createElement("p");
   errorBanner.className = "dialog-error manifest-json-error";
@@ -362,10 +373,10 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
   });
 
   const saved = await form({
-    title: `View / Edit Manifest JSON — ${mountDisplayName(mount)}`,
+    title: m`View / Edit Manifest JSON — ${mountDisplayName(mount)}`,
     parts: [info, editor, errorBanner],
     focus: editor,
-    action: "Validate & Apply",
+    action: tr("Validate & Apply"),
     wide: true,
     answer: async () => {
       const text = editor.value;
@@ -413,7 +424,7 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
           }
           if (affected.length > 0) {
             throw new Error(
-              `Cannot apply manifest changes: ${affected.join(", ")} has unsaved edits and its physical source changed or was removed. Save or discard edits first.`,
+              m`Cannot apply manifest changes: ${affected.join(", ")} has unsaved edits and its physical source changed or was removed. Save or discard edits first.`,
             );
           }
         }
@@ -424,14 +435,14 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
           const targetLp = Object.hasOwn(parsed.files || {}, activeSrc.logicalPath)
             ? activeSrc.logicalPath
             : updatedMount?.activeEntry;
-          if (!targetLp) throw new Error("The updated manifest has no entry file to display.");
+          if (!targetLp) throw new Error(m("The updated manifest has no entry file to display."));
           const rebuilt = await rebuildActiveMount({
             keepDirty: true,
             targetLogicalPath: targetLp,
             silentError: true,
             rejectReboundDirty: true,
           });
-          if (!rebuilt) throw new Error("The updated manifest could not be rebuilt.");
+          if (!rebuilt) throw new Error(m("The updated manifest could not be rebuilt."));
         }
         return { parsed, text };
       } catch (error) {
@@ -479,8 +490,8 @@ export async function openIncludeRedirectDialog({
 
   if (!candidates.length) {
     await inform({
-      title: "Redirect Include",
-      paragraphs: ["No target files are available in this scope to redirect to."],
+      title: m("Redirect Include"),
+      paragraphs: [m("No target files are available in this scope to redirect to.")],
     });
     return null;
   }
@@ -489,15 +500,15 @@ export async function openIncludeRedirectDialog({
   desc.className = "dialog-note";
   setText(
     desc,
-    `Redirect "${normKey}" in ${logicalPath} for this session only (does not modify the netlist or manifest).`,
+    m`Redirect "${normKey}" in ${logicalPath} for this session only (does not modify the netlist or manifest).`,
   );
 
   const selectLabel = document.createElement("label");
   selectLabel.className = "dialog-field-label";
-  setText(selectLabel, "Target file");
+  setText(selectLabel, m("Target file"));
   const select = document.createElement("select");
   select.className = "redirect-target-select";
-  setAttr(select, "aria-label", "Target file");
+  setAttr(select, "aria-label", m("Target file"));
   const normCurrent = normalizeLogicalPath(currentTarget);
   const hasExact = candidates.some((opt) => opt.value === currentTarget);
   for (const opt of candidates) {
@@ -511,11 +522,11 @@ export async function openIncludeRedirectDialog({
 
   const sectionLabel = document.createElement("label");
   sectionLabel.className = "dialog-field-label";
-  setText(sectionLabel, "Section override (optional; leave blank to preserve)");
+  setText(sectionLabel, m("Section override (optional; leave blank to preserve)"));
   const sectionInput = document.createElement("input");
   sectionInput.type = "text";
   sectionInput.className = "redirect-section-input";
-  sectionInput.placeholder = "e.g. tt";
+  setAttr(sectionInput, "placeholder", m("e.g. tt"));
   sectionInput.value = typeof currentSection === "string" ? currentSection : "";
   sectionInput.spellcheck = false;
   sectionLabel.append(sectionInput);
@@ -526,7 +537,7 @@ export async function openIncludeRedirectDialog({
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "redirect-clear-btn";
-    setText(clearBtn, "Clear Override");
+    setText(clearBtn, m("Clear Override"));
     clearBtn.addEventListener("click", () => {
       cleared = true;
       mountStore.clearIncludeOverride(mountId, logicalPath, normKey);
@@ -536,10 +547,10 @@ export async function openIncludeRedirectDialog({
   }
 
   const result = await form({
-    title: `Redirect "${normKey}"`,
+    title: m`Redirect "${normKey}"`,
     parts: [desc, selectLabel, sectionLabel],
     focus: select,
-    action: "Apply Redirect",
+    action: tr("Apply Redirect"),
     footer,
     answer: () => {
       const target = select.value;
@@ -582,13 +593,13 @@ export async function openSubcktVersionPicker({
   intro.className = "dialog-note";
   setText(
     intro,
-    `${instanceName} (${master}) has ${candidates.length} bound implementations. Choose which version to open.`,
+    m`${instanceName} (${master}) has ${candidates.length} bound implementations. Choose which version to open.`,
   );
 
   const fieldset = document.createElement("fieldset");
   fieldset.className = "subckt-picker-list";
   const legend = document.createElement("legend");
-  setText(legend, "Available versions");
+  setText(legend, m("Available versions"));
   fieldset.append(legend);
 
   const warn = document.createElement("p");
@@ -636,7 +647,7 @@ export async function openSubcktVersionPicker({
     if (targetPorts && portsDiffer(basePorts, targetPorts)) {
       setText(
         warn,
-        `Port mismatch warning (non-blocking): primary interface has (${basePorts.join(", ")}), while ${chosen.definition} defines (${targetPorts.join(", ")}).`,
+        m`Port mismatch warning (non-blocking): primary interface has (${basePorts.join(", ")}), while ${chosen.definition} defines (${targetPorts.join(", ")}).`,
       );
       warn.hidden = false;
     } else {
@@ -664,7 +675,12 @@ export async function openSubcktVersionPicker({
     setText(main, cand.label || cand.definition);
     const detail = document.createElement("span");
     detail.className = "subckt-picker-detail";
-    setText(detail, `${lp} · def: ${cand.definition}${index === 0 ? " (active primary)" : ""}`);
+    setText(
+      detail,
+      index === 0
+        ? m`${lp} · def: ${cand.definition} (active primary)`
+        : m`${lp} · def: ${cand.definition}`,
+    );
     append(textWrap, main, detail);
     append(row, input, textWrap);
     fieldset.append(row);
@@ -678,16 +694,17 @@ export async function openSubcktVersionPicker({
   rememberBox.className = "subckt-remember-check";
   rememberBox.checked = false;
   rememberBox.disabled = !(mountId && logicalPath);
-  rememberRow.append(
+  append(
+    rememberRow,
     rememberBox,
-    document.createTextNode("Remember this choice (updates this file's session override and rebuilds parent)"),
+    m("Remember this choice (updates this file's session override and rebuilds parent)"),
   );
 
   const picked = await form({
-    title: `Choose Implementation of ${master}`,
+    title: m`Choose Implementation of ${master}`,
     parts: [intro, fieldset, warn, rememberRow],
     focus: radios[0],
-    action: "Open Version",
+    action: tr("Open Version"),
     wide: true,
     answer: () => ({
       candidate: candidates[selectedIndex],
