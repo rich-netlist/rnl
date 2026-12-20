@@ -463,9 +463,12 @@ async function prepare(source, edits, suppliedPackages, progress, { bind, constr
   }
   // flylines and the layout hints are asked for, not left to the core's default: View > Show Flylines hides the flylines (flylines.js), and the problems list has the hints (problems.js)
   const request = { entry: entry.path, files, pool, package_dirs: remote ? [] : [...searched, ...bundled.dirs], search_paths: searched, svg: true, primitives: false, flylines: true, hints: true, lazy_unplaced: true,
-    include_std: project ? project.includeStd : includeStd(),
+    include_std: project ? project.includeStd : (typeof source.buildContext?.include_std === "boolean" ? source.buildContext.include_std : includeStd()),
     auto_include: autoInclude, library_prefix: (fromPool || useContextNamespace) ? "" : "/<pool>",
-    formats: project?.formats ?? requestFormats(source.url ? new URL(source.url).origin : null, remote ? new Map() : (library.sources ?? new Map()), poolPath, source),
+    formats: project?.formats ?? {
+      ...(source.manifestFormats || {}),
+      ...requestFormats(source.url ? new URL(source.url).origin : null, remote ? new Map() : (library.sources ?? new Map()), poolPath, source),
+    },
     library_edits: Object.fromEntries(Object.entries(edits || {}).map(([path, text]) => {
       const full = joined(dir, path);
       return [full.replace(/^\/<pool>(?=\/)/, ""), text];
@@ -691,8 +694,9 @@ function sidecarsOf(external) {
  * @param {URL | null} url
  * @param {object | null} json
  */
-function manifestSource(url, json = null, name = null) {
+function manifestSource(url, json = null, name = null, prefetched = null) {
   const files = new Map();
+  let firstJson = prefetched;
   const source = {
     files,
     name: url?.href ?? name,
@@ -704,7 +708,14 @@ function manifestSource(url, json = null, name = null) {
     pool: [],
     async open(_again, progress) {
       const onProgress = (done, total) => progress?.({ stage: "fetching", done, total });
-      const read = url ? await readManifest(url.href, { onProgress }) : await loadManifest(json, { onProgress });
+      let read;
+      if (firstJson) {
+        const cached = firstJson;
+        firstJson = null;
+        read = await loadManifest(cached, { base: url?.href, onProgress });
+      } else {
+        read = url ? await readManifest(url.href, { onProgress }) : await loadManifest(json, { onProgress });
+      }
       // the formats it gives are chosen as the user chooses them, once: a later choice, or Reload, keeps the user's
       if (!source.external) for (const [path, format] of Object.entries(read.formats)) await chooseFormat(path, format, { session: true });
       const external = { ...read, manifest: url?.href ?? null };
@@ -1527,6 +1538,34 @@ async function buildInfo() {
 function sourceAt(source, full, f) {
   const path = full.replace(/^\/<pool>(?=\/)/, '');
   const remote = source?.remote === true || source?.trust === "remote";
+  if (source?.mountId && !full.startsWith("<")) {
+    const read = async (reqPath, again) => {
+      if (source.buildContext?.files && Object.hasOwn(source.buildContext.files, reqPath)) {
+        return source.buildContext.files[reqPath];
+      }
+      if (typeof source.read === "function") return source.read(reqPath, again);
+      return null;
+    };
+    return {
+      path,
+      name: f?.name || path.split("/").pop(),
+      mountId: source.mountId,
+      ...(source.logicalPath ? { logicalPath: source.logicalPath } : {}),
+      ...(remote ? { remote: true } : {}),
+      ...(source.trust ? { trust: source.trust } : {}),
+      readonly: Boolean(source.readonly || remote),
+      files: source.files,
+      ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+      ...(source.manifestFormats ? { manifestFormats: source.manifestFormats } : {}),
+      ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
+      read,
+      async open(again) {
+        const text = await read(path, again);
+        if (text === null) throw new Error(`${path} could not be read.`);
+        return { path, text };
+      },
+    };
+  }
   if (remote) {
     if (full.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true, remote: true, trust: source.trust ?? "remote" };
     const read = async (reqPath, again) => {
@@ -1601,9 +1640,45 @@ function imageRequest(shown, preview) {
   return { request, worker };
 }
 
+// Lazy single-authority Rust manifest parser/merger over the bundled WASM module (zero JS parser).
+let manifestRuntimePromise = null;
+function getManifestRuntime() {
+  manifestRuntimePromise ??= Promise.all([
+    import("../core/core.js"),
+    import("../core/manifest-api.js"),
+  ]).then(async ([{ loadCore }, api]) => {
+    const instance = await loadCore(pageFile("core/rnl_runtime_wasm.wasm"));
+    return { instance, api };
+  }).catch((error) => {
+    manifestRuntimePromise = null;
+    throw error;
+  });
+  return manifestRuntimePromise;
+}
+
 /** @type {import("../shell.js").Shell} */
 export default {
   platform: "web",
+  async parseManifest({ input, origin = "local", base, archiveId } = {}) {
+    const { instance, api } = await getManifestRuntime();
+    return api.parseManifest(instance, input, {
+      origin,
+      ...(base !== undefined ? { base } : {}),
+      ...(archiveId !== undefined ? { archiveId } : {}),
+    });
+  },
+  async mergeManifests({ layers = [] } = {}) {
+    const { instance, api } = await getManifestRuntime();
+    const formatted = layers.map((layer) => ({
+      manifest: layer.input,
+      options: {
+        origin: layer.origin ?? "local",
+        ...(layer.base !== undefined ? { base: layer.base } : {}),
+        ...(layer.archiveId !== undefined ? { archiveId: layer.archiveId } : {}),
+      },
+    }));
+    return { manifest: api.mergeManifests(instance, formatted) };
+  },
   commentOwner,
   // the core runs in this page, as WebAssembly (the local program's page too): it is given the texts of built-in files
   coreInPage: true,
@@ -1707,20 +1782,41 @@ export default {
    * The URL that `?url=` names in the page's address, resolved against the page; or the files of
    * the manifest that `?manifest=` names.
    */
-  initial() {
+  async initial() {
     const params = new URLSearchParams(location.search);
     if (params.has("manifest")) {
-      if (params.has("url")) return Promise.reject(new Error("The page takes ?url= or ?manifest=, not both."));
+      if (params.has("url")) throw new Error("The page takes ?url= or ?manifest=, not both.");
       const url = parseUrl(params.get("manifest"));
-      if (!url) return Promise.reject(new Error(`The page cannot open ?manifest=${params.get("manifest")}: it is not an http or https address.`));
-      return Promise.resolve(manifestSource(url));
+      if (!url) throw new Error(`The page cannot open ?manifest=${params.get("manifest")}: it is not an http or https address.`);
+      try {
+        const response = await fetch(url.href, { cache: "no-store" });
+        if (response.ok) {
+          const text = await response.text();
+          let parsed = null;
+          try { parsed = JSON.parse(text); } catch { /* fall through to standard error reporting */ }
+          if (parsed && typeof parsed === "object" && parsed.format === 3) {
+            return {
+              format3Manifest: {
+                text,
+                origin: "remote",
+                base: url.href,
+                name: url.pathname.split("/").pop() || "manifest.json",
+              },
+            };
+          }
+          if (parsed && typeof parsed === "object") return manifestSource(url, null, null, parsed);
+        }
+      } catch {
+        // Fall through to standard manifestSource error handling.
+      }
+      return manifestSource(url);
     }
     const given = params.get("url");
-    if (!given) return Promise.resolve(null);
+    if (!given) return null;
     const url = parseUrl(given);
-    if (!url) return Promise.reject(new Error(`The page cannot open ?url=${given}: it is not an http or https address.`));
+    if (!url) throw new Error(`The page cannot open ?url=${given}: it is not an http or https address.`);
     lastUrl = url.href;
-    return Promise.resolve(urlSource(url));
+    return urlSource(url);
   },
   pick(kind) {
     // the chooser is shown before anything is awaited, while the click or key that asked for it counts

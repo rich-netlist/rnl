@@ -51,6 +51,7 @@ async function chooseLibraryFolder(page, folder, expectedEntryText) {
     return !document.body.classList.contains('busy') && !isLoading() && !isLibraryChanging();
   }), { timeout: 15_000 }).toBe(true);
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   const chooser = page.waitForEvent('filechooser');
   await page.locator('[data-id="open-library"]').click();
   const setting = (await chooser).setFiles(folder).catch(() => {});
@@ -282,6 +283,7 @@ test('Download Project on a child-file view in library A preserves unedited raw 
     await expect(page.locator('#menubar')).toBeVisible();
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await page.locator('[data-id="open-project"]').click();
     await (await chooser).setFiles(zipRaw.saved);
     await idle(page);
@@ -350,6 +352,7 @@ for (const mode of ['rawFolder', 'autoFolder', 'rawPool', 'autoPool']) {
       await expect(page.locator('#menubar')).toBeVisible();
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
       await page.locator('[data-id="open-project"]').click();
       await (await chooser).setFiles(zip.saved);
       await idle(page);
@@ -417,6 +420,7 @@ for (const mode of ['popFolder', 'popAuto', 'libPoolRaw', 'libPoolAuto']) {
       await expect(activePage.locator('#menubar')).toBeVisible();
       const chooser = activePage.waitForEvent('filechooser');
       await activePage.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await activePage.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
       await activePage.locator('[data-id="open-project"]').click();
       await (await chooser).setFiles(zip.saved);
       await idle(activePage);
@@ -510,6 +514,7 @@ for (const mode of ['rowFull', 'rowAutoCut', 'rowDraftCut', 'rowPopAuto', 'rowNe
       await expect(activePage.locator('#menubar')).toBeVisible();
       const chooser = activePage.waitForEvent('filechooser');
       await activePage.getByRole('menuitem', { name: 'File', exact: true }).click();
+      await activePage.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
       await activePage.locator('[data-id="open-project"]').click();
       await (await chooser).setFiles(zip.saved);
       await idle(activePage);
@@ -546,6 +551,7 @@ test('fromPool control: ordinary non-fromPool entry keeps its own same-named sib
   await expect(page.locator('#menubar')).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   await page.locator('[data-id="open-project"]').click();
   await (await chooser).setFiles(zip.saved);
   await idle(page);
@@ -628,6 +634,7 @@ for (const mode of ['zipBorrow', 'zipPair', 'zipCreated', 'zipPopup', 'zipMissin
     await expect(activePage.locator('#menubar')).toBeVisible();
     const chooser = activePage.waitForEvent('filechooser');
     await activePage.getByRole('menuitem', { name: 'File', exact: true }).click();
+    await activePage.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await activePage.locator('[data-id="open-project"]').click();
     await (await chooser).setFiles(zipB.saved);
     await idle(activePage);

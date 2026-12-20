@@ -65,6 +65,7 @@ async function reopen(page, saved) {
   await page.goto(process.env.RNL_WEB_URL + "/index.html");
   const picked = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   await page.locator('[data-id="open-project"]').click();
   await (await picked).setFiles(saved);
   await idle(page);

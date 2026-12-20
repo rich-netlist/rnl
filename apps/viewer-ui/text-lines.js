@@ -114,9 +114,9 @@ export function lineModel(file, f, allSpans, dialect, plain = false) {
 
 // Resolution comes from the host parser. Only locate the written filename here, not its target.
 function includeLocation(texts, line) {
-  const head = /^\s*(?:\.inc\S*|\.lib|include)\b\s*/i.exec(texts[line] || '');
+  const head = /^\s*(?:\.inc\S*|\.lib|include|ahdl_include)\b\s*/i.exec(texts[line] || '');
   if (!head) return null;
-  const spectre = /^\s*include\b/i.test(head[0]);
+  const spectre = /^\s*(?:include|ahdl_include)\b/i.test(head[0]);
   let from = head[0].length;
   while (line < texts.length) {
     const tail = texts[line].slice(from);
@@ -128,6 +128,34 @@ function includeLocation(texts, line) {
     from = /^\s*\+?\s*/.exec(texts[line] || '')[0].length;
   }
   return null;
+}
+
+/**
+ * Extract an include/lib/ahdl_include directive target and optional section on `lineIndex` (0-based),
+ * even when the directive failed or is unresolved so users can right-click to redirect it.
+ */
+export function parseIncludeDirective(texts, lineIndex) {
+  if (!Array.isArray(texts) || lineIndex < 0 || lineIndex >= texts.length) return null;
+  const rawLine = texts[lineIndex] || "";
+  const head = /^\s*(\.inc\S*|\.lib|include|ahdl_include)\b\s*/i.exec(rawLine);
+  if (!head) return null;
+  const loc = includeLocation(texts, lineIndex);
+  if (!loc) return null;
+  const token = (texts[loc.line] || "").slice(loc.from, loc.to).trim();
+  const target = (token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))
+    ? token.slice(1, -1)
+    : token;
+  if (!target) return null;
+  const after = (texts[loc.line] || "").slice(loc.to).trim();
+  let section = null;
+  if (/^\.lib$/i.test(head[1])) {
+    const secMatch = /^([A-Za-z0-9_.-]+)/.exec(after);
+    if (secMatch) section = secMatch[1];
+  } else if (/^include$/i.test(head[1])) {
+    const secMatch = /\bsection\s*=\s*([A-Za-z0-9_.-]+)/i.exec(after);
+    if (secMatch) section = secMatch[1];
+  }
+  return { directive: head[1].toLowerCase(), target, section, line: lineIndex + 1 };
 }
 
 function includeLink(row, {file, from, to}) {

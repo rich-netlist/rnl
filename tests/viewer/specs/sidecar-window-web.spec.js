@@ -175,6 +175,7 @@ async function checkedProject(page, saved) {
   await page.goto(process.env.RNL_WEB_URL + "/index.html");
   const pick = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   await page.locator('[data-id="open-project"]').click();
   await (await pick).setFiles(saved);
   await page.waitForFunction(() => window.viewer.doc?.files[0]?.text.includes("99k") && !document.body.classList.contains("busy"));

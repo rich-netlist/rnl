@@ -10,7 +10,13 @@ import { sourceFileLabel, sourcePath, stepIncludeTrail } from "./source-path.js"
 import { clearSelection, select } from "./selection.js";
 import { canOpen, descend } from "./subcircuits.js";
 import { isPlainFile } from "./formats.js";
-import { lineModel } from "./text-lines.js";
+import { lineModel, parseIncludeDirective } from "./text-lines.js";
+import { currentSource, openSource } from "./open.js";
+import { changes } from "./edits.js";
+import { poolSnapshot } from "./pool.js";
+import { entrySource } from "./visit-source.js";
+import { SESSION_MOUNT_ID, logicalPathFromWorkspace, mountStore, normalizeIncludeKey, normalizeLogicalPath } from "./library-mounts.js";
+import { openIncludeRedirectDialog } from "./library-dialogs.js";
 import { LineWindow } from "./line-window.js";
 import { TextFind } from "./text-find.js";
 import { $, save } from "./util.js";
@@ -120,6 +126,135 @@ source.addEventListener("keydown", e => { if (!editing) fileViews[fileShown]?.se
 source.addEventListener("copy", e => { if (!editing) fileViews[fileShown]?.selection?.copy(e); });
 document.addEventListener("pointerdown", e => {
   if (!source.contains(e.target)) fileViews[fileShown]?.selection?.clear();
+});
+
+// Netlist right-click on `.include`/`.lib`/`ahdl_include` lines: `Redirect to…` / `Clear redirect`.
+let includeMenu = null;
+function closeIncludeMenu() {
+  includeMenu?.remove();
+  includeMenu = null;
+}
+document.addEventListener("pointerdown", (e) => { if (includeMenu && !includeMenu.contains(e.target)) closeIncludeMenu(); }, true);
+document.addEventListener("keydown", (e) => { if (includeMenu && e.key === "Escape") { closeIncludeMenu(); e.stopPropagation(); } }, true);
+window.addEventListener("blur", closeIncludeMenu);
+window.addEventListener("resize", closeIncludeMenu);
+source.addEventListener("scroll", closeIncludeMenu, { passive: true });
+
+source.addEventListener("contextmenu", (e) => {
+  if (editing || !doc || !doc.files[fileShown]) return;
+  const row = e.target.closest(".ln[data-line]");
+  if (!row) return;
+  const lineNo = Number(row.dataset.line);
+  const view = fileViews[fileShown];
+  const texts = view?._model?.texts ?? doc.files[fileShown].text.split(/\r?\n/);
+  const parsed = parseIncludeDirective(texts, lineNo - 1);
+  if (!parsed) return;
+  const entry = entrySource(currentSource());
+  if (!entry) return;
+  const mountId = entry.mountId || SESSION_MOUNT_ID;
+  const mount = mountStore.getMount(mountId);
+  if (!mount) return;
+  const fileWs = sourcePath(doc, doc.files[fileShown]).replace(/^\/?<pool>(?=\/)/, "");
+  const logicalPath = (entry.mountId ? logicalPathFromWorkspace(mount, fileWs) : null)
+    ?? entry.logicalPath
+    ?? normalizeLogicalPath(fileWs.replace(/^\//, ""));
+  if (!logicalPath) return;
+
+  e.preventDefault();
+  e.stopPropagation();
+  closeIncludeMenu();
+
+  const matchKey = normalizeIncludeKey(parsed.target);
+  const existingOverride = mountStore.getFileOverrides(mountId, logicalPath)?.include?.[matchKey] ?? null;
+  const resolvedLink = (doc.files[fileShown].includes || []).find((inc) => inc.line === lineNo);
+  const resolvedFile = resolvedLink !== undefined ? doc.files[resolvedLink.file] : null;
+  const currentTarget = existingOverride?.to
+    ?? (resolvedFile ? (logicalPathFromWorkspace(mount, sourcePath(doc, resolvedFile)) ?? normalizeLogicalPath(resolvedFile.path)) : "");
+
+  includeMenu = document.createElement("div");
+  includeMenu.className = "context-menu include-context-menu";
+  includeMenu.setAttribute("role", "menu");
+
+  const rebuildAfterOverride = async () => {
+    if (entry.mountId) {
+      const { rebuildActiveMount } = await import("./manifest-engine.js");
+      await rebuildActiveMount({ keepDirty: true });
+      return;
+    }
+    // Apply session include overrides to a plain (non-mount) Session source.
+    const byFile = mountStore.getMountOverrides(SESSION_MOUNT_ID);
+    const includeRedirects = {};
+    if (byFile) {
+      for (const [lp, table] of byFile.entries()) {
+        if (!table.include || !Object.keys(table.include).length) continue;
+        const fromWs = lp.startsWith("/") ? lp : `/${lp}`;
+        includeRedirects[fromWs] = Object.fromEntries(
+          Object.entries(table.include).map(([k, r]) => [k, { ...r, to: r.to.startsWith("/") ? r.to : `/${r.to}` }]),
+        );
+      }
+    }
+    const baseCtx = { ...(entry.buildContext || {}) };
+    if (Object.keys(includeRedirects).length) {
+      baseCtx.include_redirects = includeRedirects;
+      entry.buildContext = baseCtx;
+    } else {
+      delete baseCtx.include_redirects;
+      if (Object.keys(baseCtx).length) entry.buildContext = baseCtx;
+      else delete entry.buildContext;
+    }
+    await openSource(currentSource(), true, changes(true), false, null, null, true, { oneLine: true, keepDirty: true });
+  };
+
+  const targetOptions = entry.mountId
+    ? []
+    : [...new Map([
+        ...poolSnapshot().map((i) => {
+          const lp = normalizeLogicalPath(i.path.replace(/^\//, ""));
+          return [lp, { value: lp, label: i.name || lp }];
+        }),
+        ...Object.keys(mountStore.getSession().manifest.files || {}).map((lp) => [lp, { value: lp, label: lp }]),
+      ]).values()];
+
+  const redirectItem = document.createElement("button");
+  redirectItem.type = "button";
+  redirectItem.className = "context-item";
+  redirectItem.dataset.action = "redirect-include";
+  redirectItem.setAttribute("role", "menuitem");
+  setText(redirectItem, `Redirect "${matchKey}" to…`);
+  redirectItem.addEventListener("click", () => {
+    closeIncludeMenu();
+    void openIncludeRedirectDialog({
+      mountId,
+      logicalPath,
+      matchKey,
+      currentTarget,
+      hasOverride: Boolean(existingOverride),
+      targetOptions,
+      onApplied: rebuildAfterOverride,
+    });
+  });
+  includeMenu.append(redirectItem);
+
+  if (existingOverride) {
+    const clearItem = document.createElement("button");
+    clearItem.type = "button";
+    clearItem.className = "context-item";
+    clearItem.dataset.action = "clear-redirect";
+    clearItem.setAttribute("role", "menuitem");
+    setText(clearItem, `Clear redirect for "${matchKey}"`);
+    clearItem.addEventListener("click", async () => {
+      closeIncludeMenu();
+      mountStore.clearIncludeOverride(mountId, logicalPath, matchKey);
+      await rebuildAfterOverride();
+    });
+    includeMenu.append(clearItem);
+  }
+
+  document.body.append(includeMenu);
+  const { width, height } = includeMenu.getBoundingClientRect();
+  includeMenu.style.left = `${Math.max(0, Math.min(e.clientX, window.innerWidth - width))}px`;
+  includeMenu.style.top = `${Math.max(0, Math.min(e.clientY, window.innerHeight - height))}px`;
+  redirectItem.focus();
 });
 
 export function clearSource(message) {

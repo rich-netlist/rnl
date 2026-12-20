@@ -32,6 +32,11 @@ async function ready(page) {
 
 async function openWith(page, id, file) {
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  if (["open", "open-url", "open-project", "open-library", "load-manifest", "load-clipboard"].includes(id)) {
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
+  } else if (["include-file", "include-folder", "add-path-subfolders", "include-library"].includes(id)) {
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Add to Library' }).hover();
+  }
   const chooser = page.waitForEvent("filechooser");
   await page.locator('[data-id="' + id + '"]').click();
   if (id === "open-library") {

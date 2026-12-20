@@ -20,8 +20,21 @@ let busy = false;
 /** The folder of the file at `path`, without the slash at its end. */
 const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
 
+/** Whether a Format 3 JSON object can be read without picking a local folder (all files inline or HTTPS). */
+function isSelfContainedFormat3(json) {
+  if (!json?.files || typeof json.files !== "object" || Array.isArray(json.files)) return false;
+  const entries = Object.values(json.files);
+  if (!entries.length) return false;
+  return entries.every((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    if (typeof entry.text === "string") return true;
+    if (typeof entry.src === "string" && /^https:\/\//i.test(entry.src.trim())) return true;
+    return false;
+  });
+}
+
 /** A browser gives Open File and drops no access to sibling folders. Ask for the library folder
- * only for a format 2 manifest, and open that very manifest even if the folder has several. */
+ * for a format 2 manifest or a local format 3 manifest, and open that very manifest even if the folder has several. */
 export async function openBrowserManifest(file) {
   if (file.size > MANIFEST_BYTES) return false;
   let text, json;
@@ -29,11 +42,35 @@ export async function openBrowserManifest(file) {
     text = await file.text();
     json = JSON.parse(text);
   } catch { return false; }
-  if (json?.format !== 2 || !json.units || typeof json.units !== "object" || Array.isArray(json.units)) return false;
+  const isFormat2 = json?.format === 2 && json.units && typeof json.units === "object" && !Array.isArray(json.units);
+  const isFormat3 = json?.format === 3 && json.files && typeof json.files === "object" && !Array.isArray(json.files);
+  if (!isFormat2 && !isFormat3) return false;
   while (pendingSave) await pendingSave;
   if (busy || modal() || isLoading()) return true;
   busy = true;
   try {
+    if (isFormat3) {
+      const { mountAndOpenManifest, parseManifestViaRust } = await import("./manifest-engine.js");
+      if (isSelfContainedFormat3(json)) {
+        await mountAndOpenManifest({ text, origin: "local", base: "", name: file.name });
+        return true;
+      }
+      // Validate via Rust before asking for a folder.
+      await parseManifestViaRust({ input: text, origin: "local", base: "/preview" });
+      if (!await offer({
+        title: m("Open Library Folder"),
+        paragraphs: [m`Choose the folder containing ${file.name} so the browser can read the library's files.`],
+        action: m("Choose Folder"),
+      })) return true;
+      const picked = await shell.pickLibrary();
+      if (!picked) return true;
+      const manifest = picked.manifests.find((f) => f.path === `${picked.root}/${file.name}`);
+      if (!manifest || manifest.size !== file.size || await manifest.read() !== text) {
+        throw new Error(m`The selected folder does not contain the same ${file.name}.`);
+      }
+      await mountAndOpenManifest({ text, origin: "local", base: picked.root, name: file.name, sourceFor: picked.sourceFor });
+      return true;
+    }
     checkLibrary(json);
     if (!await offer({
       title: m("Open Library Folder"),
@@ -73,10 +110,14 @@ export async function openLibraryFolder() {
     }
     const found = [];
     for (const file of candidates) {
-      let json;
-      try { json = JSON.parse(await file.read()); }
-      catch { continue; }
-      if (json && typeof json === "object" && json.format === 2 && json.units) found.push({ file, json });
+      let raw, json;
+      try {
+        raw = await file.read();
+        json = JSON.parse(raw);
+      } catch { continue; }
+      if (json && typeof json === "object" && ((json.format === 2 && json.units) || (json.format === 3 && json.files))) {
+        found.push({ file, json, text: raw });
+      }
     }
     if (!found.length) {
       const none = m("The folder has no library manifest: a JSON file of format 2 with units, in the folder itself.");
@@ -92,6 +133,17 @@ export async function openLibraryFolder() {
     if (!one) return;
     // (a shell that makes a library's folders readable only once it is opened, the local program's, opens it now)
     const opened = one.file.open ? await one.file.open() : null;
+    if (one.json.format === 3) {
+      const { mountAndOpenManifest } = await import("./manifest-engine.js");
+      await mountAndOpenManifest({
+        text: one.text,
+        origin: "local",
+        base: folderOf(one.file.path),
+        name: one.file.name,
+        sourceFor: opened?.sourceFor ?? picked.sourceFor,
+      });
+      return;
+    }
     await openLibrary(one.json, folderOf(one.file.path), opened?.sourceFor ?? picked.sourceFor, one.file.name);
   } catch (error) {
     await inform({ title: m("Open Library Folder"), paragraphs: [m`Could not open the library: ${error.message || error}`] });
@@ -109,7 +161,19 @@ export async function openManifestFile({ text, sourceFor, error: refused }, sour
   const path = source.path.replaceAll("\\", "/");
   try {
     if (refused) throw refused;
-    return await openLibrary(JSON.parse(text), folderOf(path), sourceFor, path.slice(path.lastIndexOf("/") + 1));
+    const json = JSON.parse(text);
+    if (json && typeof json === "object" && json.format === 3) {
+      const { mountAndOpenManifest } = await import("./manifest-engine.js");
+      const res = await mountAndOpenManifest({
+        text,
+        origin: "local",
+        base: folderOf(path),
+        name: path.slice(path.lastIndexOf("/") + 1),
+        sourceFor,
+      });
+      return res.opened;
+    }
+    return await openLibrary(json, folderOf(path), sourceFor, path.slice(path.lastIndexOf("/") + 1));
   } catch (error) {
     await inform({ title: m("Open"), paragraphs: [m`Could not open the library: ${error.message || error}`] });
     return false;

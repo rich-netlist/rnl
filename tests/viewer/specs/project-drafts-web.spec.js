@@ -71,6 +71,7 @@ async function reopen(page, zip) {
     await next.goto(process.env.RNL_WEB_URL + "/index.html");
     const chooser = next.waitForEvent("filechooser");
     await next.getByRole("menuitem", { name: "File", exact: true }).click();
+    await next.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await next.locator('[data-id="open-project"]').click();
     await (await chooser).setFiles(zip);
     await ready(next);

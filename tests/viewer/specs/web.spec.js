@@ -1391,6 +1391,7 @@ test("File > Load from Clipboard opens the text alone, as rnl view reads it in a
   }, text);
   const doc = await opened(page, async () => {
     await page.locator("#menubar .menu-title", { hasText: "File" }).click();
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await page.locator('#menubar .menu-item[data-id="load-clipboard"]').click();
     await page.locator("dialog.dialog").getByRole("button", { name: "Load" }).click();
   });
@@ -1407,6 +1408,7 @@ test("the Not drawn list asks the core for the drawings of its rows, which the D
   }, text);
   const doc = await opened(page, async () => {
     await page.locator("#menubar .menu-title", { hasText: "File" }).click();
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await page.locator('#menubar .menu-item[data-id="load-clipboard"]').click();
     await page.locator("dialog.dialog").getByRole("button", { name: "Load" }).click();
   });
@@ -1429,6 +1431,7 @@ test("the core's labels are clicked and marked, the pointer shows names, and a c
   }, PICK.concat("").join("\n"));
   const doc = await opened(page, async () => {
     await page.locator("#menubar .menu-title", { hasText: "File" }).click();
+    await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
     await page.locator('#menubar .menu-item[data-id="load-clipboard"]').click();
     await page.locator("dialog.dialog").getByRole("button", { name: "Load" }).click();
   });

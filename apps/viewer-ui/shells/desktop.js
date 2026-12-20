@@ -136,6 +136,9 @@ const sessionSource = (source) => {
     ...(source.trust ? { trust: source.trust } : {}),
     ...(source.url ? { url: source.url } : {}),
     ...(source.buildContext ? { buildContext: source.buildContext } : {}),
+    ...(source.manifestFormats ? { manifestFormats: source.manifestFormats } : {}),
+    ...(source.mountId ? { mountId: source.mountId } : {}),
+    ...(source.logicalPath ? { logicalPath: source.logicalPath } : {}),
     ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
     ...(source.view ? { view: source.view, entrySource: sessionSource(source.entrySource) } : {}),
   };
@@ -153,13 +156,16 @@ function readingArgs(source, edits, standard = includeStd()) {
   const autoInclude = typeof rawContext?.auto_include === "boolean"
     ? rawContext.auto_include
     : load("auto-include", true) === true;
+  const includeStandard = typeof rawContext?.include_std === "boolean"
+    ? rawContext.include_std
+    : standard;
   return {
     ...reading(source),
     edits: edits || null,
     pool: remote ? [] : pool,
     autoInclude,
-    includeStd: standard,
-    formats: fileFormats(),
+    includeStd: includeStandard,
+    formats: { ...(source?.manifestFormats || {}), ...fileFormats() },
     unit: remote ? null : unitArgs(source),
     ...(bindings !== undefined ? { bindings } : {}),
     ...(leaves !== undefined ? { leaves } : {}),

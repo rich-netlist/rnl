@@ -42,7 +42,9 @@ for (const platform of ["desktop", "web"]) {
     if (platform === "web") {
       await expect(page.locator("#include-library")).toHaveText("Include Public Package...");
       await viewer.menuTitle("File").click();
+      await page.locator("#menubar .menu-item.opens", { hasText: "Add to Library" }).hover();
       await expect(viewer.menuItem("include-library")).toHaveText("Include Public Package...");
+      await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       await expect(page.locator("#add-path")).toBeHidden();
       await expect(page.locator(".lib-path")).toHaveCount(0);

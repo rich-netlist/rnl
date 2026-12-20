@@ -19,6 +19,7 @@ function writeTree(dir, files) {
 
 async function chooseFolder(page, folder) {
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.locator('#menubar .menu-item.opens', { hasText: 'Open' }).hover();
   const chooser = page.waitForEvent('filechooser');
   await page.locator('[data-id="open-library"]').click();
   const setting = (await chooser).setFiles(folder).catch(() => {});

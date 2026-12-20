@@ -1,0 +1,586 @@
+// Interactive modals for Format 3 library operations:
+//   - Dissolve into Session (5-step transactional flow with collision preview & rollback)
+//   - View / Edit Manifest JSON (Rust-validated atomic replacement)
+//   - Include Redirect picker (session overrides on `.include`/`.lib`/`ahdl_include`)
+//   - Multi-version subcircuit version picker (temporary descent, Remember override, port warning)
+
+import { append, m, setAttr, setText } from "./i18n.js";
+import { form, inform, modal } from "./dialog.js";
+import { offerDisplay } from "./display.js";
+import { dirtyPaths, unappliedPaths } from "./edits.js";
+import { currentSource } from "./open.js";
+import { entrySource } from "./visit-source.js";
+import {
+  SESSION_MOUNT_ID,
+  executeDissolve,
+  extractSubcktPorts,
+  logicalPathFromWorkspace,
+  mountDisplayName,
+  mountStore,
+  normalizeIncludeKey,
+  normalizeLogicalPath,
+  physicalKeyOf,
+  planDissolve,
+  portsDiffer,
+  serializeManifestForJson,
+  trustLabel,
+  workspacePathOf,
+} from "./library-mounts.js";
+export { extractSubcktPorts, portsDiffer };
+import {
+  openMountEntry,
+  parseManifestViaRust,
+  readMountFileText,
+  rebuildActiveMount,
+} from "./manifest-engine.js";
+
+/** Collect current unsaved physical keys and logical paths from open editor buffers. */
+function currentUnsavedSets() {
+  const dirty = [...new Set([...dirtyPaths(), ...unappliedPaths()])];
+  const unsavedLogicalPaths = new Set();
+  const unsavedPhysicalKeys = new Set();
+  const src = entrySource(currentSource());
+  const session = mountStore.getSession();
+  const activeMount = src?.mountId ? mountStore.getMount(src.mountId) : null;
+
+  for (const p of dirty) {
+    const clean = String(p).replaceAll("\\", "/").replace(/^\/?<pool>(?=\/)/, "");
+    const lpFromActive = activeMount ? logicalPathFromWorkspace(activeMount, clean) : null;
+    const lpFromSession = logicalPathFromWorkspace(session, clean);
+    const lp = lpFromSession ?? lpFromActive ?? normalizeLogicalPath(clean.replace(/^\//, ""));
+    if (lp) {
+      unsavedLogicalPaths.add(lp);
+      const entry = session.manifest.files?.[lp] ?? activeMount?.manifest?.files?.[lp];
+      if (entry) unsavedPhysicalKeys.add(physicalKeyOf(entry, lp));
+    }
+  }
+  return { unsavedPhysicalKeys, unsavedLogicalPaths };
+}
+
+/**
+ * Open the transactional Dissolve into Session dialog for an L2 mounted library.
+ * Implements all 5 steps of spec §6.2 with conflict preview, unsaved-draft guard,
+ * one-time display apply option, and Rust validation before atomic commit.
+ */
+export async function openDissolveDialog(mountId, { existingSessionPaths = null, onCommitted = null } = {}) {
+  if (modal()) return null;
+  const mount = mountStore.getMount(mountId);
+  if (!mount || mountId === SESSION_MOUNT_ID) return null;
+
+  const { unsavedPhysicalKeys, unsavedLogicalPaths } = currentUnsavedSets();
+  const prefixPlan = planDissolve(mountStore, mountId, {
+    conflictStrategy: "prefix",
+    unsavedPhysicalKeys,
+    unsavedLogicalPaths,
+    existingSessionPaths,
+  });
+  const overwritePlan = planDissolve(mountStore, mountId, {
+    conflictStrategy: "overwrite",
+    unsavedPhysicalKeys,
+    unsavedLogicalPaths,
+    existingSessionPaths,
+  });
+
+  const title = `Dissolve into Session — ${mountDisplayName(mount)}`;
+  const fileCount = Object.keys(mount.manifest.files || {}).length;
+  const parts = [];
+
+  const summary = document.createElement("p");
+  summary.className = "dissolve-summary";
+  setText(
+    summary,
+    `Dissolve "${mountDisplayName(mount)}" (${fileCount} ${fileCount === 1 ? "file" : "files"}, ${trustLabel(mount.manifest.trust)}) into Session. Physical sources, trust origins, and netlist text remain unchanged.`,
+  );
+  parts.push(summary);
+
+  let strategy = "prefix";
+  const blocker = document.createElement("p");
+  blocker.className = "dialog-error dissolve-blocker";
+  blocker.setAttribute("role", "alert");
+  blocker.hidden = true;
+
+  const errorBanner = document.createElement("p");
+  errorBanner.className = "dialog-error dissolve-error";
+  errorBanner.setAttribute("role", "alert");
+  errorBanner.hidden = true;
+
+  if (prefixPlan.collisions.length > 0) {
+    const warn = document.createElement("p");
+    warn.className = "dialog-warning";
+    setText(
+      warn,
+      `${prefixPlan.collisions.length} logical ${prefixPlan.collisions.length === 1 ? "path collides" : "paths collide"} with existing Session files.`,
+    );
+    parts.push(warn);
+
+    const table = document.createElement("table");
+    table.className = "dissolve-table";
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    for (const label of ["Library Path", "Target in Session", "Origin"]) {
+      const th = document.createElement("th");
+      setText(th, label);
+      hr.append(th);
+    }
+    thead.append(hr);
+    const tbody = document.createElement("tbody");
+    const targetCells = [];
+    for (const col of prefixPlan.collisions) {
+      const tr = document.createElement("tr");
+      const c1 = document.createElement("td");
+      c1.className = "mono";
+      setText(c1, col.logicalPath);
+      const c2 = document.createElement("td");
+      c2.className = "mono";
+      setText(c2, col.prefixedPath);
+      targetCells.push({ cell: c2, col });
+      const c3 = document.createElement("td");
+      setText(c3, trustLabel(col.incomingTrust));
+      tr.append(c1, c2, c3);
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    parts.push(table);
+
+    const fieldset = document.createElement("fieldset");
+    fieldset.className = "dissolve-strategy";
+    const legend = document.createElement("legend");
+    setText(legend, "Collision handling");
+    fieldset.append(legend);
+
+    const makeRadio = (value, text, checked) => {
+      const label = document.createElement("label");
+      label.className = "dialog-choice";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "dissolve-strategy";
+      input.value = value;
+      input.checked = checked;
+      label.append(input, document.createTextNode(text));
+      return { label, input };
+    };
+
+    const rPrefix = makeRadio("prefix", `Keep both using prefix "${prefixPlan.prefix}/" (recommended)`, true);
+    const rOverwrite = makeRadio("overwrite", "Overwrite colliding Session files", false);
+    const updateStrategy = () => {
+      strategy = rOverwrite.input.checked ? "overwrite" : "prefix";
+      for (const { cell, col } of targetCells) {
+        setText(cell, strategy === "overwrite" ? `${col.logicalPath} (overwrite)` : col.prefixedPath);
+      }
+      if (strategy === "overwrite" && overwritePlan.blocked) {
+        setText(blocker, overwritePlan.message);
+        blocker.hidden = false;
+      } else {
+        blocker.hidden = true;
+      }
+      errorBanner.hidden = true;
+    };
+    rPrefix.input.addEventListener("change", updateStrategy);
+    rOverwrite.input.addEventListener("change", updateStrategy);
+    fieldset.append(rPrefix.label, rOverwrite.label);
+    parts.push(fieldset);
+  } else {
+    const cleanNote = document.createElement("p");
+    cleanNote.className = "dialog-note";
+    setText(cleanNote, "No logical path collisions detected. All files will merge directly into Session.");
+    parts.push(cleanNote);
+  }
+
+  let applyDisplayBox = null;
+  if (prefixPlan.hasUnappliedDisplay) {
+    const row = document.createElement("label");
+    row.className = "dialog-choice dissolve-display-opt";
+    applyDisplayBox = document.createElement("input");
+    applyDisplayBox.type = "checkbox";
+    applyDisplayBox.checked = true;
+    row.append(
+      applyDisplayBox,
+      document.createTextNode("Apply this library's unapplied display settings once before discarding them"),
+    );
+    parts.push(row);
+  }
+
+  parts.push(blocker, errorBanner);
+
+  const activeSrc = entrySource(currentSource());
+  const activeFromMount = activeSrc?.mountId === mountId ? activeSrc.logicalPath : null;
+
+  const committed = await form({
+    title,
+    parts,
+    action: "Dissolve into Session",
+    wide: true,
+    answer: async () => {
+      errorBanner.hidden = true;
+      if (strategy === "overwrite" && overwritePlan.blocked) {
+        setText(blocker, overwritePlan.message);
+        blocker.hidden = false;
+        return undefined;
+      }
+      const result = await executeDissolve(mountStore, mountId, {
+        conflictStrategy: strategy,
+        unsavedPhysicalKeys,
+        unsavedLogicalPaths,
+        existingSessionPaths,
+        validateManifest: parseManifestViaRust,
+        activeFile: activeFromMount,
+        applyDisplay: Boolean(applyDisplayBox?.checked),
+      });
+      if (!result.ok) {
+        setText(errorBanner, result.message || "Could not dissolve library.");
+        errorBanner.hidden = false;
+        return undefined;
+      }
+      return result;
+    },
+  });
+
+  if (!committed) return null;
+
+  if (committed.applyDisplayOnce && Object.keys(committed.display || {}).length > 0) {
+    const sessionMount = mountStore.getSession();
+    const dissolvedWs = new Set(
+      [...committed.pathMap.values()].map((lp) => workspacePathOf(sessionMount, lp)),
+    );
+    await offerDisplay(
+      committed.display,
+      `dissolved:${mountId}:${Date.now()}`,
+      committed.displayIgnored,
+      (p) => dissolvedWs.has(p),
+    );
+  }
+
+  if (committed.remappedActiveFile) {
+    await openMountEntry(SESSION_MOUNT_ID, committed.remappedActiveFile, {
+      keep: true,
+      confirmed: true,
+      promptDisplay: false,
+      options: { oneLine: true, keepDirty: true },
+    });
+  }
+  onCommitted?.(committed);
+  return committed;
+}
+
+/**
+ * Open the `View / Edit Manifest JSON…` modal for a mounted L2 library.
+ * Validates strictly via Rust (`parseManifestViaRust`); preserves edits & state on error,
+ * atomically replaces manifest and rebuilds current document on success.
+ */
+export async function openManifestEditorDialog(mountId, { onUpdated = null } = {}) {
+  if (modal()) return null;
+  const mount = mountStore.getMount(mountId);
+  if (!mount || mountId === SESSION_MOUNT_ID) return null;
+
+  const initialJson = `${JSON.stringify(
+    serializeManifestForJson(mount.manifest, {
+      fileOrder: mountStore.getOrderedFiles(mountId),
+      includeOrder: mount.orderMode === "custom",
+    }),
+    null,
+    2,
+  )}\n`;
+
+  const info = document.createElement("p");
+  info.className = "dialog-note manifest-editor-meta";
+  setText(
+    info,
+    `Mount: ${mount.mountId} · Origin: ${trustLabel(mount.manifest.trust)} · Validated by the Rust manifest engine before applying.`,
+  );
+
+  const editor = document.createElement("textarea");
+  editor.className = "manifest-json-input";
+  editor.value = initialJson;
+  editor.rows = 18;
+  editor.spellcheck = false;
+  setAttr(editor, "aria-label", "Manifest JSON");
+
+  const errorBanner = document.createElement("p");
+  errorBanner.className = "dialog-error manifest-json-error";
+  errorBanner.setAttribute("role", "alert");
+  errorBanner.hidden = true;
+
+  editor.addEventListener("input", () => {
+    errorBanner.hidden = true;
+  });
+  requestAnimationFrame(() => {
+    editor.setSelectionRange(0, 0);
+    editor.scrollTop = 0;
+  });
+
+  const saved = await form({
+    title: `View / Edit Manifest JSON — ${mountDisplayName(mount)}`,
+    parts: [info, editor, errorBanner],
+    focus: editor,
+    action: "Validate & Apply",
+    wide: true,
+    answer: async () => {
+      const text = editor.value;
+      try {
+        const parsed = await parseManifestViaRust({
+          input: text,
+          origin: mount.origin || "local",
+          base: mount.base || "",
+        });
+        mountStore.replaceLibraryManifest(mountId, parsed, text);
+        return { parsed, text };
+      } catch (error) {
+        setText(errorBanner, error instanceof Error ? error.message : String(error));
+        errorBanner.hidden = false;
+        return undefined;
+      }
+    },
+  });
+
+  if (!saved) return null;
+  const activeSrc = entrySource(currentSource());
+  if (activeSrc?.mountId === mountId) {
+    await rebuildActiveMount({ keepDirty: true });
+  }
+  onUpdated?.(saved);
+  return saved;
+}
+
+/**
+ * Open the `Redirect to…` dialog for a netlist `.include` / `.lib` / `ahdl_include` line.
+ * Writes strictly into session overrides `overrides[mountId][logicalPath].include[match]`
+ * without mutating the underlying manifest or netlist text.
+ */
+export async function openIncludeRedirectDialog({
+  mountId,
+  logicalPath,
+  matchKey,
+  currentTarget = "",
+  hasOverride = false,
+  targetOptions = [],
+  onApplied = null,
+}) {
+  if (modal()) return null;
+  const normKey = normalizeIncludeKey(matchKey);
+  if (!normKey) return null;
+  const mount = mountStore.getMount(mountId);
+  if (!mount) return null;
+
+  const candidates = targetOptions.length
+    ? targetOptions
+    : Object.keys(mount.manifest?.files || {}).map((lp) => ({
+        value: lp,
+        label: mount.manifest.files[lp]?.label ? `${lp} — ${mount.manifest.files[lp].label}` : lp,
+      }));
+
+  if (!candidates.length) {
+    await inform({
+      title: "Redirect Include",
+      paragraphs: ["No target files are available in this scope to redirect to."],
+    });
+    return null;
+  }
+
+  const desc = document.createElement("p");
+  desc.className = "dialog-note";
+  setText(
+    desc,
+    `Redirect "${normKey}" in ${logicalPath} for this session only (does not modify the netlist or manifest).`,
+  );
+
+  const selectLabel = document.createElement("label");
+  selectLabel.className = "dialog-field-label";
+  setText(selectLabel, "Target file");
+  const select = document.createElement("select");
+  select.className = "redirect-target-select";
+  setAttr(select, "aria-label", "Target file");
+  const normCurrent = normalizeLogicalPath(currentTarget);
+  for (const opt of candidates) {
+    const o = document.createElement("option");
+    o.value = opt.value;
+    setText(o, opt.label);
+    if (normalizeLogicalPath(opt.value) === normCurrent) o.selected = true;
+    select.append(o);
+  }
+  selectLabel.append(select);
+
+  const sectionLabel = document.createElement("label");
+  sectionLabel.className = "dialog-field-label";
+  setText(sectionLabel, "Section override (optional; leave blank to preserve)");
+  const sectionInput = document.createElement("input");
+  sectionInput.type = "text";
+  sectionInput.className = "redirect-section-input";
+  sectionInput.placeholder = "e.g. tt";
+  sectionInput.spellcheck = false;
+  sectionLabel.append(sectionInput);
+
+  const footer = [];
+  let cleared = false;
+  if (hasOverride) {
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "redirect-clear-btn";
+    setText(clearBtn, "Clear Override");
+    clearBtn.addEventListener("click", () => {
+      cleared = true;
+      mountStore.clearIncludeOverride(mountId, logicalPath, normKey);
+      clearBtn.closest("dialog")?.close();
+    });
+    footer.push(clearBtn);
+  }
+
+  const result = await form({
+    title: `Redirect "${normKey}"`,
+    parts: [desc, selectLabel, sectionLabel],
+    focus: select,
+    action: "Apply Redirect",
+    footer,
+    answer: () => {
+      const target = select.value;
+      if (!target) return undefined;
+      const sec = sectionInput.value.trim();
+      return { target, section: sec ? sec : undefined };
+    },
+  });
+
+  if (cleared) {
+    if (onApplied) await onApplied({ cleared: true });
+    else await rebuildActiveMount({ keepDirty: true });
+    return { cleared: true };
+  }
+  if (!result) return null;
+
+  mountStore.setIncludeOverride(mountId, logicalPath, normKey, result.target, result.section);
+  if (onApplied) await onApplied(result);
+  else await rebuildActiveMount({ keepDirty: true });
+  return result;
+}
+
+/**
+ * Multi-version subcircuit version picker modal (`bound_candidates.length >= 2`).
+ * Lists all candidates with label / logicalPath / definition, defaults to the active primary,
+ * supports optional "Remember this choice", and shows a live non-blocking port-mismatch warning.
+ */
+export async function openSubcktVersionPicker({
+  master,
+  instanceName,
+  candidates,
+  mountId = null,
+  logicalPath = null,
+  primaryPorts = null,
+}) {
+  if (modal() || !Array.isArray(candidates) || candidates.length < 2) return null;
+  const mount = mountId ? mountStore.getMount(mountId) : null;
+
+  const intro = document.createElement("p");
+  intro.className = "dialog-note";
+  setText(
+    intro,
+    `${instanceName} (${master}) has ${candidates.length} bound implementations. Choose which version to open.`,
+  );
+
+  const fieldset = document.createElement("fieldset");
+  fieldset.className = "subckt-picker-list";
+  const legend = document.createElement("legend");
+  setText(legend, "Available versions");
+  fieldset.append(legend);
+
+  const warn = document.createElement("p");
+  warn.className = "dialog-warning subckt-port-warning";
+  warn.setAttribute("role", "status");
+  warn.hidden = true;
+
+  const portCache = new Map();
+  const resolvePorts = async (candidate) => {
+    const key = `${candidate.entry}\0${candidate.definition}`;
+    if (portCache.has(key)) return portCache.get(key);
+    let ports = null;
+    if (mount) {
+      const lp = logicalPathFromWorkspace(mount, candidate.entry) ?? normalizeLogicalPath(candidate.entry);
+      try {
+        const text = await readMountFileText(mount, lp);
+        if (typeof text === "string") ports = extractSubcktPorts(text, candidate.definition);
+      } catch {
+        ports = null;
+      }
+    }
+    portCache.set(key, ports);
+    return ports;
+  };
+
+  let basePorts = Array.isArray(primaryPorts) && primaryPorts.length ? primaryPorts : null;
+  if (!basePorts && candidates[0]) {
+    basePorts = await resolvePorts(candidates[0]);
+  }
+
+  let selectedIndex = 0;
+  const radios = [];
+
+  const checkPortsFor = async (index) => {
+    const chosen = candidates[index];
+    if (!chosen || !basePorts) {
+      warn.hidden = true;
+      return;
+    }
+    const targetPorts = await resolvePorts(chosen);
+    if (selectedIndex !== index) return;
+    if (targetPorts && portsDiffer(basePorts, targetPorts)) {
+      setText(
+        warn,
+        `Port mismatch warning (non-blocking): primary interface has (${basePorts.join(", ")}), while ${chosen.definition} defines (${targetPorts.join(", ")}).`,
+      );
+      warn.hidden = false;
+    } else {
+      warn.hidden = true;
+    }
+  };
+
+  candidates.forEach((cand, index) => {
+    const lp = (mount ? logicalPathFromWorkspace(mount, cand.entry) : null) || cand.entry;
+    const row = document.createElement("label");
+    row.className = "dialog-choice subckt-picker-option";
+    row.dataset.index = String(index);
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "subckt-version";
+    input.value = String(index);
+    input.checked = index === 0;
+    input.addEventListener("change", () => {
+      selectedIndex = index;
+      void checkPortsFor(index);
+    });
+    const textWrap = document.createElement("span");
+    textWrap.className = "subckt-picker-meta";
+    const main = document.createElement("strong");
+    setText(main, cand.label || cand.definition);
+    const detail = document.createElement("span");
+    detail.className = "subckt-picker-detail";
+    setText(detail, `${lp} · def: ${cand.definition}${index === 0 ? " (active primary)" : ""}`);
+    append(textWrap, main, detail);
+    append(row, input, textWrap);
+    fieldset.append(row);
+    radios.push(input);
+  });
+
+  const rememberRow = document.createElement("label");
+  rememberRow.className = "dialog-choice subckt-remember-row";
+  const rememberBox = document.createElement("input");
+  rememberBox.type = "checkbox";
+  rememberBox.className = "subckt-remember-check";
+  rememberBox.checked = false;
+  rememberBox.disabled = !(mountId && logicalPath);
+  rememberRow.append(
+    rememberBox,
+    document.createTextNode("Remember this choice (updates this file's session override and rebuilds parent)"),
+  );
+
+  const picked = await form({
+    title: `Choose Implementation of ${master}`,
+    parts: [intro, fieldset, warn, rememberRow],
+    focus: radios[0],
+    action: "Open Version",
+    wide: true,
+    answer: () => ({
+      candidate: candidates[selectedIndex],
+      index: selectedIndex,
+      remember: Boolean(rememberBox.checked && mountId && logicalPath),
+      primaryPorts: basePorts,
+    }),
+  });
+  return picked;
+}

@@ -190,6 +190,10 @@ export async function pickAndOpen(kind) {
  * A shell that cannot tell opens the file as itself; one that refuses the library (an error with `refused`) says why.
  */
 export async function openChosen(source) {
+  if (source?.format3Manifest) {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    return mountAndOpenManifest(source.format3Manifest);
+  }
   const manifest = source?.path && !source.unit && shell.libraryManifest
     ? await shell.libraryManifest(source.path).catch((error) => (error?.refused ? { error } : null)) : null;
   if (manifest) return (await import("./library-open.js")).openManifestFile(manifest, source);
