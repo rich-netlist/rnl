@@ -1252,4 +1252,60 @@ test("Full offline guard blocks secondary-entry missing includes and already-bro
   expect(fbZip.manifest.format).toBe(3);
   expect(fbZip.manifest.pool).toContain("models/part.inc");
   expect(fbZip.manifest.files["alt_pkg.rnl"].member).toBe("alt_pkg.rnl");
+
+  // 5. P1-1: Transitive missing package (`top.sp -> pkg/acme.rnl -> pkg/base.rnl`, with `pkg/base.rnl` absent)
+  // MUST be rejected by single-authority Rust `outline.missing` even alongside a benign `pool` fallback!
+  await loadManifestJson(page, "transitive-missing-pkg.json", {
+    format: 3,
+    kind: "library",
+    id: "trans-missing",
+    entries: ["top.sp"],
+    pool: ["models/part.inc"],
+    files: {
+      "top.sp": {
+        text: '* Transitive Missing\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="acme", version="1.0", path="pkg/acme.rnl") }\n.include "part.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n',
+      },
+      "pkg/acme.rnl": {
+        text: '* @RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme", version="1.0"); @USE-PACKAGE(name="base", version="1.0", path="base.rnl") }\n',
+      },
+      "models/part.inc": { text: "* Pooled Part\nRp a 0 5k\n" },
+    },
+  });
+  await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text || "")).toContain("Transitive Missing");
+  await waitIdle(page);
+  await page.evaluate(() => { window.viewer.command("save-project"); });
+  await page.locator("#write-display").waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Download", exact: true }).click();
+  const transAlert = page.locator(".project-conflict[role='alert']");
+  await expect(transAlert).toBeVisible();
+  await expect(transAlert).toContainText("Cannot export a complete offline project");
+  await expect(transAlert).toContainText("pkg/base.rnl");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // 6. P1-2: `redirects.package` redirecting `@USE-PACKAGE(path="old/gone.rnl")` -> `vendor/acme.rnl`
+  // MUST succeed cleanly without falsely requiring `old/gone.rnl`!
+  await loadManifestJson(page, "redirected-pkg.json", {
+    format: 3,
+    kind: "library",
+    id: "redir-pkg",
+    entries: ["top.sp"],
+    redirects: {
+      package: { acme: "vendor/acme.rnl" },
+    },
+    files: {
+      "top.sp": {
+        text: '* Redirected Pkg\n* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="acme", version="1.0", path="old/gone.rnl") }\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n',
+      },
+      "vendor/acme.rnl": {
+        text: '* @RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme", version="1.0") }\n',
+      },
+    },
+  });
+  await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.[0]?.text || "")).toContain("Redirected Pkg");
+  await waitIdle(page);
+  const redirPkgZip = await exportProjectZip(page);
+  expect(redirPkgZip.manifest.format).toBe(3);
+  expect(redirPkgZip.manifest.redirects.package.acme).toBe("vendor/acme.rnl");
+  expect(redirPkgZip.manifest.files["vendor/acme.rnl"].member).toBe("vendor/acme.rnl");
+  expect(Object.hasOwn(redirPkgZip.manifest.files, "old/gone.rnl")).toBe(false);
 });

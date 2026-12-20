@@ -8,7 +8,7 @@ import fs from "node:fs";
 
 import { loadCore } from "../../bindings/runtime-wasm/dist/core.js";
 import { mergeManifests, parseManifest } from "../../bindings/runtime-wasm/dist/manifest-api.js";
-import { verifyFormat3Reading } from "../../apps/viewer-ui/project-review.js";
+import { unexplainedOutlineMissing, verifyFormat3Reading } from "../../apps/viewer-ui/project-review.js";
 import { API_FEATURES, MAX_OPEN_BYTES } from "../../apps/viewer-ui/viewer-api-contract.js";
 
 const core = await loadCore(fs.readFileSync(new URL("../../bindings/runtime-wasm/dist/rnl_runtime_wasm.wasm", import.meta.url)));
@@ -144,8 +144,20 @@ test("verifyFormat3Reading accepts identical archive reopen and detects section,
     });
   }, /Cannot export a complete offline project.*section ff not found/);
 
-  // Drift 4: Legal `pool` fallback probe misses in `afterOutline.missing` (with zero errors) must NOT be falsely rejected.
-  const withPoolProbeMiss = { ...sampleOutline(), missing: ["/mount-2/part.inc"] };
+  // Drift 4: Legal `pool` fallback probe miss explained by an `RNL9004` hint passes,
+  // while an unexplained `outline.missing` path is rejected.
+  const withPoolProbeMiss = {
+    ...sampleOutline({
+      diagnostics: [{
+        severity: "hint",
+        code: "RNL9004",
+        name: "host-include-via-search-path",
+        full_path: "/mount-2/top.sp",
+        message: "include part.inc resolved through the file pool or PATH to /mount-2/models/part.inc",
+      }],
+    }),
+    missing: ["/mount-2/part.inc"],
+  };
   assert.doesNotThrow(() => {
     verifyFormat3Reading({
       beforeOutline: before,
@@ -158,6 +170,20 @@ test("verifyFormat3Reading accepts identical archive reopen and detects section,
       mapAfterPath: stripMount,
     });
   });
+
+  const withUnexplainedMissing = { ...sampleOutline(), missing: ["/mount-2/pkg/base.rnl"] };
+  assert.throws(() => {
+    verifyFormat3Reading({
+      beforeOutline: before,
+      afterOutline: withUnexplainedMissing,
+      beforeNameOf: (f) => f.path,
+      afterNameOf: (f) => f.path,
+      expectedBindings: bindingsBefore,
+      actualBindings: bindingsAfter,
+      mapBeforePath: stripMount,
+      mapAfterPath: stripMount,
+    });
+  }, /missing required file "pkg\/base\.rnl"/);
 
   // Drift 5 (P2-1): Same-file `.lib` section drift `tt` <-> `ff` caught via normalized `includeRedirects`
   // even when both sections expose identical outline level shapes.
@@ -353,4 +379,104 @@ test("Rust session reset + explicit src/member guarantees replaces_physical and 
   assert.equal(mergedWeb.files["top.sp"].trust, "offline-archive");
   assert.equal(mergedWeb.files["top.sp"].anchored_source.kind, "archive");
   assert.equal(mergedWeb.files["top.sp"].anchored_source.member, "top.sp");
+});
+
+test("Real WASM core.outline + unexplainedOutlineMissing catches transitive missing packages and allows package redirects and RNL9004 pool fallbacks", () => {
+  const strip = (p) => p.replace(/^\/m\/0\//, "");
+
+  // 1. P1-1: Transitive missing package (`top.sp -> pkg/acme.rnl -> pkg/base.rnl`), even alongside a benign RNL9004 pool fallback.
+  const topWithTransitive = [
+    "* Transitive Pkg Top",
+    '* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="acme", version="1.0", path="pkg/acme.rnl") }',
+    '.include "part.inc"',
+    "R1 a 0 1k",
+    ".end",
+    "",
+  ].join("\n");
+  const acmeNeedsBase = '* @RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme", version="1.0"); @USE-PACKAGE(name="base", version="1.0", path="base.rnl") }\n';
+  const partInc = "* Pooled part\nRp a 0 2k\n";
+  const transReq = {
+    entry: "/m/0/top.sp",
+    files: {
+      "/m/0/top.sp": topWithTransitive,
+      "/m/0/pkg/acme.rnl": acmeNeedsBase,
+      "/m/0/models/part.inc": partInc,
+    },
+    pool: ["/m/0/models/part.inc"],
+    include_std: true,
+    auto_include: true,
+  };
+  const transOutline = core.outline(transReq);
+  assert.ok(transOutline.missing.includes("/m/0/pkg/base.rnl"), `expected /m/0/pkg/base.rnl in missing: ${JSON.stringify(transOutline.missing)}`);
+  assert.deepEqual(unexplainedOutlineMissing(transOutline, transReq), ["/m/0/pkg/base.rnl"]);
+  assert.throws(() => {
+    verifyFormat3Reading({
+      beforeOutline: transOutline,
+      afterOutline: transOutline,
+      beforeNameOf: (f) => strip(f.path),
+      afterNameOf: (f) => strip(f.path),
+      afterBuildContext: transReq,
+      mapBeforePath: strip,
+      mapAfterPath: strip,
+    });
+  }, /missing required file "pkg\/base\.rnl"/);
+
+  // 2. P1-2: `redirects.package` overriding `@USE-PACKAGE(path="old/gone.rnl")` -> `vendor/acme.rnl` passes with zero unexplained missing paths.
+  const topWithRedirectedPkg = [
+    "* Redirected Pkg Top",
+    '* @RNL(type="header") { @VERSION("0.4"); @USE-PACKAGE(name="acme", version="1.0", path="old/gone.rnl") }',
+    '.include "part.inc"',
+    "R1 a 0 1k",
+    ".end",
+    "",
+  ].join("\n");
+  const vendorAcme = '* @RNL(type="header") { @VERSION("0.4"); @PACKAGE(name="acme", version="1.0") }\n';
+  const redirReq = {
+    entry: "/m/0/top.sp",
+    files: {
+      "/m/0/top.sp": topWithRedirectedPkg,
+      "/m/0/vendor/acme.rnl": vendorAcme,
+      "/m/0/models/part.inc": partInc,
+    },
+    pool: ["/m/0/models/part.inc"],
+    package_redirects: {
+      "/m/0/top.sp": {
+        acme: { kind: "direct", to: "/m/0/vendor/acme.rnl" },
+      },
+    },
+    include_std: true,
+    auto_include: true,
+  };
+  const redirOutline = core.outline(redirReq);
+  assert.deepEqual(unexplainedOutlineMissing(redirOutline, redirReq), []);
+  assert.doesNotThrow(() => {
+    verifyFormat3Reading({
+      beforeOutline: redirOutline,
+      afterOutline: redirOutline,
+      beforeNameOf: (f) => strip(f.path),
+      afterNameOf: (f) => strip(f.path),
+      expectedPackageRedirects: redirReq.package_redirects,
+      actualPackageRedirects: redirReq.package_redirects,
+      afterBuildContext: redirReq,
+      mapBeforePath: strip,
+      mapAfterPath: strip,
+    });
+  });
+
+  // 3. Root `base_dirs` `"/"` + `file_paths` + `scope_paths` probe exemptions join cleanly without double slashes.
+  const rootProbeOutline = {
+    missing: ["/part.inc", "/search_a/part.inc", "/search_b/part.inc"],
+    diagnostics: [{
+      severity: "hint",
+      code: "RNL9004",
+      name: "host-include-via-search-path",
+      full_path: "/top.sp",
+      message: "include part.inc resolved through the file pool or PATH to /pool/part.inc",
+    }],
+  };
+  assert.deepEqual(unexplainedOutlineMissing(rootProbeOutline, {
+    base_dirs: { "/top.sp": "/" },
+    file_paths: { "/top.sp": [{ path: "/search_a" }] },
+    scope_paths: [{ path: "/search_b" }],
+  }), []);
 });

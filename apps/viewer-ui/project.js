@@ -40,6 +40,7 @@ import {
   projectReading,
   projectSelection,
   reviewProject,
+  unexplainedOutlineMissing,
   verifyFormat3Reading,
   verifyReading,
 } from "./project-review.js";
@@ -1142,26 +1143,14 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
     };
     const mapAfterPath = (p) => logicalPathFromWorkspace(verifyMount, canonical(p)) ?? canonical(p);
 
-    // Verify every `@USE-PACKAGE(path=...)` target declared in the files read by an outline exists in the archive.
-    const checkUsePackagePathsPresent = (entryLabel, outlineObj) => {
-      for (const f of outlineObj.files || []) {
-        const full = canonical(sourcePath(outlineObj, f));
-        const text = archiveTexts[full];
-        if (typeof text !== "string" || !text.includes("USE-PACKAGE")) continue;
-        const ownerLp = logicalPathFromWorkspace(verifyMount, full);
-        const ownerBase = ownerLp ? parsedArchive.files?.[ownerLp]?.base_dir : null;
-        const ownerDir = ownerLp && ownerLp.includes("/") ? ownerLp.slice(0, ownerLp.lastIndexOf("/") + 1) : "";
-        for (const rawPkgPath of extractUsePackagePaths(text)) {
-          const cleanRel = rawPkgPath.replaceAll("\\", "/");
-          const candidates = [
-            ownerBase ? normalizeLogicalPath(`${ownerBase.replace(/\/+$/, "")}/${cleanRel}`) : null,
-            normalizeLogicalPath(ownerDir ? `${ownerDir}${cleanRel}` : cleanRel),
-            normalizeLogicalPath(cleanRel),
-          ].filter(Boolean);
-          if (!candidates.some((c) => selectedSet.has(c))) {
-            throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" requires package "${rawPkgPath}", which is missing from the archive.`);
-          }
-        }
+    const checkOutlineComplete = (entryLabel, outlineObj, buildCtx) => {
+      const errDiag = (outlineObj.diagnostics || []).find((d) => d.severity === "error");
+      if (errDiag) {
+        throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" failed verification (${errDiag.message}).`);
+      }
+      const missing = unexplainedOutlineMissing(outlineObj, buildCtx);
+      if (missing.length > 0) {
+        throw new Error(`Cannot export a complete offline project: entry "${entryLabel}" is missing required file "${mapAfterPath(missing[0])}".`);
       }
     };
 
@@ -1188,17 +1177,16 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
           actualIncludeRedirects: scope.originalBuildContext ? verifyCompiled.buildContext.include_redirects : null,
           expectedPackageRedirects: scope.originalBuildContext?.package_redirects ?? null,
           actualPackageRedirects: scope.originalBuildContext ? verifyCompiled.buildContext.package_redirects : null,
+          afterBuildContext: verifyCompiled.buildContext,
           mapBeforePath,
           mapAfterPath,
         });
       } else {
-        const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
-        if (errDiag) throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
+        checkOutlineComplete(contents.entry, afterOutline, verifyCompiled.buildContext);
       }
-      checkUsePackagePathsPresent(contents.entry, afterOutline);
     } else {
       // User opted NOT to include session overrides: verify the un-overridden archive cleanly
-      // matches the base scope compiled without session overrides (with zero errors).
+      // matches the base scope compiled without session overrides (with zero errors or missing files).
       const baseStore = createMountStore();
       const baseMount = baseStore.mountLibrary({
         manifest: scope.manifest,
@@ -1243,14 +1231,13 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
           actualIncludeRedirects: verifyCompiled.buildContext.include_redirects,
           expectedPackageRedirects: baseCompiled.buildContext.package_redirects,
           actualPackageRedirects: verifyCompiled.buildContext.package_redirects,
+          afterBuildContext: verifyCompiled.buildContext,
           mapBeforePath,
           mapAfterPath,
         });
       } else {
-        const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
-        if (errDiag) throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
+        checkOutlineComplete(contents.entry, afterOutline, verifyCompiled.buildContext);
       }
-      checkUsePackagePathsPresent(contents.entry, afterOutline);
     }
 
     // Full offline guard across EVERY exported entry in `outManifest.entries` (not just the active entry).
@@ -1272,11 +1259,7 @@ async function prepareFormat3Archive(contents, writeDisplay, { includeOverrides 
         autoInclude: secCompiled.buildContext.auto_include,
         includeStd: secCompiled.buildContext.include_std,
       });
-      const secErr = (secOutline.diagnostics || []).find((d) => d.severity === "error");
-      if (secErr) {
-        throw new Error(`Cannot export a complete offline project: entry "${secEntry}" failed verification (${secErr.message}).`);
-      }
-      checkUsePackagePathsPresent(secEntry, secOutline);
+      checkOutlineComplete(secEntry, secOutline, secCompiled.buildContext);
     }
   }
 

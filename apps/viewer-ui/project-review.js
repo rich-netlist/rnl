@@ -271,10 +271,86 @@ function normalizedPackageRedirects(redirects, mapPath) {
   return out.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
+function normalizeWsPath(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  const slash = raw.replaceAll("\\", "/");
+  const lead = slash.startsWith("/") ? "/" : "";
+  const parts = [];
+  for (const seg of slash.slice(lead.length).split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
+    else parts.push(seg);
+  }
+  return lead + parts.join("/");
+}
+
+function wsDirname(path) {
+  const norm = normalizeWsPath(path);
+  const slash = norm.lastIndexOf("/");
+  if (slash < 0) return "";
+  if (slash === 0) return "/";
+  return norm.slice(0, slash);
+}
+
+function joinWsNormalized(baseDir, rel) {
+  const cleanRel = String(rel || "").replaceAll("\\", "/");
+  if (cleanRel.startsWith("/")) return normalizeWsPath(cleanRel);
+  const base = normalizeWsPath(baseDir);
+  if (!base) return normalizeWsPath(cleanRel);
+  if (base === "/") return normalizeWsPath(`/${cleanRel}`);
+  return normalizeWsPath(`${base}/${cleanRel}`);
+}
+
+/**
+ * Return any paths in `outline.missing` that are NOT explained by a benign `RNL9004`
+ * (`host-include-via-search-path`) probe miss preceding a successful pool/PATH fallback.
+ */
+export function unexplainedOutlineMissing(outline, buildContext = null) {
+  const missing = outline?.missing;
+  if (!Array.isArray(missing) || missing.length === 0) return [];
+  const allowedProbes = new Set();
+  const baseDirs = buildContext?.base_dirs || {};
+  const filePaths = buildContext?.file_paths || {};
+  const scopePaths = buildContext?.scope_paths || [];
+  const searchPaths = buildContext?.search_paths || [];
+  const addSearchDir = (entry, target) => {
+    const dir = typeof entry === "string" ? entry : entry?.path;
+    if (typeof dir === "string" && dir) {
+      allowedProbes.add(joinWsNormalized(dir, target));
+    }
+  };
+  for (const d of outline.diagnostics || []) {
+    if (!d || d.severity === "error") continue;
+    if (d.name !== "host-include-via-search-path" && d.code !== "RNL9004") continue;
+    const match = /^include (.+?) resolved through the file pool or PATH to (.+)$/.exec(d.message || "");
+    if (!match) continue;
+    const target = match[1];
+    if (!target || /[\\/:]/.test(target)) continue;
+    const rawFrom = d.full_path
+      || (typeof d.file_index === "number" ? outline.files?.[d.file_index]?.path : "")
+      || d.file
+      || "";
+    const entryDir = wsDirname(outline.path || "");
+    const from = rawFrom ? joinWsNormalized(entryDir, rawFrom) : normalizeWsPath(outline.path || "");
+    const baseDir = from && typeof baseDirs[from] === "string" ? baseDirs[from] : wsDirname(from);
+    allowedProbes.add(joinWsNormalized(baseDir, target));
+    if (from && Array.isArray(filePaths[from])) {
+      for (const entry of filePaths[from]) addSearchDir(entry, target);
+    }
+    if (Array.isArray(scopePaths)) {
+      for (const entry of scopePaths) addSearchDir(entry, target);
+    }
+    if (Array.isArray(searchPaths)) {
+      for (const entry of searchPaths) addSearchDir(entry, target);
+    }
+  }
+  return missing.filter((p) => !allowedProbes.has(normalizeWsPath(p)));
+}
+
 /**
  * Verify that reopening a Format 3 offline archive in memory preserves every file hash, format,
- * include & subckt link, `.lib` section / level structure, completeness (zero missing files or
- * error diagnostics), redirect rules, and explicit binding/candidate identities.
+ * include & subckt link, `.lib` section / level structure, completeness (zero error diagnostics
+ * and zero unexplained `outline.missing` paths), redirect rules, and explicit binding/candidate identities.
  */
 export function verifyFormat3Reading({
   beforeOutline,
@@ -287,6 +363,7 @@ export function verifyFormat3Reading({
   actualIncludeRedirects = null,
   expectedPackageRedirects = null,
   actualPackageRedirects = null,
+  afterBuildContext = null,
   mapBeforePath = (p) => p,
   mapAfterPath = (p) => p,
 }) {
@@ -310,13 +387,15 @@ export function verifyFormat3Reading({
     }
   }
 
-  // Full offline completeness: any error-level diagnostic (unresolved include, missing section,
-  // unresolved package, broken binding) disqualifies exporting a "complete offline project".
-  // Do not reject solely on `afterOutline.missing` because legal `pool` fallbacks leave a
-  // local probe miss in `missing` while resolving cleanly with zero errors.
+  // Full offline completeness: any error-level diagnostic or any unexplained Rust `outline.missing`
+  // path (such as a missing direct or transitive `@USE-PACKAGE(path=...)` file) disqualifies export.
   const errDiag = (afterOutline.diagnostics || []).find((d) => d.severity === "error");
   if (errDiag) {
     throw new Error(`Cannot export a complete offline project: ${errDiag.message}`);
+  }
+  const missing = unexplainedOutlineMissing(afterOutline, afterBuildContext);
+  if (missing.length > 0) {
+    throw new Error(`Cannot export a complete offline project: missing required file "${mapAfterPath(missing[0])}".`);
   }
 
   // Verify effective include/section and package redirects match when provided.
