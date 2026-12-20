@@ -277,6 +277,7 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
         }
     }
 
+    let mut unit_edges: HashMap<&str, Vec<&str>> = HashMap::new();
     // A patch can remove a non-entry file still named by a Format 2
     // context. Validate the retained contexts before committing the merge.
     if let CompatMode::Format2 { units, entry_unit_ids } = &manifest.compat {
@@ -303,6 +304,7 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
                     return Err(ManifestError::reference(format!("Unit {id:?} has an invalid binding to {target:?}.")));
                 }
                 check(&binding.target_logical_path)?;
+                unit_edges.entry(unit.logical_path.as_str()).or_default().push(binding.target_logical_path.as_str());
                 if let Some(symbol) = &binding.symbol {
                     check(symbol)?;
                 }
@@ -362,10 +364,10 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
     }
     validate_redirect_table_targets(&manifest.redirects, &manifest.files, None)?;
 
-    // Check directed cycles across file-level subckt redirects (including every multi-version edge).
+    // Check one graph for retained unit uses and all file-level redirect candidates.
     let ids: Vec<&str> = manifest.files.keys().collect();
     if let Some(cycle) = find_cycle(&ids, |from| {
-        let mut next = Vec::new();
+        let mut next = unit_edges.get(from).cloned().unwrap_or_default();
         if let Some(entry) = manifest.files.get(from) {
             for rule in entry.redirects.subckt.values() {
                 for target in rule.targets() {
@@ -752,7 +754,11 @@ pub fn anchor_file_source(
 
 pub(crate) fn anchor_base_dir(raw: &str, logical_path: &str, options: &ParseOptions) -> Result<String, ManifestError> {
     if raw.is_empty() {
-        return Ok(String::new());
+        // An explicit root belongs to the declaring manifest, including in a patch.
+        return Ok(match &options.base {
+            BaseAnchor::LocalDir { dir } if options.trust.allows_local_disk() => dir.clone(),
+            _ => String::new(),
+        });
     }
     match &options.base {
         BaseAnchor::LocalDir { dir } if options.trust.allows_local_disk() => {

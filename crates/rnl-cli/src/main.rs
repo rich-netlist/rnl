@@ -1012,12 +1012,15 @@ fn open_input<'a>(args: &Args, fs: &'a FsProvider) -> Result<OpenedInput<'a>, Sa
 /// path that FILE's netlist does not read is warned of, as it sets nothing, but for one set to `rnl`,
 /// a package that USE-PACKAGE finds by name. A package file FILE reads no other file.
 fn check_formats(args: &Args, input: &OpenedInput<'_>) -> Result<(), Said> {
-    if args.formats.is_empty() || matches!(args.command.as_str(), "catalog" | "formats" | "write") {
+    if args.formats.is_empty() || matches!(args.command.as_str(), "formats" | "write") {
         return Ok(());
     }
     let provider = input.provider();
     for (path, name) in &args.formats {
         rnl_view::validate_format(name, path).map_err(|message| Said::new(codes::VIEW_FORMAT_UNKNOWN, message))?;
+    }
+    if args.command == "catalog" {
+        return Ok(());
     }
     let format =
         map_input_err(rnl_view::entry_format(&input.entry, input.dialect.as_deref(), &input.formats, provider), input)?;
@@ -1335,7 +1338,7 @@ fn run(args: &Args) -> Result<ExitCode, Said> {
                 all_versions: args.all_versions,
                 runtime: options_in(args, &input),
             };
-            let cat = rnl_view::catalog(input.provider(), &options);
+            let cat = rnl_view::catalog_with_formats(input.provider(), &input.formats, &options);
             if let Some(fatal) = input.fatal_error() {
                 return Err(fatal);
             }

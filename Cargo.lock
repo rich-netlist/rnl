@@ -428,6 +428,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ttf-parser",
+ "winapi-util",
 ]
 
 [[package]]

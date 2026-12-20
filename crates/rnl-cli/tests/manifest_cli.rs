@@ -1415,3 +1415,141 @@ fn renamed_comment_owner_is_rejected_before_writing() {
     assert!(err.contains("--with-comments") && err.contains("physical.sp") && err.contains("logical.sp"), "{err}");
     assert!(!out.exists());
 }
+
+#[test]
+fn in_place_protects_a_link_outside_the_manifest() {
+    let dir = scratch("external-link");
+    let original = b"* circuit\nR1 a b 10k\n.end\n";
+    let main = dir.join("main.sp");
+    let backup = dir.join("backup.sp");
+    std::fs::write(&main, original).unwrap();
+    std::fs::hard_link(&main, &backup).unwrap();
+    let mf = manifest_file(
+        &dir,
+        "input.json",
+        serde_json::json!({
+            "format":3,"entries":["main.sp"],"files":{"main.sp":{}}
+        }),
+    );
+    let (code, _, err) = rnl(&["solve", "--manifest", &mf, "--in-place"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("RNL8047") && err.contains("hard links"), "{err}");
+    for p in [main, backup] {
+        assert_eq!(std::fs::read(p).unwrap(), original);
+    }
+}
+
+#[test]
+fn stale_catalog_retries_only_the_missing_name() {
+    let dir = scratch("partial-catalog");
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{"top.sp":{"text":"* top\nX1 p n A\nX2 p n b\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".subckt A p n\n.ends\n","definitions":["A","B"]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "first/a.sp", "pool/b.sp"], "{}", doc["diagnostics"]);
+    let diag = doc["diagnostics"].to_string();
+    assert!(diag.contains("first/a.sp") && diag.contains("pool/b.sp"), "{diag}");
+    assert!(!diag.contains("unresolved") && !diag.contains("path-conflict"), "{diag}");
+}
+
+#[test]
+fn another_file_cannot_validate_a_stale_catalog_entry() {
+    let dir = scratch("masked-catalog");
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},
+            "files":{"top.sp":{"text":"* top\nX1 p n A\nX2 p n B\n.end\n"},
+                "wrong.sp":{"text":".subckt STRAY p n\n.ends\n","definitions":["A"]},
+                "real.sp":{"text":".subckt A p n\n.ends\n.subckt B p n\n.ends\n","definitions":["B"]}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "real.sp"], "{}", doc["diagnostics"]);
+    assert!(!doc["diagnostics"].to_string().contains("wrong.sp"));
+}
+
+#[test]
+fn empty_base_directory_belongs_to_the_patch_root() {
+    let dir = scratch("empty-base");
+    let mf = manifest_file(
+        &dir,
+        "a/base.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"files":{"top.sp":{}}
+        }),
+    );
+    write_file(&dir, "a/top.sp", "* top\n.include dep.sp\n.end\n");
+    write_file(&dir, "a/dep.sp", ".subckt OLD a b\n.ends\n");
+    write_file(&dir, "b/dep.sp", ".subckt NEW a b\n.ends\n");
+    let patch = manifest_file(&dir, "b/patch.json", serde_json::json!({"format":3,"files":{"top.sp":{"baseDir":""}}}));
+    let doc = document(&mf, &["--manifest", &patch]);
+    assert_eq!(doc["files"][1]["path"], "dep.sp");
+    let levels = doc["levels"].as_array().unwrap();
+    assert!(levels.iter().any(|l| l["title"] == "NEW") && !levels.iter().any(|l| l["title"] == "OLD"));
+}
+
+#[test]
+fn catalog_uses_explicit_package_registration_and_format_exclusions() {
+    let dir = scratch("catalog-formats");
+    let package = |name: &str| {
+        format!(
+            "@RNL(type=\"header\") {{ @VERSION(\"0.4\"); @PACKAGE(name=\"{name}\", version=\"1.0\") }}\n\
+         @RNL {{ $item = @DEFINE-STYLE(linecolor=\"#0000ff\") {{}} }}\n"
+        )
+    };
+    let extra = write_file(&dir, "extra.pkg", &package("explicit-extra"));
+    let pooled = write_file(&dir, "pool/item.rnl", &package("pool-item"));
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"pool":["pool/item.rnl"],"files":{
+                "pool/item.rnl":{},"extra.pkg":{"format":"rnl"}
+            }
+        }),
+    );
+    let (code, out, err) = rnl(&["catalog", "--manifest", &mf]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("pool-item") && !out.contains("explicit-extra"));
+    let directory = path_str(&dir.join("pool"));
+    for (flag, input, add, remove) in [
+        ("--manifest", mf, "extra.pkg".into(), "pool/item.rnl".into()),
+        ("--package-dir", directory, path_str(&extra), path_str(&pooled)),
+    ] {
+        let (code, out, err) =
+            rnl(&["catalog", flag, &input, "--format", &format!("{add}=rnl"), "--format", &format!("{remove}=text")]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("explicit-extra") && !out.contains("pool-item"));
+        let (code, _, err) = rnl(&["catalog", flag, &input, "--format", "file=unknown"]);
+        assert_eq!(code, 2, "{err}");
+    }
+}
+
+#[test]
+fn a_name_first_requested_inside_a_loaded_unit_can_fall_back() {
+    let dir = scratch("nested-stale");
+    let mf = manifest_file(
+        &dir,
+        "catalog.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{"top.sp":{"text":"* top\nX1 p n A\n.end\n","paths":[{"path":"first"}]},
+                "first/a.sp":{"text":".subckt A p n\nX2 p n b\n.ends\n","definitions":["A","B"],"paths":[{"path":"first"}]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    assert_eq!(doc["files"][2]["path"], "pool/b.sp", "{}", doc["diagnostics"]);
+    assert!(!doc["diagnostics"].to_string().contains("RNL9400"));
+}

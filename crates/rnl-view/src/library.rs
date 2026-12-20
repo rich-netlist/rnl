@@ -406,14 +406,16 @@ pub(crate) fn resolve(
     let mut approved_for: HashMap<(bool, String), String> = HashMap::new();
     let mut path_conflicted: HashSet<(bool, String)> = HashSet::new();
     let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
-    let mut stale_rejected: HashSet<String> = HashSet::new();
+    let mut stale_rejected: HashMap<(bool, String), HashSet<String>> = HashMap::new();
     let main_norm = normalize(path);
-    let candidates = |from: &str, name: &str, case: bool, rejected: &HashSet<String>| {
+    let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
         index
             .candidate_groups(from, name, case)
             .into_iter()
             .find_map(|mut group| {
-                group.retain(|d| !rejected.contains(&d.path));
+                if let Some(paths) = rejected {
+                    group.retain(|d| !paths.contains(&d.path));
+                }
                 (!group.is_empty()).then_some(group)
             })
             .unwrap_or_default()
@@ -422,37 +424,41 @@ pub(crate) fn resolve(
         let mut parsed = Sink::new();
         let mut doc = reader(&extra, &mut parsed)?;
 
-        // Verify any newly read catalog-hinted file actually supplied at least one requested model.
-        // If the file WAS read (present in levels) yet defined none of its promised models, drop it
-        // from `extra` so stale catalog metadata cannot pollute the document with unrelated subckts.
-        let mut revoked_stale = Vec::new();
-        for (cat_path, models) in &catalog_chosen {
-            if !extra.contains(cat_path) {
-                continue;
+        // Verify each promised name against the file that claimed it. A
+        // definition in another file cannot validate this catalog entry.
+        let mut removed = false;
+        catalog_chosen.retain(|path, models| {
+            if !extra.contains(path) {
+                return false;
             }
-            let was_read = doc.levels.iter().any(|lv| normalize(&lv.path) == *cat_path);
-            if !was_read {
-                continue;
+            let source = files.path_key(path);
+            if !doc.levels.iter().any(|lv| files.path_key(&normalize(&lv.path)) == source) {
+                return true;
             }
-            let supplied_any = models.iter().any(|(case, name)| doc.subckt_for(name, *case).is_some());
-            if !supplied_any {
-                revoked_stale.push(cat_path.clone());
+            models.retain(|(case, name)| {
+                let resolved = doc.subckt_for(name, *case);
+                if resolved.is_some_and(|id| files.path_key(&normalize(&doc.levels[id].path)) == source) {
+                    return true;
+                }
+                let key = (*case, if *case { name.clone() } else { name.to_lowercase() });
+                stale_rejected.entry(key.clone()).or_default().insert(path.clone());
+                if approved_for.get(&key) == Some(path) {
+                    approved_for.remove(&key);
+                    attempted.remove(&key);
+                }
+                if resolved.is_some() {
+                    automatic.retain(|(m, _, _)| m != name);
+                }
+                false
+            });
+            if models.is_empty() {
+                extra.retain(|p| p != path);
+                removed = true;
+                return false;
             }
-        }
-        if !revoked_stale.is_empty() {
-            for bad in revoked_stale {
-                extra.retain(|p| p != &bad);
-                approved_for.retain(|key, p| {
-                    if *p == bad {
-                        attempted.remove(key);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                catalog_chosen.remove(&bad);
-                stale_rejected.insert(bad);
-            }
+            true
+        });
+        if removed {
             continue;
         }
 
@@ -475,7 +481,12 @@ pub(crate) fn resolve(
                     if !checked_files.insert((files.path_key(from), inst.case_sensitive, key.clone())) {
                         continue;
                     }
-                    let cands: Vec<LibraryDefinition> = candidates(from, model, inst.case_sensitive, &stale_rejected);
+                    let cands: Vec<LibraryDefinition> = candidates(
+                        from,
+                        model,
+                        inst.case_sensitive,
+                        stale_rejected.get(&(inst.case_sensitive, key.clone())),
+                    );
                     let disagrees = !cands.is_empty() && (cands.len() != 1 || cands[0].path != chosen_path);
                     if disagrees {
                         let mut union: Vec<LibraryDefinition> = Vec::new();
@@ -551,7 +562,8 @@ pub(crate) fn resolve(
                 if !seen_per_file.insert((from_key, inst.case_sensitive, key.clone())) {
                     continue;
                 }
-                let candidates: Vec<LibraryDefinition> = candidates(from, model, inst.case_sensitive, &stale_rejected);
+                let candidates: Vec<LibraryDefinition> =
+                    candidates(from, model, inst.case_sensitive, stale_rejected.get(&group_key));
                 let entry = demands.entry(group_key.clone()).or_insert_with(|| {
                     demand_order.push(group_key);
                     Demand {
@@ -565,6 +577,7 @@ pub(crate) fn resolve(
             }
         }
 
+        let mut retry = false;
         let mut next = Vec::new();
         let mut approved = HashSet::new();
         let mut reserved: HashMap<String, LibraryDefinition> = HashMap::new();
@@ -608,7 +621,7 @@ pub(crate) fn resolve(
                 continue;
             }
             // A retry supersedes the earlier failed attempt, including its hint.
-            if !stale_rejected.is_empty() {
+            if stale_rejected.contains_key(&group_key) {
                 automatic.retain(
                     |(m, _, _)| if demand.case_sensitive { m != &model } else { !m.eq_ignore_ascii_case(&model) },
                 );
@@ -625,6 +638,14 @@ pub(crate) fn resolve(
                 conflicts.push((model, codes::VIEW_AUTOINCLUDE_AMBIGUOUS, Severity::Warning, message, loc, candidates));
             } else if let Some(def) = candidates.first() {
                 if extra.contains(&def.path) || main_norm == def.path {
+                    // A new dependency can first appear inside a file already
+                    // loaded for another name. This unresolved name was not
+                    // among the requests verified at the start of the pass.
+                    if def.line == 0 && doc.levels.iter().any(|lv| normalize(&lv.path) == def.path) {
+                        stale_rejected.entry(group_key.clone()).or_default().insert(def.path.clone());
+                        attempted.remove(&group_key);
+                        retry = true;
+                    }
                     continue;
                 }
                 // A library can define thousands of missing masters. Validate its complete
@@ -695,7 +716,7 @@ pub(crate) fn resolve(
                 }
             }
         }
-        if !next.is_empty() {
+        if retry || !next.is_empty() {
             extra.extend(next);
             continue;
         }

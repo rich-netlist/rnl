@@ -758,3 +758,72 @@ fn a_patch_cannot_orphan_retained_unit_contexts() {
         assert!(base.files.contains_key(key));
     }
 }
+
+#[test]
+fn unit_uses_and_all_redirect_candidates_form_one_graph() {
+    let opts = ParseOptions::local_user("/root");
+    let base = parse_manifest_value(
+        &json!({
+            "format":2,"entries":["top"],"units":{
+                "top":{"dir":"a","entry":"top.sp","definitions":["A"],"uses":{"B":"cell"}},
+                "cell":{"dir":"b","entry":"cell.sp","definitions":["B"]}
+            }
+        }),
+        &opts,
+    )
+    .unwrap();
+    let before = base.clone();
+    let patch = json!({"format":3,"files":{
+        "ok.sp":{},"b/cell.sp":{"redirects":{"subckt":{"A":["ok.sp","a/top.sp"]}}}
+    }});
+    let err = merge_patch_str(&base, &patch.to_string(), &opts).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cycle);
+    assert!(err.to_string().contains("a/top.sp") && err.to_string().contains("b/cell.sp"));
+    assert_eq!(base, before);
+    let valid = json!({"format":3,"files":{
+        "ok.sp":{},"b/cell.sp":{"redirects":{"subckt":{"A":"ok.sp"}}}
+    }});
+    merge_patch_str(&base, &valid.to_string(), &opts).unwrap();
+}
+
+#[test]
+fn unit_symbols_follow_replacement_and_removal_in_the_same_patch() {
+    let opts = ParseOptions::local_user("/root");
+    let base = parse_manifest_value(
+        &json!({
+            "format":2,"entries":["top"],"units":{
+                "top":{"dir":"a","entry":"top.sp","definitions":[],"uses":{"AMP":"cell"}},
+                "cell":{"dir":"b","entry":"cell.sp","definitions":["AMP"],"symbol":"old.rnl"}
+            }
+        }),
+        &opts,
+    )
+    .unwrap();
+    let check = |manifest: &Manifest, expected: Option<&str>| {
+        let CompatMode::Format2 { units, .. } = &manifest.compat else { panic!("missing unit contexts") };
+        assert_eq!(units.get("cell").unwrap().symbol.as_deref(), expected);
+        assert_eq!(units.get("top").unwrap().uses[0].symbol.as_deref(), expected);
+        let binding = resolve_subckt_binding(
+            &MountId::session(),
+            manifest,
+            &SessionOverrides::new(),
+            Some("top"),
+            "a/top.sp",
+            "AMP",
+            false,
+        )
+        .unwrap();
+        assert_eq!(binding.primary.symbol.as_deref(), expected);
+    };
+    let patch = json!({"format":3,"files":{
+        "old.rnl":null,"new.rnl":{},"b/cell.sp":{"symbol":"new.rnl"}
+    }});
+    let updated = merge_patch_str(&base, &patch.to_string(), &opts).unwrap();
+    check(&base, Some("old.rnl"));
+    check(&updated, Some("new.rnl"));
+    assert!(!updated.files.contains_key("old.rnl"));
+    let clear = json!({"format":3,"files":{"new.rnl":null,"b/cell.sp":{"symbol":null}}});
+    let cleared = merge_patch_str(&updated, &clear.to_string(), &opts).unwrap();
+    check(&cleared, None);
+    assert!(!cleared.files.contains_key("new.rnl"));
+}

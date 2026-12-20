@@ -140,8 +140,12 @@ fn connect_verified(
         match TcpStream::connect_timeout(addr, timeout) {
             Ok(stream) => {
                 let rw_timeout = remaining_timeout(deadline, read_cap, raw_url)?;
-                let _ = stream.set_read_timeout(Some(rw_timeout));
-                let _ = stream.set_write_timeout(Some(rw_timeout));
+                stream
+                    .set_read_timeout(Some(rw_timeout))
+                    .map_err(|e| io_failure(raw_url, "setting read timeout", e))?;
+                stream
+                    .set_write_timeout(Some(rw_timeout))
+                    .map_err(|e| io_failure(raw_url, "setting write timeout", e))?;
                 let _ = stream.set_nodelay(true);
                 return Ok(stream);
             }
@@ -443,6 +447,13 @@ fn read_chunked_body<R: BufRead>(
 mod tests {
     use super::*;
     use crate::NetworkPolicy;
+
+    #[test]
+    fn ordinary_io_failures_keep_the_operation_and_cause() {
+        let e = io_failure("https://example.org", "setting read timeout", io::Error::other("socket unavailable"));
+        assert_eq!(e.kind, FetchErrorKind::FetchFailed);
+        assert_eq!(e.message, "setting read timeout: socket unavailable");
+    }
 
     #[test]
     fn socket_timeouts_have_the_same_diagnostic_on_all_platforms() {

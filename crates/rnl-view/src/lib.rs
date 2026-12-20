@@ -768,7 +768,16 @@ fn outline_in(
 /// `options.all_versions`, and only the names `options.packages` gives, when it gives them. A file
 /// that the runtime does not read as a package is not listed.
 pub fn catalog(files: &dyn Provider, options: &CatalogOptions) -> Catalog {
-    catalog::catalog(&Workspace::new(files), options)
+    catalog_with_formats(files, &NONE_SET, options)
+}
+
+/// List packages with the same explicit registrations and exclusions as a document build.
+pub fn catalog_with_formats(
+    files: &dyn Provider,
+    formats: &BTreeMap<String, String>,
+    options: &CatalogOptions,
+) -> Catalog {
+    catalog::catalog(&Workspace::with_formats(files, formats), options)
 }
 
 /// Is the entry Spectre? By `dialect`, else by its lines ([`rnl_runtime::host::scan`]): its first

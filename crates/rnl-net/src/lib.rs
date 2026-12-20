@@ -201,6 +201,7 @@ impl NetworkPolicy {
         self
     }
 
+    /// All three durations must be positive. Requests reject a zero timeout before DNS.
     pub fn with_timeouts(mut self, connect: Duration, read: Duration, total: Duration) -> Self {
         self.connect_timeout = connect;
         self.read_timeout = read;
@@ -694,6 +695,14 @@ impl Fetcher {
         use std::sync::mpsc::{sync_channel, RecvTimeoutError};
         let deadline = deadline.min(self.deadline());
         self.verify_policy_and_url(url)?;
+        if [self.policy.connect_timeout, self.policy.read_timeout, self.policy.total_timeout].contains(&Duration::ZERO)
+        {
+            return Err(FetchError::new(
+                FetchErrorKind::FetchFailed,
+                url,
+                "connect, read and total timeouts must be positive",
+            ));
+        }
         if self.policy.user_agent.chars().chain(accept.unwrap_or_default().chars()).any(char::is_control) {
             return Err(FetchError::new(FetchErrorKind::NetworkDenied, url, "invalid HTTP header value"));
         }
@@ -786,6 +795,18 @@ pub fn is_http_url(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn zero_timeouts_fail_before_connecting() {
+        use super::{Duration, Fetcher, NetworkPolicy};
+        let t = Duration::from_secs(1);
+        let zero = Duration::ZERO;
+        for (connect, read, total) in [(zero, t, t), (t, zero, t), (t, t, zero)] {
+            let fetcher = Fetcher::new(NetworkPolicy::allowed().with_timeouts(connect, read, total));
+            let err = fetcher.fetch_bytes("https://example.invalid/file", None).unwrap_err();
+            assert!(err.message.contains("timeouts must be positive"), "{err}");
+        }
+    }
+
     #[test]
     fn redirect_replaces_only_the_specified_url_parts() {
         let current = super::parse_url("https://example.org:8443/lib/top.sp?v=1").unwrap();

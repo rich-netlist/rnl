@@ -176,6 +176,17 @@ pub fn merge_patch_value(
         next.compat = CompatMode::NativeFormat3;
     }
 
+    // The merged file entry owns the symbol. Refresh the legacy mirrors
+    // before validation so a replaced symbol file can be removed atomically.
+    if let CompatMode::Format2 { units, .. } = &mut next.compat {
+        let symbol = |path: &str| next.files.get(path).and_then(|file| file.symbol.clone());
+        for unit in units.values_mut() {
+            unit.symbol = symbol(&unit.logical_path);
+            for binding in &mut unit.uses {
+                binding.symbol = symbol(&binding.target_logical_path);
+            }
+        }
+    }
     validate_manifest(&next, patch_options.format3_limits)?;
     Ok(next)
 }

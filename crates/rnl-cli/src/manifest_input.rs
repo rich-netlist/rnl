@@ -877,6 +877,27 @@ impl ManifestProvider {
             let id = identity(&p).map_err(|e| {
                 Said::new(codes::CLI_IN_PLACE_FORBIDDEN, format!("--in-place cannot verify {logical}: {e}"))
             })?;
+            // Other names of this file may not appear in the manifest at all.
+            #[cfg(unix)]
+            let links = {
+                use std::os::unix::fs::MetadataExt;
+                std::fs::metadata(&p).map(|meta| meta.nlink())
+            };
+            #[cfg(windows)]
+            let links = winapi_util::file::information(id.as_file()).map(|info| info.number_of_links());
+            #[cfg(any(unix, windows))]
+            if links.map_err(|e| {
+                Said::new(
+                    codes::CLI_IN_PLACE_FORBIDDEN,
+                    format!("--in-place cannot check hard links for {logical}: {e}"),
+                )
+            })? > 1
+            {
+                return Err(Said::new(
+                    codes::CLI_IN_PLACE_FORBIDDEN,
+                    format!("--in-place refused for {logical}: multiple hard links; use -o DIR instead"),
+                ));
+            }
             if !seen_dest.insert(Self::physical_identity_key(&p)) || !seen_ids.insert(id) {
                 return Err(Said::new(
                     codes::CLI_IN_PLACE_FORBIDDEN,
