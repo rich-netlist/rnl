@@ -178,8 +178,13 @@ source.addEventListener("contextmenu", (e) => {
   const existingOverride = mountStore.getFileOverrides(mountId, logicalPath)?.include?.[matchKey] ?? null;
   const resolvedLink = (doc.files[fileShown].includes || []).find((inc) => inc.line === lineNo);
   const resolvedFile = resolvedLink !== undefined ? doc.files[resolvedLink.file] : null;
+  const resolvedWs = resolvedFile ? sourcePath(doc, resolvedFile).replace(/^\/?<pool>(?=\/)/, "") : "";
   const currentTarget = existingOverride?.to
-    ?? (resolvedFile ? (logicalPathFromWorkspace(mount, sourcePath(doc, resolvedFile)) ?? sourcePath(doc, resolvedFile).replace(/^\/?<pool>(?=\/)/, "")) : "");
+    ?? (resolvedFile
+      ? (mountId === SESSION_MOUNT_ID
+          ? resolvedWs
+          : (logicalPathFromWorkspace(mount, resolvedWs) ?? resolvedWs))
+      : "");
   const currentSection = typeof existingOverride?.section === "string"
     ? existingOverride.section
     : (parsed.section || "");
@@ -217,7 +222,7 @@ source.addEventListener("contextmenu", (e) => {
         ...Object.entries(mountStore.getSession().manifest.files || {})
           .filter(([, meta]) => isTrustCompatible(callerTrust, meta?.trust ?? "local-user"))
           .map(([lp, meta]) => {
-            const val = entry.mountId ? lp : workspacePathOf(mountStore.getSession(), lp);
+            const val = workspacePathOf(mountStore.getSession(), lp);
             return [val, { value: val, label: meta?.label ? `${lp} — ${meta.label}` : lp }];
           }),
       ]).values()]

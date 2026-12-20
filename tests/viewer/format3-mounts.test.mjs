@@ -30,18 +30,24 @@ import {
   summarizeRules,
 } from "../../apps/viewer-ui/library-mounts.js";
 import {
+  adoptBuffers,
   appliedByPhysicalKey,
   changes,
   dirty,
+  dirtyByPhysicalKey,
   dirtyPaths,
   dirtyPhysicalKeys,
   isDirty,
   markSaved,
+  physicalKeyOfBuffer,
   refreshBuffers,
   resetBuffers,
+  restoreBuffers,
   setText,
+  snapshotBuffers,
   textOf,
 } from "../../apps/viewer-ui/edits.js";
+import { isIsolatedSource } from "../../apps/viewer-ui/network.js";
 import { ResultCache } from "../../apps/viewer-ui/result-cache.js";
 import { parseIncludeDirective } from "../../apps/viewer-ui/text-lines.js";
 
@@ -688,4 +694,256 @@ test("summarizeRules counts paths, redirects, config flags, and active session o
   assert.equal(summary.redirectCount, 2);
   assert.equal(summary.hasConfig, true);
   assert.ok(summary.redirects.some((r) => r.sourceKind === "override" && r.match === "c.inc"));
+});
+
+test("isIsolatedSource isolates all non-local trust tiers (remote, archive, embed, panel)", () => {
+  assert.equal(isIsolatedSource({ path: "/a.sp" }), false);
+  assert.equal(isIsolatedSource({ path: "/a.sp", trust: "local-user" }), false);
+  assert.equal(isIsolatedSource({ path: "/a.sp", trust: "local-agent" }), false);
+  assert.equal(isIsolatedSource({ path: "/a.sp", trust: "remote" }), true);
+  assert.equal(isIsolatedSource({ path: "/a.sp", trust: "offline-archive" }), true);
+  assert.equal(isIsolatedSource({ path: "/a.sp", trust: "embed-inline" }), true);
+  assert.equal(isIsolatedSource({ path: "/a.sp", trust: "panel-snapshot" }), true);
+  assert.equal(isIsolatedSource({ path: "/a.sp", isolated: true }), true);
+  assert.equal(isIsolatedSource({ view: "sub.sp", entrySource: { path: "/a.sp", trust: "offline-archive" } }), true);
+});
+
+test("refreshBuffers and adoptBuffers never reuse or overwrite a buffer whose PhysicalKey changed", () => {
+  resetBuffers({
+    path: "/mount-1/top.sp",
+    files: [{ path: "top.sp", name: "top.sp", text: "* File A\nR1 a 0 1k\n.end\n" }],
+  }, () => "local:/disk/a.sp");
+  setText("top.sp", "* File A edited\nR1 a 0 5k\n.end\n");
+  assert.equal(isDirty("top.sp"), true);
+  assert.equal(physicalKeyOfBuffer("top.sp"), "local:/disk/a.sp");
+  assert.equal(dirtyByPhysicalKey().has("local:/disk/a.sp"), true);
+
+  const snap = snapshotBuffers();
+
+  // Rebind same logical path "top.sp" to a DIFFERENT physical file "/disk/b.sp"
+  refreshBuffers({
+    path: "/mount-1/top.sp",
+    files: [{ path: "top.sp", name: "top.sp", text: "* File B\nR1 a 0 2k\n.end\n" }],
+  }, {}, () => "local:/disk/b.sp");
+  assert.equal(physicalKeyOfBuffer("top.sp"), "local:/disk/b.sp");
+  assert.equal(textOf("top.sp"), "* File B\nR1 a 0 2k\n.end\n");
+  assert.equal(isDirty("top.sp"), false);
+
+  // Restore snapshot -> original File A dirty draft & PhysicalKey are back intact
+  restoreBuffers(snap);
+  assert.equal(physicalKeyOfBuffer("top.sp"), "local:/disk/a.sp");
+  assert.equal(textOf("top.sp"), "* File A edited\nR1 a 0 5k\n.end\n");
+  assert.equal(isDirty("top.sp"), true);
+
+  // Same check for adoptBuffers
+  adoptBuffers({
+    path: "/mount-1/top.sp",
+    files: [{ path: "top.sp", name: "top.sp", text: "* File C\nR1 a 0 3k\n.end\n" }],
+  }, () => "local:/disk/c.sp");
+  assert.equal(physicalKeyOfBuffer("top.sp"), "local:/disk/c.sp");
+  assert.equal(textOf("top.sp"), "* File C\nR1 a 0 3k\n.end\n");
+  assert.equal(isDirty("top.sp"), false);
+
+  resetBuffers(null);
+});
+
+test("compileBuildContext verifies sha256 and size before injecting inline text dependencies", async () => {
+  const goodText = "* good dep\nRg a 0 1k\n";
+  const goodBytes = new TextEncoder().encode(goodText);
+  const digest = await crypto.subtle.digest("SHA-256", goodBytes);
+  const goodSha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  const parsed = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "inline-int-lib",
+      entries: ["top.sp"],
+      files: {
+        "top.sp": { text: '* top\n.include "good.inc"\n.include "bad.inc"\nR1 a 0 1k\n.end\n' },
+        "good.inc": { text: goodText, sha256: goodSha, size: goodBytes.byteLength },
+        "bad.inc": { text: "* tampered\nRb a 0 9k\n", sha256: "0".repeat(64) },
+      },
+    }),
+    origin: "local",
+    base: "/inline-int",
+  });
+  const store = createMountStore();
+  const mount = store.mountLibrary({ manifest: parsed, origin: "local", base: "/inline-int" });
+  const compiled = await store.compileBuildContext(mount.mountId, "top.sp");
+  assert.equal(compiled.buildContext.files[`/${mount.mountId}/good.inc`], goodText);
+  assert.equal(compiled.buildContext.files[`/${mount.mountId}/bad.inc`], undefined);
+
+  // Tampered entry itself throws integrity-mismatch immediately
+  await assert.rejects(
+    () => store.compileBuildContext(mount.mountId, "bad.inc"),
+    (err) => err?.kind === "integrity-mismatch",
+  );
+});
+
+test("store.restore preserves original library mount object references in place", () => {
+  const store = createMountStore();
+  const parsedA = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "tx-lib",
+      entries: ["top.sp"],
+      files: { "top.sp": { text: "* v1\nR1 a 0 1k\n.end\n" } },
+    }),
+    origin: "local",
+    base: "/tx",
+  });
+  const parsedB = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "tx-lib",
+      entries: ["top.sp"],
+      files: { "top.sp": { text: "* v2\nR1 a 0 9k\n.end\n" } },
+    }),
+    origin: "local",
+    base: "/tx",
+  });
+  const origMount = store.mountLibrary({ manifest: parsedA, origin: "local", base: "/tx" });
+  const snap = store.snapshot();
+  store.replaceLibraryManifest(origMount.mountId, parsedB);
+  assert.equal(origMount.manifest.files["top.sp"].source.text, "* v2\nR1 a 0 9k\n.end\n");
+
+  store.restore(snap);
+  assert.strictEqual(store.getMount(origMount.mountId), origMount);
+  assert.equal(origMount.manifest.files["top.sp"].source.text, "* v1\nR1 a 0 1k\n.end\n");
+  assert.equal(origMount.revision, 1);
+});
+
+test("Dissolve overwrite entry succeeds via single-layer Rust merge and prefix handles bidirectional sibling collisions", async () => {
+  // Part 1: Overwriting a colliding Session entry (including existing paths/redirects) without dangling-entry errors
+  const store1 = createMountStore();
+  await store1.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      entries: ["top.sp"],
+      files: {
+        "top.sp": {
+          text: "* old session top\nR1 a 0 1k\n.end\n",
+          paths: [{ path: "old_models", for: ["include"] }],
+          redirects: { include: { "old.inc": "helper.inc" } },
+        },
+        "helper.inc": { text: "* helper\n" },
+      },
+    }),
+    origin: "local",
+    base: "/sess",
+    mergeManifests: rustMerge,
+  });
+  const libOver = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "over-lib",
+      entries: ["top.sp"],
+      files: {
+        "top.sp": {
+          text: "* new library top\nR1 a 0 9k\n.end\n",
+          paths: [{ path: "new_models", for: ["include"] }],
+        },
+      },
+    }),
+    origin: "local",
+    base: "/over",
+  });
+  const mOver = store1.mountLibrary({ manifest: libOver, origin: "local", base: "/over" });
+  const resOver = await executeDissolve(store1, mOver.mountId, {
+    conflictStrategy: "overwrite",
+    mergeManifests: rustMerge,
+  });
+  assert.equal(resOver.ok, true, resOver.message);
+  const replaced = store1.getSession().manifest.files["top.sp"];
+  assert.equal(replaced.source.text, "* new library top\nR1 a 0 9k\n.end\n");
+  assert.deepEqual(replaced.paths.map((p) => p.path), ["new_models"]);
+  assert.deepEqual(Object.keys(replaced.redirects?.include || {}), []);
+
+  // Part 2: Bidirectional sibling collision (parent stays unmoved while sibling dep collides and gets prefixed)
+  const store2 = createMountStore();
+  await store2.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      entries: ["dep.inc"],
+      files: {
+        "dep.inc": { text: "* session 1k dep\nRd a 0 1k\n" },
+        "sub/dep.inc": { text: "* session sub 1k dep\nRs a 0 1k\n" },
+      },
+    }),
+    origin: "local",
+    base: "/sess2",
+    mergeManifests: rustMerge,
+  });
+  const libSib = rustParse({
+    input: JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "sib-kit",
+      entries: ["top.sp", "sub/top.sp"],
+      files: {
+        "top.sp": { text: '* top\n.include "dep.inc"\nR1 a 0 2k\n.end\n' },
+        "dep.inc": { text: "* lib 99k dep\nRd a 0 99k\n" },
+        "sub/top.sp": { text: '* sub top\n.include "dep.inc"\nR2 a 0 2k\n.end\n' },
+        "sub/dep.inc": { text: "* lib sub 88k dep\nRs a 0 88k\n" },
+      },
+    }),
+    origin: "local",
+    base: "/sib",
+  });
+  const mSib = store2.mountLibrary({ manifest: libSib, origin: "local", base: "/sib" });
+  const resSib = await executeDissolve(store2, mSib.mountId, {
+    conflictStrategy: "prefix",
+    mergeManifests: rustMerge,
+  });
+  assert.equal(resSib.ok, true, resSib.message);
+  assert.equal(resSib.pathMap.get("top.sp"), "top.sp");
+  assert.equal(resSib.pathMap.get("dep.inc"), "sib-kit/dep.inc");
+  assert.equal(resSib.pathMap.get("sub/top.sp"), "sub/top.sp");
+  assert.equal(resSib.pathMap.get("sub/dep.inc"), "sib-kit/sub/dep.inc");
+
+  const sessFiles = store2.getSession().manifest.files;
+  assert.equal(sessFiles["top.sp"].redirects.include["dep.inc"].to, "sib-kit/dep.inc");
+  assert.equal(sessFiles["sub/top.sp"].redirects.include["dep.inc"].to, "sib-kit/sub/dep.inc");
+});
+
+test("Session overrides preserve /session/<lp> targets and survive unrelated session layer merges", async () => {
+  const store = createMountStore();
+  store.setIncludeOverride(SESSION_MOUNT_ID, "loose-top.sp", "dep.inc", "/session/dep.inc");
+  assert.equal(
+    store.getFileOverrides(SESSION_MOUNT_ID, "loose-top.sp")?.include?.["dep.inc"]?.to,
+    "/session/dep.inc",
+  );
+
+  await store.mergeSessionLayer({
+    input: JSON.stringify({
+      format: 3,
+      kind: "session",
+      entries: ["m-top.sp"],
+      files: {
+        "m-top.sp": { text: '* mounted\n.include "dep.inc"\nR1 a 0 1k\n.end\n' },
+        "dep.inc": { text: "* mounted dep\nRd a 0 77k\n" },
+      },
+    }),
+    origin: "local",
+    base: "/sess",
+    mergeManifests: rustMerge,
+  });
+  // Loose Session file override must NOT be pruned when a Session manifest merges
+  assert.equal(
+    store.getFileOverrides(SESSION_MOUNT_ID, "loose-top.sp")?.include?.["dep.inc"]?.to,
+    "/session/dep.inc",
+  );
+  // Explicit /session/dep.inc override on mounted Session file compiles to workspace path /session/dep.inc
+  store.setIncludeOverride(SESSION_MOUNT_ID, "m-top.sp", "dep.inc", "/session/dep.inc");
+  const compiled = await store.compileBuildContext(SESSION_MOUNT_ID, "m-top.sp");
+  assert.equal(
+    compiled.buildContext.include_redirects["/session/m-top.sp"]["dep.inc"].to,
+    "/session/dep.inc",
+  );
 });

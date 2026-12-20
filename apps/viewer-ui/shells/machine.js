@@ -26,7 +26,7 @@ import { sayListedInPart } from "../incoming.js";
 import { sourcePath } from "../source-path.js";
 import { doc } from "../state.js";
 import { dirtyPaths, unappliedPaths } from "../edits.js";
-import { isRemoteSource } from "../network.js";
+import { isIsolatedSource, isRemoteSource } from "../network.js";
 
 /**
  * The transport of a shell to the program of its machine.
@@ -245,7 +245,7 @@ export async function machineShell(machine) {
     ...(machine.newWindow ? {
       async newWindow(visit) {
         const packed = await packWindowSession(visit, null, { machine: true, limit: session.windowLimit });
-        return machine.newWindow(packed, visit.entry?.machineFile && !visit.entry.readonly && !isRemoteSource(visit.entry) ? visit.entry.path : undefined);
+        return machine.newWindow(packed, visit.entry?.machineFile && !visit.entry.readonly && !isIsolatedSource(visit.entry) ? visit.entry.path : undefined);
       },
     } : {}),
     /**
@@ -258,16 +258,16 @@ export async function machineShell(machine) {
       const session = await web.initialSession();
       if (!session) return null;
       const fromMachine = (source) => {
-        if (!source || source.temporary || isRemoteSource(source) || !onMachine(source.path)) return source;
+        if (!source || source.temporary || isIsolatedSource(source) || !onMachine(source.path)) return source;
         const read = machineSource(source.path);
         return source.view ? { ...read, entrySource: read, view: source.view } : read;
       };
       session.entry = fromMachine(session.entry);
       session.path = session.path.map((step) => ({ ...step, entry: fromMachine(step.entry) }));
-      const remoteEntry = isRemoteSource(session.entry);
-      session.pool = remoteEntry
+      const isolatedEntry = isIsolatedSource(session.entry);
+      session.pool = isolatedEntry
         ? []
-        : session.pool.map((item) => (!isRemoteSource(item.source) && onMachine(item.path) ? { ...item, ...web.poolItem(machineSource(item.path)) } : item));
+        : session.pool.map((item) => (!isIsolatedSource(item.source) && onMachine(item.path) ? { ...item, ...web.poolItem(machineSource(item.path)) } : item));
       return session;
     },
     /** The chooser of the machine's files. */
@@ -334,13 +334,13 @@ export async function machineShell(machine) {
       return listed.files.map((path) => web.poolItem(machineSource(path)));
     },
     // another file of the document, opened from the Library, a diagnostic or an include: read from the machine too,
-    // except for remote sources which must never fall back to local disk readers.
+    // except for trust-isolated sources which must never fall back to local disk readers.
     sourceForFile(source, document, index) {
-      if (isRemoteSource(source)) return web.sourceForFile(source, document, index);
+      if (isIsolatedSource(source)) return web.sourceForFile(source, document, index);
       const full = sourcePath(document, document.files[index]);
       return onMachine(full) ? machineSource(full) : web.sourceForFile(source, document, index);
     },
-    sourceForPath: (source, full) => (!isRemoteSource(source) && onMachine(full) ? machineSource(full) : web.sourceForPath(source, full)),
+    sourceForPath: (source, full) => (!isIsolatedSource(source) && onMachine(full) ? machineSource(full) : web.sourceForPath(source, full)),
     /** Write the files where they were read from, as the desktop does (decision 0011): asked about one that changed on disk. */
     async save(source, files, overwrite, encoding) {
       const entry = source?.diskPath || source?.path || files[0].path;

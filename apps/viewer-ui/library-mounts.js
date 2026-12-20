@@ -4,6 +4,7 @@
 // invariant directly against the Rust rnl-manifest engine.
 
 import { effectiveRulesVersion } from "./file-results.js";
+import { verifyIntegrity as verifyRawBytesIntegrity } from "./result-cache.js";
 
 export const SESSION_MOUNT_ID = "session";
 
@@ -115,6 +116,18 @@ export function logicalFileId(mountId, logicalPath) {
   return { mountId, logicalPath: norm, key: `${mountId}\0${norm}` };
 }
 
+/** Deterministic synchronous fingerprint for inline text entries lacking an explicit `sha256`. */
+function inlineTextFingerprint(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `${text.length}:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
 /**
  * Physical identity key (`PhysicalKey`) derived from an entry's immutable `anchored_source`.
  * Separate from logical path so two logical entries pointing to the same physical file
@@ -127,7 +140,13 @@ export function physicalKeyOf(entry, fallback = "", opts = {}) {
     case "local": return `local:${normalizePhysicalPath(src.path, opts)}`;
     case "remote": return `remote:${src.url}`;
     case "archive": return `archive:${src.archive_id ?? 0}:${src.member}`;
-    case "inline": return `inline:${src.sha256 || fallback}`;
+    case "inline": {
+      if (src.sha256) return `inline:${src.sha256}`;
+      if (entry?.source?.kind === "text" && typeof entry.source.text === "string") {
+        return `inline:text:${inlineTextFingerprint(entry.source.text)}`;
+      }
+      return `inline:${fallback}`;
+    }
     case "builtin": return `builtin:${src.path}`;
     default: return fallback ? `logical:${fallback}` : "";
   }
@@ -813,11 +832,15 @@ export function createMountStore() {
     if (sourceFor && !session.sourceFor) session.sourceFor = sourceFor;
     if (fetchRemote && !session.fetchRemote) session.fetchRemote = fetchRemote;
 
-    // Prune session overrides targeting files deleted by a `null` patch.
+    // Prune session overrides targeting files that were removed from `session.manifest.files`
+    // by this merge (never pruning overrides owned by loose L1 Session files outside the manifest).
+    const prevManifestFiles = session.manifest?.files || {};
     const sessionOverrides = overrides.get(SESSION_MOUNT_ID);
     if (sessionOverrides) {
       for (const lp of [...sessionOverrides.keys()]) {
-        if (!Object.hasOwn(mergedFiles, lp)) sessionOverrides.delete(lp);
+        if (Object.hasOwn(prevManifestFiles, lp) && !Object.hasOwn(mergedFiles, lp)) {
+          sessionOverrides.delete(lp);
+        }
       }
       if (sessionOverrides.size === 0) overrides.delete(SESSION_MOUNT_ID);
     }
@@ -992,10 +1015,16 @@ export function createMountStore() {
     const key = normalizeIncludeKey(matchKey);
     if (!key) throw new Error("Include match key cannot be empty.");
     const rawTarget = String(targetLogicalPath ?? "").replaceAll("\\", "/");
-    // Preserve rooted loose L1 Session workspace paths (e.g. "/alt.inc") when targeting outside session.manifest.
-    const target = mountId === SESSION_MOUNT_ID && rawTarget.startsWith("/") && !rawTarget.startsWith("/session/")
-      ? `/${normalizeLogicalPath(rawTarget.slice(1))}`
-      : normalizeLogicalPath(rawTarget);
+    // Preserve rooted L1 Session targets: `/session/<lp>` stays explicit mounted Session path,
+    // and `/<loose>` stays rooted loose L1 Session workspace path.
+    let target;
+    if (mountId === SESSION_MOUNT_ID && rawTarget.startsWith("/session/")) {
+      target = `/session/${normalizeLogicalPath(rawTarget.slice("/session/".length))}`;
+    } else if (mountId === SESSION_MOUNT_ID && rawTarget.startsWith("/")) {
+      target = `/${normalizeLogicalPath(rawTarget.slice(1))}`;
+    } else {
+      target = normalizeLogicalPath(rawTarget);
+    }
     const table = ensureOverrideEntry(mountId, logicalPath);
     table.include[key] = section === undefined
       ? { kind: "direct", to: target }
@@ -1142,7 +1171,11 @@ export function createMountStore() {
     };
     const isRootedLoosePath = (raw) =>
       mountId === SESSION_MOUNT_ID && typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("/session/");
-    const toTargetWs = (raw) => (isRootedLoosePath(raw) ? raw : toWs(raw));
+    const toSessionLp = (raw) =>
+      mountId === SESSION_MOUNT_ID && typeof raw === "string" && raw.startsWith("/session/")
+        ? normalizeLogicalPath(raw.slice("/session/".length))
+        : normalizeLogicalPath(raw);
+    const toTargetWs = (raw) => (isRootedLoosePath(raw) ? raw : toWs(toSessionLp(raw)));
 
     const assertTargetAllowed = (fromDesc, rawTarget) => {
       if (isRootedLoosePath(rawTarget)) {
@@ -1151,7 +1184,7 @@ export function createMountStore() {
         }
         return;
       }
-      const normTarget = normalizeLogicalPath(rawTarget);
+      const normTarget = toSessionLp(rawTarget);
       if (Object.hasOwn(manifest.files || {}, normTarget) && !isAllowedFile(normTarget)) {
         throw new Error(
           `Cross-trust reference blocked: "${fromDesc}" (${trust}) cannot reference "${normTarget}" (${fileTrustOf(normTarget)}) in the same build.`,
@@ -1199,10 +1232,29 @@ export function createMountStore() {
         files[toWs(normLp)] = text;
       }
     }
-    // Inline text entries from the manifest are included ONLY when compatible with `entry`'s trust tier.
+    // Inline text entries from the manifest are included ONLY when compatible with `entry`'s trust tier
+    // AND after passing optional `{ sha256, size }` integrity verification.
     for (const [lp, entry] of Object.entries(manifest.files || {})) {
       if (!isAllowedFile(lp)) continue;
       if (entry?.source?.kind === "text" && typeof entry.source.text === "string") {
+        const hasIntegrity = (typeof entry.sha256 === "string" && entry.sha256.length > 0)
+          || typeof entry.size === "number";
+        if (hasIntegrity) {
+          const bytes = new TextEncoder().encode(entry.source.text);
+          const ok = await verifyRawBytesIntegrity(bytes, {
+            ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
+            ...(typeof entry.size === "number" ? { size: entry.size } : {}),
+          });
+          if (!ok) {
+            if (lp === normEntry) {
+              const err = new Error(`${lp} integrity mismatch.`);
+              err.kind = "integrity-mismatch";
+              throw err;
+            }
+            // Omit unverified inline dependency so on-demand reads fail with integrity-mismatch if referenced.
+            continue;
+          }
+        }
         const ws = toWs(lp);
         if (files[ws] === undefined) files[ws] = entry.source.text;
       }
@@ -1491,6 +1543,7 @@ export function createMountStore() {
   /** Capture a full restorable snapshot of store state for transactional rollback (Dissolve / JSON edit). */
   function snapshot() {
     const cloneMount = (m) => ({
+      ref: m,
       mountId: m.mountId,
       manifest: clone(m.manifest),
       rawJson: m.rawJson,
@@ -1560,14 +1613,26 @@ export function createMountStore() {
     session.revision = snap.session.revision;
     libraries.clear();
     for (const [id, m] of snap.libraries.entries()) {
-      libraries.set(id, {
-        ...m,
+      const target = m.ref ?? {};
+      Object.assign(target, {
+        mountId: m.mountId,
         manifest: clone(m.manifest),
+        rawJson: m.rawJson,
         rawBaseDirs: new Map(m.rawBaseDirs || []),
+        origin: m.origin,
+        base: m.base,
+        name: m.name,
+        workspaceRoot: m.workspaceRoot,
         readers: new Map(m.readers || []),
+        sourceFor: m.sourceFor,
+        fetchRemote: m.fetchRemote,
+        activeEntry: m.activeEntry,
         configState: clone(m.configState),
         fileOrder: (m.fileOrder || []).slice(),
+        orderMode: m.orderMode,
+        revision: m.revision,
       });
+      libraries.set(id, target);
     }
     libraryOrder = snap.libraryOrder.slice();
     overrides.clear();
@@ -1887,34 +1952,36 @@ export async function executeDissolve(store, mountId, {
 
     entry.paths = (entry.paths || []).map((p) => remapPathEntry(p, dirPrefixMap, mountLogicalDirs));
     // If this file moved to a prefixed directory while some siblings stayed in `oldDir`,
-    // preserve relative includes to those unmoved siblings without touching netlist text.
+    // keep `oldDir` searchable for any unlisted files in that non-root directory.
     const oldDir = logicalDirname(oldLp);
     const newDir = logicalDirname(newLp);
-    if (oldDir !== newDir && unmovedDirs.has(oldDir)) {
-      if (oldDir) {
-        const hasOldDir = entry.paths.some((p) => normalizeLogicalPath(p.path) === oldDir);
-        if (!hasOldDir) {
-          entry.paths.push({
-            path: oldDir,
-            anchored: null,
-            subfolders: false,
-            for: ["include"],
-            trust: entry.trust,
-          });
-        }
-      } else {
-        entry.redirects = ensureRedirectTable(entry.redirects);
-        for (const [sibOld, sibNew] of pathMap.entries()) {
-          if (sibOld !== oldLp && logicalDirname(sibOld) === "" && sibOld === sibNew) {
-            const key = normalizeIncludeKey(sibOld);
-            if (!Object.hasOwn(entry.redirects.include, key)) {
-              entry.redirects.include[key] = { kind: "direct", to: sibNew };
-            }
-          }
-        }
+    if (oldDir !== newDir && unmovedDirs.has(oldDir) && oldDir) {
+      const hasOldDir = entry.paths.some((p) => normalizeLogicalPath(p.path) === oldDir);
+      if (!hasOldDir) {
+        entry.paths.push({
+          path: oldDir,
+          anchored: null,
+          subfolders: false,
+          for: ["include"],
+          trust: entry.trust,
+        });
       }
     }
     entry.redirects = remapRedirectTable(entry.redirects, remapPath);
+    // Preserve relative includes in BOTH directions whenever sibling relative positions diverged
+    // during partial collision prefixing (parent moved & sibling stayed, OR parent stayed & sibling moved).
+    for (const [sibOld, sibNew] of pathMap.entries()) {
+      if (sibOld === oldLp) continue;
+      if (oldDir && !sibOld.startsWith(`${oldDir}/`)) continue;
+      const relFromOld = oldDir ? sibOld.slice(oldDir.length + 1) : sibOld;
+      const resolvedFromNew = normalizeLogicalPath(newDir ? `${newDir}/${relFromOld}` : relFromOld);
+      if (resolvedFromNew !== sibNew) {
+        const key = normalizeIncludeKey(relFromOld);
+        if (key && !Object.hasOwn(entry.redirects.include, key)) {
+          entry.redirects.include[key] = { kind: "direct", to: sibNew };
+        }
+      }
+    }
     if (f2UnitRedirects.has(oldLp)) {
       entry.redirects.subckt = { ...f2UnitRedirects.get(oldLp), ...entry.redirects.subckt };
     }
@@ -2019,10 +2086,48 @@ export async function executeDissolve(store, mountId, {
     }
   }
 
-  // Build Format 3 session patch layer(s) representing the dissolved library for Rust merge/validation.
+  // Build Format 3 session patch layer representing the dissolved library for Rust merge/validation.
+  // Never emit a separate `null`-delete layer for overwritten keys (which would dangle `entries`
+  // during intermediate validation): emit one effective replacement map per overwritten file.
   const dissolvedFilesObj = {};
-  for (const [newLp, { entry, rawBaseDir }] of dissolvedEntries.entries()) {
-    dissolvedFilesObj[newLp] = fileEntryToJson(entry, newLp, { manifestBase: mount.base || "", rawBaseDir });
+  const clearExistingPathsObj = {};
+  for (const [newLp, { oldLp, entry, rawBaseDir }] of dissolvedEntries.entries()) {
+    const serialized = fileEntryToJson(entry, newLp, { manifestBase: mount.base || "", rawBaseDir });
+    if (overwrittenKeys.has(newLp)) {
+      const prevExisting = session.manifest.files?.[newLp];
+      // Ensure Rust `patch_existing_file` triggers `replaces_physical` to wipe stale metadata & trust.
+      if (serialized.src === undefined && serialized.text === undefined && serialized.member === undefined) {
+        serialized.src = oldLp;
+      }
+      if (serialized.format === undefined) serialized.format = null;
+      if (serialized.symbol === undefined) serialized.symbol = null;
+      if (serialized.label === undefined) serialized.label = null;
+      if (serialized.baseDir === undefined) serialized.baseDir = null;
+      if (!serialized.paths?.length) {
+        if (prevExisting?.paths?.length) serialized.paths = [];
+      } else if (prevExisting?.paths?.length) {
+        // Non-empty `paths` prepends onto existing paths in `merge_path_entries`; clear non-destructively first.
+        clearExistingPathsObj[newLp] = { paths: [] };
+      }
+      if (!serialized.redirects) {
+        serialized.redirects = null;
+      } else if (prevExisting?.redirects) {
+        for (const kind of ["include", "package", "subckt"]) {
+          const prevKeys = Object.keys(prevExisting.redirects[kind] || {});
+          if (!prevKeys.length) continue;
+          if (!serialized.redirects[kind]) {
+            serialized.redirects[kind] = null;
+          } else {
+            for (const pk of prevKeys) {
+              if (!Object.hasOwn(serialized.redirects[kind], pk)) {
+                serialized.redirects[kind][pk] = null;
+              }
+            }
+          }
+        }
+      }
+    }
+    dissolvedFilesObj[newLp] = serialized;
   }
   const dissolvePatchObj = {
     format: 3,
@@ -2035,12 +2140,12 @@ export async function executeDissolve(store, mountId, {
     ...(mount.manifest.config?.file ? { config: { file: remapPath(mount.manifest.config.file) } } : {}),
   };
   const dissolveLayers = [];
-  if (overwrittenKeys.size > 0 && session.layers.length > 0) {
+  if (Object.keys(clearExistingPathsObj).length > 0 && session.layers.length > 0) {
     dissolveLayers.push({
       input: JSON.stringify({
         format: 3,
         kind: "session",
-        files: Object.fromEntries([...overwrittenKeys].map((k) => [k, null])),
+        files: clearExistingPathsObj,
       }),
       origin: "local",
       base: "",

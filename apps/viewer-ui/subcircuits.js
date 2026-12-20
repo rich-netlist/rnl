@@ -7,6 +7,7 @@ import { append, m, setAttr, setText } from "./i18n.js";
 
 import { choose } from "./dialog.js";
 import { shell } from "./shell.js";
+import { restoreBuffers, snapshotBuffers } from "./edits.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc, path, setPath, viewCache } from "./state.js";
 import { showLevel, view, notice } from "./drawing.js";
@@ -264,7 +265,8 @@ async function descendBound(o, bound, options) {
   let chosen = bound;
   let primaryPorts = null;
   let remembered = false;
-  let rememberedMeta = null;
+  let rememberedStoreSnap = null;
+  let rememberedBufferSnap = null;
 
   if (Array.isArray(bound.candidates) && bound.candidates.length >= 2) {
     const mountId = entry?.mountId || null;
@@ -289,13 +291,8 @@ async function descendBound(o, bound, options) {
     remembered = Boolean(picked.remember && mountId && logicalPath && mount);
 
     if (remembered) {
-      const prevRule = mountStore.getFileOverrides(mountId, logicalPath)?.subckt?.[bound.name] ?? null;
-      rememberedMeta = {
-        mountId,
-        logicalPath,
-        master: bound.name,
-        prevRule: prevRule ? structuredClone(prevRule) : null,
-      };
+      rememberedStoreSnap = mountStore.snapshot();
+      rememberedBufferSnap = snapshotBuffers();
       const toLp = (c) => ({
         to: logicalPathFromWorkspace(mount, c.entry) ?? normalizeLogicalPath(c.entry),
         definition: c.definition,
@@ -309,7 +306,7 @@ async function descendBound(o, bound, options) {
   // Capture instance parameters (bound to chosen target's definition) before any parent rebuild.
   const boundParams = parametersOf(obj, chosen.definition);
   if (remembered) {
-    // Rebuild parent first; roll back override and abort descent if rebuild fails.
+    // Rebuild parent first; atomically roll back store & buffers and abort descent if rebuild fails.
     let rebuilt = false;
     try {
       rebuilt = await rebuildActiveMount({ keepDirty: true });
@@ -317,14 +314,8 @@ async function descendBound(o, bound, options) {
       rebuilt = false;
     }
     if (!rebuilt) {
-      if (rememberedMeta) {
-        mountStore.restoreSubcktOverride(
-          rememberedMeta.mountId,
-          rememberedMeta.logicalPath,
-          rememberedMeta.master,
-          rememberedMeta.prevRule,
-        );
-      }
+      if (rememberedStoreSnap) mountStore.restore(rememberedStoreSnap);
+      if (rememberedBufferSnap) restoreBuffers(rememberedBufferSnap);
       return false;
     }
   }

@@ -179,9 +179,11 @@ export function refreshBuffers(doc, applied = {}, keyOf = null) {
       buffers.set(file.path, seenKeys.get(pk));
       continue;
     }
-    const b = buffers.get(file.path) ?? (pk ? existingByKey.get(pk) : null);
+    const byPath = buffers.get(file.path);
+    const pathCompatible = byPath && (!pk || !byPath.physicalKey || byPath.physicalKey === pk);
+    const b = pathCompatible ? byPath : (pk ? existingByKey.get(pk) : null);
     if (b) {
-      if (pk) b.physicalKey = pk;
+      if (pk && !b.physicalKey) b.physicalKey = pk;
       buffers.set(file.path, b);
       if (pk) seenKeys.set(pk, b);
       if (updatedBuffers.has(b)) continue;
@@ -227,9 +229,11 @@ export function adoptBuffers(doc, keyOf = null) {
       buffers.set(file.path, seenKeys.get(pk));
       continue;
     }
-    const b = buffers.get(file.path) ?? (pk ? existingByKey.get(pk) : null);
+    const byPath = buffers.get(file.path);
+    const pathCompatible = byPath && (!pk || !byPath.physicalKey || byPath.physicalKey === pk);
+    const b = pathCompatible ? byPath : (pk ? existingByKey.get(pk) : null);
     if (b) {
-      if (pk) b.physicalKey = pk;
+      if (pk && !b.physicalKey) b.physicalKey = pk;
       b.applied = lf(file.text);
       buffers.set(file.path, b);
       if (pk) seenKeys.set(pk, b);
@@ -397,6 +401,62 @@ export function dirty() {
     }
   }
   return out;
+}
+
+/** The `PhysicalKey` associated with the buffer at `path`, or null. */
+export const physicalKeyOfBuffer = (path) => buffers.get(path)?.physicalKey ?? null;
+
+/** Dirty or unapplied buffers keyed by `physicalKey`, for pre-commit manifest checks. */
+export function dirtyByPhysicalKey() {
+  const out = new Map();
+  const seen = new Set();
+  for (const [path, b] of buffers) {
+    if ((b.text !== b.original || b.text !== b.applied) && !seen.has(b)) {
+      seen.add(b);
+      if (b.physicalKey) out.set(b.physicalKey, { path, name: b.name, physicalKey: b.physicalKey });
+    }
+  }
+  return out;
+}
+
+/** Capture a restorable snapshot of all edit buffers (preserving shared `PhysicalKey` aliasing). */
+export function snapshotBuffers() {
+  const cloned = new Map();
+  const entries = [];
+  for (const [path, b] of buffers) {
+    let copy = cloned.get(b);
+    if (!copy) {
+      copy = {
+        ...b,
+        ends: b.ends.slice(),
+        ...(b.diskLineEnds ? { diskLineEnds: { eol: b.diskLineEnds.eol, ends: b.diskLineEnds.ends.slice() } } : {}),
+        ...(b.solved ? { solved: { original: b.solved.original, eol: b.solved.eol, ends: b.solved.ends.slice() } } : {}),
+      };
+      cloned.set(b, copy);
+    }
+    entries.push([path, copy]);
+  }
+  return entries;
+}
+
+/** Restore edit buffers from a snapshot captured by `snapshotBuffers()`. */
+export function restoreBuffers(snapshot) {
+  if (!Array.isArray(snapshot)) return;
+  buffers.clear();
+  const cloned = new Map();
+  for (const [path, b] of snapshot) {
+    let copy = cloned.get(b);
+    if (!copy) {
+      copy = {
+        ...b,
+        ends: b.ends.slice(),
+        ...(b.diskLineEnds ? { diskLineEnds: { eol: b.diskLineEnds.eol, ends: b.diskLineEnds.ends.slice() } } : {}),
+        ...(b.solved ? { solved: { original: b.solved.original, eol: b.solved.eol, ends: b.solved.ends.slice() } } : {}),
+      };
+      cloned.set(b, copy);
+    }
+    buffers.set(path, copy);
+  }
 }
 
 /** Physical keys of all buffers that currently hold unsaved or unapplied edits. */

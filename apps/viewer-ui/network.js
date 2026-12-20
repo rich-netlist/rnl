@@ -90,12 +90,26 @@ export async function toggleNetworkAccess(value = !networkAccessEnabled()) {
   return setNetworkAccess(value, { persist: true });
 }
 
+const LOCAL_TRUSTS = new Set(["local-user", "local-agent"]);
+
 /** Whether `source` (or its entry source) belongs to a remote trust origin. */
 export function isRemoteSource(source, activeShell = shell) {
   const entry = source?.entrySource ?? source;
   if (!entry) return false;
   return entry.remote === true || entry.trust === "remote"
     || (activeShell?.platform === "desktop" && typeof entry.url === "string" && /^https?:\/\//i.test(entry.url));
+}
+
+/**
+ * Whether `source` (or its entry source) is trust-isolated from local disk, user Library pool,
+ * and global L3 PATH fallback (covers `remote`, `offline-archive`, `embed-inline`, `panel-snapshot`,
+ * and any explicit `isolated: true` or non-local `trust` origin).
+ */
+export function isIsolatedSource(source, activeShell = shell) {
+  const entry = source?.entrySource ?? source;
+  if (!entry) return false;
+  if (entry.isolated === true || isRemoteSource(entry, activeShell)) return true;
+  return typeof entry.trust === "string" && entry.trust.length > 0 && !LOCAL_TRUSTS.has(entry.trust);
 }
 
 /** Extract `scheme://host[:port]` origin from an HTTP(S) URL string, or null. */

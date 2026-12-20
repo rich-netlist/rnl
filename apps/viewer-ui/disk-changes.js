@@ -14,13 +14,14 @@ import { refreshCommentFiles } from "./comment-files.js";
 import { modal } from "./dialog.js";
 import { note } from "./editor.js";
 import { dirtyPaths, unappliedPaths } from "./edits.js";
-import { isRemoteSource } from "./network.js";
+import { isIsolatedSource } from "./network.js";
 import { currentSource, isLoading, openSource } from "./open.js";
 import { shell } from "./shell.js";
 import { previewing } from "./solve.js";
 import { doc } from "./state.js";
 import { sourcePath } from "./source-path.js";
 import { save } from "./util.js";
+import { entrySource } from "./visit-source.js";
 
 const ID = "toggle-reload-changed";
 
@@ -32,10 +33,18 @@ let waiting = null;
 
 /** The files of the Document `d`, now shown, are those the shell is to look at; null clears them. */
 export function watchShown(d) {
-  const localDoc = d && !isRemoteSource(currentSource()) ? d : null;
+  const src = currentSource();
+  const root = entrySource(src);
+  const localDoc = d && !isIsolatedSource(src) ? d : null;
   if (!localDoc) waiting = null;
   if (!shell.watchFiles) return;
-  shell.watchFiles(localDoc ? localDoc.files.map((f) => sourcePath(localDoc, f)) : []);
+  const paths = localDoc
+    ? [...new Set(localDoc.files.map((f) => {
+        const logical = sourcePath(localDoc, f);
+        return root?.physicalPathOf ? root.physicalPathOf(logical) : logical;
+      }).filter(Boolean))]
+    : [];
+  shell.watchFiles(paths);
 }
 
 /** Whether a file that changed on disk is read again at once (File › Reload Changed Files Automatically). */
@@ -73,7 +82,12 @@ async function readAgain(name) {
   // (an open or a dialog under way: the next time)
   if (isLoading() || modal()) return false;
   waiting = null;
-  await openSource(source, true, undefined, true, null, null, false, { oneLine: true });
+  if (entrySource(source)?.mountId) {
+    const { rebuildActiveMount } = await import("./manifest-engine.js");
+    await rebuildActiveMount({ keepDirty: false, reload: true, useEdits: false });
+  } else {
+    await openSource(source, true, undefined, true, null, null, false, { oneLine: true });
+  }
   note(m`${name} changed on disk, and was read again.`);
   return true;
 }
@@ -82,12 +96,19 @@ async function ask() {
   try {
     const { version: now, changed, commentFilesChanged } = await shell.fileChanges(version);
     version = now;
-    if (isRemoteSource(currentSource())) {
+    if (isIsolatedSource(currentSource())) {
       waiting = null;
     } else {
       if (commentFilesChanged) refreshCommentFiles();
       if (doc && changed.length) {
-        const shown = new Set(doc.files.map((f) => sourcePath(doc, f)));
+        const root = entrySource(currentSource());
+        const shown = new Set();
+        for (const f of doc.files) {
+          const logical = sourcePath(doc, f);
+          shown.add(logical);
+          const physical = root?.physicalPathOf?.(logical);
+          if (physical) shown.add(physical);
+        }
         const mine = changed.filter((p) => shown.has(p));
         if (mine.length) {
           const name = mine[0].split(/[\\/]/).pop();

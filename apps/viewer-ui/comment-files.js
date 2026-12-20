@@ -21,7 +21,7 @@ import { applyEdits, currentSource, isLoading, openSource } from "./open.js";
 import { changes, dirtyPaths, hasBuffer, setText, textOf, unappliedPaths } from "./edits.js";
 import { chosenFormat, setDefaultFormats } from "./formats.js";
 import { downloads, shell } from "./shell.js";
-import { isRemoteSource } from "./network.js";
+import { isIsolatedSource, isRemoteSource } from "./network.js";
 import { sourcePath } from "./source-path.js";
 import { current, doc } from "./state.js";
 import { showFile } from "./text.js";
@@ -359,9 +359,12 @@ export function refreshCommentFiles() {
 window.addEventListener("document-shown", () => {
   if (shell.watchCommentFolder) {
     const shown = doc;
-    const remote = isRemoteSource(currentSource());
-    const entry = !remote ? shown?.files[0] : null;
-    const path = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
+    const src = currentSource();
+    const isolated = isIsolatedSource(src);
+    const entry = !isolated ? shown?.files[0] : null;
+    const logical = entry && !entry.path.startsWith("<") && !isCommentFile(baseName(entry.name)) ? sourcePath(shown, entry) : null;
+    const root = entrySource(src);
+    const path = logical ? (root?.physicalPathOf ? root.physicalPathOf(logical) : logical) : null;
     // Serialize registrations even when another netlist opens while the host is still taking the initial snapshot.
     watching = watching.then(() => { if (doc === shown) return shell.watchCommentFolder(path); }).catch(() => {});
   }

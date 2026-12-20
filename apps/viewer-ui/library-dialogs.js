@@ -7,7 +7,16 @@
 import { append, m, setAttr, setText } from "./i18n.js";
 import { form, inform, modal } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
-import { appliedByPhysicalKey, dirtyPaths, dirtyPhysicalKeys, unappliedPaths } from "./edits.js";
+import {
+  appliedByPhysicalKey,
+  dirtyByPhysicalKey,
+  dirtyPaths,
+  dirtyPhysicalKeys,
+  restoreBuffers,
+  snapshotBuffers,
+  unappliedPaths,
+} from "./edits.js";
+import { sourcePath } from "./source-path.js";
 import {
   collectMountCommentOwners,
   migrateCommentChoices,
@@ -228,6 +237,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
         return undefined;
       }
       const storeSnap = mountStore.snapshot();
+      const bufferSnap = snapshotBuffers();
       const commentSnap = snapshotCommentChoices();
       const appliedByKey = appliedByPhysicalKey();
       const commentOwners = collectMountCommentOwners(mount);
@@ -270,6 +280,7 @@ export async function openDissolveDialog(mountId, { existingSessionPaths = null,
           if (!ok) throw new Error(`Could not reopen ${result.remappedActiveFile} after dissolving.`);
         } catch (error) {
           mountStore.restore(storeSnap);
+          restoreBuffers(bufferSnap);
           restoreCommentChoices(commentSnap);
           setText(errorBanner, error instanceof Error ? error.message : String(error));
           errorBanner.hidden = false;
@@ -358,12 +369,50 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
     answer: async () => {
       const text = editor.value;
       const storeSnap = mountStore.snapshot();
+      const bufferSnap = snapshotBuffers();
       try {
         const parsed = await parseManifestViaRust({
           input: text,
           origin: mount.origin || "local",
           base: mount.base || "",
         });
+        // Refuse committing manifest edits that rebind or remove a file holding unsaved edits.
+        const dirtyMap = dirtyByPhysicalKey();
+        if (dirtyMap.size > 0) {
+          const parsedKeys = new Set(
+            Object.entries(parsed.files || {}).map(([lp, e]) => physicalKeyOf(e, `${mountId}:${lp}`)),
+          );
+          const affected = [];
+          for (const [lp, oldEntry] of Object.entries(mount.manifest?.files || {})) {
+            const oldPk = physicalKeyOf(oldEntry, `${mountId}:${lp}`);
+            if (!dirtyMap.has(oldPk)) continue;
+            const nextEntry = parsed.files?.[lp];
+            if (nextEntry) {
+              const nextPk = physicalKeyOf(nextEntry, `${mountId}:${lp}`);
+              if (nextPk !== oldPk) affected.push(lp);
+            } else if (!parsedKeys.has(oldPk)) {
+              affected.push(lp);
+            }
+          }
+          const activeSrcCheck = entrySource(currentSource());
+          if (activeSrcCheck?.mountId === mountId && doc) {
+            for (const [pk, info] of dirtyMap.entries()) {
+              const ws = sourcePath(doc, { path: info.path }).replace(/^\/?<pool>(?=\/)/, "");
+              const lp = logicalPathFromWorkspace(mount, ws);
+              if (!lp || affected.includes(lp)) continue;
+              const nextEntry = parsed.files?.[lp];
+              if (nextEntry) {
+                const nextPk = physicalKeyOf(nextEntry, `${mountId}:${lp}`);
+                if (nextPk !== pk) affected.push(lp);
+              }
+            }
+          }
+          if (affected.length > 0) {
+            throw new Error(
+              `Cannot apply manifest changes: ${affected.join(", ")} has unsaved edits and its physical source changed or was removed. Save or discard edits first.`,
+            );
+          }
+        }
         mountStore.replaceLibraryManifest(mountId, parsed, text);
         const activeSrc = entrySource(currentSource());
         if (activeSrc?.mountId === mountId) {
@@ -382,6 +431,7 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
         return { parsed, text };
       } catch (error) {
         mountStore.restore(storeSnap);
+        restoreBuffers(bufferSnap);
         setText(errorBanner, error instanceof Error ? error.message : String(error));
         errorBanner.hidden = false;
         return undefined;
@@ -444,11 +494,12 @@ export async function openIncludeRedirectDialog({
   select.className = "redirect-target-select";
   setAttr(select, "aria-label", "Target file");
   const normCurrent = normalizeLogicalPath(currentTarget);
+  const hasExact = candidates.some((opt) => opt.value === currentTarget);
   for (const opt of candidates) {
     const o = document.createElement("option");
     o.value = opt.value;
     setText(o, opt.label);
-    if (normalizeLogicalPath(opt.value) === normCurrent) o.selected = true;
+    if (hasExact ? opt.value === currentTarget : normalizeLogicalPath(opt.value) === normCurrent) o.selected = true;
     select.append(o);
   }
   selectLabel.append(select);

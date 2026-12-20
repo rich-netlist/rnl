@@ -18,7 +18,7 @@ import { entrySource, workspaceId } from "./visit-source.js";
 import { libraryKey, manifestPath, unitOf, unitSource } from "./units.js";
 import { chooseLibraryEntry } from "./library-open.js";
 import { bindings, doc as shownDoc } from "./state.js";
-import { isRemoteSource } from "./network.js";
+import { isIsolatedSource, isRemoteSource } from "./network.js";
 import { parseIncludeDirective } from "./text-lines.js";
 import {
   SESSION_MOUNT_ID,
@@ -109,6 +109,7 @@ function openFloatingMenu(anchor, entries, { x = null, y = null, className = "co
     if (entry.action) item.dataset.action = entry.action;
     item.setAttribute("role", "menuitem");
     if (entry.disabled) item.disabled = true;
+    if (entry.title) item.title = entry.title;
     setText(item, entry.label);
     item.addEventListener("click", () => {
       closeLibMenu();
@@ -456,10 +457,17 @@ export async function toggleIncludeStd(value = !includeStd()) {
     const source = currentSource();
     if (!source || !shownDoc) return;
     // Rebuild applied edits only. Keep pending drafts and their original save baselines.
-    const bound = bindings.get(shownDoc);
-    const bind = bound && { subckt: bound.subckt, params: bound.given };
-    const rebuilt = await openSource(source, true, changes(true), false, null, null, false,
-      { oneLine: true, keepDirty: true, bind, bound });
+    // Mounted sources must recompile their Format 3 `buildContext` so `include_std` updates when not pinned by manifest config.
+    const rootSrc = entrySource(source);
+    let rebuilt;
+    if (rootSrc?.mountId) {
+      rebuilt = await rebuildActiveMount({ keepDirty: true });
+    } else {
+      const bound = bindings.get(shownDoc);
+      const bind = bound && { subckt: bound.subckt, params: bound.given };
+      rebuilt = await openSource(source, true, changes(true), false, null, null, false,
+        { oneLine: true, keepDirty: true, bind, bound });
+    }
     if (!rebuilt) await setIncludeStd(previous);
   } catch (e) {
     await inform({ title: m("Use Standard Package"), paragraphs: [String(e)] });
@@ -539,8 +547,8 @@ function documentFormats(doc) {
 
 /** Each independently opened entry, including cross-file navigation, joins Files here. */
 export async function sourceOpened(source, doc, add, applied = false) {
-  const remote = isRemoteSource(source);
-  if (!remote && source?.external && source.external !== external) {
+  const isolated = isIsolatedSource(source);
+  if (!isolated && source?.external && source.external !== external) {
     external = source.external;
     expanded.set("external", true);
     // its files join the Library's search; the build that opened it searched them already (shells/web.js)
@@ -565,7 +573,7 @@ export async function sourceOpened(source, doc, add, applied = false) {
     const path = filePath(source.path || doc?.path || source.name);
     currentPath = path;
     // Format 3 mounted files live in their mount scope (L2 library or L1 session mount), not duplicated into loose `items`.
-    if (add && !source.mountId && !source.readonly && !remote && !items.some((i) => i.path === path && i.builtin)) {
+    if (add && !source.mountId && !source.readonly && !isolated && !items.some((i) => i.path === path && i.builtin)) {
       source.path = path;
       // (it joined the Library by being opened: the readings kept are not emptied for it, file-results.js libraryStamps)
       const item = { ...(shell.poolItem?.(source) || { path, name: source.name, source }), ...(source.library ? {} : { opened: true }) };
@@ -825,15 +833,22 @@ function includeRow(entry) {
     if (!mount) return;
     e.preventDefault();
     e.stopPropagation();
-    const targetValue = rootSrc?.mountId
-      ? (logicalPathFromWorkspace(mount, entry.path) ?? (mountId === SESSION_MOUNT_ID ? entry.path : normalizeLogicalPath(entry.path.replace(/^\//, ""))))
-      : entry.path;
+    const inMountTarget = rootSrc?.mountId ? logicalPathFromWorkspace(mount, entry.path) : null;
+    const canPin = mountId === SESSION_MOUNT_ID || inMountTarget !== null;
+    const targetValue = mountId === SESSION_MOUNT_ID
+      ? (inMountTarget ? workspacePathOf(mount, inMountTarget) : entry.path)
+      : inMountTarget;
     const isPinned = Boolean(mountStore.getFileOverrides(mountId, origin.fromPath)?.include?.[origin.matchKey]);
     openFloatingMenu(row, [
       {
         label: isPinned ? `Unpin "${origin.matchKey}"` : "Pin this reference",
         action: isPinned ? "unpin-reference" : "pin-reference",
+        disabled: !isPinned && !canPin,
+        title: !isPinned && !canPin
+          ? "Cannot pin a global PATH dependency outside this mounted library."
+          : "",
         run: async () => {
+          if (!isPinned && !canPin) return;
           const prevOvr = mountStore.getFileOverrides(mountId, origin.fromPath)?.include?.[origin.matchKey] ?? null;
           if (isPinned) mountStore.clearIncludeOverride(mountId, origin.fromPath, origin.matchKey);
           else mountStore.setIncludeOverride(mountId, origin.fromPath, origin.matchKey, targetValue, origin.effectiveSection);

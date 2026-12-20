@@ -6,7 +6,7 @@
 import { m } from "./i18n.js";
 import { choose, inform } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
-import { changes } from "./edits.js";
+import { changes, physicalKeyOfBuffer } from "./edits.js";
 import { getOrFetchCachedContent, invalidateCachedContent } from "./file-reading.js";
 import { effectiveRulesVersion } from "./file-results.js";
 import { showLevel, showManifestBar } from "./manifest-bar.js";
@@ -33,9 +33,78 @@ import {
   normalizeIncludeKey,
   normalizeLogicalPath,
   normalizePhysicalPath,
+  pathBasename,
   physicalKeyOf,
   workspacePathOf,
 } from "./library-mounts.js";
+
+/** Map a manifest input `origin` string to its canonical `TrustOrigin`. */
+export function trustFromOrigin(origin) {
+  switch (origin) {
+    case "local": return "local-user";
+    case "agent": return "local-agent";
+    case "remote": return "remote";
+    case "archive": return "offline-archive";
+    case "embed": return "embed-inline";
+    case "panel": return "panel-snapshot";
+    default: return "local-user";
+  }
+}
+
+/** Join a local filesystem directory and a relative path, normalizing `.` and `..` segments cleanly. */
+function joinLocalPath(baseDir, relPath) {
+  const base = String(baseDir || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const rel = String(relPath || "").replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!base) return rel;
+  if (!rel) return base;
+  if (/^(?:\/|[A-Za-z]:\/)/.test(rel)) return rel;
+  const lead = base.startsWith("//") ? "//" : base.startsWith("/") ? "/" : "";
+  const parts = `${base.slice(lead.length)}/${rel}`.split("/");
+  const out = [];
+  for (const seg of parts) {
+    if (!seg || seg === ".") continue;
+    if (seg === ".." && out.length && out.at(-1) !== ".." && !(out.length === 1 && /^[A-Za-z]:$/.test(out[0]))) {
+      out.pop();
+    } else {
+      out.push(seg);
+    }
+  }
+  return lead + out.join("/");
+}
+
+/** Parent directory of a local filesystem path (`""` if none). */
+function localDirname(rawPath) {
+  const s = String(rawPath || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const slash = s.lastIndexOf("/");
+  if (slash < 0) return "";
+  if (slash === 0) return "/";
+  return s.slice(0, slash);
+}
+
+/** Whether `rawPath` is a local absolute filesystem path (Unix or Windows drive). */
+const isAbsoluteLocalPath = (rawPath) => typeof rawPath === "string" && (/^\//.test(rawPath) || /^[A-Za-z]:\//.test(rawPath));
+
+/** Read raw bytes from a `sourceFor(diskPath)` handle (preserving BOM/Latin-1 bytes before decoding). */
+async function readRawBytesFromSource(src, diskPath, reload) {
+  if (!src) return null;
+  if (typeof src.poolBytes === "function") {
+    const raw = await src.poolBytes(diskPath);
+    if (raw) return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  }
+  if (src.files?.get?.(diskPath)) {
+    const blob = await src.files.get(diskPath)();
+    if (blob) return new Uint8Array(await blob.arrayBuffer());
+  }
+  if (typeof src.read === "function") {
+    const text = await src.read(diskPath, reload);
+    if (typeof text === "string") return new TextEncoder().encode(text);
+  }
+  if (typeof src.open === "function") {
+    const opened = await src.open(reload);
+    if (opened?.text !== undefined) return new TextEncoder().encode(opened.text);
+  }
+  return null;
+}
 
 /** Registered providers from `pool.js` for ordered global PATH groups and loose L1 Session items. */
 let globalPathsProvider = null;
@@ -182,6 +251,7 @@ export async function readMountFileText(mount, logicalPath, {
   foreground = true,
   callerTrust = null,
   callerBase = null,
+  physicalPath = null,
 } = {}) {
   const norm = normalizeLogicalPath(logicalPath);
   const entry = mount.manifest?.files?.[norm];
@@ -221,7 +291,8 @@ export async function readMountFileText(mount, logicalPath, {
     }
 
     // Local-disk-capable caller: only allow local mount readers/disk when the mount itself allows local disk.
-    if (allowsLocalDisk(mount.manifest?.trust ?? "local-user") && mount.readers?.has(norm)) {
+    if (!allowsLocalDisk(mount.manifest?.trust ?? "local-user")) return null;
+    if (mount.readers?.has(norm)) {
       const read = mount.readers.get(norm);
       const raw = await read(reload);
       if (typeof raw === "string") return raw;
@@ -229,13 +300,40 @@ export async function readMountFileText(mount, logicalPath, {
       if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) return decodeBytes(raw);
     }
     const baseDir = callerBase && !/^https?:\/\//i.test(callerBase) ? callerBase : mount.base;
-    if (baseDir && !/^https?:\/\//i.test(baseDir) && mount.sourceFor) {
-      const diskPath = `${baseDir.replace(/\/+$/, "")}/${norm}`;
-      const src = mount.sourceFor(diskPath);
-      if (src?.read) return src.read(diskPath, reload);
-      if (src?.open) {
-        try { return (await src.open(reload))?.text ?? null; }
-        catch { return null; }
+    const diskPath = physicalPath
+      || (baseDir && !/^https?:\/\//i.test(baseDir) ? joinLocalPath(baseDir, norm) : null);
+    if (diskPath) {
+      const unlistedKey = `local:${normalizePhysicalPath(diskPath)}`;
+      if (reload) invalidateCachedContent(unlistedKey);
+      try {
+        const res = await getOrFetchCachedContent({
+          physicalKey: unlistedKey,
+          integrity: null,
+          trustOrigin: effectiveCallerTrust,
+          forceReload: reload,
+          fetchRaw: async () => {
+            let bytes = null;
+            if (mount.sourceFor) {
+              try {
+                bytes = await readRawBytesFromSource(mount.sourceFor(diskPath), diskPath, reload);
+              } catch {
+                bytes = null;
+              }
+            }
+            if (!bytes && typeof shell.readFile === "function") {
+              bytes = new Uint8Array(await shell.readFile(diskPath));
+            }
+            if (!bytes) {
+              const err = new Error(`Could not read ${diskPath}.`);
+              err.kind = "not-found";
+              throw err;
+            }
+            return { bytes };
+          },
+        });
+        return decodeBytes(res.bytes);
+      } catch {
+        return null;
       }
     }
     return null;
@@ -327,7 +425,11 @@ export async function readMountFileText(mount, logicalPath, {
           const src = sourceFor(diskPath);
           if (src?.poolBytes) {
             const raw = await src.poolBytes(diskPath);
-            if (raw) bytes = new Uint8Array(raw);
+            if (raw) bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+          }
+          if (!bytes && src?.files?.get?.(diskPath)) {
+            const blob = await src.files.get(diskPath)();
+            if (blob) bytes = new Uint8Array(await blob.arrayBuffer());
           }
         }
         if (!bytes && shell.readFile) {
@@ -364,7 +466,7 @@ function collectRuleTargets(rule) {
  * to discover directly reachable logical files for native Desktop builds (which cannot call back
  * into JS `source.read()` on demand), WITHOUT preloading unselected multi-version `candidates`.
  */
-function discoverDirectDependencies(mount, compiled, lp, text) {
+function discoverDirectDependencies(mount, compiled, lp, text, parentPhysicalPath = null) {
   const found = [];
   const ws = workspacePathOf(mount, lp);
   const incRedirects = compiled.buildContext.include_redirects || {};
@@ -379,10 +481,21 @@ function discoverDirectDependencies(mount, compiled, lp, text) {
     for (const rule of Object.values(table)) {
       for (const targetWs of collectRuleTargets(rule)) {
         const targetLp = logicalPathFromWorkspace(mount, targetWs);
-        if (targetLp) found.push(targetLp);
+        if (targetLp) found.push({ lp: targetLp, physicalPath: null });
       }
     }
   }
+
+  // Resolve the calling file's actual physical directory for unlisted relative includes on disk.
+  const entryPhysDir = isAbsoluteLocalPath(entry?.base_dir)
+    ? entry.base_dir
+    : (entry?.anchored_source?.kind === "local" && entry.anchored_source.path)
+      ? localDirname(entry.anchored_source.path)
+      : parentPhysicalPath
+        ? localDirname(parentPhysicalPath)
+        : (mount.base && !/^https?:\/\//i.test(mount.base))
+          ? (dir ? joinLocalPath(mount.base, dir) : mount.base)
+          : null;
 
   // Ordinary relative `.include` / `.lib` / `include` / `ahdl_include` directives.
   const lines = String(text || "").split(/\r?\n/);
@@ -397,17 +510,22 @@ function discoverDirectDependencies(mount, compiled, lp, text) {
     if (rule) {
       for (const targetWs of collectRuleTargets(rule)) {
         const targetLp = logicalPathFromWorkspace(mount, targetWs);
-        if (targetLp) found.push(targetLp);
+        if (targetLp) found.push({ lp: targetLp, physicalPath: null });
       }
       continue;
     }
 
     // 2. Relative to entry's logical directory (or non-absolute base_dir).
-    const relBase = (entry?.base_dir && !entry.base_dir.startsWith("/") && !/^[A-Za-z]:\//.test(entry.base_dir))
+    const relBase = (entry?.base_dir && !isAbsoluteLocalPath(entry.base_dir))
       ? normalizeLogicalPath(entry.base_dir)
       : dir;
     const relCandidate = normalizeLogicalPath(relBase ? `${relBase}/${key}` : key);
-    if (relCandidate) found.push(relCandidate);
+    if (relCandidate) {
+      const unlistedPhysical = !Object.hasOwn(manifestFiles, relCandidate) && entryPhysDir
+        ? joinLocalPath(entryPhysDir, key)
+        : null;
+      found.push({ lp: relCandidate, physicalPath: unlistedPhysical });
+    }
 
     // 3. Per-file & scope-level `paths` within the mount.
     const allPaths = [...(entry?.paths || []), ...(mount.manifest?.paths || [])];
@@ -415,11 +533,13 @@ function discoverDirectDependencies(mount, compiled, lp, text) {
       if (Array.isArray(p.for) && p.for.length && !p.for.includes("include")) continue;
       const pDir = normalizeLogicalPath(p.path || "");
       const direct = normalizeLogicalPath(pDir ? `${pDir}/${key}` : key);
-      if (Object.hasOwn(manifestFiles, direct)) found.push(direct);
+      if (Object.hasOwn(manifestFiles, direct)) found.push({ lp: direct, physicalPath: null });
       if (p.subfolders) {
         const prefix = pDir ? `${pDir}/` : "";
         for (const cand of Object.keys(manifestFiles)) {
-          if (cand.startsWith(prefix) && (cand === key || cand.endsWith(`/${key}`))) found.push(cand);
+          if (cand.startsWith(prefix) && (cand === key || cand.endsWith(`/${key}`))) {
+            found.push({ lp: cand, physicalPath: null });
+          }
         }
       }
     }
@@ -430,7 +550,7 @@ function discoverDirectDependencies(mount, compiled, lp, text) {
 /**
  * Resolve a physical disk path for a file of `mount` (only when local-disk-capable and writable).
  */
-function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust) {
+function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust, unlistedPhysicalPaths = null) {
   if (!allowsLocalDisk(callerTrust)) return null;
   const fullWs = sourcePath({ path: wsRootPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
   const lp = logicalPathFromWorkspace(mount, fullWs);
@@ -444,9 +564,20 @@ function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerTrust) {
     }
     return null;
   }
+  if (unlistedPhysicalPaths?.has(lp)) return unlistedPhysicalPaths.get(lp);
   const base = mount.fileBase?.get(lp) ?? mount.base;
   if (base && !/^https?:\/\//i.test(base) && allowsLocalDisk(mount.manifest?.trust ?? "local-user")) {
-    return `${base.replace(/\/+$/, "")}/${lp}`;
+    return joinLocalPath(base, lp);
+  }
+  // Sibling file (e.g. newly created `.comment.rnl`) beside a dissolved local entry whose base lives on the root entry.
+  const rootLp = logicalPathFromWorkspace(mount, wsRootPath);
+  if (rootLp && logicalDirname(lp) === logicalDirname(rootLp)) {
+    const rootEntry = mount.manifest?.files?.[rootLp];
+    const rootTrust = rootEntry?.trust ?? mount.manifest?.trust ?? "local-user";
+    if (allowsLocalDisk(rootTrust) && rootEntry?.anchored_source?.kind === "local" && rootEntry.anchored_source.path) {
+      const dir = localDirname(rootEntry.anchored_source.path);
+      if (dir) return joinLocalPath(dir, pathBasename(lp));
+    }
   }
   return null;
 }
@@ -468,6 +599,7 @@ export async function createMountSource(mountId, logicalPath, {
   const trust = entryMeta?.trust ?? mount.manifest?.trust ?? "local-user";
   const remote = isRemoteTrust(trust);
   const allowLocal = allowsLocalDisk(trust);
+  const isolated = !allowLocal;
   const wsPath = workspacePathOf(mount, norm);
   const effectiveGlobalPaths = globalPaths ?? currentGlobalPaths();
   const callerBase = mount.fileBase?.get(norm)
@@ -502,11 +634,12 @@ export async function createMountSource(mountId, logicalPath, {
   // transitively reachable ordinary `.include` / redirect targets (still excluding unselected candidates).
   const isNativeDesktop = shell.nativeCore === true;
   const loadedTexts = {};
+  const unlistedPhysicalPaths = new Map();
   const visited = new Set();
-  const queue = [...preloadSet];
+  const queue = [...preloadSet].map((lp) => ({ lp, physicalPath: null }));
 
   while (queue.length > 0) {
-    const lp = queue.shift();
+    const { lp, physicalPath } = queue.shift();
     if (!lp || visited.has(lp)) continue;
     visited.add(lp);
     try {
@@ -514,17 +647,23 @@ export async function createMountSource(mountId, logicalPath, {
         reload,
         callerTrust: trust,
         callerBase,
+        physicalPath,
       });
       if (typeof text === "string") {
         loadedTexts[workspacePathOf(mount, lp)] = text;
+        if (physicalPath && !Object.hasOwn(mount.manifest?.files || {}, lp)) {
+          unlistedPhysicalPaths.set(lp, physicalPath);
+        }
         if (isNativeDesktop) {
-          for (const dep of discoverDirectDependencies(mount, compiled, lp, text)) {
-            if (!visited.has(dep)) queue.push(dep);
+          for (const dep of discoverDirectDependencies(mount, compiled, lp, text, physicalPath)) {
+            if (!visited.has(dep.lp)) queue.push(dep);
           }
         }
       }
     } catch (error) {
-      if (lp === norm) throw error;
+      if (lp === norm || error?.kind === "integrity-mismatch" || error?.kind === "trust-denied") {
+        throw error;
+      }
     }
   }
 
@@ -594,19 +733,20 @@ export async function createMountSource(mountId, logicalPath, {
     name: entryMeta?.label || norm,
     trust,
     ...(remote ? { remote: true } : {}),
+    ...(isolated ? { isolated: true } : {}),
     ...(readonly ? { readonly: true } : {}),
     ...(diskPath ? { diskPath } : {}),
     buildContext,
     manifestFormats: compiled.formats,
     rulesVersion: compiled.rulesVersion,
-    physicalPathOf: (docFilePath) => resolveMountPhysicalPath(mount, wsPath, docFilePath, trust),
+    physicalPathOf: (docFilePath) => resolveMountPhysicalPath(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths),
     physicalKeyOf: (docFilePath) => {
       const fullWs = sourcePath({ path: wsPath }, { path: docFilePath }).replace(/^\/?<pool>(?=\/)/, "");
       const lp = logicalPathFromWorkspace(mount, fullWs);
       if (lp !== null && Object.hasOwn(mount.manifest?.files || {}, lp)) {
         return physicalKeyOf(mount.manifest.files[lp], `${mountId}:${lp}`);
       }
-      const disk = resolveMountPhysicalPath(mount, wsPath, docFilePath, trust);
+      const disk = resolveMountPhysicalPath(mount, wsPath, docFilePath, trust, unlistedPhysicalPaths);
       if (disk) return `local:${normalizePhysicalPath(disk)}`;
       return `logical:${mountId}:${fullWs}`;
     },
@@ -705,12 +845,38 @@ export async function applyPlainSessionOverrides(source) {
   return true;
 }
 
+/** Check whether an operation initiated under `callerTrust` may open or navigate to `lp` in `mount`. */
+function isTargetTrustAllowed(mount, lp, callerTrust, explicitIncoming = false) {
+  const norm = normalizeLogicalPath(lp);
+  const meta = mount?.manifest?.files?.[norm];
+  if (!meta) return false;
+  const targetTrust = meta.trust ?? mount.manifest?.trust ?? "local-user";
+  if (!allowsLocalDisk(callerTrust)) {
+    if (!isTrustCompatible(callerTrust, targetTrust)) return false;
+    if (meta.anchored_source?.kind === "local") return false;
+    return true;
+  }
+  if (explicitIncoming) return true;
+  return isTrustCompatible(callerTrust, targetTrust);
+}
+
 /**
  * Navigate to the initial `config.file` / `config.level` of a manifest (without confirmation prompt).
- * Handles both `config.level` (with optional `config.file`) AND `config.file`-only manifests.
+ * Handles both `config.level` (with optional `config.file`) AND `config.file`-only manifests,
+ * strictly enforcing `callerTrust` compatibility so restricted manifests never navigate into local files.
  */
-async function navigateMountLocation(mount, cfg) {
+async function navigateMountLocation(mount, cfg, callerTrust = null) {
   if (!mount || !cfg) return;
+  const effectiveTrust = callerTrust
+    ?? (mount.activeEntry ? mount.manifest?.files?.[mount.activeEntry]?.trust : null)
+    ?? mount.manifest?.trust
+    ?? "local-user";
+  if (cfg.file) {
+    const normFile = normalizeLogicalPath(cfg.file);
+    if (!isTargetTrustAllowed(mount, normFile, effectiveTrust, false)) {
+      return;
+    }
+  }
   if (cfg.level) {
     const fileWs = cfg.file ? workspacePathOf(mount, cfg.file) : null;
     await showLevel(cfg.level, fileWs);
@@ -762,7 +928,10 @@ export async function applyMountConfig(mount, { navigateLocation = true, promptD
 
   // Part 1: initial file / level (no prompt).
   if (navigateLocation && (cfg.level || cfg.file)) {
-    await navigateMountLocation(mount, cfg);
+    const activeTrust = (mount.activeEntry ? mount.manifest?.files?.[mount.activeEntry]?.trust : null)
+      ?? mount.manifest?.trust
+      ?? "local-user";
+    await navigateMountLocation(mount, cfg, activeTrust);
   }
 
   // Part 3: one-time prompt for `config.display`, scoped to files of this mount.
@@ -898,21 +1067,31 @@ export async function mountAndOpenManifest({
 
   if (!open) return { mount, manifest, opened: false };
 
+  const incomingTrust = trustFromOrigin(origin);
   let entryPath = null;
   if (kind === "library") {
     entryPath = await chooseMountEntry(mount, false);
   } else {
     const incomingEntries = Array.isArray(rawJson?.entries)
-      ? rawJson.entries.map(normalizeLogicalPath).filter((p) => Object.hasOwn(manifest.files || {}, p))
+      ? rawJson.entries
+          .map(normalizeLogicalPath)
+          .filter((p) => isTargetTrustAllowed(mount, p, incomingTrust, true))
       : [];
     const incomingFiles = rawJson?.files && typeof rawJson.files === "object"
-      ? Object.entries(rawJson.files).filter(([, v]) => v !== null).map(([k]) => normalizeLogicalPath(k)).filter((p) => Object.hasOwn(manifest.files || {}, p))
+      ? Object.entries(rawJson.files)
+          .filter(([, v]) => v !== null)
+          .map(([k]) => normalizeLogicalPath(k))
+          .filter((p) => isTargetTrustAllowed(mount, p, incomingTrust, true))
       : [];
-    entryPath = incomingEntries[0]
-      ?? manifest.entries?.[0]
-      ?? incomingFiles[0]
-      ?? Object.keys(manifest.files || {})[0]
-      ?? null;
+    const compatManifestEntries = (manifest.entries || [])
+      .map(normalizeLogicalPath)
+      .filter((p) => isTargetTrustAllowed(mount, p, incomingTrust, false));
+    const compatAllFiles = Object.keys(manifest.files || {})
+      .filter((p) => isTargetTrustAllowed(mount, p, incomingTrust, false));
+    const hadExplicitEntries = Array.isArray(rawJson?.entries) && rawJson.entries.length > 0;
+    entryPath = hadExplicitEntries
+      ? (incomingEntries[0] ?? null)
+      : (compatManifestEntries[0] ?? incomingFiles[0] ?? compatAllFiles[0] ?? null);
   }
   if (!entryPath) {
     if (kind === "session") mountStore.consumeSessionOneShotConfig();
@@ -930,10 +1109,14 @@ export async function mountAndOpenManifest({
     mountStore.consumeSessionOneShotConfig();
     if (opened && oneShotConfig) {
       if (oneShotConfig.level || oneShotConfig.file) {
-        await navigateMountLocation(mount, oneShotConfig);
+        await navigateMountLocation(mount, oneShotConfig, incomingTrust);
       }
       if (oneShotConfig.display && Object.keys(oneShotConfig.display).length > 0) {
-        const sessionPaths = new Set(Object.keys(manifest.files || {}).map((lp) => workspacePathOf(mount, lp)));
+        const sessionPaths = new Set(
+          Object.keys(manifest.files || {})
+            .filter((lp) => isTargetTrustAllowed(mount, lp, incomingTrust, false))
+            .map((lp) => workspacePathOf(mount, lp)),
+        );
         await offerDisplay(
           oneShotConfig.display,
           `session-manifest:${name}:${Date.now()}`,
@@ -948,10 +1131,12 @@ export async function mountAndOpenManifest({
 
 /**
  * Rebuild the currently displayed mount document after session overrides, manifest JSON edits,
- * or PATH priority changes, preserving the current level, view, and pending edits.
+ * explicit reload, or PATH/setting changes, preserving only edits whose `PhysicalKey` still matches.
  */
 export async function rebuildActiveMount({
   keepDirty = true,
+  reload = false,
+  useEdits = true,
   navigation = null,
   targetLogicalPath = null,
   silentError = false,
@@ -963,10 +1148,23 @@ export async function rebuildActiveMount({
   const lp = targetLogicalPath ?? src.logicalPath;
   const bound = doc ? bindings.get(doc) : null;
   const bind = bound ? { subckt: bound.subckt, params: bound.given } : undefined;
-  const nextSource = await createMountSource(src.mountId, lp);
-  const ok = await openSource(nextSource, true, changes(true), false, navigation, null, true, {
+  const nextSource = await createMountSource(src.mountId, lp, { reload });
+  let edited = undefined;
+  if (useEdits) {
+    const rawEdits = changes(true);
+    const filteredEdits = {};
+    for (const [editPath, editText] of Object.entries(rawEdits)) {
+      const oldPk = physicalKeyOfBuffer(editPath);
+      const oldWs = doc?.path ? sourcePath(doc, { path: editPath }).replace(/^\/?<pool>(?=\/)/, "") : editPath;
+      const nextPk = nextSource.physicalKeyOf?.(oldWs) ?? null;
+      if (oldPk && (!nextPk || oldPk !== nextPk)) continue;
+      filteredEdits[editPath] = editText;
+    }
+    edited = filteredEdits;
+  }
+  const ok = await openSource(nextSource, true, edited, reload, navigation, null, true, {
     oneLine: true,
-    keepDirty,
+    keepDirty: useEdits && keepDirty,
     silentError,
     ...(bind ? { bind, bound } : {}),
   });

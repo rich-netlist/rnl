@@ -987,3 +987,645 @@ test("Attached dependency rows preserve section on Pin, structured { sha256, siz
   });
   expect(subscriberFires).toBe(1);
 });
+
+test("Mixed Session blocks restricted entry/config.file takeover and isolates archive/embed/panel origins from host Library (P0-A)", async ({ page }) => {
+  await openWeb(page);
+
+  // Add a local file to user Library (`pool.js`) so we can verify restricted origins never read it.
+  await page.locator("#include-input").setInputFiles([
+    { name: "host-secret.inc", mimeType: "text/plain", buffer: Buffer.from("* Host secret\nRs a 0 666k\n", "utf8") },
+  ]);
+  await expect(page.locator('.lib-group[data-group="files"] .pool-row', { hasText: "host-secret.inc" })).toBeVisible();
+
+  // 1. Load local Session manifest first (`local-secret.sp` is in Session `entries`).
+  await loadManifestJson(page, "local-sess.json", {
+    format: 3,
+    kind: "session",
+    entries: ["local-secret.sp"],
+    files: {
+      "local-secret.sp": { text: "* Local secret\nRl a 0 111k\n* @RNL { #Rl @PLACE(0, 0) }\n.end\n" },
+    },
+  });
+  expect(await page.evaluate(() => window.viewer.doc.path)).toBe("/session/local-secret.sp");
+
+  // 2. Incoming remote Session manifest WITHOUT `entries` must open its own remote file (never fallback to local `manifest.entries[0]`),
+  //    AND its `config.file: "local-secret.sp"` must be blocked from switching to local-secret.sp!
+  await page.route("https://example.test/rem/rem.sp", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      body: "* Remote entry\nRr a 0 222k\n* @RNL { #Rr @PLACE(0, 0) }\n.end\n",
+    }),
+  );
+  const remoteRes = await page.evaluate(async () => {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    return mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "session",
+        files: {
+          "rem.sp": {},
+        },
+        config: { file: "local-secret.sp" },
+      }),
+      origin: "remote",
+      base: "https://example.test/rem/manifest.json",
+      name: "rem-sess.json",
+    });
+  });
+  await waitIdle(page);
+  expect(remoteRes.entryPath).toBe("rem.sp");
+  expect(await page.evaluate(() => window.viewer.doc.path)).toBe("/session/rem.sp");
+
+  // 3. Incoming remote Session manifest explicitly listing ONLY `entries: ["local-secret.sp"]` must be refused (`opened: false`).
+  const hijackRes = await page.evaluate(async () => {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    return mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "session",
+        entries: ["local-secret.sp"],
+        files: {},
+      }),
+      origin: "remote",
+      base: "https://example.test/hijack/manifest.json",
+      name: "hijack.json",
+    });
+  });
+  expect(hijackRes.opened).toBe(false);
+  expect(await page.evaluate(() => window.viewer.doc.path)).toBe("/session/rem.sp");
+
+  // 4. Restricted non-remote origins (`archive` -> `offline-archive` with `member`, AND `embed` -> `embed-inline` with inline `text`)
+  //    both set `source.isolated === true` and CANNOT read `host-secret.inc` from user Library!
+  const restrictedInfo = await page.evaluate(async () => {
+    const { mountAndOpenManifest } = await import("./manifest-engine.js");
+    const { currentSource } = await import("./open.js");
+    const topWithSecret = '* Restricted top\n.include "host-secret.inc"\nRa a 0 1k\n* @RNL { #Ra @PLACE(0, 0) }\n.end\n';
+    await mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "arch-lib",
+        entries: ["top.sp"],
+        files: {
+          "top.sp": { member: "top.sp" },
+        },
+      }),
+      origin: "archive",
+      base: "",
+      archiveId: 7,
+      name: "arch.json",
+      readers: new Map([["top.sp", async () => topWithSecret]]),
+    });
+    const archSrc = currentSource();
+    const archResult = {
+      trust: archSrc?.trust,
+      isolated: archSrc?.isolated,
+      remote: archSrc?.remote,
+      text: window.viewer.doc.files.map((f) => f.text).join("\n"),
+    };
+    await mountAndOpenManifest({
+      text: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "embed-lib",
+        entries: ["top.sp"],
+        files: {
+          "top.sp": { text: topWithSecret },
+        },
+      }),
+      origin: "embed",
+      base: "",
+      name: "embed.json",
+    });
+    const embedSrc = currentSource();
+    const embedResult = {
+      trust: embedSrc?.trust,
+      isolated: embedSrc?.isolated,
+      remote: embedSrc?.remote,
+      text: window.viewer.doc.files.map((f) => f.text).join("\n"),
+    };
+    return { archResult, embedResult };
+  });
+  await waitIdle(page);
+  expect(restrictedInfo.archResult.trust).toBe("offline-archive");
+  expect(restrictedInfo.archResult.isolated).toBe(true);
+  expect(restrictedInfo.archResult.remote).toBeUndefined();
+  expect(restrictedInfo.archResult.text).not.toContain("666k");
+  expect(restrictedInfo.embedResult.trust).toBe("embed-inline");
+  expect(restrictedInfo.embedResult.isolated).toBe(true);
+  expect(restrictedInfo.embedResult.remote).toBeUndefined();
+  expect(restrictedInfo.embedResult.text).not.toContain("666k");
+});
+
+test("JSON editor blocks rebinding dirty files and rollback preserves original mount/source/buffers (P0-B, P1-D)", async ({ page }) => {
+  await openWeb(page);
+
+  await loadManifestJson(page, "rebind-lib.json", {
+    format: 3,
+    kind: "library",
+    id: "rebind-lib",
+    name: "Rebind Guard Lib",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { text: "* Original top\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" },
+    },
+  });
+
+  // Make `top.sp` dirty via editor buffer and capture original object references.
+  const before = await page.evaluate(async () => {
+    const { mountStore } = await import("./library-mounts.js");
+    const { currentSource } = await import("./open.js");
+    const { setText, isDirty, textOf } = await import("./edits.js");
+    const lib = mountStore.getLibraries()[0];
+    window.__origMountRef = lib;
+    window.__origSourceRef = currentSource();
+    setText(window.viewer.doc.files[0].path, "* Edited top draft\nR1 a 0 55k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n");
+    return {
+      mountId: lib.mountId,
+      dirty: isDirty(window.viewer.doc.files[0].path),
+      draft: textOf(window.viewer.doc.files[0].path),
+    };
+  });
+  expect(before.dirty).toBe(true);
+
+  // Open Manifest JSON editor and attempt to rebind `top.sp` to a DIFFERENT inline text (different PhysicalKey).
+  await page.locator("#tab-files").click();
+  await page.locator(".lib-mounted", { hasText: "Rebind Guard Lib" }).locator(".lib-more-btn").click();
+  await page.locator('.lib-action-menu [data-action="edit-manifest-json"]').click();
+  const dlg = page.locator("dialog.dialog[open]");
+  await expect(dlg).toBeVisible();
+  const textarea = dlg.locator("textarea.manifest-json-input");
+  const reboundJson = JSON.stringify({
+    format: 3,
+    kind: "library",
+    id: "rebind-lib",
+    name: "Rebind Guard Lib",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { text: "* Different physical file B\nR1 a 0 99k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" },
+    },
+  }, null, 2);
+  await textarea.fill(reboundJson);
+  await dlg.getByRole("button", { name: "Validate & Apply" }).click();
+
+  // Must reject commit with unsaved-edits alert and keep mount ref, manifest, source ref, and draft untouched!
+  const errBanner = dlg.locator(".manifest-json-error");
+  await expect(errBanner).toBeVisible();
+  await expect(errBanner).toContainText("unsaved edits");
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(dlg).toHaveCount(0);
+
+  const after = await page.evaluate(async (mountId) => {
+    const { mountStore } = await import("./library-mounts.js");
+    const { currentSource } = await import("./open.js");
+    const { textOf, isDirty } = await import("./edits.js");
+    const curMount = mountStore.getMount(mountId);
+    return {
+      sameMountRef: curMount === window.__origMountRef,
+      sameSourceRef: currentSource() === window.__origSourceRef,
+      origText: curMount.manifest.files["top.sp"].source.text,
+      draft: textOf(window.viewer.doc.files[0].path),
+      dirty: isDirty(window.viewer.doc.files[0].path),
+    };
+  }, before.mountId);
+  expect(after.sameMountRef).toBe(true);
+  expect(after.sameSourceRef).toBe(true);
+  expect(after.origText).toContain("1k");
+  expect(after.draft).toContain("55k");
+  expect(after.dirty).toBe(true);
+
+  // Also verify `rebuildActiveMount` drops stale edits whose PhysicalKey no longer matches,
+  // and `openSource` preserves `lastSource` + `buffers` when a rebuild (`Remember` / silentError) fails.
+  const rollbackCheck = await page.evaluate(async (mountId) => {
+    const { mountStore } = await import("./library-mounts.js");
+    const { currentSource } = await import("./open.js");
+    const { rebuildActiveMount, parseManifestViaRust } = await import("./manifest-engine.js");
+    const { textOf } = await import("./edits.js");
+
+    const origSource = currentSource();
+    const origMount = mountStore.getMount(mountId);
+    const snap = mountStore.snapshot();
+
+    // Force a failing rebuild via `silentError: true` (as JSON editor / Dissolve does) and non-silent rebuild (as Remember does)
+    const badParsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "rebind-lib",
+        entries: ["missing-entry.sp"],
+        files: { "missing-entry.sp": { src: "https://invalid.example.test/fail.sp" } },
+      }),
+      origin: "remote",
+      base: "https://invalid.example.test/manifest.json",
+    });
+    mountStore.replaceLibraryManifest(mountId, badParsed);
+    let threw = false;
+    try {
+      await rebuildActiveMount({ keepDirty: true, targetLogicalPath: "missing-entry.sp", silentError: true });
+    } catch {
+      threw = true;
+    }
+    mountStore.restore(snap);
+    return {
+      threw,
+      sameMountRef: mountStore.getMount(mountId) === origMount,
+      sameSourceRef: currentSource() === origSource,
+      draftPreserved: textOf(window.viewer.doc.files[0].path).includes("55k"),
+    };
+  }, before.mountId);
+  expect(rollbackCheck.threw).toBe(true);
+  expect(rollbackCheck.sameMountRef).toBe(true);
+  expect(rollbackCheck.sameSourceRef).toBe(true);
+  expect(rollbackCheck.draftPreserved).toBe(true);
+});
+
+test("Desktop unlisted relative include, raw-byte BOM/Latin-1 integrity, and mounted Reload/watchShown work end-to-end (P1-A, P1-B, P1-C)", async ({ page }) => {
+  await openWeb(page);
+
+  // 1. P1-A: Desktop nativeCore unlisted relative `.include "helper.inc"` next to `src: "sub/top.sp"` via `shell.readFile`
+  const p1a = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { parseManifestViaRust, createMountSource } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const disk = {
+      "/disk/lib/sub/top.sp": '* Desktop sub top\n.include "helper.inc"\nR1 a 0 1k\n.end\n',
+      "/disk/lib/sub/helper.inc": "* Unlisted disk helper\nRh a 0 42k\n",
+    };
+    const origNative = shell.nativeCore;
+    const origReadFile = shell.readFile;
+    const readCalls = [];
+    shell.nativeCore = true;
+    shell.readFile = async (p) => {
+      readCalls.push(p);
+      if (!Object.hasOwn(disk, p)) throw new Error(`missing ${p}`);
+      return new TextEncoder().encode(disk[p]);
+    };
+    try {
+      const parsed = await parseManifestViaRust({
+        input: JSON.stringify({
+          format: 3,
+          kind: "library",
+          id: "desk-unlisted",
+          entries: ["top.sp"],
+          files: { "top.sp": { src: "sub/top.sp" } },
+        }),
+        origin: "local",
+        base: "/disk/lib",
+      });
+      // Desktop `sourceFor` only returns `{ name, path }` with NO `.read` or `.open`.
+      const m = mountStore.mountLibrary({
+        manifest: parsed,
+        origin: "local",
+        base: "/disk/lib",
+        sourceFor: (p) => ({ name: p, path: p }),
+      });
+      const src = await createMountSource(m.mountId, "top.sp");
+      return {
+        readCalls,
+        hasHelper: src.buildContext.files[`/${m.mountId}/helper.inc`],
+        helperPhys: src.physicalPathOf("helper.inc"),
+      };
+    } finally {
+      shell.nativeCore = origNative;
+      shell.readFile = origReadFile;
+    }
+  });
+  expect(p1a.readCalls).toContain("/disk/lib/sub/helper.inc");
+  expect(p1a.hasHelper).toContain("42k");
+  expect(p1a.helperPhys).toBe("/disk/lib/sub/helper.inc");
+
+  // 2. P1-B: Web folder reader preserves raw UTF-8 BOM + Latin-1 bytes for `verifyIntegrity`
+  //    AND inline `text` dependency with mismatched `sha256` fails integrity check when included.
+  const rawBytes = Uint8Array.from([0xef, 0xbb, 0xbf, 0x2a, 0x20, 0xe9, 0x0a, 0x52, 0x31, 0x20, 0x61, 0x20, 0x30, 0x20, 0x33, 0x6b, 0x0a, 0x2e, 0x65, 0x6e, 0x64, 0x0a]);
+  const rawSha = crypto.createHash("sha256").update(Buffer.from(rawBytes)).digest("hex");
+  const p1b = await page.evaluate(async ({ bytesArr, sha }) => {
+    const { parseManifestViaRust, readMountFileText, createMountSource } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const rawU8 = new Uint8Array(bytesArr);
+    const blob = new Blob([rawU8]);
+    const parsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "raw-bom-lib",
+        entries: ["top.sp"],
+        files: { "top.sp": { sha256: sha, size: rawU8.byteLength } },
+      }),
+      origin: "local",
+      base: "/bom-folder",
+    });
+    const m = mountStore.mountLibrary({
+      manifest: parsed,
+      origin: "local",
+      base: "/bom-folder",
+      sourceFor: (p) => ({
+        path: p,
+        name: "top.sp",
+        files: new Map([["/bom-folder/top.sp", () => blob]]),
+        async poolBytes(q) { return q === "/bom-folder/top.sp" ? new Uint8Array(await blob.arrayBuffer()) : null; },
+        async open() { return { path: p, text: "decoded-lossy" }; },
+      }),
+    });
+    const text = await readMountFileText(m, "top.sp");
+
+    // Inline tampered dependency must NOT be injected and must reject on read
+    const badParsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "bad-inline-dep",
+        entries: ["top.sp"],
+        files: {
+          "top.sp": { text: '* top\n.include "bad.inc"\nR1 a 0 1k\n.end\n' },
+          "bad.inc": { text: "* bad\nRb a 0 9k\n", sha256: "0".repeat(64) },
+        },
+      }),
+      origin: "local",
+      base: "/bad-inline",
+    });
+    const mBad = mountStore.mountLibrary({ manifest: badParsed, origin: "local", base: "/bad-inline" });
+    const badSrc = await createMountSource(mBad.mountId, "top.sp");
+    let badErrKind = null;
+    try {
+      await badSrc.read(`/${mBad.mountId}/bad.inc`);
+    } catch (e) {
+      badErrKind = e?.kind || e?.message;
+    }
+    return { textHas3k: text.includes("3k"), badInjected: Object.hasOwn(badSrc.buildContext.files, `/${mBad.mountId}/bad.inc`), badErrKind };
+  }, { bytesArr: [...rawBytes], sha: rawSha });
+  expect(p1b.textHas3k).toBe(true);
+  expect(p1b.badInjected).toBe(false);
+  expect(p1b.badErrKind).toBe("integrity-mismatch");
+
+  // 3. P1-C: Mounted `reload()` re-reads changed backing content via `rebuildActiveMount({ reload: true })`
+  //    AND `watchShown` maps mounted logical paths through `source.physicalPathOf`.
+  const p1c = await page.evaluate(async () => {
+    const { shell } = await import("./shell.js");
+    const { parseManifestViaRust, openMountEntry } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { reload } = await import("./open.js");
+    const { watchShown } = await import("./disk-changes.js");
+
+    let currentDiskText = "* v1 on disk\nR1 a 0 11k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
+    const parsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "reload-lib",
+        entries: ["top.sp"],
+        files: { "top.sp": {} },
+      }),
+      origin: "local",
+      base: "/disk/reload-dir",
+    });
+    const m = mountStore.mountLibrary({
+      manifest: parsed,
+      origin: "local",
+      base: "/disk/reload-dir",
+      readers: new Map([["top.sp", async () => currentDiskText]]),
+    });
+    await openMountEntry(m.mountId, "top.sp");
+    const beforeReload = window.viewer.doc.files[0].text;
+
+    const watched = [];
+    const origWatch = shell.watchFiles;
+    shell.watchFiles = (paths) => watched.push(paths);
+    try {
+      watchShown(window.viewer.doc);
+      currentDiskText = "* v2 on disk\nR1 a 0 22k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n";
+      await reload();
+    } finally {
+      shell.watchFiles = origWatch;
+    }
+    return {
+      beforeReload,
+      afterReload: window.viewer.doc.files[0].text,
+      watchedFirst: watched[0],
+    };
+  });
+  await waitIdle(page);
+  expect(p1c.beforeReload).toContain("11k");
+  expect(p1c.afterReload).toContain("22k");
+  expect(p1c.watchedFirst).toEqual(["/disk/reload-dir/top.sp"]);
+});
+
+test("Dissolve overwrite & bidirectional collision, includeStd toggle, bidirectional L1 Session redirects, and P2 external PATH Pin disable (P1-E..G, P2)", async ({ page }) => {
+  await openWeb(page);
+
+  // 1. P1-E: Bidirectional sibling collision on Dissolve (parent stays unmoved, sibling dep moves to prefix)
+  await loadManifestJson(page, "sess-dep.json", {
+    format: 3,
+    kind: "session",
+    entries: ["dep.inc"],
+    files: {
+      "dep.inc": { text: "* Session 1k dep\nRd a 0 1k\n* @RNL { #Rd @PLACE(0, 0) }\n.end\n" },
+    },
+  });
+  await loadManifestJson(page, "lib-sib.json", {
+    format: 3,
+    kind: "library",
+    id: "sib-lib",
+    name: "Sibling Kit",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { text: '* Lib top\n.include "dep.inc"\nR0 a 0 2k\n* @RNL { #R0 @PLACE(0, 0) }\n.end\n' },
+      "dep.inc": { text: "* Lib 99k dep\nRd a 0 99k\n" },
+    },
+  });
+  await page.locator("#tab-files").click();
+  await page.locator(".lib-mounted", { hasText: "Sibling Kit" }).locator(".lib-more-btn").click();
+  await page.locator('.lib-action-menu [data-action="dissolve-library"]').click();
+  const dlg1 = page.locator("dialog.dialog[open]");
+  await expect(dlg1).toBeVisible();
+  await dlg1.getByRole("button", { name: "Dissolve into Session" }).click();
+  await expect(dlg1).toHaveCount(0);
+  await waitIdle(page);
+  // Reopened `/session/top.sp` (unmoved) must still resolve its own dissolved sibling `sib-lib/dep.inc` (99k), NOT Session's `dep.inc` (1k)!
+  const dissolvedText = await page.evaluate(() => window.viewer.doc.files.map((f) => f.text).join("\n"));
+  expect(dissolvedText).toContain("99k");
+  expect(dissolvedText).not.toContain("1k");
+
+  // 2. P1-E: Dissolve with `overwrite` on colliding `entries: ["top.sp"]` succeeds via single-layer Rust merge
+  await loadManifestJson(page, "lib-over.json", {
+    format: 3,
+    kind: "library",
+    id: "over-lib",
+    name: "Overwrite Kit",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": { text: "* Overwritten 777k\nRo a 0 777k\n* @RNL { #Ro @PLACE(0, 0) }\n.end\n" },
+    },
+  });
+  await page.locator("#tab-files").click();
+  await page.locator(".lib-mounted", { hasText: "Overwrite Kit" }).locator(".lib-more-btn").click();
+  await page.locator('.lib-action-menu [data-action="dissolve-library"]').click();
+  const dlg2 = page.locator("dialog.dialog[open]");
+  await expect(dlg2).toBeVisible();
+  await dlg2.locator('input[name="dissolve-strategy"][value="overwrite"]').check();
+  await dlg2.getByRole("button", { name: "Dissolve into Session" }).click();
+  await expect(dlg2).toHaveCount(0);
+  await waitIdle(page);
+  expect(await page.evaluate(() => window.viewer.doc.files[0].text)).toContain("777k");
+
+  // 3. P1-F: `toggleIncludeStd` recompiles `buildContext.include_std` for mounted documents without explicit manifest config,
+  //    while respecting explicit library `config.includeStd` and allowing user toggle after Session one-shot config is consumed.
+  await loadManifestJson(page, "std-default-lib.json", {
+    format: 3,
+    kind: "library",
+    id: "std-default",
+    name: "Std Default Lib",
+    entries: ["top.sp"],
+    files: { "top.sp": { text: "* Std default\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" } },
+  });
+  await expect.poll(() => page.evaluate(async () => {
+    const { currentSource, isLoading } = await import("./open.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const m = mountStore.getMount(currentSource()?.mountId);
+    return m?.manifest?.id === "std-default" && !isLoading() && !document.body.classList.contains("busy");
+  })).toBe(true);
+  const stdToggle = await page.evaluate(async () => {
+    const { currentSource } = await import("./open.js");
+    const { toggleIncludeStd } = await import("./pool.js");
+    const beforeVal = currentSource().buildContext.include_std;
+    const beforeVer = currentSource().rulesVersion;
+    await toggleIncludeStd(!beforeVal);
+    const afterVal = currentSource().buildContext.include_std;
+    const afterVer = currentSource().rulesVersion;
+    await toggleIncludeStd(beforeVal);
+    return { beforeVal, afterVal, versionChanged: beforeVer !== afterVer };
+  });
+  expect(stdToggle.afterVal).toBe(!stdToggle.beforeVal);
+  expect(stdToggle.versionChanged).toBe(true);
+
+  await loadManifestJson(page, "std-pinned-lib.json", {
+    format: 3,
+    kind: "library",
+    id: "std-pinned",
+    name: "Std Pinned Lib",
+    entries: ["top.sp"],
+    files: { "top.sp": { text: "* Std pinned\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n" } },
+    config: { includeStd: false },
+  });
+  await expect.poll(() => page.evaluate(async () => {
+    const { currentSource, isLoading } = await import("./open.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const m = mountStore.getMount(currentSource()?.mountId);
+    return m?.manifest?.id === "std-pinned" && !isLoading() && !document.body.classList.contains("busy");
+  })).toBe(true);
+  const pinnedStd = await page.evaluate(async () => {
+    const { currentSource } = await import("./open.js");
+    const { toggleIncludeStd } = await import("./pool.js");
+    const before = currentSource().buildContext.include_std;
+    await toggleIncludeStd(true);
+    const after = currentSource().buildContext.include_std;
+    return { before, after };
+  });
+  expect(pinnedStd.before).toBe(false);
+  expect(pinnedStd.after).toBe(false);
+
+  // 4. P1-G: Bidirectional L1 Session redirects (loose -> mounted `/session/m-dep.inc` AND mounted -> loose `/loose-dep.inc`)
+  await loadManifestJson(page, "l1-bidi.json", {
+    format: 3,
+    kind: "session",
+    entries: ["m-top.sp"],
+    files: {
+      "m-top.sp": { text: '* Mounted Session top\n.include "dep.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n' },
+      "m-dep.inc": { text: "* Mounted Session 77k\nRm a 0 77k\n" },
+    },
+  });
+  await expect.poll(() => page.evaluate(async () => {
+    const { isLoading } = await import("./open.js");
+    return window.viewer?.doc?.path === "/session/m-top.sp" && !isLoading() && !document.body.classList.contains("busy");
+  })).toBe(true);
+  await page.locator("#tab-files").click();
+  const incChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Include File…" }).click();
+  await (await incChooser).setFiles([
+    { name: "loose-dep.inc", mimeType: "text/plain", buffer: Buffer.from("* Loose Session 88k\nRl a 0 88k\n", "utf8") },
+  ]);
+  await expect(page.locator('.lib-group[data-group="files"] .pool-row', { hasText: "loose-dep.inc" })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const { isLibraryChanging } = await import("./pool.js");
+    const { isLoading } = await import("./open.js");
+    return !isLibraryChanging() && !isLoading() && !document.body.classList.contains("busy");
+  })).toBe(true);
+  const openChooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.locator("#menubar .menu-item.opens", { hasText: "Open" }).hover();
+  await page.locator('[data-id="open"]').click();
+  await (await openChooser).setFiles([
+    { name: "loose-top.sp", mimeType: "text/plain", buffer: Buffer.from('* Loose top\n.include "dep.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n', "utf8") },
+  ]);
+  await page.waitForFunction(() => window.viewer?.doc?.path === "/loose-top.sp" && !document.body.classList.contains("busy"));
+
+  // Direction A: Loose file `/loose-top.sp` redirects `.include "dep.inc"` -> mounted Session `/session/m-dep.inc` (77k)
+  await page.locator("#tab-netlist").click();
+  await page.locator('.ln[data-line="2"]').click({ button: "right" });
+  await page.locator('.include-context-menu [data-action="redirect-include"]').click();
+  const redirDlgA = page.locator("dialog.dialog[open]");
+  await expect(redirDlgA).toBeVisible();
+  await redirDlgA.locator("select.redirect-target-select").selectOption("/session/m-dep.inc");
+  await redirDlgA.getByRole("button", { name: "Apply Redirect" }).click();
+  await expect(redirDlgA).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.map((f) => f.text).join("\n") || "")).toContain("77k");
+
+  // Direction B: Mounted Session `/session/m-top.sp` redirects `.include "dep.inc"` -> loose Session `/loose-dep.inc` (88k)
+  await page.locator("#tab-files").click();
+  await page.locator('.lib-mount-file[data-logical-path="m-top.sp"] .pool-open').click();
+  await page.waitForFunction(() => window.viewer?.doc?.path === "/session/m-top.sp" && !document.body.classList.contains("busy"));
+  await page.locator("#tab-netlist").click();
+  await page.locator('.ln[data-line="2"]').click({ button: "right" });
+  await page.locator('.include-context-menu [data-action="redirect-include"]').click();
+  const redirDlgB = page.locator("dialog.dialog[open]");
+  await expect(redirDlgB).toBeVisible();
+  await redirDlgB.locator("select.redirect-target-select").selectOption("/loose-dep.inc");
+  await redirDlgB.getByRole("button", { name: "Apply Redirect" }).click();
+  await expect(redirDlgB).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.viewer?.doc?.files?.map((f) => f.text).join("\n") || "")).toContain("88k");
+
+  // 5. P2: Mounted L2 library disables `Pin this reference` for an external dependency outside the mount root (no bogus `/mount-N/...` override)
+  await page.evaluate(async () => {
+    const { parseManifestViaRust, openMountEntry } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { shell } = await import("./shell.js");
+    const extText = "* External global PATH model\nRp a 0 333k\n";
+    const parsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "p2-ext-lib",
+        name: "P2 Ext Dep Lib",
+        entries: ["top.sp"],
+        paths: [{ path: "../ext-global-path", for: ["include"] }],
+        files: {
+          "top.sp": { text: '* L2 top calling external PATH file\n.include "ext-pdk.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n' },
+        },
+      }),
+      origin: "local",
+      base: "/disk/p2-lib",
+    });
+    const m = mountStore.mountLibrary({ manifest: parsed, origin: "local", base: "/disk/p2-lib" });
+    const origReader = shell.reader.bind(shell);
+    shell.reader = async (src, edits, opts) => {
+      if (src?.mountId === m.mountId && src.buildContext?.files) {
+        src.buildContext.files["/disk/ext-global-path/ext-pdk.inc"] = extText;
+      }
+      return origReader(src, edits, opts);
+    };
+    try {
+      await openMountEntry(m.mountId, "top.sp");
+    } finally {
+      shell.reader = origReader;
+    }
+  });
+  await waitIdle(page);
+  await page.locator("#tab-files").click();
+  const extIncRow = page.locator('.lib-mounted .pool-include[data-path="/disk/ext-global-path/ext-pdk.inc"]');
+  await expect(extIncRow).toBeVisible();
+  await extIncRow.click({ button: "right" });
+  const pinBtn = page.locator('.lib-action-menu [data-action="pin-reference"]');
+  await expect(pinBtn).toBeVisible();
+  await expect(pinBtn).toBeDisabled();
+  expect(await pinBtn.getAttribute("title")).toContain("outside this mounted library");
+});

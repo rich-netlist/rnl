@@ -13,7 +13,7 @@ import { sourcePath } from "../source-path.js";
 import { fileFormats } from "../formats.js";
 import { effectiveRulesVersion, libraryStamps } from "../file-results.js";
 import { inOrder } from "../in-order.js";
-import { isRemoteSource } from "../network.js";
+import { isIsolatedSource, isRemoteSource } from "../network.js";
 import { unitOf } from "../units.js";
 import { includeStd } from "../standard-package.js";
 import { outdatedLayouts } from "../state.js";
@@ -125,14 +125,16 @@ function include(dropped) {
 // preserving immutable trust/remote isolation and Format 3 buildContext across windows (never session network grants).
 const sessionSource = (source) => {
   if (!source) return null;
-  const remote = source.remote === true || source.trust === "remote";
+  const remote = isRemoteSource(source, { platform: "desktop" });
+  const isolated = isIsolatedSource(source, { platform: "desktop" });
   return {
     path: source.path,
     name: source.name,
-    text: source.path && !source.readonly && !remote ? undefined : source.text,
-    readonly: source.readonly || (remote ? true : undefined),
+    text: source.path && !source.readonly && !isolated ? undefined : source.text,
+    readonly: source.readonly || (isolated ? true : undefined),
     temporary: source.temporary,
     ...(remote ? { remote: true } : {}),
+    ...(isolated ? { isolated: true } : {}),
     ...(source.trust ? { trust: source.trust } : {}),
     ...(source.url ? { url: source.url } : {}),
     ...(source.buildContext ? { buildContext: source.buildContext } : {}),
@@ -149,7 +151,7 @@ const circuitArgs = () => (outdatedLayouts ? { ignoreCircuit: true } : {});
 const reading = (source) => source.text === undefined ? { path: source.path } : { name: source.name, text: source.text };
 // The cache key, native reads, solve, export and edits must agree on the same package, context, and trust policy.
 function readingArgs(source, edits, standard = includeStd()) {
-  const remote = isRemoteSource(source, { platform: "desktop" });
+  const isolated = isIsolatedSource(source, { platform: "desktop" });
   const rawContext = source?.buildContext ?? null;
   const bindings = rawContext?.bindings;
   const leaves = rawContext?.leaves;
@@ -162,15 +164,15 @@ function readingArgs(source, edits, standard = includeStd()) {
   return {
     ...reading(source),
     edits: edits || null,
-    pool: remote ? [] : pool,
+    pool: isolated ? [] : pool,
     autoInclude,
     includeStd: includeStandard,
     formats: { ...(source?.manifestFormats || {}), ...fileFormats() },
-    unit: remote ? null : unitArgs(source),
+    unit: isolated ? null : unitArgs(source),
     ...(bindings !== undefined ? { bindings } : {}),
     ...(leaves !== undefined ? { leaves } : {}),
     ...(rawContext ? { context: rawContext } : {}),
-    ...(remote ? { remote: true } : {}),
+    ...(isolated ? { remote: true } : {}),
     ...circuitArgs(),
   };
 }
@@ -192,12 +194,14 @@ export default {
   sourceForFile(source, document, index) {
     const f = document.files[index], path = sourcePath(document, f);
     if (path.startsWith('<')) return { path, name: f.name, text: f.text, readonly: true };
-    if (isRemoteSource(source, { platform: "desktop" })) {
+    if (isIsolatedSource(source, { platform: "desktop" })) {
+      const remote = isRemoteSource(source, { platform: "desktop" });
       return {
         path,
         name: f.name || path.split("/").pop(),
-        remote: true,
-        trust: source.trust ?? "remote",
+        isolated: true,
+        ...(remote ? { remote: true } : {}),
+        trust: source.trust ?? (remote ? "remote" : "offline-archive"),
         readonly: true,
         ...(source.buildContext ? { buildContext: source.buildContext } : {}),
         ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
@@ -206,12 +210,14 @@ export default {
     return file(path);
   },
   sourceForPath(source, path) {
-    if (isRemoteSource(source, { platform: "desktop" })) {
+    if (isIsolatedSource(source, { platform: "desktop" })) {
+      const remote = isRemoteSource(source, { platform: "desktop" });
       return {
         path,
         name: path.split("/").pop(),
-        remote: true,
-        trust: source.trust ?? "remote",
+        isolated: true,
+        ...(remote ? { remote: true } : {}),
+        trust: source.trust ?? (remote ? "remote" : "offline-archive"),
         readonly: true,
         ...(source.buildContext ? { buildContext: source.buildContext } : {}),
         ...(source.rulesVersion ? { rulesVersion: source.rulesVersion } : {}),
@@ -275,11 +281,11 @@ export default {
   initialSession: () => invoke("initial_session"),
   newWindow: async (session) => {
     await flushSettings();
-    const remoteEntry = isRemoteSource(session.entry, { platform: "desktop" });
+    const isolatedEntry = isIsolatedSource(session.entry, { platform: "desktop" });
     return invoke("new_window", { session: { ...session,
       entry: sessionSource(session.entry),
       path: session.path.map(step => ({ ...step, entry: sessionSource(step.entry) })),
-      pool: remoteEntry ? [] : session.pool.map((item) => ({ path: item.path, name: item.name, source: sessionSource(item.source) ?? { path: item.path, name: item.source.name } })),
+      pool: isolatedEntry ? [] : session.pool.map((item) => ({ path: item.path, name: item.name, source: sessionSource(item.source) ?? { path: item.path, name: item.source.name } })),
     } });
   },
   setEnabled: (id, enabled) => menuState(`enabled:${id}`, ["set_command_enabled", { id, enabled }]),
@@ -539,7 +545,10 @@ export default {
   },
   commentFile: (source, dialect) => invoke("comment_file", { source, dialect }).catch((e) => { throw editError(e); }),
   // a new comment file beside the netlist shown (comment-files.js), never over a file there
-  createFile: (_source, path, text) => invoke("create_comment_file", { path, text }).catch((e) => { throw new Error(String(e)); }),
+  createFile: (source, path, text) => {
+    const physical = source?.physicalPathOf?.(path) ?? path;
+    return invoke("create_comment_file", { path: physical, text }).catch((e) => { throw new Error(String(e)); });
+  },
   // the comment files beside a netlist (comment-files.js): the names of its folder that end in .comment.rnl, and
   // whether one includes the netlist beside it, as the core reads it alone (comments.rs)
   commentNames: (source, path) => {

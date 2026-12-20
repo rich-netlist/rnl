@@ -14,7 +14,7 @@ import { discardDocumentSketches, hasSketchDrafts, lockDocumentSketches, sketchS
 import { decide, form, inform, modal } from "./dialog.js";
 import { sourceClosed, sourceOpened } from "./pool.js";
 import { clearWorkingSet, readDocument, restIn, restMissing, restToCome } from "./file-reading.js";
-import { adoptBuffers, changes, refreshBuffers, resetBuffers } from "./edits.js";
+import { adoptBuffers, changes, refreshBuffers, resetBuffers, restoreBuffers, snapshotBuffers } from "./edits.js";
 import { confirmLeave, note, pendingSave, resetEditing } from "./editor.js";
 import { shell } from "./shell.js";
 import { bindings, constraintsWanted, current, doc, expanded, selected, selectedAsUsage, setCurrent, setDoc, setExpanded, setSelected, setViewCache, viewCache } from "./state.js";
@@ -37,7 +37,7 @@ import { offerMissingPackages } from "./package-offers.js";
 import { entrySource, fileView } from "./visit-source.js";
 import { titleName } from "./window-title.js";
 import { watchShown } from "./disk-changes.js";
-import { isRemoteSource } from "./network.js";
+import { isIsolatedSource, isRemoteSource } from "./network.js";
 import { fileIdentity, sourcePath } from "./source-path.js";
 
 /** Derive a host-normalized `PhysicalKey` for `file` inside `document` opened from `source`. */
@@ -129,6 +129,9 @@ export async function openSource(source, keep, edited, fresh = false, navigation
     };
   } : undefined;
   let d;
+  const prevSource = lastSource;
+  const preserveOnFailure = Boolean(options.silentError || (keep && (edited || options.keepDirty)));
+  const bufferSnap = preserveOnFailure ? snapshotBuffers() : null;
   try {
     // (a reading again that keeps the view, such as the Library's, says one line until it is done: `oneLine`)
     await progress.stage("reading");
@@ -162,15 +165,20 @@ export async function openSource(source, keep, edited, fresh = false, navigation
   } catch (e) {
     if (operation.signal.aborted) return;
     if (options.silentError) {
+      lastSource = prevSource;
+      if (bufferSnap) restoreBuffers(bufferSnap);
       progress.finish();
       throw e;
     }
-    lastSource = source;
-    progress.finish();
     if (keep && (edited || options.keepDirty)) {
+      lastSource = prevSource;
+      if (bufferSnap) restoreBuffers(bufferSnap);
+      progress.finish();
       await inform({ title: m("Rebuild"), paragraphs: [m`The document could not be rebuilt: ${e}. Your edits are still kept.`] });
       return;
     }
+    lastSource = source;
+    progress.finish();
     endPreview();
     resetBuffers(null);
     setDoc(null);
@@ -230,11 +238,23 @@ export async function reload() {
     if (!lastSource || solving()) return;
     const kind = previewKind();
     const source = lastSource;
+    if (entrySource(source)?.mountId) {
+      const { rebuildActiveMount } = await import("./manifest-engine.js");
+      if (await rebuildActiveMount({ keepDirty: true, reload: true })
+          && entrySource(source)?.mountId === entrySource(lastSource)?.mountId) return solve(kind);
+      return;
+    }
     if (await openSource(source, true, changes(true), true, null, null, false, { keepDirty: true })
         && source === lastSource) return solve(kind);
     return;
   }
-  if (lastSource && (await confirmLeave(m("read the file again")))) return openSource(lastSource, true, undefined, true);
+  if (lastSource && (await confirmLeave(m("read the file again")))) {
+    if (entrySource(lastSource)?.mountId) {
+      const { rebuildActiveMount } = await import("./manifest-engine.js");
+      return rebuildActiveMount({ keepDirty: false, reload: true, useEdits: false });
+    }
+    return openSource(lastSource, true, undefined, true);
+  }
 }
 
 /**
@@ -374,7 +394,7 @@ function clearClosedDocument() {
  */
 export function showBuilt(d, keep, navigation = null) {
   shell.commitBuild?.(d);
-  watchShown(isRemoteSource(lastSource) ? null : d);
+  watchShown(isIsolatedSource(lastSource) ? null : d);
   titleName(d.name);
   const before = keep && doc ? snapshot() : null;
   setDoc(d);
