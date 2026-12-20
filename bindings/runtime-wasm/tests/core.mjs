@@ -114,8 +114,8 @@ test("package registration applies to cached file requests in memory and in a Wo
   }
 });
 
-test("a retained library index follows changed include redirects", () => {
-  checkLibraryRules((request) => core.build({ ...request, cache: true }));
+test("a retained library index follows changed rules without retaining temporary edits", () => {
+  checkLibraryRules((request) => core.build({ ...request, cache: true }), core.library);
 });
 
 test("workspace edits use leaves and bindings on the first read and on reread", () => {

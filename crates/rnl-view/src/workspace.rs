@@ -185,9 +185,15 @@ impl RequestFiles {
     }
 
     /// [`RequestFiles::open`] with the index a frontend keeps from one build to the next, brought up to
-    /// date with the pool: only the files that are new to it, or whose format changed, are read.
+    /// date with the pool and resolution rules. Unsaved library edits apply to this reading only.
     pub fn open_kept(self, formats: &BTreeMap<String, String>, index: &mut LibraryIndex) -> Opened {
-        self.open_with(formats, Some(index))
+        if self.library_edits.is_empty() {
+            return self.open_with(formats, Some(index));
+        }
+        // The supplied files already contain the edits. Even a full reload under new rules
+        // must leave both the retained definitions and their rules fingerprint untouched.
+        let mut draft = self.auto_include.then(|| index.clone());
+        self.open_with(formats, draft.as_mut())
     }
 
     fn rules_fingerprint(&self) -> crate::library::Fingerprint {
@@ -761,6 +767,24 @@ mod tests {
         let mut kept = LibraryIndex::default();
         assert!(workspace(false).open_kept(&none, &mut kept).auto_include().is_none());
         assert_eq!(kept.candidates("cell", false).len(), 1);
+    }
+
+    #[test]
+    fn an_edited_workspace_never_updates_the_retained_index() {
+        let formats = BTreeMap::new();
+        let mut kept = LibraryIndex::default();
+        workspace(true).open_kept(&formats, &mut kept);
+        for auto_include in [false, true] {
+            let mut draft = workspace(auto_include);
+            draft.search_paths.push("/models".into());
+            let text = CELL.replace("cell", "edited");
+            draft.files.insert("/<pool>/lib/cell.inc".into(), text.clone());
+            draft.library_edits.insert("/lib/cell.inc".into(), text);
+            let opened = draft.open_kept(&formats, &mut kept);
+            assert_eq!(opened.auto_include().map(|i| i.candidates("edited", false).len()), auto_include.then_some(1));
+            assert_eq!(kept.candidates("cell", false).len(), 1);
+            assert!(kept.candidates("edited", false).is_empty());
+        }
     }
 
     #[test]
