@@ -88,6 +88,9 @@ const STATIC_WARM_URLS = [
   "about.json",
   "viewer-api.json",
   "panel-protocol.js",
+  "manifest-engine.js",
+  "library-mounts.js",
+  "core/manifest-api.js",
   "shells/panel.js",
   "shells/web.js",
   "locales/languages.json",
@@ -687,6 +690,53 @@ async function goLevelIfNeeded(level) {
   return runViewerCommand("go-level", { name: level });
 }
 
+let pushedMount = null;
+
+async function snapshotSource(snapshot, active) {
+  const { mountStore } = await import("../library-mounts.js");
+  if (pushedMount) mountStore.unmountLibrary(pushedMount);
+  pushedMount = null;
+  if (!snapshot.manifest) return makeSource(workspaceFiles, active);
+  const { parseManifestViaRust, createMountSource } = await import("../manifest-engine.js");
+  const { root, index } = snapshot.manifest;
+  const input = structuredClone(index);
+  input.kind = "library";
+  const readers = new Map();
+  for (const [lp, meta] of Object.entries(input.files)) {
+    const record = snapshot.files.get(root + "/" + lp);
+    meta.text = record?.text ?? "";
+    if (!record) readers.set(lp, async () => {
+      throw new Error("This file is not in the current snapshot. Push the manifest again with --entry " + lp);
+    });
+  }
+  for (const [path, record] of snapshot.files) {
+    if (isCommentFile(path) && path.startsWith(root + "/")) {
+      const lp = path.slice(root.length + 1);
+      if (!Object.hasOwn(input.files, lp)) input.files[lp] = { text: record.text };
+    }
+  }
+  const manifest = await parseManifestViaRust({ input, origin: "panel" });
+  // Keep missing names in the tree without treating an absent body as an empty file.
+  for (const lp of readers.keys()) delete manifest.files[lp].source.text;
+  const mount = mountStore.mountLibrary({ manifest, origin: "panel", workspaceRoot: root, readers, rawJson: JSON.stringify(input) });
+  pushedMount = mount.mountId;
+  const lp = active.slice(root.length + 1);
+  mount.activeEntry = lp;
+  const source = await createMountSource(pushedMount, lp);
+  return panelSource(source, active);
+}
+
+// Keep the isolated build context, but let the panel own editable in-memory
+// companions just as it does for ordinary pushes. Never resolve a host path.
+function panelSource(source, path) {
+  const entry = makeSource(workspaceFiles, path);
+  return {
+    ...source, ...entry, readonly: false, external: source.external ?? { files: {} },
+    physicalPathOf: undefined,
+    read: async (name, again) => workspaceFiles.has(name) ? entry.read(name) : source.read(name, again),
+  };
+}
+
 async function openSnapshot(snapshot) {
   if (!openHandler) return false;
   rebuildWorkspaceFiles(snapshot.files);
@@ -696,10 +746,10 @@ async function openSnapshot(snapshot) {
   snapshot.activeEntry = primary;
   openingPush = true;
   try {
-    let opened = Boolean(await openHandler(makeSource(workspaceFiles, primary))) && Boolean(doc);
+    let opened = Boolean(await openHandler(await snapshotSource(snapshot, primary))) && Boolean(doc);
     if (!opened && primary !== snapshot.entryVpath) {
       snapshot.activeEntry = snapshot.entryVpath;
-      opened = Boolean(await openHandler(makeSource(workspaceFiles, snapshot.entryVpath))) && Boolean(doc);
+      opened = Boolean(await openHandler(await snapshotSource(snapshot, snapshot.entryVpath))) && Boolean(doc);
     }
     return opened;
   } finally {
@@ -781,7 +831,12 @@ async function handlePush(job) {
   const prevPersisted = persistedEditSeq;
   localEditSeq += 1;
   state = next;
-  const opened = await openSnapshot(next);
+  let opened = false, openError;
+  try {
+    opened = await openSnapshot(next);
+  } catch (error) {
+    openError = String(error?.message ?? error);
+  }
   if (!opened) {
     state = previous;
     if (localEditSeq === prevSeq + 1 && prevSeq === prevPersisted) persistedEditSeq = localEditSeq;
@@ -790,7 +845,7 @@ async function handlePush(job) {
       workspaceFiles = new Map();
       await syncWorkspacePool(true);
     }
-    await postResult({ id: job.id, ok: false, reason: "failed", error: `Could not open ${next.entry}.` });
+    await postResult({ id: job.id, ok: false, reason: "failed", error: openError || `Could not open ${next.entry}.` });
     return;
   }
   let levelError = null;
@@ -821,7 +876,8 @@ async function handlePush(job) {
     });
     return;
   }
-  await postResult({ id: job.id, ok: true, result: { entry: next.entry, level: next.level } });
+  await postResult({ id: job.id, ok: true, result: { entry: next.entry, level: next.level,
+    ...(next.manifest ? { partial: next.manifest.partial, files: next.files.size } : {}) } });
 }
 
 async function handlePull(job) {
@@ -1299,10 +1355,14 @@ export default {
     await syncWorkspacePool(true);
     syncBeforeUnload();
     renderSyncUi();
-    return makeSource(workspaceFiles, saved.activeEntry);
+    return snapshotSource(saved, saved.activeEntry);
   },
   onOpen(handler) {
     openHandler = handler;
+  },
+  sourceForPath(source, path) {
+    if (pushedMount && source.mountId === pushedMount && workspaceFiles.has(path)) return panelSource(source, path);
+    return web.sourceForPath(source, path);
   },
   defaultCommentFile(netlistPath) {
     if (!state?.commentVpath) return null;
@@ -1332,6 +1392,11 @@ export default {
     if (!vpath || vpath.startsWith("/<")) return;
     localEditSeq += 1;
     workspaceFiles.set(vpath, fileGetter(vpath, text));
+    if (pushedMount && state.manifest) {
+      const { mountStore } = await import("../library-mounts.js");
+      const file = mountStore.getMount(pushedMount)?.manifest.files[vpath.slice(state.manifest.root.length + 1)];
+      if (file?.source.kind === "text") file.source.text = text;
+    }
     const existing = state.files.get(vpath);
     const record = existing
       ? { ...existing, text, pending: true }

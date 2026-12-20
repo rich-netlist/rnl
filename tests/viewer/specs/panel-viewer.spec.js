@@ -1661,3 +1661,61 @@ test("resolves UI language from ?lang=, job.systemLang, saved, and job.lang, kee
     await bridge2.stop();
   }
 });
+
+test("a partial manifest keeps its directory and rejects missing files and external agent sources", async ({ page }) => {
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge);
+    const root = "/panel/" + "a".repeat(64);
+    const entry = root + "/top.sp";
+    const text = "* top\nR1 a b 1k\n.end\n";
+    const response = await bridge.enqueue({
+      op: "push", entry, commentFile: entry + ".comment.rnl",
+      files: [{ path: entry, text, encoding: "utf-8", baseHash: sha256(text) }],
+      manifest: { root, entry: "top.sp", partial: true, index: {
+        format: 3, entries: ["top.sp"], files: { "top.sp": {}, "missing.sp": {} },
+      } },
+    });
+    expect(response, JSON.stringify(response)).toMatchObject({ ok: true });
+    const state = await page.evaluate(() => window.rnlViewer.state().library);
+    expect(state.libraries[0].files.map(f => f.logicalPath)).toEqual(["top.sp", "missing.sp"]);
+    for (const args of [{ path: "/local.sp" }, { url: "https://example.org/" }]) {
+      expect((await bridge.enqueue({ op: "exec", command: "library-load", args })).ok).toBe(false);
+    }
+    const message = await page.evaluate(async (id) => {
+      const { createMountSource } = await import("./manifest-engine.js");
+      try { await createMountSource(id, "missing.sp"); } catch (e) { return e.message; }
+    }, state.libraries[0].mountId);
+    expect(message).toContain("Push the manifest again");
+  } finally {
+    await bridge.stop();
+  }
+});
+
+test("a complete manifest keeps pending comments through an offline reload", async ({ page }) => {
+  const bridge = await startMockBridge();
+  try {
+    await openPanel(page, bridge, { waitCache: true });
+    const root = "/panel/" + "b".repeat(64);
+    const entry = root + "/top.sp";
+    const reply = await bridge.enqueue({
+      op: "push", entry, commentFile: entry + ".comment.rnl",
+      files: [{ path: entry, text: simpleNetlist, encoding: "utf-8", baseHash: sha256(simpleNetlist) }],
+      manifest: { root, entry: "top.sp", partial: false, index: {
+        format: 3, entries: ["top.sp"], files: { "top.sp": {} },
+      } },
+    });
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true });
+    await expect(page.locator("body")).toHaveAttribute("data-panel-cache", "ready");
+    await bridge.stop();
+    await page.locator("#minimal-comment-pen").click();
+    await dispatchStroke(page, [[2, 2], [4, 3.5], [7, 3.5], [9, 2]]);
+    await page.locator('#sketch-toolbar [data-sketch-action="finish"]').click();
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#canvas g.comment-marks > g.comment")).toHaveCount(1);
+    await expect(page.locator("body")).toHaveAttribute("data-panel-pending", "1");
+  } finally {
+    await bridge.stop();
+  }
+});

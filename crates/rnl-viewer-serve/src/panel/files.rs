@@ -112,6 +112,183 @@ pub(super) fn collect(file: &Path) -> Result<(String, String, Vec<Source>), Stri
     Ok((entry, comment, std::iter::once(first).chain(files.into_values()).collect()))
 }
 
+// A manifest snapshot carries logical names only. The panel never receives a disk reader.
+struct ManifestFiles<'a> {
+    manifest: &'a rnl_manifest::Manifest,
+    manifest_root: &'a Path,
+    snapshot: Snapshot,
+    root: String,
+    error: RefCell<Option<String>>,
+    discovered: RefCell<Vec<String>>,
+}
+
+impl ManifestFiles<'_> {
+    fn load(&self, key: &str) -> Result<Option<String>, String> {
+        let Some(entry) = self.manifest.files.get(key) else { return Ok(None) };
+        let wire = format!("{}/{key}", self.root);
+        if let Some(file) = self.snapshot.files.borrow().get(&wire) {
+            return Ok(Some(file.text.clone()));
+        }
+        let bytes = match &entry.anchored_source {
+            Some(rnl_manifest::PhysicalSource::Local { path }) => {
+                let real = self.snapshot.roots.check(Path::new(path), true)?;
+                read_bounded(real).map_err(|e| e.to_string())?
+            }
+            _ => match &entry.source {
+                rnl_manifest::FileSourceSpec::Text { text } => text.as_bytes().to_vec(),
+                _ => return Ok(None),
+            },
+        };
+        if entry.size.is_some_and(|n| n != bytes.len() as u64)
+            || entry.sha256.as_ref().is_some_and(|hash| !hash.eq_ignore_ascii_case(&hex(&sha256(&bytes))))
+        {
+            return Err(format!("integrity mismatch for {key}"));
+        }
+        let text = codec::decode(&bytes);
+        self.discovered.borrow_mut().push(key.to_owned());
+        self.snapshot.remember(&wire, text.clone(), &bytes);
+        Ok(Some(text))
+    }
+}
+
+impl Provider for ManifestFiles<'_> {
+    fn read(&self, path: &str) -> Option<String> {
+        self.load(path.trim_start_matches('/')).unwrap_or_else(|e| {
+            self.error.replace(Some(e));
+            None
+        })
+    }
+
+    fn base_dir(&self, from: &str) -> Option<String> {
+        let key = from.trim_start_matches('/');
+        let base = self.manifest.files.get(key)?.base_dir.as_ref()?;
+        let dir = Path::new(base).strip_prefix(self.manifest_root).ok()?;
+        Some(format!("/{}", dir.to_string_lossy().replace('\\', "/")))
+    }
+
+    fn redirect_include(
+        &self,
+        from: &str,
+        target: &str,
+        section: Option<&str>,
+    ) -> Option<rnl_runtime::source::RedirectedInclude> {
+        let rule = rnl_manifest::resolve_include_redirect(
+            &rnl_manifest::MountId("panel".into()),
+            self.manifest,
+            &Default::default(),
+            from.trim_start_matches('/'),
+            target,
+            section,
+        )?;
+        Some(rnl_runtime::source::RedirectedInclude { path: format!("/{}", rule.to), section: rule.section })
+    }
+
+    fn include_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
+        rnl_manifest::effective_paths(self.manifest, from.trim_start_matches('/'), rnl_manifest::PathUsage::Include)
+            .into_iter()
+            .map(|p| format!("/{}/{name}", p.path))
+            .collect()
+    }
+}
+
+fn rule_targets(table: &rnl_manifest::RedirectTable, queue: &mut Vec<String>) {
+    use rnl_manifest::{IncludeRule, PackageRule};
+    for rule in table.include.values() {
+        match rule {
+            IncludeRule::Direct(target) => queue.push(target.to.clone()),
+            IncludeRule::Sections { sections } => queue.extend(sections.values().map(|t| t.to.clone())),
+        }
+    }
+    for rule in table.package.values() {
+        match rule {
+            PackageRule::Direct { to } => queue.push(to.clone()),
+            PackageRule::Versions { versions } => queue.extend(versions.values().cloned()),
+        }
+    }
+    for rule in table.subckt.values() {
+        let target = rule.primary();
+        queue.push(target.to.clone());
+        queue.extend(target.symbol.clone());
+    }
+}
+
+pub(super) fn collect_manifest(
+    path: &Path,
+    selected: Option<&str>,
+) -> Result<(String, String, Vec<Source>, Value), String> {
+    let path = crate::files::chosen_file(path)?;
+    let dir = path.parent().ok_or("missing manifest folder")?;
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let options = rnl_manifest::ParseOptions::local_user(dir.to_str().ok_or("invalid manifest folder")?);
+    let manifest = rnl_manifest::parse_manifest_str(&text, &options).map_err(|e| e.to_string())?;
+    if manifest.format != 3 {
+        return Err("expected a Format 3 manifest".into());
+    }
+    let entry = selected
+        .or_else(|| manifest.entries.first().map(String::as_str))
+        .or_else(|| manifest.files.keys().next())
+        .ok_or("no entry")?;
+    if !manifest.files.contains_key(entry) {
+        return Err(format!("unknown entry {entry}"));
+    }
+    let root = format!("/panel/{}", hex(&sha256(page_path(&path).as_bytes())));
+    let inputs = ManifestFiles {
+        manifest: &manifest,
+        manifest_root: dir,
+        snapshot: Snapshot::default(),
+        root: root.clone(),
+        error: RefCell::default(),
+        discovered: RefCell::default(),
+    };
+    crate::library::grant(&inputs.snapshot.roots, &path, &text, false)?;
+    let mut queue = vec![entry.to_string()];
+    queue.extend(manifest.pool.iter().cloned());
+    rule_targets(&manifest.redirects, &mut queue);
+    let comment = format!("{entry}.comment.rnl");
+    if manifest.files.contains_key(&comment) {
+        queue.push(comment.clone());
+    }
+    if selected.is_none() && manifest.files.len() <= 128 {
+        queue.extend(manifest.files.keys().map(String::from));
+    }
+    let mut visited = std::collections::HashSet::new();
+    while let Some(key) = queue.pop() {
+        if !visited.insert(key.clone()) {
+            continue;
+        }
+        let Some(file) = manifest.files.get(&key) else { continue };
+        if inputs.load(&key)?.is_none() {
+            continue;
+        }
+        queue.extend(file.symbol.clone());
+        rule_targets(&file.redirects, &mut queue);
+        if !key.ends_with(".rnl") || key.ends_with(".comment.rnl") {
+            rnl_view::read_host(&format!("/{key}"), file.format.as_deref(), &inputs, &mut Sink::new())?;
+            if let Some(e) = inputs.error.take() {
+                return Err(e);
+            }
+        }
+        queue.extend(inputs.discovered.take().into_iter().filter(|lp| !visited.contains(lp)));
+    }
+    let mut files = inputs.snapshot.files.into_inner();
+    let first = files.remove(&format!("{root}/{entry}")).ok_or("entry unavailable offline")?;
+    let partial = files.len() + 1 < manifest.files.len();
+    let mut index: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    for meta in index["files"].as_object_mut().ok_or("missing files")?.values_mut() {
+        let obj = meta.as_object_mut().ok_or("invalid file")?;
+        for key in ["text", "src", "sha256", "size"] {
+            obj.remove(key);
+        }
+    }
+    let info = serde_json::json!({"root":root,"entry":entry,"index":index,"partial":partial});
+    Ok((
+        first.path.clone(),
+        format!("{root}/{comment}"),
+        std::iter::once(first).chain(files.into_values()).collect(),
+        info,
+    ))
+}
+
 pub(super) const CONFLICT: &str = "file changed on disk";
 
 #[cfg(test)]

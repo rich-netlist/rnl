@@ -1649,6 +1649,52 @@ export function createMountStore() {
   }
 
   /** Clear all state (for tests). */
+  function clearSession() {
+    session.manifest = emptySessionManifest();
+    session.layers = [];
+    session.readers.clear();
+    session.fileSourceFor.clear();
+    session.fileFetchRemote.clear();
+    session.fileBase.clear();
+    session.rawBaseDirs.clear();
+    session.oneShotConfig = null;
+    session.sourceFor = null;
+    session.fetchRemote = null;
+    session.fileOrder = [];
+    session.orderMode = "manifest";
+    session.activeEntry = null;
+    session.revision += 1;
+    overrides.delete(SESSION_MOUNT_ID);
+    notify();
+  }
+
+  async function removeLogicalFile(mountId, lp, { parseManifest, mergeManifests }) {
+    const mount = getMount(mountId);
+    if (!mount || !Object.hasOwn(mount.manifest.files, lp)) throw new Error("Unknown library file.");
+    const remaining = (paths) => paths.filter((path) => path !== lp);
+    const { entries, order, config } = mount.manifest;
+    if (mount === session) {
+      const patch = { format: 3, files: { [lp]: null }, entries: remaining(entries || []) };
+      if (order) patch.order = remaining(order);
+      if (config?.file === lp) patch.config = { file: null };
+      await mergeSessionLayer({ input: patch, origin: "panel", mergeManifests });
+      overrides.get(mountId)?.delete(lp);
+      if (session.activeEntry === lp) session.activeEntry = session.fileOrder[0] ?? null;
+    } else {
+      const input = JSON.parse(mount.rawJson);
+      if (input.format !== 3) throw new Error("Only Format 3 supports removing individual files.");
+      delete input.files[lp];
+      for (const key of ["entries", "pool", "order"]) if (input[key]) input[key] = remaining(input[key]);
+      if (input.config?.file === lp) delete input.config.file;
+      const revision = mount.revision;
+      const next = await parseManifest({ input, origin: mount.origin, base: mount.base });
+      if (getMount(mountId) !== mount || mount.revision !== revision) throw new Error("The library changed.");
+      replaceLibraryManifest(mountId, next, JSON.stringify(input));
+      mount.readers.delete(lp);
+    }
+    return true;
+  }
+
   function reset() {
     nextMountSeq = 1;
     session.manifest = emptySessionManifest();
@@ -1673,6 +1719,8 @@ export function createMountStore() {
   return {
     getSession: () => session,
     getMount,
+    clearSession,
+    removeLogicalFile,
     getLibraries: () => libraryOrder.map((id) => libraries.get(id)).filter(Boolean),
     getLibraryOrder: () => libraryOrder.slice(),
     mountLibrary,

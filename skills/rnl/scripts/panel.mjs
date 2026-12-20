@@ -738,8 +738,11 @@ Commands:
   install [--tag viewer-vX.Y.Z]
       Download and SHA-256-verify the portable Viewer archive into the user cache
       (Windows x64 ZIP or Linux x64 tar.gz; prints manual instructions on macOS).
-  push [options] FILE
-      Push a netlist to an ephemeral ?shell=panel (defaults to --no-browser).
+  push [options] (FILE | --manifest PATH [--entry LOGICAL_PATH])
+      Push a netlist or a local Format 3 manifest to an ephemeral ?shell=panel.
+      With --entry or over 128 files, send an indexed snapshot of the selected
+      entry and dependencies. Push again with --entry to change the entry.
+      Remote files are not fetched. The default is --no-browser.
       Options: --install, --tag TAG, --lang TAG, --level NAME, --port P,
                --key-env VAR, --url URL, --url-env VAR, --from-url-file PATH,
                --timeout SEC, --include-std, --auto-include, --open-browser,
@@ -789,10 +792,14 @@ async function runPush(argv) {
     site: null,
     urlFile: null,
     file: null,
+    manifest: null,
+    entry: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--install") opts.install = true;
+    if (a === "--manifest" && !opts.manifest) opts.manifest = takeValue(argv, i++, a);
+    else if (a === "--entry" && !opts.entry) opts.entry = takeValue(argv, i++, a);
+    else if (a === "--install") opts.install = true;
     else if (a === "--include-std") opts.includeStd = true;
     else if (a === "--auto-include") opts.autoInclude = true;
     else if (a === "--open-browser") opts.openBrowser = true;
@@ -814,14 +821,16 @@ async function runPush(argv) {
     else if (opts.file) throw new Error(`Unexpected extra argument: ${a}`);
     else opts.file = a;
   }
-  if (!opts.file) throw new Error("push requires a netlist FILE");
+  if (!opts.file && !opts.manifest) throw new Error("push requires a netlist FILE or --manifest PATH");
+  if (opts.file && opts.manifest) throw new Error("Choose either FILE or --manifest PATH");
+  if (opts.entry && !opts.manifest) throw new Error("--entry requires --manifest");
   if (opts.urlFile && opts.fromUrlFile) {
     const normPath = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
     if (normPath(opts.urlFile) === normPath(opts.fromUrlFile)) {
       throw new Error("Do not pass the same path to --url-file and --from-url-file; omit --url-file to reuse a session");
     }
   }
-  const absFile = path.resolve(opts.file);
+  const absFile = path.resolve(opts.manifest ?? opts.file);
   if (!isFile(absFile)) return fail("not-found", `File not found: ${absFile}`);
 
   const conn = readConnection(opts, false);
@@ -845,7 +854,9 @@ async function runPush(argv) {
   if (opts.site) args.push("--site", path.resolve(opts.site));
   if (opts.includeStd) args.push("--include-std");
   if (opts.autoInclude) args.push("--auto-include");
+  if (opts.manifest) args.push("--manifest");
   args.push(absFile);
+  if (opts.entry) args.push("--entry", opts.entry);
 
   const env = mergeNoProxy(process.env);
   if (conn.key) env.RNL_PANEL_KEY = conn.key;

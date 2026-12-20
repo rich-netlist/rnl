@@ -36,6 +36,36 @@ fn a_panel_uses_explicit_inputs_and_the_same_command_arguments_as_control() {
 }
 
 #[test]
+fn manifest_push_keeps_the_index_and_only_sends_reachable_files_on_request() {
+    let (_guard, dir) = test_dir("manifest-push");
+    let path = dir.join("design.json");
+    std::fs::write(dir.join("board.sp"), "* board\n.include parts.inc\n.end\n").unwrap();
+    std::fs::write(dir.join("parts.inc"), b"* caf\xe9\r\n").unwrap();
+    std::fs::write(dir.join("unused.sp"), "not sent").unwrap();
+    std::fs::write(
+        &path,
+        r#"{"format":3,"entries":["board.sp"],"files":{"board.sp":{},"parts.inc":{},"unused.sp":{}}}"#,
+    )
+    .unwrap();
+    let file = path.to_str().unwrap();
+    assert!(options("--panel-push", &["--entry", "board.sp", file]).is_err());
+    assert!(options("--panel-push", &["--manifest", file, file]).is_err());
+    for (args, partial) in [(vec!["--manifest", file], false), (vec!["--manifest", file, "--entry", "board.sp"], true)]
+    {
+        let Task::Push(push) = options("--panel-push", &args).unwrap().task else { panic!() };
+        let job = push.job("test", None).unwrap();
+        assert_eq!(job["manifest"]["partial"], partial);
+        assert!(job["manifest"]["index"]["files"]["unused.sp"].is_object());
+        let files = job["files"].as_array().unwrap();
+        assert_eq!(files.len(), if partial { 2 } else { 3 });
+        let dep = files.iter().find(|f| f["path"].as_str().unwrap().ends_with("/parts.inc")).unwrap();
+        assert_eq!(dep["encoding"], "latin-1");
+        assert_eq!(dep["baseHash"].as_str().unwrap().len(), 64);
+        assert!(!job.to_string().contains(file));
+    }
+}
+
+#[test]
 fn push_keeps_the_explicit_language_separate_from_the_host_locale() {
     let (_guard, dir) = test_dir("panel-language");
     let entry = dir.join("top.sp");

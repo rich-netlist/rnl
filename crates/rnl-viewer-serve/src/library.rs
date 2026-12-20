@@ -121,13 +121,42 @@ fn named(json: &serde_json::Value, root: &Path) -> Result<Named, String> {
 pub fn authorize(roots: &Roots, path: &Path) -> Result<(), String> {
     let real = files::chosen_file(path)?;
     let text = std::fs::read_to_string(&real).map_err(|e| format!("{}: {e}", path.display()))?;
-    grant(roots, &real, &text)
+    grant(roots, &real, &text, false)
 }
 
-fn grant(roots: &Roots, real: &Path, text: &str) -> Result<(), String> {
+// Only the page has the previous Session layers. Validate the physical declarations
+// independently of references to earlier layers, then return the original patch for merge.
+fn patch_resources(text: &str, options: &rnl_manifest::ParseOptions) -> Result<rnl_manifest::Manifest, String> {
+    let mut layer: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let obj = layer.as_object_mut().ok_or("expected a manifest object")?;
+    if obj.get("kind").is_some_and(|kind| kind != "session") {
+        return Err("only a session manifest can patch a previous layer".into());
+    }
+    obj.retain(|key, _| matches!(key.as_str(), "format" | "kind" | "paths" | "files"));
+    if let Some(files) = obj.get_mut("files").and_then(|value| value.as_object_mut()) {
+        files.retain(|_, entry| !entry.is_null());
+        for entry in files.values_mut() {
+            let file = entry.as_object_mut().ok_or("expected a file declaration")?;
+            let empty = file.is_empty();
+            file.retain(|key, _| matches!(key.as_str(), "src" | "text" | "member" | "paths" | "baseDir"));
+            if !empty && !["src", "text", "member"].iter().any(|key| file.contains_key(*key)) {
+                // A metadata update does not authorize the logical name as a new disk path.
+                file.insert("text".into(), "".into());
+            }
+        }
+    }
+    let base = rnl_manifest::Manifest::empty_session(options.trust);
+    rnl_manifest::merge_patch_value(&base, &layer, options).map_err(|e| e.to_string())
+}
+
+pub(crate) fn grant(roots: &Roots, real: &Path, text: &str, patch: bool) -> Result<(), String> {
     let root = real.parent().ok_or("the manifest has no folder")?;
     let options = rnl_manifest::ParseOptions::local_user(root.to_str().ok_or("invalid manifest folder")?);
-    let manifest = rnl_manifest::parse_manifest_str(text, &options).map_err(|e| e.to_string())?;
+    let manifest = match rnl_manifest::parse_manifest_str(text, &options) {
+        Ok(manifest) => manifest,
+        Err(_) if patch => patch_resources(text, &options)?,
+        Err(e) => return Err(e.to_string()),
+    };
     if manifest.format != rnl_manifest::FORMAT_3 {
         return Err("expected a Format 3 manifest".into());
     }
@@ -177,7 +206,7 @@ pub fn open(roots: &Roots, path: &Path) -> Result<Option<Opened>, String> {
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let root = real.parent().ok_or_else(|| format!("{} has no folder", real.display()))?;
     if json["format"] == 3 {
-        grant(roots, &real, &text)?;
+        grant(roots, &real, &text, true)?;
         return Ok(Some(Opened { text, packages: Vec::new() }));
     }
     let named = named(&json, root)?;
@@ -274,6 +303,24 @@ mod tests {
         );
         write(&lib.join("library.json"), &manifest);
         lib.join("library.json")
+    }
+
+    #[test]
+    fn session_patches_check_all_new_paths_before_granting_any() {
+        let dir = temp("patch");
+        let roots = Roots::default();
+        let path = dir.join("patch.json");
+        write(&dir.join("new.sp"), "* new");
+        write(&dir.join("old.sp"), "* old");
+        let mut patch = serde_json::json!({"format":3,"files":{"old.sp":null,"new.sp":{},"missing.sp":{}}});
+        write(&path, &patch.to_string());
+        assert!(open(&roots, &path).is_err());
+        assert!(roots.check(&dir.join("new.sp"), true).is_err());
+        patch["files"].as_object_mut().unwrap().remove("missing.sp");
+        write(&path, &patch.to_string());
+        assert_eq!(open(&roots, &path).unwrap().unwrap().text, patch.to_string());
+        roots.check(&dir.join("new.sp"), true).unwrap();
+        assert!(roots.check(&dir.join("old.sp"), true).is_err());
     }
 
     #[test]
