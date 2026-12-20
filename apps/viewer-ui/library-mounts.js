@@ -4,6 +4,7 @@
 // invariant directly against the Rust rnl-manifest engine.
 
 import { effectiveRulesVersion } from "./file-results.js";
+import { tr } from "./i18n.js";
 import { verifyIntegrity as verifyRawBytesIntegrity } from "./result-cache.js";
 
 export const SESSION_MOUNT_ID = "session";
@@ -62,14 +63,14 @@ export function normalizePhysicalPath(rawPath, { caseless } = {}) {
 /** Human-readable trust badge label for details cards and dialogs. */
 export function trustLabel(trust) {
   switch (trust) {
-    case "local-user": return "Local (user)";
-    case "local-agent": return "Local (agent)";
-    case "remote": return "Remote (HTTPS)";
-    case "offline-archive": return "Offline archive";
-    case "embed-inline": return "Embedded inline";
-    case "panel-snapshot": return "Panel snapshot";
-    case "builtin": return "Built-in";
-    default: return String(trust || "Local (user)");
+    case "local-user": return tr("Local (user)");
+    case "local-agent": return tr("Local (agent)");
+    case "remote": return tr("Remote (HTTPS)");
+    case "offline-archive": return tr("Offline archive");
+    case "embed-inline": return tr("Embedded inline");
+    case "panel-snapshot": return tr("Panel snapshot");
+    case "builtin": return tr("Built-in");
+    default: return String(trust || tr("Local (user)"));
   }
 }
 

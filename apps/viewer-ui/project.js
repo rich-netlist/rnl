@@ -1,4 +1,4 @@
-import { m, tr } from "./i18n.js";
+import { m, setText, tr } from "./i18n.js";
 // Projects: the files of the Library in one ZIP archive with their manifest, rnl-project.json
 // (manifest.js), which says the entry, the pool in its order, the formats chosen, the level shown,
 // the desktop's PATH and the Library's settings. Download Project (web) and Save Project (desktop)
@@ -77,7 +77,7 @@ function overrideBox() {
   box.id = "include-overrides";
   box.checked = true;
   const text = document.createElement("span");
-  text.textContent = m("Include session overrides (redirects and version choices)");
+  setText(text, m("Include session overrides (redirects and version choices)"));
   row.append(box, text);
   return { row, box, key: "includeOverrides" };
 }

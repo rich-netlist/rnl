@@ -1,4 +1,4 @@
-import { append, locale, m, setAttr, setText, uiLanguages } from "./i18n.js";
+import { append, locale, m, setAttr, setText, tr, uiLanguages } from "./i18n.js";
 // The Library: session files, one temporary source, ordered desktop PATH groups and built-ins.
 import { includeStd, setIncludeStd } from "./standard-package.js";
 import { solving, previewing } from "./solve.js";
@@ -109,7 +109,7 @@ function openFloatingMenu(anchor, entries, { x = null, y = null, className = "co
     if (entry.action) item.dataset.action = entry.action;
     item.setAttribute("role", "menuitem");
     if (entry.disabled) item.disabled = true;
-    if (entry.title) item.title = entry.title;
+    if (entry.title) setAttr(item, "title", entry.title);
     setText(item, entry.label);
     item.addEventListener("click", () => {
       closeLibMenu();
@@ -166,7 +166,7 @@ function joinIncludePath(baseDir, rawTarget) {
 /** Determine how `doc.files[entry.index]` was actually resolved for attached dependency origin badges. */
 function includeOriginOf(doc, entry) {
   if (!doc || !doc.files?.[entry.index]) {
-    return { kind: "relative", label: "relative", matchKey: null, fromPath: null, effectiveSection: undefined };
+    return { kind: "relative", label: tr("relative"), matchKey: null, fromPath: null, effectiveSection: undefined };
   }
   const src = currentSource();
   const rootSrc = entrySource(src);
@@ -182,7 +182,7 @@ function includeOriginOf(doc, entry) {
     }
   }
   if (!linker) {
-    return { kind: "auto-include", label: "Auto Include", matchKey: null, fromPath: null, effectiveSection: undefined };
+    return { kind: "auto-include", label: tr("Auto Include"), matchKey: null, fromPath: null, effectiveSection: undefined };
   }
   const parsed = parseIncludeDirective((linker.file.text || "").split(/\r?\n/), linker.line - 1);
   const matchKey = parsed ? normalizeIncludeKey(parsed.target) : null;
@@ -204,14 +204,14 @@ function includeOriginOf(doc, entry) {
     const ovrHit = matchIncludeRule(overrides?.include?.[matchKey], parsed?.section ?? null);
     if (ovrHit && resolveRuleTarget(ovrHit.to) === resolvedPath) {
       const effectiveSection = ovrHit.section === undefined ? writtenSection : ovrHit.section;
-      return { kind: "redirect", label: "redirect", matchKey, fromPath: fromLp, pinned: true, effectiveSection };
+      return { kind: "redirect", label: tr("redirect"), matchKey, fromPath: fromLp, pinned: true, effectiveSection };
     }
     const ctxRedirects = rootSrc?.buildContext?.include_redirects;
     const ctxHit = matchIncludeRule(ctxRedirects?.[fromWs]?.[matchKey], parsed?.section ?? null)
       ?? matchIncludeRule(ctxRedirects?.[""]?.[matchKey], parsed?.section ?? null);
     if (ctxHit && resolveRuleTarget(ctxHit.to) === resolvedPath) {
       const effectiveSection = ctxHit.section === undefined ? writtenSection : ctxHit.section;
-      return { kind: "redirect", label: "redirect", matchKey, fromPath: fromLp, pinned: false, effectiveSection };
+      return { kind: "redirect", label: tr("redirect"), matchKey, fromPath: fromLp, pinned: false, effectiveSection };
     }
   }
 
@@ -220,7 +220,7 @@ function includeOriginOf(doc, entry) {
     const baseDir = rootSrc?.buildContext?.base_dirs?.[fromWs]
       ?? fromWs.slice(0, fromWs.lastIndexOf("/"));
     if (joinIncludePath(baseDir, parsed.target) === resolvedPath) {
-      return { kind: "relative", label: "relative", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+      return { kind: "relative", label: tr("relative"), matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
     }
   }
 
@@ -245,7 +245,16 @@ function includeOriginOf(doc, entry) {
       return { kind: "path", label: "PATH", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
     }
   }
-  return { kind: "relative", label: "relative", matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+  return { kind: "relative", label: tr("relative"), matchKey, fromPath: fromLp, pinned: false, effectiveSection: writtenSection };
+}
+
+const countPaths = (n) => (n === 1 ? m("1 path") : m`${n} paths`);
+const countRedirects = (n) => (n === 1 ? m("1 redirect") : m`${n} redirects`);
+const joinDot = (parts) => parts.reduce((acc, part) => m`${acc} · ${part}`);
+function mountFileRulesSummary(rules, hasOverride) {
+  const parts = [countPaths(rules.pathCount), countRedirects(rules.redirectCount)];
+  if (hasOverride) parts.push(m("session override"));
+  return joinDot(parts);
 }
 
 /** Update the lightweight read-only details card at the bottom of `#pane-files`. */
@@ -263,12 +272,13 @@ function renderDetailsCard() {
         const entry = mount.manifest.files[lp];
         const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(rootSrc.mountId));
         info = {
+          mountId: rootSrc.mountId,
           title: entry.label || pathBasename(lp),
-          scope: rootSrc.mountId === SESSION_MOUNT_ID ? "Session" : mountDisplayName(mount),
+          scope: rootSrc.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount),
           trust: entry.trust || mount.manifest.trust || "local-user",
           logicalPath: lp,
           physicalPath: physicalDisplayOf(entry),
-          rulesSummary: `${rules.pathCount} ${rules.pathCount === 1 ? "path" : "paths"} · ${rules.redirectCount} ${rules.redirectCount === 1 ? "redirect" : "redirects"}${mountStore.hasOverrides(rootSrc.mountId, lp) ? " · session override" : ""}`,
+          rulesSummary: mountFileRulesSummary(rules, mountStore.hasOverrides(rootSrc.mountId, lp)),
         };
       }
     } else if (currentPath) {
@@ -276,11 +286,13 @@ function renderDetailsCard() {
       const trust = rootSrc?.trust || (isRemoteSource(rootSrc) ? "remote" : "local-user");
       info = {
         title: activeItem?.name || pathBasename(currentPath),
-        scope: "Session",
+        scope: m("Session"),
         trust,
         logicalPath: currentPath.replace(/^\//, ""),
         physicalPath: rootSrc?.url || currentPath,
-        rulesSummary: `${paths().length} global PATH · ${mountStore.hasOverrides(SESSION_MOUNT_ID) ? "session overrides active" : "default resolution"}`,
+        rulesSummary: mountStore.hasOverrides(SESSION_MOUNT_ID)
+          ? m`${paths().length} global PATH · session overrides active`
+          : m`${paths().length} global PATH · default resolution`,
       };
     }
   }
@@ -294,8 +306,8 @@ function renderDetailsCard() {
   const head = document.createElement("div");
   head.className = "library-details-head";
   const titleEl = span("library-details-title", info.title);
-  titleEl.title = info.title;
-  const trustEl = span("library-details-trust", trustLabel(info.trust));
+  setAttr(titleEl, "title", info.title);
+  const trustEl = span("library-details-trust", m(trustLabel(info.trust)));
   trustEl.dataset.trust = info.trust || "local-user";
   append(head, titleEl, trustEl);
 
@@ -307,14 +319,14 @@ function renderDetailsCard() {
     setText(dt, k);
     const dd = document.createElement("dd");
     if (mono) dd.className = "mono";
-    dd.title = v;
+    setAttr(dd, "title", v);
     setText(dd, v);
     append(list, dt, dd);
   };
-  addRow("Scope", info.scope);
-  addRow("Logical", info.logicalPath, true);
-  addRow("Physical", info.physicalPath, true);
-  addRow("Rules", info.rulesSummary);
+  addRow(m("Scope"), info.scope);
+  addRow(m("Logical"), info.logicalPath, true);
+  addRow(m("Physical"), info.physicalPath, true);
+  addRow(m("Rules"), info.rulesSummary);
   append(card, head, list);
 }
 
@@ -818,9 +830,10 @@ function includeRow(entry) {
   open.className = "pool-include-open";
   setAttr(open, "aria-label", m`Open ${entry.name}`);
   append(open, name);
-  const badge = span("pool-origin-badge", origin.label);
+  const originText = origin.label === "PATH" ? "PATH" : m(origin.label);
+  const badge = span("pool-origin-badge", originText);
   badge.dataset.origin = origin.kind;
-  badge.title = `Resolved via ${origin.label}`;
+  setAttr(badge, "title", m`Resolved via ${originText}`);
   const add = button(m("Add to Library"), () => addInclude(entry), m`Add ${entry.name} to the Library`);
   add.className = "pool-include-add";
   append(row, open, badge, formatChip(entry.path, entry.name), add);
@@ -842,11 +855,11 @@ function includeRow(entry) {
     const isPinned = Boolean(mountStore.getFileOverrides(mountId, origin.fromPath)?.include?.[origin.matchKey]);
     openFloatingMenu(row, [
       {
-        label: isPinned ? `Unpin "${origin.matchKey}"` : "Pin this reference",
+        label: isPinned ? m`Unpin "${origin.matchKey}"` : m("Pin this reference"),
         action: isPinned ? "unpin-reference" : "pin-reference",
         disabled: !isPinned && !canPin,
         title: !isPinned && !canPin
-          ? "Cannot pin a global PATH dependency outside this mounted library."
+          ? m("Cannot pin a global PATH dependency outside this mounted library.")
           : "",
         run: async () => {
           if (!isPinned && !canPin) return;
@@ -1089,12 +1102,13 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
   const open = button(label, (e) => {
     const rules = summarizeRules(mount.manifest, mountStore.getMountOverrides(mount.mountId));
     inspected = {
+      mountId: mount.mountId,
       title: entry?.label || pathBasename(logicalPath),
-      scope: mount.mountId === SESSION_MOUNT_ID ? "Session" : mountDisplayName(mount),
+      scope: mount.mountId === SESSION_MOUNT_ID ? m("Session") : mountDisplayName(mount),
       trust: entry?.trust || mount.manifest.trust || "local-user",
       logicalPath,
       physicalPath: physicalDisplayOf(entry),
-      rulesSummary: `${rules.pathCount} ${rules.pathCount === 1 ? "path" : "paths"} · ${rules.redirectCount} ${rules.redirectCount === 1 ? "redirect" : "redirects"}${hasOverride ? " · session override" : ""}`,
+      rulesSummary: mountFileRulesSummary(rules, hasOverride),
     };
     renderDetailsCard();
     void openMountEntry(mount.mountId, logicalPath, {
@@ -1108,18 +1122,18 @@ function mountFileRow(mount, logicalPath, index, total, { groupKey = null, onReo
   append(row, open);
 
   if (isEntry) {
-    const tag = span("lib-pill lib-pill-entry", "entry");
-    tag.title = "Manifest entry point";
+    const tag = span("lib-pill lib-pill-entry", m("entry"));
+    setAttr(tag, "title", m("Manifest entry point"));
     append(row, tag);
   }
   if (hasOverride) {
-    const tag = span("lib-pill lib-pill-override", "override");
-    tag.title = "Active session redirect override";
+    const tag = span("lib-pill lib-pill-override", m("override"));
+    setAttr(tag, "title", m("Active session redirect override"));
     append(row, tag);
   }
   if (isRemoteTrust(entry?.trust)) {
-    const tag = span("lib-pill lib-pill-remote", "remote");
-    tag.title = "Remote (HTTPS) origin — isolated from local disk and PATH";
+    const tag = span("lib-pill lib-pill-remote", m("remote"));
+    setAttr(tag, "title", m("Remote (HTTPS) origin — isolated from local disk and PATH"));
     append(row, tag);
   }
   append(row, formatChip(wsPath, pathBasename(logicalPath), {
@@ -1162,7 +1176,7 @@ async function removeMountedLibrary(mountId) {
   } else {
     mountStore.unmountLibrary(mountId);
   }
-  if (inspected?.scope === mountDisplayName(mount)) inspected = null;
+  if (inspected?.mountId === mountId || inspected?.scope === mountDisplayName(mount)) inspected = null;
   render();
   return true;
 }
@@ -1205,17 +1219,17 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
   const entryLabel = mount.activeEntry || mount.manifest.entries?.[0];
   if (entryLabel) {
     const entryBadge = span("lib-pill lib-entry-badge", pathBasename(entryLabel));
-    entryBadge.title = `Entry: ${entryLabel}`;
+    setAttr(entryBadge, "title", m`Entry: ${entryLabel}`);
     append(toggle, entryBadge);
   }
 
   // Rule indicator badges (`paths`, `redirects`, `config`, `remote`)
   const badges = document.createElement("span");
   badges.className = "lib-rule-badges";
-  if (rules.pathCount > 0) append(badges, span("lib-pill lib-pill-rule", `paths ${rules.pathCount}`));
-  if (rules.redirectCount > 0) append(badges, span("lib-pill lib-pill-rule", `redirects ${rules.redirectCount}`));
-  if (rules.hasConfig) append(badges, span("lib-pill lib-pill-rule", "config"));
-  if (isRemoteTrust(mount.manifest.trust)) append(badges, span("lib-pill lib-pill-remote", "remote"));
+  if (rules.pathCount > 0) append(badges, span("lib-pill lib-pill-rule", m`paths ${rules.pathCount}`));
+  if (rules.redirectCount > 0) append(badges, span("lib-pill lib-pill-rule", m`redirects ${rules.redirectCount}`));
+  if (rules.hasConfig) append(badges, span("lib-pill lib-pill-rule", m("config")));
+  if (isRemoteTrust(mount.manifest.trust)) append(badges, span("lib-pill lib-pill-remote", m("remote")));
   if (badges.childElementCount) append(toggle, badges);
   append(toggle, span("lib-count", String(orderedFiles.length)));
 
@@ -1225,7 +1239,7 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
     const multiEntry = (mount.manifest.entries?.length || 0) > 1;
     const menuItems = [
       ...(multiEntry ? [{
-        label: "Switch Entry…",
+        label: m("Switch Entry…"),
         action: "switch-entry",
         run: async () => {
           const picked = await chooseMountEntry(mount, true);
@@ -1233,7 +1247,7 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
         },
       }] : []),
       {
-        label: "Dissolve into Session…",
+        label: m("Dissolve into Session…"),
         action: "dissolve-library",
         run: () => void openDissolveDialog(mount.mountId, {
           existingSessionPaths: items.filter((i) => !i.builtin && !unitOf(i.source)).map((i) => i.path.replace(/^\//, "")),
@@ -1241,24 +1255,24 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
         }),
       },
       {
-        label: "View / Edit Manifest JSON…",
+        label: m("View / Edit Manifest JSON…"),
         action: "edit-manifest-json",
         run: () => void openManifestEditorDialog(mount.mountId, { onUpdated: () => render() }),
       },
       "-",
-      { label: "Reset Order: By Name", action: "order-name", run: () => mountStore.resetFileOrder(mount.mountId, "name") },
-      { label: "Reset Order: By Path", action: "order-path", run: () => mountStore.resetFileOrder(mount.mountId, "path") },
-      { label: "Reset Order: Manifest Order", action: "order-manifest", run: () => mountStore.resetFileOrder(mount.mountId, "manifest") },
+      { label: m("Reset Order: By Name"), action: "order-name", run: () => mountStore.resetFileOrder(mount.mountId, "name") },
+      { label: m("Reset Order: By Path"), action: "order-path", run: () => mountStore.resetFileOrder(mount.mountId, "path") },
+      { label: m("Reset Order: Manifest Order"), action: "order-manifest", run: () => mountStore.resetFileOrder(mount.mountId, "manifest") },
       "-",
       {
-        label: "Remove Library",
+        label: m("Remove Library"),
         action: "remove-library",
         danger: true,
         run: () => void removeMountedLibrary(mount.mountId),
       },
     ];
     openFloatingMenu(more, menuItems);
-  }, `Library actions for ${title}`);
+  }, m`Library actions for ${title}`);
   more.className = "lib-act lib-more-btn";
   setAttr(more, "aria-haspopup", "menu");
 
@@ -1267,12 +1281,17 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
   // Clicking/focusing header updates details card with library-level info.
   head.addEventListener("click", () => {
     inspected = {
+      mountId: mount.mountId,
       title,
-      scope: `Library (${mount.mountId})`,
+      scope: m`Library (${mount.mountId})`,
       trust: mount.manifest.trust || "local-user",
-      logicalPath: mount.activeEntry || "(library root)",
-      physicalPath: mount.base || mount.name || "(in memory)",
-      rulesSummary: `${rules.pathCount} paths · ${rules.redirectCount} redirects${rules.configFlags.length ? ` · ${rules.configFlags.join(", ")}` : ""}`,
+      logicalPath: mount.activeEntry || m("(library root)"),
+      physicalPath: mount.base || mount.name || m("(in memory)"),
+      rulesSummary: joinDot([
+        countPaths(rules.pathCount),
+        countRedirects(rules.redirectCount),
+        ...(rules.configFlags.length ? [rules.configFlags.join(", ")] : []),
+      ]),
     };
     renderDetailsCard();
   });
@@ -1300,24 +1319,37 @@ function mountedLibraryGroup(mount, libIndex, totalLibs) {
     details.className = "lib-rules-summary";
     const summary = document.createElement("summary");
     const summaryParts = [];
-    if (rules.pathCount) summaryParts.push(`${rules.pathCount} ${rules.pathCount === 1 ? "path" : "paths"}`);
-    if (rules.redirectCount) summaryParts.push(`${rules.redirectCount} ${rules.redirectCount === 1 ? "redirect" : "redirects"}`);
-    if (rules.hasConfig) summaryParts.push(`config (${rules.configFlags.join(", ")})`);
-    setText(summary, `Rules: ${summaryParts.join(" · ")}`);
+    if (rules.pathCount) summaryParts.push(countPaths(rules.pathCount));
+    if (rules.redirectCount) summaryParts.push(countRedirects(rules.redirectCount));
+    if (rules.hasConfig) summaryParts.push(m`config (${rules.configFlags.join(", ")})`);
+    setText(summary, m`Rules: ${joinDot(summaryParts)}`);
     details.append(summary);
 
     const ruleList = document.createElement("ul");
     ruleList.className = "lib-rules-list";
     for (const p of rules.paths) {
       const li = document.createElement("li");
-      setText(li, `PATH [${p.scope}]: ${p.path || "."}${p.subfolders ? " (subfolders)" : ""} · for ${p.forUsages.join(",")}`);
+      setText(
+        li,
+        p.subfolders
+          ? m`PATH [${p.scope}]: ${p.path || "."} (subfolders) · for ${p.forUsages.join(",")}`
+          : m`PATH [${p.scope}]: ${p.path || "."} · for ${p.forUsages.join(",")}`,
+      );
       ruleList.append(li);
     }
     for (const r of rules.redirects) {
       const li = document.createElement("li");
-      const extra = r.candidatesCount ? ` (+${r.candidatesCount - 1} versions)` : "";
-      const tag = r.sourceKind === "override" ? " [session override]" : "";
-      setText(li, `${r.kind} [${r.scope}]: ${r.match} → ${r.target}${r.definition ? `#${r.definition}` : ""}${extra}${tag}`);
+      const targetRef = `${r.target}${r.definition ? `#${r.definition}` : ""}`;
+      const baseRule = `${r.kind} [${r.scope}]: ${r.match} → ${targetRef}`;
+      let lineText = baseRule;
+      if (r.candidatesCount && r.sourceKind === "override") {
+        lineText = m`${baseRule} (+${r.candidatesCount - 1} versions) [session override]`;
+      } else if (r.candidatesCount) {
+        lineText = m`${baseRule} (+${r.candidatesCount - 1} versions)`;
+      } else if (r.sourceKind === "override") {
+        lineText = m`${baseRule} [session override]`;
+      }
+      setText(li, lineText);
       if (r.sourceKind === "override") li.classList.add("is-override");
       ruleList.append(li);
     }
@@ -1361,11 +1393,11 @@ function fileRow(item, kind, { drag = null } = {}) {
   const open = button(item.name, (e) => {
     inspected = {
       title: item.name,
-      scope: kind === "path" ? "Global PATH" : kind === "builtin" ? "Built-in" : kind === "public" ? "Bundled Package" : kind === "external" ? "External Manifest" : "Session",
+      scope: kind === "path" ? m("Global PATH") : kind === "builtin" ? m("Built-in") : kind === "public" ? m("Bundled Package") : kind === "external" ? m("External Manifest") : m("Session"),
       trust: item.source?.trust || (kind === "builtin" ? "builtin" : isRemoteSource(item.source) ? "remote" : "local-user"),
       logicalPath: (item.path || item.name || "").replace(/^\//, ""),
       physicalPath: item.source?.url || item.path || item.name,
-      rulesSummary: kind === "path" ? "Global PATH directory search" : kind === "builtin" ? "Read-only built-in package" : "Session resolution",
+      rulesSummary: kind === "path" ? m("Global PATH directory search") : kind === "builtin" ? m("Read-only built-in package") : m("Session resolution"),
     };
     renderDetailsCard();
     navigate({ source: item.source }, { newWindow: e.shiftKey });
@@ -1424,11 +1456,11 @@ function group(key, title, files, kind, pathInfo) {
     const resetBtn = button("⇅", (e) => {
       e.stopPropagation();
       openFloatingMenu(resetBtn, [
-        { label: "Reset Order: By Name", action: "order-name", run: () => resetSessionOrder("name", keys) },
-        { label: "Reset Order: By Path", action: "order-path", run: () => resetSessionOrder("path", keys) },
-        { label: "Reset Order: Manifest Order", action: "order-manifest", run: () => resetSessionOrder("manifest", keys) },
+        { label: m("Reset Order: By Name"), action: "order-name", run: () => resetSessionOrder("name", keys) },
+        { label: m("Reset Order: By Path"), action: "order-path", run: () => resetSessionOrder("path", keys) },
+        { label: m("Reset Order: Manifest Order"), action: "order-manifest", run: () => resetSessionOrder("manifest", keys) },
       ]);
-    }, "Reset file order");
+    }, m("Reset file order"));
     resetBtn.className = "lib-act lib-order-btn";
     setAttr(resetBtn, "aria-haspopup", "menu");
     append(head, resetBtn);
@@ -1574,7 +1606,7 @@ function render() {
   const layer1Children = [];
   if (temporary) layer1Children.push(fileRow(temporary, "temporary"));
   layer1Children.push(group("files", m("Files"), orderedSessionFiles, "files"));
-  append(groups, layerSection("session", "Session", layer1Children));
+  append(groups, layerSection("session", m("Session"), layer1Children));
 
   // Layer 2: Libraries (0..N isolated Format 3 mounts + Format 2 libraries + Format 1 external manifests).
   const mountedLibraries = mountStore.getLibraries();
@@ -1597,15 +1629,15 @@ function render() {
       const resetLibBtn = button("⇅", (e) => {
         e.stopPropagation();
         openFloatingMenu(resetLibBtn, [
-          { label: "Reset Order: By Name", action: "lib-order-name", run: () => mountStore.resetLibraryOrder("name", lang) },
-          { label: "Reset Order: Mount Order", action: "lib-order-mount", run: () => mountStore.resetLibraryOrder("mount", lang) },
+          { label: m("Reset Order: By Name"), action: "lib-order-name", run: () => mountStore.resetLibraryOrder("name", lang) },
+          { label: m("Reset Order: Mount Order"), action: "lib-order-mount", run: () => mountStore.resetLibraryOrder("mount", lang) },
         ]);
-      }, "Reset library order");
+      }, m("Reset library order"));
       resetLibBtn.className = "lib-act lib-order-btn";
       setAttr(resetLibBtn, "aria-haspopup", "menu");
       layer2Actions.push(resetLibBtn);
     }
-    append(groups, layerSection("libraries", "Libraries", layer2Children, { actions: layer2Actions }));
+    append(groups, layerSection("libraries", m("Libraries"), layer2Children, { actions: layer2Actions }));
   }
 
   // Layer 3: Global PATH & Bundled Packages.
@@ -1630,19 +1662,19 @@ function render() {
       const resetPathBtn = button("⇅", (e) => {
         e.stopPropagation();
         openFloatingMenu(resetPathBtn, [
-          { label: "Reset Order: By Name", action: "path-order-name", run: () => void resetPathOrder("name") },
-          { label: "Reset Order: By Path", action: "path-order-path", run: () => void resetPathOrder("path") },
+          { label: m("Reset Order: By Name"), action: "path-order-name", run: () => void resetPathOrder("name") },
+          { label: m("Reset Order: By Path"), action: "path-order-path", run: () => void resetPathOrder("path") },
         ]);
-      }, "Reset PATH order");
+      }, m("Reset PATH order"));
       resetPathBtn.className = "lib-act lib-order-btn";
       setAttr(resetPathBtn, "aria-haspopup", "menu");
       layer3Actions.push(resetPathBtn);
     }
-    append(groups, layerSection("environment", "Global PATH & Bundled Packages", layer3Children, { actions: layer3Actions }));
+    append(groups, layerSection("environment", m("Global PATH & Bundled Packages"), layer3Children, { actions: layer3Actions }));
   }
 
   // Layer 4: Built-in (collapsed by default).
-  append(groups, layerSection("builtin", "Built-in", [
+  append(groups, layerSection("builtin", m("Built-in"), [
     group("builtin", m("Built-in"), items.filter((i) => i.builtin), "builtin"),
   ]));
 
@@ -1685,7 +1717,7 @@ export async function startPool() {
     setPane("files");
   }));
   window.addEventListener("library-shown", () => { if (!changing && !isLoading()) scanPaths().catch(console.error); });
-  window.addEventListener("language-changed", () => { if ($("library-groups").querySelector(".lib-manifest")) render(); });
+  window.addEventListener("language-changed", () => { if ($("library-groups").querySelector(".lib-manifest, .lib-mounted") || !$("library-details")?.hidden) render(); });
   window.addEventListener("settings-error", (event) => {
     setText($("path-note"), m`Settings could not be saved: ${event.detail}`);
   });

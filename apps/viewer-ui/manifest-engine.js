@@ -1016,7 +1016,7 @@ export async function chooseMountEntry(mount, forcePrompt = false) {
   const title = mountDisplayName(mount);
   const picked = await choose({
     title: m("Choose Entry"),
-    text: `${title} offers ${entries.length} entries to open.`,
+    text: m`${title} offers ${entries.length} entries to open.`,
     items: entries.map((lp) => {
       const label = mount.manifest.files?.[lp]?.label;
       return { label: label ? `${label} (${lp})` : lp, value: lp };
@@ -1242,7 +1242,7 @@ export async function rebuildActiveMount({
     }
     if (rebound.length > 0) {
       throw new Error(
-        `Cannot apply manifest changes: ${rebound.join(", ")} has unsaved edits and its physical source changed or was removed. Save or discard edits first.`,
+        m`Cannot apply manifest changes: ${rebound.join(", ")} has unsaved edits and its physical source changed or was removed. Save or discard edits first.`,
       );
     }
   }

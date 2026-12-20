@@ -233,7 +233,7 @@ source.addEventListener("contextmenu", (e) => {
   redirectItem.className = "context-item";
   redirectItem.dataset.action = "redirect-include";
   redirectItem.setAttribute("role", "menuitem");
-  setText(redirectItem, `Redirect "${matchKey}" to…`);
+  setText(redirectItem, m`Redirect "${matchKey}" to…`);
   redirectItem.addEventListener("click", () => {
     closeIncludeMenu();
     void openIncludeRedirectDialog({
@@ -255,7 +255,7 @@ source.addEventListener("contextmenu", (e) => {
     clearItem.className = "context-item";
     clearItem.dataset.action = "clear-redirect";
     clearItem.setAttribute("role", "menuitem");
-    setText(clearItem, `Clear redirect for "${matchKey}"`);
+    setText(clearItem, m`Clear redirect for "${matchKey}"`);
     clearItem.addEventListener("click", async () => {
       closeIncludeMenu();
       mountStore.clearIncludeOverride(mountId, logicalPath, matchKey);
