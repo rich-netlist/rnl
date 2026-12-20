@@ -190,6 +190,7 @@ test("same-name uploads never inherit a sketch, reopening the original restores 
   const { key } = await state(page);
   await page.locator("#file-input").setInputFiles({ name: "stage.sp", mimeType: "text/plain", buffer: Buffer.from(main) });
   await expect.poll(async () => (await state(page)).key).not.toBe(key);
+  await page.waitForFunction(() => !document.body.classList.contains("busy"));
   expect(await state(page)).toMatchObject({ mode: "idle", canErase: false });
   await page.evaluate(async () => (await import("./open.js")).openSource(window.original, false));
   expect(await state(page)).toMatchObject({ mode: "new", text: "first", canFinish: true });
