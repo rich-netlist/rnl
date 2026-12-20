@@ -1460,6 +1460,77 @@ fn stale_catalog_retries_only_the_missing_name() {
     assert!(!diag.contains("unresolved") && !diag.contains("path-conflict"), "{diag}");
 }
 
+fn catalog_reservation(name: &str, a: &str, request_b: bool) -> serde_json::Value {
+    let dir = scratch(name);
+    let mut manifest = serde_json::json!({
+        "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["C.sp"],
+        "files":{"top.sp":{"text":"* top\nX1 p n A\nX2 p n C\n.end\n"},
+            "A.sp":{"text":a,"definitions":["A","B"]},
+            "C.sp":{"text":".subckt C p n\n.ends\n.subckt B p n\n.ends\n"}}
+    });
+    if request_b {
+        manifest["files"]["top.sp"]["text"] = "* top\nX1 p n A\nX2 p n B\nX3 p n C\n.end\n".into();
+        manifest["files"]["C.sp"] = serde_json::json!({"text":".subckt C p n\n.ends\n","definitions":["C","B"]});
+        manifest["files"]["pool/b.sp"] = serde_json::json!({"text":".subckt B p n\n.ends\n"});
+        manifest["pool"] = serde_json::json!(["pool/b.sp"]);
+    }
+    document(&manifest_file(&dir, "manifest.json", manifest), &[])
+}
+
+fn assert_reservation_cleared(doc: &serde_json::Value, expected: &[&str]) {
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, expected, "{}", doc["diagnostics"]);
+    for d in doc["diagnostics"].as_array().unwrap() {
+        assert_ne!(d["severity"], "error", "{d}");
+        assert!(!matches!(d["code"].as_str(), Some("RNL8701" | "RNL8702" | "RNL9400")), "{d}");
+    }
+}
+
+#[test]
+fn a_false_catalog_reservation_releases_an_indexed_file() {
+    let doc = catalog_reservation("indexed", ".subckt A p n\n.ends\n", false);
+    assert_reservation_cleared(&doc, &["top.sp", "A.sp", "C.sp"]);
+}
+
+#[test]
+fn clearing_a_catalog_reservation_can_resolve_an_ambiguity_on_the_next_read() {
+    let doc = catalog_reservation("cascade", ".subckt A p n\n.ends\n", true);
+    assert_reservation_cleared(&doc, &["top.sp", "A.sp", "C.sp", "pool/b.sp"]);
+}
+
+#[test]
+fn a_confirmed_catalog_reservation_still_blocks_a_duplicate_definition() {
+    let doc = catalog_reservation("confirmed", ".subckt A p n\n.ends\n.subckt B p n\n.ends\n", false);
+    let conflicts: Vec<_> = doc["diagnostics"].as_array().unwrap().iter().filter(|d| d["code"] == "RNL8702").collect();
+    assert_eq!(conflicts.len(), 1, "{}", doc["diagnostics"]);
+    let message = conflicts[0]["message"].as_str().unwrap();
+    assert!(message.contains("C.sp") && message.contains("definition of B"), "{message}");
+    assert!(!doc["files"].as_array().unwrap().iter().any(|f| f["path"] == "C.sp"));
+}
+
+#[test]
+fn a_disproved_reservation_stays_rejected_after_the_file_leaves_the_reading() {
+    let dir = scratch("removed-reservation");
+    let mf = manifest_file(
+        &dir,
+        "manifest.json",
+        serde_json::json!({
+            "format":3,"entries":["top.sp"],"config":{"autoInclude":true},"pool":["pool/b.sp"],
+            "files":{
+                "top.sp":{"text":"* top\nX1 p n A\nX2 p n C\n.end\n"},
+                "A.sp":{"text":".subckt other p n\n.ends\n","definitions":["A","B"]},
+                "C.sp":{"text":".subckt C p n\nX3 p n B\n.ends\n","definitions":["C","B"]},
+                "pool/b.sp":{"text":".subckt B p n\n.ends\n"}}
+        }),
+    );
+    let doc = document(&mf, &[]);
+    let paths: Vec<_> = doc["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["top.sp", "C.sp", "pool/b.sp"], "{}", doc["diagnostics"]);
+    let diag = doc["diagnostics"].to_string();
+    assert_eq!(diag.matches("RNL9400").count(), 1, "{diag}");
+    assert!(!diag.contains("RNL8701") && !diag.contains("RNL8702"), "{diag}");
+}
+
 fn check_catalog_conflict(mut manifest: serde_json::Value, code: &str) {
     let dir = scratch(code);
     let read = |value| document(&manifest_file(&dir, "manifest.json", value), &[]);

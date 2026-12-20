@@ -374,7 +374,13 @@ impl Provider for LibraryProvider<'_> {
     }
 }
 
-type ConflictNote = (String, Code, Severity, String, Option<Loc>, Option<(bool, Vec<LibraryDefinition>)>);
+type ConflictNote = (String, Code, Severity, String, Option<Loc>, ConflictEvidence);
+
+enum ConflictEvidence {
+    Candidates(bool, Vec<LibraryDefinition>),
+    // The requested model can differ from the name that blocked the file.
+    Reservation { request: (bool, String), hints: Vec<(String, String)> },
+}
 
 struct Demand {
     model: String,
@@ -443,6 +449,8 @@ pub(crate) fn resolve(
     let mut path_conflicted: HashSet<(bool, String)> = HashSet::new();
     let mut catalog_chosen: HashMap<String, Vec<(bool, String)>> = HashMap::new();
     let mut stale_rejected: HashMap<(bool, String), HashSet<String>> = HashMap::new();
+    let mut stale_reservations = HashMap::<String, HashSet<String>>::new();
+    let claim = |d: &LibraryDefinition| (files.path_key(&normalize(&d.path)), d.name.clone());
     let main_norm = normalize(path);
     loop {
         let mut parsed = Sink::new();
@@ -451,29 +459,28 @@ pub(crate) fn resolve(
         let disproved = |source: &str, name: &str, case: bool| {
             read.get_or_init(|| definitions_by_file(&doc, files)).get(source).is_some_and(|f| f.disproves(name, case))
         };
-        let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
-            index
-                .candidate_groups(from, name, case)
-                .into_iter()
-                .find_map(|mut group| {
-                    // Filter before choosing a tier or comparing different callers.
-                    group.retain(|d| {
-                        if d.line != 0 {
-                            return true;
-                        }
-                        let source = files.path_key(&normalize(&d.path));
-                        !rejected.is_some_and(|paths| paths.contains(&source)) && !disproved(&source, name, case)
-                    });
-                    (!group.is_empty()).then_some(group)
-                })
-                .unwrap_or_default()
-        };
-
+        let mixed = doc.mixed();
         // A hint can block a choice without ever being chosen. If a later
         // read disproves it, discard that decision and retry the name. Each
         // retry permanently excludes at least one more source for the name.
-        conflicts.retain(|(name, _, _, _, _, candidates)| {
-            let Some((case, defs)) = candidates else { return true };
+        conflicts.retain(|(name, _, _, _, _, evidence)| {
+            let (case, defs) = match evidence {
+                ConflictEvidence::Candidates(case, defs) => (case, defs),
+                ConflictEvidence::Reservation { request, hints } => {
+                    let mut retry = false;
+                    for (source, symbol) in hints {
+                        if disproved(source, symbol, !mixed && doc.dialect.case_sensitive) {
+                            // Several requests may have been blocked by the same claim.
+                            stale_reservations.entry(source.clone()).or_default().insert(symbol.clone());
+                            retry = true;
+                        }
+                    }
+                    if retry {
+                        attempted.remove(request);
+                    }
+                    return !retry;
+                }
+            };
             let key = (*case, if *case { name.clone() } else { name.to_lowercase() });
             let mut retry = false;
             for def in defs.iter().filter(|d| d.line == 0) {
@@ -488,6 +495,31 @@ pub(crate) fn resolve(
             }
             !retry
         });
+
+        // A rejected file may leave the reading. Its disproved claims must
+        // not return as candidates or reserve names again in a later pass.
+        let stale = |source: &str, d: &LibraryDefinition| {
+            stale_reservations.get(source).is_some_and(|names| names.contains(&d.name))
+        };
+        let candidates = |from: &str, name: &str, case: bool, rejected: Option<&HashSet<String>>| {
+            index
+                .candidate_groups(from, name, case)
+                .into_iter()
+                .find_map(|mut group| {
+                    // Filter before choosing a tier or comparing different callers.
+                    group.retain(|d| {
+                        if d.line != 0 {
+                            return true;
+                        }
+                        let source = files.path_key(&normalize(&d.path));
+                        !stale(&source, d)
+                            && !rejected.is_some_and(|paths| paths.contains(&source))
+                            && !disproved(&source, name, case)
+                    });
+                    (!group.is_empty()).then_some(group)
+                })
+                .unwrap_or_default()
+        };
 
         // Verify each promised name against the file that claimed it. A
         // definition in another file cannot validate this catalog entry.
@@ -575,7 +607,7 @@ pub(crate) fn resolve(
                             Severity::Error,
                             message,
                             Some(Loc::line(&inst.file, inst.line)),
-                            Some((inst.case_sensitive, union)),
+                            ConflictEvidence::Candidates(inst.case_sensitive, union),
                         ));
                         path_conflicted.insert((inst.case_sensitive, key.clone()));
                         approved_for.remove(&(inst.case_sensitive, key));
@@ -676,7 +708,7 @@ pub(crate) fn resolve(
                     Severity::Error,
                     message,
                     loc,
-                    Some((demand.case_sensitive, union)),
+                    ConflictEvidence::Candidates(demand.case_sensitive, union),
                 ));
                 path_conflicted.insert(group_key);
                 continue;
@@ -695,7 +727,7 @@ pub(crate) fn resolve(
                     candidates.len(),
                     names.join(", ")
                 );
-                let candidates = Some((demand.case_sensitive, candidates.clone()));
+                let candidates = ConflictEvidence::Candidates(demand.case_sensitive, candidates.clone());
                 conflicts.push((model, codes::VIEW_AUTOINCLUDE_AMBIGUOUS, Severity::Warning, message, loc, candidates));
             } else if let Some(def) = candidates.first() {
                 if extra.contains(&def.path) || main_norm == def.path {
@@ -714,13 +746,15 @@ pub(crate) fn resolve(
                     automatic.push((model, def.source.clone(), loc));
                     continue;
                 }
-                let definitions = index.definitions(&def.path);
+                let mut definitions = index.definitions(&def.path);
+                if !stale_reservations.is_empty() {
+                    definitions.retain(|d| d.line != 0 || !stale(&files.path_key(&normalize(&d.path)), d));
+                }
                 let mut own: HashMap<String, LibraryDefinition> = HashMap::new();
                 // in a netlist whose files are of several formats, a library definition, whose
                 // format the index does not keep, clashes with any of the same name in any case:
                 // one format or the other may find both, and nothing is to change what a
                 // reference finds without saying so
-                let mixed = doc.mixed();
                 let key_of = |name: &str| if mixed { name.to_lowercase() } else { doc.key(name) };
                 let conflict = definitions.iter().find(|d| {
                     let key = key_of(&d.name);
@@ -739,6 +773,11 @@ pub(crate) fn resolve(
                     present || duplicate
                 });
                 if let Some(other) = conflict {
+                    let hints = std::iter::once(other)
+                        .chain(reserved.get(&key_of(&other.name)))
+                        .filter(|d| d.line == 0)
+                        .map(claim)
+                        .collect();
                     conflicts.push((
                         model.clone(),
                         codes::VIEW_AUTOINCLUDE_CONFLICT,
@@ -748,7 +787,7 @@ pub(crate) fn resolve(
                             def.source, other.name
                         ),
                         loc,
-                        None,
+                        ConflictEvidence::Reservation { request: group_key, hints },
                     ));
                 } else {
                     approved.insert(def.path.clone());
@@ -774,7 +813,7 @@ pub(crate) fn resolve(
             continue;
         }
         *sink = parsed;
-        for (model, code, severity, message, loc, candidates) in conflicts {
+        for (model, code, severity, message, loc, evidence) in conflicts {
             if doc.subckt(&model).is_none() {
                 match severity {
                     Severity::Error | Severity::Violation => {
@@ -788,7 +827,7 @@ pub(crate) fn resolve(
                     }
                 }
                 // for a viewer to offer the definitions when the instance is entered
-                if let Some((case_sensitive, candidates)) = candidates {
+                if let ConflictEvidence::Candidates(case_sensitive, candidates) = evidence {
                     doc.library_candidates.push((model, case_sensitive, candidates));
                 }
             }
