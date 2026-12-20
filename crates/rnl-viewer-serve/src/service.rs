@@ -204,7 +204,17 @@ fn solved_json(
             .map_err(|e| e.to_string())?;
     let entry = shown.copy.folder_entry(sources, options)?;
     shown.copy.files.extend(entry);
-    last.keep(id, shown.copy);
+    // A solve request supplies text, not permission to re-open paths on the server.
+    // Keep dependencies out of the response's edits but freeze them for Save Solved Copy.
+    let mut dependencies = BTreeMap::new();
+    let written: std::collections::HashSet<_> = shown.copy.files.iter().map(|file| &file.path).collect();
+    for path in &shown.copy.read {
+        if !written.contains(path) {
+            let text = sources.read(path).ok_or_else(|| format!("missing preview input {path}"))?;
+            dependencies.insert(path.clone(), text);
+        }
+    }
+    last.store(id, shown.copy, dependencies);
     Ok(answer)
 }
 
@@ -237,20 +247,63 @@ pub fn solve(request: &Request, peer: &TcpStream, last: &LastSolve) -> Result<St
 
 /// Several tabs can have previews at once. Never substitute another preview for an expired one.
 #[derive(Clone, Default)]
-pub struct LastSolve(Arc<Mutex<std::collections::VecDeque<SavedPreview>>>);
+pub struct LastSolve {
+    copies: Arc<Mutex<std::collections::VecDeque<Arc<SavedPreview>>>>,
+    local: Arc<Mutex<BTreeMap<String, LocalInput>>>,
+}
 
-struct SavedPreview {
+/// Only a read through the authenticated file route establishes a local encoding.
+/// The codec needs only a representative prefix, never the original file contents.
+#[derive(Clone)]
+pub struct LocalInput {
+    pub real: std::path::PathBuf,
+    pub encoding: &'static [u8],
+}
+
+pub struct SavedPreview {
     id: String,
-    copy: Arc<Copy>,
+    pub copy: Copy,
+    pub dependencies: BTreeMap<String, String>,
+    pub local: BTreeMap<String, LocalInput>,
     bytes: usize,
 }
 
 impl LastSolve {
+    pub fn note_read(&self, path: &str, real: &std::path::Path, bytes: &[u8]) {
+        let encoding: &[u8] = if std::str::from_utf8(bytes).is_err() {
+            &[0xff]
+        } else if bytes.starts_with(b"\xef\xbb\xbf") {
+            b"\xef\xbb\xbf"
+        } else {
+            &[]
+        };
+        let mut local = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        let input = LocalInput { real: real.to_owned(), encoding };
+        local.insert(path.into(), input.clone());
+        local.insert(crate::files::page_path(real), input);
+    }
+
+    #[cfg(test)]
     pub(crate) fn keep(&self, id: String, copy: Copy) {
+        self.store(id, copy, BTreeMap::new());
+    }
+
+    fn store(&self, id: String, copy: Copy, dependencies: BTreeMap<String, String>) {
+        let known = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        let mut local = BTreeMap::new();
+        for path in copy.read.iter().chain(copy.files.iter().map(|f| &f.path)) {
+            let key = path.strip_prefix("/<pool>").unwrap_or(path);
+            if let Some(input) = known.get(key) {
+                local.insert(path.clone(), input.clone());
+            }
+        }
+        drop(known);
         let bytes = copy.files.iter().map(|f| f.path.len() + f.text.len()).sum::<usize>()
-            + copy.read.iter().map(String::len).sum::<usize>();
-        let mut copies = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        copies.push_back(SavedPreview { id, copy: Arc::new(copy), bytes });
+            + copy.read.iter().map(String::len).sum::<usize>()
+            + dependencies.iter().map(|(p, t)| p.len() + t.len()).sum::<usize>()
+            + local.iter().map(|(p, i)| p.len() + i.real.as_os_str().len()).sum::<usize>();
+        let mut copies = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+        copies.push_back(Arc::new(SavedPreview { id, copy, dependencies, local, bytes }));
         // Bound memory across tabs, keeping at least the newest result even for a very large solve.
         while copies.len() > 8
             || (copies.len() > 1 && copies.iter().map(|c| c.bytes).sum::<usize>() > crate::app::MAX_BODY)
@@ -259,9 +312,9 @@ impl LastSolve {
         }
     }
 
-    pub(crate) fn get(&self, id: &str) -> Option<Arc<Copy>> {
-        let copies = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        copies.iter().find(|c| c.id == id).map(|c| c.copy.clone())
+    pub(crate) fn get(&self, id: &str) -> Option<Arc<SavedPreview>> {
+        let copies = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+        copies.iter().find(|c| c.id == id).cloned()
     }
 }
 
@@ -347,8 +400,8 @@ mod tests {
             let written = result["files"]["/top.sp"].as_str().unwrap();
             assert_eq!(written.contains("@USE-PACKAGE"), enabled);
             assert_eq!(result["document"]["files"][0]["text"], written);
-            let copy = last.get(result["solve_id"].as_str().unwrap()).unwrap();
-            assert_eq!(copy.files.iter().find(|f| f.path == "/top.sp").unwrap().text, written);
+            let snapshot = last.get(result["solve_id"].as_str().unwrap()).unwrap();
+            assert_eq!(snapshot.copy.files.iter().find(|f| f.path == "/top.sp").unwrap().text, written);
             assert_eq!(request.context.files["/top.sp"], text);
         };
         check(&wire, false);
@@ -380,8 +433,8 @@ mod tests {
         let last = LastSolve::default();
         let child: serde_json::Value = serde_json::from_str(&solve(&r, &server, &last).unwrap()).unwrap();
         assert!(child["files"].get("/top.sp").is_none());
-        let copy = last.get(child["solve_id"].as_str().unwrap()).unwrap();
-        let entry = copy.files.iter().find(|f| f.path == "/top.sp").unwrap();
+        let snapshot = last.get(child["solve_id"].as_str().unwrap()).unwrap();
+        let entry = snapshot.copy.files.iter().find(|f| f.path == "/top.sp").unwrap();
         assert_eq!(entry.text.matches("@USE-PACKAGE").count(), 1);
         assert!(!child["files"]["/cells.inc"].as_str().unwrap().contains("@USE-PACKAGE"));
         assert_eq!(child["document"]["file"], "cells.inc");
@@ -491,7 +544,7 @@ mod tests {
         assert!(json["document"]["levels"].as_array().is_some_and(|l| !l.is_empty()));
         assert!(json["report"]["levels"].as_array().is_some());
         // kept for Save Solved Copy As, as the desktop keeps it
-        assert_eq!(last.get(json["solve_id"].as_str().unwrap()).unwrap().entry, "/top.sp");
+        assert_eq!(last.get(json["solve_id"].as_str().unwrap()).unwrap().copy.entry, "/top.sp");
     }
 
     #[test]

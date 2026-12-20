@@ -24,15 +24,6 @@ impl Default for Network {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Purpose {
-    Manifest,
-    File,
-    Package,
-    Update,
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Integrity {
     sha256: Option<String>,
@@ -45,20 +36,17 @@ pub struct Fetch {
     url: String,
     integrity: Option<Integrity>,
     accept: Option<String>,
-    #[serde(rename = "purpose")]
-    _purpose: Purpose,
+    purpose: String,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Scope {
-    Session,
-    Always,
-}
-
-#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
-    scope: Scope,
+    scope: String,
+}
+
+pub fn denied(message: &str) -> Value {
+    json!({"ok":false,"kind":"network-denied","message":message})
 }
 
 fn window_id(header: Option<&str>) -> Option<&str> {
@@ -78,16 +66,22 @@ fn window_id(header: Option<&str>) -> Option<&str> {
 
 fn reply(result: Result<FetchResponse, FetchError>) -> Value {
     match result {
-        Ok(r) => json!({"ok":true, "bytes":STANDARD.encode(r.bytes), "contentType":r.content_type, "finalUrl":r.url}),
+        Ok(r) => {
+            let mut result = json!({"ok": true, "bytes": STANDARD.encode(r.bytes), "finalUrl": r.url});
+            if let Some(content_type) = r.content_type {
+                result["contentType"] = Value::String(content_type);
+            }
+            result
+        }
         Err(e) => json!({"ok":false,"kind":e.kind.to_string(),"message":e.message}),
     }
 }
 
 impl Network {
     pub fn grant(&self, settings: &Settings, header: Option<&str>, grant: Grant) -> Result<Value, String> {
-        match grant.scope {
-            Scope::Always => settings.set(ACCESS.into(), Value::Bool(true))?,
-            Scope::Session => {
+        match grant.scope.as_str() {
+            "always" => settings.set(ACCESS.into(), Value::Bool(true))?,
+            "session" => {
                 let Some(id) = window_id(header) else {
                     return Ok(json!({"ok":false,"kind":"network-denied","message":"Missing window ID"}));
                 };
@@ -97,6 +91,7 @@ impl Network {
                 }
                 windows.insert(id.into());
             }
+            _ => return Ok(denied("Unknown grant scope")),
         }
         Ok(json!({"ok":true}))
     }
@@ -106,6 +101,9 @@ impl Network {
     }
 
     pub fn fetch(&self, settings: &Settings, header: Option<&str>, request: Fetch) -> Value {
+        if !matches!(request.purpose.as_str(), "file" | "package" | "manifest" | "update") {
+            return denied("Unknown network request purpose");
+        }
         let url = &request.url;
         let parsed = match self.fetcher.verify_policy_and_url(url) {
             Ok(parsed) => parsed,
@@ -127,6 +125,18 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn absent_content_type_is_omitted() {
+        let result = reply(Ok(FetchResponse {
+            url: "https://example.org".into(),
+            bytes: vec![],
+            content_type: None,
+            status: 200,
+        }));
+        assert_eq!(result["ok"], true);
+        assert!(result.get("contentType").is_none());
+    }
 
     #[test]
     fn controlled_fetch_preserves_bytes_and_distinguishes_failures() {
