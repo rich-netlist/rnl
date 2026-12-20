@@ -32,14 +32,18 @@ path = "tests/main.rs"
 required-features = ["png"]
 
 [dependencies]
+same-file = "1"
 rnl-runtime.workspace = true
+rnl-manifest.workspace = true
 rnl-render.workspace = true
 rnl-view.workspace = true
 rnl-edit.workspace = true
 rnl-files.workspace = true
+rnl-net.workspace = true
 rnl-solve.workspace = true
 rnl-solver.workspace = true
 rnl-solver-io = { path = "../rnl-solver-io" }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde.workspace = true
 serde_json.workspace = true
 # PNG images of the drawings (rnl render --png): the SVG rasterized in Rust, with the fonts the command

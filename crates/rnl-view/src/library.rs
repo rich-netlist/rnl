@@ -345,6 +345,12 @@ impl Provider for LibraryProvider<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.files.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.files.relative_path(from, base, target)
+    }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.files.redirect_include(from, target, section)
     }

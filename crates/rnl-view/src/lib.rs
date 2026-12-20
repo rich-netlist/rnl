@@ -811,6 +811,25 @@ pub fn read_host_with(
     read_host_in(entry, (dialect, formats), &[], &[], &Workspace::with_formats(files, formats), sink)
 }
 
+/// Read the same host context used by interpretation, including bindings and leaves.
+pub fn read_host_context(
+    entry: &str,
+    dialect: Option<&str>,
+    formats: &BTreeMap<String, String>,
+    files: &dyn Provider,
+    options: &Options,
+    sink: &mut Sink,
+) -> Result<HostDocument, String> {
+    read_host_in(
+        entry,
+        (dialect, formats),
+        &options.bindings,
+        &options.leaves,
+        &Workspace::with_formats(files, formats),
+        sink,
+    )
+}
+
 /// [`read_host`] in a workspace, which has the bundled packages already, its names bound by
 /// `bindings` ([`HostDocument::bind`]) and `leaves` suppressing Auto Include.
 fn read_host_in(
@@ -864,17 +883,20 @@ fn read_host_from(
     let main = entry_format_in(entry, (dialect, set), files)?;
     let set = formats::set_formats(set, files)?;
     let main_set = formats::main_set(&path, dialect, &set, files);
-    // the names are bound before Auto Include looks for those no file defines: a bound one is not
-    let interfaces = interfaces::read_interfaces(bindings, files, &set, cache);
+    // Resolve names before Auto Include, then read only the winning interfaces of actual instances.
+    let interfaces: Vec<_> =
+        bindings.iter().map(|b| rnl_runtime::host::Interface { binding: b.clone(), ..Default::default() }).collect();
     let doc = library::resolve(&path, files, leaves, sink, |extra, sink| {
         let mut doc =
-            formats::with(main, main_set, &set, files, |f| Reading::read(&path, files, sink, f, extra, true))?;
+            formats::with(main, main_set, &set, files, |f| Reading::read_resolved(&path, files, sink, f, extra, true))?;
         if !interfaces.is_empty() {
             doc.bind_for(interfaces.clone(), files);
         }
         Some(doc)
     });
-    doc.ok_or_else(|| cannot_read(files, &path, entry))
+    let mut doc = doc.ok_or_else(|| cannot_read(files, &path, entry))?;
+    interfaces::read_interfaces(&mut doc, files, &set, cache);
+    Ok(doc)
 }
 
 /// The format `entry` is read in, by its name: the one set for it in `formats`, else the one
@@ -1238,6 +1260,12 @@ impl Provider for Workspace<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.files.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.files.relative_path(from, base, target)
+    }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.files.redirect_include(from, target, section)
     }
@@ -1250,6 +1278,7 @@ impl Provider for Workspace<'_> {
     fn package_candidates_from(&self, from: &str, name: &str) -> Vec<String> {
         let mut out = self.packages.clone();
         prefer_filename(&mut out, name);
+        out.retain(|p| self.files.allows_reference(from, p));
         out.extend(self.files.package_candidates_from(from, name).into_iter().filter(|p| self.kept(p)));
         out.extend(self.bundled.package_candidates(name));
         out

@@ -180,6 +180,8 @@ pub(crate) enum Asked {
     TooLarge(String, bool),
     PathKey(String, String),
     BaseDir(String, Option<String>),
+    Allowed(String, String, bool),
+    Relative(String, String, String, Option<String>),
     RedirectInclude(Box<(String, String, Option<String>, Option<RedirectedInclude>)>),
     RedirectPackage(Box<(String, String, Option<String>, Option<String>)>),
     PackageFiles(Vec<String>),
@@ -205,6 +207,8 @@ impl Hash for Asked {
             Asked::Read(path, text) => (path, text).hash(h),
             Asked::TooLarge(path, large) => (path, large).hash(h),
             Asked::PathKey(path, key) => (path, key).hash(h),
+            Asked::Allowed(f, t, r) => (f, t, r).hash(h),
+            Asked::Relative(f, b, t, r) => (f, b, t, r).hash(h),
             Asked::BaseDir(from, dir) => (from, dir).hash(h),
             Asked::RedirectInclude(b) => b.hash(h),
             Asked::RedirectPackage(b) => b.hash(h),
@@ -236,6 +240,10 @@ impl Asked {
             Asked::Read(path, _) => Asked::Read(path.clone(), files.read(path)),
             Asked::TooLarge(path, _) => Asked::TooLarge(path.clone(), files.too_large(path)),
             Asked::PathKey(path, _) => Asked::PathKey(path.clone(), files.path_key(path)),
+            Asked::Allowed(f, t, _) => Asked::Allowed(f.clone(), t.clone(), files.allows_reference(f, t)),
+            Asked::Relative(f, b, t, _) => {
+                Asked::Relative(f.clone(), b.clone(), t.clone(), files.relative_path(f, b, t))
+            }
             Asked::BaseDir(from, _) => Asked::BaseDir(from.clone(), files.base_dir(from)),
             Asked::RedirectInclude(b) => {
                 let (from, target, section, _) = b.as_ref();
@@ -339,6 +347,16 @@ impl Provider for Noting<'_> {
         let found = self.files.include_candidates(name);
         self.asked.borrow_mut().push(Asked::IncludeCandidates(name.to_string(), found.clone()));
         found
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        let ok = self.files.allows_reference(from, to);
+        self.asked.borrow_mut().push(Asked::Allowed(from.into(), to.into(), ok));
+        ok
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        let path = self.files.relative_path(from, base, target);
+        self.asked.borrow_mut().push(Asked::Relative(from.into(), base.into(), target.into(), path.clone()));
+        path
     }
     fn base_dir(&self, from: &str) -> Option<String> {
         let dir = self.files.base_dir(from);

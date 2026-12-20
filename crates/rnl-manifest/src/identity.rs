@@ -115,6 +115,8 @@ pub enum PhysicalSource {
         url: String,
     },
     Archive {
+        #[serde(default)]
+        archive_id: usize,
         member: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         origin_url: Option<String>,

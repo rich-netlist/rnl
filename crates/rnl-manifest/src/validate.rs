@@ -40,18 +40,28 @@ pub struct ParseOptions {
     pub allow_loopback_http: bool,
     /// True when reading a Format 1 manifest from inside a project ZIP archive.
     pub archive: bool,
+    /// Host-assigned archive slot. Independent archives can have identical member names.
+    pub archive_id: usize,
     pub format1_limits: Format1Limits,
     pub format2_limits: Format2Limits,
     pub format3_limits: Format3Limits,
 }
 
 impl ParseOptions {
+    pub(crate) fn anchor(&self, logical_path: &str, source: &FileSourceSpec) -> Result<PhysicalSource, ManifestError> {
+        let mut anchored = anchor_file_source(logical_path, source, &self.base, self.trust, self.allow_loopback_http)?;
+        if let PhysicalSource::Archive { archive_id, .. } = &mut anchored {
+            *archive_id = self.archive_id;
+        }
+        Ok(anchored)
+    }
     pub fn local_user(dir: impl Into<String>) -> Self {
         Self {
             trust: TrustOrigin::LocalUser,
             base: BaseAnchor::LocalDir { dir: dir.into() },
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -68,6 +78,7 @@ impl ParseOptions {
             base: BaseAnchor::RemoteUrl { url: url.into() },
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -80,6 +91,7 @@ impl ParseOptions {
             base: BaseAnchor::Archive,
             allow_loopback_http: false,
             archive: true,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -92,6 +104,7 @@ impl ParseOptions {
             base: BaseAnchor::Inline,
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -104,6 +117,7 @@ impl ParseOptions {
             base: BaseAnchor::Inline,
             allow_loopback_http: false,
             archive: false,
+            archive_id: 0,
             format1_limits: Format1Limits::default(),
             format2_limits: Format2Limits::default(),
             format3_limits: Format3Limits::default(),
@@ -290,8 +304,8 @@ pub fn validate_manifest(manifest: &Manifest, limits: Format3Limits) -> Result<(
     let mut total_redirects = manifest.redirects.rule_count();
     for (path, entry) in manifest.files.iter() {
         total_redirects += entry.redirects.rule_count();
-        if let Some(PhysicalSource::Archive { member, .. }) = &entry.anchored_source {
-            if !archive_members.insert(member.as_str()) {
+        if let Some(PhysicalSource::Archive { archive_id, member, .. }) = &entry.anchored_source {
+            if !archive_members.insert((*archive_id, member.as_str())) {
                 return Err(ManifestError::schema(format!("The manifest names archive member {member:?} twice."))
                     .with_file(path));
             }
@@ -451,8 +465,7 @@ pub(crate) fn parse_file_entry(
     })?;
 
     let source = parse_file_source_spec(logical_path, obj, options)?;
-    let anchored_source =
-        Some(anchor_file_source(logical_path, &source, &options.base, options.trust, options.allow_loopback_http)?);
+    let anchored_source = Some(options.anchor(logical_path, &source)?);
 
     let sha256 = match obj.get("sha256") {
         None => None,
@@ -616,7 +629,7 @@ pub fn anchor_file_source(
                 ))
                 .with_file(logical_path));
             }
-            Ok(PhysicalSource::Archive { member: member.clone(), origin_url: origin_url.clone() })
+            Ok(PhysicalSource::Archive { archive_id: 0, member: member.clone(), origin_url: origin_url.clone() })
         }
         FileSourceSpec::Src { value } => {
             if has_scheme_or_drive(value) {
@@ -663,7 +676,7 @@ pub fn anchor_file_source(
                         &format!("The archive src of {logical_path:?}"),
                         true,
                     )?;
-                    Ok(PhysicalSource::Archive { member: clean, origin_url: None })
+                    Ok(PhysicalSource::Archive { archive_id: 0, member: clean, origin_url: None })
                 }
                 BaseAnchor::Inline => Err(ManifestError::trust(format!(
                     "Inline manifest cannot resolve relative src {value:?} for {logical_path:?} without a base."
@@ -693,7 +706,9 @@ pub fn anchor_file_source(
                     .map_err(|e| e.with_file(logical_path))?;
                 Ok(PhysicalSource::Remote { url: resolved })
             }
-            BaseAnchor::Archive => Ok(PhysicalSource::Archive { member: logical_path.to_string(), origin_url: None }),
+            BaseAnchor::Archive => {
+                Ok(PhysicalSource::Archive { archive_id: 0, member: logical_path.to_string(), origin_url: None })
+            }
             BaseAnchor::Inline => Err(ManifestError::schema(format!(
                 "File {logical_path:?} in an inline manifest must specify \"text\" or an \"https://\" \"src\"."
             ))

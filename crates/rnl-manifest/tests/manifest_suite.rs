@@ -139,6 +139,7 @@ fn format1_archive_preserves_escaped_members_and_offline_trust() {
     assert_eq!(
         parsed.files.get("gain%20.inc").unwrap().anchored_source,
         Some(PhysicalSource::Archive {
+            archive_id: 0,
             member: "gain%2520.inc".to_string(),
             origin_url: Some("https://example.org/gain.inc".to_string()),
         })

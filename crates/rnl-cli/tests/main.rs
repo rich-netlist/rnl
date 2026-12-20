@@ -120,6 +120,7 @@ mod junction_trial_cause04;
 mod large_level_budget04;
 mod layer_diagnostics04;
 mod local_bindings04;
+mod manifest_cli;
 mod markup_diagnostic_locations04;
 mod markup_limit04;
 mod math_markup;

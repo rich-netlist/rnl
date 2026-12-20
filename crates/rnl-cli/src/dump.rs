@@ -160,9 +160,11 @@ pub fn file_in(
     dialect: Option<&str>,
     formats: &BTreeMap<String, String>,
     provider: &dyn Provider,
+    options: &Options,
     given: &str,
 ) -> Result<String, String> {
-    let doc = rnl_view::read_host_with(&entry.to_string_lossy(), dialect, formats, provider, &mut Sink::new())?;
+    let doc =
+        rnl_view::read_host_context(&entry.to_string_lossy(), dialect, formats, provider, options, &mut Sink::new())?;
     let names = per_file::files(&doc);
     let entry_dir = dirname(&normalize(&entry.to_string_lossy().replace('\\', "/")));
     let wanted = normalize(&given.replace('\\', "/"));

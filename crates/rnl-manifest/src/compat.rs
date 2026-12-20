@@ -155,7 +155,7 @@ pub fn parse_format1_value(obj: &Map<String, Value>, options: &ParseOptions) -> 
             let m = effective_member.to_string();
             (
                 FileSourceSpec::Member { member: m.clone(), origin_url: url.clone() },
-                Some(PhysicalSource::Archive { member: m, origin_url: url }),
+                Some(PhysicalSource::Archive { archive_id: options.archive_id, member: m, origin_url: url }),
             )
         } else {
             let resolved_url = match url {

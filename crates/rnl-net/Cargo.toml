@@ -1,0 +1,17 @@
+[package]
+name = "rnl-net"
+description = "Controlled HTTPS resource fetcher for native RNL tools (default-off, SSRF-protected, no automatic redirects)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rnl-manifest.workspace = true
+rnl-runtime.workspace = true
+serde.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"

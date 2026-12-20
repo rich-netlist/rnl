@@ -13,7 +13,7 @@ on:
         default: ""
   # A change to the release notes alone builds nothing: a release checks its notes before it builds.
   pull_request:
-    paths: ["Cargo.*", "crates/**", "bindings/runtime-wasm/**", "bindings/solver-wasm/**", "packages/runtime/**", "scripts/release.py", "scripts/test_release.py", "LICENSE*", "LICENSES/**", "apps/desktop/Cargo.toml", "apps/desktop/tauri.conf.json", "apps/local/Cargo.toml", "apps/local/Cargo.lock", ".github/workflows/core-release.yml", ".github/workflows/publish-runtime.yml"]
+    paths: ["Cargo.*", "crates/**", "bindings/runtime-wasm/**", "bindings/solver-wasm/**", "packages/runtime/**", "scripts/release.py", "scripts/test_release.py", "scripts/verify_cli_release.py", "LICENSE*", "LICENSES/**", "apps/desktop/Cargo.toml", "apps/desktop/tauri.conf.json", "apps/local/Cargo.toml", "apps/local/Cargo.lock", ".github/workflows/core-release.yml", ".github/workflows/publish-runtime.yml"]
 # A newer push to the same pull request cancels this run. A run on main or on a tag, and a manual,
 # scheduled or called run, has a group of its own, so it is never cancelled or held back.
 concurrency:
@@ -108,6 +108,8 @@ jobs:
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: python scripts/release.py smoke --exe extracted/${{ matrix.exe }} --version "$VERSION" --commit "$(git rev-parse --short HEAD)"
+      - name: Measure the CLI and check HTTPS with a temporary local CA
+        run: python scripts/verify_cli_release.py extracted/${{ matrix.exe }} assets
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-cli-${{ matrix.target }}

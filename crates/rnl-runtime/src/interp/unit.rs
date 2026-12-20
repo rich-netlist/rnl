@@ -2823,7 +2823,8 @@ impl Interp<'_> {
         }
         let mut cand: Option<(String, String, String, PackageOrigin)> = None;
         if let Some(path) = &decl.path {
-            let target = join(&base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec))), path);
+            let dir = base.unwrap_or_else(|| self.file_dir(self.text_unit(decl.unit, decl.rec)));
+            let target = self.provider.relative_path(&from, &dir, path).unwrap_or_else(|| join(&dir, path));
             let mut reason = format!("path={path:?} for {kind} {} cannot be read", decl.name);
             if let Some(header) = self.path_header(&target) {
                 if let Some((n, v)) = header {

@@ -2,16 +2,15 @@
 //! and `preview`, their part of the usage, and the options only they take. `--level`, `-o` and
 //! `--encoding` are shared with other commands and stay with them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rnl_files::FsProvider;
 use rnl_runtime::diag::codes;
 use rnl_runtime::Options;
 use rnl_solve::solve::{SolveOptions, Target, WallClock};
 use rnl_solver::SolverOptions;
 
-use crate::{needs, Args, Said};
+use crate::{map_input_err, needs, Args, OpenedInput, Said};
 
 struct ProgressClock<'a> {
     inner: &'a dyn rnl_solver::Clock,
@@ -297,7 +296,7 @@ fn configured(args: &Args) -> Result<SolverOptions, Said> {
     Ok(options)
 }
 
-pub(crate) fn problem(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said> {
+pub(crate) fn problem(args: &Args, input: &OpenedInput<'_>) -> Result<ExitCode, Said> {
     // the options as the solver's canonical text writes them, so that the hash is the one
     // `rnl solve` writes with the same options
     let solver = configured(args)?;
@@ -309,16 +308,21 @@ pub(crate) fn problem(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
             .filter(|s| !rnl_solver::is_run_setting(&s.key))
             .cloned()
             .collect(),
-        std: args.std,
-        include_std: args.include_std,
+        std: input.std,
+        include_std: input.include_std,
         std_version: args.std_version.clone(),
+        bindings: input.bindings.clone(),
+        leaves: input.leaves.clone(),
         ..Options::solver()
     };
-    let (file, dialect) = (args.file.to_string_lossy(), args.dialect.as_deref());
+    let (file, dialect) = (input.entry.as_str(), input.dialect.as_deref());
     let (r, previous) = if args.solver.previous {
-        rnl_view::read_previous_with(&file, dialect, &args.formats, provider, &options)?
+        map_input_err(rnl_view::read_previous_with(file, dialect, &input.formats, input.provider(), &options), input)?
     } else {
-        (rnl_solve::interpret_file_with(&args.file, dialect, &args.formats, provider, &options)?, Vec::new())
+        (
+            map_input_err(rnl_view::interpret_with(file, dialect, &input.formats, input.provider(), &options), input)?,
+            Vec::new(),
+        )
     };
     if args.solver.solver_input {
         let diagnostics = r.diagnostics();
@@ -369,11 +373,19 @@ pub(crate) fn problem(args: &Args, provider: &FsProvider) -> Result<ExitCode, Sa
 
 /// `--file` of `solve` and `preview`: the name in the document of the file that the level is
 /// written in. In a request, the file is named as the document names it, and taken as it is.
-fn level_file(args: &Args, provider: &dyn rnl_runtime::source::Provider) -> Result<Option<String>, Said> {
+fn level_file(args: &Args, input: &OpenedInput<'_>) -> Result<Option<String>, Said> {
     match &args.only_file {
-        Some(given) if !args.request => {
-            Ok(Some(rnl_cli::dump::file_in(&args.file, args.dialect.as_deref(), &args.formats, provider, given)?))
-        }
+        Some(given) if !args.request => Ok(Some(map_input_err(
+            rnl_cli::dump::file_in(
+                Path::new(&input.entry),
+                input.dialect.as_deref(),
+                &input.formats,
+                input.provider(),
+                &crate::options_in(args, input),
+                given,
+            ),
+            input,
+        )?)),
         given => Ok(given.clone()),
     }
 }
@@ -383,18 +395,32 @@ fn level_file(args: &Args, provider: &dyn rnl_runtime::source::Provider) -> Resu
 /// by their paths (`files`), which a viewer draws the preview again from. With `--request`, FILE is a
 /// solve request and the files are its own, read as every viewer reads them, none from disk; `files`
 /// names them by the request's paths.
-pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<ExitCode, Said> {
-    let solver = configured(args)?;
+pub(crate) fn preflight_failure(args: &Args, started: std::time::Instant, said: &Said) {
+    if args.solver.progress_json {
+        use rnl_solve::progress::Event;
+        for event in [
+            Event::Error { message: said.to_string() },
+            Event::Done { seconds: started.elapsed().as_secs_f64(), exit: Some(2), written: None },
+        ] {
+            eprintln!("{}", event.line());
+        }
+    }
+}
+
+pub(crate) fn preview(args: &Args, input: &OpenedInput<'_>) -> Result<ExitCode, Said> {
+    let started = std::time::Instant::now();
+    let preflight = |said: &Said| preflight_failure(args, started, said);
+    let solver = configured(args).inspect_err(preflight)?;
     let provider = input.provider();
     let file = match &input.request_file {
         Some(file) => Some(file.clone()),
-        None => level_file(args, provider)?,
+        None => level_file(args, input).inspect_err(preflight)?,
     };
     let options = SolveOptions {
         dialect: input.dialect.clone(),
         formats: input.formats.clone(),
-        std: args.std,
-        include_std: args.include_std,
+        std: input.std,
+        include_std: input.include_std,
         level: args.level.clone(),
         file,
         solver,
@@ -405,13 +431,13 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
         whole_readings: false,
         check_whole: false,
     };
-    let entry = if args.request { input.entry.clone() } else { rnl_files::path_str(&args.file) };
+    let entry = if args.request || input.is_manifest() { input.entry.clone() } else { rnl_files::path_str(&args.file) };
     let asked = &input.asked;
     if !args.solver.progress_json {
         let shown = if args.solver.respace {
-            rnl_solve::preview::respace(&entry, provider, &options, &WallClock::new(), &|_| true)?
+            map_input_err(rnl_solve::preview::respace(&entry, provider, &options, &WallClock::new(), &|_| true), input)?
         } else {
-            rnl_solve::preview::preview(&entry, provider, &options, &WallClock::new(), &|_| true)?
+            map_input_err(rnl_solve::preview::preview(&entry, provider, &options, &WallClock::new(), &|_| true), input)?
         };
         let out = serde_json::json!({ "document": shown.shown(), "report": shown.report, "files": shown.copy.written_by(asked) });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
@@ -419,7 +445,6 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
     }
     // with --progress=json, as for solve, the events go on the standard error and the run ends with `done`,
     // after `error` when it fails
-    let started = std::time::Instant::now();
     let emit = |e: rnl_solve::progress::Event| eprintln!("{}", e.line());
     let done = |exit| rnl_solve::progress::Event::Done {
         seconds: started.elapsed().as_secs_f64(),
@@ -435,17 +460,17 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
     } else {
         rnl_solve::preview::preview_progress(&entry, provider, &options, &WallClock::new(), &events)
     };
-    match shown {
+    match map_input_err(shown, input) {
         Ok(shown) => {
             let out = serde_json::json!({ "document": shown.shown(), "report": shown.report, "files": shown.copy.written_by(asked) });
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
             emit(done(0));
             Ok(ExitCode::SUCCESS)
         }
-        Err(message) => {
-            emit(rnl_solve::progress::Event::Error { message: message.clone() });
+        Err(said) => {
+            emit(rnl_solve::progress::Event::Error { message: said.to_string() });
             emit(done(2));
-            Err(message.into())
+            Err(said)
         }
     }
 }
@@ -457,7 +482,7 @@ pub(crate) fn preview(args: &Args, input: &crate::OpenedInput<'_>) -> Result<Exi
 /// written.
 /// `rnl solve --check`: the solver's settings of each level of FILE, or of the command line alone,
 /// with where each comes from; nothing solved or written. Exits with 1 when a level has an error.
-fn check(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said> {
+fn check(args: &Args, input: &OpenedInput<'_>) -> Result<ExitCode, Said> {
     use rnl_solve::solve::ToolSettings;
     let tool: Vec<_> = args
         .solver
@@ -466,22 +491,31 @@ fn check(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said> {
         .map(|(old, text)| if *old { ToolSettings::Options(text.clone()) } else { ToolSettings::Config(text.clone()) })
         .collect();
     let options = SolveOptions {
-        dialect: args.dialect.clone(),
-        formats: args.formats.clone(),
-        std: args.std,
-        include_std: args.include_std,
+        dialect: input.dialect.clone(),
+        formats: input.formats.clone(),
+        std: input.std,
+        include_std: input.include_std,
         level: args.level.clone(),
-        file: level_file(args, provider)?,
+        file: level_file(args, input)?,
+        bindings: input.bindings.clone(),
+        leaves: input.leaves.clone(),
         ..SolveOptions::default()
     };
-    let file = (!args.file.as_os_str().is_empty()).then_some(args.file.as_path());
-    let checked = rnl_solve::solve::check_settings(file, provider, &options, &tool).map_err(|e| {
-        if e.starts_with("no drawing level is titled") {
-            Said::new(codes::SOLVE_NO_LEVEL_TITLED, e)
-        } else {
-            Said::from(e)
-        }
-    })?;
+    let entry_path = (!input.entry.is_empty()).then(|| PathBuf::from(&input.entry));
+    let checked =
+        rnl_solve::solve::check_settings(entry_path.as_deref(), input.provider(), &options, &tool).map_err(|e| {
+            if let Some(fatal) = input.fatal_error() {
+                return fatal;
+            }
+            if e.starts_with("no drawing level is titled") {
+                Said::new(codes::SOLVE_NO_LEVEL_TITLED, e)
+            } else {
+                Said::from(e)
+            }
+        })?;
+    if let Some(fatal) = input.fatal_error() {
+        return Err(fatal);
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&checked).unwrap());
     } else {
@@ -492,12 +526,13 @@ fn check(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said> {
     Ok(if checked.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
-pub(crate) fn solve(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said> {
+pub(crate) fn solve(args: &Args, input: &OpenedInput<'_>) -> Result<ExitCode, Said> {
     if args.solver.check {
-        return check(args, provider);
+        let started = std::time::Instant::now();
+        return check(args, input).inspect_err(|said| preflight_failure(args, started, said));
     }
     if !args.solver.progress_json {
-        return solve_with(args, provider).map(|(code, _, _)| code);
+        return solve_with(args, input).map(|(code, _, _)| code);
     }
     // with --progress=json, every run ends with `done`, after `error` when it fails
     let started = std::time::Instant::now();
@@ -507,7 +542,7 @@ pub(crate) fn solve(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said
         exit: Some(exit),
         written,
     };
-    match solve_with(args, provider) {
+    match solve_with(args, input) {
         Ok((code, exit, written)) => {
             emit(done(exit, Some(written)));
             Ok(code)
@@ -521,7 +556,7 @@ pub(crate) fn solve(args: &Args, provider: &FsProvider) -> Result<ExitCode, Said
 }
 
 /// [`solve`]: the exit code, as a number too, and how many files were written.
-fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize), Said> {
+fn solve_with(args: &Args, input: &OpenedInput<'_>) -> Result<(ExitCode, u8, usize), Said> {
     let target = match (&args.out, args.solver.in_place) {
         (Some(_), true) => {
             let text = "solve writes under -o DIR or --in-place, not both";
@@ -534,30 +569,44 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
             return Err(Said::new(codes::CLI_SOLVE_TARGET_MISSING, text));
         }
     };
+    if matches!(target, Target::InPlace) {
+        if let Some(mp) = input.manifest_provider() {
+            mp.check_in_place_entry(&input.entry)?;
+        }
+    }
     let solver = configured(args)?;
     // the groups of the facts of priority low are sought only for their hints (8.5, 7.6)
     let solver = SolverOptions { hints_for_low: args.solver.report, ..solver };
+    let provider = input.provider();
     let options = SolveOptions {
-        dialect: args.dialect.clone(),
-        formats: args.formats.clone(),
-        std: args.std,
-        include_std: args.include_std,
+        dialect: input.dialect.clone(),
+        formats: input.formats.clone(),
+        std: input.std,
+        include_std: input.include_std,
         level: args.level.clone(),
-        file: level_file(args, provider)?,
+        file: level_file(args, input)?,
         solver,
         total_seconds: args.solver.timeall,
         junction_work: args.solver.junction_work,
-        bindings: Vec::new(),
-        leaves: Vec::new(),
+        bindings: input.bindings.clone(),
+        leaves: input.leaves.clone(),
         whole_readings: false,
         check_whole: false,
     };
+    let entry_path = PathBuf::from(&input.entry);
+    let profile_input_path = input
+        .manifest_provider()
+        .and_then(|mp| mp.physical_local_path(&input.entry))
+        .unwrap_or_else(|| entry_path.clone());
     let profile_clock = args
         .solver
         .profile
         .as_ref()
         .map(|path| {
-            if std::fs::canonicalize(path).ok().zip(std::fs::canonicalize(&args.file).ok()).is_some_and(|(a, b)| a == b)
+            if std::fs::canonicalize(path)
+                .ok()
+                .zip(std::fs::canonicalize(&profile_input_path).ok())
+                .is_some_and(|(a, b)| a == b)
             {
                 return Err(Said::new(codes::CLI_PROFILE_SAME_AS_INPUT, "--profile must differ from the input file"));
             }
@@ -573,13 +622,13 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
     };
     let result = if args.solver.respace {
         // the events are written only with --progress=json; the solve goes on either way
-        rnl_solve::respace::respace_progress(&args.file, provider, &options, &observed, &|e| {
+        rnl_solve::respace::respace_progress(&entry_path, provider, &options, &observed, &|e| {
             !args.solver.progress_json || events(e)
         })
     } else if args.solver.progress_json {
         let external = args.solver.external.as_ref();
         rnl_solve::progress::solve_progress_using(
-            &args.file,
+            &entry_path,
             provider,
             &options,
             &observed,
@@ -600,7 +649,7 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
             },
         )
     } else if let Some(program) = &args.solver.external {
-        rnl_solve::solve::solve_using(&args.file, provider, &options, &|_| true, &|problem, options| {
+        rnl_solve::solve::solve_using(&entry_path, provider, &options, &|_| true, &|problem, options| {
             rnl_solve::external_solver::solve(
                 program,
                 &args.solver.external_args,
@@ -610,14 +659,18 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
             )
         })
     } else {
-        rnl_solve::solve::solve_with_clock(&args.file, provider, &options, &observed)
+        rnl_solve::solve::solve_with_clock(&entry_path, provider, &options, &observed)
     };
     if let Some(clock) = &profile_clock {
         clock.finish(result.is_ok())?;
     }
-    let run = result?;
+    let run = map_input_err(result, input)?;
     // nothing is written when a file has no place to go
-    let output_paths = rnl_solve::solve::all_destinations(&run, &target)?;
+    let plan = input.manifest_provider().map(|mp| mp.plan(&run, &target, args.solver.with_comments)).transpose()?;
+    let output_paths = match &plan {
+        Some(plan) => plan.destinations(),
+        None => rnl_solve::solve::all_destinations(&run, &target)?,
+    };
     if let Some(profile) = &args.solver.profile {
         let profile = std::fs::canonicalize(profile)
             .map_err(|e| Said::new(codes::CLI_PROFILE_PATH_UNRESOLVED, format!("cannot resolve profile path: {e}")))?;
@@ -637,8 +690,15 @@ fn solve_with(args: &Args, provider: &FsProvider) -> Result<(ExitCode, u8, usize
     for line in rnl_solve::solve::lines(&run, args.solver.report) {
         println!("{line}");
     }
-    let mut writing = rnl_solve::solve::write_with_encoding(&run, &target, args.encoding);
-    if args.solver.with_comments && writing.error.is_none() && !run.files.is_empty() {
+    let mut writing = match input.manifest_provider() {
+        Some(mp) => mp.write_solve(&run, plan.expect("manifest plan"), args.encoding)?,
+        None => rnl_solve::solve::write_with_encoding(&run, &target, args.encoding),
+    };
+    if input.manifest_provider().is_none()
+        && args.solver.with_comments
+        && writing.error.is_none()
+        && !run.files.is_empty()
+    {
         if let Target::Dir(dir) = &target {
             match copy_sibling_comments(&run, dir, &writing.written, &writing.copied) {
                 Ok(extra) => writing.copied.extend(extra),
@@ -783,7 +843,7 @@ fn copy_sibling_comments(
 
 /// Confirm that `candidate` includes `source` beside itself when parsed alone (matching the
 /// viewers' companion `.comment.rnl` rule).
-fn comment_file_confirms(candidate: &std::path::Path, source: &std::path::Path) -> bool {
+pub(crate) fn comment_file_confirms(candidate: &std::path::Path, source: &std::path::Path) -> bool {
     let (Some(dir), Some(name)) = (candidate.parent(), candidate.file_name().and_then(|n| n.to_str())) else {
         return false;
     };

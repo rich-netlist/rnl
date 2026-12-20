@@ -767,6 +767,14 @@ fn provider_forwarding_chain_preserves_all_contextual_methods() {
             self.calls.borrow_mut().insert("base_dir");
             (from == "/v/top.sp").then(|| "/real".into())
         }
+        fn allows_reference(&self, _from: &str, _to: &str) -> bool {
+            self.calls.borrow_mut().insert("allows_reference");
+            true
+        }
+        fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+            self.calls.borrow_mut().insert("relative_path");
+            (from == "/v/top.sp" && base == "/real" && target == "rel.sp").then(|| "/other/rel.sp".into())
+        }
         fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
             self.calls.borrow_mut().insert("redirect_include");
             if from == "/v/top.sp" && target == "old.sp" && section == Some("tt") {
@@ -801,7 +809,7 @@ fn provider_forwarding_chain_preserves_all_contextual_methods() {
                  .end\n",
             )
             .with("/real/new.sp", ".lib ss\n.subckt from_ss a b\n.ends\n.endl ss\n")
-            .with("/real/rel.sp", ".subckt from_rel a b\n.ends\n")
+            .with("/other/rel.sp", ".subckt from_rel a b\n.ends\n")
             .with("/inc/bare.sp", ".subckt from_bare a b\n.ends\n")
             .with("/pkg/my_pkg.rnl", &sym_pkg("my-pkg", "s1", &[("p", -1.0)], "S1"))
             .with("/pkg/other.rnl", &sym_pkg("other-pkg", "s2", &[("p", -1.0)], "S2")),
@@ -821,10 +829,49 @@ fn provider_forwarding_chain_preserves_all_contextual_methods() {
         .expect("build_file_cached");
     assert!(fr.document.diagnostics.iter().all(|d| d.severity != "error"), "{:?}", fr.document.diagnostics);
 
+    assert!(lib_provider.allows_reference("/v/top.sp", "/other/rel.sp"));
     let calls = spy.calls.borrow();
-    for expected in
-        ["base_dir", "redirect_include", "include_candidates_from", "redirect_package", "package_candidates_from"]
-    {
+    for expected in [
+        "base_dir",
+        "relative_path",
+        "allows_reference",
+        "redirect_include",
+        "include_candidates_from",
+        "redirect_package",
+        "package_candidates_from",
+    ] {
         assert!(calls.contains(expected), "Provider method `{expected}` was lost in wrapper chain: {:?}", *calls);
     }
+}
+
+#[test]
+fn include_and_package_paths_search_file_pool_scope_then_global() {
+    let mut ctx = BuildContext {
+        pool: vec!["/pool/part.sp".into(), "/pool/pdk.rnl".into()],
+        file_paths: BTreeMap::from([("/top.sp".into(), vec![RequestPathEntry::new("/file")])]),
+        scope_paths: vec![RequestPathEntry::new("/scope")],
+        search_paths: vec!["/global".into()],
+        package_dirs: vec!["/global".into()],
+        ..Default::default()
+    };
+    let paths = |name: &str| ["file", "pool", "scope", "global"].map(|d| format!("/{d}/{name}"));
+    for p in paths("part.sp").into_iter().chain(paths("pdk.rnl")) {
+        ctx.files.insert(p, String::new());
+    }
+    let files = ctx.open(&BTreeMap::new());
+    assert_eq!(files.include_candidates_from("/top.sp", "part.sp"), paths("part.sp"));
+    assert_eq!(files.package_candidates_from("/top.sp", "pdk"), paths("pdk.rnl"));
+}
+
+#[test]
+fn relative_implicit_includes_prefer_the_entry_directory() {
+    use rnl_runtime::source::MemoryProvider;
+    let files = MemoryProvider::new()
+        .with("adc/top.sp", "* top\n.end\n")
+        .with("adc/cell.sp", ".subckt relative a b\n.ends\n")
+        .with("cell.sp", ".subckt other a b\n.ends\n");
+    let mut sink = rnl_runtime::diag::Sink::new();
+    let doc = rnl_host_spice::read_with_includes("adc/top.sp", &files, &mut sink, &["cell.sp".into()]).unwrap();
+    assert!(doc.levels.iter().any(|l| l.path == "adc/cell.sp"));
+    assert!(!doc.levels.iter().any(|l| l.path == "cell.sp"));
 }

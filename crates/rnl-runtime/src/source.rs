@@ -100,6 +100,17 @@ pub trait Provider {
     fn base_dir(&self, _from: &str) -> Option<String> {
         None
     }
+    /// May this source use an already named file (a bound unit, symbol or
+    /// explicit package)? A host combining separate trust domains can veto it.
+    fn allows_reference(&self, _from: &str, _to: &str) -> bool {
+        true
+    }
+
+    /// Resolve an explicitly relative include or package path in its owner's namespace.
+    /// None retains normal path joining. A host may return a private, unreadable path to deny access.
+    fn relative_path(&self, _from: &str, _base: &str, _target: &str) -> Option<String> {
+        None
+    }
 
     /// Optional single-hop redirection for an explicit include/lib directive in `from`.
     /// Applied before path-separator checks and relative directory lookup.
@@ -178,6 +189,12 @@ impl Provider for FilePool<'_> {
     fn base_dir(&self, from: &str) -> Option<String> {
         self.files.base_dir(from)
     }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.files.allows_reference(from, to)
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.files.relative_path(from, base, target)
+    }
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
         self.files.redirect_include(from, target, section)
     }
@@ -248,7 +265,7 @@ pub fn resolve_include_with_context(
         return ResolvedInclude { path, section: eff_section, text, redirected: true };
     }
     let base = provider.base_dir(from).unwrap_or_else(|| dirname(from));
-    let relative = join(&base, target);
+    let relative = provider.relative_path(from, &base, target).unwrap_or_else(|| join(&base, target));
     let eff_section = section.map(String::from);
     if target.contains(['/', '\\', ':']) {
         return ResolvedInclude { path: relative, section: eff_section, text: None, redirected: false };
@@ -406,6 +423,12 @@ impl Provider for Layered<'_> {
 
     fn base_dir(&self, from: &str) -> Option<String> {
         self.layers.iter().find_map(|p| p.base_dir(from))
+    }
+    fn allows_reference(&self, from: &str, to: &str) -> bool {
+        self.layers.iter().all(|l| l.allows_reference(from, to))
+    }
+    fn relative_path(&self, from: &str, base: &str, target: &str) -> Option<String> {
+        self.layers.iter().find_map(|layer| layer.relative_path(from, base, target))
     }
 
     fn redirect_include(&self, from: &str, target: &str, section: Option<&str>) -> Option<RedirectedInclude> {
