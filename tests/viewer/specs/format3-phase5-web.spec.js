@@ -2008,3 +2008,160 @@ test("JSON editor guards unlisted relative dirty deps, Session merge confirms be
   expect(winOverride.redirects?.["D:/work/top.sp"]?.["dep2.inc"]?.to).toBe("D:/other/dep2.inc");
   expect(winOverride.injectedMDep).toContain("77k");
 });
+
+test("JSON editor blocks rebinding nested unlisted dirty dependency and preserves draft (P0-B)", async ({ page }) => {
+  await openWeb(page);
+
+  const setup = await page.evaluate(async () => {
+    const { parseManifestViaRust, openMountEntry } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+    const { currentSource } = await import("./open.js");
+    const { setText, isDirty, textOf } = await import("./edits.js");
+
+    const disk = {
+      "/disk/lib/top.sp": '* Top\n.include "amp.inc"\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n',
+      "/disk/lib/amp.inc": '* Amp v1\n.include "helper.inc"\nRa a 0 2k\n',
+      "/disk/lib/helper.inc": "* Nested unlisted helper v1\nRh a 0 11k\n",
+      "/disk/lib/v2/amp.inc": '* Amp v2\n.include "helper.inc"\nRa a 0 3k\n',
+      "/disk/lib/v2/helper.inc": "* Nested unlisted helper v2\nRh a 0 99k\n",
+    };
+    const raw = JSON.stringify({
+      format: 3,
+      kind: "library",
+      id: "nested-unlisted-guard",
+      name: "Nested Unlisted Guard Lib",
+      entries: ["top.sp"],
+      files: {
+        "top.sp": {},
+        "amp.inc": {},
+      },
+    }, null, 2);
+    const parsed = await parseManifestViaRust({ input: raw, origin: "local", base: "/disk/lib" });
+    const m = mountStore.mountLibrary({
+      manifest: parsed,
+      rawJson: raw,
+      origin: "local",
+      base: "/disk/lib",
+      sourceFor: (p) => ({
+        path: p,
+        name: p.split("/").pop(),
+        async open() { return { path: p, text: disk[p] }; },
+        async read(q) { return disk[q] ?? null; },
+      }),
+    });
+    await openMountEntry(m.mountId, "top.sp");
+    window.__nestedOrigMount = m;
+    window.__nestedOrigSource = currentSource();
+    const helperFile = window.viewer.doc.files.find((f) => f.path.endsWith("helper.inc"));
+    // Edit ONLY the nested unlisted `helper.inc`; keep `top.sp` and `amp.inc` clean!
+    setText(helperFile.path, "* Edited nested helper draft\nRh a 0 77k\n");
+    return {
+      mountId: m.mountId,
+      helperPath: helperFile.path,
+      helperOrigHas11k: helperFile.text.includes("11k"),
+      helperDirty: isDirty(helperFile.path),
+      topDirty: isDirty(window.viewer.doc.files[0].path),
+      draft: textOf(helperFile.path),
+    };
+  });
+  expect(setup.helperOrigHas11k).toBe(true);
+  expect(setup.helperDirty).toBe(true);
+  expect(setup.topDirty).toBe(false);
+  expect(setup.draft).toContain("77k");
+
+  // Rebind `amp.inc` to `v2/amp.inc` in Manifest JSON editor -> must reject before openSource & keep draft!
+  await page.locator("#tab-files").click();
+  await page.locator(".lib-mounted", { hasText: "Nested Unlisted Guard Lib" }).locator(".lib-more-btn").click();
+  await page.locator('.lib-action-menu [data-action="edit-manifest-json"]').click();
+  const dlg = page.locator("dialog.dialog[open]");
+  await expect(dlg).toBeVisible();
+  await dlg.locator("textarea.manifest-json-input").fill(JSON.stringify({
+    format: 3,
+    kind: "library",
+    id: "nested-unlisted-guard",
+    name: "Nested Unlisted Guard Lib",
+    entries: ["top.sp"],
+    files: {
+      "top.sp": {},
+      "amp.inc": { src: "v2/amp.inc" },
+    },
+  }, null, 2));
+  await dlg.getByRole("button", { name: "Validate & Apply" }).click();
+
+  const errBanner = dlg.locator(".manifest-json-error");
+  await expect(errBanner).toBeVisible();
+  await expect(errBanner).toContainText("helper.inc");
+  await expect(errBanner).toContainText("unsaved edits");
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(dlg).toHaveCount(0);
+
+  const after = await page.evaluate(async ({ mountId, helperPath }) => {
+    const { mountStore } = await import("./library-mounts.js");
+    const { currentSource } = await import("./open.js");
+    const { isDirty, textOf } = await import("./edits.js");
+    const curMount = mountStore.getMount(mountId);
+    return {
+      sameMountRef: curMount === window.__nestedOrigMount,
+      sameSourceRef: currentSource() === window.__nestedOrigSource,
+      ampAnchored: curMount.manifest.files["amp.inc"]?.anchored_source?.path,
+      helperDirty: isDirty(helperPath),
+      draft: textOf(helperPath),
+    };
+  }, { mountId: setup.mountId, helperPath: setup.helperPath });
+  expect(after.sameMountRef).toBe(true);
+  expect(after.sameSourceRef).toBe(true);
+  expect(after.ampAnchored).toBe("/disk/lib/amp.inc");
+  expect(after.helperDirty).toBe(true);
+  expect(after.draft).toContain("77k");
+});
+
+test("Companion comment files resolve beside netlist physical parent directory even when entry declares baseDir (P1-C)", async ({ page }) => {
+  await openWeb(page);
+
+  const mapped = await page.evaluate(async () => {
+    const { parseManifestViaRust, createMountSource } = await import("./manifest-engine.js");
+    const { mountStore } = await import("./library-mounts.js");
+
+    const disk = {
+      "/proj/top.sp": "* Top with baseDir\nR1 a 0 1k\n* @RNL { #R1 @PLACE(0, 0) }\n.end\n",
+      "/proj/models/dep.inc": "* Model dep\nRd a 0 5k\n",
+    };
+    const parsed = await parseManifestViaRust({
+      input: JSON.stringify({
+        format: 3,
+        kind: "library",
+        id: "basedir-comment-lib",
+        entries: ["top.sp"],
+        files: {
+          "top.sp": { baseDir: "models" },
+        },
+      }),
+      origin: "local",
+      base: "/proj",
+    });
+    const m = mountStore.mountLibrary({
+      manifest: parsed,
+      origin: "local",
+      base: "/proj",
+      sourceFor: (p) => ({
+        path: p,
+        name: p.split("/").pop(),
+        async open() { return { path: p, text: disk[p] }; },
+        async read(q) { return disk[q] ?? null; },
+      }),
+    });
+    const src = await createMountSource(m.mountId, "top.sp");
+    return {
+      baseDir: parsed.files["top.sp"]?.base_dir,
+      anchoredPath: parsed.files["top.sp"]?.anchored_source?.path,
+      commentPath: src.physicalPathOf(`/${m.mountId}/top.sp.comment.rnl`),
+      labeledCommentPath: src.physicalPathOf(`/${m.mountId}/top.sp.review.comment.rnl`),
+      includePath: src.physicalPathOf(`/${m.mountId}/dep.inc`),
+    };
+  });
+
+  expect(mapped.anchoredPath).toBe("/proj/top.sp");
+  expect(mapped.commentPath).toBe("/proj/top.sp.comment.rnl");
+  expect(mapped.labeledCommentPath).toBe("/proj/top.sp.review.comment.rnl");
+  expect(mapped.includePath).toBe("/proj/models/dep.inc");
+});

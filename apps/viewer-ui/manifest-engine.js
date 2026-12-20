@@ -4,10 +4,11 @@
 // and drives mount lifecycle, config 3-part handling, and live rebuilds on overrides/edits/PATH changes.
 
 import { m } from "./i18n.js";
+import { isCommentFile } from "./comment-names.js";
 import { choose, inform } from "./dialog.js";
 import { displayFollows, offerDisplay } from "./display.js";
 import { confirmLeave } from "./editor.js";
-import { changes, dirtyPaths, physicalKeyOfBuffer, unappliedPaths } from "./edits.js";
+import { changes, dirtyByPhysicalKey, dirtyPaths, physicalKeyOfBuffer, unappliedPaths } from "./edits.js";
 import { getOrFetchCachedContent, invalidateCachedContent } from "./file-reading.js";
 import { effectiveRulesVersion } from "./file-results.js";
 import { showLevel, showManifestBar } from "./manifest-bar.js";
@@ -578,7 +579,7 @@ export function resolveMountPhysicalPath(mount, wsRootPath, docFilePath, callerT
       const rootDir = logicalDirname(rootLp);
       if (!rootDir || lp.startsWith(`${rootDir}/`)) {
         const relFromRoot = rootDir ? lp.slice(rootDir.length + 1) : lp;
-        const rootPhysDir = isAbsoluteLocalPath(rootEntry.base_dir)
+        const rootPhysDir = (!isCommentFile(pathBasename(lp)) && isAbsoluteLocalPath(rootEntry.base_dir))
           ? rootEntry.base_dir
           : (rootEntry.anchored_source?.kind === "local" && rootEntry.anchored_source.path
               ? localDirname(rootEntry.anchored_source.path)
@@ -615,6 +616,7 @@ export async function createMountSource(mountId, logicalPath, {
   reload = false,
   globalPaths = null,
   configOverride = null,
+  discoverUnlisted = false,
 } = {}) {
   const mount = mountStore.getMount(mountId);
   if (!mount) throw new Error(`Mount ${mountId} is not available.`);
@@ -657,6 +659,7 @@ export async function createMountSource(mountId, logicalPath, {
   // Native Desktop core runs in Tauri backend without JS `source.read()` callbacks, so preload
   // transitively reachable ordinary `.include` / redirect targets (still excluding unselected candidates).
   const isNativeDesktop = shell.nativeCore === true;
+  const discoverDeps = isNativeDesktop || (discoverUnlisted && allowLocal);
   const loadedTexts = {};
   const unlistedPhysicalPaths = new Map();
   const visited = new Set();
@@ -666,6 +669,9 @@ export async function createMountSource(mountId, logicalPath, {
     const { lp, physicalPath } = queue.shift();
     if (!lp || visited.has(lp)) continue;
     visited.add(lp);
+    if (physicalPath && !Object.hasOwn(mount.manifest?.files || {}, lp)) {
+      unlistedPhysicalPaths.set(lp, physicalPath);
+    }
     try {
       const text = await readMountFileText(mount, lp, {
         reload,
@@ -675,12 +681,15 @@ export async function createMountSource(mountId, logicalPath, {
       });
       if (typeof text === "string") {
         loadedTexts[workspacePathOf(mount, lp)] = text;
-        if (physicalPath && !Object.hasOwn(mount.manifest?.files || {}, lp)) {
-          unlistedPhysicalPaths.set(lp, physicalPath);
-        }
-        if (isNativeDesktop) {
+        if (discoverDeps) {
           for (const dep of discoverDirectDependencies(mount, compiled, lp, text, physicalPath)) {
             if (!visited.has(dep.lp)) queue.push(dep);
+          }
+        } else if (allowLocal) {
+          for (const dep of discoverDirectDependencies(mount, compiled, lp, text, physicalPath)) {
+            if (dep.physicalPath && !unlistedPhysicalPaths.has(dep.lp)) {
+              unlistedPhysicalPaths.set(dep.lp, dep.physicalPath);
+            }
           }
         }
       }
@@ -738,6 +747,13 @@ export async function createMountSource(mountId, logicalPath, {
         if (typeof text === "string") {
           buildContext.files[clean] = text;
           if (fallbackPhysical) unlistedPhysicalPaths.set(lp, fallbackPhysical);
+          if (allowLocal) {
+            for (const dep of discoverDirectDependencies(mount, compiled, lp, text, fallbackPhysical)) {
+              if (dep.physicalPath && !unlistedPhysicalPaths.has(dep.lp)) {
+                unlistedPhysicalPaths.set(dep.lp, dep.physicalPath);
+              }
+            }
+          }
           return text;
         }
       } catch (err) {
@@ -1202,6 +1218,7 @@ export async function rebuildActiveMount({
   navigation = null,
   targetLogicalPath = null,
   silentError = false,
+  rejectReboundDirty = false,
 } = {}) {
   const src = entrySource(currentSource());
   if (!src?.mountId || !src?.logicalPath) return false;
@@ -1210,7 +1227,25 @@ export async function rebuildActiveMount({
   const lp = targetLogicalPath ?? src.logicalPath;
   const bound = doc ? bindings.get(doc) : null;
   const bind = bound ? { subckt: bound.subckt, params: bound.given } : undefined;
-  const nextSource = await createMountSource(src.mountId, lp, { reload });
+  const nextSource = await createMountSource(src.mountId, lp, {
+    reload,
+    discoverUnlisted: rejectReboundDirty,
+  });
+  if (rejectReboundDirty && doc) {
+    const rebound = [];
+    for (const [pk, info] of dirtyByPhysicalKey().entries()) {
+      const ws = sourcePath(doc, { path: info.path }).replace(/^\/?<pool>(?=\/)/, "");
+      const dirtyLp = logicalPathFromWorkspace(mount, ws);
+      if (!dirtyLp) continue;
+      const nextPk = nextSource.physicalKeyOf?.(ws) ?? null;
+      if (nextPk !== pk) rebound.push(dirtyLp);
+    }
+    if (rebound.length > 0) {
+      throw new Error(
+        `Cannot apply manifest changes: ${rebound.join(", ")} has unsaved edits and its physical source changed or was removed. Save or discard edits first.`,
+      );
+    }
+  }
   let edited = undefined;
   if (useEdits) {
     const rawEdits = changes(true);

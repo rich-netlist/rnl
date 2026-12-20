@@ -429,6 +429,7 @@ export async function openManifestEditorDialog(mountId, { onUpdated = null } = {
             keepDirty: true,
             targetLogicalPath: targetLp,
             silentError: true,
+            rejectReboundDirty: true,
           });
           if (!rebuilt) throw new Error("The updated manifest could not be rebuilt.");
         }
