@@ -540,6 +540,29 @@ R1 a b 1k
     }
 
     #[test]
+    fn solve_keeps_package_registration_separate_from_format_selection() {
+        use rnl_runtime::source::Provider;
+        let path = "/other/pdk.rnl";
+        let mut input = serde_json::json!({
+            "entry": "/top.sp", "files": {"/top.sp": "* top\n.end\n", (path): "* package"},
+            "formats": {(path): "rnl"}
+        });
+        let check = |body: &serde_json::Value, registered| {
+            let request: Request = serde_json::from_value(body.clone()).unwrap();
+            let prepared = prepare(&request).unwrap();
+            assert_eq!(prepared.options.formats[path], "rnl");
+            assert_eq!(prepared.files.registers_package(path), registered);
+        };
+        check(&input, true);
+        input["registered_packages"] = serde_json::json!([]);
+        check(&input, false);
+        input["registered_packages"] = serde_json::json!(["/unused.rnl"]);
+        check(&input, false);
+        input["registered_packages"] = serde_json::json!([path]);
+        check(&input, true);
+    }
+
+    #[test]
     fn solve_uses_the_flat_build_context_without_a_disk_fallback() {
         use rnl_runtime::source::Provider;
         let dir = tempfile::tempdir().unwrap();

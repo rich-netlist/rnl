@@ -277,6 +277,33 @@ mod tests {
     }
 
     #[test]
+    fn opening_format3_by_content_grants_only_the_validated_snapshot() {
+        let tmp = tempfile::Builder::new().prefix("library-").tempdir().unwrap();
+        let dir = files::canonical(tmp.path()).unwrap();
+        let roots = Roots::default();
+        let path = dir.join("design.data");
+        let entry = dir.join("main.sp");
+        let sibling = dir.join("other.sp");
+        write(&entry, "* top");
+        write(&sibling, "* not declared");
+        write(&path, r#"{"format":3,"files":{"main.sp":{},"missing.sp":{}}}"#);
+        assert!(open(&roots, &path).is_err());
+        assert!(roots.check(&entry, true).is_err());
+        assert!(roots.check(&path, true).is_err());
+
+        let text = r#"{"format":3,"entries":["main.sp"],"files":{"main.sp":{}}}"#;
+        write(&path, text);
+        assert_eq!(manifest(&path).unwrap().as_deref(), Some(text));
+        assert!(roots.check(&entry, true).is_err());
+        let opened = open(&roots, &path).unwrap().unwrap();
+        assert_eq!(opened.text, text);
+        assert!(opened.packages.is_empty());
+        roots.check(&entry, true).unwrap();
+        assert!(roots.check(&sibling, true).is_err());
+        assert!(roots.list().is_empty());
+    }
+
+    #[test]
     fn format3_checks_every_resource_before_granting_any() {
         let tmp = tempfile::Builder::new().prefix("library-").tempdir().unwrap();
         let dir = files::canonical(tmp.path()).unwrap();
