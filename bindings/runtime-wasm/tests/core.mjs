@@ -15,6 +15,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { checkLibraryRules } from "./library-rules.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -110,6 +111,37 @@ test("package registration applies to cached file requests in memory and in a Wo
     }
   } finally {
     worker.terminate();
+  }
+});
+
+test("a retained library index follows changed include redirects", () => {
+  checkLibraryRules((request) => core.build({ ...request, cache: true }));
+});
+
+test("workspace edits use leaves and bindings on the first read and on reread", () => {
+  const entry = "/w/top.sp";
+  const device = "/pool/device.sp";
+  const amp = "/pool/amp.sp";
+  const files = {
+    [entry]: "* top\nX1 n 0 device\nX2 n 0 amp\n.end\n",
+    [amp]: "* amp\n.subckt amp p n\nR1 p n 1k\n.ends\n",
+    [device]: "* device\n.subckt device p n\nR2 p n 1k\n.ends\n",
+  };
+  const request = { entry, files, pool: [device, amp], auto_include: true };
+  const add = { edit_comments: { op: "add-comment", text: "Check" }, stamp: { seed: 3, seconds: 1796812285 } };
+  // Only a device actually included in the document can reserve a comment ID.
+  const { id } = core.editComments({ ...request, ...add });
+  files[device] = files[device].replace(".ends", '* @RNL(type="comment", id="' + id + '", text="Existing") {}\n.ends');
+  assert.notEqual(core.editComments({ ...request, ...add }).id, id);
+  for (const context of [
+    { leaves: ["device"] },
+    { bindings: [{ name: "device", definition: "device", entry: device }] },
+  ]) {
+    const replace_records = { level: "amp", records: "@RNL { #R1 @PLACE(1, 0) }" };
+    const done = core.replaceRecords({ ...request, ...context, replace_records });
+    assert.equal(done.path, amp);
+    assert.match(done.text, /#R1 @PLACE/);
+    assert.equal(core.editComments({ ...request, ...context, ...add }).id, id);
   }
 });
 

@@ -11,10 +11,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSolver } from "../js/solver.js";
+import { checkLibraryRules } from "../../runtime-wasm/tests/library-rules.mjs";
 
 const [wasm, rnl] = process.argv.slice(2);
 assert.ok(wasm, "usage: node solve.mjs RNL_SOLVER_WASM [RNL]");
 const solver = await loadSolver(readFileSync(wasm), { now: () => 0 });
+
+checkLibraryRules((request) => solver.solve({ ...request, solver_config: 'limit="seed"' }).document);
 
 const source = `* wasm
 * @RNL(type="header") { @VERSION("0.4"); @SOLVER-CONFIG(lines_weights=[1, 4]) }
